@@ -5,12 +5,14 @@
 # configuration errors here prevents partial deployments.
 # =============================================================================
 
-- name: Assert docker_mode is compose or swarm (not none)
+- name: Assert container_mode is compose or swarm (BunkerWeb requires Docker)
   ansible.builtin.assert:
-    that: docker_mode in ['compose', 'swarm']
+    that: container_mode in ['compose', 'swarm']
     fail_msg: >-
-      bunkerweb_enabled: true requires docker_mode to be 'compose' or 'swarm'.
-      Current value: '{{ docker_mode }}'. Set docker_mode in group_vars/all.yml.
+      bunkerweb_enabled: true requires container_mode to be 'compose' or 'swarm'.
+      Current value: '{{ container_mode }}'.
+      For Kubernetes, use an Ingress Controller (NGINX Ingress, Istio, etc.) instead.
+      Set container_mode in group_vars/all.yml.
 
 - name: Assert at least one server name is defined
   ansible.builtin.assert:
@@ -65,4 +67,4 @@
       BunkerWeb Swarm mode: ports will be published with mode:host to preserve
       real client IPs for WAF features (rate limiting, bad behaviour, country
       blocking). The Swarm routing mesh is intentionally bypassed.
-  when: docker_mode == 'swarm'
+  when: container_mode == 'swarm'

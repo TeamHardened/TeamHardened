@@ -15,8 +15,10 @@
 #   clamav_updates  — clamav_enabled + scanning_enabled: true
 #   rkhunter_updates — rkhunter_enabled + scanning_enabled: true
 #   tailscale       — tailscale_enabled: true
-#   docker_swarm    — docker_mode: swarm (per inventory peer)
-#   glusterfs       — storage_enabled: true (per inventory peer)
+#   docker_swarm    — container_mode: swarm (per inventory peer)
+#   kubernetes      — container_mode: kubernetes (per inventory peer)
+#   glusterfs       — storage_mode: glusterfs (per inventory peer)
+#   longhorn        — storage_mode: longhorn (per inventory peer)
 #
 # docker_user entries in firewall_egress_allow are intentionally skipped here —
 # they are written to the DOCKER-USER iptables chain by roles/docker/tasks/
@@ -25,6 +27,17 @@
 #
 # Called from main.yml when egress_filtering_enabled: true.
 # =============================================================================
+
+# Resolve the effective storage mode. When storage_mode is explicitly set in
+# group_vars/all.yml it is used as-is. When unset, we default to 'glusterfs'
+# for swarm (its designed use case) and 'longhorn' for kubernetes.
+- name: Resolve effective storage mode
+  ansible.builtin.set_fact:
+    _effective_storage_mode: >-
+      {{ storage_mode | default(
+           'longhorn' if container_mode | default('none') == 'kubernetes'
+           else 'glusterfs'
+         ) }}
 
 # Allow loopback unconditionally. Blocking lo output breaks unix-socket
 # communication, systemd notification paths, and any service that connects
@@ -211,7 +224,7 @@
 #   TCP+UDP 7946 — node gossip (node health, service discovery)
 #   UDP 4789 — VXLAN overlay network (container-to-container across nodes)
 # Rules are scoped to inventory peer IPs rather than opened to any destination.
-- name: Auto-add Docker Swarm egress rules per inventory peer (docker_mode=swarm)
+- name: Auto-add Docker Swarm egress rules per inventory peer (container_mode=swarm)
   community.general.ufw:
     rule: allow
     direction: out
@@ -230,11 +243,40 @@
   loop_control:
     label: "{{ item.1.comment }} → {{ item.0 }}"
   when:
-    - docker_mode == 'swarm'
+    - container_mode == 'swarm'
     - (firewall_egress_allow | selectattr('process', 'equalto', 'docker_swarm') | list | length) == 0
 
+# Kubernetes requires inter-node reachability on:
+#   TCP 6443  — kube-apiserver (control plane nodes only, but workers egress to it)
+#   TCP 10250 — kubelet API (all nodes; control plane calls this on workers)
+#   TCP 10256 — kube-proxy health/metrics (all nodes)
+#   UDP 8472  — VXLAN overlay for Flannel/Cilium VXLAN mode (CNI-dependent)
+# Rules are scoped to inventory peer IPs. Calico BGP (TCP 179) or Cilium
+# WireGuard (UDP 51871) can be added manually to firewall_egress_allow if used.
+- name: Auto-add Kubernetes egress rules per inventory peer (container_mode=kubernetes)
+  community.general.ufw:
+    rule: allow
+    direction: out
+    port: "{{ item.1.port | string }}"
+    proto: "{{ item.1.proto }}"
+    to_ip: "{{ hostvars[item.0]['ansible_host'] | default(item.0) }}"
+    comment: "Egress: {{ item.1.comment }} → {{ item.0 }} [auto:kubernetes]"
+  loop: >-
+    {{ (groups['all'] | reject('equalto', inventory_hostname) | list)
+       | product([
+           {'proto': 'tcp', 'port': 6443,  'comment': 'Kubernetes API server'},
+           {'proto': 'tcp', 'port': 10250, 'comment': 'kubelet API'},
+           {'proto': 'tcp', 'port': 10256, 'comment': 'kube-proxy metrics'},
+           {'proto': 'udp', 'port': 8472,  'comment': 'VXLAN overlay (Flannel/Cilium)'}
+         ]) | list }}
+  loop_control:
+    label: "{{ item.1.comment }} → {{ item.0 }}"
+  when:
+    - container_mode == 'kubernetes'
+    - (firewall_egress_allow | selectattr('process', 'equalto', 'kubernetes') | list | length) == 0
+
 # GlusterFS requires:
-#   TCP 24007 (storage_gluster_port)  — management and daemon communication
+#   TCP 24007 (storage_gluster_port)   — management and daemon communication
 #   TCP 49152:49251 (brick port range) — brick data replication between nodes
 # Rules are scoped to inventory peer IPs.
 - name: Set GlusterFS port list for egress rule generation
@@ -242,9 +284,11 @@
     _glusterfs_egress_ports:
       - { port: "{{ storage_gluster_port }}", comment: "GlusterFS management" }
       - { port: "{{ storage_brick_port_start }}:{{ storage_brick_port_end }}", comment: "GlusterFS brick data" }
-  when: storage_enabled | bool
+  when:
+    - storage_enabled | bool
+    - _effective_storage_mode == 'glusterfs'
 
-- name: Auto-add GlusterFS egress rules per inventory peer (storage_enabled=true)
+- name: Auto-add GlusterFS egress rules per inventory peer (storage_mode=glusterfs)
   community.general.ufw:
     rule: allow
     direction: out
@@ -259,4 +303,34 @@
     label: "{{ item.1.comment }} → {{ item.0 }}"
   when:
     - storage_enabled | bool
+    - _effective_storage_mode == 'glusterfs'
     - (firewall_egress_allow | selectattr('process', 'equalto', 'glusterfs') | list | length) == 0
+
+# Longhorn requires:
+#   TCP 9500:9503 — Longhorn Manager API and internal gRPC (node-to-node)
+#   TCP 3260      — iSCSI data traffic for block volume replication
+# Rules are scoped to inventory peer IPs.
+# The Longhorn UI (also port 9500) is typically accessed via a NodePort or
+# kubectl port-forward — no separate public UFW rule is needed.
+- name: Auto-add Longhorn egress rules per inventory peer (storage_mode=longhorn)
+  community.general.ufw:
+    rule: allow
+    direction: out
+    port: "{{ item.1.port | string }}"
+    proto: tcp
+    to_ip: "{{ hostvars[item.0]['ansible_host'] | default(item.0) }}"
+    comment: "Egress: {{ item.1.comment }} → {{ item.0 }} [auto:longhorn]"
+  loop: >-
+    {{ (groups['all'] | reject('equalto', inventory_hostname) | list)
+       | product([
+           {'port': longhorn_manager_port_start | string + ':' + longhorn_manager_port_end | string,
+            'comment': 'Longhorn Manager gRPC'},
+           {'port': longhorn_iscsi_port | string,
+            'comment': 'Longhorn iSCSI'}
+         ]) | list }}
+  loop_control:
+    label: "{{ item.1.comment }} → {{ item.0 }}"
+  when:
+    - storage_enabled | bool
+    - _effective_storage_mode == 'longhorn'
+    - (firewall_egress_allow | selectattr('process', 'equalto', 'longhorn') | list | length) == 0

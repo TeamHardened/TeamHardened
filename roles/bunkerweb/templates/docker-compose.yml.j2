@@ -7,10 +7,10 @@
 # and loaded via env_file: so they do not appear in this file or in
 # `docker inspect` output.
 #
-# docker_mode : {{ docker_mode }}
+# container_mode : {{ container_mode }}
 # UI enabled  : {{ bunkerweb_ui_enabled | bool | string | lower }}
 # CrowdSec    : {{ bunkerweb_use_crowdsec | bool | string | lower }}
-# Swarm mode  : {{ (docker_mode == 'swarm') | string | lower }}
+# Swarm mode  : {{ (container_mode == 'swarm') | string | lower }}
 
 services:
 
@@ -25,7 +25,7 @@ services:
     image: bunkerity/bunkerweb:{{ bunkerweb_version }}
 
     ports:
-{% if docker_mode == 'swarm' %}
+{% if container_mode == 'swarm' %}
       # mode: host bypasses the Swarm routing mesh so BunkerWeb receives the
       # real client IP on every request. Without this, the mesh gateway IP
       # replaces the client IP, breaking rate limiting, bad behaviour tracking,
@@ -133,7 +133,7 @@ services:
       # Backend services join bw-services and declare routing via Docker labels.
       - bw-services
 
-{% if docker_mode == 'swarm' %}
+{% if container_mode == 'swarm' %}
     deploy:
       # global: one BunkerWeb instance per Swarm node. Every node becomes a
       # WAF entry point. Use a load balancer in front to distribute traffic.
@@ -176,7 +176,7 @@ services:
     environment:
       - BUNKERWEB_TAG={{ bunkerweb_version }}
       - DOCKER_HOST=unix:///var/run/docker.sock
-{% if docker_mode == 'swarm' %}
+{% if container_mode == 'swarm' %}
       # USE_SWARM=yes switches bw-scheduler to the Swarm service discovery API
       # so it reads labels from `docker service ls` rather than `docker ps`.
       # Without this, label-based auto-discovery does not work in Swarm mode.
@@ -193,7 +193,7 @@ services:
     networks:
       - bw-universe
 
-{% if docker_mode == 'swarm' %}
+{% if container_mode == 'swarm' %}
     deploy:
       # Must run on a manager node — only managers have the Docker socket and
       # the Swarm API access that bw-scheduler requires for service discovery.
@@ -241,7 +241,7 @@ services:
     networks:
       - bw-universe
 
-{% if docker_mode == 'swarm' %}
+{% if container_mode == 'swarm' %}
     deploy:
       # Pin to the manager node for predictable Tailscale/SSH-tunnel access.
       # If the UI floated to different workers, the tunnel target would change.
@@ -269,7 +269,7 @@ networks:
     # Name is stable so external compose projects can reference it with
     # `external: true` without depending on the compose project name prefix.
     name: bw-services
-{% if docker_mode == 'swarm' %}
+{% if container_mode == 'swarm' %}
     driver: overlay
     driver_opts:
       # Encrypt inter-node overlay traffic. This protects HTTP requests between
@@ -286,7 +286,7 @@ networks:
     # Internal BunkerWeb communication bus: bw-scheduler → bunkerweb → bw-ui.
     # No user services should join this network.
     name: bw-universe
-{% if docker_mode == 'swarm' %}
+{% if container_mode == 'swarm' %}
     driver: overlay
     driver_opts:
       encrypted: "true"

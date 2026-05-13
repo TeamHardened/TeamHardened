@@ -10,7 +10,7 @@ Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/opt/bunkerweb
 
-{% if docker_mode == 'swarm' %}
+{% if container_mode == 'swarm' %}
 # Swarm mode: use `docker stack deploy` to create or update the stack.
 # This is idempotent — running it on an already-running stack performs a
 # rolling update of any services whose definition changed.

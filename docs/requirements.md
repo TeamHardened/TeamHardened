@@ -42,10 +42,10 @@ running containers.
 | Option | Additional RAM | Additional Disk | Notes |
 |---|---|---|---|
 | `gui_enabled: true` | +100–300 MB per active RDP session | +300 MB | Negligible when no session is connected; budget **4 GB RAM** if GUI is enabled |
-| `storage_enabled: true` | +50 MB | actual data × `storage_replica_count` | With 2 replicas, a 100 GB dataset needs 100 GB of brick space **per node**; requires `docker_mode: swarm` |
+| `storage_enabled: true` | +50 MB | actual data × `storage_replica_count` | With 2 replicas, a 100 GB dataset needs 100 GB of brick space **per node**; requires `container_mode: swarm` |
 | `monitoring_enabled: true` | +50–175 MB | 175 MB at default 1-day retention; ~5 GB at 30 days | Retention grows linearly — use the external Prometheus stack in `docs/monitoring-server/` for anything beyond 7 days |
 | `backup_enabled: true` | +30–50 MB (during backup window only) | 30–50% of source data size if using a local repository | CPU-intensive during the scheduled backup window; no steady-state overhead |
-| `docker_mode: swarm` | +10–20 MB gossip overhead per node | negligible | Requires 3+ nodes for a fault-tolerant manager quorum |
+| `container_mode: swarm` | +10–20 MB gossip overhead per node | negligible | Requires 3+ nodes for a fault-tolerant manager quorum |
 
 The external **Prometheus + Grafana** monitoring server (`docs/monitoring-server/`)
 runs on a separate host. Expect ~50 MB/day of Prometheus storage per monitored

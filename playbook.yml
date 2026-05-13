@@ -57,38 +57,40 @@
       changed_when: "'Repository' in zypper_refresh.stdout"
       when: ansible_os_family == 'Suse'
 
-    # docker_mode controls which Docker orchestration layer is configured.
+    # container_mode controls which container orchestration layer is configured.
     # If not defined in group_vars/all.yml or host_vars/, the operator is
     # prompted to choose. This ensures the playbook never silently picks a mode.
-    - name: Prompt for docker_mode if not defined
+    - name: Prompt for container_mode if not defined
       ansible.builtin.pause:
         prompt: |
 
-          docker_mode is not set. Choose the Docker deployment mode for this host:
+          container_mode is not set. Choose the container deployment mode for this host:
 
-            swarm   — Docker Swarm cluster node (set swarm_role: manager or worker)
-            compose — Standalone Docker Compose host with auto-update and rollback
-            none    — Docker CE installed only; no orchestration configured
+            swarm      — Docker Swarm cluster node (set swarm_role: manager or worker)
+            compose    — Standalone Docker Compose host with auto-update and rollback
+            kubernetes — Kubernetes node (configures host prerequisites; cluster
+                         bootstrap is performed separately via kubeadm or similar)
+            none       — Docker CE installed only; no orchestration configured
 
-          To suppress this prompt, set docker_mode in group_vars/all.yml or
-          pass it on the command line: -e docker_mode=compose
+          To suppress this prompt, set container_mode in group_vars/all.yml or
+          pass it on the command line: -e container_mode=compose
 
-          Enter mode (swarm/compose/none)
-      register: docker_mode_input
-      when: docker_mode is not defined
+          Enter mode (swarm/compose/kubernetes/none)
+      register: container_mode_input
+      when: container_mode is not defined
 
-    - name: Set docker_mode from prompt input
+    - name: Set container_mode from prompt input
       ansible.builtin.set_fact:
-        docker_mode: "{{ docker_mode_input.user_input | trim }}"
-      when: docker_mode is not defined
+        container_mode: "{{ container_mode_input.user_input | trim }}"
+      when: container_mode is not defined
 
     # Fail loudly on invalid input rather than silently running the wrong mode.
-    - name: Validate docker_mode value
+    - name: Validate container_mode value
       ansible.builtin.assert:
-        that: docker_mode in ['swarm', 'compose', 'none']
+        that: container_mode in ['swarm', 'compose', 'kubernetes', 'none']
         fail_msg: >-
-          docker_mode must be one of: swarm, compose, none.
-          Got: '{{ docker_mode }}'
+          container_mode must be one of: swarm, compose, kubernetes, none.
+          Got: '{{ container_mode }}'
 
   roles:
     # -------------------------------------------------------------------------
@@ -154,15 +156,16 @@
 
     # -------------------------------------------------------------------------
     # 8. Docker CE + daemon hardening + orchestration mode configuration.
-    #    Mode (swarm/compose/none) is controlled by docker_mode variable.
+    #    Mode (swarm/compose/kubernetes/none) is controlled by container_mode.
     # -------------------------------------------------------------------------
     - role: docker
       tags: [docker]
 
     # -------------------------------------------------------------------------
-    # 9. GlusterFS replicated storage — distributed POSIX filesystem for
-    #    Docker Swarm volumes. Skipped when storage_enabled: false (default)
-    #    or when docker_mode is not swarm. See roles/storage/README.md.
+    # 9. Storage — replicated storage for persistent workloads.
+    #    GlusterFS (Swarm) or Longhorn prerequisites (Kubernetes) depending on
+    #    storage_mode. Skipped when storage_enabled: false (default).
+    #    See roles/storage/README.md.
     # -------------------------------------------------------------------------
     - role: storage
       tags: [storage]
@@ -261,7 +264,7 @@
         msg:
           - "============================================================"
           - "Provisioning complete."
-          - "Docker mode: {{ docker_mode }}"
+          - "Container mode: {{ container_mode }}"
           - "SSH port: {{ ssh_port }}"
           - "Update inventory ansible_port={{ ssh_port }} for future runs."
           - "Each admin must run: google-authenticator (on first login)"

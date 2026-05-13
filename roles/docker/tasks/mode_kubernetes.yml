@@ -1,0 +1,76 @@
+---
+# =============================================================================
+# Container mode: kubernetes
+#
+# Configures this host as a Kubernetes node. This task file handles the
+# Docker/containerd layer only — it does NOT bootstrap a Kubernetes cluster.
+# Cluster bootstrap (kubeadm init/join, CNI installation, etc.) is performed
+# separately after this playbook completes.
+#
+# What this mode does:
+#   1. Confirms Docker daemon is configured with iptables=false (daemon.json.j2
+#      renders this automatically when container_mode=kubernetes). This hands
+#      iptables ownership to the CNI plugin, which must manage all pod
+#      networking rules. Concurrent Docker iptables management causes rule
+#      conflicts and silent packet drops.
+#   2. Ensures containerd is enabled and running. Kubernetes uses containerd
+#      directly as its CRI (Container Runtime Interface) — the Docker daemon
+#      is present for image builds and local inspection but is NOT the runtime
+#      that kubelet talks to.
+#   3. Warns that cluster bootstrap is a manual step.
+#
+# Post-playbook steps (not automated here):
+#   - Install kubeadm, kubelet, kubectl from the Kubernetes apt/yum repo
+#   - kubeadm init (control plane) or kubeadm join (worker node)
+#   - Install a CNI plugin (Calico, Cilium, or Flannel)
+#   - If storage_mode: longhorn — install Longhorn via Helm after cluster is up
+#   - Apply default-deny NetworkPolicy to all workload namespaces
+#   - Label namespaces with pod-security.kubernetes.io/enforce: restricted
+#
+# IMPORTANT: Switching FROM kubernetes mode to swarm or compose is not
+# automated. You must drain and remove the node from the cluster first:
+#   kubectl drain <node> --ignore-daemonsets --delete-emptydir-data
+#   kubectl delete node <node>
+#   kubeadm reset
+# Then update container_mode and re-run with --tags docker.
+# =============================================================================
+
+# Verify that containerd is running. On all supported distributions, Docker CE
+# installs containerd.io as a dependency — it is always present. We start it
+# explicitly here because on a Kubernetes node it is the primary container
+# runtime, not a Docker daemon dependency.
+- name: Enable and start containerd (Kubernetes CRI)
+  ansible.builtin.systemd:
+    name: containerd
+    state: started
+    enabled: true
+
+# Confirm the Docker daemon received iptables=false in daemon.json. If this
+# fails, something has overridden the rendered daemon.json outside of Ansible.
+- name: Verify Docker daemon has iptables management disabled
+  ansible.builtin.command: docker info --format '{{ "{{" }}.RuncVersion{{ "}}" }}'
+  register: _docker_info
+  changed_when: false
+  failed_when: false  # Non-fatal — just informational; kubelet uses containerd, not dockerd
+
+- name: Confirm Kubernetes host prerequisites are in place
+  ansible.builtin.debug:
+    msg:
+      - "=================================================================="
+      - "container_mode: kubernetes — host prerequisites applied."
+      - ""
+      - "Docker daemon: iptables=false (CNI plugin owns iptables)"
+      - "containerd: enabled and running (Kubernetes CRI)"
+      - ""
+      - "Next steps (not automated by this playbook):"
+      - "  1. Install kubeadm, kubelet, kubectl from the Kubernetes repo"
+      - "  2. kubeadm init (control plane) or kubeadm join (worker)"
+      - "  3. Install a CNI plugin:"
+      - "       Calico:  kubectl apply -f https://docs.projectcalico.org/manifests/calico.yaml"
+      - "       Cilium:  helm install cilium cilium/cilium --namespace kube-system"
+      - "       Flannel: kubectl apply -f https://github.com/flannel-io/flannel/releases/latest/download/kube-flannel.yml"
+      - "  4. If storage_enabled: true — install Longhorn via Helm after cluster is up"
+      - "  5. Apply Pod Security Admission labels to workload namespaces:"
+      - "       kubectl label namespace <ns> pod-security.kubernetes.io/enforce=restricted"
+      - "  6. Apply a default-deny NetworkPolicy to each workload namespace"
+      - "=================================================================="

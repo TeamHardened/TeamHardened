@@ -15,7 +15,14 @@
     "nofile": { "Name": "nofile", "Hard": 65536, "Soft": 65536 }
   },
   "storage-driver": "overlay2",
-  "iptables": true{% if docker_mode == 'swarm' %},
+  {#
+    kubernetes mode: set iptables=false so Docker does not manage iptables rules.
+    The CNI plugin (Calico, Cilium, Flannel, etc.) must own the iptables data
+    plane for pod networking and Service routing. Concurrent management by Docker
+    causes rule conflicts and dropped pod traffic.
+    All other modes: iptables=true so Docker can set up port-forwarding NAT rules.
+  #}
+  "iptables": {{ (container_mode != 'kubernetes') | lower }}{% if container_mode == 'swarm' %},
   "metrics-addr": "127.0.0.1:9323"{% endif %}
 
 }

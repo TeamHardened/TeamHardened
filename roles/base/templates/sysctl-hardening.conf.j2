@@ -194,5 +194,37 @@ kernel.unprivileged_bpf_disabled = 1
 # predictable memory addresses, which can then be used as gadgets in an
 # exploit chain. Mode 2 applies constant blinding and address randomisation
 # to all BPF programs — both privileged and unprivileged.
+# Compatible with Cilium and Falco — both run privileged and are unaffected.
 #   0 = no hardening  |  1 = unprivileged only  |  2 = all BPF (recommended)
 net.core.bpf_jit_harden = 2
+
+{% if container_mode | default('none') == 'kubernetes' %}
+# =============================================================================
+# Kubernetes node requirements
+# These settings are required for pod networking and kubelet operation.
+# They are applied only when container_mode: kubernetes.
+# =============================================================================
+
+# Enable IP forwarding between interfaces. Without this the kernel drops all
+# packets not addressed to this host, making pod-to-pod and pod-to-service
+# traffic across nodes impossible. kubelet and every CNI plugin require this.
+net.ipv4.ip_forward = 1
+net.ipv6.conf.all.forwarding = 1
+
+# Allow iptables to see bridged traffic. kube-proxy (iptables mode) and most
+# CNI plugins insert rules in PREROUTING and FORWARD to implement Services.
+# Without br_netfilter loaded AND these flags set, bridged pod traffic bypasses
+# iptables entirely and Service ClusterIPs are unreachable from pods on the
+# same node. The br_netfilter module is loaded by the base role's sysctl.yml
+# when container_mode: kubernetes.
+net.bridge.bridge-nf-call-iptables = 1
+net.bridge.bridge-nf-call-ip6tables = 1
+
+# Allow the kubelet to over-commit memory so pods whose requests are smaller
+# than their limits can actually be scheduled. Without this the kernel uses
+# heuristic overcommit, which can refuse allocations for containers that are
+# within their stated limits. vm.panic_on_oom=0 lets the OOM killer handle
+# memory pressure rather than crashing the node — kubelet evicts pods first.
+vm.overcommit_memory = 1
+vm.panic_on_oom = 0
+{% endif %}

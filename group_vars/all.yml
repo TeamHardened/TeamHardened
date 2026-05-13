@@ -111,33 +111,41 @@ protonmail_bridge_version: "3.12.0"
 protonmail_bridge_port: 1025
 
 # -----------------------------------------------------------------------------
-# Docker deployment mode
+# Container deployment mode
 #
 # Set this variable to suppress the interactive prompt on each playbook run.
-# Valid values: swarm | compose | none
+# Valid values: swarm | compose | kubernetes | none
 #
-#   swarm   — This host becomes a Docker Swarm node. Set swarm_role to
-#             "manager" to initialize or manage the swarm, or "worker" to
-#             join an existing swarm using tokens from vault/secrets.yml.
+#   swarm      — This host becomes a Docker Swarm node. Set swarm_role to
+#                "manager" to initialize or manage the swarm, or "worker" to
+#                join an existing swarm using tokens from vault/secrets.yml.
 #
-#   compose — Standalone Docker Compose host. Installs git, creates project
-#             directories in docker_projects_dir, deploys systemd services,
-#             and schedules an auto-update timer with health-check rollback.
+#   compose    — Standalone Docker Compose host. Installs git, creates project
+#                directories in docker_projects_dir, deploys systemd services,
+#                and schedules an auto-update timer with health-check rollback.
 #
-#   none    — Docker CE is installed and the daemon is hardened, but no
-#             orchestration layer is configured. Appropriate for build hosts,
-#             bastion nodes, or hosts where orchestration is managed manually.
+#   kubernetes — Configures this host as a Kubernetes node. Installs host
+#                prerequisites (br_netfilter module, iSCSI initiator if
+#                storage_enabled, required sysctl settings). Docker daemon is
+#                reconfigured to yield iptables management to the CNI plugin.
+#                Cluster bootstrap (kubeadm init/join, CNI install, etc.) is
+#                performed separately after this playbook completes.
+#
+#   none       — Docker CE is installed and the daemon is hardened, but no
+#                orchestration layer is configured. Appropriate for build hosts,
+#                bastion nodes, or hosts where orchestration is managed manually.
 #
 # For non-interactive runs (CI/CD), pass via the command line:
-#   ansible-playbook playbook.yml -e docker_mode=compose
+#   ansible-playbook playbook.yml -e container_mode=compose
 #
 # Uncomment ONE of the following to set a persistent default:
-# docker_mode: compose
-# docker_mode: swarm
-# docker_mode: none
+# container_mode: compose
+# container_mode: swarm
+# container_mode: kubernetes
+# container_mode: none
 # -----------------------------------------------------------------------------
 
-# --- Swarm configuration (only used when docker_mode: swarm) -----------------
+# --- Swarm configuration (only used when container_mode: swarm) --------------
 swarm_role: manager    # manager | worker
 
 # IP address that Swarm listens on for cluster traffic. Defaults to the
@@ -159,8 +167,8 @@ docker_projects_dir: /opt/docker-projects
 # List of git-hosted Compose projects to clone and manage.
 #
 # DEPLOYMENT MODE DETECTION (automatic — no extra config needed):
-#   When docker_mode: compose, all projects are deployed with `docker compose up`.
-#   When docker_mode: swarm, each project's compose file is inspected at run time:
+#   When container_mode: compose, all projects are deployed with `docker compose up`.
+#   When container_mode: swarm, each project's compose file is inspected at run time:
 #     - If any service contains a `deploy:` key → deployed as a Swarm stack
 #       (`docker stack deploy`). Swarm manages scheduling, restart, and scaling.
 #     - If no `deploy:` key → deployed as a standalone Compose project on the
@@ -190,19 +198,36 @@ docker_log_max_size: "50m"    # Max size of each container log file
 docker_log_max_file: "5"      # Number of rotated log files to retain
 
 # -----------------------------------------------------------------------------
-# Storage replication (GlusterFS)
+# Storage replication
 #
-# Provides a replicated POSIX filesystem across all swarm nodes so Docker
-# services have access to the same persistent data regardless of which node
-# they are scheduled on.
+# Provides replicated persistent storage across cluster nodes. The storage
+# backend is selected via storage_mode:
 #
-# Only active when storage_enabled: true AND docker_mode: swarm.
+#   glusterfs — Replicated POSIX filesystem via GlusterFS. Designed for
+#               container_mode: swarm. Each node runs glusterd; Docker services
+#               bind-mount paths under storage_mount_base into containers.
+#               NOTE: The Kubernetes built-in glusterfs volume type was removed
+#               in Kubernetes 1.26. Do not use with container_mode: kubernetes.
+#
+#   longhorn  — Block storage via Longhorn (CNCF incubating). Designed for
+#               container_mode: kubernetes. This playbook installs host
+#               prerequisites only (open-iscsi, iscsid service). The Longhorn
+#               Helm chart or manifest is applied separately after cluster
+#               bootstrap. Access mode RWO by default; RWX requires Longhorn's
+#               built-in NFS provisioner.
+#
 # Safe to leave disabled for single-node or compose deployments.
-#
-# See roles/storage/README.md for the full variable reference, distro notes,
-# split-brain warning, and the manual node-replacement procedure.
+# See roles/storage/README.md for full variable reference and caveats.
 # -----------------------------------------------------------------------------
-storage_enabled: false      # Set true to activate GlusterFS replication
+storage_enabled: false      # Set true to activate storage replication
+
+# Storage backend: glusterfs | longhorn
+# When unset, defaults to 'glusterfs' for swarm and 'longhorn' for kubernetes.
+# storage_mode: longhorn
+
+# =============================================================================
+# GlusterFS options (storage_mode: glusterfs)
+# =============================================================================
 
 # Path where GlusterFS volumes are FUSE-mounted on each node.
 # Docker Swarm stacks bind-mount subdirectories of this path into containers.
@@ -225,6 +250,19 @@ storage_gluster_port: 24007
 # Each volume uses one port from this range per brick.
 storage_brick_port_start: 49152
 storage_brick_port_end: 49251
+
+# =============================================================================
+# Longhorn options (storage_mode: longhorn)
+# =============================================================================
+
+# Longhorn Manager API/gRPC port range (node-to-node internal traffic).
+# UFW restricts these to inventory peer IPs only.
+longhorn_manager_port_start: 9500
+longhorn_manager_port_end: 9503
+
+# iSCSI port for volume data replication between nodes (Longhorn default frontend).
+# UFW restricts this to inventory peer IPs only.
+longhorn_iscsi_port: 3260
 
 # Volumes to create. Each entry becomes a GlusterFS replicated volume mounted
 # at storage_mount_base/<name> on every swarm node.
@@ -415,17 +453,29 @@ firewall_egress_allow:
   # - { process: tailscale, proto: udp, port: 41641, dest: any, comment: "Tailscale WireGuard peers" }
   # - { process: tailscale, proto: tcp, port: 443,   dest: any, comment: "Tailscale coordination server" }
 
-  # --- Docker Swarm — auto-added per peer when docker_mode: swarm -----------
+  # --- Docker Swarm — auto-added per peer when container_mode: swarm --------
   # Rules below are injected per-peer automatically; shown here for reference.
   # - { process: docker_swarm, proto: tcp, port: 2377, dest: <peer_ip>, comment: "Swarm manager API" }
   # - { process: docker_swarm, proto: tcp, port: 7946, dest: <peer_ip>, comment: "Swarm gossip TCP" }
   # - { process: docker_swarm, proto: udp, port: 7946, dest: <peer_ip>, comment: "Swarm gossip UDP" }
   # - { process: docker_swarm, proto: udp, port: 4789, dest: <peer_ip>, comment: "Swarm VXLAN overlay" }
 
-  # --- GlusterFS — auto-added per peer when storage_enabled: true -----------
+  # --- Kubernetes — auto-added per peer when container_mode: kubernetes -----
+  # Rules below are injected per-peer automatically; shown here for reference.
+  # - { process: kubernetes, proto: tcp, port: 6443,  dest: <peer_ip>, comment: "Kubernetes API server" }
+  # - { process: kubernetes, proto: tcp, port: 10250, dest: <peer_ip>, comment: "kubelet API" }
+  # - { process: kubernetes, proto: tcp, port: 10256, dest: <peer_ip>, comment: "kube-proxy metrics" }
+  # - { process: kubernetes, proto: udp, port: 8472,  dest: <peer_ip>, comment: "Flannel VXLAN overlay" }
+
+  # --- GlusterFS — auto-added per peer when storage_mode: glusterfs --------
   # Rules below are injected per-peer automatically; shown here for reference.
   # - { process: glusterfs, proto: tcp, port: "{{ storage_gluster_port }}", dest: <peer_ip>, comment: "GlusterFS management" }
   # - { process: glusterfs, proto: tcp, port: "49152:49251",               dest: <peer_ip>, comment: "GlusterFS brick data" }
+
+  # --- Longhorn — auto-added per peer when storage_mode: longhorn -----------
+  # Rules below are injected per-peer automatically; shown here for reference.
+  # - { process: longhorn, proto: tcp, port: "9500:9503", dest: <peer_ip>, comment: "Longhorn Manager gRPC" }
+  # - { process: longhorn, proto: tcp, port: 3260,        dest: <peer_ip>, comment: "Longhorn iSCSI" }
 
   # --- Docker container egress (DOCKER-USER iptables chain — not UFW) -------
   #
@@ -1024,12 +1074,13 @@ gui_rdp_channel_audio: false
 #   - CrowdSec collaborative threat intelligence (optional)
 #   - Label-based auto-discovery of backend Docker services (no NGINX editing)
 #
-# Works with both docker_mode: compose and docker_mode: swarm. In Swarm mode,
-# ports are published with mode:host to preserve real client IPs for WAF
+# Works with both container_mode: compose and container_mode: swarm. In Swarm
+# mode, ports are published with mode:host to preserve real client IPs for WAF
 # features, and bw-scheduler is constrained to manager nodes.
+# Not supported with container_mode: kubernetes — use an Ingress Controller.
 #
 # Deploy:   ansible-playbook playbook.yml --tags bunkerweb --ask-vault-pass
-# Requires: docker_mode: compose or swarm, docker role completed first.
+# Requires: container_mode: compose or swarm, docker role completed first.
 # See: roles/bunkerweb/README.md
 # -----------------------------------------------------------------------------
 bunkerweb_enabled: false        # Set true to deploy the BunkerWeb WAF stack

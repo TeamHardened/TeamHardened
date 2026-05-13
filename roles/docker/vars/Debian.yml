@@ -9,7 +9,7 @@ docker_packages:
   - containerd.io
   - docker-buildx-plugin
   - docker-compose-plugin    # Installed for all modes; compose plugin is ~15 MB
-                              # and avoids a re-run if docker_mode changes later
+                              # and avoids a re-run if container_mode changes later
 
 docker_old_packages:
   - docker

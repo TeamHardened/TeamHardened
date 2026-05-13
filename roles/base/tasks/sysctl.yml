@@ -1,4 +1,16 @@
 ---
+# Load br_netfilter before applying sysctl settings on Kubernetes nodes.
+# The bridge-nf-call-iptables and bridge-nf-call-ip6tables settings only exist
+# when this module is loaded — sysctl --system silently ignores missing keys,
+# so if the module is absent the settings take no effect and kube-proxy breaks.
+# Persisted in /etc/modules-load.d/ so the module loads on every reboot.
+- name: Ensure br_netfilter module is loaded (Kubernetes networking prerequisite)
+  community.general.modprobe:
+    name: br_netfilter
+    state: present
+    persistent: present
+  when: container_mode | default('none') == 'kubernetes'
+
 # Deploy kernel hardening parameters as a drop-in file in /etc/sysctl.d/.
 # Named 99-hardening.conf so it loads last (after vendor defaults in
 # 10-*.conf), ensuring these settings take precedence over any less-restrictive

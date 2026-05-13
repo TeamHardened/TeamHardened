@@ -17,7 +17,7 @@ Deploys [BunkerWeb](https://www.bunkerweb.io/) — an NGINX-based Web Applicatio
 
 ## Prerequisites
 
-- `docker_mode: compose` or `docker_mode: swarm` — the role fails validation if `docker_mode: none`
+- `container_mode: compose` or `container_mode: swarm` — the role fails validation if `container_mode: none`
 - At least one entry in `bunkerweb_server_names` that resolves to this host's public IP
 - Port 80 and 443 open in UFW (added automatically by this role)
 - nullmailer role configured (for Let's Encrypt expiry notifications)
@@ -160,7 +160,7 @@ tailscale ip -4   # run this on the server
 
 ## Docker Swarm specifics
 
-When `docker_mode: swarm`, the following differences apply automatically:
+When `container_mode: swarm`, the following differences apply automatically:
 
 | Feature | Compose | Swarm |
 |---|---|---|

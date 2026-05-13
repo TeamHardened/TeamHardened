@@ -1,6 +1,6 @@
 # Role: docker
 
-Installs Docker CE, hardens the Docker daemon, and configures the host for one of three orchestration modes controlled by the `docker_mode` variable.
+Installs Docker CE, hardens the Docker daemon, and configures the host for one of three orchestration modes controlled by the `container_mode` variable.
 
 ## What this role does
 
@@ -11,7 +11,7 @@ Installs Docker CE, hardens the Docker daemon, and configures the host for one o
 5. Deploys a hardened `/etc/docker/daemon.json`
 6. Enables and starts the Docker daemon
 7. Creates the `docker-projects` group and adds admin users to the `docker` group
-8. Delegates to a mode-specific sub-task file based on `docker_mode`
+8. Delegates to a mode-specific sub-task file based on `container_mode`
 
 ## Supported distributions
 
@@ -24,13 +24,13 @@ Installs Docker CE, hardens the Docker daemon, and configures the host for one o
 
 ## Deployment modes
 
-Set `docker_mode` in `group_vars/all.yml` or pass it on the command line (`-e docker_mode=compose`). If it is unset when the playbook runs, you will be prompted to choose.
+Set `container_mode` in `group_vars/all.yml` or pass it on the command line (`-e container_mode=compose`). If it is unset when the playbook runs, you will be prompted to choose.
 
 ### `swarm` — Docker Swarm cluster node
 
 Initializes a new Swarm (if `swarm_role: manager` and no swarm exists) or joins an existing one (if `swarm_role: worker`). Also opens the three ports required for Swarm cluster communication on UFW.
 
-**To switch away from swarm mode:** You must manually run `docker swarm leave --force` before changing `docker_mode`. The playbook cannot safely perform a swarm leave automatically.
+**To switch away from swarm mode:** You must manually run `docker swarm leave --force` before changing `container_mode`. The playbook cannot safely perform a swarm leave automatically.
 
 **To rotate join tokens:**
 ```bash
@@ -45,7 +45,7 @@ Clones each project listed in `docker_projects` into `docker_projects_dir`, crea
 
 ### `none` — Docker only
 
-Docker CE is installed and hardened, but no Swarm or Compose orchestration is configured. Appropriate for build hosts, bastion nodes, or hosts where orchestration is managed manually. To add orchestration later, change `docker_mode` and re-run `--tags docker`.
+Docker CE is installed and hardened, but no Swarm or Compose orchestration is configured. Appropriate for build hosts, bastion nodes, or hosts where orchestration is managed manually. To add orchestration later, change `container_mode` and re-run `--tags docker`.
 
 ## Daemon hardening (daemon.json)
 
@@ -78,9 +78,9 @@ All variables are defined in `group_vars/all.yml`. The role reads them from ther
 
 | Variable | Default | Description |
 |---|---|---|
-| `docker_mode` | *(prompt)* | `swarm`, `compose`, or `none`. Unset triggers an interactive prompt |
+| `container_mode` | *(prompt)* | `swarm`, `compose`, or `none`. Unset triggers an interactive prompt |
 
-### Swarm variables (used only when `docker_mode: swarm`)
+### Swarm variables (used only when `container_mode: swarm`)
 
 | Variable | Default | Description |
 |---|---|---|
@@ -90,7 +90,7 @@ All variables are defined in `group_vars/all.yml`. The role reads them from ther
 | `vault_swarm_manager_token` | vault | Token additional managers use to join. Obtain from manager: `docker swarm join-token manager` |
 | `vault_swarm_manager_addr` | vault | `host:2377` of the manager to join (workers only) |
 
-### Compose variables (used only when `docker_mode: compose`)
+### Compose variables (used only when `container_mode: compose`)
 
 | Variable | Default | Description |
 |---|---|---|
@@ -118,7 +118,7 @@ docker_projects:
 
 ## Firewall note
 
-The `docker` role opens Swarm cluster ports directly via UFW when `docker_mode: swarm`. This is a deliberate deviation from the convention that all firewall rules flow through the `firewall` role — co-locating the rules with the reason they are needed makes it easier to understand and audit the full impact of choosing swarm mode.
+The `docker` role opens Swarm cluster ports directly via UFW when `container_mode: swarm`. This is a deliberate deviation from the convention that all firewall rules flow through the `firewall` role — co-locating the rules with the reason they are needed makes it easier to understand and audit the full impact of choosing swarm mode.
 
 Ports opened in swarm mode, **restricted to inventory hosts only**:
 - TCP 2377 — Swarm cluster management API

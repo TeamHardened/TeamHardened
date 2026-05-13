@@ -3,14 +3,14 @@
 # Role: bunkerweb — NGINX-based Web Application Firewall
 #
 # Deploys the BunkerWeb WAF stack via Docker Compose (or Swarm stack when
-# docker_mode: swarm). Provides OWASP ModSecurity CRS, automatic Let's Encrypt
+# container_mode: swarm). Provides OWASP ModSecurity CRS, automatic Let's Encrypt
 # TLS, DDoS mitigation, bot filtering, CrowdSec integration, and an optional
 # web administration UI.
 #
 # Requirements:
 #   - Docker CE must be installed (docker role, runs before this one)
 #   - UFW must be active (firewall role)
-#   - docker_mode must be 'compose' or 'swarm' (not 'none')
+#   - container_mode must be 'compose' or 'swarm' (not 'none')
 #
 # Backend services connect to the 'bw-services' Docker network and declare
 # their routing config via Docker labels. See README.md for the label pattern.

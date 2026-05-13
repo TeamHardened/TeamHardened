@@ -9,7 +9,7 @@
 #
 # IMPORTANT: Switching FROM swarm mode to compose or none is not automated.
 # You must manually run `docker swarm leave --force` on this host before
-# changing docker_mode. Re-running the playbook will not undo swarm membership.
+# changing container_mode. Re-running the playbook will not undo swarm membership.
 # =============================================================================
 
 # Check whether this node is already participating in a swarm. The LocalNodeState

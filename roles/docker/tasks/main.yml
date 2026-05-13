@@ -8,10 +8,11 @@
 #   openSUSE Leap 16.0           (ansible_os_family: Suse)
 #
 # After installing Docker CE (common to all modes), this role delegates to a
-# mode-specific sub-task file controlled by the docker_mode variable:
-#   mode_swarm.yml   — initialize or join a Docker Swarm cluster
-#   mode_compose.yml — deploy Compose projects with systemd and auto-update
-#   mode_none.yml    — no orchestration; Docker only
+# mode-specific sub-task file controlled by the container_mode variable:
+#   mode_swarm.yml      — initialize or join a Docker Swarm cluster
+#   mode_compose.yml    — deploy Compose projects with systemd and auto-update
+#   mode_kubernetes.yml — configure host as a Kubernetes node (prereqs only)
+#   mode_none.yml       — no orchestration; Docker only
 # =============================================================================
 
 # Load per-OS package names and repository URLs. Each family has a vars/ file
@@ -148,7 +149,7 @@
 # =============================================================================
 # Install Docker CE
 # The docker-compose-plugin is installed for all modes (not just compose) to
-# avoid requiring a re-run if docker_mode changes later. It is a small package.
+# avoid requiring a re-run if container_mode changes later. It is a small package.
 # =============================================================================
 
 - name: Install Docker CE and Compose plugin
@@ -212,18 +213,22 @@
 
 # =============================================================================
 # Mode-specific configuration
-# Dispatch to the appropriate sub-task file based on docker_mode.
-# If docker_mode is not in [swarm, compose, none], Ansible will fail here
-# with a "file not found" error — a useful second safety net after the
+# Dispatch to the appropriate sub-task file based on container_mode.
+# If container_mode is not in [swarm, compose, kubernetes, none], Ansible will
+# fail here with a "file not found" error — a second safety net after the
 # assert in playbook.yml's pre_tasks.
 # =============================================================================
 
-- name: "Configure Docker orchestration mode: {{ docker_mode }}"
-  ansible.builtin.include_tasks: "mode_{{ docker_mode }}.yml"
+- name: "Configure container orchestration mode: {{ container_mode }}"
+  ansible.builtin.include_tasks: "mode_{{ container_mode }}.yml"
 
 # Apply DOCKER-USER iptables chain rules for container egress filtering.
 # Must run after dockerd is started (mode_*.yml starts it) so the DOCKER-USER
-# chain exists. Only active when egress_filtering_enabled: true.
+# chain exists. Skipped for kubernetes mode — pod egress is managed via
+# NetworkPolicy enforced by the CNI plugin, not the DOCKER-USER chain.
+# Only active when egress_filtering_enabled: true.
 - name: Apply Docker container egress rules (DOCKER-USER chain)
   ansible.builtin.include_tasks: egress.yml
-  when: egress_filtering_enabled | bool
+  when:
+    - egress_filtering_enabled | bool
+    - container_mode != 'kubernetes'
