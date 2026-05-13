@@ -1,0 +1,101 @@
+#!/bin/bash
+# /usr/local/sbin/bunkerweb-update.sh
+# Checks for updated BunkerWeb images and restarts the stack only when a new
+# image is available. No-op when images are already up to date.
+# Managed by Ansible — do not edit manually.
+#
+# Version tag in use: {{ bunkerweb_version }}
+# Floating tag examples:
+#   "1.6.1" — pinned, this script will never find an update
+#   "1.6"   — updates within 1.6.x patch releases
+#   "1"     — updates within 1.x minor and patch releases
+
+set -euo pipefail
+
+COMPOSE_FILE="/opt/bunkerweb/docker-compose.yml"
+LOG_FILE="/var/log/bunkerweb-update.log"
+ALERT_EMAIL="{{ alert_email }}"
+FROM_EMAIL="{{ from_email }}"
+
+log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$LOG_FILE"; }
+
+send_alert() {
+    local subject="$1" body="$2"
+    printf '%s\n' "$body" | mail -s "$subject" -a "From: $FROM_EMAIL" "$ALERT_EMAIL" 2>/dev/null || true
+}
+
+log "====== BunkerWeb auto-update check ======"
+
+# Record the current digest of the primary bunkerweb image before pulling.
+# All three images (bunkerweb, bw-scheduler, bw-ui) are released together
+# under the same version tag, so checking one is sufficient to detect a release.
+IMAGE="bunkerity/bunkerweb:{{ bunkerweb_version }}"
+digest_before=$(docker inspect \
+    --format '{{ '{{' }}index .RepoDigests 0{{ '}}' }}' "$IMAGE" 2>/dev/null \
+    || echo "not-yet-pulled")
+
+log "Current digest: ${digest_before}"
+log "Pulling images (tag: {{ bunkerweb_version }})..."
+
+# Pull all images in the stack.
+{% if docker_mode == 'swarm' %}
+# In Swarm mode pull images directly — `docker stack deploy` uses the local
+# daemon's cached image unless the tag's digest has changed.
+for img in \
+    "bunkerity/bunkerweb:{{ bunkerweb_version }}" \
+    "bunkerity/bunkerweb-scheduler:{{ bunkerweb_version }}"{% if bunkerweb_ui_enabled | bool %} \
+    "bunkerity/bunkerweb-ui:{{ bunkerweb_version }}"{% endif %}; do
+    docker pull "$img" 2>&1 | tee -a "$LOG_FILE" || {
+        log "WARN: pull failed for $img — skipping update"
+        exit 0
+    }
+done
+{% else %}
+docker compose -f "$COMPOSE_FILE" pull --quiet 2>&1 | tee -a "$LOG_FILE" || {
+    log "WARN: docker compose pull failed — skipping update"
+    exit 0
+}
+{% endif %}
+
+digest_after=$(docker inspect \
+    --format '{{ '{{' }}index .RepoDigests 0{{ '}}' }}' "$IMAGE" 2>/dev/null \
+    || echo "unknown")
+
+if [[ "$digest_before" == "$digest_after" && "$digest_before" != "not-yet-pulled" ]]; then
+    log "Images up to date ({{ bunkerweb_version }} @ ${digest_after}) — no restart needed"
+    log "====== Done ======"
+    exit 0
+fi
+
+log "New image available: ${digest_before} → ${digest_after}"
+log "Restarting BunkerWeb stack..."
+
+{% if docker_mode == 'swarm' %}
+# docker stack deploy performs a rolling update — services are restarted one
+# by one with the new image, maintaining availability during the update.
+docker stack deploy \
+    --compose-file "$COMPOSE_FILE" \
+    --with-registry-auth \
+    bunkerweb 2>&1 | tee -a "$LOG_FILE"
+{% else %}
+docker compose -f "$COMPOSE_FILE" up -d --remove-orphans \
+    2>&1 | tee -a "$LOG_FILE"
+{% endif %}
+
+log "BunkerWeb updated to ${digest_after}"
+
+send_alert \
+    "{{ alert_email_subject_prefix }} BunkerWeb updated on {{ server_hostname }}" \
+    "BunkerWeb was automatically updated.
+
+Tag    : {{ bunkerweb_version }}
+Before : ${digest_before}
+After  : ${digest_after}
+Server : {{ server_hostname }}
+Time   : $(date)
+Log    : ${LOG_FILE}
+
+To pin this version, set bunkerweb_version to the exact release tag (e.g. 1.6.2)
+in group_vars/all.yml and re-run the bunkerweb role."
+
+log "====== Done — update complete ======"

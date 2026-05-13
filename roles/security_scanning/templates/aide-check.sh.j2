@@ -1,0 +1,50 @@
+#!/bin/bash
+# /usr/local/sbin/aide-check.sh
+# Runs an AIDE file integrity check and emails a report if violations are found.
+# Managed by Ansible — do not edit manually.
+
+set -euo pipefail
+
+ALERT_EMAIL="{{ alert_email }}"
+FROM_EMAIL="{{ from_email }}"
+HOSTNAME_FQDN="{{ server_hostname }}"
+TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S %Z')
+REPORT=$(mktemp)
+trap 'rm -f "$REPORT"' EXIT
+
+echo "AIDE integrity check — $TIMESTAMP" > "$REPORT"
+echo "Host: $HOSTNAME_FQDN" >> "$REPORT"
+echo "" >> "$REPORT"
+
+# aide --check exits 0 (no changes), 1 (changes found), or 2+ (error).
+# We treat both exit 1 and exit 2 as conditions that warrant an alert.
+aide --check 2>&1 >> "$REPORT"
+AIDE_EXIT=$?
+
+if [[ $AIDE_EXIT -ne 0 ]]; then
+    SEVERITY="INTEGRITY VIOLATION"
+    [[ $AIDE_EXIT -ge 2 ]] && SEVERITY="ERROR (exit $AIDE_EXIT)"
+
+    cat <<FOOTER >> "$REPORT"
+
+-----
+To investigate: aide --check 2>&1 | less
+To update the baseline after intentional changes: aide --update
+  then: mv {{ aide_db_new_path }} {{ aide_db_path }}
+FOOTER
+
+    # Emit a one-line syslog notification so the webhook pipeline (syslog-ng)
+    # can deliver an instant alert to Slack/Discord. The full report is sent
+    # by email below — the logger call is a quick heads-up only.
+    logger -t security-scan -p daemon.crit \
+        "{{ alert_email_subject_prefix }} AIDE $SEVERITY on $HOSTNAME_FQDN (exit $AIDE_EXIT)"
+
+    mail -s "{{ alert_email_subject_prefix }} AIDE $SEVERITY on $HOSTNAME_FQDN" \
+         -a "From: $FROM_EMAIL" \
+         "$ALERT_EMAIL" < "$REPORT"
+
+    echo "[${TIMESTAMP}] AIDE alert sent (exit $AIDE_EXIT)"
+    exit $AIDE_EXIT
+fi
+
+echo "[${TIMESTAMP}] AIDE check: clean — no violations"

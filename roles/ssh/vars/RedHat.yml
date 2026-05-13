@@ -1,0 +1,24 @@
+---
+# OS-specific variables for the ssh role on Rocky Linux 9 and AlmaLinux 9.
+
+# Package that provides the OpenSSH server daemon.
+ssh_package: openssh-server
+
+# Package that provides the Google Authenticator PAM module for TOTP 2FA.
+# On RHEL-family systems this package lives in the EPEL repository.
+# The task file enables EPEL before attempting to install this package.
+totp_package: google-authenticator-libpam
+
+# Path to the main sshd configuration file.
+sshd_config_path: /etc/ssh/sshd_config
+
+# Directory for sshd config drop-in snippets. OpenSSH on RHEL 9 supports
+# the sshd_config.d include mechanism. Cloud images may place permissive
+# snippets here that this role removes to ensure the hardened config wins.
+sshd_config_dir: /etc/ssh/sshd_config.d
+
+# PAM configuration file for the sshd service.
+pam_sshd_path: /etc/pam.d/sshd
+
+# Systemd service unit name. RHEL-family systems name the service "sshd".
+sshd_service: sshd

@@ -1,0 +1,11 @@
+---
+# OS-specific variables for the logging role on openSUSE Leap.
+# syslog-ng is already the default syslog daemon on openSUSE.
+
+auth_log_path: /var/log/secure
+syslog_messages_path: /var/log/messages
+
+syslog_ng_package: syslog-ng
+syslog_ng_service: syslog-ng
+
+syslog_group: root

@@ -1,0 +1,262 @@
+---
+# =============================================================================
+# Role: firewall | Task: egress.yml
+# Applies outbound (egress) UFW allow rules from firewall_egress_allow, then
+# auto-injects rules for every enabled optional service. Auto-injection is
+# skipped for any service that already has a manual entry in
+# firewall_egress_allow, so operators can override destination or port without
+# fighting the automation.
+#
+# Auto-injected services (process name → enable condition):
+#   smtp_relay        — always, non-protonmail (port/dest from alert_smtp_provider)
+#   protonmail_bridge — alert_smtp_provider: protonmail (Bridge is a host process)
+#   syslog_remote     — syslog_remote_host is non-empty
+#   webhook         — webhook_enabled: true
+#   clamav_updates  — clamav_enabled + scanning_enabled: true
+#   rkhunter_updates — rkhunter_enabled + scanning_enabled: true
+#   tailscale       — tailscale_enabled: true
+#   docker_swarm    — docker_mode: swarm (per inventory peer)
+#   glusterfs       — storage_enabled: true (per inventory peer)
+#
+# docker_user entries in firewall_egress_allow are intentionally skipped here —
+# they are written to the DOCKER-USER iptables chain by roles/docker/tasks/
+# egress.yml after dockerd has started (UFW's outgoing deny does not affect
+# container traffic, which travels via the FORWARD chain, not OUTPUT).
+#
+# Called from main.yml when egress_filtering_enabled: true.
+# =============================================================================
+
+# Allow loopback unconditionally. Blocking lo output breaks unix-socket
+# communication, systemd notification paths, and any service that connects
+# to localhost before routing to an external address.
+- name: Allow all outbound on loopback (required for local IPC)
+  community.general.ufw:
+    rule: allow
+    direction: out
+    interface: lo
+    comment: "Egress: loopback"
+
+# Apply all entries from firewall_egress_allow, skipping docker_user entries
+# (those go to the DOCKER-USER iptables chain, not UFW).
+# dest: "any" is passed as omit so UFW generates "to any" rather than
+# "to any to any", which produces a cleaner `ufw status` display.
+- name: Apply host egress allow rules from firewall_egress_allow
+  community.general.ufw:
+    rule: allow
+    direction: out
+    port: "{{ item.port | string }}"
+    proto: "{{ item.proto }}"
+    to_ip: "{{ item.dest if item.dest != 'any' else omit }}"
+    comment: "Egress: {{ item.comment }}"
+  loop: "{{ firewall_egress_allow | selectattr('process', '!=', 'docker_user') | list }}"
+  loop_control:
+    label: "{{ item.process }}/{{ item.proto }}/{{ item.port }}"
+
+# =============================================================================
+# Auto-generated per-feature egress rules
+#
+# Each block below injects rules automatically when its feature is enabled,
+# provided no entries with that process name already exist in
+# firewall_egress_allow. When a manual entry exists, auto-injection is skipped
+# entirely — the operator's explicit entry takes precedence (e.g. locked to
+# a specific destination IP rather than "any").
+# =============================================================================
+
+# nullmailer always runs; its SMTP egress target is derived from
+# alert_smtp_provider. For protonmail, nullmailer connects to the Bridge on
+# localhost (no outbound UFW rule needed for that leg) — but the Bridge itself
+# is a native host process (systemd service) that connects to Proton's API
+# servers over HTTPS, which does need an outbound rule (see block below).
+- name: Auto-add SMTP relay egress rules (derived from alert_smtp_provider)
+  when:
+    - alert_smtp_provider != 'protonmail'
+    - (firewall_egress_allow | selectattr('process', 'equalto', 'smtp_relay') | list | length) == 0
+  block:
+    - name: Resolve SMTP relay port and destination from alert_smtp_provider
+      ansible.builtin.set_fact:
+        _smtp_egress_port: >-
+          {%- if alert_smtp_provider == 'fastmail' -%}465
+          {%- elif alert_smtp_provider == 'custom' -%}{{ alert_smtp_port | int }}
+          {%- else -%}587{%- endif -%}
+        _smtp_egress_dest: >-
+          {%- if alert_smtp_provider == 'gmail' -%}smtp.gmail.com
+          {%- elif alert_smtp_provider == 'outlook' -%}smtp-mail.outlook.com
+          {%- elif alert_smtp_provider == 'fastmail' -%}smtp.fastmail.com
+          {%- elif alert_smtp_provider == 'custom' -%}{{ alert_smtp_host }}
+          {%- else -%}{%- endif -%}
+
+    - name: Add SMTP relay egress UFW rule
+      community.general.ufw:
+        rule: allow
+        direction: out
+        port: "{{ _smtp_egress_port | string }}"
+        proto: tcp
+        to_ip: "{{ _smtp_egress_dest if _smtp_egress_dest | length > 0 else omit }}"
+        comment: "Egress: nullmailer SMTP ({{ alert_smtp_provider }}) [auto:smtp_relay]"
+      when: _smtp_egress_dest | length > 0
+
+# Proton Mail Bridge is a native host process (systemd service, not a container)
+# that connects to Proton's API servers over HTTPS to relay mail. Its outbound
+# TCP 443 goes through UFW's OUTPUT chain and must be explicitly allowed.
+# nullmailer→Bridge traffic is loopback-only and already covered above.
+- name: Auto-add Proton Mail Bridge egress rule (alert_smtp_provider=protonmail)
+  community.general.ufw:
+    rule: allow
+    direction: out
+    port: "443"
+    proto: tcp
+    comment: "Egress: Proton Mail Bridge → Proton API [auto:protonmail_bridge]"
+  when:
+    - alert_smtp_provider == 'protonmail'
+    - (firewall_egress_allow | selectattr('process', 'equalto', 'protonmail_bridge') | list | length) == 0
+
+# syslog-ng remote TLS forwarding — when syslog_remote_host is configured,
+# TCP 6514 (or syslog_remote_port) must be open to that specific host.
+- name: Auto-add remote syslog TLS egress rule (from syslog_remote_host)
+  community.general.ufw:
+    rule: allow
+    direction: out
+    port: "{{ syslog_remote_port | string }}"
+    proto: tcp
+    to_ip: "{{ syslog_remote_host }}"
+    comment: "Egress: remote syslog TLS → {{ syslog_remote_host }} [auto:syslog_remote]"
+  when:
+    - syslog_remote_host | default('') | length > 0
+    - (firewall_egress_allow | selectattr('process', 'equalto', 'syslog_remote') | list | length) == 0
+
+# syslog-ng webhook http() destination makes outbound HTTPS (TCP 443) calls
+# to Slack/Discord/generic endpoints. Destinations are derived from the type
+# field of each webhook_targets entry:
+#   slack   → hooks.slack.com
+#   discord → discord.com
+#   generic → any  (hostname not known at deploy time)
+# If any generic target is present, a single dest:any rule covers all targets.
+# UFW resolves hostnames to IPs at rule-apply time; re-run the playbook if
+# a provider's IPs change (Slack and Discord use Cloudflare/Akamai CDNs).
+- name: Auto-add webhook HTTPS egress rules (webhook_enabled=true)
+  when:
+    - webhook_enabled | bool
+    - webhook_targets | length > 0
+    - (firewall_egress_allow | selectattr('process', 'equalto', 'webhook') | list | length) == 0
+  block:
+    - name: Derive webhook egress destinations from webhook_targets types
+      ansible.builtin.set_fact:
+        _webhook_egress_dests: >-
+          {{ (webhook_targets | selectattr('type', 'equalto', 'generic') | list | length > 0)
+             | ternary(
+                 ['any'],
+                 ((webhook_targets | selectattr('type', 'equalto', 'slack')   | list | length > 0) | ternary(['hooks.slack.com'], []))
+                 + ((webhook_targets | selectattr('type', 'equalto', 'discord') | list | length > 0) | ternary(['discord.com'], []))
+               ) }}
+
+    - name: Add webhook HTTPS egress UFW rule per destination
+      community.general.ufw:
+        rule: allow
+        direction: out
+        port: "443"
+        proto: tcp
+        to_ip: "{{ item if item != 'any' else omit }}"
+        comment: "Egress: webhook HTTPS → {{ item }} [auto:webhook]"
+      loop: "{{ _webhook_egress_dests }}"
+
+# freshclam fetches ClamAV virus database updates from database.clamav.net
+# via HTTPS. Without this rule, signatures go stale and clamdscan silently
+# reports an outdated database.
+- name: Auto-add ClamAV freshclam egress rule (clamav_enabled=true)
+  community.general.ufw:
+    rule: allow
+    direction: out
+    port: "443"
+    proto: tcp
+    comment: "Egress: ClamAV freshclam signature updates [auto:clamav_updates]"
+  when:
+    - clamav_enabled | bool
+    - scanning_enabled | bool
+    - (firewall_egress_allow | selectattr('process', 'equalto', 'clamav_updates') | list | length) == 0
+
+# rkhunter --update fetches its hash database from rkhunter.sourceforge.net
+# via HTTPS. Database updates are typically run weekly via cron; this rule
+# ensures the update cronjob is not silently blocked.
+- name: Auto-add rkhunter database update egress rule (rkhunter_enabled=true)
+  community.general.ufw:
+    rule: allow
+    direction: out
+    port: "443"
+    proto: tcp
+    comment: "Egress: rkhunter database updates [auto:rkhunter_updates]"
+  when:
+    - rkhunter_enabled | bool
+    - scanning_enabled | bool
+    - (firewall_egress_allow | selectattr('process', 'equalto', 'rkhunter_updates') | list | length) == 0
+
+# Tailscale requires:
+#   UDP 41641 — WireGuard peer traffic (direct or via DERP relay)
+#   TCP 443   — coordination server (login.tailscale.com)
+- name: Auto-add Tailscale egress rules (tailscale_enabled=true)
+  community.general.ufw:
+    rule: allow
+    direction: out
+    port: "{{ item.port | string }}"
+    proto: "{{ item.proto }}"
+    comment: "Egress: {{ item.comment }} [auto:tailscale]"
+  loop:
+    - { proto: udp, port: 41641, comment: "Tailscale WireGuard peers" }
+    - { proto: tcp, port: 443,   comment: "Tailscale coordination server" }
+  when:
+    - tailscale_enabled | bool
+    - (firewall_egress_allow | selectattr('process', 'equalto', 'tailscale') | list | length) == 0
+
+# Docker Swarm requires inter-node reachability on:
+#   TCP 2377 — manager API (cluster management traffic)
+#   TCP+UDP 7946 — node gossip (node health, service discovery)
+#   UDP 4789 — VXLAN overlay network (container-to-container across nodes)
+# Rules are scoped to inventory peer IPs rather than opened to any destination.
+- name: Auto-add Docker Swarm egress rules per inventory peer (docker_mode=swarm)
+  community.general.ufw:
+    rule: allow
+    direction: out
+    port: "{{ item.1.port | string }}"
+    proto: "{{ item.1.proto }}"
+    to_ip: "{{ hostvars[item.0]['ansible_host'] | default(item.0) }}"
+    comment: "Egress: {{ item.1.comment }} → {{ item.0 }} [auto:swarm]"
+  loop: >-
+    {{ (groups['all'] | reject('equalto', inventory_hostname) | list)
+       | product([
+           {'proto': 'tcp', 'port': 2377, 'comment': 'Swarm manager API'},
+           {'proto': 'tcp', 'port': 7946, 'comment': 'Swarm gossip TCP'},
+           {'proto': 'udp', 'port': 7946, 'comment': 'Swarm gossip UDP'},
+           {'proto': 'udp', 'port': 4789, 'comment': 'Swarm VXLAN overlay'}
+         ]) | list }}
+  loop_control:
+    label: "{{ item.1.comment }} → {{ item.0 }}"
+  when:
+    - docker_mode == 'swarm'
+    - (firewall_egress_allow | selectattr('process', 'equalto', 'docker_swarm') | list | length) == 0
+
+# GlusterFS requires:
+#   TCP 24007 (storage_gluster_port)  — management and daemon communication
+#   TCP 49152:49251 (brick port range) — brick data replication between nodes
+# Rules are scoped to inventory peer IPs.
+- name: Set GlusterFS port list for egress rule generation
+  ansible.builtin.set_fact:
+    _glusterfs_egress_ports:
+      - { port: "{{ storage_gluster_port }}", comment: "GlusterFS management" }
+      - { port: "{{ storage_brick_port_start }}:{{ storage_brick_port_end }}", comment: "GlusterFS brick data" }
+  when: storage_enabled | bool
+
+- name: Auto-add GlusterFS egress rules per inventory peer (storage_enabled=true)
+  community.general.ufw:
+    rule: allow
+    direction: out
+    port: "{{ item.1.port | string }}"
+    proto: tcp
+    to_ip: "{{ hostvars[item.0]['ansible_host'] | default(item.0) }}"
+    comment: "Egress: {{ item.1.comment }} → {{ item.0 }} [auto:glusterfs]"
+  loop: >-
+    {{ (groups['all'] | reject('equalto', inventory_hostname) | list)
+       | product(_glusterfs_egress_ports) | list }}
+  loop_control:
+    label: "{{ item.1.comment }} → {{ item.0 }}"
+  when:
+    - storage_enabled | bool
+    - (firewall_egress_allow | selectattr('process', 'equalto', 'glusterfs') | list | length) == 0

@@ -1,0 +1,53 @@
+---
+# =============================================================================
+# Role: auditd — Linux Audit daemon, comprehensive syscall rules, and
+# audisp-syslog integration for remote log forwarding.
+#
+# What this role does:
+#   1. Installs auditd and the audisp plugins package
+#   2. Deploys a hardened auditd.conf configuration
+#   3. Deploys comprehensive audit rules covering identity changes, privilege
+#      escalation, kernel module loading, network config, and more
+#   4. Configures the audisp-syslog plugin to forward audit events to rsyslog
+#      (which then optionally forwards to a remote server via the logging role)
+#   5. Ensures auditd is enabled and running
+#
+# Why auditd matters:
+#   auditd is the Linux kernel's built-in audit subsystem. Unlike application-
+#   level logging (which a compromised application can suppress), kernel audit
+#   records are written by the kernel itself before control returns to userspace.
+#   An attacker who gains root on the system can delete /var/log/audit/audit.log,
+#   but they cannot prevent the kernel from having generated the records — and
+#   if those records have already been forwarded to a remote server via rsyslog,
+#   the attacker cannot erase the evidence of their intrusion.
+#
+# Tag: auditd (run standalone with: --tags auditd)
+# =============================================================================
+
+# Load distribution-specific variables (package names, config paths, service
+# name). The vars/ directory contains one file per ansible_os_family value.
+# This pattern keeps the task files family-agnostic.
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+- name: Install auditd packages
+  ansible.builtin.include_tasks: install.yml
+
+- name: Configure auditd daemon and audit rules
+  ansible.builtin.include_tasks: configure.yml
+
+- name: Configure audisp-syslog plugin
+  ansible.builtin.include_tasks: audisp.yml
+
+# -------------------------------------------------------------------------
+# Enable and start auditd
+# auditd must be managed by systemd's special handling — on some distros
+# (notably RHEL-family), systemd has a built-in "auditd" handler that sends
+# SIGTERM rather than restarting the service, which is why we always use
+# the systemd module rather than the service module for auditd.
+# -------------------------------------------------------------------------
+- name: Enable and start auditd at boot
+  ansible.builtin.systemd:
+    name: "{{ auditd_service }}"
+    state: started
+    enabled: true

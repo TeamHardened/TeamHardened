@@ -1,0 +1,32 @@
+---
+# =============================================================================
+# /dev/shm — shared memory hardening
+#
+# /dev/shm is a tmpfs (RAM-backed) filesystem used for POSIX shared memory
+# (shm_open, mmap). On an unprotected system, an attacker who gains code
+# execution can write a binary to /dev/shm and execute it from there —
+# bypassing noexec restrictions on other filesystems and avoiding disk writes
+# that might be caught by intrusion detection.
+#
+# Options applied:
+#   nosuid — SUID/SGID bits on files in /dev/shm are ignored. Prevents
+#            privilege escalation via SUID binaries staged in shared memory.
+#   nodev  — Device files in /dev/shm are ignored. Prevents attackers from
+#            creating raw device nodes for direct hardware access.
+#   noexec — Files in /dev/shm cannot be executed directly. The primary
+#            protection: eliminates shared memory as a code staging area.
+#
+# NOTE: This mount is remounted in place — running processes with open
+# file descriptors into /dev/shm are not affected. The restriction takes
+# effect for any new files created after the remount.
+# =============================================================================
+
+- name: Harden /dev/shm mount options (noexec, nosuid, nodev)
+  ansible.posix.mount:
+    path: /dev/shm
+    src: tmpfs
+    fstype: tmpfs
+    opts: defaults,noexec,nosuid,nodev
+    state: mounted
+  # state: mounted updates /etc/fstab and remounts the filesystem if the
+  # current options differ. Idempotent: a no-op if options are already correct.

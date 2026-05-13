@@ -1,0 +1,71 @@
+---
+# =============================================================================
+# Shared: clone project repos and set ownership.
+#
+# Called from mode_compose.yml (runs on all hosts) and mode_swarm_projects.yml
+# (runs once on the manager via apply: {run_once: true, delegate_to: ...}).
+#
+# The caller supplies `docker_projects` — either the full list (compose mode)
+# or the sidecar or stack subset (swarm mode).
+# =============================================================================
+
+# setgid (02775) means newly created files and subdirectories inherit the
+# docker-projects group. Group members can collaborate on project files
+# without needing sudo or manually chgrp-ing each new file.
+- name: Create docker-projects shared directory
+  ansible.builtin.file:
+    path: "{{ docker_projects_dir }}"
+    state: directory
+    owner: root
+    group: docker-projects
+    mode: "02775"
+
+# git is required to clone and update project repositories. Not installed
+# by default on minimal server images.
+- name: Install git
+  ansible.builtin.package:
+    name: git
+    state: present
+
+# Clone on first run; pull on subsequent runs. force: false ensures that
+# locally modified files (e.g. .env overrides) are not overwritten.
+- name: Clone or update each docker project repository
+  ansible.builtin.git:
+    repo: "{{ item.repo }}"
+    dest: "{{ docker_projects_dir }}/{{ item.name }}"
+    version: "{{ item.branch | default('main') }}"
+    force: false
+    update: true
+  loop: "{{ docker_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: docker_projects | length > 0
+
+- name: Set group ownership on project directories
+  ansible.builtin.file:
+    path: "{{ docker_projects_dir }}/{{ item.name }}"
+    state: directory
+    owner: root
+    group: docker-projects
+    mode: "02775"
+    recurse: true
+  loop: "{{ docker_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: docker_projects | length > 0
+
+# Default ACL ensures group members have rwx on all future files and
+# subdirectories, not just those created by root.
+- name: Set default ACL for docker-projects group on project directories
+  ansible.posix.acl:
+    path: "{{ docker_projects_dir }}/{{ item.name }}"
+    entity: docker-projects
+    etype: group
+    permissions: rwx
+    recursive: true
+    default: true
+    state: present
+  loop: "{{ docker_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: docker_projects | length > 0

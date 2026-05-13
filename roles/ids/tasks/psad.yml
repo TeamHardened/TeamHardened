@@ -1,0 +1,120 @@
+---
+# =============================================================================
+# PSAD — Port Scan Attack Detector
+#
+# PSAD reads iptables DROP log lines (written to kern facility) and correlates
+# them into scan signatures. It tracks per-source packet counts, infers the
+# scan type (SYN scan, UDP scan, XMAS scan, etc.) and scores the scan into one
+# of five danger levels. At the configured threshold it auto-blocks the scanner
+# by inserting an iptables DROP rule.
+#
+# Why PSAD complements the firewall:
+#   The firewall's default-deny posture drops packets to all non-allowed ports
+#   silently. PSAD turns those silent drops into intelligence: each drop is
+#   evidence that a remote host is probing for open ports. Without PSAD,
+#   port scans are invisible in the logs. With PSAD, they trigger alerts and
+#   automatic bans at configurable danger levels.
+#
+# Prerequisite: iptables must LOG dropped packets with a recognisable prefix.
+# This task installs the LOG rules for the INPUT and FORWARD chains.
+#
+# Note: psad_available is set per-distribution in vars/*.yml. This task file
+# is only included when psad_available is true (Debian/Ubuntu).
+# =============================================================================
+
+- name: Install PSAD
+  ansible.builtin.package:
+    name: "{{ psad_package }}"
+    state: present
+
+# Ensure the directory for persisted iptables rules exists. iptables-persistent
+# (Debian) or iptables-services (RHEL) restores these rules at boot.
+- name: Ensure iptables rules directory exists
+  ansible.builtin.file:
+    path: "{{ iptables_rules_v4_path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Install the package that persists iptables rules across reboots.
+# Without persistence, the LOG rules added below would be lost on reboot and
+# PSAD would stop receiving iptables drop events.
+- name: Install iptables persistence package
+  ansible.builtin.package:
+    name: "{{ iptables_persist_package }}"
+    state: present
+  environment:
+    # Suppress debconf prompts — iptables-persistent asks whether to save
+    # current rules during install; we manage rules ourselves.
+    DEBIAN_FRONTEND: noninteractive
+
+# Add a LOG rule to the INPUT chain for packets that have not been accepted by
+# earlier rules. Because the firewall's default policy is DROP, these are the
+# packets that will ultimately be dropped — exactly what PSAD needs to see.
+#
+# The LOG target copies the packet header to the kernel log (kern facility)
+# with the PSAD_BLOCK prefix. PSAD watches kern.log for lines with this prefix.
+# Using a unique prefix allows PSAD (and grep) to distinguish PSAD-relevant
+# log lines from other kernel messages.
+#
+# ansible.posix.iptables is idempotent: it checks for an existing rule with
+# identical parameters before inserting. Re-running the playbook will not
+# create duplicate LOG rules.
+- name: Enable iptables INPUT chain logging for PSAD
+  ansible.posix.iptables:
+    chain: INPUT
+    jump: LOG
+    log_prefix: "PSAD_BLOCK: "
+    log_level: warning
+    state: present
+
+# FORWARD chain: log packets routed through this host (relevant if the server
+# also acts as a gateway or runs containers with bridged networking).
+- name: Enable iptables FORWARD chain logging for PSAD
+  ansible.posix.iptables:
+    chain: FORWARD
+    jump: LOG
+    log_prefix: "PSAD_BLOCK: "
+    log_level: warning
+    state: present
+
+# Persist the iptables rules so they survive a reboot. iptables-save writes
+# the current in-memory ruleset to the file that iptables-persistent/
+# iptables-services restores at boot. The shell: module is used here because
+# there is no idempotent Ansible module for iptables-save. changed_when: false
+# because saving is always safe and should not register as a "change".
+- name: Persist iptables rules for PSAD logging
+  ansible.builtin.shell: >
+    iptables-save > {{ iptables_rules_v4_path }}
+  changed_when: false
+
+# Deploy the PSAD configuration file. Key settings:
+#   EMAIL_ADDRESSES — where to send scan alerts
+#   ENABLE_AUTO_IDS — automatically block scanners that reach the threshold
+#   AUTO_IDS_DANGER_LEVEL — the minimum danger level that triggers auto-block
+#   PSAD_CHECK_INTERVAL — how often PSAD re-evaluates accumulated drops (15s)
+- name: Deploy PSAD configuration
+  ansible.builtin.template:
+    src: psad.conf.j2
+    dest: "{{ psad_conf_path }}"
+    owner: root
+    group: root
+    mode: "0640"    # 0640 — psad.conf may reference sensitive paths; only
+                    # root should read it
+  notify: Restart psad
+
+# Update PSAD's internal signature database. psad --sig-update downloads
+# fresh signatures from cipherdyne.org. changed_when: false because the
+# signature file timestamp changes on every run regardless of content change.
+- name: Update PSAD signatures
+  ansible.builtin.command: psad --sig-update
+  changed_when: false
+  failed_when: false    # Non-fatal — the bundled signatures work without update;
+                        # failure here typically means no internet access
+
+- name: Enable and start PSAD
+  ansible.builtin.service:
+    name: "{{ psad_service }}"
+    state: started
+    enabled: true

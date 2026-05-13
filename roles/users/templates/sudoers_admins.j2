@@ -1,0 +1,22 @@
+# /etc/sudoers.d/admins
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+#
+# Grant full sudo access to the {{ admin_group }} group.
+# PASSWD is required — passwordless sudo (NOPASSWD) is intentionally absent.
+# Requiring a password provides a speed bump that slows down an attacker who
+# has gained shell access with a stolen SSH key but does not know the password.
+#
+# All sudo sessions are logged with full I/O capture (commands in, output out).
+# Logs are in /var/log/sudo-io/<username>/ and /var/log/sudo.log.
+# These logs are append-only from the perspective of admins — removing them
+# requires root, which itself generates an audit record.
+
+# Log command input and output for every sudo session
+Defaults:%{{ admin_group }}    log_input
+Defaults:%{{ admin_group }}    log_output
+Defaults:%{{ admin_group }}    logfile=/var/log/sudo.log
+Defaults:%{{ admin_group }}    iolog_dir=/var/log/sudo-io/%{user}
+Defaults:%{{ admin_group }}    log_host
+
+# Grant full privileges to the admin group
+%{{ admin_group }}    ALL=(ALL:ALL) ALL

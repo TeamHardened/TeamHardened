@@ -1,0 +1,165 @@
+---
+# Removes all GUI packages and configuration deployed by this role.
+# Called from main.yml when gui_enabled: false.
+#
+# All tasks are idempotent against a server where the GUI was never installed:
+# stopping a non-existent service, removing an absent package, and deleting a
+# missing file all succeed without error.
+
+# Stop remote access services before removing their packages.
+# failed_when: false because xrdp or TigerVNC may never have been installed
+# (only one remote access method is active at a time).
+- name: Stop and disable xrdp
+  ansible.builtin.systemd:
+    name: xrdp
+    state: stopped
+    enabled: false
+  failed_when: false
+
+- name: Stop and disable xrdp-sesman
+  ansible.builtin.systemd:
+    name: xrdp-sesman
+    state: stopped
+    enabled: false
+  failed_when: false
+
+- name: Stop and disable TigerVNC server
+  ansible.builtin.systemd:
+    name: "tigervncserver@:1"
+    state: stopped
+    enabled: false
+  failed_when: false
+
+- name: Stop and disable display manager
+  ansible.builtin.systemd:
+    name: "{{ gui_display_manager_package }}"
+    state: stopped
+    enabled: false
+  failed_when: false
+
+# Remove all packages this role may have installed across all remote access
+# modes, regardless of which mode was active. state: absent on a package that
+# is not installed produces no change.
+- name: Remove GUI packages (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: >-
+      {{ gui_xfce_packages
+         + gui_xrdp_packages
+         + gui_tigervnc_packages
+         + [gui_display_manager_package] }}
+    state: absent
+    purge: true       # remove package config files from /etc alongside binaries
+    autoremove: true  # remove dependencies no longer needed by any other package
+  when: ansible_os_family == 'Debian'
+
+- name: Remove GUI packages (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: >-
+      {{ gui_xfce_packages
+         + gui_xrdp_packages
+         + gui_tigervnc_packages
+         + [gui_display_manager_package] }}
+    state: absent
+    autoremove: true
+  when: ansible_os_family == 'RedHat'
+
+- name: Remove GUI packages (openSUSE)
+  community.general.zypper:
+    name: >-
+      {{ gui_xfce_packages
+         + gui_xrdp_packages
+         + gui_tigervnc_packages
+         + [gui_display_manager_package] }}
+    state: absent
+    clean_deps: true  # remove dependencies no longer needed by any other package
+  when: ansible_os_family == 'Suse'
+
+# Remove configuration files deployed by this role's templates.
+- name: Remove xrdp configuration files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/xrdp/xrdp.ini
+    - /etc/xrdp/sesman.ini
+    - /etc/xrdp/startwm.sh
+
+# Remove AppArmor profiles deployed for xrdp (Debian/Ubuntu only;
+# SELinux policy on RHEL/SUSE is removed with the package).
+- name: Remove xrdp AppArmor profiles
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ gui_apparmor_profiles }}"
+  when:
+    - ansible_os_family == 'Debian'
+    - gui_apparmor_profiles is defined
+
+# Remove fail2ban jail for remote access brute-force protection.
+- name: Remove fail2ban GUI jail configuration
+  ansible.builtin.file:
+    path: /etc/fail2ban/jail.d/gui-remote.local
+    state: absent
+  notify: Reload fail2ban
+
+# Remove UFW rules for both xrdp and VNC ports. Attempt both regardless of
+# which remote access mode was previously active — removing a non-existent
+# rule is a no-op on current UFW versions.
+- name: Remove UFW rule for xrdp port
+  community.general.ufw:
+    rule: allow
+    port: "{{ gui_rdp_port | string }}"
+    proto: tcp
+    state: absent
+
+- name: Remove UFW rule for VNC port
+  community.general.ufw:
+    rule: allow
+    port: "{{ gui_vnc_port | string }}"
+    proto: tcp
+    state: absent
+
+# Re-initialise the AIDE file integrity baseline. Removing XFCE and xrdp
+# packages changes hundreds of tracked files; without a new baseline the next
+# daily AIDE check reports them as removals and fires false-positive alerts.
+#
+# DB path and init command differ by distro — inlined here to avoid a
+# cross-role variable dependency on security_scanning/vars/*.yml.
+# Only runs when AIDE is enabled and a baseline database already exists
+# (i.e. the security_scanning role has previously run on this host).
+- name: Check whether AIDE baseline database exists
+  ansible.builtin.stat:
+    path: "{{ _aide_db_path }}"
+  register: _gui_remove_aide_db
+  vars:
+    _aide_db_path: "{{ '/var/lib/aide/aide.db.gz' if ansible_os_family == 'RedHat' else '/var/lib/aide/aide.db' }}"
+  when:
+    - aide_enabled | bool
+    - scanning_enabled | bool
+
+- name: Re-initialise AIDE baseline (may take several minutes)
+  ansible.builtin.command: "{{ _aide_init_cmd }}"
+  vars:
+    _aide_init_cmd: "{{ 'aideinit --yes' if ansible_os_family == 'Debian' else 'aide --init' }}"
+  when:
+    - aide_enabled | bool
+    - scanning_enabled | bool
+    - _gui_remove_aide_db.stat.exists
+  changed_when: true
+  async: 1800
+  poll: 30
+
+# aideinit (Debian) moves the database into place automatically.
+# On RHEL and SUSE, aide --init writes to a .new path that must be moved.
+- name: Activate new AIDE database (non-Debian)
+  ansible.builtin.command: "mv {{ _aide_db_new_path }} {{ _aide_db_path }}"
+  vars:
+    _aide_db_path:     "{{ '/var/lib/aide/aide.db.gz'     if ansible_os_family == 'RedHat' else '/var/lib/aide/aide.db' }}"
+    _aide_db_new_path: "{{ '/var/lib/aide/aide.db.new.gz' if ansible_os_family == 'RedHat' else '/var/lib/aide/aide.db.new' }}"
+  when:
+    - aide_enabled | bool
+    - scanning_enabled | bool
+    - _gui_remove_aide_db.stat.exists
+    - ansible_os_family != 'Debian'
+  changed_when: true
+  failed_when: false

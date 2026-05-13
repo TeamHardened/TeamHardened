@@ -1,0 +1,80 @@
+---
+# =============================================================================
+# Install Restic and deploy the repository credentials.
+#
+# /etc/restic/ holds two root-only files:
+#   env      — repository URI and cloud credentials (sourced by systemd units)
+#   password — the repository passphrase (referenced by RESTIC_PASSWORD_FILE)
+#
+# Both files are mode 0600 owned by root. They must never be world-readable
+# because the passphrase grants full access to decrypt every backup snapshot.
+# =============================================================================
+
+# --- Debian/Ubuntu ---
+
+- name: Install restic (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: "{{ restic_packages }}"
+    state: present
+  when: ansible_os_family == 'Debian'
+
+# --- RHEL/Rocky/AlmaLinux ---
+
+# restic lives in EPEL. epel-release is idempotent — already installed is a no-op.
+- name: Enable EPEL repository (required for restic on RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: epel-release
+    state: present
+  when: ansible_os_family == 'RedHat'
+
+- name: Install restic (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: "{{ restic_packages }}"
+    state: present
+  when: ansible_os_family == 'RedHat'
+
+# --- SUSE/openSUSE ---
+
+- name: Install restic (SUSE/openSUSE)
+  community.general.zypper:
+    name: "{{ restic_packages }}"
+    state: present
+  when: ansible_os_family == 'Suse'
+
+# --- Credentials directory ---
+
+- name: Create /etc/restic credentials directory
+  ansible.builtin.file:
+    path: /etc/restic
+    state: directory
+    owner: root
+    group: root
+    # 0700: only root can list or read this directory. Credentials inside
+    # must never be readable by admin users — they grant access to all backups.
+    mode: "0700"
+
+- name: Deploy Restic environment file (repository URI and cloud credentials)
+  ansible.builtin.template:
+    src: restic-env.j2
+    dest: /etc/restic/env
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Deploy Restic repository passphrase file
+  ansible.builtin.copy:
+    content: "{{ vault_backup_restic_password }}"
+    dest: /etc/restic/password
+    owner: root
+    group: root
+    mode: "0600"
+  # no_log prevents the passphrase appearing in Ansible output or logs
+  no_log: true
+
+- name: Deploy backup script
+  ansible.builtin.template:
+    src: restic-backup.sh.j2
+    dest: /usr/local/sbin/restic-backup.sh
+    owner: root
+    group: root
+    mode: "0750"

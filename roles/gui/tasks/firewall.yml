@@ -1,0 +1,24 @@
+---
+# Open the remote access port in UFW.
+#
+# This task only runs when gui_open_remote_port: true — which exposes the
+# RDP or VNC port to the public internet. The strongly preferred alternative
+# is Tailscale (tailscale_enabled: true) with gui_open_remote_port: false.
+
+- name: Open RDP port in UFW
+  community.general.ufw:
+    rule: allow
+    port: "{{ gui_rdp_port | string }}"
+    proto: tcp
+    # The comment is intentionally alarming — it appears in `ufw status` and
+    # serves as a reminder that this port is publicly exposed.
+    comment: "xrdp (RDP) — PUBLIC: use Tailscale instead if possible"
+  when: gui_remote_access == 'xrdp'
+
+- name: Open VNC port in UFW
+  community.general.ufw:
+    rule: allow
+    port: "{{ gui_vnc_port | string }}"
+    proto: tcp
+    comment: "TigerVNC — PUBLIC: use SSH tunnel or Tailscale instead"
+  when: gui_remote_access == 'tigervnc'

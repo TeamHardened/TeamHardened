@@ -1,0 +1,61 @@
+---
+# =============================================================================
+# Role: webhook
+# Adds HTTP webhook delivery to the syslog-ng system daemon installed by the
+# logging role. Deploys a conf.d drop-in that filters security-relevant log
+# events and POSTs them to configured webhook targets (Slack, Discord, or
+# generic HTTP POST) using syslog-ng's native http() destination driver.
+#
+# Architecture:
+#   The logging role installs syslog-ng as the system syslog daemon on all
+#   supported distributions and defines source s_system. This role adds a
+#   single conf.d drop-in (/etc/syslog-ng/conf.d/90-webhook.conf) that
+#   references that source — the same pattern on every platform.
+#
+#   MAC policy (AppArmor/SELinux) for syslog-ng as the system daemon is
+#   managed by the logging role. This role only handles the SELinux permission
+#   that specifically enables the http() destination driver's outbound HTTPS
+#   connections, which is a webhook-specific capability.
+#
+# Prerequisites:
+#   - logging role must have run (syslog-ng installed, s_system defined)
+# =============================================================================
+
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+# Ensure conf.d exists. The logging role creates it, but guard here in case
+# the webhook role runs without the logging role (e.g. --tags webhook only).
+- name: Ensure /etc/syslog-ng/conf.d exists
+  ansible.builtin.file:
+    path: /etc/syslog-ng/conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Deploy the webhook conf.d drop-in. References source s_system (defined in
+# syslog-ng.conf by the logging role) and configures http() destinations for
+# each entry in webhook_targets.
+- name: Deploy syslog-ng webhook conf.d drop-in
+  ansible.builtin.template:
+    src: syslog-ng-webhook-confd.conf.j2
+    dest: /etc/syslog-ng/conf.d/90-webhook.conf
+    owner: root
+    group: root
+    mode: "0640"    # 0640 — webhook URLs are authentication tokens; not world-readable
+  notify: Reload syslog-ng
+
+# =============================================================================
+# SELinux (RHEL-family only)
+#
+# syslog-ng's http() destination makes outbound HTTPS connections. On RHEL 9,
+# syslogd_t does not permit outbound TCP by default. The selinux.yml task
+# resolves this automatically (boolean → semanage port → custom .pp fallback).
+#
+# AppArmor (Debian/Ubuntu): the logging role owns the syslog-ng AppArmor profile
+# as system daemon. The webhook role does not need to modify MAC policy.
+# =============================================================================
+- name: Apply SELinux permission for syslog-ng http() outbound connections
+  ansible.builtin.include_tasks: selinux.yml
+  when: ansible_os_family == "RedHat"

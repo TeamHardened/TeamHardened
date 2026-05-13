@@ -1,0 +1,18 @@
+---
+aide_package: aide
+aide_db_path: /var/lib/aide/aide.db.gz
+aide_db_new_path: /var/lib/aide/aide.db.new.gz
+aide_init_command: aide --init
+
+lynis_package: lynis
+rkhunter_package: rkhunter
+# chkrootkit is not in EPEL for RHEL 9 — the clamav.yml task installs it
+# from source if unavailable. Tasks handle the missing package gracefully.
+chkrootkit_package: chkrootkit
+
+clamav_packages:
+  - clamav
+  - clamav-update
+freshclam_service: clamav-freshclam
+
+logwatch_package: logwatch

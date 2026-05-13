@@ -1,0 +1,8 @@
+---
+# GlusterFS package names for Rocky Linux and AlmaLinux.
+# These packages live in the CRB (CodeReady Builder) repository, which is
+# disabled by default. packages.yml enables CRB before installing.
+gluster_packages:
+  - glusterfs-server
+  - glusterfs-client
+  - glusterfs            # common libraries shared by server and client

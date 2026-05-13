@@ -1,0 +1,25 @@
+[Unit]
+Description=Restic repository integrity check
+Documentation=https://restic.readthedocs.io/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/restic/env
+
+# `restic check` verifies the repository's structural integrity: it reads all
+# index files and pack headers and confirms they are internally consistent.
+# It does NOT re-download and re-hash every data chunk (use --read-data for
+# that, but be aware it downloads the entire repository — expensive on large
+# repos or metered connections). The default check is sufficient to detect
+# repository corruption caused by partial writes or storage failures.
+ExecStart=/usr/bin/restic check
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=restic-check
+TimeoutStartSec=3600
+
+[Install]
+WantedBy=multi-user.target

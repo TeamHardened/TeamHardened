@@ -1,0 +1,67 @@
+---
+# Re-disable services that XFCE package installation may have re-enabled.
+#
+# The base role disabled Avahi, cups, and Bluetooth before the GUI role ran.
+# Installing XFCE packages can re-enable these services — either because the
+# packages declare them as Recommends (on Debian, even with install_recommends:
+# false, a dep of a dep may pull them in) or because the package install re-
+# creates disabled unit symlinks. This task is belt-and-suspenders: it
+# explicitly stops and disables every service that has no business running on
+# a server, regardless of how it got enabled.
+#
+# Why this matters: each of these services is a network-reachable daemon or
+# auto-discovery mechanism that expands the attack surface without adding value.
+
+# Avahi / mDNS: announces the server on the local network via multicast DNS.
+# On a server, this leaks the hostname and advertised services to anyone on the
+# LAN. It does not provide connectivity benefits since admins use static IPs/DNS.
+- name: Stop and disable Avahi (mDNS — not needed on a server)
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ gui_bloat_services }}"
+  # failed_when: false because not all services exist on all distros.
+  # A missing service is not an error — it just means it was never installed.
+  failed_when: false
+
+# PulseAudio runs as a user-session service, not a system service.
+# `systemctl --global disable` prevents it from starting in any user session
+# on the system. Servers do not generate meaningful audio; the PulseAudio
+# daemon and socket consume resources and present an unnecessary D-Bus surface.
+- name: Disable PulseAudio globally (servers do not need audio)
+  ansible.builtin.command:
+    cmd: systemctl --global disable pulseaudio.service pulseaudio.socket
+  register: pulse_disable
+  # changed_when: command ran without a "not found" result
+  changed_when: pulse_disable.rc == 0
+  failed_when: false
+
+# gvfs (GNOME Virtual File System) auto-mounts removable media, SMB shares,
+# and WebDAV directories on behalf of desktop applications (Thunar file manager
+# uses it). On a server this is unnecessary and the auto-mount behaviour is a
+# risk: a malicious filesystem image could be crafted to exploit gvfs or any
+# library it uses during mount. The user-session gvfs daemons are disabled here.
+- name: Disable gvfs user-session daemons globally
+  ansible.builtin.command:
+    cmd: >-
+      systemctl --global disable
+      gvfs-daemon.service
+      gvfs-metadata.service
+      gvfs-udisks2-volume-monitor.service
+      gvfs-mtp-volume-monitor.service
+  register: gvfs_disable
+  changed_when: gvfs_disable.rc == 0
+  failed_when: false
+
+# NetworkManager: installing a DE on some distros (especially RHEL-family via
+# EPEL) may pull in NetworkManager as a dependency or recommend. If it starts,
+# it takes over interface management from the static config already in place.
+# Explicitly disable it here to prevent that silent takeover.
+- name: Disable NetworkManager if it was installed by XFCE dependencies
+  ansible.builtin.service:
+    name: NetworkManager
+    state: stopped
+    enabled: false
+  # NetworkManager is not installed on most minimal servers; ignore failures.
+  failed_when: false

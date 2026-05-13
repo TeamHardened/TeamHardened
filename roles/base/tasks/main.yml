@@ -1,0 +1,83 @@
+---
+# =============================================================================
+# Role: base — OS hardening baseline
+#
+# Establishes a secure, well-configured system foundation before any other
+# role runs. All subsequent security roles (ssh, firewall, ids, etc.) depend
+# on the baseline set here.
+#
+# What this role does, in order:
+#   1. Variables    — load OS-family-specific package/service names
+#   2. Hostname     — set system hostname and /etc/hosts entry
+#   3. Timezone     — set UTC (or configured timezone) for log correlation
+#   4. Packages     — remove insecure legacy tools, install essential tools
+#   5. sysctl       — kernel hardening (network, memory, exploit mitigation)
+#   6. Services     — stop and disable unused network services
+#   7. Mounts       — harden /dev/shm (noexec, nosuid, nodev)
+#   8. PAM          — password quality policy
+#   9. Banners      — MOTD and SSH pre-login legal warning
+#  10. Auto-updates — enable automatic security patch application
+#
+# Tagged: bootstrap — safe to run on a fresh server before SSH/firewall config.
+# =============================================================================
+
+- name: Include OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+# A consistent hostname is essential for log attribution. When an event
+# appears in a remote syslog collector, the hostname identifies which host
+# generated it. Without this, all servers provisioned from the same image
+# would report as "localhost" or the AMI default name.
+- name: Configure system hostname
+  ansible.builtin.hostname:
+    name: "{{ server_hostname }}"
+
+# Without a /etc/hosts entry, commands that resolve the hostname (sudo, mail,
+# cron) may hang for several seconds waiting for a DNS timeout on a server
+# whose DNS record is not yet in place. 127.0.1.1 is the conventional
+# loopback alias for the machine hostname on Debian-based systems;
+# it is safe on all four supported distributions.
+- name: Ensure /etc/hosts has a loopback entry for this hostname
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^127\.0\.1\.1'
+    line: "127.0.1.1   {{ server_hostname }}"
+    state: present
+
+# UTC is strongly recommended for servers. Daylight saving transitions in
+# local timezones cause 1-hour log gaps twice a year, which breaks log
+# correlation across hosts and complicates forensic timeline reconstruction.
+# If compliance requires local time, set server_timezone to a tz database
+# name (e.g. "America/New_York") in group_vars/all.yml.
+- name: Set system timezone to {{ server_timezone }}
+  community.general.timezone:
+    name: "{{ server_timezone }}"
+
+- name: Manage packages
+  ansible.builtin.include_tasks: packages.yml
+  tags: packages
+
+- name: Apply kernel sysctl hardening
+  ansible.builtin.include_tasks: sysctl.yml
+  when: sysctl_hardening | bool
+  tags: sysctl
+
+- name: Disable unused services
+  ansible.builtin.include_tasks: services.yml
+  tags: services
+
+- name: Secure filesystem mount points
+  ansible.builtin.include_tasks: mounts.yml
+  tags: mounts
+
+- name: Configure PAM password quality policy
+  ansible.builtin.include_tasks: pam.yml
+  tags: pam
+
+- name: Deploy login banners
+  ansible.builtin.include_tasks: banner.yml
+  tags: banner
+
+- name: Configure automatic security updates
+  ansible.builtin.include_tasks: unattended_upgrades.yml
+  tags: unattended_upgrades

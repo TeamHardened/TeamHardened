@@ -1,0 +1,10 @@
+[Unit]
+Description=Restic prune timer — runs daily at {{ backup_prune_schedule }}
+
+[Timer]
+OnCalendar={{ backup_prune_schedule }}
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

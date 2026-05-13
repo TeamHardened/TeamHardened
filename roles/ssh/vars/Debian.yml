@@ -1,0 +1,27 @@
+---
+# OS-specific variables for the ssh role on Debian 12 and Ubuntu.
+
+# Package that provides the OpenSSH server daemon.
+ssh_package: openssh-server
+
+# Package that provides the Google Authenticator PAM module for TOTP 2FA.
+# On Debian/Ubuntu this is libpam-google-authenticator.
+totp_package: libpam-google-authenticator
+
+# Path to the main sshd configuration file.
+sshd_config_path: /etc/ssh/sshd_config
+
+# Directory for sshd config drop-in snippets. OpenSSH includes all *.conf
+# files from this directory. Cloud images often place permissive configs here
+# (e.g. 50-cloud-init.conf re-enabling PasswordAuthentication) that override
+# the hardened main config. This role removes known-conflicting snippets.
+sshd_config_dir: /etc/ssh/sshd_config.d
+
+# PAM configuration file for the sshd service. PAM controls the keyboard-
+# interactive authentication step — in this role that step runs TOTP via
+# pam_google_authenticator.
+pam_sshd_path: /etc/pam.d/sshd
+
+# Systemd service unit name. Debian and Ubuntu name the service "ssh"
+# (not "sshd"). Using the wrong name causes systemctl commands to fail.
+sshd_service: ssh

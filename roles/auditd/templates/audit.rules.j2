@@ -1,0 +1,486 @@
+## Managed by Ansible — do not edit manually. Changes will be overwritten.
+## Role: auditd | Template: audit.rules.j2
+## Path: {{ auditd_rules_file }}
+##
+## Comprehensive audit rules for Linux host hardening.
+## Based on CIS Benchmark for Linux, STIG recommendations, and NIST SP 800-92.
+##
+## How audit rules work:
+##   The Linux kernel audit subsystem can generate records for two categories:
+##
+##   1. File/directory watches (-w):
+##      Monitor reads, writes, attribute changes, or executions of specific
+##      files and directories. Example: -w /etc/passwd -p wa watches for
+##      any write or attribute change to /etc/passwd.
+##
+##   2. System call rules (-a):
+##      Generate a record whenever a specific syscall is made, optionally
+##      filtered by UID, effective UID, result, architecture, etc. Example:
+##      -a always,exit -F arch=b64 -S execve -F euid=0 records every execve()
+##      (program execution) made by a process with effective UID = 0 (root).
+##
+##   Both rule types end with -k <key> — a searchable label that groups related
+##   rules. Use: ausearch -k <key> to retrieve matching records.
+##
+## Architecture notes (-F arch=b64 / b32):
+##   Modern 64-bit systems can run both 64-bit (b64) and 32-bit (b32) programs.
+##   A 32-bit program uses different syscall numbers than its 64-bit counterpart
+##   for the same operation (e.g., open vs openat, write vs pwrite). If you only
+##   audit b64, a 32-bit program performing the same privileged action goes
+##   undetected. Rules that care about syscalls should include BOTH arch variants.
+##
+## Immutable flag (-e 2) at end of file:
+##   After rules are loaded, -e 2 instructs the kernel to lock the rule set.
+##   auditctl cannot modify rules until the next reboot. This prevents an
+##   attacker who achieves root from disabling auditing before performing
+##   malicious actions. Plan rule changes accordingly — they require a reboot.
+
+## =============================================================================
+## Preamble: flush existing rules and set kernel parameters
+## =============================================================================
+
+## Remove all rules currently loaded in the kernel. This ensures a clean slate
+## each time augenrules --load is run, so deleted rules don't persist.
+-D
+
+## Audit event buffer size in kernel memory.
+## The kernel queues audit records here before auditd reads them over netlink.
+## If the queue fills faster than auditd can drain it, records are dropped.
+## 8192 handles burst activity (e.g., a user running many commands quickly).
+## Raise to 16384 on very busy servers; lower to 4096 on memory-constrained hosts.
+-b 8192
+
+## Failure mode: what to do if the kernel cannot write an audit record.
+##   0 = silently discard the record (never use: defeats the purpose of auditing)
+##   1 = log a kernel message via printk (records the loss, doesn't halt system)
+##   2 = kernel panic (maximum compliance; inappropriate for production servers)
+##
+## Mode 1 is the right default: we know records were lost (the kernel message
+## appears in /var/log/kern.log) without bringing down the server.
+-f 1
+
+## =============================================================================
+## Section 1: Audit log file access
+##
+## Threat model: an attacker or insider who gains elevated access may try to
+## read, modify, or delete audit logs to conceal their activity. Auditing
+## access to the audit log files themselves creates a record of any such
+## attempt — even if the log file is subsequently deleted, the record of the
+## deletion attempt was forwarded to rsyslog/remote before the delete occurred.
+##
+## -p wra: watch for write, read, and attribute-change operations.
+## Including 'r' (read) catches reconnaissance: an attacker querying audit
+## logs to understand what is being monitored before taking action.
+## =============================================================================
+
+-w /var/log/audit/            -p wra -k audit-log-access
+-w /etc/audit/                -p wa  -k audit-config-change
+-w /etc/audit/auditd.conf     -p wa  -k audit-config-change
+-w /etc/audit/rules.d/        -p wa  -k audit-config-change
+-w /etc/audit/plugins.d/      -p wa  -k audit-config-change
+
+## =============================================================================
+## Section 2: Identity and authentication files
+##
+## Threat model: privilege escalation and persistence attacks typically involve
+## adding a new account, modifying an existing account's password hash,
+## modifying group memberships, or injecting sudo privileges. These files are
+## the authoritative source of truth for user identity on Linux — unauthorised
+## changes here indicate a compromise or insider threat.
+##
+## -p wa: watch for writes and attribute changes. We don't watch reads here
+## because legitimate tools (id, groups, ls -l) read these files constantly;
+## auditing reads would generate enormous noise.
+## =============================================================================
+
+## User account database — any write here could add or modify an account
+-w /etc/passwd    -p wa -k identity
+
+## Shadow password file — contains password hashes; direct writes bypass passwd
+-w /etc/shadow    -p wa -k identity
+
+## Group database — membership changes could grant access to privileged groups
+-w /etc/group     -p wa -k identity
+
+## Shadow group file — group passwords and restricted group membership
+-w /etc/gshadow   -p wa -k identity
+
+## Sudo configuration — granting sudo access is a common persistence mechanism
+-w /etc/sudoers     -p wa -k sudoers
+-w /etc/sudoers.d/  -p wa -k sudoers
+
+## PAM security configuration — PAM controls authentication policy; changes
+## here can bypass password requirements or enable backdoor authentication
+-w /etc/pam.d/    -p wa -k pam
+-w /etc/security/ -p wa -k pam
+
+## =============================================================================
+## Section 3: SSH configuration
+##
+## Threat model: attackers who gain write access to SSH configuration can:
+##   - Add an authorised key for a user they control (persistent backdoor)
+##   - Weaken authentication requirements (disable 2FA, enable passwords)
+##   - Allow root login
+##   - Change the listening port to avoid detection
+##
+## Note: authorised_keys files in home directories are monitored individually
+## only for admin users. Watching all of /home would generate too many events
+## from normal file operations.
+## =============================================================================
+
+-w /etc/ssh/sshd_config     -p wa -k sshd-config
+-w /etc/ssh/sshd_config.d/  -p wa -k sshd-config
+-w /etc/ssh/                -p wa -k sshd-config
+
+## =============================================================================
+## Section 4: Sudo and su execution
+##
+## Threat model: sudo and su are the primary mechanisms for privilege escalation
+## on a hardened server. Any use of these commands by any user is security-
+## relevant. Key 'sudo' captures successful escalations; failed attempts also
+## generate records (they exit non-zero, and audit always records the attempt).
+##
+## -p x: watch for execution (not just access to the binary file).
+## These -w rules supplement the syscall rules in Section 6 below; the file
+## watches fire even when auid is unset (daemon-initiated escalation).
+## =============================================================================
+
+-w /usr/bin/sudo  -p x -k sudo
+-w /usr/bin/su    -p x -k su
+
+## Some distros still symlink /bin → /usr/bin, but be explicit for older layouts
+-w /bin/su        -p x -k su
+
+## =============================================================================
+## Section 5: Commands executed by privileged users
+##
+## Threat model: once an attacker achieves root (euid=0), every command they
+## run is an action in an ongoing attack. Creating a record of every root-level
+## execve() call provides a forensic timeline: what did they run, when, and
+## from which process. Without this, post-incident reconstruction is guesswork.
+##
+## auid (audit UID) is the UID of the user who originally logged in (the "real"
+## user before any sudo/su transitions). euid (effective UID) is the UID at the
+## time of the syscall. The second rule pair captures sudo escalation:
+##   auid >= 1000    → a normal admin user (not root, not system account)
+##   euid = 0        → running as root
+## This combination specifically identifies commands run via sudo by admins.
+## =============================================================================
+
+## Every execve() (program execution) made as root
+-a always,exit -F arch=b64 -F euid=0 -S execve -k root-commands
+-a always,exit -F arch=b32 -F euid=0 -S execve -k root-commands
+
+## Every execve() made via sudo (normal user → root escalation)
+-a always,exit -F arch=b64 -F auid>=1000 -F euid=0 -S execve -k privileged-commands
+-a always,exit -F arch=b32 -F auid>=1000 -F euid=0 -S execve -k privileged-commands
+
+## =============================================================================
+## Section 6: Privileged binary access
+##
+## Threat model: these binaries directly manipulate user accounts, passwords,
+## group memberships, and identity data. Any execution by a non-system account
+## (auid >= 1000) is security-relevant and should be reviewed. Attackers use
+## these tools to create backdoor accounts, escalate privileges, and persist
+## across password changes.
+##
+## -F perm=x: fire only on execution, not on reads (ls -l /usr/bin/passwd).
+## -F auid>=1000: only for interactive users, not system daemons (auid < 1000).
+## =============================================================================
+
+## Password and account management
+-a always,exit -F path=/usr/bin/passwd    -F perm=x -F auid>=1000 -k passwd-change
+-a always,exit -F path=/usr/bin/chage     -F perm=x -F auid>=1000 -k user-change
+-a always,exit -F path=/usr/bin/newgrp    -F perm=x -F auid>=1000 -k newgrp
+-a always,exit -F path=/usr/bin/chsh      -F perm=x -F auid>=1000 -k chsh
+-a always,exit -F path=/usr/bin/chfn      -F perm=x -F auid>=1000 -k chfn
+
+## User and group administration
+-a always,exit -F path=/usr/sbin/usermod  -F perm=x -F auid>=1000 -k usermod
+-a always,exit -F path=/usr/sbin/useradd  -F perm=x -F auid>=1000 -k useradd
+-a always,exit -F path=/usr/sbin/userdel  -F perm=x -F auid>=1000 -k userdel
+-a always,exit -F path=/usr/sbin/groupadd -F perm=x -F auid>=1000 -k groupadd
+-a always,exit -F path=/usr/sbin/groupmod -F perm=x -F auid>=1000 -k groupmod
+-a always,exit -F path=/usr/sbin/groupdel -F perm=x -F auid>=1000 -k groupdel
+
+## UID/GID mapping tools (used in container privilege escalation)
+## newuidmap and newgidmap are setuid binaries that manipulate user namespace
+## UID/GID mappings. They are required for rootless container runtimes but can
+## also be abused to create user namespaces with elevated mappings.
+-a always,exit -F path=/usr/bin/newuidmap -F perm=x -F auid>=1000 -k uid-gid-map
+-a always,exit -F path=/usr/bin/newgidmap -F perm=x -F auid>=1000 -k uid-gid-map
+
+## Filesystem mount/unmount — mounting a filesystem (especially over /etc or
+## /bin) is a classic technique for injecting malicious binaries or configs
+-a always,exit -F path=/usr/bin/mount     -F perm=x -F auid>=1000 -k mount
+-a always,exit -F path=/usr/bin/umount    -F perm=x -F auid>=1000 -k mount
+-a always,exit -F path=/bin/mount         -F perm=x -F auid>=1000 -k mount
+-a always,exit -F path=/bin/umount        -F perm=x -F auid>=1000 -k mount
+
+## =============================================================================
+## Section 7: Network configuration changes
+##
+## Threat model: changing hostname, DNS resolver, or network configuration can
+## redirect outbound connections (DNS hijacking), affect audit record host
+## attribution (hostname changes), or expose the host to new networks. These
+## changes made outside of the Ansible playbook are strong indicators of an
+## attacker establishing persistence or preparing lateral movement.
+## =============================================================================
+
+## sethostname / setdomainname syscalls — change the system's hostname/domain
+-a always,exit -F arch=b64 -S sethostname -S setdomainname -k network-change
+-a always,exit -F arch=b32 -S sethostname -S setdomainname -k network-change
+
+## Static host resolution — modifying this can redirect specific hostnames
+-w /etc/hosts        -p wa -k network-change
+
+## Network configuration directories (cover all supported distros)
+-w /etc/network/     -p wa -k network-change    ## Debian/Ubuntu ifupdown
+-w /etc/netplan/     -p wa -k network-change    ## Ubuntu 18.04+ netplan
+-w /etc/NetworkManager/ -p wa -k network-change ## NetworkManager (RHEL/SUSE)
+-w /etc/sysconfig/network-scripts/ -p wa -k network-change  ## RHEL legacy
+-w /etc/resolv.conf  -p wa -k network-change    ## DNS resolver configuration
+
+## =============================================================================
+## Section 8: Kernel module loading and unloading
+##
+## Threat model: kernel modules run in kernel space with full system privileges.
+## A malicious kernel module (rootkit) can intercept syscalls, hide processes
+## and files, and make itself invisible to userspace tools. Any module load or
+## unload event that was not part of a planned maintenance window warrants
+## investigation. Legitimate module loads at boot are still recorded but are
+## expected; post-boot loads are high-priority alerts.
+##
+## Both binary-execution watches and syscall rules are used:
+##   - The -w rules catch direct invocations of the module management tools
+##   - The -S syscall rules catch module loads performed programmatically
+##     (e.g., from a compiled exploit that calls init_module() directly)
+## =============================================================================
+
+-w /sbin/insmod    -p x -k kernel-module
+-w /sbin/rmmod     -p x -k kernel-module
+-w /sbin/modprobe  -p x -k kernel-module
+-w /usr/sbin/insmod   -p x -k kernel-module
+-w /usr/sbin/rmmod    -p x -k kernel-module
+-w /usr/sbin/modprobe -p x -k kernel-module
+
+## init_module / finit_module: load a kernel module from memory or a file descriptor
+## delete_module: unload a kernel module
+-a always,exit -F arch=b64 -S init_module -S finit_module -S delete_module -k kernel-module
+-a always,exit -F arch=b32 -S init_module -S finit_module -S delete_module -k kernel-module
+
+## =============================================================================
+## Section 9: System time changes
+##
+## Threat model: modifying the system clock is used to:
+##   1. Shift timestamps on log files to create a false timeline during an attack
+##   2. Bypass time-based security checks (certificate validity, kerberos tickets,
+##      TOTP token windows, session timeouts)
+##   3. Confuse log correlation tools at the remote syslog server
+##
+## Any unprompted time change (outside a known NTP sync) is suspicious.
+## =============================================================================
+
+## adjtimex: adjust the kernel clock (NTP daemon uses this legitimately — NTP
+##   adjustments appear here, but large jumps or non-NTP callers are suspicious)
+## settimeofday: directly set the system clock (rarely legitimate post-boot)
+## clock_settime: POSIX clock_settime() — used by hwclock, ntpdate, chronyc
+-a always,exit -F arch=b64 -S adjtimex -S settimeofday -S clock_settime -k time-change
+-a always,exit -F arch=b32 -S adjtimex -S settimeofday -S clock_settime -k time-change
+
+## /etc/localtime determines the timezone. Changing it affects all timestamps.
+-w /etc/localtime -p wa -k time-change
+
+## =============================================================================
+## Section 10: Mandatory Access Control (MAC) configuration
+##
+## Threat model: MAC systems (SELinux, AppArmor) enforce mandatory policies
+## that constrain what even root can do. Disabling or modifying MAC policy is
+## a high-priority indicator — attackers who gain root often try to relax MAC
+## before taking further action. Any change to MAC policy files outside of
+## the Ansible playbook should trigger an immediate investigation.
+##
+## Both AppArmor (Debian/Ubuntu) and SELinux (RHEL/SUSE) paths are included.
+## Non-existent paths are silently skipped by auditd at rule load time.
+## =============================================================================
+
+## AppArmor policy (Debian/Ubuntu)
+-w /etc/apparmor/    -p wa -k mac-policy
+-w /etc/apparmor.d/  -p wa -k mac-policy
+
+## SELinux policy (RHEL/Rocky/AlmaLinux, openSUSE)
+-w /etc/selinux/     -p wa -k mac-policy
+
+## =============================================================================
+## Section 11: Scheduled task manipulation
+##
+## Threat model: adding or modifying cron jobs, at jobs, or systemd timers is
+## one of the most common persistence mechanisms. An attacker who achieves
+## temporary code execution will often install a cron job to regain access
+## after detection and remediation. Auditing all cron-related paths makes
+## such persistence visible.
+## =============================================================================
+
+-w /etc/cron.allow    -p wa -k cron
+-w /etc/cron.deny     -p wa -k cron
+-w /etc/cron.d/       -p wa -k cron
+-w /etc/cron.daily/   -p wa -k cron
+-w /etc/cron.hourly/  -p wa -k cron
+-w /etc/cron.weekly/  -p wa -k cron
+-w /etc/cron.monthly/ -p wa -k cron
+-w /etc/crontab       -p wa -k cron
+-w /var/spool/cron/   -p wa -k cron
+-w /etc/anacrontab    -p wa -k cron
+
+## systemd timer units are an increasingly popular alternative to cron
+-w /etc/systemd/system/ -p wa -k systemd-timers
+
+## =============================================================================
+## Section 12: Docker and container activity
+##
+## Threat model: Docker's threat model is layered. On this host we monitor:
+##   1. The Docker socket (/var/run/docker.sock) — anyone with access to this
+##      socket has effective root over the host because they can start a
+##      privileged container that mounts the host filesystem.
+##   2. The Docker data directory (/var/lib/docker) — direct writes to image
+##      or container layers bypass Docker's copy-on-write integrity.
+##   3. The docker binary — execution of docker commands is security-relevant
+##      for non-root users (docker group members have root-equivalent access).
+## =============================================================================
+
+## Docker socket — access is root-equivalent; any non-daemon access is suspicious
+-w /var/run/docker.sock  -p rwxa -k docker-socket
+
+## Docker binary execution
+-w /usr/bin/docker       -p x    -k docker
+
+## Direct writes to Docker data directory (outside of Docker daemon operations)
+-w /var/lib/docker/      -p wa   -k docker-data
+
+## Docker daemon and client configuration
+-w /etc/docker/          -p wa   -k docker-config
+
+## =============================================================================
+## Section 13: File deletion and renaming by privileged users
+##
+## Threat model: after an attack, adversaries clean up by deleting tools,
+## dropping exploit binaries, and removing evidence files. Auditing delete
+## and rename operations by privileged users (auid >= 1000 who are admins,
+## or auid = 0 for root) creates a record of such cleanup activity.
+##
+## unlink/unlinkat: delete a file
+## rename/renameat: rename or move a file (can be used to overwrite a file
+##   without leaving a "write" trail on the destination)
+## =============================================================================
+
+-a always,exit -F arch=b64 -F auid>=1000 -S unlink -S unlinkat -S rename -S renameat -k delete
+-a always,exit -F arch=b32 -F auid>=1000 -S unlink -S unlinkat -S rename -S renameat -k delete
+
+## Root-initiated deletions (auid=0 covers direct root sessions and su to root)
+-a always,exit -F arch=b64 -F auid=0 -S unlink -S unlinkat -S rename -S renameat -k delete-by-root
+-a always,exit -F arch=b32 -F auid=0 -S unlink -S unlinkat -S rename -S renameat -k delete-by-root
+
+## =============================================================================
+## Section 14: Unauthorized file access attempts
+##
+## Threat model: failed access attempts (EACCES = permission denied,
+## EPERM = operation not permitted) indicate reconnaissance or an attempt
+## to access resources the caller is not authorised for. These are early
+## indicators of privilege escalation attempts, directory traversal attacks,
+## or misconfigured applications trying to read secrets they should not have.
+##
+## success=0 filters to only failed operations — successful access by an
+## authorised user is not recorded here to avoid noise.
+## =============================================================================
+
+## Failed attempts to access core system directories
+-a always,exit -F arch=b64 -S open -F dir=/etc      -F success=0 -k unauth-access
+-a always,exit -F arch=b64 -S open -F dir=/bin       -F success=0 -k unauth-access
+-a always,exit -F arch=b64 -S open -F dir=/sbin      -F success=0 -k unauth-access
+-a always,exit -F arch=b64 -S open -F dir=/usr/bin   -F success=0 -k unauth-access
+-a always,exit -F arch=b64 -S open -F dir=/usr/sbin  -F success=0 -k unauth-access
+-a always,exit -F arch=b64 -S open -F dir=/usr/local/bin -F success=0 -k unauth-access
+
+## Failed attempts to access audit and security infrastructure
+-a always,exit -F arch=b64 -S open -F dir=/var/log/audit -F success=0 -k unauth-access-audit
+
+## =============================================================================
+## Section 15: Privileged network operations
+##
+## Threat model: processes running as root that make network calls can:
+##   - Bind to privileged ports (< 1024) without CAP_NET_BIND_SERVICE
+##   - Modify socket options (including SO_BINDTODEVICE to redirect traffic)
+##   - Establish outbound connections from unexpected processes
+##
+## Monitoring these calls for EUID=0 catches post-compromise command-and-
+## control callbacks: when malware running as root opens a connection to an
+## external host, this rule generates a record.
+## =============================================================================
+
+## setsockopt: modify socket options — can be used to set raw socket modes
+-a always,exit -F arch=b64 -F euid=0 -S setsockopt -k priv-network
+-a always,exit -F arch=b32 -F euid=0 -S setsockopt -k priv-network
+
+## connect: outbound connection initiation by root processes
+-a always,exit -F arch=b64 -F euid=0 -S connect -k priv-network
+-a always,exit -F arch=b32 -F euid=0 -S connect -k priv-network
+
+## bind: listening on a port as root (legitimate for daemons; unexpected for
+## a compromised process that was not listening before)
+-a always,exit -F arch=b64 -F euid=0 -S bind -k priv-network
+-a always,exit -F arch=b32 -F euid=0 -S bind -k priv-network
+
+## =============================================================================
+## Section 16: Cryptographic tool execution
+##
+## Threat model: post-quantum cryptography (PQC) migration readiness — any use
+## of openssl or ssh-keygen by an interactive user can generate long-lived key
+## material (certificates, host keys, CA keys). Monitoring these executions
+## creates an audit trail of when cryptographic assets were created or changed.
+##
+## This also supports detection of:
+##   - Unauthorised certificate generation (attacker creating a rogue CA cert)
+##   - SSH host key replacement (attacker generating new host keys to replace
+##     audited ones and avoid fingerprint-change detection)
+##   - Algorithm downgrade: an operator accidentally generating an RSA or ECDSA
+##     key when the policy requires Ed25519 or ML-DSA
+##
+## Combined with Section 3 (SSH config watches), these rules give a complete
+## picture of when key material changes and who changed it.
+##
+## Note: system daemons that call openssl internally (e.g. certbot renewal via
+## a timer) will have auid=4294967295 (unset) — those events are also recorded
+## but will not have a resolved username in the audit log.
+## =============================================================================
+
+## openssl — used for certificate generation (xrdp TLS cert, custom CAs).
+## Execution by any interactive user (auid >= 1000) is security-relevant.
+-w /usr/bin/openssl   -p x -k crypto-tool
+
+## ssh-keygen — generates SSH host keys and user keys.
+## Unexpected invocations (outside an Ansible run) warrant investigation.
+-w /usr/bin/ssh-keygen -p x -k crypto-tool
+
+## =============================================================================
+## Immutable flag — lock the rule set after loading
+##
+## -e 2 puts the kernel audit subsystem into immutable mode. Once this flag
+## is set, no process — not even root — can modify the audit rules or change
+## the failure mode until the next reboot. This is the critical last line of
+## defence: an attacker who achieves root CANNOT disable auditing to hide their
+## tracks without rebooting the system (which itself generates an audit record
+## in the remote log server and would be noticed).
+##
+## IMPORTANT OPERATIONAL NOTE:
+##   Because rules are immutable until reboot, any change to this file
+##   requires a system reboot to take effect after `augenrules --load`.
+##   Plan rule changes for maintenance windows. During initial rollout, you
+##   may comment out this line temporarily to allow iterative rule changes
+##   without rebooting, then re-enable it once the rule set is stable.
+##
+## To check current immutability status: auditctl -s | grep enabled
+##   enabled 1 = rules loaded, not immutable
+##   enabled 2 = rules loaded and immutable (reboot required to change)
+## =============================================================================
+
+-e 2

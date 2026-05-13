@@ -1,0 +1,141 @@
+---
+# =============================================================================
+# ClamAV + Linux Malware Detect (maldet/LMD)
+#
+# Two complementary malware scanners:
+#
+#   ClamAV    — broad signature database covering known malware families,
+#               Windows malware dropped on Linux servers, and email threats.
+#               Signatures are updated automatically by freshclam.
+#
+#   maldet    — specialises in PHP web shells, server-side injection scripts,
+#               and malware patterns specific to Linux hosting environments.
+#               ClamAV misses many of these; maldet catches them.
+#
+# Neither tool provides real-time scanning — both run as scheduled weekly
+# jobs via the security-scan.sh malware mode. Real-time scanning has a
+# significant CPU cost and is not appropriate for production application servers.
+# =============================================================================
+
+# --- ClamAV ---
+
+- name: Install ClamAV (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: "{{ clamav_packages }}"
+    state: present
+  when: ansible_os_family == 'Debian'
+
+- name: Enable EPEL (required for ClamAV on RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: epel-release
+    state: present
+  when: ansible_os_family == 'RedHat'
+
+- name: Install ClamAV (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: "{{ clamav_packages }}"
+    state: present
+  when: ansible_os_family == 'RedHat'
+
+- name: Install ClamAV (SUSE/openSUSE)
+  community.general.zypper:
+    name: "{{ clamav_packages }}"
+    state: present
+  when: ansible_os_family == 'Suse'
+
+# freshclam downloads updated virus signatures. The service runs it automatically
+# on a schedule. Stop it before the initial update to avoid a lock conflict.
+- name: Stop freshclam service before initial signature update
+  ansible.builtin.service:
+    name: "{{ freshclam_service }}"
+    state: stopped
+  failed_when: false    # service may not exist yet on first install
+
+- name: Update ClamAV signatures (freshclam initial download)
+  ansible.builtin.command: freshclam
+  register: freshclam_result
+  changed_when: "'Database updated' in freshclam_result.stdout"
+  failed_when:
+    - freshclam_result.rc != 0
+    - "'already up-to-date' not in freshclam_result.stdout"
+    - "'is up to date' not in freshclam_result.stdout"
+
+- name: Enable and start freshclam service (keeps signatures current)
+  ansible.builtin.service:
+    name: "{{ freshclam_service }}"
+    state: started
+    enabled: true
+
+# --- Linux Malware Detect (maldet) ---
+
+- name: Check whether maldet is already installed
+  ansible.builtin.stat:
+    path: /usr/local/bin/maldet
+  register: maldet_binary
+
+- name: Download maldet installer
+  ansible.builtin.get_url:
+    url: "https://www.rfxn.com/downloads/maldetect-current.tar.gz"
+    dest: /tmp/maldetect-current.tar.gz
+    mode: "0644"
+  when: not maldet_binary.stat.exists
+
+- name: Extract maldet installer
+  ansible.builtin.unarchive:
+    src: /tmp/maldetect-current.tar.gz
+    dest: /tmp/
+    remote_src: true
+  when: not maldet_binary.stat.exists
+
+- name: Install maldet
+  ansible.builtin.shell: |
+    cd /tmp/maldetect-*/ && bash install.sh
+  args:
+    creates: /usr/local/bin/maldet
+
+- name: Configure maldet — enable email alerts
+  ansible.builtin.lineinfile:
+    path: /usr/local/maldetect/conf.maldet
+    regexp: '^email_alert='
+    line: 'email_alert="1"'
+
+- name: Configure maldet — set alert recipient
+  ansible.builtin.lineinfile:
+    path: /usr/local/maldetect/conf.maldet
+    regexp: '^email_addr='
+    line: 'email_addr="{{ alert_email }}"'
+
+# Suppress alerts when maldet cleans a file successfully — only alert on
+# files that could not be cleaned and require manual review.
+- name: Configure maldet — suppress alerts on successful cleans
+  ansible.builtin.lineinfile:
+    path: /usr/local/maldetect/conf.maldet
+    regexp: '^email_ignore_clean='
+    line: 'email_ignore_clean="1"'
+
+- name: Configure maldet — enable automatic signature updates
+  ansible.builtin.lineinfile:
+    path: /usr/local/maldetect/conf.maldet
+    regexp: '^autoupdate_signatures='
+    line: 'autoupdate_signatures="1"'
+
+- name: Configure maldet — enable automatic version updates
+  ansible.builtin.lineinfile:
+    path: /usr/local/maldetect/conf.maldet
+    regexp: '^autoupdate_version='
+    line: 'autoupdate_version="1"'
+
+- name: Update maldet signatures
+  ansible.builtin.command: maldet --update-sigs
+  changed_when: false
+  failed_when: false    # fails gracefully if signatures are already current
+
+- name: Schedule weekly malware scan (cron)
+  ansible.builtin.cron:
+    name: "Weekly malware scan (LMD + ClamAV)"
+    minute: "{{ malware_scan_minute }}"
+    hour: "{{ malware_scan_hour }}"
+    weekday: "{{ malware_scan_dow }}"
+    user: root
+    job: "/usr/local/sbin/weekly-security-scan.sh malware >> /var/log/security-scan.log 2>&1"
+    state: present

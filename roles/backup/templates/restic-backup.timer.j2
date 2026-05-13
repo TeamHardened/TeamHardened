@@ -1,0 +1,15 @@
+[Unit]
+Description=Restic backup timer — runs daily at {{ backup_schedule }}
+
+[Timer]
+# OnCalendar accepts systemd time expressions. See `man systemd.time`.
+OnCalendar={{ backup_schedule }}
+# If a scheduled run was missed (host was down), run it when the host comes
+# back up rather than waiting for the next scheduled window.
+Persistent=true
+# Spread backup start time by up to 15 minutes to avoid thundering-herd
+# if multiple hosts share the same backup destination.
+RandomizedDelaySec=900
+
+[Install]
+WantedBy=timers.target

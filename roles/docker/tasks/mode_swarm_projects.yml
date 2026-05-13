@@ -1,0 +1,360 @@
+---
+# =============================================================================
+# Docker Swarm: project deployment
+#
+# Called from mode_swarm.yml after cluster initialisation and firewall setup.
+# Processes docker_projects in Swarm mode — automatically routing each project
+# to the correct deployment mechanism based on its compose file content:
+#
+#   Swarm stack  — compose file contains a `deploy:` key in any service.
+#                  Deployed with `docker stack deploy` on the manager.
+#                  Updated/rolled back via docker-stack-update.service timer.
+#                  Health checked via `docker service ls` replica counts.
+#
+#   Compose sidecar — compose file has no `deploy:` key; uses only standard
+#                  Compose features. Deployed with `docker compose up` on the
+#                  manager node only (not scheduled across the cluster).
+#                  Updated/rolled back via docker-auto-update.service timer.
+#
+# No user configuration is needed to declare the deployment type — the compose
+# file itself is the source of truth. Adding or removing a `deploy:` section
+# from any service changes how that project is deployed on the next Ansible run.
+# =============================================================================
+
+# =============================================================================
+# Section A: Shared setup — clone repos and set ownership on the manager.
+#
+# project_repos.yml is shared with mode_compose.yml. The apply: block injects
+# run_once: true and delegate_to: groups['all'][0] into every task, confining
+# all setup to the primary manager. Workers pull images from the registry
+# independently when Swarm schedules tasks; they do not need the compose files.
+# =============================================================================
+
+- name: Clone project repos and set directory ownership (manager)
+  ansible.builtin.include_tasks:
+    file: project_repos.yml
+    apply:
+      run_once: true
+      delegate_to: "{{ groups['all'][0] }}"
+
+# =============================================================================
+# Section B: Detect deployment type for each project.
+#
+# The canonical signal that a compose file is Swarm-compatible is the `deploy:`
+# key in one or more service definitions. `deploy:` is silently ignored by
+# plain `docker compose` but is the primary mechanism for configuring Swarm
+# scheduling (replicas, placement, resource limits, restart policy). It is
+# never present in a compose file that is intended only for standalone Compose.
+#
+# Detection uses Python's yaml.safe_load to parse the cloned file — no text
+# matching that could be fooled by inline comments or string values. PyYAML is
+# installed on all four supported distributions as an Ansible dependency.
+#
+# A missing or malformed compose file defaults to 'compose' (via failed_when:
+# false) so the project is treated as a sidecar rather than silently skipped.
+# =============================================================================
+
+- name: Detect deployment type (swarm stack vs compose sidecar) per project
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "-c"
+      - >-
+        import yaml,sys;
+        d=yaml.safe_load(open(sys.argv[1])) or {};
+        svcs=d.get('services',{});
+        print('swarm' if any('deploy' in (v or {}) for v in svcs.values()) else 'compose')
+      - "{{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }}"
+  register: _project_deploy_types
+  loop: "{{ docker_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: false
+  failed_when: false
+  run_once: true
+  delegate_to: "{{ groups['all'][0] }}"
+
+# Partition docker_projects into two lists. The partition is computed once on
+# the manager, then broadcast to all nodes so Section F's UFW tasks can run
+# everywhere without repeating the detection logic.
+- name: Partition projects into Swarm stacks and Compose sidecars
+  ansible.builtin.set_fact:
+    _swarm_stack_projects: >-
+      {%- set ns = namespace(stacks=[]) -%}
+      {%- for result in _project_deploy_types.results | default([]) -%}
+        {%- if result.rc | default(1) == 0 and result.stdout | trim == 'swarm' -%}
+          {%- set _ = ns.stacks.append(result.item) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ ns.stacks }}
+    _compose_sidecar_projects: >-
+      {%- set ns = namespace(sidecars=[]) -%}
+      {%- for result in _project_deploy_types.results | default([]) -%}
+        {# Default to 'compose' on detection failure (rc != 0) so a broken
+           compose file becomes a sidecar rather than a silent skip. #}
+        {%- if result.rc | default(1) != 0 or result.stdout | trim != 'swarm' -%}
+          {%- set _ = ns.sidecars.append(result.item) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ ns.sidecars }}
+  run_once: true
+  delegate_to: "{{ groups['all'][0] }}"
+
+- name: Broadcast project partition to all nodes
+  ansible.builtin.set_fact:
+    _swarm_stack_projects: "{{ hostvars[groups['all'][0]]._swarm_stack_projects | default([]) }}"
+    _compose_sidecar_projects: "{{ hostvars[groups['all'][0]]._compose_sidecar_projects | default([]) }}"
+
+- name: Report deployment type for each project
+  ansible.builtin.debug:
+    msg:
+      - "Swarm stacks (deploy: key detected): {{ _swarm_stack_projects | map(attribute='name') | list }}"
+      - "Compose sidecars (no deploy: key): {{ _compose_sidecar_projects | map(attribute='name') | list }}"
+  run_once: true
+
+# =============================================================================
+# Section C: Deploy Swarm stacks.
+#
+# `docker stack deploy` is the idempotent Swarm deployment command. It reads
+# the compose file and reconciles the cluster's desired state with what is
+# declared — new services are created, existing services are updated if the
+# spec changed, and unchanged services are left running.
+#
+# --with-registry-auth forwards the manager's docker login credentials to
+# worker nodes so they can pull images from private registries. Without this,
+# workers would fail to pull images if the registry requires authentication.
+#
+# Images are pre-pulled on the manager before deploying. This is optional
+# (Swarm workers pull independently from the registry) but it surfaces image
+# availability problems (wrong tag, registry down, auth failure) before the
+# deploy command commits the desired state to the Raft log. Pre-pulling on the
+# manager also seeds the local cache for tasks scheduled on the manager itself.
+# =============================================================================
+
+- name: Pre-pull images for Swarm stack projects
+  ansible.builtin.command: >-
+    docker compose
+    -f {{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }}
+    pull --quiet
+  loop: "{{ _swarm_stack_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: false
+  run_once: true
+  delegate_to: "{{ groups['all'][0] }}"
+  when: _swarm_stack_projects | length > 0
+
+- name: Deploy each project as a Docker Swarm stack
+  ansible.builtin.command: >-
+    docker stack deploy
+    --compose-file {{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }}
+    --with-registry-auth
+    {{ item.stack_name | default(item.name) }}
+  loop: "{{ _swarm_stack_projects }}"
+  loop_control:
+    label: "{{ item.stack_name | default(item.name) }}"
+  # docker stack deploy always prints "Updating service" even when nothing
+  # changed, making stdout-based change detection unreliable. The task is
+  # treated as declarative (like `kubectl apply`) — idempotent by design.
+  # The auto-update timer (Section D) handles ongoing update detection and
+  # email alerts for actual image changes.
+  changed_when: false
+  run_once: true
+  delegate_to: "{{ groups['all'][0] }}"
+  when: _swarm_stack_projects | length > 0
+
+# =============================================================================
+# Section D: Auto-update timer for Swarm stacks (manager only).
+#
+# The auto-update script (docker-stack-update.sh.j2) performs a periodic
+# update cycle for all Swarm stack projects:
+#   1. git pull --ff-only to get the latest compose file
+#   2. docker compose pull to pre-pull updated images on the manager
+#   3. docker stack deploy to reconcile the running stack with the new spec
+#   4. Poll until all service replicas converge (rolling updates via Swarm)
+#   5. docker service rollback per unhealthy service if convergence fails
+#   6. Alert email on success or failure
+#
+# NOTE: Swarm rollback uses `docker service rollback`, which reverts to the
+# service's previous spec (image + config) stored by Swarm in its Raft log.
+# This is more robust than the Compose rollback (re-tagging image IDs) because
+# the previous spec is managed by Swarm independently of local image cache.
+# On the very first deployment there is no previous spec; rollback is skipped
+# with a log entry rather than failing the script.
+# =============================================================================
+
+- name: Deploy Swarm stack auto-update script
+  ansible.builtin.template:
+    src: docker-stack-update.sh.j2
+    dest: /usr/local/sbin/docker-stack-update.sh
+    owner: root
+    group: root
+    mode: "0750"
+  run_once: true
+  delegate_to: "{{ groups['all'][0] }}"
+  when: _swarm_stack_projects | length > 0
+
+- name: Create systemd oneshot service for Swarm stack auto-update
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/docker-stack-update.service
+    content: |
+      [Unit]
+      Description=Docker Swarm stack auto-update with health-check rollback
+      After=docker.service network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/docker-stack-update.sh
+      StandardOutput=journal
+      StandardError=journal
+    owner: root
+    group: root
+    mode: "0644"
+  run_once: true
+  delegate_to: "{{ groups['all'][0] }}"
+  notify: Reload systemd
+  when: _swarm_stack_projects | length > 0
+
+- name: Create systemd timer for Swarm stack auto-update
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/docker-stack-update.timer
+    content: |
+      [Unit]
+      Description=Docker Swarm stack auto-update timer
+
+      [Timer]
+      OnBootSec=5min
+      OnUnitActiveSec={{ docker_update_interval_minutes }}min
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
+    owner: root
+    group: root
+    mode: "0644"
+  run_once: true
+  delegate_to: "{{ groups['all'][0] }}"
+  notify: Reload systemd
+  when: _swarm_stack_projects | length > 0
+
+- name: Enable and start docker-stack-update timer
+  ansible.builtin.systemd:
+    name: docker-stack-update.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+  run_once: true
+  delegate_to: "{{ groups['all'][0] }}"
+  when: _swarm_stack_projects | length > 0
+
+# =============================================================================
+# Section E: Compose sidecars in Swarm mode (manager only).
+#
+# Projects without a `deploy:` key run as standalone Compose projects on the
+# manager node. A realistic example: a Prometheus + Grafana monitoring stack
+# that monitors the Swarm cluster from the manager and does not need to be
+# distributed across nodes.
+#
+# compose_project_services.yml is shared with mode_compose.yml. The apply:
+# block confines all tasks to the primary manager. The vars: block overrides
+# docker_projects so only sidecar entries are baked into the update script
+# and the per-project systemd service files.
+# =============================================================================
+
+- name: Deploy Compose sidecar services and auto-update (manager)
+  ansible.builtin.include_tasks:
+    file: compose_project_services.yml
+    apply:
+      run_once: true
+      delegate_to: "{{ groups['all'][0] }}"
+  vars:
+    docker_projects: "{{ _compose_sidecar_projects }}"
+  when: _compose_sidecar_projects | length > 0
+
+# =============================================================================
+# Section F: UFW port discovery for Compose sidecar projects.
+#
+# Swarm stack ports are handled by the existing `docker service ls` discovery
+# section in mode_swarm.yml (which runs AFTER this include). No additional UFW
+# tasks are needed for stacks — that section already covers them.
+#
+# Compose sidecars run on the manager, but their UFW rules are opened on ALL
+# nodes for consistency with the existing discovery pattern. Traffic that
+# reaches a worker for a sidecar port will be refused at the OS level (no
+# listener) — having the UFW rule there is harmless.
+#
+# Discovery uses `docker compose config --format json` which normalises the
+# compose file — resolves env var substitutions and all port shorthand formats
+# (short string "8080:80/tcp", long dict, ranges) into a consistent structure.
+# =============================================================================
+
+# Step 1: Normalise compose files for sidecar projects on the manager.
+- name: Normalise compose files to JSON for Compose sidecar port discovery
+  ansible.builtin.command: >-
+    docker compose
+    -f {{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }}
+    config --format json
+  register: _sidecar_compose_configs
+  loop: "{{ _compose_sidecar_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: false
+  failed_when: false
+  run_once: true
+  delegate_to: "{{ groups['all'][0] }}"
+  when: _compose_sidecar_projects | length > 0
+
+# Step 2: Extract published ports from the normalised JSON configs.
+- name: Build flat list of Compose sidecar published ports
+  ansible.builtin.set_fact:
+    _sidecar_published_ports: >-
+      {%- set _blocked = ufw_blocked_ports | default([]) -%}
+      {%- set ns = namespace(ports=[]) -%}
+      {%- for result in _sidecar_compose_configs.results | default([]) -%}
+        {%- if result.rc | default(1) == 0 and result.stdout | default('') | length > 0 -%}
+          {%- set config = result.stdout | from_json -%}
+          {%- for svc_name, svc in (config.services | default({})).items() -%}
+            {%- for port in (svc.ports | default([])) -%}
+              {%- set published = port.published | default('') | string -%}
+              {%- set host_ip   = port.host_ip   | default('') -%}
+              {%- set proto     = port.protocol  | default('tcp') -%}
+              {%- set _is_blocked = _blocked | selectattr('port', 'equalto', published)
+                                             | selectattr('proto', 'equalto', proto)
+                                             | list | length > 0 -%}
+              {%- if published != ''
+                  and host_ip not in ['127.0.0.1', '::1']
+                  and not _is_blocked -%}
+                {%- set _ = ns.ports.append({
+                  'port':    published,
+                  'proto':   proto,
+                  'comment': result.item.name ~ '/' ~ svc_name ~ ' (sidecar)'
+                }) -%}
+              {%- endif -%}
+            {%- endfor -%}
+          {%- endfor -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ ns.ports }}
+  run_once: true
+  delegate_to: "{{ groups['all'][0] }}"
+  when: _compose_sidecar_projects | length > 0
+
+# Step 3: Broadcast port list from manager to all nodes.
+- name: Broadcast Compose sidecar port list to all nodes
+  ansible.builtin.set_fact:
+    _sidecar_published_ports: "{{ hostvars[groups['all'][0]]._sidecar_published_ports | default([]) }}"
+
+# Step 4: Open UFW rules on all nodes. The sidecar runs on the manager, but
+# rules on workers are harmless — rejected at the OS level, not the firewall.
+- name: Open UFW for Compose sidecar published ports
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.port | string }}"
+    proto: "{{ item.proto }}"
+    comment: "Compose: {{ item.comment }}"
+    state: enabled
+  loop: "{{ _sidecar_published_ports | default([]) }}"
+  loop_control:
+    label: "{{ item.comment }}:{{ item.port }}"
+  when: _sidecar_published_ports | default([]) | length > 0

@@ -1,0 +1,10 @@
+[Unit]
+Description=Restic integrity check timer — runs on {{ backup_check_schedule }}
+
+[Timer]
+OnCalendar={{ backup_check_schedule }}
+Persistent=true
+RandomizedDelaySec=600
+
+[Install]
+WantedBy=timers.target

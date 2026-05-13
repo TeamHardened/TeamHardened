@@ -1,0 +1,38 @@
+---
+# =============================================================================
+# Log rotation for BunkerWeb.
+#
+# BunkerWeb's primary logs go through Docker's json-file driver, which is
+# already rotated by daemon.json settings (docker_log_max_size / max_file).
+#
+# When bunkerweb_log_to_volume: true, BunkerWeb also writes NGINX-format access
+# and error logs into the bw-data volume. These need separate logrotate entries
+# because they are not managed by Docker's log driver.
+# =============================================================================
+
+- name: Deploy BunkerWeb logrotate configuration (volume logs)
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/bunkerweb
+    content: |
+      # Managed by Ansible — do not edit manually. Role: bunkerweb.
+      # Rotates NGINX-format logs written by BunkerWeb into the bw-data volume.
+      # Docker JSON driver logs in /var/lib/docker/containers/ are managed
+      # separately by Docker's own max-size/max-file rotation (see daemon.json).
+      /var/lib/docker/volumes/bw-data/_data/nginx/access.log
+      /var/lib/docker/volumes/bw-data/_data/nginx/error.log {
+          weekly
+          rotate 12
+          compress
+          delaycompress
+          missingok
+          notifempty
+          # copytruncate: BunkerWeb's NGINX cannot be signalled for log reopen
+          # from the host, so we copy-then-truncate in place. There is a brief
+          # window between copy and truncate where log lines could be lost.
+          # This is acceptable for access logs; error logs are low-volume.
+          copytruncate
+      }
+    owner: root
+    group: root
+    mode: "0644"
+  when: bunkerweb_log_to_volume | bool

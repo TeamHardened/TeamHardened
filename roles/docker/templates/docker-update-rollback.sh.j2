@@ -1,0 +1,429 @@
+#!/bin/bash
+# /usr/local/sbin/docker-update-rollback.sh
+# Auto-pulls new Docker images for each configured project.
+# Updates services one at a time in dependency order so that only the service
+# currently being updated is restarted — all other services stay up throughout.
+# If a service fails its health check after update, only that service is rolled
+# back to its previous image; healthy services are not touched.
+# Sends alert email on rollback or critical failure.
+# Managed by Ansible (docker role) — do not edit manually.
+
+set -euo pipefail
+
+ALERT_EMAIL="{{ alert_email }}"
+FROM_EMAIL="{{ from_email }}"
+HOSTNAME_FQDN="{{ server_hostname }}"
+PROJECTS_DIR="{{ docker_projects_dir }}"
+LOG_FILE="/var/log/docker-updates.log"
+SNAPSHOT_DIR="/var/lib/docker-snapshots"
+
+mkdir -p "$SNAPSHOT_DIR"
+
+log() {
+    printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$LOG_FILE"
+}
+
+send_email() {
+    local subject="$1"
+    local body="$2"
+    printf '%s\n' "$body" | mail -s "$subject" -a "From: $FROM_EMAIL" "$ALERT_EMAIL" 2>/dev/null || true
+}
+
+# =============================================================================
+# get_services_in_order <compose_file>
+#
+# Parses the compose file's dependency graph via `docker compose config` and
+# emits service names one per line in topological (dependency-first) order.
+# Services with no `depends_on` come first. This ensures that when we restart
+# a service, its dependencies are already healthy.
+#
+# Uses only python3 stdlib (json) — no external tools required.
+# =============================================================================
+get_services_in_order() {
+    local compose_file="$1"
+
+    docker compose -f "$compose_file" config --format json 2>/dev/null \
+        | python3 -c "
+import json, sys
+
+data = json.load(sys.stdin)
+services = data.get('services', {})
+
+# Build adjacency list: each service depends on its depends_on keys.
+# We want to emit dependencies before dependents (topological order).
+deps = {}
+for svc, cfg in services.items():
+    raw = cfg.get('depends_on', {})
+    if isinstance(raw, list):
+        deps[svc] = set(raw)
+    elif isinstance(raw, dict):
+        deps[svc] = set(raw.keys())
+    else:
+        deps[svc] = set()
+
+# Kahn's algorithm for topological sort.
+in_degree = {s: 0 for s in services}
+for svc, predecessors in deps.items():
+    for p in predecessors:
+        if p in in_degree:
+            in_degree[svc] = in_degree.get(svc, 0) + 1
+# Recount properly
+in_degree = {s: 0 for s in services}
+for svc, predecessors in deps.items():
+    for p in predecessors:
+        if p in services:
+            in_degree[svc] += 1
+
+from collections import deque
+queue = deque(s for s in services if in_degree[s] == 0)
+order = []
+while queue:
+    node = queue.popleft()
+    order.append(node)
+    for svc, predecessors in deps.items():
+        if node in predecessors:
+            in_degree[svc] -= 1
+            if in_degree[svc] == 0:
+                queue.append(svc)
+
+# Any services not reached (cycle or missing dep) go at the end.
+remaining = [s for s in services if s not in order]
+order.extend(remaining)
+
+print('\n'.join(order))
+" 2>/dev/null
+}
+
+# =============================================================================
+# save_service_snapshot <project_name> <service> <image_ref>
+#
+# Records the current image ID for a single service into a per-service snapshot
+# file so it can be re-tagged if that service needs to be rolled back.
+# Format: service|image_ref|image_id
+# =============================================================================
+save_service_snapshot() {
+    local project_name="$1"
+    local service="$2"
+    local image_ref="$3"
+    local snapshot_file="${SNAPSHOT_DIR}/${project_name}_${service}.snapshot"
+
+    local image_id
+    image_id=$(docker inspect --format '{{ '{{' }} .Id {{ '}}' }}' "$image_ref" 2>/dev/null | cut -c1-12) || image_id=""
+
+    printf '%s|%s|%s\n' "$service" "$image_ref" "$image_id" > "$snapshot_file"
+    log "    Snapshot saved for $service: $image_ref @ ${image_id:-unknown}"
+}
+
+# =============================================================================
+# get_service_image_ref <compose_file> <service>
+#
+# Returns the image reference (name:tag) that docker compose would use for a
+# given service. Reads from `docker compose config` so compose-file variable
+# substitution is already applied.
+# =============================================================================
+get_service_image_ref() {
+    local compose_file="$1"
+    local service="$2"
+
+    docker compose -f "$compose_file" config --format json 2>/dev/null \
+        | python3 -c "
+import json, sys
+data = json.load(sys.stdin)
+svc = data.get('services', {}).get('$service', {})
+print(svc.get('image', ''))
+" 2>/dev/null
+}
+
+# =============================================================================
+# wait_for_service_health <compose_file> <service> <timeout_secs>
+#
+# Polls docker inspect every 5 seconds until the container is healthy (or
+# running with exit code 0 for containers without a HEALTHCHECK), or until
+# timeout_secs is exceeded.
+#
+# Returns 0 if healthy/running, 1 if unhealthy or timed out.
+#
+# For containers with a HEALTHCHECK, Health.Status cycles through:
+#   "starting" → "healthy" | "unhealthy"
+# For containers without a HEALTHCHECK, Health.Status is empty string ("").
+# In that case we accept State.Status == "running" with ExitCode 0 as healthy.
+# =============================================================================
+wait_for_service_health() {
+    local compose_file="$1"
+    local service="$2"
+    local timeout_secs="$3"
+    local poll_interval=5
+    local elapsed=0
+
+    log "    Polling health for $service (timeout: ${timeout_secs}s)..."
+
+    while true; do
+        local status exit_code health_status
+        # Emit three fields separated by | so we can parse without jq
+        local inspect_out
+        inspect_out=$(docker compose -f "$compose_file" ps --format json 2>/dev/null \
+            | python3 -c "
+import sys, json
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        svc = json.loads(line)
+        if svc.get('Service', '') == '$service':
+            state  = svc.get('State', '')
+            health = svc.get('Health', '')
+            code   = svc.get('ExitCode', 0)
+            print(f'{state}|{health}|{code}')
+            break
+    except json.JSONDecodeError:
+        pass
+" 2>/dev/null) || inspect_out=""
+
+        if [[ -n "$inspect_out" ]]; then
+            status="${inspect_out%%|*}"
+            local rest="${inspect_out#*|}"
+            health_status="${rest%%|*}"
+            exit_code="${rest##*|}"
+
+            if [[ "$health_status" == "healthy" ]]; then
+                log "    $service is healthy (health check passed)"
+                return 0
+            elif [[ "$health_status" == "unhealthy" ]]; then
+                log "    $service is UNHEALTHY (health check failed)"
+                return 1
+            elif [[ -z "$health_status" ]]; then
+                # No HEALTHCHECK directive — accept running + exit code 0
+                if [[ "$status" == "running" && "$exit_code" == "0" ]]; then
+                    log "    $service is running (no HEALTHCHECK; exit code 0)"
+                    return 0
+                elif [[ "$status" == "exited" ]]; then
+                    log "    $service exited with code $exit_code"
+                    return 1
+                fi
+                # status == "starting" or other transient state — keep polling
+            fi
+            # health_status == "starting" — container has HEALTHCHECK but not yet done
+        fi
+
+        if [[ "$elapsed" -ge "$timeout_secs" ]]; then
+            log "    TIMEOUT: $service did not become healthy within ${timeout_secs}s"
+            return 1
+        fi
+
+        sleep "$poll_interval"
+        elapsed=$((elapsed + poll_interval))
+    done
+}
+
+# =============================================================================
+# rollback_service <project_name> <compose_file> <service>
+#
+# Restores the previously-snapshotted image for a single service by re-tagging
+# its old image ID back to the image reference, then restarting only that
+# service with --no-deps so all other services remain unaffected.
+# =============================================================================
+rollback_service() {
+    local project_name="$1"
+    local compose_file="$2"
+    local service="$3"
+    local snapshot_file="${SNAPSHOT_DIR}/${project_name}_${service}.snapshot"
+
+    log "  ROLLBACK: restoring $service in $project_name"
+
+    if [[ ! -f "$snapshot_file" ]]; then
+        log "  ERROR: No snapshot for $project_name/$service — cannot roll back"
+        return 1
+    fi
+
+    # snapshot format: service|image_ref|image_id
+    local snap_service image_ref image_id
+    IFS='|' read -r snap_service image_ref image_id < "$snapshot_file"
+
+    if [[ -z "$image_id" ]]; then
+        log "  WARNING: Snapshot for $service has no image ID — image may have been pruned"
+        return 1
+    fi
+
+    log "    Re-tagging $service: $image_id → $image_ref"
+    docker tag "$image_id" "$image_ref" 2>/dev/null || {
+        log "    ERROR: Could not re-tag $service (image $image_id may have been pruned)"
+        return 1
+    }
+
+    # Restart only this service — leave all others running
+    log "    Restarting $service with previous image..."
+    docker compose -f "$compose_file" up -d --no-deps "$service" 2>&1 | tee -a "$LOG_FILE"
+    log "  ROLLBACK of $service complete"
+}
+
+# =============================================================================
+# update_project <name> <compose_file_name> <wait_secs>
+#
+# Main entry point per project. Iterates services in dependency order:
+#   1. Snapshot current image ID for the service
+#   2. Pull the new image for that service only
+#   3. Restart only that service with --no-deps
+#   4. Poll until healthy or timed out
+#   5. On failure: roll back only that service, then abort remaining updates
+# =============================================================================
+update_project() {
+    local name="$1"
+    local compose_file_name="$2"
+    local wait_secs="${3:-30}"
+    local project_dir="${PROJECTS_DIR}/${name}"
+    local compose_file="${project_dir}/${compose_file_name}"
+
+    [[ -f "$compose_file" ]] || { log "SKIP: $name — compose file not found: $compose_file"; return; }
+
+    log "=== Checking $name ==="
+    cd "$project_dir"
+
+    # Pull latest git changes using fast-forward only — never force-merge
+    git pull --ff-only 2>&1 | tee -a "$LOG_FILE" || log "WARN: git pull failed for $name (continuing)"
+
+    # Resolve services in dependency order (dependencies first)
+    local services_ordered
+    services_ordered=$(get_services_in_order "$compose_file")
+
+    if [[ -z "$services_ordered" ]]; then
+        log "  WARNING: Could not determine service order for $name — skipping"
+        return
+    fi
+
+    local updated_services=()   # track which services were successfully updated
+    local abort=0
+
+    while IFS= read -r service; do
+        [[ -z "$service" ]] && continue
+        log "  --- Service: $service ---"
+
+        # Resolve the image reference this service will use
+        local image_ref
+        image_ref=$(get_service_image_ref "$compose_file" "$service")
+
+        if [[ -z "$image_ref" ]]; then
+            log "    $service has no image (build-only service?) — restarting with --no-deps"
+            docker compose -f "$compose_file" up -d --no-deps "$service" 2>&1 | tee -a "$LOG_FILE"
+            updated_services+=("$service")
+            continue
+        fi
+
+        # 1. Snapshot current image ID before pulling anything new
+        save_service_snapshot "$name" "$service" "$image_ref"
+
+        # 2. Record current image digest before pulling so we can detect changes.
+        local digest_before
+        digest_before=$(docker inspect --format '{{ '{{' }} index .RepoDigests 0 {{ '}}' }}' "$image_ref" 2>/dev/null || echo "unknown")
+
+        # 3. Pull the new image for this service only
+        log "    Pulling image for $service ($image_ref)..."
+        docker compose -f "$compose_file" pull "$service" 2>&1 | tee -a "$LOG_FILE" || {
+            log "    WARNING: Pull failed for $service — skipping this service"
+            continue
+        }
+
+        # 4. Compare digest after pull. Skip restart if image did not change —
+        #    this is the common case when images are up-to-date and avoids a
+        #    pointless container restart and success email every update cycle.
+        local digest_after
+        digest_after=$(docker inspect --format '{{ '{{' }} index .RepoDigests 0 {{ '}}' }}' "$image_ref" 2>/dev/null || echo "unknown")
+
+        if [[ "$digest_before" == "$digest_after" && "$digest_before" != "unknown" ]]; then
+            log "    $service is already up-to-date (digest unchanged) — skipping restart"
+            continue
+        fi
+
+        # 5. Check for a hold placed by a previous failed rollback.
+        #    A hold file records the digest that caused the failure. If the registry
+        #    still serves that same digest, skip the restart — the upgrade would fail
+        #    and roll back again with no benefit. When upstream publishes a fix (a
+        #    new digest at the same tag), the hold no longer matches and is cleared
+        #    automatically — no operator action required to resume updates.
+        local hold_file="${SNAPSHOT_DIR}/${name}_${service}.hold"
+        if [[ -f "$hold_file" ]]; then
+            local held_digest
+            held_digest=$(cat "$hold_file")
+            if [[ "$digest_after" == "$held_digest" ]]; then
+                log "    HOLD: $service skipped — digest matches previously failed upgrade"
+                log "    Upstream has not published a fix yet. Hold clears automatically when they do."
+                log "    To force a retry now: rm ${hold_file}"
+                continue
+            else
+                log "    HOLD cleared: upstream published a new digest for $service — retrying upgrade"
+                rm -f "$hold_file"
+            fi
+        fi
+
+        # 6. Restart only this service; all other services keep running
+        log "    Restarting $service (new digest: ${digest_after})..."
+        docker compose -f "$compose_file" up -d --no-deps "$service" 2>&1 | tee -a "$LOG_FILE"
+
+        # 7. Poll until healthy or timed out
+        if wait_for_service_health "$compose_file" "$service" "$wait_secs"; then
+            log "    $service updated and healthy."
+            updated_services+=("$service")
+        else
+            # Health check failed — roll back this service only
+            log "    HEALTH CHECK FAILED for $service — initiating per-service rollback"
+            send_email \
+                "{{ alert_email_subject_prefix }} ROLLBACK triggered: $name/$service on $HOSTNAME_FQDN" \
+                "$(printf 'Health check FAILED for service %s in project %s after image update.\nRolling back this service only.\nFailed digest: %s\nUpdates will pause until upstream publishes a new image.\nTo force retry: rm %s\nTime: %s\nServer: %s\nLog: %s\n' \
+                    "$service" "$name" "$digest_after" "$hold_file" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")"
+
+            if rollback_service "$name" "$compose_file" "$service"; then
+                # Record the bad digest so future runs skip this image until a
+                # new digest is published at the same tag.
+                echo "$digest_after" > "$hold_file"
+                log "    Hold placed: future runs will skip $service until upstream publishes a new digest"
+
+                if wait_for_service_health "$compose_file" "$service" "$wait_secs"; then
+                    log "    $service is healthy after rollback."
+                    send_email \
+                        "{{ alert_email_subject_prefix }} Rollback SUCCESS: $name/$service on $HOSTNAME_FQDN" \
+                        "$(printf 'Rollback for service %s in project %s completed. Old image restored.\nUpdates paused until upstream publishes a fix (resumes automatically).\nTo force retry: rm %s\nTime: %s\nServer: %s\n' \
+                            "$service" "$name" "$hold_file" "$(date)" "$HOSTNAME_FQDN")"
+                else
+                    log "    CRITICAL: $service in $name unhealthy even after rollback!"
+                    send_email \
+                        "{{ alert_email_subject_prefix }} CRITICAL: $name/$service rollback FAILED on $HOSTNAME_FQDN" \
+                        "$(printf 'CRITICAL: Service %s in project %s is unhealthy even after rollback.\nManual intervention required.\nTime: %s\nServer: %s\nLog: %s\n' \
+                            "$service" "$name" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")"
+                fi
+            else
+                log "    CRITICAL: Rollback of $service failed!"
+                send_email \
+                    "{{ alert_email_subject_prefix }} CRITICAL: $name/$service rollback FAILED on $HOSTNAME_FQDN" \
+                    "$(printf 'CRITICAL: Rollback of service %s in project %s failed. Manual intervention required.\nTime: %s\nServer: %s\nLog: %s\n' \
+                        "$service" "$name" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")"
+            fi
+
+            # Abort remaining services — do not update dependents of a broken service
+            log "  Aborting further updates for $name due to failure in $service"
+            abort=1
+            break
+        fi
+
+    done <<< "$services_ordered"
+
+    if [[ "$abort" -eq 0 && "${#updated_services[@]}" -gt 0 ]]; then
+        log "  $name fully updated and healthy (services: ${updated_services[*]})"
+        send_email \
+            "{{ alert_email_subject_prefix }} Docker update: $name on $HOSTNAME_FQDN" \
+            "$(printf 'Project %s updated successfully and is healthy.\nServices updated: %s\nTime: %s\nServer: %s\nLog: %s\n' \
+                "$name" "${updated_services[*]}" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")"
+    fi
+}
+
+log "====== Docker auto-update started ======"
+
+{% for project in docker_projects %}
+{% if project.update_enabled | default(true) %}
+update_project \
+    "{{ project.name }}" \
+    "{{ project.compose_file | default('docker-compose.yml') }}" \
+    "{{ project.rollback_wait_seconds | default(30) }}"
+{% endif %}
+{% endfor %}
+
+log "====== Docker auto-update complete ======"

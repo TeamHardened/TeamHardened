@@ -1,0 +1,384 @@
+# =============================================================================
+# /etc/ssh/sshd_config — Hardened OpenSSH server configuration
+# Managed by Ansible (ssh role). Manual edits will be overwritten.
+#
+# Security goals:
+#   - Eliminate password-based brute-force (PasswordAuthentication no)
+#   - Require two independent factors: SSH key + TOTP code
+#   - Restrict access to the admin group only
+#   - Limit the cryptographic surface to algorithms without known weaknesses
+#   - Prevent lateral movement via agent/tunnel forwarding
+#   - Log enough detail to reconstruct an intrusion after the fact
+# =============================================================================
+
+# --- Network ------------------------------------------------------------------
+
+# Non-standard port reduces the log noise from automated bots that exclusively
+# scan port 22. It does not stop a targeted attacker who will port-scan, but it
+# eliminates the constant background noise of credential-stuffing scripts, making
+# genuine intrusion attempts easier to spot in the auth log.
+Port {{ ssh_port }}
+
+# Listen on all network interfaces. Access is controlled at the firewall level
+# (UFW) — only the SSH port is open to external traffic. Restricting the
+# ListenAddress here would prevent connections over a newly added interface
+# (e.g. Tailscale's tailscale0) without an Ansible re-run.
+ListenAddress 0.0.0.0
+ListenAddress ::
+
+# --- Protocol and host keys ---------------------------------------------------
+
+# SSHv1 has known cryptographic weaknesses (broken CBC padding, HMAC design
+# flaws, known-plaintext oracle attacks). Protocol 2 is the only acceptable
+# choice and the default since OpenSSH 7.0, but making it explicit is a
+# clear signal of intent.
+Protocol 2
+
+# Host keys presented to clients during the initial handshake. We offer only
+# Ed25519 and ECDSA — both provide 128-bit or better equivalent security with
+# short keys. RSA keys below 3072 bits and all DSA keys have been removed by
+# the host key regeneration tasks in this role.
+#
+# Clients cache the host key fingerprint on first connection. If the key
+# changes (e.g. server re-image), clients will see a "host key changed"
+# warning — a deliberate mechanism to detect MITM attacks.
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_ecdsa_key
+
+# --- Authentication -----------------------------------------------------------
+
+# Require BOTH a valid SSH private key AND a TOTP code (Google Authenticator).
+#
+# How this works:
+#   1. "publickey" — sshd verifies the client's private key against
+#      ~/.ssh/authorized_keys. Automated bots that do not possess the private
+#      key are rejected immediately, before any further processing.
+#   2. "keyboard-interactive" — sshd runs the PAM stack (see /etc/pam.d/sshd),
+#      which prompts for the 6-digit TOTP code from the admin's phone.
+#
+# An attacker needs BOTH the private key file (something you have) AND physical
+# access to the admin's TOTP device (something you have independently). Stealing
+# the SSH key alone is not sufficient.
+AuthenticationMethods publickey,keyboard-interactive
+
+# Accept public key authentication. sshd checks the key submitted by the client
+# against ~/.ssh/authorized_keys for the target user.
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+
+# Disable all forms of password authentication. Without this, an attacker who
+# somehow bypasses the key requirement could attempt password guessing. With
+# this set to "no", there is no password to guess — the attack vector does not
+# exist.
+PasswordAuthentication no
+
+# Required for keyboard-interactive (the second factor, TOTP). Without this,
+# sshd would never invoke the PAM challenge-response stack, and the TOTP code
+# would never be requested even though AuthenticationMethods requires it.
+ChallengeResponseAuthentication yes
+
+# KbdInteractiveAuthentication is the modern (OpenSSH 8.x+) name for
+# ChallengeResponseAuthentication. Both are set to ensure compatibility
+# across OpenSSH versions present in the four supported distributions:
+#   - Rocky/AlmaLinux 9: OpenSSH 8.7
+#   - Debian 12:        OpenSSH 9.2
+#   - Ubuntu 26.04:     OpenSSH 9.x
+#   - openSUSE Leap 16: OpenSSH 9.x
+KbdInteractiveAuthentication yes
+
+# Route keyboard-interactive through PAM. pam_google_authenticator provides
+# the TOTP challenge via the PAM auth stack configured in /etc/pam.d/sshd.
+UsePAM yes
+
+# Reject all direct root login attempts. Root is the highest-privilege account
+# and a constant brute-force target. Requiring a named admin account (with a
+# fixed UID visible in audit logs) + sudo creates an auditable trail of who
+# performed privileged actions, and limits blast radius if a key is compromised.
+PermitRootLogin no
+
+# Maximum authentication attempts per connection. After 3 failures sshd closes
+# the connection, forcing the attacker to reconnect. Each reconnect is logged
+# and visible to fail2ban, which bans IPs after repeated failures.
+MaxAuthTries 3
+
+# Maximum concurrent login sessions per connection. 10 is generous for normal
+# use (terminal multiplexers, port forwards) without being infinite.
+MaxSessions 10
+
+# Time (seconds) to complete authentication before sshd closes the connection.
+# 30 seconds is enough for a human with a TOTP code ready but short enough to
+# limit the resource impact of half-open connections from scanners.
+LoginGraceTime 30
+
+# Rate-limit unauthenticated connections. "10:30:60" means:
+#   - Up to 10 unauthenticated connections are handled normally
+#   - Between 10 and 60, each new connection has a 30% chance of being dropped
+#   - Above 60, all new unauthenticated connections are dropped
+# This prevents resource exhaustion from floods of parallel connection attempts.
+MaxStartups 10:30:60
+
+# Reject empty passwords. If a system account somehow has an empty password,
+# this prevents it from being used as an SSH login vector.
+PermitEmptyPasswords no
+
+# Prevent injection of environment variables via authorized_keys options
+# (e.g. "environment=PATH=/evil/path"). Maliciously crafted authorized_keys
+# entries could otherwise modify the runtime environment of the login session.
+PermitUserEnvironment no
+
+# --- Access control -----------------------------------------------------------
+
+# Restrict SSH access to members of the admin group. Users not in this group
+# are rejected at the protocol level before any authentication step is
+# attempted — this prevents even the key exchange from completing for
+# non-admin accounts.
+#
+# SAFETY: The users role (position 2 in the playbook) creates admin accounts
+# and adds them to this group BEFORE this role runs (position 3). The Ansible
+# connection user (admin1) is in {{ admin_group }}, so Ansible will continue
+# to be able to connect after sshd reloads with this config.
+AllowGroups {{ admin_group }}
+
+# --- Forwarding and tunnelling ------------------------------------------------
+
+# Allow TCP port forwarding (SSH tunnels). This is the recommended method for
+# securely accessing internal admin tools without opening public firewall ports.
+# Example: ssh -L 8080:localhost:8080 admin1@server.example.com
+# routes traffic from the admin's local port 8080 through the SSH connection
+# to localhost:8080 on the server — no firewall hole needed.
+AllowTcpForwarding yes
+
+# Prevent forwarded ports from binding to the server's public interface.
+# Without this restriction, `ssh -R 9090:localhost:9090 admin@host` would make
+# the admin's local service reachable from the public internet through the SSH
+# server — effectively bypassing UFW. With GatewayPorts no, all forwarded
+# ports bind only to the loopback interface (127.0.0.1), which is unreachable
+# from outside the server.
+GatewayPorts no
+
+{% if gui_x11_forwarding | default(false) | bool %}
+# X11 forwarding is ENABLED (gui_x11_forwarding: true in group_vars/all.yml).
+#
+# SECURITY TRADEOFF: X11 forwarding lets the SSH server connect back to the
+# admin's local X11 display. A compromised server can:
+#   - Read keystrokes from the admin's other local X11 applications (keylogging)
+#   - Capture screenshots of the admin's local screen
+#   - Inject mouse/keyboard events into other local applications
+#
+# This risk only affects admins actively using X11 forwarding (ssh -X/-Y).
+# Admins connecting without -X/-Y are unaffected.
+#
+# Always use ssh -X (untrusted mode) rather than ssh -Y (trusted). Untrusted
+# mode restricts what the server can do with the local display connection.
+#
+# X11UseLocalhost yes binds the forwarding port to loopback only — preventing
+# the server's X11 forwarding port from being reachable from the network.
+X11Forwarding yes
+X11DisplayOffset 10
+X11UseLocalhost yes
+{% else %}
+# X11 forwarding is disabled. X11 forwarding lets the remote host access the
+# connecting admin's local X11 display — a risk of keylogging and screen capture
+# from a compromised server. A headless server has no X11 session to forward
+# to anyway. Enable by setting gui_x11_forwarding: true in group_vars/all.yml
+# (requires gui_enabled: true and gui_remote_access: x11).
+X11Forwarding no
+{% endif %}
+
+# Disable SSH agent forwarding. When agent forwarding is enabled, an attacker
+# who gains access to the server (e.g. through a compromised service running
+# as an admin user) can use the forwarded agent socket to authenticate AS the
+# admin to other SSH servers — enabling lateral movement across the
+# infrastructure without ever seeing the private key.
+AllowAgentForwarding no
+
+# Disable layer-2/3 tunnel device creation (tun/tap). This feature is rarely
+# needed and allows a user to create virtual network interfaces inside the SSH
+# session, which could be used to route traffic around UFW rules at the
+# network layer.
+PermitTunnel no
+
+# --- Keepalive and idle timeout -----------------------------------------------
+
+# Send a keepalive packet to the client every 300 seconds (5 minutes).
+# Without keepalives, NAT gateways and stateful firewalls can silently drop
+# idle TCP connections, leaving orphaned sessions on the server that consume
+# a login slot and appear active in `who` / `last`.
+ClientAliveInterval 300
+
+# Drop the connection if the client has not responded to 6 consecutive
+# keepalives (6 × 5 min = 30 minutes of silence). This cleans up truly dead
+# connections while being tolerant of short network hiccups.
+ClientAliveCountMax 6
+
+# Use ClientAlive keepalives (application-layer) instead of TCP keepalives
+# (OS-layer). TCP keepalives are unreliable through proxies and NAT; the
+# application-layer mechanism is more portable and more reliable.
+TCPKeepAlive no
+
+# --- Cryptographic hardening --------------------------------------------------
+
+# Key exchange algorithms. These determine how the symmetric session key is
+# negotiated between client and server at connection setup.
+#
+# Only Elliptic Curve Diffie-Hellman and large-modulus DH groups are included:
+#   curve25519-sha256       — Fastest and most widely supported ECDH. Based on
+#                             Curve25519 (Daniel Bernstein), a curve specifically
+#                             designed to avoid NIST backdoor concerns.
+#   diffie-hellman-group16  — 4096-bit DH group (>128-bit equivalent security)
+#   diffie-hellman-group18  — 8192-bit DH group (highest standardised DH group)
+#
+# Excluded: diffie-hellman-group14 (2048-bit; <112-bit equivalent security per
+# NIST SP 800-57 after 2030), all group1/group1* (1024-bit; vulnerable to
+# Logjam attack), ecdh-sha2-nistp256/384/521 (NIST curves with contested
+# generation parameters).
+#
+# POST-QUANTUM STATUS: all algorithms in this list are broken by Shor's
+# algorithm on a Cryptographically Relevant Quantum Computer (CRQC). ECDH and
+# classical DH both rely on the discrete-logarithm problem, which a CRQC solves
+# in polynomial time. Session keys negotiated today are at risk of harvest-now-
+# decrypt-later (HNDL) attacks: an adversary records ciphertext now and
+# decrypts it once a CRQC is available.
+#
+# Migration path (when ready): NIST FIPS 203 standardises ML-KEM (Kyber) for
+# post-quantum key encapsulation. OpenSSH does not yet ship a stable ML-KEM
+# implementation in mainline releases (as of 2026). When support lands, update
+# this line to a hybrid scheme that falls back gracefully:
+#   KexAlgorithms mlkem768x25519-sha256,curve25519-sha256,...
+# Track: https://www.openssh.com/releasenotes.html and PQC_ROADMAP.md.
+KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512
+
+# Symmetric encryption ciphers. Only AEAD (authenticated encryption with
+# associated data) ciphers and CTR mode ciphers with ETM MACs are included.
+#
+#   chacha20-poly1305 — Stream cipher + Poly1305 MAC. Fastest on CPUs without
+#                       AES-NI hardware acceleration. Resistant to timing attacks
+#                       by design (constant-time implementation).
+#   aes256-gcm        — AES-256 with GCM (Galois/Counter Mode). AEAD: the
+#                       cipher and MAC are a single integrated operation that
+#                       prevents cipher-text manipulation.
+#   aes128-gcm        — As above but 128-bit key. Still provides 128-bit
+#                       security; included for client compatibility.
+#   aes*-ctr          — CTR mode ciphers. Not AEAD but safe when paired with
+#                       ETM MACs (below). Included for compatibility with older
+#                       clients that lack GCM support.
+#
+# Excluded: all CBC mode ciphers (vulnerable to BEAST and Lucky13 padding oracle
+# attacks), 3DES (56-bit effective key; Sweet32 birthday attack), arcfour/RC4
+# (key stream biases; deprecated in RFC 8758), blowfish (64-bit block; Sweet32).
+Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr
+
+# Message Authentication Codes. Only ETM (Encrypt-Then-MAC) variants are
+# included. The standard variants (HMAC over plaintext) are vulnerable to
+# padding oracle attacks (POODLE-style) because the MAC is computed over the
+# plaintext before encryption, allowing an attacker to probe padding validity.
+# ETM computes the MAC over the ciphertext, preventing this attack class.
+MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com
+
+# Host key algorithms presented to clients during the handshake. Restricting
+# this list prevents clients from requesting weak host key types (e.g. RSA-SHA1)
+# that this server no longer supports. Only Ed25519, ECDSA-384/256, and
+# RSA-SHA2 (using the strong SHA-2 signature scheme) are offered.
+#
+# Note: rsa-sha2-512 and rsa-sha2-256 reference the RSA key ON DISK with a
+# SHA-2 signature algorithm — they are not separate key files. The weak
+# RSA key files have been removed by the host key regeneration tasks.
+#
+# POST-QUANTUM STATUS: ecdsa-sha2-nistp384/256 and rsa-sha2-512/256 are broken
+# by Shor's algorithm (elliptic-curve discrete log and integer factorisation).
+# Ed25519 (Twisted Edwards curve) is not directly broken by Shor's algorithm
+# but is not proven post-quantum-secure and should be treated as a transitional
+# choice only.
+#
+# Migration path (when ready): NIST FIPS 204 standardises ML-DSA (Dilithium)
+# for post-quantum digital signatures. When OpenSSH adds ML-DSA host key
+# support, generate a hybrid Ed25519+ML-DSA host key and prepend its algorithm
+# name here. Until then, removing ecdsa-sha2-nistp384/256 and rsa-sha2-* from
+# this list reduces the quantum-vulnerable surface to just Ed25519.
+# See PQC_ROADMAP.md for the full migration plan.
+HostKeyAlgorithms ssh-ed25519,ecdsa-sha2-nistp384,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256
+
+# Disable SSH protocol compression. While useful on slow links, compression
+# before encryption enables CRIME-style oracle attacks (similar to the HTTPS
+# CRIME vulnerability). On modern networks the bandwidth saving is marginal
+# and not worth the risk.
+Compression no
+
+# Do not perform reverse DNS lookups on connecting client IPs. Reverse DNS
+# adds latency to every connection (up to several seconds if the DNS server
+# is slow or unreachable) and provides no security benefit — IP addresses in
+# logs are sufficient for analysis, and hostnames can be forged via DNS.
+UseDNS no
+
+# --- Logging ------------------------------------------------------------------
+
+# Log to the AUTH facility — this is the standard syslog facility for SSH
+# authentication events and is what log analysis tools (fail2ban, Logwatch)
+# monitor. AUTHPRIV is an alternative that limits log visibility to root only.
+SyslogFacility AUTH
+
+# VERBOSE logs the public key fingerprint used for each successful
+# authentication attempt. This is essential for forensic analysis: if an
+# admin's key is compromised and used maliciously, VERBOSE logging lets you
+# identify exactly which key was used and when, even if the attacker's session
+# appears otherwise legitimate.
+LogLevel VERBOSE
+
+# --- Miscellaneous hardening --------------------------------------------------
+
+# Enforce strict file permission checks on user home directories,
+# ~/.ssh, and authorized_keys. If permissions are too permissive (e.g.
+# world-writable), sshd refuses the key — this prevents privilege escalation
+# via misconfigured permissions that could allow a less-privileged user to
+# inject keys.
+StrictModes yes
+
+# Ignore .rhosts and shosts.equiv files. These files allow trust-based
+# authentication (no password or key required) from specific hosts — a
+# dangerous legacy mechanism that has been exploited historically.
+IgnoreRhosts yes
+
+# Disable host-based authentication (a different trust mechanism that also
+# relies on hostname/IP verification). Both rhosts and host-based auth are
+# legacy mechanisms that should never be enabled on a modern server.
+HostbasedAuthentication no
+
+# Do not check ~/.ssh/known_hosts on the server side during host-based auth.
+# Belt-and-suspenders with HostbasedAuthentication no above.
+IgnoreUserKnownHosts yes
+
+# Display the last login time on successful login. Useful for admins to spot
+# unexpected logins — seeing "Last login: yesterday from 203.0.113.10" when
+# you haven't logged in for a week is an indicator of compromise.
+PrintLastLog yes
+
+# Display a legal warning banner before the SSH login prompt. The banner text
+# is in /etc/issue.net, deployed by the base role. Banners establish that this
+# is a private system, which in some jurisdictions is a prerequisite for
+# criminal prosecution of unauthorized access.
+Banner /etc/issue.net
+
+# Let PAM (or the base role's /etc/motd) display the message of the day.
+# Setting PrintMotd no here prevents a double display when PAM also reads motd.
+PrintMotd no
+
+# Strip all environment variables from client connections except locale settings.
+# AcceptEnv LANG LC_* allows the admin's terminal to display correctly in their
+# locale without requiring explicit LC_ALL=C in every command. All other
+# client-set environment variables are silently dropped.
+AcceptEnv LANG LC_*
+
+{% if tailscale_ssh | bool %}
+# --- Tailscale SSH note -------------------------------------------------------
+# tailscale_ssh is enabled in group_vars/all.yml. When a client connects via
+# the Tailscale interface (tailscale0), Tailscale's daemon intercepts the
+# connection and handles authentication using your Tailscale identity provider
+# (Google, GitHub, etc.) and ACL policy — instead of the SSH key + TOTP flow
+# above.
+#
+# Standard SSH key + TOTP authentication still applies for connections arriving
+# on the public interface (i.e. not via Tailscale). This config makes no
+# changes for Tailscale — the tailscale role manages the Tailscale daemon
+# configuration. This comment is here as a reminder that two SSH auth paths
+# exist when Tailscale SSH is active.
+{% endif %}

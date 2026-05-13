@@ -1,0 +1,59 @@
+#!/bin/bash
+# /usr/local/sbin/restic-backup.sh
+# Managed by Ansible — do not edit manually.
+# Runs restic backup against all configured source paths.
+# Called by restic-backup.service; environment is injected by systemd via
+# EnvironmentFile=/etc/restic/env (RESTIC_REPOSITORY, RESTIC_PASSWORD_FILE).
+
+set -euo pipefail
+
+log() {
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"
+}
+
+{% if backup_stop_compose %}
+# =============================================================================
+# Stop Docker Compose stacks before backing up.
+# backup_stop_compose: true ensures stateful services (databases, queues) are
+# not writing to disk during the backup, preventing inconsistent snapshots.
+# A trap guarantees stacks are restarted even if the backup itself fails.
+#
+# Tradeoff: this causes a brief outage for every service on the host during
+# the backup window. Set backup_stop_compose: false for hosts where uptime
+# is more important than snapshot consistency, and use database-native dump
+# scripts instead (pg_dump, mysqldump) to a directory that restic captures.
+# =============================================================================
+STOPPED_SERVICES=()
+
+restart_services() {
+    if [[ ${#STOPPED_SERVICES[@]} -gt 0 ]]; then
+        log "Restarting stopped services: ${STOPPED_SERVICES[*]}"
+        systemctl start "${STOPPED_SERVICES[@]}" || \
+            log "WARNING: one or more services failed to restart — check: systemctl status docker-project-\\*.service"
+    fi
+}
+trap restart_services EXIT
+
+mapfile -t STOPPED_SERVICES < <(
+    systemctl list-units --state=active 'docker-project-*.service' \
+        --no-legend --plain | awk '{print $1}'
+)
+
+if [[ ${#STOPPED_SERVICES[@]} -gt 0 ]]; then
+    log "Stopping services for consistent backup: ${STOPPED_SERVICES[*]}"
+    systemctl stop "${STOPPED_SERVICES[@]}"
+    log "Services stopped. Starting backup..."
+fi
+{% endif %}
+
+log "Starting restic backup to: ${RESTIC_REPOSITORY}"
+
+restic backup \
+    --verbose \
+    --compression {{ backup_compression }} \
+{% for excl in backup_excludes %}
+    --exclude="{{ excl }}" \
+{% endfor %}
+    {{ backup_sources | join(' \\\n    ') }}
+
+log "Backup complete."

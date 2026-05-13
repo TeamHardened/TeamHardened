@@ -1,0 +1,56 @@
+// /etc/apt/apt.conf.d/50unattended-upgrades
+// Managed by Ansible (base role). Manual edits will be overwritten.
+//
+// Configures which updates are applied automatically and how to handle
+// restarts. See: man unattended-upgrades
+
+Unattended-Upgrade::Allowed-Origins {
+    // Security patches only. Applying all available updates automatically
+    // risks introducing regressions from feature changes. Security patches
+    // address active vulnerabilities and have a much lower regression rate.
+    "${distro_id}:${distro_codename}-security";
+    // Ubuntu Extended Security Maintenance (ESM) channels — active for
+    // Ubuntu LTS releases covered by Ubuntu Pro / Advantage.
+    "${distro_id}ESMApps:${distro_codename}-apps-security";
+    "${distro_id}ESM:${distro_codename}-infra-security";
+};
+
+// Do not automatically remove packages that become unused after an upgrade.
+// Automatic removal can unexpectedly break services that depend on a library
+// being removed. Leave cleanup decisions to the operator.
+Unattended-Upgrade::Remove-Unused-Dependencies "false";
+
+// Auto-remove unused kernels after a kernel upgrade. Without this, /boot
+// fills up over time with old kernel images, eventually preventing further
+// upgrades. Old kernels are kept for one cycle and then cleaned up.
+Unattended-Upgrade::Remove-New-Unused-Dependencies "true";
+
+// Send email when packages are upgraded or when there is an error.
+// "on-change" suppresses emails on runs where nothing was updated.
+Unattended-Upgrade::Mail "{{ unattended_upgrades_email }}";
+Unattended-Upgrade::MailReport "on-change";
+
+// Apply updates in smaller batches when large upgrades are required.
+// Reduces the risk of disk space exhaustion during a single long operation.
+Unattended-Upgrade::MinimalSteps "true";
+
+{% if unattended_upgrades_reboot | bool %}
+// Reboot automatically after applying updates that require a restart
+// (kernel upgrades, glibc, etc.). The reboot is scheduled at {{ unattended_upgrades_reboot_time }}.
+// Enable only if this host has an acceptable maintenance window at that time.
+// IMPORTANT: A reboot will bring down all Docker containers. Ensure
+// your services restart cleanly via systemd (docker-project-*.service).
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "{{ unattended_upgrades_reboot_time }}";
+{% else %}
+// Automatic reboot is disabled (unattended_upgrades_reboot: false in all.yml).
+// After kernel or glibc updates, a reboot is required before the new version
+// is active. Check for pending reboots with:
+//   cat /var/run/reboot-required
+// Schedule a maintenance window and reboot manually when convenient.
+Unattended-Upgrade::Automatic-Reboot "false";
+{% endif %}
+
+// Write a log entry for every package that is upgraded.
+// Visible at /var/log/unattended-upgrades/unattended-upgrades.log
+Unattended-Upgrade::Verbose "true";

@@ -1,0 +1,33 @@
+[Unit]
+Description=Restic prune — remove snapshots outside retention policy
+Documentation=https://restic.readthedocs.io/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/restic/env
+
+# `restic forget --prune` removes snapshot metadata AND the unreferenced data
+# chunks in a single pass. Running prune separately from backup means the
+# repository is never in an inconsistent state during a backup run.
+#
+# Retention policy (configured in group_vars/all.yml):
+#   keep-last    {{ backup_keep_last }} snapshots unconditionally
+#   keep-daily   {{ backup_keep_daily }} days
+#   keep-weekly  {{ backup_keep_weekly }} weeks
+#   keep-monthly {{ backup_keep_monthly }} months
+ExecStart=/usr/bin/restic forget \
+    --prune \
+    --keep-last {{ backup_keep_last }} \
+    --keep-daily {{ backup_keep_daily }} \
+    --keep-weekly {{ backup_keep_weekly }} \
+    --keep-monthly {{ backup_keep_monthly }}
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=restic-prune
+TimeoutStartSec=3600
+
+[Install]
+WantedBy=multi-user.target

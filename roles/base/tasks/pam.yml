@@ -1,0 +1,32 @@
+---
+# =============================================================================
+# PAM password quality policy
+#
+# pam_pwquality is automatically loaded by the PAM configuration on all four
+# supported distributions (it ships as part of the base PAM stack and is
+# activated by the libpam-pwquality / pam_pwquality package installed earlier).
+# Configuring /etc/security/pwquality.conf is sufficient — no PAM stack
+# changes are needed.
+#
+# Scope: these rules apply to any LOCAL password change — passwd, chpasswd,
+# and PAM challenge-response dialogs. They do NOT restrict SSH public-key
+# or TOTP authentication, and they do NOT affect passwords in Docker containers
+# or external authentication systems.
+#
+# On this server, all interactive SSH access uses key + TOTP (no passwords).
+# These rules protect:
+#   1. The sudo password prompt — enforces a minimum quality floor if an admin
+#      has a local password set alongside their SSH key.
+#   2. Service accounts — any account created outside of admin_users that
+#      requires a local password.
+# =============================================================================
+
+- name: Configure PAM password quality policy
+  ansible.builtin.template:
+    src: pwquality.conf.j2
+    dest: "{{ base_pwquality_conf }}"
+    owner: root
+    group: root
+    mode: "0644"
+  # No service restart required — pam_pwquality reads this file at runtime
+  # for every password-change operation. Changes take effect immediately.

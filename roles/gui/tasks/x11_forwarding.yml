@@ -1,0 +1,42 @@
+---
+# Validate and document X11 forwarding mode.
+#
+# The actual X11Forwarding directive in sshd_config is controlled by the ssh
+# role's template (via gui_x11_forwarding variable). This task file handles
+# the gui-role-specific concerns: confirming xauth is installed and informing
+# the operator how to connect.
+
+# The ssh role runs before the gui role and rendered sshd_config with
+# gui_x11_forwarding: true. We reload sshd here to pick up that config.
+# (On a first run, the ssh role already reloaded sshd — this is belt-and-
+# suspenders for subsequent gui-only runs with --tags gui.)
+- name: Reload sshd to apply X11Forwarding configuration
+  ansible.builtin.service:
+    name: sshd
+    state: reloaded
+
+# Confirm that xauth is present (installed in packages.yml). An xauth binary
+# missing means X11 forwarding requests will fail silently — the session
+# connects but no windows can open.
+- name: Verify xauth is installed
+  ansible.builtin.command:
+    cmd: which xauth
+  register: xauth_check
+  changed_when: false
+  failed_when: xauth_check.rc != 0
+
+- name: Display X11 forwarding usage instructions
+  ansible.builtin.debug:
+    msg:
+      - "X11 forwarding is active. Connect with:"
+      - "  ssh -X {{ admin_users[0].name }}@{{ server_hostname }} startxfce4"
+      - ""
+      - "Use -X (untrusted) not -Y (trusted)."
+      - "-X restricts what the server can do with your local display."
+      - "-Y grants the server unrestricted access to your local X11 session,"
+      - "enabling keylogging and screen capture from a compromised server."
+      - ""
+      - "Requires an X server on your workstation:"
+      - "  Linux: native (DISPLAY is already set)"
+      - "  macOS: install XQuartz from https://www.xquartz.org/"
+      - "  Windows: install VcXsrv or Xming"

@@ -1,0 +1,149 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: ids | Template: fail2ban-jail.local.j2
+#
+# fail2ban jail configuration for {{ server_hostname }}.
+# Overrides the package-managed /etc/fail2ban/jail.conf — all site customisation
+# belongs in this file so that package upgrades do not clobber local settings.
+#
+# How jails work:
+#   A "jail" watches one or more log files with a regex filter. When a source IP
+#   matches the filter {{ fail2ban_maxretry }} times within {{ fail2ban_findtime }}
+#   seconds, fail2ban inserts a temporary iptables DROP rule banning that IP for
+#   {{ fail2ban_bantime }} seconds. Bans are automatically removed when the
+#   bantime expires.
+
+[DEFAULT]
+# =============================================================================
+# Global defaults — inherited by all jails unless overridden in the jail block.
+# =============================================================================
+
+# IPs/CIDRs that are never banned. Add your management workstation's IP here
+# if it has a static address — this prevents an accidental lockout if you
+# mistype your passphrase several times in quick succession.
+# Example: ignoreip = 127.0.0.1/8 ::1 203.0.113.10
+ignoreip    = {{ fail2ban_ignoreip }}
+
+# How long (seconds) to ban an offending IP. {{ fail2ban_bantime }} seconds
+# is the default; the SSH jails override this with longer bans (see below)
+# because SSH brute-force is a higher-value attack that warrants a longer
+# cooling-off period.
+bantime     = {{ fail2ban_bantime }}
+
+# Sliding window in seconds. An IP must exceed maxretry failures within this
+# window to trigger a ban. A short window catches rapid automated attacks;
+# a longer window catches slow "low-and-slow" probes.
+findtime    = {{ fail2ban_findtime }}
+
+# Number of failures within findtime before a ban. The SSH jails use a lower
+# threshold (3) because SSH brute-force is high-priority.
+maxretry    = {{ fail2ban_maxretry }}
+
+# Ban action: insert an iptables DROP rule for the offending IP.
+# iptables-multiport is used so that a single rule can ban the IP across all
+# ports defined in the jail, not just the specific port where the failure occurred.
+banaction   = iptables-multiport
+
+# Logging verbosity.
+logtarget   = /var/log/fail2ban.log
+loglevel    = INFO
+
+# Backend for log file monitoring. "auto" selects the most efficient backend
+# available: pyinotify (Linux inotify) if available, otherwise gamin, otherwise
+# polling. inotify is preferred because it responds instantly to new log lines
+# rather than polling on a timer.
+backend     = auto
+
+{% if fail2ban_send_email | bool %}
+# Send an alert email each time an IP is banned. Uses the mail-nullmailer
+# action defined in action.d/mail-nullmailer.conf, which routes through the
+# system `mail` command and nullmailer — no Sendmail dependency.
+#
+# %(action_mwl)s is the built-in compound action that bans + sends whois info
+# + includes recent log lines in the email body. We layer our custom mail action
+# on top of the default ban action so both iptables and email happen.
+action      = %(action_)s
+              mail-nullmailer[name=%(name)s, dest={{ alert_email }}, sender={{ from_email }}]
+{% else %}
+# Email alerting is disabled (fail2ban_send_email is false).
+# Only the ban action (iptables DROP) is applied.
+action      = %(action_)s
+{% endif %}
+
+# =============================================================================
+# [sshd] — SSH brute-force protection
+#
+# Threat: automated credential-stuffing bots continuously probe port 22 (or any
+# other SSH port) with username/password combinations harvested from previous
+# data breaches. Even with key-only authentication, these attempts fill logs
+# and consume CPU processing PAM negotiation.
+#
+# Mitigation: ban after 3 failures within 5 minutes for 2 hours. The short
+# maxretry (3) catches automated tools quickly. The long bantime (7200s / 2h)
+# discourages re-attempts from the same IP.
+# =============================================================================
+[sshd]
+enabled     = true
+port        = {{ ssh_port }}
+filter      = sshd
+logpath     = {{ fail2ban_auth_log }}
+
+# SSH gets a stricter threshold than the global default.
+# 3 failures is enough to distinguish legitimate mistypes from automated attacks.
+maxretry    = 3
+
+# 2-hour ban for SSH brute-force — longer than the default 1-hour ban.
+# Attackers are often rate-limited by their own tooling; a 2-hour ban forces
+# them to wait between attempts, greatly slowing down any offline dictionary attack.
+bantime     = 7200
+
+# 5-minute window. SSH bots typically fire in rapid bursts; 5 minutes catches
+# both burst attacks and slower probe patterns.
+findtime    = 300
+
+# =============================================================================
+# [sshd-ddos] — SSH connection flood / DDoS protection
+#
+# Threat: a distributed brute-force attack or connection flood that opens many
+# TCP connections to the SSH port in a short time, exhausting connection slots
+# and preventing legitimate logins.
+#
+# Mitigation: ban after 6 failures within the global findtime window for 24 hours.
+# The higher maxretry (6) prevents false positives from slow legitimate clients
+# (e.g., key agents probing multiple keys) while still catching floods quickly.
+# The 24-hour bantime removes persistent attackers from the allowed set for a day.
+# =============================================================================
+[sshd-ddos]
+enabled     = true
+port        = {{ ssh_port }}
+filter      = sshd-ddos
+logpath     = {{ fail2ban_auth_log }}
+
+# More failures allowed than [sshd] because ddos patterns spread across more
+# connection attempts before triggering. The longer bantime reflects the
+# higher confidence that this is a genuine attack at this threshold.
+maxretry    = 6
+bantime     = 86400    # 24 hours for confirmed DDoS-style attacks
+
+# =============================================================================
+# [pam-generic] — PAM authentication failures (su, login, other PAM services)
+#
+# Threat: attackers who have gained a foothold on the system attempt to escalate
+# privileges by brute-forcing local account passwords via su, login, or other
+# PAM-authenticated services.
+#
+# Mitigation: ban after the default maxretry failures. This catches local
+# privilege escalation attempts that would not appear in the sshd filter.
+# =============================================================================
+[pam-generic]
+enabled     = true
+filter      = pam-generic
+logpath     = {{ fail2ban_auth_log }}
+
+# =============================================================================
+# [portscan] — port scan detection (disabled — PSAD handles this)
+#
+# PSAD provides superior port-scan detection by correlating iptables DROP log
+# entries. Enable this jail only if the psad role is disabled.
+# =============================================================================
+[portscan]
+enabled     = false    # PSAD handles port-scan detection more accurately

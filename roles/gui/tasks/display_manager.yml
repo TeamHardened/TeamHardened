@@ -1,0 +1,24 @@
+---
+# Configure LightDM display manager for physical console access.
+#
+# SECURITY WARNING: A display manager runs a root-owned graphical login prompt
+# on a persistent X server (display :0). On a server with no physical monitor
+# this adds attack surface — a running X server and login greeter — with zero
+# operational benefit. Only enable when this host is a physical workstation.
+#
+# LightDM has had local privilege escalation CVEs (CVE-2017-8900, CVE-2014-9770).
+# Keeping it patched via unattended-upgrades is essential.
+
+- name: Enable and start LightDM display manager
+  ansible.builtin.systemd:
+    name: lightdm
+    state: started
+    enabled: true
+
+- name: Warn about display manager security implications
+  ansible.builtin.debug:
+    msg:
+      - "WARNING: LightDM display manager is enabled (gui_display_manager: true)."
+      - "This starts a persistent X server and graphical login prompt at boot."
+      - "Ensure unattended-upgrades is active to keep LightDM patched."
+      - "Disable with gui_display_manager: false if physical console access is not needed."

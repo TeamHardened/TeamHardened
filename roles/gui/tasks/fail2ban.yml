@@ -1,0 +1,48 @@
+---
+# Deploy a fail2ban jail for RDP or VNC authentication failures.
+#
+# The jail config is a drop-in in /etc/fail2ban/jail.d/ so it does not modify
+# the ids role's jail.local. fail2ban reads all *.conf and *.local files in
+# jail.d/ after jail.local — the drop-in is additive, not a replacement.
+#
+# Prerequisite: fail2ban must already be installed (by the ids role). This task
+# only adds a jail config — it does not install fail2ban.
+
+- name: Ensure /etc/fail2ban/jail.d exists
+  ansible.builtin.file:
+    path: /etc/fail2ban/jail.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy fail2ban jail for remote GUI access failures
+  ansible.builtin.template:
+    src: fail2ban-rdp-jail.j2
+    dest: /etc/fail2ban/jail.d/gui-remote.local
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart fail2ban
+
+# Deploy a custom filter for xrdp-sesman auth failures.
+# fail2ban's built-in filters don't cover xrdp-sesman's log format.
+- name: Deploy fail2ban filter for xrdp-sesman
+  ansible.builtin.copy:
+    dest: /etc/fail2ban/filter.d/xrdp-sesman.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # fail2ban filter for xrdp-sesman authentication failures.
+      # Matches: "FAIL: authentication for user ... failed"
+      # Log source: /var/log/xrdp-sesman.log
+
+      [INCLUDES]
+      before = common.conf
+
+      [Definition]
+      failregex = ^\[\w+\]\[\d+\]: \(auth\) pam_authenticate failed for <F-USER>.+</F-USER> from <HOST>\s*$
+                  ^\[\w+\]\[\d+\]: FAIL: authentication for user '\S+' failed from <HOST>\s*$
+      ignoreregex =
+  when: gui_remote_access == 'xrdp'

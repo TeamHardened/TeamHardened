@@ -1,0 +1,44 @@
+---
+# =============================================================================
+# OS-specific variables for the ids role on Debian 12 and Ubuntu 26.04.
+# =============================================================================
+
+# --- fail2ban ----------------------------------------------------------------
+fail2ban_package: fail2ban
+fail2ban_service: fail2ban
+# Path to the authentication log — fail2ban reads this to detect SSH failures.
+# On Debian/Ubuntu, PAM, SSH, and sudo events are written here.
+fail2ban_auth_log: /var/log/auth.log
+
+# --- Snort -------------------------------------------------------------------
+# snort is in Debian 12 default repos and Ubuntu universe.
+snort_package: snort
+snort_service: snort
+snort_conf_dir: /etc/snort
+snort_conf_path: /etc/snort/snort.conf
+snort_rules_dir: /etc/snort/rules
+snort_log_dir: /var/log/snort
+# snort is available in standard repos on Debian/Ubuntu — install it.
+snort_available: true
+
+# --- PSAD --------------------------------------------------------------------
+psad_package: psad
+psad_service: psad
+psad_conf_path: /etc/psad/psad.conf
+psad_log_path: /var/log/psad.log
+# psad is in Debian/Ubuntu repos.
+psad_available: true
+# On Debian/Ubuntu, iptables rules are persisted via iptables-save to this path.
+# The iptables-persistent package restores them at boot.
+iptables_rules_v4_path: /etc/iptables/rules.v4
+iptables_persist_package: iptables-persistent
+
+# --- Samhain -----------------------------------------------------------------
+samhain_package: samhain
+samhain_service: samhain
+# Debian/Ubuntu use /etc/samhain/samhainrc
+samhain_conf_path: /etc/samhain/samhainrc
+samhain_db_dir: /var/lib/samhain
+samhain_db_path: /var/lib/samhain/samhain_file
+# samhain is in Debian/Ubuntu default repos.
+samhain_available: true

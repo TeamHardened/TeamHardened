@@ -1,0 +1,13 @@
+---
+# OS-specific variables for the logging role on RHEL, Rocky Linux, and AlmaLinux.
+
+auth_log_path: /var/log/secure
+syslog_messages_path: /var/log/messages
+
+# syslog-ng is in EPEL (already enabled by the firewall role). TLS support is
+# built into the EPEL syslog-ng package — no separate module package is needed.
+syslog_ng_package: syslog-ng
+syslog_ng_service: syslog-ng
+
+# Group that owns syslog-ng TLS files. syslog-ng runs as root on RHEL.
+syslog_group: root

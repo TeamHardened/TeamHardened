@@ -1,0 +1,105 @@
+---
+# =============================================================================
+# TOTP enrollment helper
+#
+# Deploys a convenience script that each admin runs once to enroll their phone
+# as a TOTP second factor. After running the script, future SSH logins require
+# both the SSH private key AND the 6-digit code from the Google Authenticator
+# (or compatible) app.
+# =============================================================================
+
+# Deploy the TOTP setup script to a system-wide location. Placing it in
+# /usr/local/sbin/ makes it accessible via sudo without needing to know the
+# exact path, and marks it as an administrative utility (not a user command).
+- name: Deploy TOTP enrollment script
+  ansible.builtin.copy:
+    dest: /usr/local/sbin/setup-totp.sh
+    owner: root
+    group: root
+    # 0755: executable by all users (needed so each admin can run it directly
+    # after su'ing to their account), readable by all for transparency.
+    mode: "0755"
+    content: |
+      #!/bin/bash
+      # setup-totp.sh — Enroll this account as a TOTP second factor for SSH.
+      # Run this script once as each admin user:
+      #
+      #   /usr/local/sbin/setup-totp.sh
+      #
+      # The script will display a QR code. Scan it with Google Authenticator,
+      # Authy, or any compatible TOTP app (RFC 6238). After scanning, confirm
+      # by entering the first 6-digit code shown in the app.
+      #
+      # google-authenticator flags used:
+      #   -t  — Time-based tokens (TOTP). Codes are valid for 30 seconds based
+      #         on the current clock. The alternative (HOTP) is counter-based
+      #         and is less robust to counter desynchronisation.
+      #
+      #   -d  — Disallow reuse of a token within its 30-second window. Without
+      #         this flag, an attacker who intercepts a TOTP code (e.g. via
+      #         shoulder-surfing or a keylogger) could reuse it. With -d, each
+      #         code is valid exactly once.
+      #
+      #   -f  — Write the secret key and configuration to ~/.google_authenticator
+      #         without prompting. Non-interactive mode; the prompts below
+      #         provide guidance before running the command.
+      #
+      #   -r 3 -R 30
+      #       — Rate limit: maximum 3 login attempts per 30 seconds. This
+      #         limits brute-force attacks against the TOTP code even if an
+      #         attacker possesses the admin's SSH key.
+      #
+      #   -w 3 — Allow a window of 3 time steps (±90 seconds) around the
+      #          current time to account for clock drift between the server
+      #          and the TOTP device. Without this, a device whose clock is
+      #          even slightly off will generate codes that the server rejects.
+
+      set -euo pipefail
+
+      if [ "$(id -u)" -eq 0 ]; then
+        echo "ERROR: Do not run this script as root."
+        echo "Run it as the admin user whose TOTP you are enrolling:"
+        echo "  su - <username> -c /usr/local/sbin/setup-totp.sh"
+        exit 1
+      fi
+
+      AUTHFILE="$HOME/.google_authenticator"
+      if [ -f "$AUTHFILE" ]; then
+        echo "WARNING: $AUTHFILE already exists for $(whoami)."
+        echo "Re-running will overwrite the existing TOTP secret."
+        read -r -p "Continue and overwrite? [y/N] " confirm
+        case "$confirm" in
+          [yY]*) ;;
+          *) echo "Aborted."; exit 0 ;;
+        esac
+      fi
+
+      echo
+      echo "Setting up TOTP for user: $(whoami)"
+      echo "Scan the QR code below with Google Authenticator, Authy, or a"
+      echo "compatible TOTP app. Then enter the first 6-digit code to confirm."
+      echo
+
+      google-authenticator -t -d -f -r 3 -R 30 -w 3
+
+      echo
+      echo "TOTP enrollment complete for $(whoami)."
+      echo "Save the emergency scratch codes shown above in a secure location"
+      echo "(password manager). They are single-use codes for when your"
+      echo "TOTP device is unavailable."
+
+# Display a prominent reminder in the Ansible run output so the operator
+# does not forget to have each admin enroll TOTP before nullok is removed.
+- name: Remind admins to enroll TOTP
+  ansible.builtin.debug:
+    msg:
+      - "============================================================"
+      - "ACTION REQUIRED: Each admin must set up TOTP on first login."
+      - "Run as each admin user:"
+      - "  sudo -u <username> /usr/local/sbin/setup-totp.sh"
+      - "Or have each admin run it themselves after first login:"
+      - "  /usr/local/sbin/setup-totp.sh"
+      - "Until TOTP is enrolled, the nullok PAM option allows login"
+      - "without a TOTP code. Remove nullok from pam_sshd.j2 and"
+      - "re-run --tags ssh after all admins have enrolled."
+      - "============================================================"

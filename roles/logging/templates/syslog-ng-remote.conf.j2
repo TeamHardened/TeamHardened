@@ -1,0 +1,135 @@
+# Managed by Ansible — do not edit manually.
+# Role: logging | Template: syslog-ng-remote.conf.j2
+# Deployed to: /etc/syslog-ng/conf.d/50-remote.conf
+#
+# Configures syslog-ng to forward security-relevant log messages to a remote
+# syslog server over TLS. This file is deployed ONLY when syslog_remote_host
+# is set in group_vars/all.yml.
+#
+# Remote target : {{ syslog_remote_host }}:{{ syslog_remote_port }}
+# Mutual TLS    : {{ syslog_mtls_enabled | bool | string | lower }}
+# Queue path    : {{ syslog_queue_dir }}
+# Queue max size: {{ syslog_queue_max_mb }} MiB
+#
+# Security rationale:
+#   Forwarding logs off-host means an attacker who gains root cannot erase the
+#   evidence of their intrusion by deleting local log files. TLS prevents
+#   interception or tampering in transit (MITM). The disk-backed queue ensures
+#   no audit event is silently lost during network outages or server restarts.
+
+# =============================================================================
+# Remote TLS destination
+#
+# Uses the syslog() driver, which sends RFC 5424-framed messages. RFC 5424
+# includes structured metadata (hostname, app-name, message ID) that most SIEM
+# and log collector software expects. The alternative network() driver sends
+# plain-octet-stream TCP, which is less interoperable.
+#
+# TLS options:
+#   peer-verify(required-trusted) — verify the remote server's certificate
+#     against the CA cert at /etc/syslog-ng/syslog-ca.pem. A self-signed or
+#     expired certificate causes syslog-ng to refuse the connection and queue
+#     messages locally. This prevents a rogue server from silently absorbing
+#     your security logs.
+#
+# Disk-buffer rationale (identical to the former rsyslog queue):
+#   Messages queued here survive syslog-ng restarts and host reboots. When the
+#   remote server is unreachable, syslog-ng writes to the disk buffer and
+#   replays messages in order when connectivity is restored. The buffer is
+#   capped at {{ syslog_queue_max_mb }} MiB to prevent disk exhaustion during
+#   extended outages; when full, the oldest messages are dropped first.
+# =============================================================================
+
+destination d_remote_syslog {
+    syslog(
+        "{{ syslog_remote_host }}"
+        port({{ syslog_remote_port }})
+
+        # TLS transport — required. "tls" is the only accepted value here;
+        # plaintext fallback is not supported. If the TLS handshake fails,
+        # syslog-ng queues messages locally rather than sending them in clear.
+        transport("tls")
+
+        tls(
+            # CA certificate — syslog-ng verifies the remote server's cert
+            # against this before forwarding any messages.
+            #
+            # Post-quantum note: this certificate is supplied externally (see
+            # vault_syslog_ca_cert in vault/secrets.yml). If it uses RSA or ECDSA,
+            # it is broken by Shor's algorithm on a CRQC — an adversary could forge
+            # the server certificate and intercept the log stream. Generate the CA
+            # cert with ECDSA-384 at minimum today; migrate to ML-DSA (NIST FIPS 204)
+            # when your CA software and GnuTLS/OpenSSL support it. Use short
+            # validity periods (≤ 1 year) to limit harvest-now-decrypt-later exposure.
+            ca-file("/etc/syslog-ng/syslog-ca.pem")
+
+{% if syslog_mtls_enabled | bool %}
+            # Mutual TLS — client certificate and private key.
+            # The remote server uses these to authenticate this host.
+            # Without mTLS, any host presenting a valid server cert could
+            # receive this server's log stream.
+            cert-file("/etc/syslog-ng/syslog-client.pem")
+            key-file("/etc/syslog-ng/syslog-client-key.pem")
+{% endif %}
+
+            # required-trusted: reject any server certificate that is not
+            # signed by the configured CA, even if it is otherwise valid.
+            peer-verify(required-trusted)
+        )
+
+        disk-buffer(
+            # Keep 10 000 messages in the in-memory portion of the queue for
+            # low-latency forwarding before spilling to disk.
+            mem-buf-length(10000)
+
+            # Maximum disk space for the queue (bytes).
+            disk-buf-size({{ syslog_queue_max_mb | int * 1024 * 1024 }})
+
+            # reliable(yes): syslog-ng writes messages to disk before
+            # acknowledging them, ensuring no message is lost on a crash.
+            # reliable(no) is faster but risks losing the in-memory portion
+            # on an unexpected restart. For security log forwarding, reliability
+            # takes priority over throughput.
+            reliable(yes)
+
+            # Directory for disk queue files. Created by syslog_ng.yml.
+            dir("{{ syslog_queue_dir }}")
+        )
+    );
+};
+
+# =============================================================================
+# Facility filter — mirrors the former rsyslog selector
+#
+# Only security-relevant facilities are forwarded. Forwarding *.* would send
+# mail, cron, user, and debug traffic to the remote collector, increasing
+# storage costs and burying real security events in noise.
+#
+#   auth, authpriv — SSH logins, sudo, su, PAM authentication events.
+#   kern           — Kernel messages; includes iptables DROP logs that
+#                    PSAD and fail2ban read for port-scan detection.
+#   daemon.warning+ — Service warnings and errors; surfaces configuration
+#                    problems and resource exhaustion before they escalate.
+#   local6         — auditd via audisp-syslog (all syscall audit events).
+# =============================================================================
+
+filter f_remote_forward {
+    facility(auth, authpriv)
+    or facility(kern)
+    or (facility(daemon) and level(warning..emerg))
+    or facility(local6);
+};
+
+# =============================================================================
+# Routing
+# =============================================================================
+
+log {
+    source(s_system);
+    filter(f_remote_forward);
+    destination(d_remote_syslog);
+    # flow-control: if the remote destination falls behind (network outage,
+    # disk queue filling), syslog-ng applies back-pressure to the source
+    # rather than silently dropping messages.
+    flags(flow-control);
+};

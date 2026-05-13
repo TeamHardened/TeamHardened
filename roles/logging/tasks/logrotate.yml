@@ -1,0 +1,28 @@
+---
+# =============================================================================
+# logrotate.yml — deploy a consolidated logrotate drop-in for all
+# security-relevant log files produced by this playbook's roles.
+#
+# Why a single consolidated drop-in rather than per-role drop-ins?
+# A single file is easier to audit and ensures consistent rotation parameters
+# (frequency, retention, compression) across all security logs. Individual
+# roles may deploy their own logrotate stubs (the security_scanning role does
+# for /var/log/security-scan.log), which is fine — logrotate deduplicates by
+# path and the last matching stanza wins. This consolidated file takes
+# precedence by name-sorting after any per-role files (99-security prefix is
+# not used so per-role stubs still apply their own settings if they exist for
+# paths we do not cover here).
+#
+# Retention: 52 weekly rotations = one full year of history, satisfying most
+# compliance frameworks (PCI-DSS, SOC 2, ISO 27001 all require ≥ 1 year).
+# =============================================================================
+
+- name: Deploy consolidated logrotate drop-in for security logs
+  ansible.builtin.template:
+    src: logrotate-security.conf.j2
+    dest: /etc/logrotate.d/security
+    owner: root
+    group: root
+    mode: "0644"
+  # logrotate reads this file on its next scheduled run (daily cron job);
+  # no service restart is needed.

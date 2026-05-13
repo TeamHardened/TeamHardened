@@ -1,0 +1,38 @@
+[Unit]
+Description=Docker Compose project — {{ item.name }}
+Documentation=https://docs.docker.com/compose/
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory={{ docker_projects_dir }}/{{ item.name }}
+
+ExecStartPre=/usr/bin/docker compose \
+    -f {{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }} \
+    pull --quiet
+
+ExecStart=/usr/bin/docker compose \
+    -f {{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }} \
+    up -d --remove-orphans
+
+ExecStop=/usr/bin/docker compose \
+    -f {{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }} \
+    down
+
+ExecReload=/usr/bin/docker compose \
+    -f {{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }} \
+    up -d --remove-orphans
+
+Restart=on-failure
+RestartSec=30s
+TimeoutStartSec=300
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=docker-{{ item.name }}
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,34 @@
+---
+# OS-specific variables for the auditd role on Rocky Linux 9 and AlmaLinux 9.
+
+# Package that provides the auditd daemon on RHEL-family systems.
+# Note: on RHEL/Rocky/AlmaLinux the package is named "audit", not "auditd".
+# It includes the daemon, the auditctl command, and augenrules.
+auditd_package: audit
+
+# Package that provides the audisp plugins on RHEL-family systems.
+# audispd-plugins ships the syslog forwarding plugin, the remote plugin,
+# and other dispatchers. On older RHEL 8 systems this was "audispd-plugins";
+# on RHEL 9 (Rocky 9, AlmaLinux 9) the same package name is retained.
+auditd_plugins_package: audispd-plugins
+
+# Path to the audisp-syslog plugin configuration file.
+# On RHEL 9 / Rocky 9, auditd >= 3.0 stores plugin configs under
+# /etc/audit/plugins.d/ (the same layout as Debian/Ubuntu). Older RHEL 8
+# used /etc/audisp/plugins.d/ but that path is no longer used on RHEL 9.
+auditd_syslog_plugin_conf: /etc/audit/plugins.d/syslog.conf
+
+# Directory that contains audit rules fragments.
+auditd_rules_dir: /etc/audit/rules.d
+
+# Full path where the hardening rules file will be deployed.
+auditd_rules_file: /etc/audit/rules.d/hardening.rules
+
+# Main auditd configuration file path.
+auditd_conf_file: /etc/audit/auditd.conf
+
+# Name of the auditd systemd service unit.
+auditd_service: auditd
+
+# augenrules is present on RHEL 9 family (ships with the "audit" package).
+auditd_has_augenrules: true

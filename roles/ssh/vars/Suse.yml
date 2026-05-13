@@ -1,0 +1,25 @@
+---
+# OS-specific variables for the ssh role on openSUSE Leap 16.0.
+
+# Package that provides the OpenSSH server daemon.
+# On openSUSE the package is named "openssh" (no "-server" suffix).
+ssh_package: openssh
+
+# Package that provides the Google Authenticator PAM module for TOTP 2FA.
+# On openSUSE this package may be available in the OBS (Open Build Service)
+# security repository. The install task uses ignore_errors: true and logs a
+# warning if the package is not found so that the rest of the role proceeds —
+# TOTP enrollment can be completed later once the package is available.
+totp_package: google-authenticator-libpam
+
+# Path to the main sshd configuration file.
+sshd_config_path: /etc/ssh/sshd_config
+
+# Directory for sshd config drop-in snippets.
+sshd_config_dir: /etc/ssh/sshd_config.d
+
+# PAM configuration file for the sshd service.
+pam_sshd_path: /etc/pam.d/sshd
+
+# Systemd service unit name. openSUSE names the service "sshd".
+sshd_service: sshd

@@ -1,0 +1,55 @@
+---
+# Install XFCE desktop environment and remote access packages.
+#
+# Ordering note: the base role disabled Avahi, cups, and other services.
+# Installing XFCE packages may re-enable them via recommends. The subsequent
+# disable_services.yml task re-disables anything that crept back in.
+# This ordering is intentional — don't merge the two tasks into one.
+
+# Debian/Ubuntu: install_recommends: false prevents the package manager from
+# pulling in Avahi, PulseAudio, Bluetooth, and cups as recommends of XFCE.
+# Without this flag, `apt install xfce4-session` installs ~50 extra packages.
+- name: Install XFCE packages (Debian/Ubuntu — without recommends)
+  ansible.builtin.apt:
+    name: "{{ gui_xfce_packages }}"
+    state: present
+    install_recommends: false
+  when: ansible_os_family == 'Debian'
+
+# RHEL and SUSE package managers do not install recommends by default.
+# ansible.builtin.package is fine here; no special flag needed.
+- name: Install XFCE packages (RHEL/SUSE)
+  ansible.builtin.package:
+    name: "{{ gui_xfce_packages }}"
+    state: present
+  when: ansible_os_family in ['RedHat', 'Suse']
+
+# Install the chosen remote access package.
+- name: Install xrdp
+  ansible.builtin.package:
+    name: "{{ gui_xrdp_packages }}"
+    state: present
+  when: gui_remote_access == 'xrdp'
+
+- name: Install TigerVNC server
+  ansible.builtin.package:
+    name: "{{ gui_tigervnc_packages }}"
+    state: present
+  when: gui_remote_access == 'tigervnc'
+
+# xauth is required for X11 forwarding to work. sshd uses it to create the
+# per-session XAUTHORITY file containing the MIT-MAGIC-COOKIE that authenticates
+# X11 clients. Without xauth, `ssh -X` connects but cannot open any windows.
+- name: Install xauth for X11 forwarding
+  ansible.builtin.package:
+    name: xauth
+    state: present
+  when: gui_remote_access == 'x11'
+
+# LightDM is only installed when gui_display_manager: true.
+# See tasks/display_manager.yml for the security tradeoff documentation.
+- name: Install display manager (LightDM)
+  ansible.builtin.package:
+    name: "{{ gui_display_manager_package }}"
+    state: present
+  when: gui_display_manager | bool

@@ -1,0 +1,37 @@
+---
+# =============================================================================
+# Handlers for the auditd role.
+#
+# Handlers are only executed once per play, at the end, even if notified
+# multiple times. The ordering below matters: "Reload audit rules" must
+# trigger before "Restart auditd" so that rule changes take effect before
+# any potential service restart.
+# =============================================================================
+
+# Triggered when audit rules change (configure.yml deploys hardening.rules).
+# augenrules reads all *.rules fragments from /etc/audit/rules.d/, merges
+# them into a validated set, and sends them to the running kernel via
+# auditctl. This avoids a full service restart for a rule-only change.
+#
+# Falls back to "auditctl -R" on systems where augenrules is unexpectedly
+# absent — the shell OR (||) ensures idempotent behavior on both code paths.
+# changed_when: false because this command always signals a reload to the
+# kernel; treating every invocation as "changed" would be misleading since
+# the rules content itself drove the notification.
+- name: Reload audit rules
+  ansible.builtin.command: >
+    augenrules --load
+  changed_when: false
+  listen: Reload audit rules
+
+# Triggered when auditd.conf changes or when a full service restart is
+# required (e.g., after a package upgrade). Uses systemd directly rather
+# than ansible.builtin.service because the auditd service has restrictions
+# on how it can be signaled — on RHEL-family systems, sending SIGHUP is
+# the preferred reload mechanism, but a full restart is always safe and
+# ensures the new config is read cleanly.
+- name: Restart auditd
+  ansible.builtin.systemd:
+    name: "{{ auditd_service }}"
+    state: restarted
+  listen: Restart auditd

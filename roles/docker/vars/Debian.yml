@@ -1,0 +1,32 @@
+---
+# Package names and repository configuration for Debian and Ubuntu.
+# ansible_distribution is used to build distro-specific URLs (e.g. "ubuntu",
+# "debian") because Docker maintains separate repos per distribution.
+
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin    # Installed for all modes; compose plugin is ~15 MB
+                              # and avoids a re-run if docker_mode changes later
+
+docker_old_packages:
+  - docker
+  - docker-engine
+  - docker.io
+  - containerd
+  - runc
+  - docker-compose            # Old standalone binary replaced by the plugin
+
+# URL of Docker's APT repository for this distribution.
+# ansible_distribution_release (e.g. "noble", "bookworm") selects the
+# correct suite within the repo.
+docker_repo_url: "https://download.docker.com/linux/{{ ansible_distribution | lower }}"
+
+# URL for Docker's GPG signing key (ASCII-armored format).
+docker_gpg_url: "https://download.docker.com/linux/{{ ansible_distribution | lower }}/gpg"
+
+# Where to store the dearmored GPG key. apt requires the key to be in
+# /etc/apt/keyrings/ and referenced via signed-by= in the repo entry.
+docker_gpg_path: "/etc/apt/keyrings/docker.gpg"

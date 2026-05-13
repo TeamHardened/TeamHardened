@@ -1,0 +1,40 @@
+---
+# =============================================================================
+# Handlers for the ids role.
+#
+# Handlers are run once per play, after all tasks complete, in the order they
+# are listed here. Using the `listen:` keyword means tasks can notify by a
+# descriptive string rather than by the exact handler name — this decouples
+# task files from handler names and makes future renaming safer.
+# =============================================================================
+
+- name: Restart fail2ban
+  ansible.builtin.service:
+    name: "{{ fail2ban_service }}"
+    state: restarted
+  listen: Restart fail2ban
+
+- name: Restart snort
+  ansible.builtin.service:
+    name: "{{ snort_service }}"
+    state: restarted
+  listen: Restart snort
+
+- name: Restart psad
+  ansible.builtin.service:
+    name: "{{ psad_service }}"
+    state: restarted
+  listen: Restart psad
+
+- name: Restart samhain
+  ansible.builtin.service:
+    name: "{{ samhain_service }}"
+    state: restarted
+  listen: Restart samhain
+
+# Reload systemd after deploying a new unit file. Required so that systemd
+# recognises the new or changed unit before we try to enable/start it.
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+  listen: Reload systemd

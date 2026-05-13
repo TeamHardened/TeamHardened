@@ -1,0 +1,117 @@
+#!/bin/bash
+# /usr/local/sbin/weekly-security-scan.sh
+# Usage: weekly-security-scan.sh [rootkit|malware]
+# Managed by Ansible — do not edit manually.
+
+set -euo pipefail
+
+MODE="${1:-rootkit}"
+ALERT_EMAIL="{{ alert_email }}"
+FROM_EMAIL="{{ from_email }}"
+HOSTNAME_FQDN="{{ server_hostname }}"
+TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S %Z')
+REPORT=$(mktemp)
+trap 'rm -f "$REPORT"' EXIT
+
+send_alert() {
+    local subject="$1"
+    # Emit a one-line syslog notification for the webhook pipeline before
+    # sending the full report by email. Tag "security-scan" matches the
+    # filter in the webhook role's syslog-ng config.
+    logger -t security-scan -p daemon.crit "{{ alert_email_subject_prefix }} $subject"
+    mail -s "$subject" -a "From: $FROM_EMAIL" "$ALERT_EMAIL" < "$REPORT"
+}
+
+case "$MODE" in
+
+  rootkit)
+    echo "[${TIMESTAMP}] Starting rootkit scan"
+    FOUND_ISSUES=0
+
+{% if rkhunter_enabled %}
+    # rkhunter tests for known rootkits, backdoors, and suspicious local
+    # settings (open ports, hidden files, SUID/SGID binaries). --sk skips
+    # the keypress requirement; --nocolors keeps output log-friendly.
+    echo "=== rkhunter ===" >> "$REPORT"
+    rkhunter --check --sk --nocolors --quiet 2>&1 >> "$REPORT" || {
+        echo "[WARN] rkhunter reported issues (exit $?)" >> "$REPORT"
+        FOUND_ISSUES=1
+    }
+    echo "" >> "$REPORT"
+{% endif %}
+
+{% if chkrootkit_enabled %}
+    # chkrootkit is a separate, independent rootkit scanner using different
+    # detection methods. Running both catches what either misses alone.
+    echo "=== chkrootkit ===" >> "$REPORT"
+    chkrootkit -q 2>&1 | grep -v "^not " >> "$REPORT" || true
+
+    if grep -qE "(INFECTED|Suspicious|WARNING)" "$REPORT" 2>/dev/null; then
+        FOUND_ISSUES=1
+    fi
+    echo "" >> "$REPORT"
+{% endif %}
+
+    if [[ $FOUND_ISSUES -eq 1 ]]; then
+        cat <<FOOTER >> "$REPORT"
+
+Time: $TIMESTAMP  |  Server: $HOSTNAME_FQDN
+Investigate: rkhunter --check --nocolors 2>&1 | less
+             chkrootkit
+FOOTER
+        send_alert "{{ alert_email_subject_prefix }} SECURITY ALERT: Rootkit findings on $HOSTNAME_FQDN"
+        echo "[${TIMESTAMP}] ALERT sent — rootkit findings"
+    else
+        echo "[${TIMESTAMP}] Rootkit scan: clean"
+    fi
+    ;;
+
+  malware)
+    echo "[${TIMESTAMP}] Starting malware scan"
+    FOUND_ISSUES=0
+
+{% if clamav_enabled %}
+    # Linux Malware Detect (maldet) specialises in PHP/web shells and
+    # server-side malware that general-purpose AV tools often miss.
+    if command -v maldet &>/dev/null; then
+        echo "=== Linux Malware Detect ===" >> "$REPORT"
+        maldet --scan-all /home /opt /var/www /tmp /var/tmp 2>&1 >> "$REPORT" || \
+            FOUND_ISSUES=1
+        echo "" >> "$REPORT"
+    fi
+
+    # ClamAV provides a broad signature database covering a wider range of
+    # malware families including Windows malware dropped on Linux servers.
+    echo "=== ClamAV ===" >> "$REPORT"
+    clamscan --recursive --infected --no-summary \
+        /home /opt/docker-projects /tmp /var/tmp \
+        2>&1 | tee -a "$REPORT" || {
+        echo "[WARN] ClamAV found infected files" >> "$REPORT"
+        FOUND_ISSUES=1
+    }
+    echo "" >> "$REPORT"
+{% endif %}
+
+    if grep -qE "(FOUND|Infected files: [^0]|malware|WARNING)" "$REPORT" 2>/dev/null; then
+        FOUND_ISSUES=1
+    fi
+
+    if [[ $FOUND_ISSUES -eq 1 ]]; then
+        cat <<FOOTER >> "$REPORT"
+
+Time: $TIMESTAMP  |  Server: $HOSTNAME_FQDN
+Review: maldet --report list
+        /var/log/clamav/
+FOOTER
+        send_alert "{{ alert_email_subject_prefix }} SECURITY ALERT: Malware detected on $HOSTNAME_FQDN"
+        echo "[${TIMESTAMP}] ALERT sent — malware findings"
+    else
+        echo "[${TIMESTAMP}] Malware scan: clean"
+    fi
+    ;;
+
+  *)
+    echo "Usage: $0 [rootkit|malware]"
+    exit 1
+    ;;
+esac

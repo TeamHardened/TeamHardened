@@ -1,0 +1,39 @@
+---
+# =============================================================================
+# Handlers for the ssh role.
+#
+# Handlers run once at the end of the play, after all tasks, even if notified
+# multiple times. Ordering below reflects the safe sequence: reload first
+# (for config-only changes), restart only when a full service cycle is needed.
+#
+# OpenSSH safety note: both reload and restart preserve existing authenticated
+# connections. "reload" (SIGHUP) re-reads sshd_config without dropping sessions.
+# "restart" forks a new sshd master; existing sessions remain attached to the
+# old process until they close naturally. The Ansible control connection survives
+# either operation, provided the new config itself is valid (enforced by the
+# validate: clause on the template task).
+# =============================================================================
+
+# Triggered by sshd_config changes. SIGHUP causes sshd to re-read its
+# configuration file without closing existing connections. Use reload for
+# any change that does not require new host key material or a PAM stack reload.
+- name: Reload sshd
+  ansible.builtin.systemd:
+    name: "{{ sshd_service }}"
+    state: reloaded
+  listen: Reload sshd
+
+# Triggered by PAM config changes and host key regeneration. A full restart
+# is necessary when the PAM stack changes (PAM modules are loaded at session
+# start, so existing sessions keep the old stack, but new sessions need the
+# restart) and when new host keys are written to disk (the daemon must re-read
+# host key material from the new files).
+#
+# As noted above, existing SSH sessions — including the Ansible connection —
+# survive a restart because OpenSSH keeps the pre-fork process running until
+# all authenticated sessions on it close.
+- name: Restart sshd
+  ansible.builtin.systemd:
+    name: "{{ sshd_service }}"
+    state: restarted
+  listen: Restart sshd

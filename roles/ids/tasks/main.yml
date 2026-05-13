@@ -1,0 +1,126 @@
+---
+# =============================================================================
+# Role: ids — layered intrusion detection
+#
+# Installs and configures four complementary IDS tools. Each addresses a
+# different attack surface — running all four is defence-in-depth:
+#
+#   fail2ban  — log-based brute-force protection. Watches auth logs for
+#               repeated failures and inserts temporary iptables DROP rules
+#               for offending IPs. Stops credential-stuffing attacks.
+#
+#   Snort     — network intrusion detection. Deep-packet inspection against
+#               a rule database of known attack signatures. Detects exploits,
+#               malware C2 callbacks, and reconnaissance scans in real time.
+#
+#   PSAD      — port-scan detection. Reads iptables DROP log lines and scores
+#               them by scan pattern and volume. Auto-blocks confirmed scanners.
+#               Leverages the firewall's default-deny: every blocked packet is
+#               evidence of a probe.
+#
+#   Samhain   — host-based integrity monitoring. Builds a cryptographic baseline
+#               of system files, then alerts on unexpected changes. Also monitors
+#               login events, SUID/SGID binaries, open ports, and processes.
+#               File changes are the primary indicator of a successful intrusion.
+#
+# All tools route alerts through nullmailer to alert_email (group_vars/all.yml).
+# =============================================================================
+
+- name: Skip ids role (ids_enabled is false)
+  ansible.builtin.meta: end_host
+  when: not ids_enabled | bool
+
+# Load package names, config paths, and availability flags that differ between
+# distributions. The variable file names match ansible_os_family values:
+# Debian (covers both Debian and Ubuntu), RedHat, Suse.
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+# fail2ban is available on all four target distributions and should always
+# be enabled when ids_enabled is true. It is the first line of defence
+# against brute-force attacks on the SSH port.
+- name: Configure fail2ban brute-force protection
+  ansible.builtin.include_tasks: fail2ban.yml
+  when: fail2ban_enabled | bool
+
+# Snort availability is distribution-dependent (see vars/*.yml).
+# snort_available is set to false on RHEL and SUSE where Snort is not in
+# standard repos, preventing a hard package-not-found failure.
+- name: Configure Snort network intrusion detection
+  ansible.builtin.include_tasks: snort.yml
+  when:
+    - snort_enabled | bool
+    - snort_available | bool
+
+- name: Warn that Snort is unavailable on this distribution
+  ansible.builtin.debug:
+    msg: >-
+      Snort is not available in the standard package repositories for
+      {{ ansible_distribution }} {{ ansible_distribution_version }}.
+      The snort tasks have been skipped. To enable Snort manually:
+        1. Add the Snort project repository for your distribution.
+        2. Set snort_available: true in roles/ids/vars/{{ ansible_os_family }}.yml.
+        3. Re-run the playbook with --tags ids.
+      See https://www.snort.org/downloads for available packages.
+  when:
+    - snort_enabled | bool
+    - not (snort_available | bool)
+
+# PSAD availability is distribution-dependent (see vars/*.yml).
+# psad_available is false on RHEL and SUSE where PSAD is not in EPEL/OBS.
+- name: Configure PSAD port-scan detection
+  ansible.builtin.include_tasks: psad.yml
+  when:
+    - psad_enabled | bool
+    - psad_available | bool
+
+- name: Warn that PSAD is unavailable on this distribution
+  ansible.builtin.debug:
+    msg: >-
+      PSAD is not available in the standard package repositories for
+      {{ ansible_distribution }} {{ ansible_distribution_version }}.
+      The psad tasks have been skipped. To enable PSAD manually:
+        1. Build PSAD from source: https://cipherdyne.org/psad/
+        2. Set psad_available: true in roles/ids/vars/{{ ansible_os_family }}.yml.
+        3. Re-run the playbook with --tags ids.
+  when:
+    - psad_enabled | bool
+    - not (psad_available | bool)
+
+# Samhain availability is distribution-dependent (see vars/*.yml).
+# samhain_available is false on RHEL and SUSE where Samhain is not packaged.
+- name: Configure Samhain host-based intrusion detection
+  ansible.builtin.include_tasks: samhain.yml
+  when:
+    - samhain_enabled | bool
+    - samhain_available | bool
+
+- name: Warn that Samhain is unavailable on this distribution
+  ansible.builtin.debug:
+    msg: >-
+      Samhain is not available in the standard package repositories for
+      {{ ansible_distribution }} {{ ansible_distribution_version }}.
+      The samhain tasks have been skipped. To enable Samhain manually:
+        1. Download and build from source: https://la-samhna.de/samhain/
+        2. Set samhain_available: true in roles/ids/vars/{{ ansible_os_family }}.yml.
+        3. Re-run the playbook with --tags ids.
+  when:
+    - samhain_enabled | bool
+    - not (samhain_available | bool)
+
+# Remote syslog integration note.
+# The logging role already forwards auth, kern, daemon, and local4 facilities
+# to syslog_remote_host. The IDS tools are configured to log to those facilities:
+#   fail2ban  → auth (via /var/log/auth.log / /var/log/secure)
+#   Snort     → auth facility (alert_syslog LOG_AUTH LOG_ALERT)
+#   PSAD      → daemon facility (daemon.warn/err are forwarded)
+#   Samhain   → local4 facility (local4.* added to syslog_remote_facilities)
+# No additional rsyslog configuration is required when the logging role runs.
+- name: Note on remote syslog integration
+  ansible.builtin.debug:
+    msg: >-
+      IDS tools are configured to log to syslog facilities that are already
+      forwarded by the logging role (auth, kern, daemon, local4). Ensure
+      syslog_remote_host is set and the logging role has run to activate
+      remote log forwarding for IDS alerts.
+  when: syslog_remote_host | length > 0

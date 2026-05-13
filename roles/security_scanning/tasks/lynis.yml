@@ -1,0 +1,50 @@
+---
+# =============================================================================
+# Lynis — system security audit
+#
+# Lynis audits the host against security best practices and CIS benchmarks.
+# It checks firewall rules, package versions, file permissions, PAM config,
+# and hundreds of other security controls, then produces a hardening index
+# (0–100) and a prioritised list of improvements.
+#
+# Runs monthly — the output is a planning tool, not a real-time alert. Review
+# the report log at /var/log/lynis.log after each run.
+# =============================================================================
+
+- name: Install Lynis (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: "{{ lynis_package }}"
+    state: present
+  when: ansible_os_family == 'Debian'
+
+- name: Enable EPEL (required for Lynis on RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: epel-release
+    state: present
+  when: ansible_os_family == 'RedHat'
+
+- name: Install Lynis (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: "{{ lynis_package }}"
+    state: present
+  when: ansible_os_family == 'RedHat'
+
+- name: Install Lynis (SUSE/openSUSE)
+  community.general.zypper:
+    name: "{{ lynis_package }}"
+    state: present
+  when: ansible_os_family == 'Suse'
+
+- name: Schedule monthly Lynis audit (cron)
+  ansible.builtin.cron:
+    name: "Lynis monthly security audit"
+    minute: "{{ lynis_scan_minute }}"
+    hour: "{{ lynis_scan_hour }}"
+    day: "{{ lynis_scan_dom }}"
+    user: root
+    # --cronjob suppresses the interactive progress bar.
+    # --logfile writes results to /var/log/lynis.log for later review.
+    job: >-
+      lynis audit system --cronjob --logfile /var/log/lynis.log
+      >> /var/log/lynis-cron.log 2>&1
+    state: present

@@ -1,0 +1,78 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: firewall | Template: syslog-ng-egress-alert.conf.j2
+# Deployed to: /etc/syslog-ng/conf.d/70-egress-alert.conf
+#
+# Detects UFW-blocked outbound packets and writes a structured log entry to
+# /var/log/ufw-egress-block.log. A daily cron script (ufw-egress-alert.sh)
+# emails a digest of new entries to {{ alert_email }}.
+#
+# Webhook delivery of individual events is handled separately by the webhook
+# role's 90-webhook.conf (filter f_webhook_ufw_egress_block).
+#
+# Only active when egress_filtering_enabled: true. When the UFW outbound
+# policy is allow-all, no [UFW BLOCK] egress events are generated.
+#
+# On the absence of process names:
+#   iptables/netfilter kernel logging does not record the OS process that
+#   sent a blocked packet — that information exists at socket level, not
+#   packet level. To identify the responsible service, match the PROTO and
+#   DEST_PORT fields in each log entry against firewall_egress_allow in
+#   group_vars/all.yml.
+
+# =============================================================================
+# Filter
+# =============================================================================
+
+filter f_ufw_egress_block {
+    # Match iptables LOG entries written by UFW's default-deny outbound policy.
+    # UFW logs at the kern facility. The [UFW BLOCK] tag is injected by UFW's
+    # iptables LOG rule prefix. Outbound blocks have IN= empty and OUT= non-empty.
+    facility(kern) and
+    message("[UFW BLOCK]") and
+    match("OUT=[^ ]" value("MESSAGE") type("pcre"));
+};
+
+# =============================================================================
+# Parser
+# =============================================================================
+
+parser p_ufw_kv {
+    # UFW BLOCK messages use space-separated key=value pairs after the [UFW BLOCK]
+    # prefix. kv-parser extracts them into ${ufw.*} macros available in templates.
+    # Useful extracted fields:
+    #   ${ufw.PROTO}  — TCP | UDP | ICMP
+    #   ${ufw.DPT}    — destination port (the port the process was trying to reach)
+    #   ${ufw.DST}    — destination IP address
+    #   ${ufw.OUT}    — outbound network interface
+    kv-parser(prefix("ufw.") pair-separator(" ") value-separator("="));
+};
+
+# =============================================================================
+# Destination
+# =============================================================================
+
+destination d_ufw_egress_block_log {
+    file(
+        "/var/log/ufw-egress-block.log"
+        owner("root")
+        group("adm")
+        perm(0640)
+        # Format: ISO timestamp | PROTO port DEST_PORT → DST | match against
+        # firewall_egress_allow (process column) to identify the service.
+        template("${ISODATE} | PROTO=${ufw.PROTO} PORT=${ufw.DPT} DEST=${ufw.DST} IFACE=${ufw.OUT} | ${MESSAGE}\n")
+        create-dirs(no)
+    );
+};
+
+# =============================================================================
+# Routing
+# =============================================================================
+
+log {
+    source(s_system);
+    filter(f_ufw_egress_block);
+    parser(p_ufw_kv);
+    destination(d_ufw_egress_block_log);
+    # No flags(final) — this log path runs in parallel with 90-webhook.conf so
+    # webhook delivery still receives the same events independently.
+};

@@ -1,0 +1,22 @@
+[Unit]
+Description=Restic backup — {{ backup_restic_repo }}
+Documentation=https://restic.readthedocs.io/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/restic/env
+ExecStart=/usr/local/sbin/restic-backup.sh
+
+# Capture all output to the systemd journal. View with:
+#   journalctl -u restic-backup.service -f
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=restic-backup
+
+# Give backup operations time to complete on large repositories
+TimeoutStartSec=14400    # 4 hours
+
+[Install]
+WantedBy=multi-user.target

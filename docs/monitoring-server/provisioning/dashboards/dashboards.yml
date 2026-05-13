@@ -1,0 +1,18 @@
+# Grafana dashboard provisioning
+# Loads dashboard JSON files from the dashboards/ directory automatically.
+# To add a dashboard: place its .json file in the same directory as this file,
+# then run: docker compose restart grafana
+
+apiVersion: 1
+
+providers:
+  - name: netdata
+    orgId: 1
+    folder: Netdata
+    folderUid: netdata
+    type: file
+    disableDeletion: true     # dashboards cannot be deleted from the UI
+    editable: false           # dashboards cannot be edited from the UI
+    updateIntervalSeconds: 60
+    options:
+      path: /etc/grafana/provisioning/dashboards

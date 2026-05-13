@@ -1,0 +1,365 @@
+---
+# =============================================================================
+# Role: firewall — UFW default-deny firewall with rate-limited SSH
+#
+# What this role does, in order:
+#   1. Installs UFW on all four target distributions
+#   2. Resets UFW to a clean state (first run only — skipped if already active)
+#   3. Sets default policies: deny inbound, allow outbound, deny routed
+#   4. Allows SSH with rate limiting BEFORE enabling UFW (lockout safety)
+#   5. Opens additional ports from ufw_allowed_ports (group_vars/all.yml)
+#   6. Blocks ports listed in ufw_blocked_ports with explicit DENY rules
+#   7. Enables UFW and ensures it starts at boot
+#   8. Enables UFW logging at the "low" level (required by PSAD for port-scan detection)
+#   9. Displays the resulting ruleset
+#
+# Tagged: bootstrap — safe to run in isolation on a fresh server.
+# Running --tags bootstrap runs only the first four roles (base, users, ssh,
+# firewall) so that SSH access and the firewall are in place before the more
+# aggressive hardening roles execute.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Step 1: Install UFW
+#
+# UFW (Uncomplicated Firewall) is a frontend for iptables that provides a
+# readable, command-line interface for managing firewall rules. It is the
+# standard choice on Ubuntu and Debian; it is also available on RHEL via EPEL
+# and on openSUSE via the standard oss repository.
+# -----------------------------------------------------------------------------
+
+- name: Install UFW (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+    update_cache: false
+  when: ansible_os_family == 'Debian'
+
+# EPEL (Extra Packages for Enterprise Linux) is the Fedora-maintained
+# repository of community packages not included in the RHEL base repos.
+# UFW is not in the RHEL 9 BaseOS or AppStream channels, so EPEL must be
+# enabled first. epel-release installs the EPEL GPG key and repo file.
+- name: Enable EPEL repository (required for UFW on RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: epel-release
+    state: present
+  when: ansible_os_family == 'RedHat'
+
+- name: Install UFW (RHEL/Rocky/AlmaLinux — from EPEL)
+  ansible.builtin.dnf:
+    name: ufw
+    state: present
+  when: ansible_os_family == 'RedHat'
+
+# On openSUSE Leap, UFW is in the standard oss (open-source software)
+# repository and requires no additional repo configuration.
+- name: Install UFW (openSUSE Leap — from oss repository)
+  community.general.zypper:
+    name: ufw
+    state: present
+  when: ansible_os_family == 'Suse'
+
+# -----------------------------------------------------------------------------
+# Step 2: Reset to a clean state (first run only)
+#
+# On a freshly provisioned host, UFW may have stale rules from a previous
+# failed provisioning attempt, a cloud provider's default image, or manual
+# tinkering. Resetting ensures the ruleset reflects only what this playbook
+# intends.
+#
+# IMPORTANT: We only reset when UFW is NOT already active. If UFW is active,
+# it means other roles (mode_swarm.yml, storage/firewall.yml) may have already
+# added rules. Resetting an active UFW would silently drop those rules, causing
+# Docker Swarm or GlusterFS to lose connectivity mid-run.
+#
+# The `ufw status` command exits 0 with "Status: active" when UFW is running,
+# and exits 0 with "Status: inactive" when it is not. We parse stdout to decide.
+# -----------------------------------------------------------------------------
+
+- name: Check whether UFW is currently active
+  ansible.builtin.command: ufw status
+  register: ufw_current_status
+  changed_when: false
+  # The command always exits 0 regardless of active/inactive state.
+
+- name: Reset UFW to a clean baseline (first run only — skipped if already active)
+  ansible.builtin.command: ufw --force reset
+  # --force suppresses the "Resetting rules to defaults" interactive confirmation
+  # prompt that UFW would otherwise wait for. Ansible cannot answer prompts.
+  changed_when: true
+  when: "'Status: inactive' in ufw_current_status.stdout"
+  # Only reset when UFW is not yet active. An already-active UFW has live rules
+  # (possibly from swarm or storage roles) that must not be discarded.
+
+# -----------------------------------------------------------------------------
+# Step 3: Set default policies
+#
+# Three policies govern traffic that does not match any explicit rule:
+#
+#   incoming: deny  — Block all inbound connections by default. This is the
+#                     foundation of a defence-in-depth posture: services are
+#                     unreachable unless explicitly opened. An attacker who
+#                     finds no open port cannot begin an attack.
+#
+#   outgoing: allow — Allow all outbound connections by default. The host needs
+#                     to reach package repositories, DNS resolvers, NTP servers,
+#                     and SMTP relays. Restricting outbound is possible but
+#                     significantly increases operational complexity and is not
+#                     required for the threat model this playbook addresses.
+#
+#   routed: deny    — Block all forwarded/routed traffic by default. This
+#                     prevents the host from acting as a network router or
+#                     relay. Without this, an attacker who gains limited access
+#                     to the host could route traffic through it to pivot into
+#                     internal networks or use the server as a stepping stone
+#                     for attacks on third parties (making forensic attribution
+#                     harder). Docker's overlay networking manages its own
+#                     iptables FORWARD rules independently of UFW.
+# -----------------------------------------------------------------------------
+
+- name: Set UFW default policy — deny all inbound
+  community.general.ufw:
+    direction: incoming
+    policy: deny
+
+- name: Set UFW default policy — deny all outbound (egress filtering enabled)
+  community.general.ufw:
+    direction: outgoing
+    policy: deny
+  when: egress_filtering_enabled | bool
+  # Egress allow rules are applied at the end of this role (egress.yml).
+  # Enable egress_filtering_enabled in group_vars/all.yml and populate
+  # firewall_egress_allow before activating this — missing rules silently
+  # break DNS, NTP, and package manager access.
+
+- name: Set UFW default policy — allow all outbound (egress filtering disabled)
+  community.general.ufw:
+    direction: outgoing
+    policy: allow
+  when: not (egress_filtering_enabled | bool)
+
+- name: Set UFW default policy — deny all routed/forwarded traffic
+  community.general.ufw:
+    direction: routed
+    policy: deny
+  # Prevents this host from becoming an unintentional router or traffic relay.
+  # Docker manages its own FORWARD rules directly via iptables, bypassing UFW's
+  # routed chain, so container networking is not affected by this policy.
+
+# -----------------------------------------------------------------------------
+# Step 4: Allow SSH BEFORE enabling UFW
+#
+# This ordering is critical. If UFW were enabled before the SSH rule was added,
+# Ansible's current connection would be dropped and the rest of the playbook
+# would fail — leaving the server accessible only via out-of-band console.
+#
+# Rate limiting (the "limit" rule) adds automatic temporary bans for IPs that
+# make more than 6 new connections within 30 seconds. This is UFW's built-in
+# brute-force mitigation: it does not require fail2ban for basic SSH protection
+# and takes effect immediately. The explicit "allow" rule below is superseded
+# by the "limit" rule (limit implies allow + throttle), but both are applied
+# so that ufw_allowed_ports (which includes the SSH entry) and the rate-limit
+# rule are both registered clearly in `ufw status` output.
+# -----------------------------------------------------------------------------
+
+- name: Rate-limit SSH to stop automated brute-force login attempts
+  community.general.ufw:
+    rule: limit
+    port: "{{ ssh_port | string }}"
+    proto: tcp
+    comment: "SSH (rate-limited — auto-bans IPs exceeding 6 connections/30s)"
+  # UFW's built-in rate limit: after 6 new TCP connections from the same source
+  # IP within a 30-second window, UFW inserts a temporary DROP rule for that IP.
+  # This stops credential-stuffing bots without requiring fail2ban for SSH.
+  # The rate limit resets automatically once the time window expires.
+
+# -----------------------------------------------------------------------------
+# Step 5: Open ports from ufw_allowed_ports
+#
+# The ufw_allowed_ports list in group_vars/all.yml defaults to SSH only.
+# Users add ports here when a service genuinely needs to be reachable from
+# the public internet. Each entry has port, proto, and comment fields.
+#
+# The SSH entry in ufw_allowed_ports is processed here as a plain "allow" rule.
+# The "limit" rule above takes precedence over the "allow" rule in iptables
+# ordering, so rate limiting is still enforced — the allow entry just ensures
+# the port appears in `ufw status` output under the expected comment.
+# -----------------------------------------------------------------------------
+
+- name: Open ports listed in ufw_allowed_ports
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.port | string }}"
+    proto: "{{ item.proto | default('tcp') }}"
+    comment: "{{ item.comment | default(item.port | string) }}"
+    state: enabled
+  loop: "{{ ufw_allowed_ports }}"
+  loop_control:
+    label: "{{ item.comment | default(item.port | string) }}"
+  # community.general.ufw is idempotent: re-running with the same rule is a
+  # no-op. Adding a duplicate rule does not create duplicate iptables entries.
+
+# -----------------------------------------------------------------------------
+# Step 6: Block ports listed in ufw_blocked_ports
+#
+# WHY explicit DENY rules rather than simply omitting the ALLOW rule:
+#
+#   An explicit DENY is stronger than having no ALLOW rule. UFW evaluates rules
+#   in order; a DENY inserted before any Docker-generated iptables rules ensures
+#   the port is refused even if something else (a misconfigured service or a
+#   future role) later adds an ALLOW for it. It also makes the *intention*
+#   visible: `ufw status` shows this port is deliberately blocked, not just
+#   accidentally ungoverned.
+#
+# IMPORTANT — Docker bypass caveat:
+#   UFW DENY rules apply to the INPUT chain. Docker published ports bypass INPUT
+#   via the DOCKER chain (DNAT rules inserted by dockerd). Therefore these rules
+#   block host-level access (e.g. direct connections to the host IP on a service
+#   that is not containerised) but cannot override Docker's own iptables rules
+#   for published container ports. The primary value of ufw_blocked_ports in the
+#   Docker context is that mode_compose.yml and mode_swarm.yml skip opening a
+#   UFW ALLOW rule for any port in this list — keeping `ufw status` truthful and
+#   preventing defence-in-depth regression if Docker's iptables rules are flushed.
+# -----------------------------------------------------------------------------
+
+- name: Block ports listed in ufw_blocked_ports (explicit DENY)
+  community.general.ufw:
+    rule: deny
+    port: "{{ item.port | string }}"
+    proto: "{{ item.proto | default('tcp') }}"
+    comment: "{{ item.comment | default(item.port | string) }} [blocked]"
+    state: enabled
+  loop: "{{ ufw_blocked_ports }}"
+  loop_control:
+    label: "{{ item.comment | default(item.port | string) }}"
+  # community.general.ufw is idempotent — re-running with the same DENY rule is
+  # a no-op and does not create duplicate iptables entries.
+
+# -----------------------------------------------------------------------------
+# Step 7: Enable UFW and ensure it starts at boot
+#
+# `state: enabled` translates to `ufw --force enable` on the managed host.
+# The --force flag suppresses UFW's interactive confirmation prompt ("Command
+# may disrupt existing ssh connections. Proceed with operation (y|n)?") that
+# Ansible cannot answer. The prompt is safe to bypass because we explicitly
+# opened SSH above.
+#
+# UFW's systemd unit (ufw.service) persists the ruleset across reboots by
+# loading saved rules from /etc/ufw/user.rules at startup.
+# -----------------------------------------------------------------------------
+
+- name: Enable UFW (activate ruleset and persist across reboots)
+  community.general.ufw:
+    state: enabled
+  # Equivalent to: ufw --force enable
+  # Activates all rules added above and writes them to /etc/ufw/user.rules.
+
+- name: Ensure UFW service starts at boot
+  ansible.builtin.service:
+    name: ufw
+    state: started
+    enabled: true
+  # Belt-and-suspenders: the ufw module's `state: enabled` already enables the
+  # service, but being explicit here makes the intent clear and ensures the
+  # service is marked enabled even if the module path differs by distro.
+
+# -----------------------------------------------------------------------------
+# Step 8: Enable UFW logging
+#
+# UFW logging writes DROP and REJECT events to the kernel log (kern.log /
+# /var/log/syslog on Debian/Ubuntu; /var/log/messages on RHEL/SUSE).
+#
+# The "low" level logs all blocked packets and rate-limited connections without
+# flooding the log with allowed traffic. This is the minimum required for:
+#
+#   PSAD (Port Scan Attack Detector): PSAD reads iptables DROP log lines to
+#   detect port-scan patterns. Without UFW logging, PSAD has no data to work
+#   with and cannot identify scanners or trigger auto-blocks.
+#
+#   Forensics: After an incident, DROP logs provide evidence of which IPs
+#   probed the host, which ports they targeted, and when. This information is
+#   essential for incident response and is forwarded off-host by the logging
+#   role (when syslog_remote_host is configured) to prevent evidence tampering.
+# -----------------------------------------------------------------------------
+
+- name: Enable UFW logging at 'low' level
+  community.general.ufw:
+    logging: "low"
+  # "low" logs blocked packets (DROP/REJECT) and rate-limited events.
+  # "medium" additionally logs allowed packets — too verbose for most hosts.
+  # PSAD requires at minimum "low" to receive DROP log entries.
+
+# -----------------------------------------------------------------------------
+# Step 9: Display resulting ruleset (informational — not a security control)
+# -----------------------------------------------------------------------------
+
+- name: Retrieve UFW status for display
+  ansible.builtin.command: ufw status verbose
+  register: ufw_status_result
+  changed_when: false
+
+- name: Display UFW status
+  ansible.builtin.debug:
+    var: ufw_status_result.stdout_lines
+  # Review this output to confirm only the intended ports are open.
+  # Expected: SSH (rate-limited + allowed), default policies as set above.
+
+# -----------------------------------------------------------------------------
+# Step 10: Apply egress (outbound) allow rules
+#
+# Only active when egress_filtering_enabled: true. Applies UFW out rules from
+# firewall_egress_allow (excluding docker_user entries, which are applied to
+# the DOCKER-USER iptables chain by the docker role after dockerd starts).
+# Also auto-injects per-peer rules for Tailscale, Docker Swarm, and GlusterFS
+# when those features are enabled.
+# -----------------------------------------------------------------------------
+- name: Apply outbound egress allow rules
+  ansible.builtin.include_tasks: egress.yml
+  when: egress_filtering_enabled | bool
+
+# -----------------------------------------------------------------------------
+# Step 11: Deploy egress block alerting (syslog-ng conf.d + daily cron)
+#
+# Only active when egress_filtering_enabled: true — when the outbound default
+# is allow-all there are no [UFW BLOCK] egress events to detect.
+#
+# Two alert channels are deployed:
+#   /etc/syslog-ng/conf.d/70-egress-alert.conf — writes structured log entries
+#     to /var/log/ufw-egress-block.log and feeds the webhook role's filter.
+#   /etc/cron.daily/ufw-egress-alert — emails a digest of new entries daily.
+# -----------------------------------------------------------------------------
+- name: Deploy syslog-ng egress block alert conf.d drop-in
+  ansible.builtin.template:
+    src: syslog-ng-egress-alert.conf.j2
+    dest: /etc/syslog-ng/conf.d/70-egress-alert.conf
+    owner: root
+    group: root
+    mode: "0640"
+  notify: Reload syslog-ng
+  when: egress_filtering_enabled | bool
+
+- name: Ensure /var/log/ufw-egress-block.log exists with correct permissions
+  ansible.builtin.file:
+    path: /var/log/ufw-egress-block.log
+    state: touch
+    owner: root
+    group: adm
+    mode: "0640"
+    modification_time: preserve
+    access_time: preserve
+  when: egress_filtering_enabled | bool
+
+- name: Ensure /var/lib/ufw-egress-alert.stamp directory exists
+  ansible.builtin.file:
+    path: /var/lib
+    state: directory
+  when: egress_filtering_enabled | bool
+
+- name: Deploy daily egress block email digest cron script
+  ansible.builtin.template:
+    src: ufw-egress-alert.sh.j2
+    dest: /etc/cron.daily/ufw-egress-alert
+    owner: root
+    group: root
+    mode: "0750"
+  when: egress_filtering_enabled | bool

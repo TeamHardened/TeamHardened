@@ -1,0 +1,15 @@
+---
+# Package repository configuration for openSUSE Leap.
+#
+# Tailscale provides a zypper-compatible repository for openSUSE Leap.
+# The repository URL includes the full distribution version (e.g. "16.0")
+# so it resolves to the correct package set. The zypper_repository module
+# will import the GPG key automatically when auto_import_keys: true is set.
+
+# Base URL for Tailscale's openSUSE Leap repository.
+# ansible_distribution_version (e.g. "16.0") selects the correct repo.
+tailscale_suse_repo_url: >-
+  https://pkgs.tailscale.com/stable/opensuse/leap/{{ ansible_distribution_version }}
+
+tailscale_package: tailscale
+tailscale_service: tailscaled

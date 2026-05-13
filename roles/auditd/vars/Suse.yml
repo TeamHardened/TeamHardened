@@ -1,0 +1,35 @@
+---
+# OS-specific variables for the auditd role on openSUSE Leap 16.0.
+
+# Package that provides the auditd daemon on SUSE/openSUSE.
+# The package is named "audit" (same as RHEL), which includes auditd,
+# auditctl, ausearch, aureport, and augenrules.
+auditd_package: audit
+
+# Package that provides the audisp plugins on SUSE/openSUSE.
+# "audit-audispd-plugins" is the SUSE package name for the dispatcher
+# plugins (including the syslog plugin). On some openSUSE versions this
+# functionality is bundled into the main "audit" package — the install
+# task handles this with ignore_errors and a fallback check.
+auditd_plugins_package: audit-audispd-plugins
+
+# Path to the audisp-syslog plugin configuration file.
+# openSUSE Leap 16 uses auditd >= 3.0 which stores plugin configs in
+# /etc/audit/plugins.d/. If the file is not present after package install,
+# the audisp task creates it from the template.
+auditd_syslog_plugin_conf: /etc/audit/plugins.d/syslog.conf
+
+# Directory that contains audit rules fragments.
+auditd_rules_dir: /etc/audit/rules.d
+
+# Full path where the hardening rules file will be deployed.
+auditd_rules_file: /etc/audit/rules.d/hardening.rules
+
+# Main auditd configuration file path.
+auditd_conf_file: /etc/audit/auditd.conf
+
+# Name of the auditd systemd service unit.
+auditd_service: auditd
+
+# augenrules ships with the "audit" package on openSUSE Leap 15+/16.
+auditd_has_augenrules: true

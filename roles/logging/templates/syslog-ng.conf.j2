@@ -1,0 +1,138 @@
+# Managed by Ansible — do not edit manually.
+# Role: logging | Template: syslog-ng.conf.j2
+# Deployed to: /etc/syslog-ng/syslog-ng.conf
+#
+# Primary syslog-ng configuration for {{ server_hostname }}.
+# This file is intentionally minimal: it defines the system log source,
+# routes security-relevant events to local files, and delegates everything
+# else to conf.d/ drop-ins.
+#
+# Drop-in files loaded from /etc/syslog-ng/conf.d/:
+#   90-webhook.conf      — HTTP webhook delivery (webhook role, if enabled)
+#   50-remote.conf       — TLS remote forwarding (this role, if syslog_remote_host is set)
+
+@version: 3.38
+# scl.conf provides the system() source macro, which abstracts the platform-
+# specific log source (systemd journal on modern Linux, /dev/log otherwise).
+@include "scl.conf"
+
+# =============================================================================
+# Global options
+# =============================================================================
+
+options {
+    # flush_lines(0): flush each log line immediately rather than batching.
+    # Batching reduces disk I/O but delays log visibility; on a security-focused
+    # server, immediate writes are preferred so that events appear in log files
+    # (and reach remote syslog) as quickly as possible after they occur.
+    flush_lines(0);
+
+    # Retry a closed connection after 10 seconds rather than the default 60.
+    # This reduces the window during which log lines are queued locally if
+    # the remote syslog server drops the connection.
+    time_reopen(10);
+
+    # In-memory FIFO depth before syslog-ng starts dropping messages.
+    # 10 000 messages provides headroom for burst events (e.g. an auditd
+    # flood during a privilege-escalation attempt) without consuming
+    # excessive RAM.
+    log_fifo_size(10000);
+
+    # Do not chain hostnames when a message passes through relay servers.
+    # Chaining inserts "relay-host/original-host" into the HOST field, which
+    # breaks log parsers that expect a simple hostname.
+    chain_hostnames(off);
+
+    # Never resolve source IPs to hostnames. DNS lookups add latency to every
+    # log event and can fail silently if the resolver is unavailable, causing
+    # syslog-ng to stall processing. IP addresses in logs are sufficient for
+    # correlation and investigation.
+    use_dns(no);
+    use_fqdn(no);
+
+    # Automatically create log directories that do not exist. Without this,
+    # syslog-ng silently drops messages destined for a path under a missing
+    # parent directory.
+    create_dirs(yes);
+
+    # Preserve the hostname from the original log message rather than replacing
+    # it with the relay's hostname. Accurate source hostnames are essential for
+    # correlating events in a remote syslog collector.
+    keep_hostname(yes);
+};
+
+# =============================================================================
+# System log source
+#
+# Named 's_system' so conf.d drop-ins (webhook, remote forwarding) can
+# reference a consistent source name regardless of the target distribution.
+# The system() macro expands to the appropriate platform source:
+#   - systemd-journald on systems with systemd (all four supported distros)
+#   - /dev/log (legacy syslog socket) for non-journald applications
+#   - /proc/kmsg for kernel messages (when journald is not present)
+# internal() adds syslog-ng's own operational messages (start/stop, errors).
+# =============================================================================
+
+source s_system {
+    system();
+    internal();
+};
+
+# =============================================================================
+# Filters
+# =============================================================================
+
+# Authentication events: SSH logins, sudo, su, PAM, and other auth-related
+# services. These are the primary evidence for unauthorised access attempts.
+filter f_auth { facility(auth, authpriv); };
+
+# Everything except authentication — routed to the general messages log.
+# Auth events are already captured in the auth log above; excluding them
+# here prevents duplicate lines in the general log on Debian/Ubuntu.
+# On RHEL/SUSE, both logs receiving auth events is the expected behaviour,
+# but we follow the lower-noise Debian convention on all platforms.
+filter f_not_auth { not facility(auth, authpriv); };
+
+# =============================================================================
+# Local log destinations
+# =============================================================================
+
+destination d_auth {
+    file("{{ auth_log_path }}"
+        # Flush auth events immediately — these are time-critical for
+        # fail2ban, AIDE alerting, and real-time incident response.
+        flush_lines(1)
+    );
+};
+
+destination d_messages {
+    file("{{ syslog_messages_path }}");
+};
+
+# =============================================================================
+# Log routing
+# =============================================================================
+
+# Auth events → auth log (ssh, sudo, PAM events for access auditing)
+log {
+    source(s_system);
+    filter(f_auth);
+    destination(d_auth);
+};
+
+# All other events → general messages log
+log {
+    source(s_system);
+    filter(f_not_auth);
+    destination(d_messages);
+};
+
+# =============================================================================
+# conf.d/ drop-ins
+#
+# Must be at the end of this file so that source s_system is defined before
+# any conf.d file references it. The webhook role and the remote syslog
+# task both deploy drop-ins here.
+# =============================================================================
+
+@include "/etc/syslog-ng/conf.d/"

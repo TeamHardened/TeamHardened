@@ -1,0 +1,80 @@
+---
+# =============================================================================
+# Deploy three pairs of systemd service + timer units:
+#
+#   restic-backup  — runs the backup script on backup_schedule
+#   restic-prune   — removes old snapshots per retention policy on backup_prune_schedule
+#   restic-check   — verifies repository integrity on backup_check_schedule
+#
+# Each is a oneshot service triggered by its timer. OnFailure= is wired to
+# the nullmailer alert path when that role is implemented. For now, failures
+# surface in the systemd journal and via systemctl status.
+#
+# Check the timers any time with:
+#   systemctl list-timers 'restic-*'
+# =============================================================================
+
+- name: Deploy restic-backup service unit
+  ansible.builtin.template:
+    src: restic-backup.service.j2
+    dest: /etc/systemd/system/restic-backup.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Deploy restic-backup timer unit
+  ansible.builtin.template:
+    src: restic-backup.timer.j2
+    dest: /etc/systemd/system/restic-backup.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Deploy restic-prune service unit
+  ansible.builtin.template:
+    src: restic-prune.service.j2
+    dest: /etc/systemd/system/restic-prune.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Deploy restic-prune timer unit
+  ansible.builtin.template:
+    src: restic-prune.timer.j2
+    dest: /etc/systemd/system/restic-prune.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Deploy restic-check service unit
+  ansible.builtin.template:
+    src: restic-check.service.j2
+    dest: /etc/systemd/system/restic-check.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Deploy restic-check timer unit
+  ansible.builtin.template:
+    src: restic-check.timer.j2
+    dest: /etc/systemd/system/restic-check.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Enable and start backup, prune, and check timers
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  loop:
+    - restic-backup.timer
+    - restic-prune.timer
+    - restic-check.timer

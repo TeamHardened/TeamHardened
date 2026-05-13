@@ -1,0 +1,30 @@
+---
+base_remove_packages:
+  - telnet   # plaintext credential transmission; replaced by SSH
+  - ftp      # plaintext FTP client
+  - ypbind   # NIS/YP client: no encryption, no authentication integrity
+  - rpcbind  # RPC portmapper: only needed for NFS/NIS
+
+base_essential_packages:
+  - curl
+  - wget
+  - vim
+  - nano
+  - net-tools
+  - lsof
+  - unzip
+  - gpg2
+  - ca-certificates
+  - rsync
+  - jq
+  - bash-completion
+  - pam_pwquality   # PAM password quality module
+  - acl
+
+base_disable_services:
+  - avahi    # mDNS/DNS-SD: unnecessary on a server (service name differs on SUSE)
+  - cups     # print spooler: servers don't print
+  - rpcbind  # RPC portmapper
+  - nfsd     # NFS server
+
+base_pwquality_conf: /etc/security/pwquality.conf

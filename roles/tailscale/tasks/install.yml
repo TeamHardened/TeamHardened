@@ -1,0 +1,127 @@
+---
+# =============================================================================
+# tasks/install.yml — Install the Tailscale package and start the daemon
+#
+# Each distribution family uses a different package manager and repository
+# format. The per-distro logic is separated into clearly labelled blocks so
+# it is easy to see exactly what happens on each target OS.
+#
+# We deliberately avoid the `curl | sh` convenience script that Tailscale
+# documents on their website. That script is not idempotent (it re-runs on
+# every playbook execution), is harder to audit, and bypasses Ansible's
+# module-level idempotency tracking. Using the package manager directly means:
+#   - The task is a no-op when the package is already at the correct version
+#   - GPG signatures are verified before any package is installed
+#   - The package manager handles updates cleanly in future runs
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Debian / Ubuntu
+# -----------------------------------------------------------------------------
+
+- name: Install curl and gpg prerequisites (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name:
+      - curl
+      - gpg
+    state: present
+    update_cache: false
+  when: ansible_os_family == 'Debian'
+  # curl downloads the GPG key; gpg is used by apt to verify package signatures.
+  # These are typically pre-installed, but listed explicitly for reproducibility.
+
+# The GPG key file at tailscale_gpg_url is already in binary (.gpg) format —
+# no dearmoring required. The `creates:` argument makes this task idempotent:
+# the download is skipped on subsequent runs when the key file already exists.
+- name: Download Tailscale GPG signing key (Debian/Ubuntu)
+  ansible.builtin.get_url:
+    url: "{{ tailscale_gpg_url }}"
+    dest: "{{ tailscale_gpg_path }}"
+    mode: "0644"
+    owner: root
+    group: root
+  when: ansible_os_family == 'Debian'
+  # get_url is idempotent: it compares the remote ETag/Last-Modified against
+  # the local file and skips the download when the file has not changed.
+  # apt's signed-by= mechanism checks package signatures against this key before
+  # allowing installation. If the key is absent or wrong, apt refuses to install.
+
+# The apt_repository module writes a .list file to /etc/apt/sources.list.d/
+# and runs `apt-get update` automatically when the repo entry changes.
+# The signed-by= clause binds this repository to the GPG key above — packages
+# from this repo will only be accepted if signed by Tailscale's key.
+- name: Add Tailscale apt repository (Debian/Ubuntu)
+  ansible.builtin.apt_repository:
+    repo: "{{ tailscale_repo_line }}"
+    filename: tailscale
+    state: present
+    update_cache: true
+  when: ansible_os_family == 'Debian'
+
+# -----------------------------------------------------------------------------
+# RHEL / Rocky Linux / AlmaLinux
+# -----------------------------------------------------------------------------
+
+# The get_url module downloads Tailscale's .repo file and places it in
+# /etc/yum.repos.d/. The .repo file includes the baseurl and GPG key URL;
+# dnf reads it on the next package operation and imports the GPG key
+# automatically (because gpgcheck=1 is set in the file).
+- name: Add Tailscale YUM/DNF repository (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.get_url:
+    url: "{{ tailscale_rhel_repo_url }}"
+    dest: /etc/yum.repos.d/tailscale.repo
+    mode: "0644"
+    owner: root
+    group: root
+  when: ansible_os_family == 'RedHat'
+  # Using get_url instead of yum_repository because Tailscale's .repo file
+  # already contains all the required fields (baseurl, gpgkey, gpgcheck).
+  # Replicating those fields into a yum_repository task would require keeping
+  # them in sync manually; consuming the canonical .repo file is simpler.
+
+# -----------------------------------------------------------------------------
+# openSUSE Leap
+# -----------------------------------------------------------------------------
+
+- name: Add Tailscale zypper repository (openSUSE Leap)
+  community.general.zypper_repository:
+    name: tailscale-stable
+    repo: "{{ tailscale_suse_repo_url }}"
+    state: present
+    auto_import_keys: true
+    runrefresh: true
+  when: ansible_os_family == 'Suse'
+  # auto_import_keys: true tells zypper to accept and import the GPG key from
+  # the repository metadata without an interactive prompt. Without this, zypper
+  # blocks waiting for user confirmation — Ansible cannot answer that prompt.
+
+# -----------------------------------------------------------------------------
+# Install the tailscale package (all distributions)
+# -----------------------------------------------------------------------------
+
+- name: Install Tailscale package
+  ansible.builtin.package:
+    name: "{{ tailscale_package }}"
+    state: present
+  # ansible.builtin.package is a generic module that delegates to the correct
+  # package manager (apt, dnf, zypper) based on ansible_pkg_mgr. This works
+  # because all three repos provide a package named "tailscale".
+
+# -----------------------------------------------------------------------------
+# Enable and start the tailscaled daemon
+# -----------------------------------------------------------------------------
+
+- name: Enable and start tailscaled daemon
+  ansible.builtin.systemd:
+    name: "{{ tailscale_service }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  # tailscaled is the background daemon that manages the WireGuard tunnel,
+  # handles key exchanges with the Tailscale coordination server, and creates
+  # the tailscale0 virtual network interface. It must be running before
+  # `tailscale up` can authenticate and join the tailnet.
+  #
+  # enabled: true ensures tailscaled starts automatically on reboot. Without
+  # this, the tailscale0 interface disappears after a reboot and the host
+  # becomes unreachable via the tailnet until the daemon is manually started.

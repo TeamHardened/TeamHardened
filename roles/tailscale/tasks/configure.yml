@@ -1,0 +1,115 @@
+---
+# =============================================================================
+# tasks/configure.yml — Authenticate this host with the Tailscale coordination
+# server and display connection information
+#
+# The key challenge here is idempotency: `tailscale up` is not itself
+# idempotent — running it twice with the same auth key creates a new node
+# entry in the admin console and invalidates the previous one (for one-time
+# keys) or is simply wasteful (for reusable keys). We guard the task by
+# checking whether the daemon is already in the "Running" state before
+# calling `tailscale up`.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Step 1: Check whether this host is already authenticated
+#
+# `tailscale status --json` returns a JSON object describing the daemon's
+# current state. The BackendState field can be:
+#   "NeedsLogin"  — daemon is running but not authenticated
+#   "Running"     — authenticated and connected to the tailnet
+#   "Stopped"     — daemon is not running (should not happen after install.yml)
+#
+# We use `failed_when: false` so the task does not abort if the daemon has
+# not fully started yet (rc != 0 is acceptable here — we handle it below).
+# -----------------------------------------------------------------------------
+
+- name: Check Tailscale authentication status
+  ansible.builtin.command: tailscale status --json
+  register: _tailscale_status
+  changed_when: false
+  failed_when: false
+  # changed_when: false — reading status never changes system state.
+  # failed_when: false — if tailscaled just started, it may return a non-zero
+  # exit code momentarily. We handle the rc == 0 check in the next task.
+
+- name: Parse Tailscale backend state
+  ansible.builtin.set_fact:
+    _tailscale_authenticated: >-
+      {{ (_tailscale_status.stdout | from_json).BackendState | default('') == 'Running' }}
+  when: _tailscale_status.rc == 0
+  # from_json parses the JSON output into an Ansible dict. We read BackendState
+  # and compare to "Running". If parsing fails or the key is absent, default('')
+  # makes the comparison evaluate to false, triggering the `tailscale up` task.
+
+# Ensure the fact is always defined, even if tailscale status returned non-zero.
+# This avoids "undefined variable" errors in the conditional below.
+- name: Default authentication state to false when status check failed
+  ansible.builtin.set_fact:
+    _tailscale_authenticated: false
+  when: _tailscale_status.rc != 0
+
+# -----------------------------------------------------------------------------
+# Step 2: Authenticate with the tailnet
+#
+# `tailscale up` sends the auth key to Tailscale's coordination server, which
+# issues a node key and registers this host in the tailnet. After this command
+# completes, the tailscale0 interface has a stable 100.x.x.x address.
+#
+# The command is built from the tailscale_* variables in group_vars/all.yml.
+# Optional flags (--advertise-tags, --advertise-exit-node, --accept-routes,
+# --ssh) are only included when the corresponding variable is truthy, keeping
+# the command clean and avoiding unintended flag side effects.
+#
+# SECURITY: no_log: true suppresses the task output in Ansible's log and
+# stdout. Without it, the auth key would appear in plaintext in any run log,
+# CI/CD artifact, or terminal history captured by screen recorders. Auth keys
+# are single-use or reusable secrets — exposure allows an attacker to enroll
+# their own device in your tailnet.
+# -----------------------------------------------------------------------------
+
+- name: Authenticate this host with Tailscale (tailscale up)
+  ansible.builtin.command: >-
+    tailscale up
+    --authkey={{ vault_tailscale_authkey }}
+    --hostname={{ tailscale_hostname }}
+    {% if tailscale_tags | length > 0 %}--advertise-tags={{ tailscale_tags | join(',') }}{% endif %}
+    {% if tailscale_advertise_exit_node | bool %}--advertise-exit-node{% endif %}
+    {% if tailscale_accept_routes | bool %}--accept-routes{% endif %}
+    {% if tailscale_ssh | bool %}--ssh{% endif %}
+    --timeout=60s
+  when: not (_tailscale_authenticated | bool)
+  no_log: true
+  # no_log: true is required here because vault_tailscale_authkey appears in
+  # the command line. Ansible logs the full command by default; without no_log,
+  # the auth key would be written to the Ansible run log, syslog (if configured),
+  # and any CI/CD pipeline that captures stdout. Treat auth keys like passwords.
+  changed_when: true
+  # The task only runs when not already authenticated, so every execution that
+  # reaches this point represents a genuine state change (unauthenticated → authenticated).
+
+# -----------------------------------------------------------------------------
+# Step 3: Display connection information
+#
+# These tasks provide immediate feedback that authentication succeeded and show
+# the host's tailnet IP address so the operator can use it right away.
+# -----------------------------------------------------------------------------
+
+- name: Get this host's Tailscale IPv4 address
+  ansible.builtin.command: tailscale ip -4
+  register: _tailscale_ip
+  changed_when: false
+  # tailscale ip -4 returns the host's 100.x.x.x address on the tailnet.
+  # This address is stable for the lifetime of the node registration and does
+  # not change on reboots or reconnections (unless the node is removed and
+  # re-enrolled). It is derived from the node's WireGuard public key.
+
+- name: Display Tailscale connection details
+  ansible.builtin.debug:
+    msg:
+      - "Tailscale is connected. This host's tailnet IP: {{ _tailscale_ip.stdout }}"
+      - "SSH over Tailscale: ssh -p {{ ssh_port }} {{ admin_users[0].name }}@{{ _tailscale_ip.stdout }}"
+  # The tailnet IP can be used immediately to:
+  #   - SSH into this host from any other tailnet member without opening SSH to the public internet
+  #   - Access internal services (Prometheus, Grafana, admin panels) without public firewall rules
+  #   - Run `tailscale ping <ip>` from another tailnet node to verify end-to-end connectivity

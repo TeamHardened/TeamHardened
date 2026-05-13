@@ -1,0 +1,27 @@
+# /etc/logwatch/conf/logwatch.conf
+# Managed by Ansible — do not edit manually.
+#
+# Logwatch analyses logs from /var/log and sends a daily digest covering
+# authentication events, cron jobs, disk usage, kernel messages, and more.
+# The digest surfaces patterns that individual alert tools miss — for example,
+# a single failed login is not worth an alert, but 50 across a day is.
+
+LogDir = /var/log
+TmpDir = /var/cache/logwatch
+
+# Mail configuration
+Output = mail
+Format = text
+MailFrom = {{ from_email }}
+MailTo = {{ alert_email }}
+
+# Range of logs to include in each digest
+Range = yesterday
+
+# Low = summary counts only; Medium = adds context; High = full log extracts.
+# Start with Low; raise to Medium if you need more detail.
+Detail = Low
+
+# Include all services Logwatch knows about. Disable individual services
+# by adding lines like: Service = "-zz-network" to suppress noisy ones.
+Service = All

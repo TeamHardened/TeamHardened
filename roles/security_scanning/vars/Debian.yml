@@ -1,0 +1,18 @@
+---
+aide_package: aide
+aide_db_path: /var/lib/aide/aide.db
+aide_db_new_path: /var/lib/aide/aide.db.new
+# aideinit is a Debian wrapper that runs aide --init and moves the new DB
+# into place automatically. On other distros, aide --init is used directly.
+aide_init_command: aideinit --yes
+
+lynis_package: lynis
+rkhunter_package: rkhunter
+chkrootkit_package: chkrootkit
+
+clamav_packages:
+  - clamav
+  - clamav-freshclam
+freshclam_service: clamav-freshclam
+
+logwatch_package: logwatch

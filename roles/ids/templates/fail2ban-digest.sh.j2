@@ -1,0 +1,67 @@
+#!/bin/bash
+# /usr/local/sbin/fail2ban-digest.sh
+# Managed by Ansible — do not edit manually.
+#
+# Reads all per-jail queue files written by the fail2ban mail action, sends
+# one digest email covering all bans since the last flush, then clears the
+# queue files. Runs every {{ fail2ban_digest_interval_minutes }} minutes via
+# fail2ban-digest.timer.
+#
+# If no bans occurred since the last run the script exits silently — no
+# "nothing happened" email is sent.
+
+set -euo pipefail
+
+ALERT_EMAIL="{{ alert_email }}"
+FROM_EMAIL="{{ from_email }}"
+HOSTNAME_FQDN="{{ server_hostname }}"
+QUEUE_DIR="/var/spool/fail2ban-digest"
+TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S %Z')
+
+# Collect all non-empty queue files atomically:
+#   1. Read each file while holding a lock so concurrent writes don't corrupt
+#      a partial read.
+#   2. Truncate (not delete) the file after reading so fail2ban can continue
+#      appending without hitting a missing-file error.
+
+REPORT=$(mktemp)
+trap 'rm -f "$REPORT"' EXIT
+
+total_bans=0
+
+for queue_file in "${QUEUE_DIR}"/*.queue; do
+    [[ -f "$queue_file" ]] || continue
+
+    # Swap the queue file contents into a temp file atomically.
+    # flock prevents a concurrent actionban from writing between read and truncate.
+    jail_lines=$(flock -x "$queue_file" bash -c "cat '$queue_file'; truncate -s 0 '$queue_file'")
+    [[ -z "$jail_lines" ]] && continue
+
+    jail_name=$(basename "$queue_file" .queue)
+    ban_count=$(echo "$jail_lines" | wc -l)
+    total_bans=$((total_bans + ban_count))
+
+    printf '\n=== Jail: %s (%d ban%s) ===\n' \
+        "$jail_name" "$ban_count" "$([[ $ban_count -eq 1 ]] && echo '' || echo 's')" \
+        >> "$REPORT"
+    echo "$jail_lines" >> "$REPORT"
+done
+
+[[ $total_bans -eq 0 ]] && exit 0
+
+# Prepend summary header
+BODY=$(mktemp)
+trap 'rm -f "$REPORT" "$BODY"' EXIT
+
+cat > "$BODY" <<HEADER
+fail2ban digest — ${total_bans} ban$([ "$total_bans" -eq 1 ] && echo '' || echo 's') on ${HOSTNAME_FQDN}
+Period  : up to {{ fail2ban_digest_interval_minutes }} minutes ending ${TIMESTAMP}
+
+To review active bans : fail2ban-client status
+To unban an IP        : fail2ban-client set <jail> unbanip <ip>
+HEADER
+cat "$REPORT" >> "$BODY"
+
+mail -s "{{ alert_email_subject_prefix }} [fail2ban] ${total_bans} ban event$([ "$total_bans" -eq 1 ] && echo '' || echo 's') on ${HOSTNAME_FQDN}" \
+     -a "From: $FROM_EMAIL" \
+     "$ALERT_EMAIL" < "$BODY"

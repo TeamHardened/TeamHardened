@@ -1,0 +1,104 @@
+---
+# =============================================================================
+# Install GlusterFS packages and configure Mandatory Access Control.
+#
+# GlusterFS is not in the default repos on some distros:
+#   Ubuntu     — lives in 'universe'; we enable it if not already active
+#   Rocky/Alma — lives in CRB (CodeReady Builder); we enable it before install
+#   openSUSE   — lives in the OBS 'filesystems' project; we add the repo
+# =============================================================================
+
+# --- Debian/Ubuntu ---
+
+# On Ubuntu, glusterfs-server is in the 'universe' repository. Enabling it
+# via apt_repository is idempotent — the task is a no-op if already active.
+- name: Enable universe repository (Ubuntu — required for GlusterFS)
+  ansible.builtin.apt_repository:
+    repo: "deb http://archive.ubuntu.com/ubuntu {{ ansible_distribution_release }} universe"
+    state: present
+  when:
+    - ansible_os_family == 'Debian'
+    - ansible_distribution == 'Ubuntu'
+
+- name: Install GlusterFS (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: "{{ gluster_packages }}"
+    state: present
+    update_cache: true
+  when: ansible_os_family == 'Debian'
+
+# Enforce the GlusterFS AppArmor profile shipped with the package.
+# It confines glusterd to the paths it legitimately needs. Disabling it
+# would allow a compromised glusterd process unrestricted filesystem access.
+- name: Enforce GlusterFS AppArmor profile (Debian/Ubuntu)
+  ansible.builtin.command: aa-enforce /etc/apparmor.d/usr.sbin.glusterd
+  register: aa_enforce_result
+  changed_when: "'Setting' in aa_enforce_result.stdout"
+  failed_when: aa_enforce_result.rc != 0 and 'No such file' not in aa_enforce_result.stderr
+  when: ansible_os_family == 'Debian'
+
+# --- RHEL/Rocky/AlmaLinux ---
+
+# GlusterFS is in the CRB (CodeReady Builder) repo, disabled by default on
+# RHEL 9 derivatives. Without enabling it, dnf cannot resolve glusterfs-server.
+- name: Enable CRB repository (RHEL/Rocky/AlmaLinux — required for GlusterFS)
+  ansible.builtin.command: dnf config-manager --enable crb
+  register: crb_result
+  changed_when: false
+  when: ansible_os_family == 'RedHat'
+
+- name: Install GlusterFS (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: "{{ gluster_packages }}"
+    state: present
+  when: ansible_os_family == 'RedHat'
+
+# On SELinux-enforcing systems, the FUSE client that mounts GlusterFS volumes
+# runs in a context that is normally denied access to FUSE-mounted paths from
+# container processes. The virt_use_fusefs boolean lifts that denial so Docker
+# containers can read and write to the GlusterFS FUSE mounts.
+- name: Allow container processes to access FUSE mounts (SELinux boolean)
+  ansible.posix.seboolean:
+    name: virt_use_fusefs
+    state: true
+    persistent: true
+  when: ansible_os_family in ['RedHat', 'Suse']
+
+# Label the brick base directory with the glusterd_brick_t SELinux type.
+# Without this label, SELinux denies glusterd read/write access to its own
+# brick data, preventing volume creation and replication.
+- name: Set SELinux file context on brick base directory
+  community.general.sefcontext:
+    target: "{{ storage_brick_base }}(/.*)?"
+    setype: glusterd_brick_t
+    state: present
+  register: sefcontext_result
+  when: ansible_os_family in ['RedHat', 'Suse']
+
+- name: Apply SELinux file context to brick base directory (restorecon)
+  ansible.builtin.command: restorecon -Rv "{{ storage_brick_base }}"
+  when:
+    - ansible_os_family in ['RedHat', 'Suse']
+    - sefcontext_result is changed
+  changed_when: true
+
+# --- SUSE/openSUSE ---
+
+# GlusterFS is not in the default openSUSE Leap repositories. The OBS
+# 'filesystems' project provides it. auto_import_keys imports Docker's GPG
+# key without prompting. Verify gluster_obs_repo_url in vars/Suse.yml matches
+# your Leap version if packages cannot be found after adding this repo.
+- name: Add OBS filesystems repository (SUSE/openSUSE — required for GlusterFS)
+  community.general.zypper_repository:
+    name: filesystems
+    repo: "{{ gluster_obs_repo_url }}"
+    state: present
+    auto_import_keys: true
+    runrefresh: true
+  when: ansible_os_family == 'Suse'
+
+- name: Install GlusterFS (SUSE/openSUSE)
+  community.general.zypper:
+    name: "{{ gluster_packages }}"
+    state: present
+  when: ansible_os_family == 'Suse'

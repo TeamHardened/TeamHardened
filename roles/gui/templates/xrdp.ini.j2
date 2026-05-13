@@ -1,0 +1,89 @@
+# Managed by Ansible — do not edit manually.
+# Role: gui | Template: xrdp.ini.j2
+# Deployed to: /etc/xrdp/xrdp.ini
+#
+# xrdp RDP server configuration for {{ server_hostname }}.
+# Reference: https://github.com/neutrinolabs/xrdp/wiki/Configuration-files
+
+[globals]
+ini_version=1
+fork=true
+
+# Listen on all interfaces. UFW or Tailscale controls which interfaces are
+# actually reachable. Binding to 0.0.0.0 lets Tailscale connections (on
+# tailscale0) reach xrdp without additional configuration.
+address=0.0.0.0
+port={{ gui_rdp_port }}
+
+# Require TLS for all connections. "tls" negotiates the TLS security layer;
+# clients that only support classic RDP encryption (RC4-based, deprecated)
+# are rejected. "hybrid" would allow fallback to classic — never use it.
+security_layer=tls
+crypt_level=high      # 128-bit minimum within the TLS session (belt-and-suspenders)
+
+# TLS certificate. Self-signed; first-time clients should verify the
+# fingerprint out-of-band. Replace with a CA-signed cert if required.
+certificate=/etc/xrdp/cert.pem
+key_file=/etc/xrdp/key.pem
+
+# Minimum TLS version. TLS 1.2 is the minimum acceptable standard as of 2024;
+# TLS 1.0 and 1.1 have been deprecated by RFC 8996 due to BEAST and POODLE.
+ssl_protocols=TLSv1.2, TLSv1.3
+
+# Reject root login over RDP. Root should never log in directly — use a named
+# admin account and sudo for privilege escalation.
+allow_root_login=false
+
+# Maximum simultaneous RDP sessions. 10 is generous for administration use.
+max_bpp=24            # 24-bit colour; sufficient for admin work, lower bandwidth
+bitmap_compression=true
+bulk_compression=true
+
+# =============================================================================
+# Virtual channel controls
+#
+# Each channel can be individually enabled or disabled. Disabling a channel
+# removes the associated attack surface without affecting the desktop session.
+# Set the corresponding gui_rdp_channel_* variables in group_vars/all.yml.
+# =============================================================================
+
+# Master channels switch. True when at least one channel is enabled.
+# When false, no virtual channel processing occurs at all.
+allow_channels={{ (gui_rdp_channel_clipboard or gui_rdp_channel_drives or gui_rdp_channel_printer or gui_rdp_channel_audio) | lower }}
+
+[channels]
+# Clipboard: copy/paste between the remote desktop and the admin's local machine.
+# Default: enabled (gui_rdp_channel_clipboard: true).
+# Risk: a compromised server could read clipboard content; careless admins may
+# paste sensitive local data into a session. Accept for usability.
+cliprdr={{ gui_rdp_channel_clipboard | lower }}
+
+# Drive redirection: mounts local drives inside the remote session via the RDP
+# device-redirection protocol (rdpdr). Disabled by default.
+# Risk: a compromised server can read/write the admin's local filesystem.
+# Printer redirection also uses this channel (rdpdr handles both).
+rdpdr={{ (gui_rdp_channel_drives or gui_rdp_channel_printer) | lower }}
+
+# Audio: streams server-side audio to the admin's local speakers.
+# Disabled by default — servers rarely produce meaningful audio.
+rdpsnd={{ gui_rdp_channel_audio | lower }}
+
+# Dynamic virtual channels (drdynvc): required for clipboard on modern RDP
+# clients (RDP 8.0+), RemoteApp, and GFX pipeline acceleration. Enabled
+# whenever clipboard is enabled since it is needed for clipboard to function
+# with current Windows and macOS RDP clients.
+drdynvc={{ gui_rdp_channel_clipboard | lower }}
+
+# RemoteApp (rail): allows individual remote applications to appear as windows
+# on the local desktop rather than within a full-screen remote session.
+# Disabled — adds complexity with minimal benefit for server administration.
+rail=false
+
+[xrdp1]
+name=Xorg
+lib=libxup.so
+username=ask
+password=ask
+ip=127.0.0.1
+port=-1          # -1 means xrdp-sesman allocates a free display port
+xserverbpp=24

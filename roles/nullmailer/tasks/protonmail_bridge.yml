@@ -1,0 +1,164 @@
+---
+# =============================================================================
+# Install Proton Mail Bridge natively on the host.
+#
+# The bridge is a local SMTP proxy — nullmailer connects to it on
+# localhost:{{ protonmail_bridge_port }}. It handles Proton Mail's
+# end-to-end encryption without any dependency on Docker, so it remains
+# functional even when Docker is stopped or disabled.
+#
+# Official packages are downloaded from Proton's GitHub releases page:
+#   https://github.com/ProtonMail/proton-bridge/releases
+#
+# Pin the version with protonmail_bridge_version in group_vars/all.yml and
+# verify the filename format matches the release assets for that version.
+#
+# ONE-TIME INTERACTIVE SETUP IS REQUIRED after first install. See README.md.
+# =============================================================================
+
+# Dedicated system user — the bridge runs unprivileged and stores its config,
+# keychain cache, and account keys under this user's home directory.
+# /sbin/nologin prevents interactive logins; the bridge is started by systemd.
+- name: Create dedicated protonbridge system user
+  ansible.builtin.user:
+    name: protonbridge
+    system: true
+    home: /var/lib/protonbridge
+    shell: /sbin/nologin
+    create_home: true
+    comment: "Proton Mail Bridge service account"
+
+- name: Create XDG directories for Proton Mail Bridge
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: protonbridge
+    group: protonbridge
+    mode: "0700"
+  loop:
+    - /var/lib/protonbridge/.local/share
+    - /var/lib/protonbridge/.cache
+    - /var/lib/protonbridge/.config
+
+# =============================================================================
+# Install the bridge package
+# The binary is expected at /usr/bin/proton-bridge after installation.
+# If a newer version changes this path, update the stat check and the
+# systemd ExecStart in templates/protonmail-bridge.service.j2.
+# =============================================================================
+
+- name: Check whether Proton Mail Bridge binary is already installed
+  ansible.builtin.stat:
+    path: /usr/bin/proton-bridge
+  register: bridge_binary
+
+- name: Download Proton Mail Bridge .deb (Debian/Ubuntu)
+  ansible.builtin.get_url:
+    url: "https://github.com/ProtonMail/proton-bridge/releases/download/v{{ protonmail_bridge_version }}/protonmail-bridge_{{ protonmail_bridge_version }}-1_amd64.deb"
+    dest: "/tmp/protonmail-bridge_{{ protonmail_bridge_version }}_amd64.deb"
+    mode: "0644"
+  when:
+    - ansible_os_family == 'Debian'
+    - not bridge_binary.stat.exists
+
+- name: Install Proton Mail Bridge .deb (Debian/Ubuntu)
+  ansible.builtin.apt:
+    deb: "/tmp/protonmail-bridge_{{ protonmail_bridge_version }}_amd64.deb"
+    state: present
+  when:
+    - ansible_os_family == 'Debian'
+    - not bridge_binary.stat.exists
+
+- name: Download Proton Mail Bridge .rpm (RHEL/Rocky/AlmaLinux/openSUSE)
+  ansible.builtin.get_url:
+    url: "https://github.com/ProtonMail/proton-bridge/releases/download/v{{ protonmail_bridge_version }}/protonmail-bridge-{{ protonmail_bridge_version }}-1.x86_64.rpm"
+    dest: "/tmp/protonmail-bridge-{{ protonmail_bridge_version }}.x86_64.rpm"
+    mode: "0644"
+  when:
+    - ansible_os_family in ['RedHat', 'Suse']
+    - not bridge_binary.stat.exists
+
+- name: Install Proton Mail Bridge .rpm (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: "/tmp/protonmail-bridge-{{ protonmail_bridge_version }}.x86_64.rpm"
+    state: present
+    disable_gpg_check: true
+  when:
+    - ansible_os_family == 'RedHat'
+    - not bridge_binary.stat.exists
+
+- name: Install Proton Mail Bridge .rpm (openSUSE)
+  community.general.zypper:
+    name: "/tmp/protonmail-bridge-{{ protonmail_bridge_version }}.x86_64.rpm"
+    state: present
+    disable_gpg_checks: true
+  when:
+    - ansible_os_family == 'Suse'
+    - not bridge_binary.stat.exists
+
+# =============================================================================
+# Systemd service
+# The package may install a desktop-oriented service unit. We deploy our own
+# that runs the bridge in --noninteractive (headless gRPC) mode as the
+# dedicated protonbridge user. If the package installed a conflicting unit,
+# mask it first.
+# =============================================================================
+
+- name: Mask any package-installed Proton Bridge desktop service (if present)
+  ansible.builtin.systemd:
+    name: proton-bridge.service
+    masked: true
+    daemon_reload: true
+  failed_when: false    # unit may not exist — that is fine
+
+- name: Deploy headless Proton Mail Bridge systemd service
+  ansible.builtin.template:
+    src: protonmail-bridge.service.j2
+    dest: /etc/systemd/system/protonmail-bridge.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Enable and start Proton Mail Bridge
+  ansible.builtin.systemd:
+    name: protonmail-bridge.service
+    state: started
+    enabled: true
+    daemon_reload: true
+
+# =============================================================================
+# Display setup instructions if the bridge has not been configured yet.
+# The bridge generates its own SMTP password during interactive login —
+# this is NOT the Proton Mail account password.
+# =============================================================================
+
+- name: Display Proton Mail Bridge setup instructions
+  ansible.builtin.debug:
+    msg:
+      - "=================================================================="
+      - "ACTION REQUIRED: Proton Mail Bridge interactive setup"
+      - ""
+      - "The bridge is running but needs a one-time login to your Proton"
+      - "Mail account. Complete these steps from your workstation:"
+      - ""
+      - "Step 1 — SSH to the server and enter the bridge CLI:"
+      - "  ssh -p {{ ssh_port }} {{ admin_users[0].name }}@{{ server_hostname }}"
+      - "  sudo -u protonbridge /usr/bin/proton-bridge --cli"
+      - ""
+      - "  Inside the CLI, log in:"
+      - "  >>> login"
+      - "  (enter your Proton Mail email address and password)"
+      - ""
+      - "Step 2 — Copy the bridge SMTP password displayed after login."
+      - "  This is NOT your Proton Mail password — the bridge generates it."
+      - ""
+      - "Step 3 — Add it to vault/secrets.yml on your workstation:"
+      - "  vault_protonmail_email: 'you@proton.me'"
+      - "  vault_protonmail_bridge_password: '<bridge-generated-password>'"
+      - "  ansible-vault encrypt vault/secrets.yml"
+      - ""
+      - "Step 4 — Re-run to apply the final nullmailer configuration:"
+      - "  ansible-playbook playbook.yml --tags nullmailer --ask-vault-pass"
+      - "=================================================================="
+  when: vault_protonmail_bridge_password == 'REPLACE_WITH_BRIDGE_GENERATED_PASSWORD'

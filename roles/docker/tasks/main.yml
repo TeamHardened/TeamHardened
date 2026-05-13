@@ -1,0 +1,229 @@
+---
+# =============================================================================
+# Role: docker — Docker CE installation, daemon hardening, mode configuration
+#
+# Supported distributions:
+#   Debian 12, Ubuntu 24.04 LTS  (ansible_os_family: Debian)
+#   Rocky Linux 9, AlmaLinux 9   (ansible_os_family: RedHat)
+#   openSUSE Leap 16.0           (ansible_os_family: Suse)
+#
+# After installing Docker CE (common to all modes), this role delegates to a
+# mode-specific sub-task file controlled by the docker_mode variable:
+#   mode_swarm.yml   — initialize or join a Docker Swarm cluster
+#   mode_compose.yml — deploy Compose projects with systemd and auto-update
+#   mode_none.yml    — no orchestration; Docker only
+# =============================================================================
+
+# Load per-OS package names and repository URLs. Each family has a vars/ file
+# (Debian.yml, RedHat.yml, Suse.yml) that defines docker_packages,
+# docker_old_packages, docker_repo_url, and docker_gpg_url.
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+# =============================================================================
+# Remove old / conflicting packages
+# Legacy package names (docker.io, docker-compose standalone) conflict with
+# Docker CE. Podman ships pre-installed on RHEL and must be removed because
+# it provides a docker shim that shadows the real Docker binary.
+# =============================================================================
+
+- name: Remove old Docker packages (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: "{{ docker_old_packages }}"
+    state: absent
+    purge: true
+  when: ansible_os_family == 'Debian'
+
+- name: Remove old Docker packages (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: "{{ docker_old_packages }}"
+    state: absent
+  when: ansible_os_family == 'RedHat'
+
+- name: Remove old Docker packages (SUSE/openSUSE)
+  community.general.zypper:
+    name: "{{ docker_old_packages }}"
+    state: absent
+  when: ansible_os_family == 'Suse'
+
+# =============================================================================
+# Install prerequisites
+# curl and gnupg/gpg2 are needed to fetch and verify Docker's GPG key.
+# =============================================================================
+
+- name: Install Docker prerequisites (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - gnupg
+    state: present
+  when: ansible_os_family == 'Debian'
+
+- name: Install Docker prerequisites (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name:
+      - ca-certificates
+      - curl
+      - gnupg2
+    state: present
+  when: ansible_os_family == 'RedHat'
+
+- name: Install Docker prerequisites (SUSE/openSUSE)
+  community.general.zypper:
+    name:
+      - ca-certificates
+      - curl
+      - gpg2
+    state: present
+  when: ansible_os_family == 'Suse'
+
+# =============================================================================
+# Repository setup
+# Docker CE is not in any distribution's default repos. We add Docker's own
+# package repository so we receive upstream releases and security patches
+# directly from Docker, Inc. rather than waiting for distro packaging.
+# =============================================================================
+
+# The shell task is idempotent via `creates:`. It dearmors the ASCII-armored
+# GPG key into binary format that apt's signed-by= directive expects.
+- name: Add Docker GPG key (Debian/Ubuntu)
+  ansible.builtin.shell: |
+    install -m 0755 -d /etc/apt/keyrings
+    curl -fsSL {{ docker_gpg_url }} | gpg --dearmor -o {{ docker_gpg_path }}
+    chmod a+r {{ docker_gpg_path }}
+  args:
+    creates: "{{ docker_gpg_path }}"
+  when: ansible_os_family == 'Debian'
+
+# The repo entry pins downloads to Docker's signed repository for this
+# specific distribution and release (e.g. ubuntu/noble). The signed-by=
+# clause ensures apt verifies package signatures against the key we just
+# installed — unsigned packages from this repo will be rejected.
+- name: Add Docker apt repository (Debian/Ubuntu)
+  ansible.builtin.apt_repository:
+    repo: >-
+      deb [arch={{ 'amd64' if ansible_architecture == 'x86_64' else 'arm64' }}
+      signed-by={{ docker_gpg_path }}]
+      {{ docker_repo_url }}
+      {{ ansible_distribution_release }} stable
+    filename: docker
+    state: present
+    update_cache: true
+  when: ansible_os_family == 'Debian'
+
+- name: Add Docker YUM repository (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.yum_repository:
+    name: docker-ce-stable
+    description: "Docker CE Stable — https://download.docker.com/linux/centos"
+    baseurl: "https://download.docker.com/linux/centos/$releasever/$basearch/stable"
+    gpgcheck: true
+    gpgkey: "{{ docker_gpg_url }}"
+    enabled: true
+  when: ansible_os_family == 'RedHat'
+
+- name: Add Docker zypper repository (SUSE/openSUSE)
+  community.general.zypper_repository:
+    name: docker-ce-stable
+    repo: "{{ docker_repo_url }}"
+    state: present
+    auto_import_keys: true
+    runrefresh: true
+  when: ansible_os_family == 'Suse'
+
+# =============================================================================
+# Install container-selinux (SELinux distros only)
+# On RHEL-family and SUSE systems running SELinux in enforcing mode, Docker
+# requires the container-selinux package to apply the correct SELinux policy
+# to container processes. Without it, Docker may fail to start containers or
+# may silently disable SELinux confinement for them.
+# =============================================================================
+
+- name: Install container-selinux (required for SELinux-enforcing distros)
+  ansible.builtin.package:
+    name: container-selinux
+    state: present
+  when: ansible_os_family in ['RedHat', 'Suse']
+
+# =============================================================================
+# Install Docker CE
+# The docker-compose-plugin is installed for all modes (not just compose) to
+# avoid requiring a re-run if docker_mode changes later. It is a small package.
+# =============================================================================
+
+- name: Install Docker CE and Compose plugin
+  ansible.builtin.package:
+    name: "{{ docker_packages }}"
+    state: present
+
+# =============================================================================
+# Daemon hardening
+# The daemon.json template applies security settings to the Docker daemon
+# itself, independent of what individual containers do. Settings and their
+# threat models are documented in roles/docker/README.md.
+# =============================================================================
+
+- name: Create /etc/docker directory
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy hardened Docker daemon configuration
+  ansible.builtin.template:
+    src: daemon.json.j2
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "python3 -c \"import json; json.load(open('%s'))\""
+  notify: Restart Docker
+
+# =============================================================================
+# Enable Docker and set up groups
+# =============================================================================
+
+- name: Enable and start Docker
+  ansible.builtin.systemd:
+    name: docker
+    state: started
+    enabled: true
+
+# The docker-projects group owns Compose project directories. Members can
+# edit project files (e.g. update environment variables) without sudo.
+- name: Create docker-projects group
+  ansible.builtin.group:
+    name: docker-projects
+    state: present
+
+# Admin users need to be in the docker group to run Docker commands without
+# sudo. Note: membership in the docker group is equivalent to root access
+# on the host — only trusted admins should be listed in admin_users.
+- name: Add admin users to docker group
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    groups: docker
+    append: true
+  loop: "{{ admin_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# =============================================================================
+# Mode-specific configuration
+# Dispatch to the appropriate sub-task file based on docker_mode.
+# If docker_mode is not in [swarm, compose, none], Ansible will fail here
+# with a "file not found" error — a useful second safety net after the
+# assert in playbook.yml's pre_tasks.
+# =============================================================================
+
+- name: "Configure Docker orchestration mode: {{ docker_mode }}"
+  ansible.builtin.include_tasks: "mode_{{ docker_mode }}.yml"
+
+# Apply DOCKER-USER iptables chain rules for container egress filtering.
+# Must run after dockerd is started (mode_*.yml starts it) so the DOCKER-USER
+# chain exists. Only active when egress_filtering_enabled: true.
+- name: Apply Docker container egress rules (DOCKER-USER chain)
+  ansible.builtin.include_tasks: egress.yml
+  when: egress_filtering_enabled | bool

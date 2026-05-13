@@ -1,0 +1,40 @@
+---
+# =============================================================================
+# Role: bunkerweb — NGINX-based Web Application Firewall
+#
+# Deploys the BunkerWeb WAF stack via Docker Compose (or Swarm stack when
+# docker_mode: swarm). Provides OWASP ModSecurity CRS, automatic Let's Encrypt
+# TLS, DDoS mitigation, bot filtering, CrowdSec integration, and an optional
+# web administration UI.
+#
+# Requirements:
+#   - Docker CE must be installed (docker role, runs before this one)
+#   - UFW must be active (firewall role)
+#   - docker_mode must be 'compose' or 'swarm' (not 'none')
+#
+# Backend services connect to the 'bw-services' Docker network and declare
+# their routing config via Docker labels. See README.md for the label pattern.
+#
+# Manual operations:
+#   Status  : docker compose -f /opt/bunkerweb/docker-compose.yml ps
+#             docker stack services bunkerweb   (swarm)
+#   Logs    : journalctl -u bunkerweb.service
+#   Restart : systemctl restart bunkerweb.service
+#             docker stack deploy --compose-file /opt/bunkerweb/docker-compose.yml bunkerweb  (swarm)
+# =============================================================================
+
+- name: Skip bunkerweb role (bunkerweb_enabled is false)
+  ansible.builtin.meta: end_host
+  when: not bunkerweb_enabled | bool
+
+- name: Validate BunkerWeb prerequisites
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Install BunkerWeb stack
+  ansible.builtin.include_tasks: install.yml
+
+- name: Configure UFW rules for BunkerWeb
+  ansible.builtin.include_tasks: firewall.yml
+
+- name: Configure log rotation for BunkerWeb
+  ansible.builtin.include_tasks: logrotate.yml

@@ -1,0 +1,94 @@
+---
+# =============================================================================
+# Shared: deploy Compose auto-update infrastructure and per-project services.
+#
+# Called from mode_compose.yml (all hosts) and mode_swarm_projects.yml for
+# Compose sidecar projects (manager only, via apply: run_once + delegate_to).
+#
+# Expects `docker_projects` to be set by the caller — either the full list
+# (compose mode) or the filtered sidecar list (swarm mode).
+# =============================================================================
+
+# The update-rollback script is rendered from a Jinja2 template so the
+# project list is baked in at deploy time. It updates services one at a time
+# in dependency order and rolls back only the failing service on health failure.
+- name: Deploy auto-update and rollback script
+  ansible.builtin.template:
+    src: docker-update-rollback.sh.j2
+    dest: /usr/local/sbin/docker-update-rollback.sh
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Create systemd service for auto-update runner (oneshot)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/docker-auto-update.service
+    content: |
+      [Unit]
+      Description=Docker Compose projects auto-update with health-check rollback
+      After=docker.service network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/docker-update-rollback.sh
+      StandardOutput=journal
+      StandardError=journal
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+# OnBootSec gives the system time to settle after boot before the first update
+# run. Persistent: true catches any runs missed while the host was off.
+- name: Create systemd timer for auto-update
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/docker-auto-update.timer
+    content: |
+      [Unit]
+      Description=Docker Compose projects auto-update timer
+
+      [Timer]
+      OnBootSec=5min
+      OnUnitActiveSec={{ docker_update_interval_minutes }}min
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Enable and start docker-auto-update timer
+  ansible.builtin.systemd:
+    name: docker-auto-update.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+
+# Each project gets a dedicated systemd service. On boot it pulls the latest
+# image and starts the stack. ExecStop brings the stack down cleanly on shutdown.
+- name: Create systemd service for each docker project
+  ansible.builtin.template:
+    src: docker-project.service.j2
+    dest: "/etc/systemd/system/docker-project-{{ item.name }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ docker_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+  notify: Reload systemd
+  when: docker_projects | length > 0
+
+- name: Enable and start each project service
+  ansible.builtin.systemd:
+    name: "docker-project-{{ item.name }}.service"
+    state: started
+    enabled: true
+    daemon_reload: true
+  loop: "{{ docker_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: docker_projects | length > 0

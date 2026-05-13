@@ -1,0 +1,168 @@
+---
+# =============================================================================
+# AIDE — Advanced Intrusion Detection Environment
+#
+# AIDE builds a cryptographic database of monitored files on first run, then
+# checks actual file state against that baseline on subsequent runs. Changes
+# to critical system files (/bin, /sbin, /etc, /lib) are the primary indicator
+# of a successful intrusion — attackers replace binaries or add backdoor users.
+#
+# First-run baseline initialisation can take 5–10 minutes; it runs asynchronously
+# and does not block the playbook. Subsequent checks are faster.
+# =============================================================================
+
+- name: Install AIDE
+  ansible.builtin.package:
+    name: "{{ aide_package }}"
+    state: present
+
+- name: Create AIDE database directory
+  ansible.builtin.file:
+    path: /var/lib/aide
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# stat the database before deciding whether to initialise.
+# Initialising on an existing database would overwrite the security baseline.
+- name: Check whether AIDE baseline database exists
+  ansible.builtin.stat:
+    path: "{{ aide_db_path }}"
+  register: aide_db
+
+- name: Initialise AIDE baseline database (first run only — may take several minutes)
+  ansible.builtin.command: "{{ aide_init_command }}"
+  when: not aide_db.stat.exists
+  changed_when: true
+  # async allows the playbook to continue while the long-running init finishes
+  async: 1800
+  poll: 30
+
+# On non-Debian systems, aide --init writes to aide_db_new_path and the
+# operator must move it. On Debian, aideinit handles this automatically.
+- name: Move new AIDE database to active path (non-Debian)
+  ansible.builtin.command: "mv {{ aide_db_new_path }} {{ aide_db_path }}"
+  when:
+    - not aide_db.stat.exists
+    - ansible_os_family != 'Debian'
+  changed_when: true
+  failed_when: false    # safe: the file may already be in place on some distros
+
+- name: Deploy AIDE check script
+  ansible.builtin.template:
+    src: aide-check.sh.j2
+    dest: /usr/local/sbin/aide-check.sh
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Schedule daily AIDE check (cron)
+  ansible.builtin.cron:
+    name: "AIDE daily integrity check"
+    minute: "{{ aide_check_minute }}"
+    hour: "{{ aide_check_hour }}"
+    user: root
+    job: "/usr/local/sbin/aide-check.sh >> /var/log/aide/aide-check.log 2>&1"
+    state: present
+
+- name: Create AIDE log directory
+  ansible.builtin.file:
+    path: /var/log/aide
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Configure logrotate for AIDE logs
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/aide-check
+    content: |
+      /var/log/aide/aide-check.log {
+          weekly
+          rotate 12
+          compress
+          missingok
+          notifempty
+      }
+    owner: root
+    group: root
+    mode: "0644"
+
+# --- Automatic baseline refresh after package updates ------------------------
+# When the system's automatic package updater applies changes, it calls
+# aide-post-update.sh, which runs `aide --update` and moves the new database
+# into place. This keeps the AIDE baseline current so the next scheduled check
+# reports only genuine integrity violations, not expected update changes.
+#
+# Note: aide --update takes 5–10 minutes. This adds that time to automatic
+# update operations — acceptable for a security hardening setup where baseline
+# accuracy matters more than update speed.
+
+- name: Deploy AIDE post-update script
+  ansible.builtin.template:
+    src: aide-post-update.sh.j2
+    dest: /usr/local/sbin/aide-post-update.sh
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Deploy unattended-upgrades post-invoke hook (Debian/Ubuntu)
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/99-aide-post-update
+    content: |
+      // Written by Ansible (security_scanning role).
+      // Rebuild the AIDE baseline after every unattended-upgrades run so that
+      // package updates to monitored binaries do not trigger false-positive
+      // integrity violation alerts.
+      DPkg::Post-Invoke {"/usr/local/sbin/aide-post-update.sh || true";};
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_os_family == 'Debian'
+
+- name: Create dnf-automatic systemd drop-in directory (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.file:
+    path: /etc/systemd/system/dnf-automatic.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: ansible_os_family == 'RedHat'
+
+- name: Deploy dnf-automatic drop-in to refresh AIDE baseline (RHEL)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/dnf-automatic.service.d/aide-post-update.conf
+    content: |
+      # Written by Ansible (security_scanning role).
+      # Rebuild the AIDE baseline after dnf-automatic applies updates.
+      [Service]
+      ExecStartPost=/usr/local/sbin/aide-post-update.sh
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_os_family == 'RedHat'
+  notify: Reload systemd
+
+- name: Create zypper automatic-update systemd drop-in directory (SUSE)
+  ansible.builtin.file:
+    path: /etc/systemd/system/yast2-trans.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: ansible_os_family == 'Suse'
+
+- name: Deploy zypper drop-in to refresh AIDE baseline (SUSE)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/yast2-trans.service.d/aide-post-update.conf
+    content: |
+      # Written by Ansible (security_scanning role).
+      # Rebuild the AIDE baseline after zypper automatic updates.
+      [Service]
+      ExecStartPost=/usr/local/sbin/aide-post-update.sh
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_os_family == 'Suse'
+  notify: Reload systemd

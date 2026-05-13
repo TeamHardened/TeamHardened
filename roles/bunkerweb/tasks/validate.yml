@@ -1,0 +1,68 @@
+---
+# =============================================================================
+# Pre-flight assertions — fail fast with clear messages before any Docker
+# operations begin. Nothing is rolled back if a later task fails, so catching
+# configuration errors here prevents partial deployments.
+# =============================================================================
+
+- name: Assert docker_mode is compose or swarm (not none)
+  ansible.builtin.assert:
+    that: docker_mode in ['compose', 'swarm']
+    fail_msg: >-
+      bunkerweb_enabled: true requires docker_mode to be 'compose' or 'swarm'.
+      Current value: '{{ docker_mode }}'. Set docker_mode in group_vars/all.yml.
+
+- name: Assert at least one server name is defined
+  ansible.builtin.assert:
+    that: bunkerweb_server_names | length > 0
+    fail_msg: >-
+      bunkerweb_server_names must contain at least one domain name.
+      Set it in group_vars/all.yml, e.g.: bunkerweb_server_names: ["example.com"]
+
+- name: Assert Let's Encrypt email is set (required when auto_lets_encrypt: true)
+  ansible.builtin.assert:
+    that:
+      - vault_bunkerweb_le_email is defined
+      - vault_bunkerweb_le_email | length > 0
+    fail_msg: >-
+      bunkerweb_auto_lets_encrypt: true requires vault_bunkerweb_le_email to be
+      set in vault/secrets.yml. Add: vault_bunkerweb_le_email: "you@example.com"
+  when: bunkerweb_auto_lets_encrypt | bool
+
+- name: Assert UI credentials are set (required when bunkerweb_ui_enabled: true)
+  ansible.builtin.assert:
+    that:
+      - vault_bunkerweb_ui_user is defined
+      - vault_bunkerweb_ui_user | length > 0
+      - vault_bunkerweb_ui_password is defined
+      - vault_bunkerweb_ui_password | length > 0
+    fail_msg: >-
+      bunkerweb_ui_enabled: true requires vault_bunkerweb_ui_user and
+      vault_bunkerweb_ui_password to be set in vault/secrets.yml.
+  when: bunkerweb_ui_enabled | bool
+
+- name: Assert CrowdSec API key is set (required when bunkerweb_use_crowdsec: true)
+  ansible.builtin.assert:
+    that:
+      - vault_bunkerweb_crowdsec_api_key is defined
+      - vault_bunkerweb_crowdsec_api_key | length > 0
+    fail_msg: >-
+      bunkerweb_use_crowdsec: true requires vault_bunkerweb_crowdsec_api_key to
+      be set in vault/secrets.yml. Obtain a key at https://app.crowdsec.net/
+  when: bunkerweb_use_crowdsec | bool
+
+- name: Warn if paranoia level is above 1 (expect false positives)
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: bunkerweb_crs_paranoia_level is {{ bunkerweb_crs_paranoia_level }}.
+      Levels above 1 are significantly more strict and will produce false positives
+      for most applications. Test thoroughly before deploying to production.
+  when: bunkerweb_crs_paranoia_level | int > 1
+
+- name: Warn that swarm mode requires mode:host port publishing
+  ansible.builtin.debug:
+    msg: >-
+      BunkerWeb Swarm mode: ports will be published with mode:host to preserve
+      real client IPs for WAF features (rate limiting, bad behaviour, country
+      blocking). The Swarm routing mesh is intentionally bypassed.
+  when: docker_mode == 'swarm'

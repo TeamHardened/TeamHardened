@@ -1,0 +1,8 @@
+---
+# Reload syslog-ng to pick up the egress alert conf.d drop-in.
+# A reload (SIGHUP) applies new filter and destination changes without
+# restarting the daemon — existing log source connections stay open.
+- name: Reload syslog-ng
+  ansible.builtin.systemd:
+    name: syslog-ng
+    state: reloaded

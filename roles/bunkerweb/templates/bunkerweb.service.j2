@@ -1,0 +1,57 @@
+[Unit]
+Description=BunkerWeb WAF — NGINX Web Application Firewall
+Documentation=https://docs.bunkerweb.io/
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/bunkerweb
+
+{% if docker_mode == 'swarm' %}
+# Swarm mode: use `docker stack deploy` to create or update the stack.
+# This is idempotent — running it on an already-running stack performs a
+# rolling update of any services whose definition changed.
+ExecStart=/usr/bin/docker stack deploy \
+    --compose-file /opt/bunkerweb/docker-compose.yml \
+    --with-registry-auth \
+    bunkerweb
+
+ExecStop=/usr/bin/docker stack rm bunkerweb
+
+ExecReload=/usr/bin/docker stack deploy \
+    --compose-file /opt/bunkerweb/docker-compose.yml \
+    --with-registry-auth \
+    bunkerweb
+{% else %}
+# Compose mode: pull latest images then bring the stack up.
+ExecStartPre=/usr/bin/docker compose \
+    -f /opt/bunkerweb/docker-compose.yml \
+    pull --quiet
+
+ExecStart=/usr/bin/docker compose \
+    -f /opt/bunkerweb/docker-compose.yml \
+    up -d --remove-orphans
+
+ExecStop=/usr/bin/docker compose \
+    -f /opt/bunkerweb/docker-compose.yml \
+    down
+
+ExecReload=/usr/bin/docker compose \
+    -f /opt/bunkerweb/docker-compose.yml \
+    up -d --remove-orphans
+{% endif %}
+
+Restart=on-failure
+RestartSec=30s
+# Allow up to 10 minutes for image pulls and container startup on first deploy.
+TimeoutStartSec=600
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=bunkerweb
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,34 @@
+#!/bin/bash
+# Managed by Ansible — do not edit manually.
+# Role: gui | Template: startwm.sh.j2
+# Deployed to: /etc/xrdp/startwm.sh
+#
+# Session startup script executed by xrdp-sesman when a new RDP session starts.
+# Runs as the connecting user (not root). Any process launched here inherits
+# the connecting user's UID and permissions.
+
+# Terminate immediately on unexpected errors. An error in this script would
+# leave the user staring at a blank X11 screen with no feedback.
+set -euo pipefail
+
+# Source system-wide and user profile to set PATH, locale, and environment
+# variables correctly. Without this, GUI applications may fail to find
+# executables or display incorrectly for non-English locales.
+[ -r /etc/profile ]      && source /etc/profile
+[ -r "$HOME/.profile" ]  && source "$HOME/.profile"
+[ -r "$HOME/.bashrc" ]   && source "$HOME/.bashrc"
+
+# Set the XAUTHORITY path explicitly. xrdp-sesman creates the .Xauthority file
+# containing the MIT-MAGIC-COOKIE for this session. The cookie authenticates
+# X11 clients so only processes that know it can connect to this display.
+#
+# NEVER run `xhost +` in this script — that disables all X11 access control,
+# allowing any local process to connect to this display, read window contents,
+# and inject keyboard/mouse events.
+export XAUTHORITY="$HOME/.Xauthority"
+
+# Launch XFCE as the window manager.
+# startxfce4 starts: xfwm4 (window manager), xfce4-panel, xfdesktop, and
+# the XFCE settings daemon. It exits when the user logs out of the XFCE session,
+# which causes xrdp-sesman to clean up the X11 session.
+exec startxfce4

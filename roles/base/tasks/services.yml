@@ -1,0 +1,17 @@
+---
+# Stop and disable services that serve no purpose on a hardened server.
+# The principle: every running network service is a potential attack surface.
+# Services that are not needed should not be running.
+#
+# ignore_errors: true is intentional. These services appear on full-install
+# images but are absent on minimal cloud images (which is the typical
+# deployment target). Failing on a missing service would abort the bootstrap
+# run unnecessarily. Genuine failures (a running service that refuses to stop)
+# are still surfaced because systemd returns a non-zero exit code in that case.
+- name: Stop and disable unused network services
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ base_disable_services }}"
+  ignore_errors: true

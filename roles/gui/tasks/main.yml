@@ -1,0 +1,108 @@
+---
+# =============================================================================
+# Role: gui
+# Installs an optional XFCE desktop environment with remote access via xrdp,
+# SSH X11 forwarding, or TigerVNC. Disabled by default (gui_enabled: false).
+#
+# Security model: attack surface is added by installing a GUI stack, but the
+# role compensates by re-disabling all services pulled in as recommends (Avahi,
+# PulseAudio, gvfs, Bluetooth, AccountsService) and enforcing TLS on xrdp with
+# virtual channels individually controlled. Tailscale is the strongly preferred
+# access path — keep gui_open_remote_port: false and connect via tailnet.
+#
+# Ordering requirement: this role must run after ids (fail2ban must exist before
+# the gui fail2ban drop-in is deployed) and after base (which disables services
+# that XFCE packages may re-enable).
+# =============================================================================
+
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+# When the GUI is disabled, remove all packages and configuration this role
+# may have previously deployed. Safe to run on servers where the GUI was never
+# installed — all removal tasks are idempotent against missing packages/files.
+- name: Remove GUI packages and configuration (gui_enabled=false)
+  ansible.builtin.include_tasks: remove.yml
+  when: not (gui_enabled | bool)
+
+# The remainder of this file only executes when gui_enabled: true.
+
+# Validate configuration before making any changes. Clear error messages are
+# more useful than cryptic failures partway through package installation.
+- name: Validate gui role configuration
+  ansible.builtin.assert:
+    that:
+      - gui_desktop in ['xfce']
+      - gui_remote_access in ['xrdp', 'x11', 'tigervnc']
+      - not (gui_remote_access == 'x11' and not gui_x11_forwarding | bool)
+      - not (gui_fail2ban_jail | bool and not ids_enabled | default(true) | bool)
+    fail_msg: >-
+      gui role configuration error. Check:
+        gui_desktop must be 'xfce'.
+        gui_remote_access must be xrdp, x11, or tigervnc.
+        If gui_remote_access is x11, gui_x11_forwarding must also be true.
+        If gui_fail2ban_jail is true, ids_enabled must also be true.
+  when: gui_enabled | bool
+
+- name: Install XFCE and remote access packages
+  ansible.builtin.include_tasks: packages.yml
+  when: gui_enabled | bool
+
+- name: Disable unnecessary services pulled in by XFCE dependencies
+  ansible.builtin.include_tasks: disable_services.yml
+  when: gui_enabled | bool
+
+- name: Configure xrdp
+  ansible.builtin.include_tasks: xrdp.yml
+  when: gui_enabled | bool and gui_remote_access == 'xrdp'
+
+- name: Configure TigerVNC
+  ansible.builtin.include_tasks: tigervnc.yml
+  when: gui_enabled | bool and gui_remote_access == 'tigervnc'
+
+- name: Configure X11 forwarding requirements
+  ansible.builtin.include_tasks: x11_forwarding.yml
+  when: gui_enabled | bool and gui_remote_access == 'x11'
+
+- name: Install display manager (physical console access)
+  ansible.builtin.include_tasks: display_manager.yml
+  when: gui_enabled | bool and gui_display_manager | bool
+
+- name: Open remote access port in UFW
+  ansible.builtin.include_tasks: firewall.yml
+  when: gui_enabled | bool and gui_open_remote_port | bool
+
+- name: Deploy fail2ban jail for remote access failures
+  ansible.builtin.include_tasks: fail2ban.yml
+  when:
+    - gui_enabled | bool
+    - gui_fail2ban_jail | bool
+    - ids_enabled | default(true) | bool
+
+- name: Apply MAC policy (SELinux / AppArmor) for GUI components
+  ansible.builtin.include_tasks: selinux_apparmor.yml
+  when: gui_enabled | bool
+
+- name: Show post-install connection instructions
+  when: gui_enabled | bool
+  ansible.builtin.debug:
+    msg: "{{ post_install_msg }}"
+  vars:
+    post_install_msg: >-
+      {%- if gui_remote_access == 'xrdp' -%}
+        GUI installed. Connect via RDP:
+        - Via Tailscale (recommended): rdp://{{ ansible_default_ipv4.address }}:{{ gui_rdp_port }}
+          (use the Tailscale IP — run `tailscale ip` on the server)
+        - Via SSH tunnel: ssh -L {{ gui_rdp_port }}:localhost:{{ gui_rdp_port }} <user>@<server>, then rdp://localhost:{{ gui_rdp_port }}
+        REMINDER: Re-initialise the AIDE baseline after enabling the GUI role:
+          sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db
+      {%- elif gui_remote_access == 'x11' -%}
+        GUI installed. Connect with X11 forwarding:
+          ssh -X <user>@<server> startxfce4
+        Use -X (untrusted) not -Y (trusted). Requires an X server on your workstation.
+        REMINDER: Re-initialise the AIDE baseline: sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db
+      {%- else -%}
+        GUI installed (TigerVNC). Connect via VNC client at <server>:{{ gui_vnc_port }}.
+        Use VeNCrypt for encrypted auth. SSH tunnel recommended: ssh -L {{ gui_vnc_port }}:localhost:{{ gui_vnc_port }} <user>@<server>
+        REMINDER: Re-initialise the AIDE baseline: sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db
+      {%- endif -%}

@@ -1,0 +1,9 @@
+---
+# Triggered when the syslog-ng config changes. syslog-ng must be restarted
+# (not just reloaded) to re-establish TLS connections after cert or config
+# changes — a reload applies filter/destination changes but does not re-
+# handshake existing TLS sessions.
+- name: Restart syslog-ng
+  ansible.builtin.systemd:
+    name: "{{ syslog_ng_service }}"
+    state: restarted

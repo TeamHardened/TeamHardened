@@ -1,0 +1,268 @@
+---
+# =============================================================================
+# Linux Host Server — Master Playbook
+#
+# FIRST RUN (bootstrap — creates users, hardens SSH, configures firewall):
+#   ansible-playbook playbook.yml -i inventory/hosts.ini --tags bootstrap -k
+#
+# SUBSEQUENT RUNS (full provisioning):
+#   ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
+#
+# SINGLE ROLE:
+#   ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role> --ask-vault-pass
+#
+# DRY RUN:
+#   ansible-playbook playbook.yml -i inventory/hosts.ini --check --diff --ask-vault-pass
+#
+# SECRETS: create vault/secrets.yml from vault/secrets.yml.example and encrypt:
+#   ansible-vault encrypt vault/secrets.yml
+# =============================================================================
+
+- name: Provision Linux host server with Docker
+  hosts: all
+  become: true
+  vars_files:
+    - vault/secrets.yml    # ansible-vault encrypted — run with --ask-vault-pass
+
+  pre_tasks:
+    # Verify the target is a supported distribution before doing anything.
+    # This catches accidental runs against unsupported targets early.
+    - name: Verify supported distribution
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution in ['Rocky', 'AlmaLinux', 'Debian', 'Ubuntu']
+            or ansible_os_family == 'Suse'
+        fail_msg: >-
+          Unsupported distribution: {{ ansible_distribution }}.
+          Supported: Rocky Linux, AlmaLinux (RHEL family),
+          Debian 12, Ubuntu 24.04 LTS, openSUSE Leap 16.
+
+    # Update the package cache so subsequent package tasks use current metadata.
+    # Each family uses a different package manager; all three are safe to run
+    # unconditionally because Ansible's when: guards make only one fire.
+    - name: Update apt package cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_os_family == 'Debian'
+
+    - name: Update dnf package cache (RHEL/Rocky/AlmaLinux)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_os_family == 'RedHat'
+
+    - name: Refresh zypper repositories (SUSE/openSUSE)
+      ansible.builtin.command: zypper --non-interactive refresh
+      register: zypper_refresh
+      changed_when: "'Repository' in zypper_refresh.stdout"
+      when: ansible_os_family == 'Suse'
+
+    # docker_mode controls which Docker orchestration layer is configured.
+    # If not defined in group_vars/all.yml or host_vars/, the operator is
+    # prompted to choose. This ensures the playbook never silently picks a mode.
+    - name: Prompt for docker_mode if not defined
+      ansible.builtin.pause:
+        prompt: |
+
+          docker_mode is not set. Choose the Docker deployment mode for this host:
+
+            swarm   — Docker Swarm cluster node (set swarm_role: manager or worker)
+            compose — Standalone Docker Compose host with auto-update and rollback
+            none    — Docker CE installed only; no orchestration configured
+
+          To suppress this prompt, set docker_mode in group_vars/all.yml or
+          pass it on the command line: -e docker_mode=compose
+
+          Enter mode (swarm/compose/none)
+      register: docker_mode_input
+      when: docker_mode is not defined
+
+    - name: Set docker_mode from prompt input
+      ansible.builtin.set_fact:
+        docker_mode: "{{ docker_mode_input.user_input | trim }}"
+      when: docker_mode is not defined
+
+    # Fail loudly on invalid input rather than silently running the wrong mode.
+    - name: Validate docker_mode value
+      ansible.builtin.assert:
+        that: docker_mode in ['swarm', 'compose', 'none']
+        fail_msg: >-
+          docker_mode must be one of: swarm, compose, none.
+          Got: '{{ docker_mode }}'
+
+  roles:
+    # -------------------------------------------------------------------------
+    # 1. Base OS hardening — timezone, packages, sysctl, disable unneeded
+    #    services, PAM password policy, mount options, login banner.
+    #    Tagged bootstrap: safe to run standalone on a fresh server.
+    # -------------------------------------------------------------------------
+    - role: base
+      tags: [base, bootstrap]
+
+    # -------------------------------------------------------------------------
+    # 2. Administrator accounts — create users, install SSH keys, configure
+    #    sudo with full I/O logging, deploy TOTP enrollment scripts.
+    #    Tagged bootstrap: must run before SSH role locks down access.
+    # -------------------------------------------------------------------------
+    - role: users
+      tags: [users, bootstrap]
+
+    # -------------------------------------------------------------------------
+    # 3. SSH hardening — non-standard port, mandatory key+TOTP 2FA, no root
+    #    login, no password authentication, restricted algorithms.
+    #    Tagged bootstrap: run this before firewall to avoid lockout.
+    # -------------------------------------------------------------------------
+    - role: ssh
+      tags: [ssh, bootstrap]
+
+    # -------------------------------------------------------------------------
+    # 4. UFW firewall — default-deny inbound, allow only SSH + HTTP + HTTPS.
+    #    Tagged bootstrap: establishes the firewall baseline before hardening.
+    # -------------------------------------------------------------------------
+    - role: firewall
+      tags: [firewall, bootstrap]
+
+    # -------------------------------------------------------------------------
+    # 5. Tailscale — WireGuard mesh VPN. When enabled, enrolls this host in
+    #    your tailnet and opens the tailscale0 interface in UFW. Admin tools
+    #    and internal services become reachable over the tailnet without
+    #    opening public firewall ports. Skipped when tailscale_enabled: false
+    #    (default). Must run after the firewall role so UFW is active before
+    #    the tailscale0 interface rule is added.
+    # -------------------------------------------------------------------------
+    - role: tailscale
+      tags: [tailscale]
+      when: tailscale_enabled | bool
+
+    # -------------------------------------------------------------------------
+    # 6. auditd — comprehensive syscall audit rules: identity changes, sudo/su
+    #    usage, privileged commands, network config, kernel module loading.
+    # -------------------------------------------------------------------------
+    - role: auditd
+      tags: [auditd]
+
+    # -------------------------------------------------------------------------
+    # 7. Logging — logrotate drop-in for all security-relevant logs (1-year
+    #    retention) and optional TLS-encrypted remote syslog forwarding.
+    #    Runs after auditd so the audit log path exists before logrotate is
+    #    configured. Runs before Docker so container update logs are covered.
+    #    Set logging_enabled: false to skip. Remote forwarding is activated
+    #    only when syslog_remote_host is set in group_vars/all.yml.
+    # -------------------------------------------------------------------------
+    - role: logging
+      tags: [logging]
+
+    # -------------------------------------------------------------------------
+    # 8. Docker CE + daemon hardening + orchestration mode configuration.
+    #    Mode (swarm/compose/none) is controlled by docker_mode variable.
+    # -------------------------------------------------------------------------
+    - role: docker
+      tags: [docker]
+
+    # -------------------------------------------------------------------------
+    # 9. GlusterFS replicated storage — distributed POSIX filesystem for
+    #    Docker Swarm volumes. Skipped when storage_enabled: false (default)
+    #    or when docker_mode is not swarm. See roles/storage/README.md.
+    # -------------------------------------------------------------------------
+    - role: storage
+      tags: [storage]
+      when: storage_enabled | bool
+
+    # -------------------------------------------------------------------------
+    # 10. nullmailer — outbound-only SMTP relay. Security alerts from auditd,
+    #    AIDE, fail2ban, and other tools are delivered through this relay.
+    # -------------------------------------------------------------------------
+    - role: nullmailer
+      tags: [nullmailer, mail]
+
+    # -------------------------------------------------------------------------
+    # 11. webhook — optional webhook delivery for security alerts.
+    #     Installs syslog-ng alongside rsyslog and configures it to POST
+    #     auditd events, fail2ban bans, and scan findings to Slack, Discord,
+    #     or a generic HTTP endpoint via syslog-ng's native http() destination.
+    #     Must run before ids and scanning so those roles' syslog messages
+    #     enter the webhook pipeline. Skipped when webhook_enabled: false.
+    # -------------------------------------------------------------------------
+    - role: webhook
+      tags: [webhook, alerting]
+      when: webhook_enabled | bool
+
+    # -------------------------------------------------------------------------
+    # 12. IDS — fail2ban, Snort, PSAD, Samhain. Four complementary layers of
+    #    intrusion detection. All alert via nullmailer. Skipped when
+    #    ids_enabled: false. Enabled by default.
+    # -------------------------------------------------------------------------
+    - role: ids
+      tags: [ids]
+      when: ids_enabled | bool
+
+    # -------------------------------------------------------------------------
+    # 13. Security scanning — AIDE, Lynis, rkhunter, chkrootkit, ClamAV,
+    #    maldet, Logwatch. Scheduled scans with email alerts on findings.
+    #    Per-tool enable flags in group_vars/all.yml. Enabled by default.
+    # -------------------------------------------------------------------------
+    - role: security_scanning
+      tags: [scanning]
+      when: scanning_enabled | bool
+
+    # -------------------------------------------------------------------------
+    # 14. Desktop GUI — optional XFCE desktop environment for graphical
+    #    administration. Access via xrdp (recommended) over Tailscale, or
+    #    SSH X11 forwarding. See roles/gui/README.md for the security
+    #    tradeoffs before enabling.
+    #    Always runs: installs when gui_enabled: true, removes when false.
+    #    Must run after ids so the fail2ban drop-in has fail2ban installed.
+    # -------------------------------------------------------------------------
+    - role: gui
+      tags: [gui]
+
+    # -------------------------------------------------------------------------
+    # 15. Restic encrypted backups — backs up project files, GlusterFS mounts,
+    #    /etc, and /var/log on a scheduled basis. Skipped when
+    #    backup_enabled: false (default). See roles/backup/README.md.
+    # -------------------------------------------------------------------------
+    - role: backup
+      tags: [backup]
+      when: backup_enabled | bool
+
+    # -------------------------------------------------------------------------
+    # 16. BunkerWeb WAF — NGINX-based Web Application Firewall with OWASP CRS,
+    #    automatic Let's Encrypt TLS, rate limiting, bot filtering, and optional
+    #    CrowdSec integration. Deployed as a Docker Compose or Swarm stack.
+    #    Ports 80/443 opened in UFW. Admin UI (port 7000) bound to 127.0.0.1
+    #    only — access via SSH tunnel or Tailscale.
+    #    Must run after docker (stack requires dockerd), firewall (UFW must be
+    #    active), tailscale (for conditional tailscale0 interface rule), and
+    #    nullmailer (for Let's Encrypt expiry notifications).
+    #    Skipped when bunkerweb_enabled: false (default).
+    # -------------------------------------------------------------------------
+    - role: bunkerweb
+      tags: [bunkerweb, waf]
+      when: bunkerweb_enabled | bool
+
+    # -------------------------------------------------------------------------
+    # 17. SBOM scan — generates a CycloneDX SBOM from installed OS packages and
+    #    scans it weekly for CVEs using trivy. Runs last so the SBOM captures
+    #    every package installed by all preceding roles. Alerts via nullmailer
+    #    and the webhook pipeline. Skipped when sbom_scan_enabled: false (default).
+    #    See roles/sbom_scan/README.md and sbom/README.md.
+    # -------------------------------------------------------------------------
+    - role: sbom_scan
+      tags: [sbom_scan, scanning]
+      when: sbom_scan_enabled | bool
+
+  post_tasks:
+    - name: Reload systemd to pick up any new unit files
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Display post-install summary
+      ansible.builtin.debug:
+        msg:
+          - "============================================================"
+          - "Provisioning complete."
+          - "Docker mode: {{ docker_mode }}"
+          - "SSH port: {{ ssh_port }}"
+          - "Update inventory ansible_port={{ ssh_port }} for future runs."
+          - "Each admin must run: google-authenticator (on first login)"
+          - "============================================================"

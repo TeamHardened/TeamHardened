@@ -1,0 +1,60 @@
+#!/bin/bash
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: firewall | Template: ufw-egress-alert.sh.j2
+# Deployed to: /etc/cron.daily/ufw-egress-alert
+#
+# Emails a digest of UFW-blocked outbound connections that have accumulated
+# since the last run. Runs daily via cron. Immediate per-event webhook alerts
+# are handled separately by syslog-ng (90-webhook.conf).
+#
+# Each log entry format (written by 70-egress-alert.conf):
+#   <ISO timestamp> | PROTO=<proto> PORT=<dport> DEST=<ip> IFACE=<iface> | <raw kernel msg>
+#
+# To identify the responsible service for a blocked connection, match
+# the PROTO and PORT fields against firewall_egress_allow in group_vars/all.yml.
+
+set -euo pipefail
+
+LOG=/var/log/ufw-egress-block.log
+STAMP=/var/lib/ufw-egress-alert.stamp
+
+[ -f "$LOG" ] || exit 0
+
+TOTAL=$(wc -l < "$LOG")
+
+# Determine how many lines were present when we last sent an alert.
+LAST_LINE=0
+[ -f "$STAMP" ] && LAST_LINE=$(cat "$STAMP")
+
+[ "$TOTAL" -le "$LAST_LINE" ] && exit 0
+
+# Collect only the new entries since last alert.
+NEW_EVENTS=$(tail -n +"$((LAST_LINE + 1))" "$LOG")
+COUNT=$(wc -l <<< "$NEW_EVENTS")
+
+{
+    printf "Host:    %s\n" "{{ server_hostname }}"
+    printf "Blocked: %d outbound connection attempt(s) in the past 24 hours\n\n" "$COUNT"
+    printf "%-32s  %-6s  %-6s  %-20s\n" "Timestamp" "Proto" "Port" "Destination"
+    printf "%-32s  %-6s  %-6s  %-20s\n" "--------" "-----" "----" "-----------"
+
+    # Parse each log line and emit a readable table row.
+    while IFS= read -r line; do
+        ts=$(echo "$line"    | awk -F' \\| ' '{print $1}')
+        fields=$(echo "$line" | awk -F' \\| ' '{print $2}')
+        proto=$(echo "$fields" | grep -oP 'PROTO=\K[^ ]+')
+        port=$(echo  "$fields" | grep -oP 'PORT=\K[^ ]+')
+        dest=$(echo  "$fields" | grep -oP 'DEST=\K[^ ]+')
+        printf "%-32s  %-6s  %-6s  %-20s\n" "$ts" "${proto:--}" "${port:--}" "${dest:--}"
+    done <<< "$NEW_EVENTS"
+
+    printf "\nTo allow a connection, add an entry to firewall_egress_allow in\n"
+    printf "group_vars/all.yml using the matching process/proto/port, then\n"
+    printf "re-run: ansible-playbook playbook.yml --tags firewall\n"
+    printf "\nFull log: %s\n" "$LOG"
+} | mail \
+    -s "[{{ server_hostname }}] $COUNT UFW blocked outbound connection(s)" \
+    "{{ alert_email }}"
+
+# Record how many lines we have processed so the next run skips them.
+printf "%d" "$TOTAL" > "$STAMP"

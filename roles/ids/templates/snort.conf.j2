@@ -1,0 +1,179 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: ids | Template: snort.conf.j2
+# Deployed to: {{ snort_conf_path }}
+#
+# Snort IDS configuration for {{ server_hostname }}.
+# Mode: passive detection only (not inline blocking).
+# Interface: {{ _snort_iface }}
+
+# =============================================================================
+# Network variable definitions
+#
+# HOME_NET — the CIDR(s) that represent YOUR network. Snort uses this to
+#   distinguish inbound attacks (EXTERNAL → HOME) from outbound beaconing
+#   (HOME → EXTERNAL) and internal lateral movement (HOME → HOME).
+#   Setting this correctly ensures rules fire with the right directionality.
+#   If the server has only a public IP and no internal LAN, use the public
+#   IP in /32 notation (e.g. "203.0.113.10/32") or "any" for a first deploy.
+#
+# EXTERNAL_NET — everything that is not HOME_NET. Negating HOME_NET here
+#   means any newly added HOME_NET range is automatically excluded from
+#   EXTERNAL_NET without editing this variable.
+# =============================================================================
+var HOME_NET {{ snort_home_net }}
+var EXTERNAL_NET !$HOME_NET
+
+# Server role variables — Snort uses these to scope which rules apply.
+# Set to $HOME_NET unless you have dedicated servers for these roles.
+var HTTP_SERVERS $HOME_NET
+var SMTP_SERVERS $HOME_NET
+var SQL_SERVERS $HOME_NET
+var DNS_SERVERS $HOME_NET
+var TELNET_SERVERS $HOME_NET
+
+# Service port variables — rules for specific protocols use these so that
+# changing the port here covers all related rules automatically.
+var HTTP_PORTS [80,443,8080,8443]
+var SHELLCODE_PORTS !80           # Shellcode typically arrives on non-HTTP ports
+var ORACLE_PORTS 1521
+var SSH_PORTS {{ ssh_port }}
+var FTP_PORTS [21,2100,3535]
+
+# =============================================================================
+# Rule file paths
+# =============================================================================
+var RULE_PATH {{ snort_rules_dir }}
+var SO_RULE_PATH {{ snort_conf_dir }}/so_rules
+var PREPROC_RULE_PATH {{ snort_conf_dir }}/preproc_rules
+
+# =============================================================================
+# Global Snort settings
+# =============================================================================
+
+# Log directory — Snort writes alert files here. Rotated by logrotate.
+config logdir:        {{ snort_log_dir }}
+
+# Include the interface name in alert output. Makes it easier to correlate
+# alerts with network captures if multiple interfaces are present.
+config alert_with_interface_name
+
+# Validate checksums on all protocols. Packets with invalid checksums are often
+# crafted (fragmentation attacks, evasion tools) rather than real traffic.
+config checksum_mode: all
+
+# Detection-only mode. Snort observes and alerts; it does not drop packets.
+# Blocking is handled by fail2ban and PSAD via iptables.
+config policy_mode:   detect
+
+# =============================================================================
+# Decoder settings — suppress noisy decoder alerts
+#
+# These disable alerts for common protocol anomalies that are not actionable
+# on most networks. Each one suppresses a class of false positives that would
+# bury real alerts in noise. Re-enable specific ones if your environment uses
+# the affected protocol features and you want to audit their use.
+# =============================================================================
+
+# TCP option anomalies — common with load balancers and middleboxes that
+# modify TCP options. Disabling prevents false positives from CDN traffic.
+config disable_tcpopt_experimental_alerts  # Non-standard TCP experimental options
+config disable_tcpopt_obsolete_alerts      # Obsolete TCP options (RFC-deprecated)
+config disable_ttcp_alerts                 # T/TCP (obsolete, rarely seen legitimately)
+config disable_tcpopt_alerts               # All other TCP option alerts
+config disable_ipopt_alerts                # IP option anomalies (often benign)
+
+# Decoder drop prevention — in detect mode we never drop packets, so
+# these are redundant but explicit to prevent accidental inline mode drops.
+config disable_decode_drops
+
+# =============================================================================
+# Detection engine
+#
+# search-method ac-split — the Aho-Corasick split pattern matcher.
+#   Balances detection accuracy with CPU cost. Appropriate for a single-server
+#   deployment where Snort shares CPU with other services.
+#
+# event_queue — controls how many simultaneous rule matches Snort tracks.
+#   max_queue 8: track up to 8 pending events per packet.
+#   log 3:       output the 3 highest-priority events (avoids alert flooding).
+#   order_events content_length: prioritise longer content-match rules, which
+#     tend to be more specific and have fewer false positives than short ones.
+# =============================================================================
+config detection:    search-method ac-split search-optimize max-pattern-len 20
+config event_queue:  max_queue 8 log 3 order_events content_length
+
+# =============================================================================
+# Preprocessors
+#
+# Preprocessors normalise traffic before rule evaluation. They handle protocol
+# reconstruction (fragmented packets, TCP stream reassembly, HTTP decoding)
+# so that rules see the complete, decoded payload rather than raw fragments.
+# Without these, attackers can trivially evade detection by fragmenting payloads.
+# =============================================================================
+
+# frag3 — IP fragment reassembly
+#   Reconstructs fragmented IP packets before rule matching. Fragmentation is a
+#   classic evasion technique: split the shellcode across fragments so no single
+#   fragment triggers a rule.
+#   max_frags 65536: support up to 65K simultaneous fragment chains.
+preprocessor frag3_global: max_frags 65536
+preprocessor frag3_engine: policy windows detect_anomalies overlap_limit 10 min_fragment_length 100 timeout 180
+
+# stream5 — TCP/UDP stream reassembly
+#   Reassembles TCP streams so rules can match across packet boundaries.
+#   Without this, exploits split across multiple packets evade detection.
+#   require_3whs 180: only track connections that completed the three-way
+#     handshake within 180 seconds — filters spoofed/SYN-flood packets.
+#   detect_anomalies: flags TCP protocol violations used in evasion tools.
+preprocessor stream5_global: track_tcp yes, track_udp yes, track_icmp no, max_tcp 262144, max_udp 131072, flush_on_alert yes, prune_log_max 0
+preprocessor stream5_tcp:    log_asymmetric_traffic no, policy windows, detect_anomalies, require_3whs 180, overlap_limit 10, small_segments 3 bytes 150, timeout 180, ports client 21 22 23 25 42 53 79 110 111 113 119 135 136 137 139 143 161 445 513 514 587 593 691 1433 1521 1741 2100 3306 6070 6665 6666 6667 6668 6669 7000 8181 32770 32771 32772 32773 32774 32775 32776 32777 32778 32779
+
+# http_inspect — HTTP traffic normalisation
+#   Decodes URL encoding, chunked transfer encoding, and other HTTP obfuscation
+#   techniques before rule matching. Web attacks routinely use double-encoding
+#   and non-standard character representations to evade signature detection.
+preprocessor http_inspect:        global iis_unicode_map {{ snort_conf_dir }}/unicode.map 1252 compress_depth 65535 decompress_depth 65535
+preprocessor http_inspect_server: server default max_spaces 200 server_flow_depth 0 client_flow_depth 0 post_depth 65495 oversize_dir_length 500 max_header_length 750 max_headers 100 chunk_length 500000 ports { 80 443 8080 8443 } non_rfc_char { 0x00 0x01 0x02 0x03 0x04 0x05 0x06 0x07 } enable_cookie inspect_uri_only no_alerts
+
+# =============================================================================
+# Output plugins
+#
+# alert_fast — writes one-line alerts to a file. Fast format is human-readable
+#   and is the format expected by PSAD for Snort signature correlation.
+#   Alerts go to {{ snort_log_dir }}/alert.
+#
+# log_unified2 — writes binary unified2 format logs suitable for barnyard2 or
+#   other external processors. The 128 MiB limit triggers rotation before the
+#   file grows large enough to cause disk pressure.
+# =============================================================================
+output alert_fast:   {{ snort_log_dir }}/alert
+output log_unified2: filename merged.log, limit 128
+
+{% if syslog_remote_host | length > 0 %}
+# Remote syslog output — sends Snort alerts to syslog alongside the file output.
+# The auth facility is already forwarded by the logging role (auth,authpriv.*
+# in syslog_remote_facilities). LOG_ALERT priority ensures these events are
+# treated as high-priority at the remote collector.
+#
+# This means Snort alerts flow: Snort → syslog → rsyslog → remote collector.
+# Even if /var/log/snort/alert is deleted by an attacker, the remote collector
+# retains the evidence.
+output alert_syslog: LOG_AUTH LOG_ALERT
+{% endif %}
+
+# =============================================================================
+# Rules
+#
+# Rules are loaded in order. Conflicts are resolved by sid/rev — higher rev wins.
+# local.rules is always loaded first so site-specific overrides take precedence.
+# =============================================================================
+
+# Site-specific rules — add custom detections here.
+# Managed separately so playbook re-runs do not overwrite local rules.
+include $RULE_PATH/local.rules
+
+# Community rules — maintained by the Snort community, covering a broad range
+# of known attacks. Install the snort-rules-default package (or equivalent)
+# to populate this file. If the file does not exist, Snort will log a warning
+# but continue with local.rules only.
+include $RULE_PATH/community.rules

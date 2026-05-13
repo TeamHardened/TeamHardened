@@ -1,0 +1,87 @@
+---
+# =============================================================================
+# install.yml — Install auditd and audisp plugin packages
+#
+# Package names differ across OS families; the actual names are defined in
+# vars/Debian.yml, vars/RedHat.yml, and vars/Suse.yml loaded by main.yml.
+#
+# Two packages are needed on all distros:
+#
+#   auditd_package (auditd / audit)
+#     The main audit daemon. Opens a netlink socket to the kernel's audit
+#     subsystem, receives audit records, writes them to /var/log/audit/
+#     audit.log, and dispatches them to plugins like audisp-syslog.
+#
+#   auditd_plugins_package (audispd-plugins / audit-audispd-plugins)
+#     The audisp dispatcher plugins. Provides /sbin/audispd (the dispatcher
+#     process that auditd forks) and the syslog plugin binary that converts
+#     audit records into syslog messages and passes them to rsyslog. Without
+#     this package, audit events cannot be forwarded to a remote log server.
+# =============================================================================
+
+- name: Install auditd (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name:
+      - "{{ auditd_package }}"
+      - "{{ auditd_plugins_package }}"
+    state: present
+  when: ansible_os_family == 'Debian'
+
+- name: Install auditd (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name:
+      - "{{ auditd_package }}"
+      - "{{ auditd_plugins_package }}"
+    state: present
+  when: ansible_os_family == 'RedHat'
+
+- name: Install auditd (SUSE/openSUSE)
+  community.general.zypper:
+    name: "{{ auditd_package }}"
+    state: present
+  when: ansible_os_family == 'Suse'
+
+# The audisp plugins package has a different name on openSUSE and may not
+# exist on all Leap versions. We attempt the install and note when it is
+# unavailable — the syslog plugin config task in audisp.yml handles the case
+# where the plugin is absent by creating the config from template regardless.
+- name: Install audisp plugins package (SUSE/openSUSE)
+  community.general.zypper:
+    name: "{{ auditd_plugins_package }}"
+    state: present
+  when: ansible_os_family == 'Suse'
+  register: auditd_plugins_install
+  ignore_errors: true    # package name may differ on some Leap versions
+
+- name: Warn when audisp plugins package not found (SUSE/openSUSE)
+  ansible.builtin.debug:
+    msg: >-
+      Warning: Could not install '{{ auditd_plugins_package }}' on
+      {{ ansible_distribution }} {{ ansible_distribution_version }}.
+      The audisp-syslog plugin may be bundled in the 'audit' package on
+      this version. Check that /etc/audit/plugins.d/syslog.conf exists
+      after the role completes.
+  when:
+    - ansible_os_family == 'Suse'
+    - auditd_plugins_install is failed
+
+# Ensure the audit rules directory exists. On fresh installs it is normally
+# created by the package, but a defence-in-depth check here prevents the
+# template deployment task from failing on a minimal image that omitted it.
+- name: Ensure audit rules directory exists
+  ansible.builtin.file:
+    path: "{{ auditd_rules_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+# Ensure the audisp plugins.d directory exists. auditd >= 3.0 uses this path;
+# older packages may not create it on first install.
+- name: Ensure audisp plugins directory exists
+  ansible.builtin.file:
+    path: "{{ auditd_syslog_plugin_conf | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"

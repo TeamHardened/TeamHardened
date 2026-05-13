@@ -1,0 +1,198 @@
+# =============================================================================
+# Kernel hardening — managed by Ansible (base role)
+# Manual edits will be overwritten on next playbook run.
+#
+# Loaded at boot by systemd-sysctl.service via /etc/sysctl.d/*.conf.
+# Named 99-hardening.conf to load LAST (after all vendor defaults in 10-*.conf)
+# so these settings take precedence over any less-restrictive distribution defaults.
+# =============================================================================
+
+# =============================================================================
+# Network: ICMP hardening
+# =============================================================================
+
+# Ignore ICMP echo requests sent to broadcast addresses ("Smurf attack" prevention).
+# In a Smurf attack, the attacker sends a flood of ICMP requests to a broadcast
+# address with the victim's IP as the spoofed source. Every host on the subnet
+# replies to the victim, amplifying the traffic by N×. Ignoring broadcast pings
+# removes this host from any potential Smurf reflector pool.
+net.ipv4.icmp_echo_ignore_broadcasts = 1
+
+# Suppress bogus ICMP error responses from misbehaving routers.
+# Certain malformed ICMP packets trigger unnecessary kernel log spam. Ignoring
+# them keeps logs clean and focused on genuine events.
+net.ipv4.icmp_ignore_bogus_error_responses = 1
+
+# =============================================================================
+# Network: IP routing and packet validation
+# =============================================================================
+
+# Disable ICMP redirect acceptance. An attacker on the local network can send
+# forged ICMP redirect messages to instruct this host to route traffic through
+# a host they control (man-in-the-middle). Setting to 0 ignores all redirects.
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+
+# Disable "secure" ICMP redirect acceptance even from gateways in the routing
+# table. Even trusted gateways can be compromised; no redirect is safe to accept.
+net.ipv4.conf.all.secure_redirects = 0
+net.ipv4.conf.default.secure_redirects = 0
+
+# Do not send ICMP redirect messages. This host is not a router. Sending
+# redirects could expose internal network topology to an attacker or confuse
+# the routing tables of legitimate neighbours.
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+
+# Reject source-routed packets. IP source routing lets the sender specify the
+# exact path the packet takes through the network, bypassing routing controls
+# and enabling traffic interception. This option has been exploited historically
+# to map internal network topology and probe behind NAT boundaries.
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv4.conf.default.accept_source_route = 0
+net.ipv6.conf.all.accept_source_route = 0
+net.ipv6.conf.default.accept_source_route = 0
+
+# Log packets with impossible ("martian") source addresses.
+# Martian packets — e.g. packets arriving on the external interface with a
+# source of 127.0.0.1 — indicate IP spoofing or severe network misconfiguration.
+# Logging them provides evidence for intrusion detection and PSAD analysis.
+net.ipv4.conf.all.log_martians = 1
+net.ipv4.conf.default.log_martians = 1
+
+# Strict reverse-path filtering: drop packets whose source IP is not reachable
+# via the interface they arrived on. This prevents IP spoofing (an attacker
+# cannot claim a source address that would normally route through a different
+# interface) and blocks DDoS amplification vectors where the attacker spoofs the
+# victim's IP so amplified replies flood the victim.
+#
+# NOTE: Docker manages rp_filter on its own virtual bridge interfaces. The
+# effective value per interface is MAX(all, <interface>), so Docker can set
+# its bridges to 0 independently. Container networking is not affected.
+net.ipv4.conf.all.rp_filter = 1
+net.ipv4.conf.default.rp_filter = 1
+
+# =============================================================================
+# Network: TCP hardening
+# =============================================================================
+
+# Enable SYN cookies to mitigate TCP SYN flood DoS attacks. Under a SYN flood,
+# the server's backlog fills with half-open connections from spoofed sources,
+# preventing legitimate connections. SYN cookies encode connection state
+# cryptographically in the initial SYN-ACK, so the server needs no backlog
+# entry for half-open connections — the queue cannot be exhausted.
+net.ipv4.tcp_syncookies = 1
+
+# Protect against TIME_WAIT assassination attacks (RFC 1337). Without this,
+# a spoofed RST packet in the TIME_WAIT state can prematurely terminate a
+# connection, allowing an attacker to hijack long-lived TCP sessions.
+net.ipv4.tcp_rfc1337 = 1
+
+# =============================================================================
+# Kernel: memory layout and exploit mitigation
+# =============================================================================
+
+# Full Address Space Layout Randomisation (ASLR). Randomises the base addresses
+# of heap, stack, VDSO, and memory-mapped regions for every process. Without
+# ASLR, a buffer overflow or use-after-free exploit can reliably jump to a
+# known address. With full ASLR, the attacker must also leak a pointer before
+# they can control execution — a significant added hurdle.
+#   0 = disabled  |  1 = partial (stack + VDSO)  |  2 = full (including heap)
+kernel.randomize_va_space = 2
+
+# Restrict access to kernel symbol addresses (/proc/kallsyms).
+# Kernel pointer values reveal the layout of kernel memory, which is essential
+# for constructing Return-Oriented Programming (ROP) chains in privilege
+# escalation exploits. Hiding them from unprivileged users breaks the
+# information-gathering phase of many kernel exploits.
+#   0 = world-readable  |  1 = hidden from non-root  |  2 = hidden from all
+kernel.kptr_restrict = 1
+
+# Restrict read access to the kernel log ring buffer (dmesg).
+# dmesg output often contains kernel pointer values, hardware details, and
+# boot-time messages useful for fingerprinting or exploiting the kernel.
+# 1 = only root can read dmesg (applies to /proc/kmsg and /dev/kmsg as well).
+kernel.dmesg_restrict = 1
+
+# Restrict unprivileged access to performance counters (perf_event_open).
+# Performance counter data enables Spectre-class side-channel attacks and can
+# leak kernel address information via timing measurements.
+#   -1 = no restriction  |  1 = restrict kernel profiling  |  2 = CAP_SYS_ADMIN required
+#    3 = deny all without CAP_SYS_ADMIN
+kernel.perf_event_paranoid = 2
+
+# Restrict ptrace() to parent processes only. Without restriction, any process
+# running as the same user can attach a debugger to any other process, read its
+# memory, and extract credentials, session tokens, or private keys held in RAM.
+# This is a concrete risk if a web application process is compromised — the
+# attacker could use ptrace to dump memory from other services running as the
+# same user (e.g. an SSH agent, a database connection pool).
+#   0 = no restriction  |  1 = parent-only (recommended)  |  2 = CAP_SYS_PTRACE  |  3 = deny all
+kernel.yama.ptrace_scope = 1
+
+# Disable the magic SysRq key. On a remote server with no physical console
+# access, SysRq provides no legitimate operational value. It allows anyone with
+# access to /proc/sysrq-trigger (or the physical keyboard) to trigger low-level
+# actions — instant reboot, kill all processes, sync filesystems — that bypass
+# normal access controls and authentication entirely.
+kernel.sysrq = 0
+
+# =============================================================================
+# Filesystem: exploit mitigation and data protection
+# =============================================================================
+
+# Disable core dumps from SUID/SGID processes. Core dumps of privileged
+# processes (sudo, passwd, su) may contain sensitive data — password hashes,
+# authentication tokens, private keys — written to a world-readable file on
+# disk where any user can read them. Disabling SUID core dumps eliminates
+# this information disclosure path.
+fs.suid_dumpable = 0
+
+# Prevent users from creating hard links to files they do not own.
+# A hard link to a SUID binary in a world-writable directory (e.g. /tmp)
+# allows a non-privileged user to execute the SUID binary from a path where
+# they control the working directory, enabling TOCTOU attacks.
+#
+# TOCTOU (Time-Of-Check to Time-Of-Use): a race condition where an attacker
+# changes a file or path between the moment a privileged program checks it
+# (e.g. "does this path point to a safe file?") and the moment it uses it
+# (e.g. "open that path"). Because both steps reference the same path name,
+# swapping what the path points to — via a hard link or symlink — causes the
+# program to operate on a different file than it inspected.
+fs.protected_hardlinks = 1
+
+# Prevent following symlinks in sticky/world-writable directories when the
+# link owner differs from the directory owner or the process following it.
+# This blocks the symlink variant of TOCTOU: an attacker creates a symlink
+# to a sensitive target (e.g. /etc/shadow) between a privileged program's
+# stat() check and its subsequent open(), causing the program to open the
+# attacker's chosen file instead of the intended one.
+fs.protected_symlinks = 1
+
+# =============================================================================
+# BPF: unprivileged access and JIT hardening
+# =============================================================================
+
+# Disable unprivileged access to the BPF (Berkeley Packet Filter) subsystem.
+# BPF is a kernel virtual machine that lets programs run sandboxed bytecode
+# inside the kernel — originally designed for packet filtering (tcpdump), but
+# extended (eBPF) into a general-purpose kernel programmability mechanism.
+# BPF programs run with near-kernel privileges and have been the source of
+# multiple privilege escalation CVEs (Linux 4.14–5.x). Container runtimes that
+# legitimately need BPF (Cilium, Falco) already run as root or with CAP_SYS_ADMIN.
+#
+# Requires Linux kernel 4.14+. Silently ignored on older kernels.
+# All four supported distributions ship kernels ≥5.14.
+kernel.unprivileged_bpf_disabled = 1
+
+# Harden the BPF JIT (Just-In-Time) compiler against JIT-spraying attacks.
+# The JIT compiler translates BPF bytecode into native machine code for
+# performance. JIT spraying exploits this by crafting BPF programs whose
+# compiled output contains attacker-controlled machine instructions at
+# predictable memory addresses, which can then be used as gadgets in an
+# exploit chain. Mode 2 applies constant blinding and address randomisation
+# to all BPF programs — both privileged and unprivileged.
+#   0 = no hardening  |  1 = unprivileged only  |  2 = all BPF (recommended)
+net.core.bpf_jit_harden = 2

@@ -1,0 +1,9 @@
+# Package repository configuration for RHEL, Rocky Linux, and AlmaLinux.
+#
+# Trivy's .repo file includes baseurl, gpgkey, and gpgcheck=1. The install
+# task places it directly in /etc/yum.repos.d/ via get_url so we don't need
+# to maintain a separate copy of the repo parameters.
+
+trivy_rhel_repo_url: https://aquasecurity.github.io/trivy-repo/rpm/trivy.repo
+
+trivy_package: trivy

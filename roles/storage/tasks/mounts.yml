@@ -1,0 +1,52 @@
+---
+# =============================================================================
+# FUSE-mount each GlusterFS volume on every swarm node.
+#
+# We mount using localhost as the server address (localhost:/VOLNAME), not a
+# remote peer IP. GlusterFS's FUSE client handles peer routing internally —
+# it connects to whichever bricks are healthy. Using localhost means the fstab
+# entry is identical on every node, simplifying playbook idempotency.
+#
+# Mount options explained:
+#   _netdev                       — tells systemd this is a network filesystem;
+#                                   mount it after the network is up, unmount it
+#                                   before the network goes down at shutdown.
+#   noatime                       — do not update access timestamps on reads;
+#                                   reduces write amplification across replicas.
+#   x-systemd.automount           — use automount so the first access triggers
+#                                   the mount rather than blocking boot if
+#                                   glusterd is slow to start.
+#   x-systemd.requires=glusterd.service
+#                                 — prevents the mount from being attempted
+#                                   before glusterd is fully ready. Without
+#                                   this, a boot-time race can cause the FUSE
+#                                   mount to fail and mark the unit as broken.
+#
+# ansible.posix.mount is fully idempotent: it checks both /etc/fstab and the
+# current mount table before acting. state: mounted means "ensure it is in
+# fstab AND currently mounted."
+# =============================================================================
+
+- name: Create GlusterFS mount point directories
+  ansible.builtin.file:
+    path: "{{ storage_mount_base }}/{{ vol.name }}"
+    state: directory
+    owner: "{{ vol.owner | default('root') }}"
+    group: "{{ vol.group | default('root') }}"
+    mode: "{{ vol.mode | default('0750') }}"
+  loop: "{{ storage_volumes }}"
+  loop_control:
+    loop_var: vol
+    label: "{{ vol.name }}"
+
+- name: Mount GlusterFS volumes via FUSE and persist in /etc/fstab
+  ansible.posix.mount:
+    path: "{{ storage_mount_base }}/{{ vol.name }}"
+    src: "localhost:/{{ vol.name }}"
+    fstype: glusterfs
+    opts: "defaults,_netdev,noatime,x-systemd.automount,x-systemd.requires=glusterd.service"
+    state: mounted
+  loop: "{{ storage_volumes }}"
+  loop_control:
+    loop_var: vol
+    label: "{{ vol.name }}"

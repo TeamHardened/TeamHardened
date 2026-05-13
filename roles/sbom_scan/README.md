@@ -1,0 +1,94 @@
+# Role: sbom_scan
+
+Generates a Software Bill of Materials (SBOM) from installed OS packages on each managed host and scans it weekly for known CVEs. CRITICAL and HIGH findings trigger immediate alerts via email and webhook. MEDIUM findings are included in the same weekly report.
+
+## Why this approach differs from application SBOM tooling
+
+Most SBOM tools scan a dependency manifest (package.json, go.sum, requirements.txt). This role takes a different approach: it reads the **OS package manager database at runtime** on each managed host. This produces a ground-truth inventory of what is actually installed — including exact distribution-specific version strings that carry backported security patches not reflected in upstream version numbers.
+
+Trivy uses distro-specific OVAL data (Debian Security Tracker, RHEL OVAL, Ubuntu Security Notices, SUSE OVAL) to resolve whether a vulnerability is actually present in the installed version. This eliminates the false positives that NVD-only scanners produce against distro-packaged software — a package showing as "openssl 3.0.2" may already have the fix backported as "3.0.2-0ubuntu1.18".
+
+## What it installs
+
+- **trivy** — SBOM generator and CVE scanner (Aqua Security)
+- `/usr/local/sbin/cve-scan.sh` — scan script run by the systemd timer
+- `cve-scan.service` + `cve-scan.timer` — weekly systemd timer unit
+
+## What it produces on each managed host
+
+| Path | Contents |
+|---|---|
+| `{{ sbom_scan_dir }}/current.cdx.json` | CycloneDX JSON SBOM — all installed OS packages with exact versions and PURLs |
+| `{{ sbom_scan_dir }}/images/<name>.cdx.json` | One CycloneDX SBOM per pulled Docker image (when `sbom_scan_images_enabled: true`) |
+| `/var/log/cve-scan.log` | Scan run log — timestamps, finding counts, send confirmations |
+
+All SBOM files are overwritten on each weekly scan run. They are not committed to the Ansible repository. See `sbom/README.md` in the playbook root for VEX false-positive suppressions and Galaxy collection version tracking.
+
+### Image SBOM naming
+
+Image names are sanitised for use as filenames by replacing `/`, `:`, `.`, and `@` with `_`:
+
+| Image | SBOM filename |
+|---|---|
+| `nginx:latest` | `nginx_latest.cdx.json` |
+| `ghcr.io/owner/repo:v1.2.3` | `ghcr.io_owner_repo_v1.2.3.cdx.json` |
+| `registry.example.com:5000/myapp:prod` | `registry.example.com_5000_myapp_prod.cdx.json` |
+
+## Alerts
+
+Alerts follow the same pattern as all other security tools in this playbook:
+
+- **Email** (via nullmailer to `alert_email`) — full vulnerability table in the message body
+- **Webhook** (via syslog-ng → webhook role, if `webhook_enabled: true`) — one-line summary via `logger -t cve-scanner -p daemon.crit`
+
+## Variables
+
+All variables are defined in `group_vars/all.yml`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `sbom_scan_enabled` | `false` | Master switch. Must be explicitly set to `true`. |
+| `sbom_scan_images_enabled` | `true` | Scan pulled Docker images and generate per-image SBOMs. Set `false` on hosts where Docker is not in use. |
+| `sbom_scan_severity_alert` | `CRITICAL,HIGH` | CVE severity levels that trigger an immediate email + webhook alert |
+| `sbom_scan_severity_digest` | `MEDIUM` | Severity level included in the weekly digest (lower urgency, same email) |
+| `sbom_scan_dir` | `/var/lib/sbom` | Directory on each managed host where SBOMs are written |
+| `sbom_scan_schedule` | `Mon *-*-* 07:00:00` | systemd OnCalendar expression for the weekly scan timer |
+
+## Checking scan status
+
+```bash
+# Show the next scheduled run and the last run time
+systemctl list-timers cve-scan.timer
+
+# View recent scan output
+journalctl -u cve-scan.service -n 50
+
+# Run manually
+/usr/local/sbin/cve-scan.sh both
+
+# Inspect the host OS SBOM
+trivy sbom --severity CRITICAL,HIGH /var/lib/sbom/current.cdx.json
+
+# Inspect a specific Docker image SBOM
+trivy sbom --severity CRITICAL,HIGH /var/lib/sbom/images/nginx_latest.cdx.json
+
+# List all image SBOMs
+ls -lh /var/lib/sbom/images/
+```
+
+## Handling false positives
+
+Trivy uses distro OVAL data and will correctly mark patched packages as unaffected in most cases. If you encounter a genuine false positive (a CVE reported against a package version that your distribution has patched):
+
+1. Confirm the fix by checking the distro's security tracker directly.
+2. Record the suppression in `sbom/vex.cdx.json` in the playbook repository (see `sbom/README.md`).
+
+Do not suppress findings without confirming via the distro security tracker. A false positive record that turns out to be a real vulnerability is worse than the noise.
+
+## Relationship to security_scanning
+
+The `security_scanning` role uses behavioural tools (AIDE, rkhunter, ClamAV) that detect anomalies at runtime — modified files, rootkits, malware. This role is complementary: it tracks known software vulnerabilities by version. They address different threat models and should both be enabled.
+
+## Post-quantum status
+
+Trivy communicates with its CVE database mirrors over HTTPS using the system TLS library. No post-quantum specific concerns apply to this role's own operation. For PQC status of the packages that trivy scans, see `PQC_ROADMAP.md`.

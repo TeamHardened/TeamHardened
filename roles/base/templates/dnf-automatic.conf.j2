@@ -1,0 +1,36 @@
+# /etc/dnf/automatic.conf — DNF automatic update configuration
+# Managed by Ansible (base role). Manual edits will be overwritten.
+# See: man dnf-automatic
+
+[commands]
+# Apply security advisories only. "security" restricts updates to packages
+# with an associated security advisory, avoiding regressions from feature
+# updates while ensuring critical vulnerabilities are patched promptly.
+upgrade_type = security
+
+# Randomise the start time within a 1-hour window. Spreads update load when
+# multiple servers share the same update infrastructure and avoids
+# thundering-herd on the package mirrors at midnight.
+random_sleep = 3600
+
+# Download and install updates automatically. Set to "download" to download
+# without applying (useful for staging review), or "check" to only report.
+download_updates = yes
+apply_updates = yes
+
+[emitters]
+# Send email via the system mail stack (nullmailer on this host) to report
+# applied updates and any errors. "auto" sends only when there are changes.
+emit_via = email
+
+[email]
+email_from = {{ from_email }}
+email_to = {{ alert_email }}
+# Route through localhost — nullmailer accepts on 25 and relays to the
+# configured SMTP provider (Gmail, Outlook, Fastmail, or Proton Mail).
+email_host = localhost
+
+[base]
+# Logging verbosity: 1 = informational (suitable for production).
+# Increase to 10 for debugging update failures.
+debuglevel = 1

@@ -1,0 +1,30 @@
+#!/bin/sh
+# /etc/profile.d/admin-env.sh
+# Managed by Ansible — do not edit manually.
+# Applied to all login shells. Settings are gated on admin group membership
+# so non-admin accounts on the same host are unaffected.
+
+if id -Gn 2>/dev/null | grep -qw "{{ admin_group }}"; then
+
+    # Prevent world-readable file creation. The default umask (0022) allows
+    # any local user to read newly created files — a risk on shared hosts.
+    # 0027 restricts new files to owner-read/write, group-read (no write
+    # without ACL), and no world access. The POSIX default ACLs on project
+    # directories ensure group-write is granted regardless of this umask.
+    umask 0027
+
+    # Timestamp every bash history entry. Without this, history shows commands
+    # but not when they were run, making post-incident forensics much harder.
+    export HISTTIMEFORMAT="%Y-%m-%d %T "
+
+    # Disable history suppression. HISTCONTROL=ignorespace lets admins hide
+    # commands by prefixing a space — a common technique to avoid logging
+    # sensitive operations. We disallow it entirely.
+    export HISTCONTROL=""
+    export HISTIGNORE=""
+
+    # Increase history size so long sessions are not truncated.
+    export HISTSIZE=10000
+    export HISTFILESIZE=20000
+
+fi

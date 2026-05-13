@@ -1,0 +1,79 @@
+# /etc/pam.d/sshd
+# Managed by Ansible (ssh role). Manual changes will be overwritten.
+#
+# Authentication flow for SSH connections:
+#   1. SSH public key verification — handled entirely by sshd itself, before
+#      PAM is invoked. If the key is invalid or not in authorized_keys, sshd
+#      rejects the connection immediately without reaching this file.
+#   2. Keyboard-interactive (TOTP code) — sshd calls into this PAM stack
+#      when the AuthenticationMethods "keyboard-interactive" step runs.
+#      pam_google_authenticator prompts for the 6-digit TOTP code and
+#      validates it against ~/.google_authenticator.
+#
+# The sshd_config AuthenticationMethods directive enforces that BOTH steps
+# must succeed — passing the key check but failing TOTP (or vice-versa)
+# results in a rejected connection.
+#
+# nullok: allows login WITHOUT a TOTP code for users who have not yet run
+# google-authenticator to create their ~/.google_authenticator file. This
+# prevents locking out admins immediately after provisioning. Once all admins
+# have enrolled TOTP, remove "nullok" and re-run:
+#   ansible-playbook playbook.yml --tags ssh
+#
+# IMPORTANT: While nullok is present, an admin without TOTP enrolled can log in
+# with only their SSH key. This is intentional for the bootstrap period but
+# should be treated as a temporary posture, not a permanent configuration.
+
+# --- Keyboard-interactive auth: TOTP only ------------------------------------
+# pam_deny.so is appended after pam_google_authenticator to ensure the PAM
+# auth stack always terminates with a definitive result. If google-authenticator
+# returns success (TOTP code correct), pam_deny is not reached. If it returns
+# failure (wrong code), the stack fails at pam_google_authenticator before
+# pam_deny is even evaluated.
+#
+# user=root: the PAM module runs as root so it can read any user's
+# ~/.google_authenticator file without requiring that file to be world-readable.
+#
+# forward_pass is NOT used here — we do not want to pass any typed characters
+# to subsequent modules as a password, since password auth is disabled.
+auth    required    pam_google_authenticator.so \
+                    nullok \
+                    secret=/home/${USER}/.google_authenticator \
+                    user=root
+
+# Deny all other auth attempts (e.g. pam_unix password auth). This is a hard
+# stop: if somehow an auth module below pam_google_authenticator were added
+# that accepted a password, pam_deny.so would block it. Belt-and-suspenders
+# with PasswordAuthentication no in sshd_config.
+auth    required    pam_deny.so
+
+# --- Account checks -----------------------------------------------------------
+
+# Reject logins when /etc/nologin exists. This file is created by shutdown(8)
+# during system shutdown and by some maintenance scripts to prevent new logins
+# while the system is being worked on.
+account required    pam_nologin.so
+
+# Standard account validity checks: expiry date, account locked status, etc.
+# Uses the OS-appropriate include file for Debian/Ubuntu vs RHEL/SUSE.
+{% if ansible_os_family == 'Debian' %}
+@include common-account
+{% else %}
+account include     system-auth
+{% endif %}
+
+# --- Session setup ------------------------------------------------------------
+
+# Set resource limits (ulimit) for the login session from /etc/security/limits.conf.
+# This prevents a single session from consuming unlimited memory or file descriptors.
+session required    pam_limits.so
+
+# Set environment variables from /etc/environment and /etc/security/pam_env.conf.
+session required    pam_env.so
+
+# Session modules: mount user namespaces, run session scripts, etc.
+{% if ansible_os_family == 'Debian' %}
+@include common-session
+{% else %}
+session include     system-auth
+{% endif %}

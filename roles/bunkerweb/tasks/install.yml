@@ -1,0 +1,133 @@
+---
+# =============================================================================
+# Deploy the BunkerWeb Docker Compose / Swarm stack and create a systemd
+# service unit that manages the stack lifecycle.
+#
+# Directory layout on the managed host:
+#   /opt/bunkerweb/
+#     docker-compose.yml   — rendered from template (world-readable, no secrets)
+#     bw.env               — rendered from template (mode 0600, secrets only)
+# =============================================================================
+
+- name: Create BunkerWeb stack directory
+  ansible.builtin.file:
+    path: /opt/bunkerweb
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Deploy BunkerWeb Docker Compose configuration
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: /opt/bunkerweb/docker-compose.yml
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart BunkerWeb
+
+# bw.env holds vault secrets (LE email, UI credentials, CrowdSec key).
+# Mode 0600 ensures no non-root process can read it, even though docker compose
+# loads its contents into the container environment at runtime.
+- name: Deploy BunkerWeb secrets environment file
+  ansible.builtin.template:
+    src: bw.env.j2
+    dest: /opt/bunkerweb/bw.env
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Restart BunkerWeb
+
+# The systemd unit manages the compose/swarm stack as a proper system service:
+# restarts on failure, starts at boot, and provides clean start/stop semantics.
+# For swarm mode the unit uses `docker stack deploy` instead of `docker compose`.
+- name: Deploy BunkerWeb systemd service unit
+  ansible.builtin.template:
+    src: bunkerweb.service.j2
+    dest: /etc/systemd/system/bunkerweb.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart BunkerWeb
+
+- name: Enable and start BunkerWeb service
+  ansible.builtin.systemd:
+    name: bunkerweb.service
+    state: started
+    enabled: true
+    daemon_reload: true
+
+# --- Auto-update timer -------------------------------------------------------
+# Periodically pulls images for the configured bunkerweb_version tag and
+# restarts the stack only when a newer image digest is available.
+#
+# Version tag controls the upgrade range:
+#   "1.6.1" — pinned; the timer runs but will never find a newer image
+#   "1.6"   — floating patch: upgrades within 1.6.x automatically
+#   "1"     — floating minor: upgrades within 1.x automatically
+#
+# bunkerweb_auto_update_enabled: false skips all tasks below and removes
+# the timer if it was previously deployed.
+
+- name: Deploy BunkerWeb auto-update script
+  ansible.builtin.template:
+    src: bunkerweb-update.sh.j2
+    dest: /usr/local/sbin/bunkerweb-update.sh
+    owner: root
+    group: root
+    mode: "0700"
+  when: bunkerweb_auto_update_enabled | bool
+
+- name: Deploy bunkerweb-update systemd service unit
+  ansible.builtin.template:
+    src: bunkerweb-update.service.j2
+    dest: /etc/systemd/system/bunkerweb-update.service
+    owner: root
+    group: root
+    mode: "0644"
+  when: bunkerweb_auto_update_enabled | bool
+  notify: Reload systemd
+
+- name: Deploy bunkerweb-update systemd timer unit
+  ansible.builtin.template:
+    src: bunkerweb-update.timer.j2
+    dest: /etc/systemd/system/bunkerweb-update.timer
+    owner: root
+    group: root
+    mode: "0644"
+  when: bunkerweb_auto_update_enabled | bool
+  notify: Reload systemd
+
+- name: Enable and start bunkerweb-update timer
+  ansible.builtin.systemd:
+    name: bunkerweb-update.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: bunkerweb_auto_update_enabled | bool
+
+- name: Disable and remove bunkerweb-update timer (auto_update_enabled is false)
+  ansible.builtin.systemd:
+    name: bunkerweb-update.timer
+    state: stopped
+    enabled: false
+  when: not bunkerweb_auto_update_enabled | bool
+  failed_when: false    # safe: timer may not exist yet on first run
+
+- name: Configure logrotate for BunkerWeb update log
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/bunkerweb-update
+    content: |
+      /var/log/bunkerweb-update.log {
+          weekly
+          rotate 12
+          compress
+          missingok
+          notifempty
+      }
+    owner: root
+    group: root
+    mode: "0644"
+  when: bunkerweb_auto_update_enabled | bool

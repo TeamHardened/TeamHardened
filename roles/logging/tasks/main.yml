@@ -1,0 +1,35 @@
+---
+# =============================================================================
+# Role: logging — log rotation and optional TLS-encrypted remote syslog
+#
+# Two concerns:
+#   1. logrotate  — consolidated logrotate drop-in for all security-relevant
+#                   log files, ensuring logs are retained for one year and
+#                   compressed to conserve disk space.
+#   2. remote_syslog — optional TLS-encrypted forwarding to a remote syslog
+#                   collector (e.g. a SIEM or log aggregator). Activated only
+#                   when syslog_remote_host is set in group_vars/all.yml.
+#                   Messages are queued to disk when the server is unreachable,
+#                   preventing loss during network outages.
+#
+# Set logging_enabled: false in group_vars/all.yml to skip this role entirely.
+# =============================================================================
+
+- name: Skip logging role (logging_enabled is false)
+  ansible.builtin.meta: end_host
+  when: not logging_enabled | bool
+
+# Load per-distro variables (auth_log_path, syslog_messages_path, syslog_ng_package).
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+# Install syslog-ng as the system syslog daemon, remove rsyslog, deploy the
+# standardised syslog-ng.conf with source s_system and conf.d/ include.
+- name: Install and configure syslog-ng
+  ansible.builtin.include_tasks: syslog_ng.yml
+
+- name: Configure logrotate for security-relevant logs
+  ansible.builtin.include_tasks: logrotate.yml
+
+- name: Configure remote syslog forwarding
+  ansible.builtin.include_tasks: remote_syslog.yml

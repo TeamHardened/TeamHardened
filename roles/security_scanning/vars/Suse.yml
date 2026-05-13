@@ -1,0 +1,15 @@
+---
+aide_package: aide
+aide_db_path: /var/lib/aide/aide.db
+aide_db_new_path: /var/lib/aide/aide.db.new
+aide_init_command: aide --init
+
+lynis_package: lynis
+rkhunter_package: rkhunter
+chkrootkit_package: chkrootkit
+
+clamav_packages:
+  - clamav
+freshclam_service: freshclam
+
+logwatch_package: logwatch

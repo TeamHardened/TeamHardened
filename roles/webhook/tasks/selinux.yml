@@ -1,0 +1,214 @@
+---
+# =============================================================================
+# Role: webhook — SELinux policy for syslog-ng http() destination
+#
+# syslog-ng's http() destination driver makes outbound HTTPS connections
+# (port 443) from within the syslogd_t SELinux domain. By default, this
+# connection is blocked by SELinux policy on RHEL-family systems.
+#
+# Three fixes are tried, in preference order:
+#
+#   1. Boolean  — syslogd_can_network_connect: clean, reversible, policy-native.
+#                 Present in selinux-policy-targeted >= 3.14.3-80 (RHEL 9 era).
+#
+#   2. Port label — semanage port -a -t syslogd_port_t -p tcp 443: belt-and-
+#                   suspenders when the boolean exists but port 443 is not yet
+#                   covered by the installed policy version.
+#
+#   3. Custom module — compiled on the target host from the .te source shipped
+#                      with this role. Used only when the boolean is absent
+#                      entirely (older or custom selinux-policy-targeted builds).
+#
+# This file is included by main.yml only when ansible_os_family == "RedHat",
+# so no additional when: guard is needed on each task.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Step 1: Probe the syslogd_can_network_connect boolean
+#
+# getsebool exits 0 and prints the current state if the boolean exists, or
+# exits 1 if it does not. failed_when: false prevents a missing boolean from
+# aborting the play — we want to fall through to the compile-and-install path.
+# -----------------------------------------------------------------------------
+
+- name: Check whether syslogd_can_network_connect SELinux boolean exists
+  ansible.builtin.command:
+    cmd: getsebool syslogd_can_network_connect
+  register: selinux_bool_check
+  changed_when: false
+  # getsebool exits 1 when the boolean name is unknown; that is expected on
+  # older policy versions and must not abort the play.
+  failed_when: false
+
+# -----------------------------------------------------------------------------
+# Step 2: Enable the boolean if it exists
+#
+# ansible.posix.seboolean persists the change across reboots (equivalent to
+# `setsebool -P`). This is the cleanest resolution: it keeps all SELinux
+# policy in the kernel's boolean table where it is visible via `getsebool -a`
+# and reversible without reloading a custom module.
+# -----------------------------------------------------------------------------
+
+- name: Enable syslogd_can_network_connect SELinux boolean
+  ansible.posix.seboolean:
+    name: syslogd_can_network_connect
+    state: true
+    persistent: true
+  # Only set the boolean when it exists. rc == 0 means getsebool succeeded.
+  when: selinux_bool_check.rc == 0
+
+# -----------------------------------------------------------------------------
+# Step 3: Probe whether port 443 is already labelled for syslogd
+#
+# semanage port -l lists every port-type mapping. If 443 already appears under
+# syslogd_port_t (unusual but possible with custom site policy or a previous
+# run), we skip the add step to keep idempotency and avoid a semanage
+# "already defined" error.
+#
+# This check runs only when the boolean exists (tier 1 path). On tier 3 hosts
+# the custom module grants the permission directly, making port labelling
+# redundant.
+# -----------------------------------------------------------------------------
+
+- name: Check whether port 443 is already labelled syslogd_port_t
+  ansible.builtin.shell:
+    cmd: semanage port -l | grep syslogd_port_t
+  register: selinux_port_check
+  changed_when: false
+  # grep exits 1 when no lines match (port not yet labelled). That is the
+  # normal state on a freshly provisioned host and must not abort the play.
+  failed_when: false
+  when: selinux_bool_check.rc == 0
+
+# -----------------------------------------------------------------------------
+# Step 4: Add port 443 to syslogd_port_t when the boolean exists but 443 is
+#         not yet covered
+#
+# Some older selinux-policy-targeted versions shipped the boolean but did not
+# include port 443 in syslogd_port_t, so setting the boolean alone was not
+# sufficient. Adding the port label is belt-and-suspenders that costs nothing
+# on systems where it is already present (the check above skips it).
+# -----------------------------------------------------------------------------
+
+- name: Label port 443 as syslogd_port_t so syslog-ng can reach HTTPS endpoints
+  ansible.builtin.command:
+    cmd: semanage port -a -t syslogd_port_t -p tcp 443
+  # Only run when the boolean exists (confirming this policy path is valid) and
+  # 443 is not already under syslogd_port_t (avoiding a duplicate-mapping error).
+  when:
+    - selinux_bool_check.rc == 0
+    - "'443' not in selinux_port_check.stdout"
+  # semanage always makes a persistent change — if this task runs, it changed.
+  changed_when: true
+
+# -----------------------------------------------------------------------------
+# Step 5: Fallback — compile and install a custom SELinux policy module
+#
+# When syslogd_can_network_connect does not exist (older selinux-policy-targeted
+# packages), the only way to grant the permission is via a custom .pp module.
+# Rather than shipping a pre-compiled binary (which would be tied to a specific
+# kernel policy version and is opaque to auditors), we compile the module on
+# the target host from the .te source at roles/webhook/files/syslog-ng-http.te.
+#
+# The .te grants syslogd_t name_connect to http_port_t — the minimum permission
+# needed for outbound HTTPS, nothing broader. Auditors can read the source in
+# /usr/share/selinux/targeted/syslog-ng-http.te without running semodule.
+# -----------------------------------------------------------------------------
+
+- name: Install SELinux policy build tools for custom module compile
+  ansible.builtin.package:
+    name:
+      - policycoreutils            # provides checkmodule
+      - policycoreutils-python-utils  # provides semodule_package and semanage
+    state: present
+  # Build tools are only needed on hosts where the boolean is absent entirely.
+  when: selinux_bool_check.rc != 0
+
+- name: Copy syslog-ng-http type enforcement source to the host
+  ansible.builtin.copy:
+    src: syslog-ng-http.te
+    dest: /usr/share/selinux/targeted/syslog-ng-http.te
+    owner: root
+    group: root
+    mode: "0644"
+  # Ship the .te source alongside the compiled module so operators can inspect
+  # exactly what permissions are being granted without running semodule -X 400 -l.
+  when: selinux_bool_check.rc != 0
+
+- name: Compile syslog-ng-http type enforcement source into an intermediate module
+  ansible.builtin.command:
+    cmd: >-
+      checkmodule -M -m
+      -o /tmp/syslog-ng-http.mod
+      /usr/share/selinux/targeted/syslog-ng-http.te
+  # The .mod binary is a transient compile artefact; we do not cache it across
+  # runs because the source file is the authoritative copy and recompiling is
+  # cheap. Every execution of this task produces a change (new binary written).
+  changed_when: true
+  when: selinux_bool_check.rc != 0
+
+- name: Package the compiled module into an installable .pp binary
+  ansible.builtin.command:
+    cmd: >-
+      semodule_package
+      -o /tmp/syslog-ng-http.pp
+      -m /tmp/syslog-ng-http.mod
+  # Like the checkmodule step above, this is an intermediate build artefact that
+  # is always regenerated rather than cached. If this task runs, it changed.
+  changed_when: true
+  when: selinux_bool_check.rc != 0
+
+- name: Check whether syslog-ng-http SELinux module is already loaded
+  ansible.builtin.shell:
+    cmd: semodule -l | grep syslog-ng-http
+  register: selinux_module_check
+  changed_when: false
+  # grep exits 1 when the module is not yet loaded — expected on first run.
+  failed_when: false
+  when: selinux_bool_check.rc != 0
+
+- name: Install syslog-ng-http SELinux policy module
+  ansible.builtin.command:
+    cmd: semodule -i /tmp/syslog-ng-http.pp
+  # Only load the module when it is not already present in semodule -l output.
+  # Re-loading an identical module is a no-op in terms of policy effect but
+  # triggers a full policy rebuild, which can take several seconds unnecessarily.
+  when:
+    - selinux_bool_check.rc != 0
+    - selinux_module_check.rc != 0
+  changed_when: true
+
+# -----------------------------------------------------------------------------
+# Step 6: Smoke test — verify outbound HTTPS connectivity
+#
+# A successful curl to https://example.com confirms that the SELinux fix has
+# taken effect and syslog-ng's http() destination can reach external HTTPS
+# endpoints. We accept HTTP 200 or 301 as success. A curl failure (non-HTTP
+# error, exit code != 0) likely indicates SELinux is still blocking the
+# connection; a non-2xx/3xx HTTP response still proves TCP/TLS works, so we
+# only warn rather than fail — the target webhook endpoint may return any code.
+#
+# check_mode: false ensures this probe runs even during --check dry runs, where
+# it is safe because curl is read-only and changes nothing on the host.
+# -----------------------------------------------------------------------------
+
+- name: Test outbound HTTPS connectivity (smoke test for SELinux fix)
+  ansible.builtin.command:
+    cmd: >-
+      curl --silent --max-time 5 --output /dev/null
+      --write-out "%{http_code}" https://example.com
+  register: selinux_curl_check
+  changed_when: false
+  check_mode: false
+  # failed_when: false so a temporary network blip does not abort provisioning.
+  failed_when: false
+
+- name: Warn if HTTPS smoke test returned an unexpected response
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: HTTPS smoke test returned '{{ selinux_curl_check.stdout | trim }}'
+      (expected 200 or 301). If syslog-ng webhook delivery fails, check SELinux
+      AVC denials with: ausearch -m avc -ts recent | audit2allow
+  # Warn only when the response code is neither 200 nor 301. An empty stdout
+  # (curl failed entirely, e.g. an AVC denial) also triggers this warning.
+  when: selinux_curl_check.stdout | trim not in ['200', '301']

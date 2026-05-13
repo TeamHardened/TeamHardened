@@ -1,0 +1,57 @@
+# Managed by Ansible — do not edit manually.
+# Role: gui | Template: xrdp-sesman.ini.j2
+# Deployed to: /etc/xrdp/sesman.ini
+#
+# xrdp session manager configuration for {{ server_hostname }}.
+# xrdp-sesman creates and manages X11 sessions on behalf of xrdp connections.
+
+[Globals]
+ListenAddress=127.0.0.1   # session manager listens only on loopback; xrdp talks to it locally
+ListenPort=3350
+EnableUserWindowManager=true   # allow users to specify a custom ~/.xsession
+
+[Security]
+# Root login via RDP is explicitly forbidden. Root is the highest-privilege
+# account; requiring a named admin account creates an auditable trail of who
+# initiated a graphical session. Even if root's password were known, this
+# setting prevents xrdp-sesman from creating a root session.
+AllowRootLogin=false
+
+# Maximum failed authentication attempts before session manager disconnects.
+# After 3 failures the connection is closed. fail2ban (if enabled) then bans
+# the source IP after repeated connection attempts.
+MaxLoginRetry=3
+
+# Require the system PAM stack for authentication. This applies the password
+# policy (minimum length, complexity, lockout) from the base role's pam.yml.
+# Without PAMAuthentication, xrdp-sesman uses its own simpler auth — bypass risk.
+PAMAuthentication=true
+PAMSessionManagement=true
+
+[Sessions]
+# Start X11 display numbers at :10 to avoid collision with any existing local
+# display (:0 is the physical console display, if one exists).
+X11DisplayOffset=10
+MaxSessions=10
+
+# Terminate sessions that have been disconnected for more than 2 minutes.
+# This prevents idle sessions from accumulating with active credentials — an
+# attacker who gains physical access to the server cannot reconnect to a
+# session a departing admin left open.
+KillDisconnected=true
+DisconnectedTimeLimit=120   # seconds; 0 = never kill
+
+# Session type: Xorg (uses the real X.Org server). The Xvnc backend is an
+# alternative but adds a VNC layer that is not needed when using xrdp directly.
+Type=Xorg
+
+[Logging]
+LogFile=/var/log/xrdp-sesman.log
+LogLevel=INFO        # INFO captures login/logout; DEBUG is verbose and not needed
+EnableSyslog=true    # also send to syslog for the logging/webhook pipeline
+SyslogLevel=WARNING  # only forward notable events to syslog (not every login tick)
+
+[Xorg]
+# Path to the XFCE session startup script. This is executed as the connecting
+# user when a new session is created — it starts the window manager and panel.
+param=startxfce4

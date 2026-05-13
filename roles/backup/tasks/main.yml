@@ -1,0 +1,38 @@
+---
+# =============================================================================
+# Role: backup — encrypted, deduplicated backups via Restic
+#
+# Restic encrypts all data client-side before it leaves the host. The backup
+# repository is cryptographically opaque: a compromised destination server
+# cannot read any backup data without the passphrase stored in vault/secrets.yml.
+#
+# Set backup_enabled: true in group_vars/all.yml to activate this role.
+# Safe to leave disabled — it is off by default so new hosts are not silently
+# backed up to an unconfigured destination.
+# =============================================================================
+
+- name: Skip backup role (backup_enabled is false)
+  ansible.builtin.meta: end_host
+  when: not backup_enabled | bool
+
+- name: Validate backup_restic_repo is set
+  ansible.builtin.assert:
+    that: backup_restic_repo | length > 0
+    fail_msg: >-
+      backup_restic_repo is empty. Set it to a valid Restic repository URI in
+      group_vars/all.yml. Examples:
+        Local:  /mnt/backup-disk
+        SFTP:   sftp:user@backup-host:/path/to/repo
+        S3:     s3:s3.amazonaws.com/bucket-name
+
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+- name: Install Restic and configure backup directory
+  ansible.builtin.include_tasks: packages.yml
+
+- name: Initialise Restic repository (first run only)
+  ansible.builtin.include_tasks: repository.yml
+
+- name: Deploy systemd backup, prune, and check units
+  ansible.builtin.include_tasks: systemd.yml

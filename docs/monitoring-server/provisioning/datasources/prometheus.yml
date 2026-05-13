@@ -1,0 +1,19 @@
+# Grafana datasource provisioning — Prometheus
+# Automatically configures the Prometheus datasource on first start.
+# Changes made here take effect after: docker compose restart grafana
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    # Grafana reaches Prometheus via the Docker Compose internal network.
+    # Do not use localhost here — that resolves to the Grafana container itself.
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false           # prevent accidental UI edits overwriting provisioning
+    jsonData:
+      timeInterval: "10s"     # matches Prometheus scrape_interval in prometheus.yml
+      queryTimeout: "60s"
+      httpMethod: POST        # POST is more efficient for large queries

@@ -1,0 +1,9 @@
+---
+- name: Restart nullmailer
+  ansible.builtin.systemd:
+    name: nullmailer
+    state: restarted
+
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true

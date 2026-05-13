@@ -1,0 +1,9 @@
+---
+- name: Restart glusterd
+  ansible.builtin.systemd:
+    name: glusterd
+    state: restarted
+
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true

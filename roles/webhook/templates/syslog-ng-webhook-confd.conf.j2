@@ -1,0 +1,211 @@
+# Managed by Ansible — do not edit manually.
+# Role: webhook | Template: syslog-ng-webhook-confd.conf.j2
+# Deployed to: /etc/syslog-ng/conf.d/90-webhook.conf
+#
+# Extends the system syslog-ng daemon with HTTP webhook delivery.
+# References source s_system defined in /etc/syslog-ng/syslog-ng.conf
+# by the logging role — a standardised source name on all supported platforms.
+#
+# Alert routing tiers:
+#   Immediate webhook  — auditd key events, scan findings, CVE alerts,
+#                        pam-generic bans (local escalation, genuinely rare)
+#   Aggregated webhook — sshd/sshd-ddos bans and UFW egress blocks are
+#                        grouped into one notification per
+#                        {{ webhook_grouping_window_seconds }}s window so that
+#                        bot surges produce one ping instead of dozens.
+#                        Nothing is dropped — all events appear in the aggregate.
+#   Email only         — all other sources (digests, low-urgency notices)
+
+# =============================================================================
+# Parsers — aggregate high-volume sources before delivery
+#
+# grouping-by() collects matching messages within a sliding time window and
+# emits a single combined message when the window closes. inject-mode(aggregate-
+# only) suppresses individual forwarding so each event appears exactly once —
+# in the aggregate — rather than being both forwarded individually AND in the
+# aggregate.
+#
+# Available on syslog-ng 3.25+ (all supported target distributions carry
+# at least 3.35).
+# =============================================================================
+
+parser p_aggregate_fail2ban {
+    grouping-by(
+        # Group by jail name extracted from "[sshd] Ban …" messages.
+        # All bans from the same jail within the window become one notification.
+        key("$(replace-delimiter ' ' '_' '$(extract-content ${MSG} delimiters([) enddelimiters(]))')")
+        trigger(match(" Ban " value("MESSAGE")))
+        timeout({{ webhook_grouping_window_seconds }})
+        aggregate(
+            value("MESSAGE"
+                "$(list-count $(context-values ${MSG})) fail2ban bans in the last {{ webhook_grouping_window_seconds }}s on {{ server_hostname }}: $(context-values ${MSG})")
+            value("PROGRAM" "fail2ban-aggregate")
+        )
+        inject-mode(aggregate-only)
+    );
+};
+
+parser p_aggregate_ufw {
+    grouping-by(
+        key("ufw_egress")
+        trigger(match("[UFW BLOCK]" value("MESSAGE")))
+        timeout({{ webhook_grouping_window_seconds }})
+        aggregate(
+            value("MESSAGE"
+                "$(list-count $(context-values ${MSG})) UFW egress blocks in the last {{ webhook_grouping_window_seconds }}s on {{ server_hostname }}")
+            value("PROGRAM" "ufw-aggregate")
+        )
+        inject-mode(aggregate-only)
+    );
+};
+
+# =============================================================================
+# Filters
+# =============================================================================
+
+filter f_webhook_auditd {
+    # local6 is the audisp-syslog facility for auditd events. Only keys that
+    # indicate active intrusion or policy violation are forwarded — routine
+    # syscall and file-access events would flood the channel.
+    facility(local6) and (
+        message("key=\"identity\"")      or  # user/group account changes
+        message("key=\"sudoers\"")       or  # sudoers file modification
+        message("key=\"pam\"")           or  # PAM config changes
+        message("key=\"sshd-config\"")   or  # sshd_config modification
+        message("key=\"kernel-module\"") or  # insmod/rmmod/modprobe
+        message("key=\"privileged\"")    or  # SUID/SGID binary execution
+        message("key=\"useradd\"")       or  # useradd command
+        message("key=\"userdel\"")       or  # userdel command
+        message("key=\"usermod\"")           # usermod command
+    );
+};
+
+filter f_webhook_fail2ban_immediate {
+    # Only pam-generic bans reach the webhook immediately — these indicate a
+    # local privilege escalation attempt, which is genuinely rare and warrants
+    # an instant notification.
+    # sshd and sshd-ddos bans are routed through p_aggregate_fail2ban instead
+    # (one aggregated notification per window rather than per-ban noise).
+    match("fail2ban" value("PROGRAM") type("substring")) and
+    message(" Ban ") and
+    message("[pam-generic]");
+};
+
+filter f_webhook_fail2ban_aggregate {
+    # sshd and sshd-ddos bans — routed through the grouping-by() aggregator.
+    match("fail2ban" value("PROGRAM") type("substring")) and
+    message(" Ban ") and
+    (message("[sshd]") or message("[sshd-ddos]"));
+};
+
+filter f_webhook_scan {
+    # Security scan scripts call `logger -t <tag> -p daemon.crit` when findings
+    # are detected. Email delivers the full report; this is a quick syslog-based
+    # notification for the webhook channel.
+    #   security-scan — weekly-security-scan.sh (rootkit, malware)
+    #   cve-scanner   — cve-scan.sh (SBOM CVE alert, new findings only)
+    program("security-scan") or
+    program("cve-scanner");
+};
+
+filter f_webhook_ufw_egress {
+    # Blocked outbound packets logged by UFW via iptables LOG target.
+    # Routed through p_aggregate_ufw — one notification per window.
+    facility(kern) and
+    message("[UFW BLOCK]") and
+    match("OUT=[^ ]" value("MESSAGE") type("pcre"));
+};
+
+# =============================================================================
+# Destinations
+# =============================================================================
+
+{% for target in webhook_targets %}
+destination d_webhook_{{ loop.index }} {
+    # Target: {{ target.name }} (type: {{ target.type }})
+    http(
+        url("{{ target.url }}")
+        method("POST")
+        headers("Content-Type: application/json")
+
+{% if target.type == "slack" %}
+        # Slack Incoming Webhook — `text` field is required.
+        # Hostname prefix makes multi-host deployments immediately identifiable
+        # without opening the full message.
+        body("$(format-json --pair text=[{{ server_hostname }}] ${MSG})")
+{% elif target.type == "discord" %}
+        # Discord Webhook — `content` field is required.
+        body("$(format-json --pair content=[{{ server_hostname }}] ${MSG})")
+{% else %}
+        # Generic format — flat JSON with standard syslog fields.
+        body("$(format-json --pair hostname={{ server_hostname }} --pair program=${PROGRAM} --pair facility=${FACILITY} --pair level=${LEVEL} --pair message=${MSG} --pair timestamp=${ISODATE})")
+{% endif %}
+        timeout({{ webhook_timeout_seconds }})
+        workers(1)
+        batch-lines(1)
+        persist-name("webhook_{{ loop.index }}_{{ target.name | replace(' ', '_') }}")
+    );
+};
+{% endfor %}
+
+# =============================================================================
+# Routing — four separate log paths so aggregation applies only where needed
+# =============================================================================
+
+{% if webhook_targets | length > 0 %}
+
+# Path 1: auditd and scan findings — immediate, no aggregation
+log {
+    source(s_system);
+    filter(f_webhook_auditd);
+{% for target in webhook_targets %}
+    destination(d_webhook_{{ loop.index }});
+{% endfor %}
+    flags(flow-control);
+};
+
+log {
+    source(s_system);
+    filter(f_webhook_scan);
+{% for target in webhook_targets %}
+    destination(d_webhook_{{ loop.index }});
+{% endfor %}
+    flags(flow-control);
+};
+
+# Path 2: pam-generic bans — immediate (local escalation, rare)
+log {
+    source(s_system);
+    filter(f_webhook_fail2ban_immediate);
+{% for target in webhook_targets %}
+    destination(d_webhook_{{ loop.index }});
+{% endfor %}
+    flags(flow-control);
+};
+
+# Path 3: sshd/sshd-ddos bans — aggregated into one notification per window
+log {
+    source(s_system);
+    filter(f_webhook_fail2ban_aggregate);
+    parser(p_aggregate_fail2ban);
+{% for target in webhook_targets %}
+    destination(d_webhook_{{ loop.index }});
+{% endfor %}
+    flags(flow-control);
+};
+
+# Path 4: UFW egress blocks — aggregated into one notification per window
+log {
+    source(s_system);
+    filter(f_webhook_ufw_egress);
+    parser(p_aggregate_ufw);
+{% for target in webhook_targets %}
+    destination(d_webhook_{{ loop.index }});
+{% endfor %}
+    flags(flow-control);
+};
+
+{% else %}
+# No webhook_targets configured — no routing rules generated.
+# Set webhook_targets in group_vars/all.yml to activate delivery.
+{% endif %}

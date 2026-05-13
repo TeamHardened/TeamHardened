@@ -1,0 +1,224 @@
+---
+# =============================================================================
+# Role: users — administrator account lifecycle
+#
+# Manages three states for every entry in admin_users:
+#
+#   Active (suspended omitted or false):
+#     - Account exists with fixed UID, login shell, admin group memberships
+#     - SSH authorized_keys installed in exclusive mode (unlisted keys removed)
+#
+#   Suspended (suspended: true):
+#     - Account exists (UID preserved for audit trail and GlusterFS ownership)
+#     - Shell set to /sbin/nologin — interactive login blocked
+#     - Password locked — password auth blocked
+#     - Supplementary groups cleared — sudo and project access revoked
+#     - authorized_keys removed — SSH key auth blocked
+#     - DO NOT delete the account or reassign the UID: doing so on a
+#       GlusterFS cluster transfers file ownership to whoever next receives
+#       that UID, silently granting them access to the old admin's data.
+# =============================================================================
+
+# =============================================================================
+# Groups
+# Both groups are created here (users role) rather than in the docker role
+# so they exist during bootstrap before Docker is installed. The docker role
+# also creates docker-projects as a defensive no-op.
+# =============================================================================
+
+- name: Create admin group ({{ admin_group }})
+  ansible.builtin.group:
+    name: "{{ admin_group }}"
+    state: present
+
+- name: Create docker-projects group ({{ docker_projects_group }})
+  ansible.builtin.group:
+    name: "{{ docker_projects_group }}"
+    state: present
+
+# =============================================================================
+# UID validation
+# UIDs must be defined, unique, and never reused. These asserts fail early
+# so the operator knows about a configuration mistake before any accounts
+# are created or modified.
+# =============================================================================
+
+- name: Assert every admin_users entry has a uid field
+  ansible.builtin.assert:
+    that: item.uid is defined
+    fail_msg: >-
+      admin_users entry '{{ item.name }}' is missing a required 'uid' field.
+      Set a unique uid ({{ admin_uid_start }}–{{ admin_uid_start + 49 }})
+      and never change it after the account is created.
+  loop: "{{ admin_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Assert no duplicate UIDs in admin_users
+  ansible.builtin.assert:
+    that: >-
+      (admin_users | map(attribute='uid') | list | length) ==
+      (admin_users | map(attribute='uid') | list | unique | length)
+    fail_msg: >-
+      Duplicate UIDs found in admin_users. Each entry must have a unique uid.
+      Check group_vars/all.yml for entries sharing the same uid value.
+
+# =============================================================================
+# Categorise users
+# Pre-filter the list once so subsequent tasks loop over the right subset
+# without repeating the filter logic. An entry with no 'suspended' key is
+# treated as active — the operator only needs to add suspended: true when
+# revoking access.
+# =============================================================================
+
+- name: Categorise active and suspended admin users
+  ansible.builtin.set_fact:
+    _active_users: "{{ admin_users | rejectattr('suspended', 'equalto', true) | list }}"
+    _suspended_users: "{{ admin_users | selectattr('suspended', 'equalto', true) | list }}"
+
+# =============================================================================
+# Determine the sudo group name
+# Debian/Ubuntu use 'sudo'; RHEL and SUSE use 'wheel'. Set once as a fact
+# rather than repeating the conditional in every task.
+# =============================================================================
+
+- name: Set sudo group name for this OS family
+  ansible.builtin.set_fact:
+    _sudo_group: "{{ 'sudo' if ansible_os_family == 'Debian' else 'wheel' }}"
+
+# =============================================================================
+# Active accounts
+# append: true — add to groups without removing any already-present
+# memberships (e.g. the 'docker' group added later by the docker role).
+# Using append: false would remove docker group membership on every re-run
+# of the users role unless docker is also listed here, creating a dependency
+# on execution order.
+# =============================================================================
+
+- name: Create active admin accounts
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    uid: "{{ item.uid }}"
+    comment: "{{ item.comment | default('') }}"
+    groups:
+      - "{{ admin_group }}"
+      - "{{ docker_projects_group }}"
+      - "{{ _sudo_group }}"
+    append: true
+    shell: /bin/bash
+    state: present
+    create_home: true
+  loop: "{{ _active_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# exclusive: true removes any keys in authorized_keys that are not in this
+# list. This ensures a key rotation (removing an old key from admin_users)
+# takes effect immediately on the next playbook run without requiring the
+# operator to manually edit the remote authorized_keys file.
+- name: Install SSH authorized keys for active admins (exclusive)
+  ansible.posix.authorized_key:
+    user: "{{ item.name }}"
+    key: "{{ item.ssh_public_key }}"
+    exclusive: true
+    state: present
+  loop: "{{ _active_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# =============================================================================
+# Suspended accounts
+# Three separate tasks because each revokes a different access vector.
+# All three must succeed for an account to be fully suspended.
+# =============================================================================
+
+# /sbin/nologin prints a message and exits immediately, blocking interactive
+# SSH sessions even if a key somehow remained valid. password_lock prepends
+# '!' to the shadow password field, blocking password auth (belt-and-suspenders
+# since password auth should already be disabled in sshd_config).
+- name: Lock suspended admin accounts (shell + password)
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    shell: /sbin/nologin
+    password_lock: true
+    state: present    # keep the account — do not delete (preserves UID)
+  loop: "{{ _suspended_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Remove from all supplementary groups. groups: "" with append: false sets
+# the supplementary group list to empty, revoking sudo and project access.
+# The account's primary group (named after the user) is unaffected.
+- name: Remove suspended admins from all supplementary groups
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    groups: ""
+    append: false
+    state: present
+  loop: "{{ _suspended_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Remove the authorized_keys file entirely rather than clearing it. An empty
+# file and a missing file have the same effect for SSH, but removing it is
+# cleaner and leaves no artifact that could be accidentally repopulated.
+- name: Revoke SSH authorized keys for suspended admins
+  ansible.builtin.file:
+    path: "/home/{{ item.name }}/.ssh/authorized_keys"
+    state: absent
+  loop: "{{ _suspended_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# =============================================================================
+# Root hardening
+# Locking the root password forces all privilege escalation through sudo,
+# which is logged. Direct root login via password is then impossible even if
+# PermitRootLogin were accidentally re-enabled in sshd_config.
+# =============================================================================
+
+- name: Lock root password (force all privilege escalation through sudo)
+  ansible.builtin.user:
+    name: root
+    password_lock: true
+
+# =============================================================================
+# Sudo configuration
+# Deploy a sudoers fragment for the admin group with full I/O logging.
+# validate: runs visudo -cf against the file before placing it — a syntax
+# error in the template would otherwise lock all admins out of sudo.
+# =============================================================================
+
+- name: Create sudo I/O log directory
+  ansible.builtin.file:
+    path: /var/log/sudo-io
+    state: directory
+    owner: root
+    group: root
+    # 0700: only root can read sudo I/O logs. Admins can see their own
+    # session logs via sudo itself, but cannot access other admins' logs.
+    mode: "0700"
+
+- name: Deploy sudoers fragment for admin group
+  ansible.builtin.template:
+    src: sudoers_admins.j2
+    dest: /etc/sudoers.d/admins
+    owner: root
+    group: root
+    mode: "0440"    # sudoers files must be read-only, no world access
+    validate: "visudo -cf %s"
+
+# =============================================================================
+# Shell profile
+# Deployed to /etc/profile.d/ so it applies to every login shell without
+# per-user file management. The profile gates its settings on admin group
+# membership so it is harmless if sourced by a non-admin account.
+# =============================================================================
+
+- name: Deploy admin shell profile (umask, history settings)
+  ansible.builtin.template:
+    src: admin_profile.j2
+    dest: /etc/profile.d/admin-env.sh
+    owner: root
+    group: root
+    mode: "0644"    # world-readable is correct for profile.d scripts

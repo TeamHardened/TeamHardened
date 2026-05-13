@@ -1,0 +1,33 @@
+---
+# =============================================================================
+# Initialise the Restic repository — idempotent.
+#
+# `restic snapshots` exits 0 on a valid, accessible repository and non-zero
+# when the repository does not exist or cannot be opened. This makes it a
+# reliable guard: we only run `restic init` when the repository is absent.
+#
+# IMPORTANT: if the repository exists but the passphrase is wrong, `restic
+# snapshots` also exits non-zero. In that case, `restic init` would fail with
+# "repository already exists" — a clear error that does not cause data loss.
+# =============================================================================
+
+- name: Check whether Restic repository is already initialised
+  ansible.builtin.command: restic snapshots
+  environment:
+    RESTIC_REPOSITORY: "{{ backup_restic_repo }}"
+    RESTIC_PASSWORD_FILE: /etc/restic/password
+    AWS_ACCESS_KEY_ID: "{{ vault_backup_aws_access_key_id | default('') }}"
+    AWS_SECRET_ACCESS_KEY: "{{ vault_backup_aws_secret_access_key | default('') }}"
+  register: restic_check
+  changed_when: false
+  failed_when: false    # non-zero means "not initialised" — handled below
+
+- name: Initialise Restic repository (first run only)
+  ansible.builtin.command: restic init
+  environment:
+    RESTIC_REPOSITORY: "{{ backup_restic_repo }}"
+    RESTIC_PASSWORD_FILE: /etc/restic/password
+    AWS_ACCESS_KEY_ID: "{{ vault_backup_aws_access_key_id | default('') }}"
+    AWS_SECRET_ACCESS_KEY: "{{ vault_backup_aws_secret_access_key | default('') }}"
+  when: restic_check.rc != 0
+  changed_when: true

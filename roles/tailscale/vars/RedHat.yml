@@ -1,0 +1,16 @@
+---
+# Package repository configuration for RHEL-family distributions
+# (Rocky Linux 9, AlmaLinux 9).
+#
+# Tailscale provides a .repo file that dnf/yum can consume directly. The file
+# contains the baseurl and GPG key URL; dnf will import the key automatically
+# when enabled: true and gpgcheck: true are set. The RHEL 9 repo is
+# compatible with Rocky Linux 9 and AlmaLinux 9, which are RHEL 9 rebuilds.
+
+# URL of Tailscale's .repo file for RHEL 9.
+# Using the upstream .repo file avoids hardcoding the baseurl and GPG key URL
+# here — if Tailscale changes either, the .repo file is the authoritative source.
+tailscale_rhel_repo_url: "https://pkgs.tailscale.com/stable/rhel/9/tailscale.repo"
+
+tailscale_package: tailscale
+tailscale_service: tailscaled

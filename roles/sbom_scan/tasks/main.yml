@@ -1,0 +1,93 @@
+---
+# =============================================================================
+# Role: sbom_scan — software bill of materials generation and CVE alerting
+#
+# Installs trivy on each managed host, generates a CycloneDX SBOM from all
+# installed OS packages, and scans it against CVE databases on a weekly
+# schedule. CRITICAL and HIGH findings trigger immediate email + webhook alerts.
+# MEDIUM findings are bundled in the same weekly report.
+#
+# Unlike static application dependency scanners, trivy reads the OS package
+# manager database at runtime, producing an SBOM that reflects what is actually
+# installed — not just what the playbook intends to install.
+#
+# Trivy uses distro-specific OVAL data (Debian Security Tracker, RHEL OVAL,
+# Ubuntu Security Notices, SUSE OVAL), which correctly accounts for security
+# patches backported by the distribution vendor. This eliminates the false
+# positives that NVD-only scanners produce against distro-packaged software.
+#
+# Check scan history:
+#   journalctl -u cve-scan.service
+#   cat /var/log/cve-scan.log
+# Run manually:
+#   /usr/local/sbin/cve-scan.sh both
+# =============================================================================
+
+- name: Skip sbom_scan role (sbom_scan_enabled is false)
+  ansible.builtin.meta: end_host
+  when: not sbom_scan_enabled | bool
+
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+- name: Install trivy
+  ansible.builtin.include_tasks: install.yml
+
+- name: Create SBOM storage directory
+  ansible.builtin.file:
+    path: "{{ sbom_scan_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+  # 0750: root-only access. The SBOM enumerates every installed package and
+  # version — a detailed inventory for an attacker performing recon. Keep it
+  # root-readable only.
+
+- name: Deploy CVE scan script
+  ansible.builtin.template:
+    src: cve-scan.sh.j2
+    dest: /usr/local/sbin/cve-scan.sh
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Deploy cve-scan systemd service unit
+  ansible.builtin.template:
+    src: cve-scan.service.j2
+    dest: /etc/systemd/system/cve-scan.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Deploy cve-scan systemd timer unit
+  ansible.builtin.template:
+    src: cve-scan.timer.j2
+    dest: /etc/systemd/system/cve-scan.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Enable and start cve-scan timer
+  ansible.builtin.systemd:
+    name: cve-scan.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Configure logrotate for CVE scan log
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/cve-scan
+    content: |
+      /var/log/cve-scan.log {
+          weekly
+          rotate 12
+          compress
+          missingok
+          notifempty
+      }
+    owner: root
+    group: root
+    mode: "0644"

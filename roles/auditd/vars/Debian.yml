@@ -1,0 +1,37 @@
+---
+# OS-specific variables for the auditd role on Debian 12 and Ubuntu.
+
+# Package that provides the auditd daemon itself — the core audit event
+# collection and logging engine.
+auditd_package: auditd
+
+# Package that provides audisp (audit dispatcher) plugins, including the
+# syslog plugin that forwards audit events to rsyslog. Without this package
+# the audisp-syslog plugin binary and its default config do not exist on disk.
+auditd_plugins_package: audispd-plugins
+
+# Path to the audisp-syslog plugin configuration file.
+# On Debian/Ubuntu, newer versions of auditd (>= 3.0) store plugin configs
+# under /etc/audit/plugins.d/. This is the standard location for both
+# Debian 12 (auditd 3.0.x) and Ubuntu 22.04+.
+auditd_syslog_plugin_conf: /etc/audit/plugins.d/syslog.conf
+
+# Directory that contains audit rules fragments. augenrules reads all *.rules
+# files from this directory and merges them into a single rule set.
+auditd_rules_dir: /etc/audit/rules.d
+
+# Full path where the hardening rules file will be deployed.
+auditd_rules_file: /etc/audit/rules.d/hardening.rules
+
+# Main auditd configuration file path.
+auditd_conf_file: /etc/audit/auditd.conf
+
+# Name of the auditd systemd service unit.
+auditd_service: auditd
+
+# Whether the augenrules utility is available on this distro. augenrules is
+# the preferred way to load rules because it merges all *.rules fragments
+# from /etc/audit/rules.d/ and compiles them into a single validated set
+# before sending to the kernel. It is present on Debian/Ubuntu when auditd
+# >= 2.8 is installed (which is true for Debian 12 and Ubuntu 22.04+).
+auditd_has_augenrules: true

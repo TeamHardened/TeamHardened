@@ -1,0 +1,144 @@
+---
+# =============================================================================
+# Role: tailscale — WireGuard-based mesh VPN using Tailscale
+#
+# What this role does, in order:
+#   1. Guards on tailscale_enabled — skips the entire role when false
+#   2. Loads per-OS-family package and repository variables
+#   3. Installs the Tailscale package and starts the tailscaled daemon
+#   4. Authenticates this host with the tailnet (idempotent — only runs when needed)
+#   5. Opens the tailscale0 interface in UFW (trust the interface, not individual ports)
+#   6. Opens UDP port 41641 for Tailscale's WireGuard tunnel
+#   7. Displays a reminder about Tailscale SSH if tailscale_ssh is enabled
+#
+# Why this role exists:
+#   Without Tailscale, admin tools (Prometheus, Grafana, internal APIs) must
+#   either be exposed to the public internet (increases attack surface) or
+#   accessed via SSH port-forwarding (operational friction). Tailscale gives
+#   every enrolled host a stable 100.x.x.x IP reachable by all tailnet members
+#   without opening any public firewall ports — access control is enforced by
+#   Tailscale's coordination server and WireGuard cryptography.
+#
+# Prerequisites:
+#   - vault_tailscale_authkey must be set in vault/secrets.yml
+#   - UFW must be active (firewall role must have run first)
+#   - See roles/tailscale/README.md for setup instructions
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Guard: skip this role entirely when Tailscale is not wanted
+#
+# Many hosts do not need Tailscale, and this role should be a no-op for them.
+# `meta: end_host` stops processing for the current host only; other hosts in
+# the inventory continue normally. This is the correct mechanism for a
+# per-host feature flag in a multi-host play.
+# -----------------------------------------------------------------------------
+- name: Skip Tailscale role (tailscale_enabled is false)
+  ansible.builtin.meta: end_host
+  when: not (tailscale_enabled | bool)
+
+# -----------------------------------------------------------------------------
+# Load per-OS-family variables
+#
+# Each vars/ file defines the package name, service name, and repository
+# URLs appropriate for that distribution family. Loading them here keeps
+# the install and configure tasks clean of if/when blocks for every distro.
+# ansible_os_family values: Debian, RedHat, Suse
+# -----------------------------------------------------------------------------
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+# -----------------------------------------------------------------------------
+# Install Tailscale
+#
+# Installs the Tailscale package from the official Tailscale repository and
+# starts the tailscaled daemon. See tasks/install.yml for per-distro details.
+# -----------------------------------------------------------------------------
+- name: Install Tailscale
+  ansible.builtin.include_tasks: install.yml
+
+# -----------------------------------------------------------------------------
+# Configure Tailscale
+#
+# Authenticates with the tailnet (if not already done) and displays the
+# resulting tailnet IP address. See tasks/configure.yml for the idempotency
+# guard and full command details.
+# -----------------------------------------------------------------------------
+- name: Configure Tailscale
+  ansible.builtin.include_tasks: configure.yml
+
+# -----------------------------------------------------------------------------
+# Firewall: trust the tailscale0 interface
+#
+# WHY a single interface rule rather than per-port rules:
+#
+#   Tailscale uses WireGuard, a modern VPN protocol that provides mutual
+#   cryptographic authentication. Every packet arriving on the tailscale0
+#   interface has been decrypted by WireGuard using the sender's node key.
+#   Node keys are issued by Tailscale's coordination server — only devices
+#   that have authenticated with your tailnet (and have not been removed from
+#   it) possess a valid key.
+#
+#   This means the tailscale0 interface provides a stronger access control
+#   guarantee than IP-based firewall rules: an attacker cannot spoof a source
+#   IP and appear to be a tailnet member without also holding a valid private
+#   node key. Opening the entire interface therefore does not weaken the
+#   security model — Tailscale's PKI is already enforcing it.
+#
+#   Per-port rules on tailscale0 would add operational friction without any
+#   meaningful security benefit: all tailnet members are already trusted peers
+#   who were explicitly added to your tailnet.
+# -----------------------------------------------------------------------------
+- name: Allow all inbound traffic on Tailscale interface (authenticated and encrypted by Tailscale)
+  community.general.ufw:
+    rule: allow
+    interface: tailscale0
+    direction: in
+    comment: "Tailscale VPN — WireGuard-encrypted, identity-verified by Tailscale"
+  # Only devices enrolled in your tailnet can send traffic on tailscale0.
+  # Tailscale's coordination server issues node keys; packets from unknown keys
+  # are silently dropped by the WireGuard kernel module before they even reach
+  # UFW. This UFW rule exists to let that already-authenticated traffic through,
+  # not to perform its own access control.
+
+# -----------------------------------------------------------------------------
+# Firewall: allow the WireGuard UDP port
+#
+# Tailscale's WireGuard tunnel uses UDP port 41641 by default. This is the
+# port that peer devices use to initiate the encrypted tunnel to this host.
+# Without this rule, peers cannot establish direct connections and must relay
+# through Tailscale's DERP (Designated Encrypted Relay for Packets) servers,
+# which increases latency. Opening 41641/udp restores direct peer-to-peer
+# connections and is safe because WireGuard authenticates all packets
+# cryptographically — non-tailnet traffic is silently discarded.
+# -----------------------------------------------------------------------------
+- name: Allow Tailscale WireGuard UDP port 41641
+  community.general.ufw:
+    rule: allow
+    port: "41641"
+    proto: udp
+    comment: "Tailscale WireGuard tunnel — enables direct peer connections (avoids DERP relay)"
+  # WireGuard ignores packets from unknown peers (those lacking a valid node key)
+  # at the protocol level. This rule does not expose any service — it only allows
+  # Tailscale's WireGuard handshakes to reach the kernel module.
+
+# -----------------------------------------------------------------------------
+# Informational: remind the operator about Tailscale SSH setup
+#
+# Tailscale SSH (--ssh flag in tailscale up) replaces PAM/key-based SSH auth
+# with Tailscale's identity provider. It requires ACL configuration in the
+# Tailscale admin console BEFORE enabling, otherwise no one can SSH in.
+# This task reminds the operator to complete that setup.
+# -----------------------------------------------------------------------------
+- name: Display Tailscale SSH reminder
+  ansible.builtin.debug:
+    msg:
+      - "IMPORTANT: tailscale_ssh is enabled."
+      - "Before SSHing to this host via Tailscale SSH, configure an SSH ACL"
+      - "in the Tailscale admin console at https://login.tailscale.com/admin/acls"
+      - "to grant your user/device access. Without an ACL, Tailscale SSH will"
+      - "reject all connections. See roles/tailscale/README.md for instructions."
+  when: tailscale_ssh | bool
+  # Tailscale SSH is a powerful feature but easy to misconfigure. An operator
+  # who enables tailscale_ssh without setting up ACLs will find themselves locked
+  # out of the host. This reminder fires on every run when tailscale_ssh is true.

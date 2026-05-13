@@ -1,0 +1,13 @@
+[Unit]
+Description=BunkerWeb auto-update timer
+
+[Timer]
+OnCalendar={{ bunkerweb_auto_update_schedule }}
+# If the host was down when the timer was due, run once on next boot.
+Persistent=true
+# Spread start time randomly within 10 minutes to avoid thundering-herd
+# pulls from multiple hosts hitting the registry simultaneously.
+RandomizedDelaySec=600
+
+[Install]
+WantedBy=timers.target

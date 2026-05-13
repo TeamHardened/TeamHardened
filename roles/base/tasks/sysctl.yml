@@ -1,0 +1,86 @@
+---
+# Deploy kernel hardening parameters as a drop-in file in /etc/sysctl.d/.
+# Named 99-hardening.conf so it loads last (after vendor defaults in
+# 10-*.conf), ensuring these settings take precedence over any less-restrictive
+# distribution defaults.
+- name: Deploy sysctl hardening configuration
+  ansible.builtin.template:
+    src: sysctl-hardening.conf.j2
+    dest: /etc/sysctl.d/99-hardening.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+# Apply settings immediately without waiting for a reboot.
+# sysctl --system reads /etc/sysctl.conf and all /etc/sysctl.d/*.conf files
+# in lexicographic order and applies them to the running kernel.
+- name: Apply sysctl settings immediately
+  ansible.builtin.command: sysctl --system
+  changed_when: false
+
+# =============================================================================
+# Core dump restriction
+#
+# Core dumps are memory snapshots written to disk when a process crashes.
+# They can contain sensitive data: authentication tokens, private keys,
+# database connection strings, or any other data that was in memory.
+# A core dump file written to a world-readable path (e.g. /tmp) exposes
+# this data to any local user.
+#
+# fs.suid_dumpable = 0 (in sysctl-hardening.conf.j2) prevents SUID processes
+# from dumping. The tasks below extend this to ALL processes via PAM limits
+# and the systemd service manager, providing defence-in-depth.
+# =============================================================================
+
+- name: Restrict core dumps for all users (PAM limits)
+  ansible.builtin.copy:
+    dest: /etc/security/limits.d/no-core-dumps.conf
+    content: |
+      # Managed by Ansible (base role)
+      # hard core 0: the absolute maximum — users cannot raise their own
+      # core dump size limit above 0 regardless of soft limit settings.
+      # This applies to all PAM-authenticated sessions (SSH, su, login).
+      *    soft    core    0
+      *    hard    core    0
+      root soft    core    0
+      root hard    core    0
+    owner: root
+    group: root
+    mode: "0644"
+
+# The limits.d file above covers PAM-authenticated sessions. This profile.d
+# script covers shells started outside of PAM (sudo -s, exec sh, cron jobs).
+- name: Restrict core dumps for interactive sessions (profile.d)
+  ansible.builtin.copy:
+    dest: /etc/profile.d/no-core-dumps.sh
+    content: |
+      # Managed by Ansible (base role)
+      # Supplement to /etc/security/limits.d/no-core-dumps.conf
+      ulimit -c 0 2>/dev/null || true
+    owner: root
+    group: root
+    mode: "0644"
+
+# Disable core dumps in the systemd service manager. This prevents any daemon
+# managed by systemd (web servers, databases, Docker) from writing core dumps.
+# DefaultLimitCORE=0 overrides the compiled-in default for every unit.
+- name: Create systemd configuration drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Disable core dumps in systemd service manager
+  ansible.builtin.copy:
+    dest: /etc/systemd/system.conf.d/no-core-dumps.conf
+    content: |
+      # Managed by Ansible (base role)
+      # Disable core dumps for all systemd-managed services.
+      [Manager]
+      DefaultLimitCORE=0
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon

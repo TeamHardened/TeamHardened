@@ -1,0 +1,121 @@
+---
+# =============================================================================
+# Configure TLS-encrypted remote syslog forwarding via syslog-ng.
+#
+# This task file is a no-op when syslog_remote_host is empty. Set it in
+# group_vars/all.yml to activate forwarding.
+#
+# Architecture:
+#   syslog-ng's native TLS destination driver handles the TLS handshake,
+#   certificate verification, and encrypted I/O. No separate module package
+#   is required (unlike rsyslog's gtls driver). A disk-backed queue ensures
+#   no messages are lost during network outages or syslog-ng restarts.
+#
+# TLS verification:
+#   vault_syslog_ca_cert is the CA certificate that syslog-ng uses to verify
+#   the remote server's identity. Without this, a rogue host presenting a
+#   self-signed cert could silently absorb the log stream.
+#
+# Mutual TLS (optional):
+#   When syslog_mtls_enabled: true the client also presents a certificate
+#   (vault_syslog_client_cert + vault_syslog_client_key), allowing the server
+#   to authenticate this host. Recommended for SIEM environments that restrict
+#   accepted clients by certificate.
+# =============================================================================
+
+- name: Configure TLS remote syslog forwarding
+  when: syslog_remote_host | default('') | length > 0
+  block:
+
+    # -------------------------------------------------------------------------
+    # Create the disk queue directory.
+    # syslog-ng writes queued messages here when the remote server is
+    # unreachable. Mode 0700 prevents other users from reading queued log
+    # data (which may contain sensitive auth and auditd events).
+    # -------------------------------------------------------------------------
+    - name: Create syslog-ng disk queue directory
+      ansible.builtin.file:
+        path: "{{ syslog_queue_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    # -------------------------------------------------------------------------
+    # Deploy the CA certificate.
+    # syslog-ng uses this cert to verify the remote server's TLS identity.
+    # Mode 0640 + syslog_group allows the syslog-ng daemon to read it without
+    # exposing it to unprivileged users.
+    # -------------------------------------------------------------------------
+    - name: Deploy CA certificate for remote syslog TLS verification
+      ansible.builtin.copy:
+        content: "{{ vault_syslog_ca_cert }}"
+        dest: /etc/syslog-ng/syslog-ca.pem
+        owner: root
+        group: "{{ syslog_group }}"
+        mode: "0640"
+      notify: Restart syslog-ng
+      no_log: true
+
+    # -------------------------------------------------------------------------
+    # Mutual TLS — client certificate and key (optional).
+    # -------------------------------------------------------------------------
+    - name: Deploy client certificate for mutual TLS
+      ansible.builtin.copy:
+        content: "{{ vault_syslog_client_cert }}"
+        dest: /etc/syslog-ng/syslog-client.pem
+        owner: root
+        group: "{{ syslog_group }}"
+        mode: "0640"
+      notify: Restart syslog-ng
+      no_log: true
+      when: syslog_mtls_enabled | bool
+
+    - name: Deploy client private key for mutual TLS
+      ansible.builtin.copy:
+        content: "{{ vault_syslog_client_key }}"
+        dest: /etc/syslog-ng/syslog-client-key.pem
+        owner: root
+        group: "{{ syslog_group }}"
+        mode: "0600"
+      notify: Restart syslog-ng
+      no_log: true
+      when: syslog_mtls_enabled | bool
+
+    - name: Remove client certificate when mutual TLS is disabled
+      ansible.builtin.file:
+        path: /etc/syslog-ng/syslog-client.pem
+        state: absent
+      when: not syslog_mtls_enabled | bool
+
+    - name: Remove client private key when mutual TLS is disabled
+      ansible.builtin.file:
+        path: /etc/syslog-ng/syslog-client-key.pem
+        state: absent
+      when: not syslog_mtls_enabled | bool
+
+    # -------------------------------------------------------------------------
+    # Deploy the syslog-ng remote forwarding conf.d drop-in.
+    # Placed at 50-remote.conf so it loads after the webhook drop-in (90-)
+    # is evaluated but before any site-local overrides. The numeric prefix
+    # controls load order within conf.d.
+    # -------------------------------------------------------------------------
+    - name: Deploy syslog-ng TLS remote forwarding configuration
+      ansible.builtin.template:
+        src: syslog-ng-remote.conf.j2
+        dest: /etc/syslog-ng/conf.d/50-remote.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart syslog-ng
+
+# When syslog_remote_host is empty, remove any previously deployed config so
+# a "disable forwarding" change takes immediate effect without leaving an
+# orphaned conf.d file that would cause syslog-ng to attempt connections to
+# a host that is no longer intended to receive logs.
+- name: Remove remote syslog config when forwarding is disabled
+  ansible.builtin.file:
+    path: /etc/syslog-ng/conf.d/50-remote.conf
+    state: absent
+  when: syslog_remote_host | default('') | length == 0
+  notify: Restart syslog-ng

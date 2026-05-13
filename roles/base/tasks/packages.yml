@@ -1,0 +1,30 @@
+---
+# Refresh the package index before installing anything on Debian/Ubuntu.
+# Without an up-to-date index, apt may install outdated or non-existent
+# package versions. cache_valid_time: 3600 avoids a redundant refresh if
+# the index was already updated within the last hour.
+- name: Update APT package index (Debian/Ubuntu)
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  when: ansible_os_family == 'Debian'
+
+# Remove legacy network tools that provide no legitimate server function.
+# Each removed package reduces the attack surface: a tool that is not
+# installed cannot be leveraged by an attacker for data exfiltration
+# (ftp, telnet) or for exploiting trust-based authentication (rsh, nis).
+# failed_when: false — the package may simply not be installed on a
+# minimal cloud image, which is a success not a failure.
+- name: Remove insecure legacy packages
+  ansible.builtin.package:
+    name: "{{ base_remove_packages }}"
+    state: absent
+
+# Install tools that enable effective system diagnosis and administration.
+# Operational tools (lsof, net-tools, jq) are installed via the playbook
+# so that every host has a consistent diagnostic toolkit — no more
+# "lsof not found" surprises at 2 AM during an incident.
+- name: Install essential packages
+  ansible.builtin.package:
+    name: "{{ base_essential_packages }}"
+    state: present

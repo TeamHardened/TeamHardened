@@ -1,0 +1,251 @@
+#!/bin/bash
+# /usr/local/sbin/docker-stack-update.sh
+# Periodic auto-update for Docker Swarm stacks.
+# Pulls the latest compose file and images, re-deploys the stack, then polls
+# until all service replicas converge (rolling updates are handled by Swarm's
+# own update_config). Rolls back via `docker service rollback` if convergence
+# fails, then polls again to confirm rollback health.
+# Managed by Ansible (docker role) — do not edit manually.
+
+set -euo pipefail
+
+ALERT_EMAIL="{{ alert_email }}"
+FROM_EMAIL="{{ from_email }}"
+HOSTNAME_FQDN="{{ server_hostname }}"
+PROJECTS_DIR="{{ docker_projects_dir }}"
+LOG_FILE="/var/log/docker-stack-updates.log"
+
+log() {
+    printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$LOG_FILE"
+}
+
+send_email() {
+    local subject="$1"
+    local body="$2"
+    printf '%s\n' "$body" | mail -s "$subject" -a "From: $FROM_EMAIL" "$ALERT_EMAIL" 2>/dev/null || true
+}
+
+# =============================================================================
+# wait_for_stack_convergence <stack_name> <timeout_seconds>
+#
+# Polls `docker service ls` every 10 seconds until every service in the stack
+# shows running == desired replicas, or until timeout_seconds is exceeded.
+#
+# Returns 0 if all services converged, 1 if timeout was reached.
+#
+# Why poll instead of sleep-once: Swarm updates are asynchronous — image pulls
+# on worker nodes, task scheduling, and health-check grace periods all vary.
+# A fixed sleep is either too short (fast convergence wastes time waiting) or
+# too long (slow image pulls on workers cause false failures). Polling detects
+# convergence as soon as it happens and reliably catches slow failures.
+#
+# Replicas format from `docker service ls`:
+#   "3/3"          — running/desired for replicated mode
+#   "3/3 (3/3)"    — running/desired with pending in parentheses
+#   "2 global"     — global mode services; we extract the leading integer only
+# =============================================================================
+wait_for_stack_convergence() {
+    local stack_name="$1"
+    local timeout_secs="$2"
+    local poll_interval=10
+    local elapsed=0
+
+    log "  Polling stack $stack_name for convergence (timeout: ${timeout_secs}s)..."
+
+    while true; do
+        local unhealthy=0
+        local svc_count=0
+
+        while IFS=' ' read -r svc_name replicas; do
+            svc_count=$((svc_count + 1))
+            # Extract running count (before first '/') and desired count
+            # (between first '/' and first space or end of string).
+            local running desired
+            running="${replicas%%/*}"
+            desired="${replicas#*/}"
+            desired="${desired%% *}"    # strip "global" or "(N/N)" trailing text
+            desired="${desired%%(*}"    # strip any parenthesised pending count
+            desired="${desired%% *}"    # strip any remaining trailing space
+
+            if [[ "$running" != "$desired" ]]; then
+                log "    Not yet converged: $svc_name replicas $running/$desired"
+                unhealthy=$((unhealthy + 1))
+            fi
+        done < <(docker service ls \
+            --filter "label=com.docker.stack.namespace=$stack_name" \
+            --format "{{ '{{' }} .Name {{ '}}' }} {{ '{{' }} .Replicas {{ '}}' }}" 2>/dev/null)
+
+        if [[ "$svc_count" -eq 0 ]]; then
+            log "    WARNING: No services found for stack $stack_name"
+            # Not a convergence success — treat as unhealthy
+            unhealthy=1
+        fi
+
+        if [[ "$unhealthy" -eq 0 ]]; then
+            log "  Stack $stack_name converged (all $svc_count service(s) healthy)."
+            return 0
+        fi
+
+        if [[ "$elapsed" -ge "$timeout_secs" ]]; then
+            log "  TIMEOUT: Stack $stack_name did not converge within ${timeout_secs}s ($unhealthy service(s) still degraded)"
+            return 1
+        fi
+
+        sleep "$poll_interval"
+        elapsed=$((elapsed + poll_interval))
+    done
+}
+
+# =============================================================================
+# rollback_stack <stack_name> <wait_secs>
+#
+# Attempts `docker service rollback` on each service in the stack. Swarm
+# persists the previous service spec (image + config) in its Raft log on every
+# successful update. `docker service rollback` atomically reverts to that spec
+# and honours the service's rollback_config for a rolling rollback.
+#
+# Before issuing the rollback command, we inspect each service's PreviousSpec.
+# If PreviousSpec is empty/null this is the first deployment — rollback is
+# impossible and we log a clear message instead of letting the command fail
+# with an opaque error.
+#
+# After issuing all rollbacks, polls until converged using wait_for_stack_convergence
+# with the full wait_secs budget (not an arbitrary short timeout).
+# =============================================================================
+rollback_stack() {
+    local stack_name="$1"
+    local wait_secs="$2"
+
+    log "ROLLBACK: initiating rollback for all services in stack $stack_name"
+
+    local services
+    services=$(docker service ls \
+        --filter "label=com.docker.stack.namespace=$stack_name" \
+        --format "{{ '{{' }} .Name {{ '}}' }}" 2>/dev/null)
+
+    if [[ -z "$services" ]]; then
+        log "  WARNING: No services found in stack $stack_name — nothing to roll back"
+        return 1
+    fi
+
+    local rolled_back=0
+    local skipped=0
+    for svc in $services; do
+        # Check whether a previous spec exists before attempting rollback.
+        # `docker service inspect --format "{{ '{{' }} .PreviousSpec {{ '}}' }}"` returns
+        # "<nil>" or an empty string when no previous spec has been recorded
+        # (i.e. the service has never been successfully updated since deployment).
+        local prev_spec
+        prev_spec=$(docker service inspect \
+            --format "{{ '{{' }} .PreviousSpec {{ '}}' }}" "$svc" 2>/dev/null) || prev_spec=""
+
+        if [[ -z "$prev_spec" || "$prev_spec" == "<nil>" ]]; then
+            log "  SKIP rollback for $svc — first deployment, no previous spec exists (manual intervention required)"
+            skipped=$((skipped + 1))
+            continue
+        fi
+
+        log "  Rolling back service: $svc"
+        if docker service rollback "$svc" 2>&1 | tee -a "$LOG_FILE"; then
+            rolled_back=$((rolled_back + 1))
+        else
+            log "  WARNING: Rollback command failed for $svc"
+        fi
+    done
+
+    log "ROLLBACK: $rolled_back service(s) rolled back, $skipped skipped (no previous spec)"
+
+    if [[ "$rolled_back" -gt 0 ]]; then
+        # Wait for rollback to fully converge — use the full budget, not a
+        # short hard-coded value. Rollback on slow networks can take as long
+        # as the original update.
+        wait_for_stack_convergence "$stack_name" "$wait_secs"
+    fi
+}
+
+# =============================================================================
+# update_stack <project_name> <compose_file_name> <stack_name> <wait_secs>
+# =============================================================================
+update_stack() {
+    local name="$1"
+    local compose_file_name="$2"
+    local stack_name="$3"
+    local wait_secs="${4:-30}"
+    local project_dir="${PROJECTS_DIR}/${name}"
+    local compose_file="${project_dir}/${compose_file_name}"
+
+    [[ -f "$compose_file" ]] || {
+        log "SKIP: $name — compose file not found: $compose_file"
+        return
+    }
+
+    log "=== Updating stack: $stack_name ==="
+    cd "$project_dir"
+
+    # Pull the latest compose file and any supporting files from git.
+    # --ff-only prevents accidental merge commits if the remote has diverged.
+    git pull --ff-only 2>&1 | tee -a "$LOG_FILE" || \
+        log "WARN: git pull failed for $name (continuing with current compose file)"
+
+    # Pre-pull updated images onto the manager. Worker nodes pull independently
+    # from the registry when tasks are scheduled on them, but pre-pulling here:
+    #   (a) surfaces auth or tag-not-found errors early before Swarm tries to deploy
+    #   (b) speeds up convergence for tasks that land on this manager node
+    log "  Pulling images for $name..."
+    docker compose -f "$compose_file" pull 2>&1 | tee -a "$LOG_FILE"
+
+    # Deploy (or update) the stack. `docker stack deploy` is declarative: it
+    # reconciles the running cluster state with the compose file. Services with
+    # a new image or changed config are updated per their update_config (rolling
+    # by default); unchanged services are left running without interruption.
+    # --with-registry-auth forwards manager credentials to workers for private images.
+    log "  Deploying $stack_name..."
+    docker stack deploy \
+        --compose-file "$compose_file" \
+        --with-registry-auth \
+        "$stack_name" 2>&1 | tee -a "$LOG_FILE"
+
+    if wait_for_stack_convergence "$stack_name" "$wait_secs"; then
+        log "  Stack $stack_name is healthy after update."
+        send_email \
+            "{{ alert_email_subject_prefix }} Stack update: $stack_name on $HOSTNAME_FQDN" \
+            "$(printf 'Stack %s updated successfully and is healthy.\nTime: %s\nServer: %s\nLog: %s\n' \
+                "$stack_name" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")"
+    else
+        log "  CONVERGENCE FAILED for stack $stack_name — initiating rollback"
+        send_email \
+            "{{ alert_email_subject_prefix }} ROLLBACK triggered: $stack_name on $HOSTNAME_FQDN" \
+            "$(printf 'Convergence check FAILED for stack %s after update. Rollback initiated.\nTime: %s\nServer: %s\nLog: %s\n' \
+                "$stack_name" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")"
+
+        # rollback_stack polls for convergence internally using wait_secs
+        if rollback_stack "$stack_name" "$wait_secs"; then
+            log "  Stack $stack_name is healthy after rollback."
+            send_email \
+                "{{ alert_email_subject_prefix }} Rollback SUCCESS: $stack_name on $HOSTNAME_FQDN" \
+                "$(printf 'Rollback for stack %s completed successfully.\nTime: %s\nServer: %s\n' \
+                    "$stack_name" "$(date)" "$HOSTNAME_FQDN")"
+        else
+            log "  CRITICAL: Stack $stack_name unhealthy even after rollback! Manual intervention required."
+            send_email \
+                "{{ alert_email_subject_prefix }} CRITICAL: $stack_name rollback FAILED on $HOSTNAME_FQDN" \
+                "$(printf 'CRITICAL: Stack %s is unhealthy even after rollback.\nManual intervention required.\nTime: %s\nServer: %s\nLog: %s\n' \
+                    "$stack_name" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")"
+        fi
+    fi
+}
+
+log "====== Docker stack auto-update started ======"
+
+{% for project in _swarm_stack_projects %}
+{% if project.update_enabled | default(true) %}
+update_stack \
+    "{{ project.name }}" \
+    "{{ project.compose_file | default('docker-compose.yml') }}" \
+    "{{ project.stack_name | default(project.name) }}" \
+    "{{ project.rollback_wait_seconds | default(30) }}"
+
+{% endif %}
+{% endfor %}
+
+log "====== Docker stack auto-update complete ======"

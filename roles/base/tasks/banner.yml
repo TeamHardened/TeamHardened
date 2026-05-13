@@ -1,0 +1,71 @@
+---
+# =============================================================================
+# Login banners — legal warning and system identification
+#
+# Banners serve two functions:
+#
+#   1. Legal: Establish that this is a private system and unauthorised access
+#      is prohibited. In many jurisdictions (US Computer Fraud and Abuse Act,
+#      EU Directive 2013/40/EU, UK Computer Misuse Act), a clear warning
+#      banner is required to establish that access was "without authorisation"
+#      before criminal prosecution can proceed.
+#
+#   2. Operational: Remind admins which host they have connected to, reducing
+#      the risk of running destructive commands on the wrong server.
+#
+# Three banner locations with different display timing:
+#
+#   /etc/motd       — Displayed AFTER successful login by PAM (pam_motd).
+#                     Every admin who authenticates sees this message.
+#
+#   /etc/issue      — Displayed BEFORE the login prompt on local consoles
+#                     (physical or serial). Not seen over standard SSH.
+#
+#   /etc/issue.net  — Displayed BEFORE the SSH login prompt when sshd is
+#                     configured with "Banner /etc/issue.net" (set by the
+#                     ssh role). This is what SSH users see first.
+# =============================================================================
+
+- name: Deploy message-of-the-day (shown after login)
+  ansible.builtin.template:
+    src: motd.j2
+    dest: /etc/motd
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Deploy pre-login console banner (/etc/issue)
+  ansible.builtin.template:
+    src: issue.j2
+    dest: /etc/issue
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Deploy pre-login SSH banner (/etc/issue.net)
+  ansible.builtin.template:
+    src: issue.j2
+    dest: /etc/issue.net
+    owner: root
+    group: root
+    mode: "0644"
+
+# On Ubuntu, cloud-init's update-motd.d scripts regenerate /etc/motd on every
+# boot with system-specific messages (help text, update counts, news).
+# These scripts would override our static /etc/motd or append alongside it.
+# Removing the dynamic scripts ensures our banner is the only thing displayed.
+# ignore_errors: true because these files are absent on non-Ubuntu or minimal
+# images where cloud-init is not installed.
+- name: Remove cloud-init dynamic motd scripts (Ubuntu)
+  ansible.builtin.file:
+    path: "/etc/update-motd.d/{{ item }}"
+    state: absent
+  loop:
+    - 10-help-text
+    - 50-motd-news
+    - 90-updates-available
+    - 92-unattended-upgrades
+    - 95-hwe-eol
+    - 98-fsck-at-reboot
+    - 99-bento
+  ignore_errors: true

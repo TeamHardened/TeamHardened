@@ -1,0 +1,114 @@
+---
+# =============================================================================
+# tasks/install.yml — Add the Trivy repository and install the trivy package
+#
+# Trivy (by Aqua Security) ships native packages for Debian/Ubuntu (apt) and
+# RHEL/openSUSE (dnf/zypper via the RPM repository). Using the official package
+# repository is preferred over downloading a binary directly:
+#   - Package manager handles future updates via the standard upgrade cycle
+#   - GPG signatures are verified before installation
+#   - Idempotent: no-op when the package is already at the correct version
+#
+# We deliberately avoid `curl | sh` installer scripts. See:
+#   roles/tailscale/tasks/install.yml for the same rationale.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Debian / Ubuntu
+# -----------------------------------------------------------------------------
+
+- name: Install curl and gpg prerequisites (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name:
+      - curl
+      - gpg
+    state: present
+  when: ansible_os_family == 'Debian'
+
+- name: Download Trivy GPG signing key (Debian/Ubuntu)
+  ansible.builtin.get_url:
+    url: "{{ trivy_gpg_url }}"
+    dest: /tmp/trivy-public.key
+    mode: "0644"
+    owner: root
+    group: root
+  when: ansible_os_family == 'Debian'
+  # get_url uses HTTP ETags/Last-Modified to skip the download when the remote
+  # file has not changed since the last run.
+
+- name: Dearmor Trivy GPG key into keyring (Debian/Ubuntu)
+  ansible.builtin.shell:
+    cmd: gpg --dearmor -o "{{ trivy_gpg_path }}" /tmp/trivy-public.key
+    creates: "{{ trivy_gpg_path }}"
+  when: ansible_os_family == 'Debian'
+  # Trivy's public.key is PEM-armored (ASCII). apt's signed-by= requires the
+  # binary .gpg format. `gpg --dearmor` converts between the two formats.
+  # `creates:` makes this idempotent — skipped when the keyring already exists.
+
+- name: Set keyring permissions (Debian/Ubuntu)
+  ansible.builtin.file:
+    path: "{{ trivy_gpg_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_os_family == 'Debian'
+
+- name: Add Trivy apt repository (Debian/Ubuntu)
+  ansible.builtin.apt_repository:
+    repo: "{{ trivy_repo_line }}"
+    filename: trivy
+    state: present
+    update_cache: true
+  when: ansible_os_family == 'Debian'
+  # apt_repository writes /etc/apt/sources.list.d/trivy.list and runs
+  # `apt-get update` automatically when the repo entry changes.
+
+# -----------------------------------------------------------------------------
+# RHEL / Rocky Linux / AlmaLinux
+# -----------------------------------------------------------------------------
+
+- name: Add Trivy YUM/DNF repository (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.get_url:
+    url: "{{ trivy_rhel_repo_url }}"
+    dest: /etc/yum.repos.d/trivy.repo
+    mode: "0644"
+    owner: root
+    group: root
+  when: ansible_os_family == 'RedHat'
+  # Trivy's .repo file includes baseurl, gpgkey, and gpgcheck=1. Placing it
+  # directly avoids duplicating those fields in a yum_repository task and
+  # ensures we consume the canonical file from Aqua Security.
+
+# -----------------------------------------------------------------------------
+# openSUSE Leap
+# -----------------------------------------------------------------------------
+
+- name: Add Trivy zypper repository (openSUSE Leap)
+  community.general.zypper_repository:
+    name: trivy
+    repo: "{{ trivy_suse_repo_url }}"
+    state: present
+    auto_import_keys: true
+    runrefresh: true
+  when: ansible_os_family == 'Suse'
+  # auto_import_keys: true accepts the GPG key from repository metadata without
+  # an interactive prompt. Without this, zypper blocks waiting for user input.
+
+# -----------------------------------------------------------------------------
+# Install trivy (all distributions)
+# -----------------------------------------------------------------------------
+
+- name: Install trivy package
+  ansible.builtin.package:
+    name: "{{ trivy_package }}"
+    state: present
+  # ansible.builtin.package delegates to apt/dnf/zypper based on ansible_pkg_mgr.
+
+- name: Download trivy vulnerability database
+  ansible.builtin.command:
+    cmd: trivy db update --quiet
+    creates: /root/.cache/trivy/db/metadata.json
+  # Pre-seed the CVE database on first install so the weekly scan does not
+  # incur a multi-hundred-megabyte download during its scheduled window.
+  # Trivy auto-refreshes the database (12-hour TTL) on subsequent scan runs.
+  changed_when: true

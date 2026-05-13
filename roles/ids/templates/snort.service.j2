@@ -1,0 +1,72 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: ids | Template: snort.service.j2
+# Deployed to: /etc/systemd/system/snort.service
+#
+# Custom systemd unit for Snort IDS.
+#
+# Why a custom unit?
+#   The snort package on Debian/Ubuntu may not ship a systemd unit file, or
+#   may ship one that does not drop privileges or use our configuration paths.
+#   Deploying our own unit ensures consistent behaviour across distributions
+#   and gives us explicit control over the service lifecycle.
+
+[Unit]
+Description=Snort NIDS — Network Intrusion Detection System
+Documentation=https://www.snort.org/documents
+
+# Start after the network is fully online so that the interface {{ _snort_iface }}
+# is available. Without this, Snort may fail to bind the interface if it starts
+# before the interface is up (e.g., during boot with slow DHCP).
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+
+# ExecStartPre validates the configuration file before starting Snort.
+# If snort.conf contains a syntax error, the pre-check fails and systemd
+# will not start the main process — preventing a silent failure where Snort
+# appears to start but does not actually detect anything.
+ExecStartPre=/usr/sbin/snort -T \
+    -c {{ snort_conf_path }} \
+    -i {{ _snort_iface }}
+
+# Main command: run Snort in daemon mode on the detected interface.
+#   -D            — run in daemon mode (background process, systemd controls it)
+#   -i <iface>    — listen on this network interface
+#   -c <conf>     — configuration file path
+#   -l <dir>      — write logs and alerts to this directory
+#   -u snort      — drop to the 'snort' user after opening the interface
+#   -g snort      — drop to the 'snort' group after opening the interface
+#   -A fast       — alert in fast (one-line) format; required for PSAD integration
+#
+# Privilege separation (-u/-g snort) limits the impact of a Snort vulnerability:
+# a compromised Snort process runs with minimal privileges rather than as root.
+# Snort opens the raw interface socket before dropping privileges, so it retains
+# the ability to capture traffic without running as root continuously.
+ExecStart=/usr/sbin/snort \
+    -D \
+    -i {{ _snort_iface }} \
+    -c {{ snort_conf_path }} \
+    -l {{ snort_log_dir }} \
+    -u snort \
+    -g snort \
+    -A fast
+
+# Restart on failure with a 5-second delay. Snort can crash on malformed
+# packets or rule engine errors. Automatic restart ensures continuous detection
+# coverage without operator intervention.
+Restart=on-failure
+RestartSec=5
+
+# Allow Snort enough time to load rules and start the detection engine.
+# Large rule sets can take 30–60 seconds to compile. Without a sufficient
+# timeout, systemd may declare the service failed during normal startup.
+TimeoutStartSec=120
+
+# Resource limits — prevent a misbehaving Snort process from consuming all
+# system memory or file descriptors. Adjust upward for high-traffic environments.
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

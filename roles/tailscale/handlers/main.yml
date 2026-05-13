@@ -1,0 +1,16 @@
+---
+# =============================================================================
+# Handlers: tailscale
+#
+# Handlers are triggered by notify: directives in tasks. They run once at the
+# end of a play, even if notified multiple times, preventing redundant restarts.
+# =============================================================================
+
+- name: Restart tailscaled
+  ansible.builtin.systemd:
+    name: tailscaled
+    state: restarted
+    daemon_reload: true
+  # Restarting tailscaled drops and re-establishes the WireGuard tunnel briefly.
+  # Active SSH sessions over the tailscale0 interface will reconnect automatically
+  # once the daemon is back up (typically within a few seconds).

@@ -1,0 +1,4 @@
+---
+# OS-specific variables for the webhook role on Debian and Ubuntu.
+# syslog-ng is the system syslog daemon (installed and managed by the logging role).
+webhook_syslog_ng_package: syslog-ng

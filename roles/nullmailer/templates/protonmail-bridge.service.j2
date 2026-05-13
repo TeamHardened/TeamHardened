@@ -1,0 +1,33 @@
+[Unit]
+Description=Proton Mail Bridge — headless SMTP proxy for nullmailer
+Documentation=https://proton.me/support/bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=protonbridge
+Group=protonbridge
+
+# --noninteractive starts the bridge as a gRPC API server with no GUI.
+# This is the correct mode for headless server deployments.
+ExecStart=/usr/bin/proton-bridge --noninteractive
+
+# The bridge stores its config, keychain cache, and account keys under XDG
+# directories. Pointing all three at the dedicated user's home ensures the
+# bridge finds its state correctly when started by systemd rather than a
+# user login session.
+Environment=HOME=/var/lib/protonbridge
+Environment=XDG_DATA_HOME=/var/lib/protonbridge/.local/share
+Environment=XDG_CACHE_HOME=/var/lib/protonbridge/.cache
+Environment=XDG_CONFIG_HOME=/var/lib/protonbridge/.config
+
+Restart=on-failure
+RestartSec=10s
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=protonmail-bridge
+
+[Install]
+WantedBy=multi-user.target

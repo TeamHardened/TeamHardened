@@ -1,0 +1,44 @@
+#!/bin/bash
+# /usr/local/sbin/aide-post-update.sh
+# Rebuilds the AIDE file integrity baseline after a package update.
+# Called automatically by unattended-upgrades (Debian/Ubuntu) via a dpkg
+# post-invoke hook and by dnf-automatic / zypper (RHEL/SUSE) via a systemd
+# drop-in ExecStartPost directive.
+# Managed by Ansible — do not edit manually.
+#
+# Why: package updates legitimately change monitored binaries (/bin, /sbin,
+# /lib, etc.). Without refreshing the baseline, the next scheduled AIDE check
+# would fire an integrity violation alert for every updated file — a false
+# positive that trains operators to ignore AIDE emails.
+#
+# aide --update exit codes:
+#   0 — no differences from current baseline (nothing changed)
+#   1 — differences found; new database written to {{ aide_db_new_path }}
+#   2+ — error (config problem, I/O failure, etc.)
+# Both 0 and 1 indicate a new database was successfully generated.
+
+set -uo pipefail
+
+LOG=/var/log/aide/aide-update.log
+mkdir -p "$(dirname "$LOG")"
+
+log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" "$*" | tee -a "$LOG"; }
+
+log "Starting AIDE baseline update after package update..."
+
+AIDE_EXIT=0
+aide --update >> "$LOG" 2>&1 || AIDE_EXIT=$?
+
+if [[ $AIDE_EXIT -le 1 ]]; then
+    # Exit 0 (no changes) or 1 (changes recorded) — both mean a new database
+    # was written. Move it into place as the active baseline.
+    if mv "{{ aide_db_new_path }}" "{{ aide_db_path }}" 2>/dev/null; then
+        log "AIDE baseline updated successfully (aide exit: $AIDE_EXIT)"
+        logger -t aide-update "AIDE baseline updated after package update"
+    else
+        log "NOTE: new database not found at {{ aide_db_new_path }} — baseline unchanged"
+    fi
+else
+    log "AIDE update FAILED (exit $AIDE_EXIT) — baseline not changed"
+    logger -t aide-update "AIDE baseline update failed (exit $AIDE_EXIT) — review $LOG"
+fi

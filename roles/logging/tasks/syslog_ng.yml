@@ -1,0 +1,91 @@
+---
+# =============================================================================
+# Install syslog-ng as the system syslog daemon and remove rsyslog.
+#
+# Architecture:
+#   syslog-ng is the primary (and only) syslog daemon on all supported
+#   distributions. This replaces rsyslog, which ships as the default on
+#   RHEL-family and Debian/Ubuntu. On openSUSE, syslog-ng is already the
+#   default and rsyslog is not installed.
+#
+# Why syslog-ng everywhere:
+#   Unified daemon means a single config language and a single place to
+#   manage log routing, filtering, and forwarding. The webhook role and
+#   the remote-forwarding config both add conf.d drop-ins that reference
+#   the standardised 's_system' source defined in syslog-ng.conf.j2.
+# =============================================================================
+
+- name: Install syslog-ng
+  ansible.builtin.package:
+    name: "{{ syslog_ng_package }}"
+    state: present
+
+# Stop rsyslog before removing it to avoid a brief window where both daemons
+# are running and competing for the /dev/log socket.
+- name: Stop rsyslog before removal
+  ansible.builtin.service:
+    name: rsyslog
+    state: stopped
+  # rsyslog may not be installed at all (openSUSE) — not an error.
+  failed_when: false
+
+# Remove rsyslog on distros where it ships as the default.
+# On openSUSE rsyslog is typically absent; the package task is a safe no-op.
+- name: Remove rsyslog package
+  ansible.builtin.package:
+    name: rsyslog
+    state: absent
+  when: ansible_os_family in ['Debian', 'RedHat']
+
+# Mask the rsyslog unit so that installing a package that declares rsyslog as
+# a dependency cannot silently re-enable it. Masking survives package upgrades.
+- name: Mask rsyslog to prevent re-activation
+  ansible.builtin.systemd:
+    name: rsyslog
+    masked: true
+    daemon_reload: true
+  # The unit may not exist at all after package removal — not an error.
+  failed_when: false
+
+# Clean up rsyslog config directory. The webhook role previously deployed
+# /etc/rsyslog.d/40-webhook.conf when rsyslog was primary; remove it.
+# Other rsyslog.d/ files are part of the removed rsyslog package and are
+# already gone. Only our Ansible-managed drop-in needs explicit cleanup.
+- name: Remove Ansible-managed rsyslog drop-ins
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/rsyslog.d/40-webhook.conf
+    - /etc/rsyslog.d/99-remote.conf
+
+# Ensure the conf.d directory exists. The syslog-ng package creates it on
+# most distros but we guard against minimal installs that may omit it.
+- name: Ensure /etc/syslog-ng/conf.d exists
+  ansible.builtin.file:
+    path: /etc/syslog-ng/conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Deploy our standardised main config. This replaces the distro-shipped
+# syslog-ng.conf (if any) with an Ansible-managed version that:
+#   - Defines source s_system using the system() macro
+#   - Routes auth events and general messages to local files
+#   - Includes /etc/syslog-ng/conf.d/ for drop-ins
+- name: Deploy syslog-ng main configuration
+  ansible.builtin.template:
+    src: syslog-ng.conf.j2
+    dest: /etc/syslog-ng/syslog-ng.conf
+    owner: root
+    group: root
+    mode: "0640"    # 0640 — cert path references are in here; not world-readable
+  notify: Restart syslog-ng
+
+- name: Enable and start syslog-ng
+  ansible.builtin.systemd:
+    name: "{{ syslog_ng_service }}"
+    state: started
+    enabled: true
+    daemon_reload: true

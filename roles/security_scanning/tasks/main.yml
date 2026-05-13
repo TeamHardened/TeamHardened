@@ -1,0 +1,78 @@
+---
+# =============================================================================
+# Role: security_scanning — layered host security scanning
+#
+# Six tools, each guarded by an individual enable flag so operators can disable
+# specific tools without disabling the entire role. All enabled by default.
+# Set scanning_enabled: false to skip the role entirely.
+#
+# Tool overview:
+#   AIDE      — file integrity baseline + daily violation check (email on change)
+#   Lynis     — monthly CIS-benchmark system audit (report log, no alert)
+#   rkhunter  — weekly rootkit/backdoor scan (email on findings)
+#   chkrootkit— weekly independent rootkit scan (email on findings)
+#   ClamAV    — weekly malware scan with broad signature database
+#   maldet    — weekly PHP/web-shell scan (email on findings)
+#   Logwatch  — daily log digest email (auth failures, cron, disk, etc.)
+# =============================================================================
+
+- name: Skip security_scanning role (scanning_enabled is false)
+  ansible.builtin.meta: end_host
+  when: not scanning_enabled | bool
+
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+- name: Deploy scan scripts
+  ansible.builtin.include_tasks: scripts.yml
+
+- name: Configure AIDE file integrity monitoring
+  ansible.builtin.include_tasks: aide.yml
+  when: aide_enabled | bool
+
+- name: Configure Lynis security audit
+  ansible.builtin.include_tasks: lynis.yml
+  when: lynis_enabled | bool
+
+- name: Configure rkhunter rootkit scanner
+  ansible.builtin.include_tasks: rkhunter.yml
+  when: rkhunter_enabled | bool
+
+- name: Configure chkrootkit
+  ansible.builtin.include_tasks: chkrootkit.yml
+  when: chkrootkit_enabled | bool
+
+- name: Configure ClamAV and maldet malware scanners
+  ansible.builtin.include_tasks: clamav.yml
+  when: clamav_enabled | bool
+
+- name: Configure Logwatch log digest
+  ansible.builtin.include_tasks: logwatch.yml
+  when: logwatch_enabled | bool
+
+# Schedule the weekly rootkit scan only when at least one rootkit scanner
+# is enabled — no point scheduling a script that would run nothing.
+- name: Schedule weekly rootkit scan (cron)
+  ansible.builtin.cron:
+    name: "Weekly rootkit scan (rkhunter + chkrootkit)"
+    minute: "{{ rootkit_scan_minute }}"
+    hour: "{{ rootkit_scan_hour }}"
+    weekday: "{{ rootkit_scan_dow }}"
+    user: root
+    job: "/usr/local/sbin/weekly-security-scan.sh rootkit >> /var/log/security-scan.log 2>&1"
+    state: "{{ 'present' if (rkhunter_enabled or chkrootkit_enabled) else 'absent' }}"
+
+- name: Configure logrotate for security scan log
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/security-scan
+    content: |
+      /var/log/security-scan.log {
+          weekly
+          rotate 12
+          compress
+          missingok
+          notifempty
+      }
+    owner: root
+    group: root
+    mode: "0644"

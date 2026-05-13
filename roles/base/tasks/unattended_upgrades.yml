@@ -1,0 +1,168 @@
+---
+# =============================================================================
+# Automatic security updates
+#
+# Each distribution has its own unattended update mechanism:
+#
+#   Debian/Ubuntu — unattended-upgrades (apt)
+#     Applies packages from *-security origins automatically. Configured via
+#     /etc/apt/apt.conf.d/20auto-upgrades (enable mechanism) and
+#     /etc/apt/apt.conf.d/50unattended-upgrades (policy: what to update).
+#
+#   RHEL/Rocky/AlmaLinux — dnf-automatic
+#     Runs via a systemd timer. The dnf-automatic-install.timer applies
+#     "security" type advisories automatically each day.
+#
+#   openSUSE Leap — custom systemd timer (zypper patch --category security)
+#     openSUSE does not ship a standard unattended-upgrades equivalent.
+#     This role creates a minimal systemd service + timer that runs
+#     zypper patch restricted to the security category.
+#
+# All are configured to apply SECURITY PATCHES ONLY. Feature updates carry
+# higher regression risk and require a deliberate operator decision.
+# =============================================================================
+
+# --- Debian / Ubuntu ----------------------------------------------------------
+
+- name: Install unattended-upgrades (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: "{{ base_unattended_package }}"
+    state: present
+  when: ansible_os_family == 'Debian'
+
+# 20auto-upgrades sets two APT::Periodic switches that activate the mechanism:
+#   Update-Package-Lists "1" — run `apt-get update` daily to refresh the index
+#   Unattended-Upgrade "1"   — run `unattended-upgrade` daily to apply patches
+- name: Enable APT automatic update mechanism (Debian/Ubuntu)
+  ansible.builtin.copy:
+    dest: "{{ base_auto_upgrades_conf }}"
+    content: |
+      // Managed by Ansible (base role)
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Download-Upgradeable-Packages "1";
+      APT::Periodic::AutocleanInterval "7";
+      APT::Periodic::Unattended-Upgrade "1";
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_os_family == 'Debian'
+
+- name: Configure unattended-upgrades policy (Debian/Ubuntu)
+  ansible.builtin.template:
+    src: 50unattended-upgrades.j2
+    dest: "{{ base_unattended_conf }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_os_family == 'Debian'
+
+- name: Enable and start unattended-upgrades service (Debian/Ubuntu)
+  ansible.builtin.systemd:
+    name: "{{ base_unattended_service }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: ansible_os_family == 'Debian'
+
+# --- RHEL / Rocky / AlmaLinux ------------------------------------------------
+
+- name: Install dnf-automatic (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: "{{ base_auto_upgrade_package }}"
+    state: present
+  when: ansible_os_family == 'RedHat'
+
+- name: Configure dnf-automatic policy (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.template:
+    src: dnf-automatic.conf.j2
+    dest: "{{ base_auto_upgrade_conf }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_os_family == 'RedHat'
+
+- name: Enable and start dnf-automatic-install timer (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.systemd:
+    name: "{{ base_auto_upgrade_timer }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: ansible_os_family == 'RedHat'
+
+# --- openSUSE Leap ------------------------------------------------------------
+
+# A shell script that refreshes repositories and applies security patches,
+# then emails root (aliased to alert_email via /etc/aliases) if any patches
+# were applied. Installed in /usr/local/sbin/ (root-only, not in PATH).
+- name: Deploy zypper security update script (openSUSE)
+  ansible.builtin.copy:
+    dest: /usr/local/sbin/zypper-security-update.sh
+    content: |
+      #!/bin/bash
+      # Managed by Ansible (base role)
+      set -euo pipefail
+      LOGFILE=/var/log/zypper-security-update.log
+      DATE=$(date -Iseconds)
+      echo "[$DATE] Starting security update run" >> "$LOGFILE"
+      zypper --non-interactive refresh >> "$LOGFILE" 2>&1
+      OUTPUT=$(zypper --non-interactive patch --category security 2>&1 | tee -a "$LOGFILE")
+      echo "[$DATE] Update run complete" >> "$LOGFILE"
+      # Email root if any patches were installed (nullmailer relays to alert_email).
+      if echo "$OUTPUT" | grep -qE "^The following|patches? needed"; then
+          echo "$OUTPUT" | mail -s "[$(hostname)] Security patches applied" root
+      fi
+    owner: root
+    group: root
+    mode: "0750"
+  when: ansible_os_family == 'Suse'
+
+- name: Create systemd service for zypper security updates (openSUSE)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/zypper-security-update.service
+    content: |
+      [Unit]
+      Description=Zypper automatic security updates
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/zypper-security-update.sh
+      StandardOutput=journal
+      StandardError=journal
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_os_family == 'Suse'
+  notify: Reload systemd daemon
+
+- name: Create systemd timer for zypper security updates (openSUSE)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/zypper-security-update.timer
+    content: |
+      [Unit]
+      Description=Zypper automatic security update timer
+
+      [Timer]
+      # Run at 02:00 with up to 1 hour of random delay to spread load across
+      # multiple hosts and avoid thundering-herd on the update mirrors.
+      OnCalendar=*-*-* 02:00:00
+      RandomizedDelaySec=3600
+      # Persistent=true catches runs that were missed while the host was off.
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_os_family == 'Suse'
+  notify: Reload systemd daemon
+
+- name: Enable and start zypper-security-update timer (openSUSE)
+  ansible.builtin.systemd:
+    name: zypper-security-update.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: ansible_os_family == 'Suse'

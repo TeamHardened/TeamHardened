@@ -1,0 +1,22 @@
+---
+# Package names and repository configuration for SUSE/openSUSE.
+# Docker provides SLES-compatible packages; openSUSE Leap 16.0 (which is
+# based on SLES 16) is compatible with this repository.
+
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+
+docker_old_packages:
+  - docker
+  - docker-compose
+
+# Docker's repo file for SLES. The zypper_repository module accepts a URL to
+# a .repo file and will parse the baseurl and GPG key from it automatically.
+docker_repo_url: "https://download.docker.com/linux/sles/docker-ce.repo"
+
+# URL for Docker's GPG signing key.
+docker_gpg_url: "https://download.docker.com/linux/sles/gpg"

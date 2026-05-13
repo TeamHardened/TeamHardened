@@ -1,0 +1,35 @@
+---
+# OS-specific variables for the gui role on Rocky Linux and AlmaLinux.
+#
+# XFCE and xrdp are in EPEL, which the firewall and logging roles already enable.
+# Individual component packages are used instead of xfce4 group to prevent
+# the package manager from pulling in unnecessary recommends.
+
+gui_xfce_packages:
+  - xfce4-session
+  - xfce4-panel
+  - xfce4-terminal
+  - xfce4-screensaver
+  - xfwm4
+  - xfdesktop
+  - Thunar
+  - xorg-x11-server-Xorg   # X.Org server for xrdp's Xorg backend
+  - dbus-x11
+
+gui_xrdp_packages:
+  - xrdp
+
+gui_tigervnc_packages:
+  - tigervnc-server
+
+gui_display_manager_package: lightdm
+
+gui_bloat_services:
+  - avahi-daemon
+  - bluetooth
+  - cups
+  - colord
+  - accounts-daemon
+
+gui_auth_log: /var/log/secure
+gui_xrdp_log: /var/log/xrdp-sesman.log

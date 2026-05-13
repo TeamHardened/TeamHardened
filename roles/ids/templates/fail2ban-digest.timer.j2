@@ -1,0 +1,16 @@
+[Unit]
+Description=fail2ban ban digest timer
+
+[Timer]
+# Flush the ban queue every N minutes. A shorter interval means faster
+# notification but more emails during surges; a longer interval consolidates
+# more but delays the first notification after a burst.
+OnUnitActiveSec={{ fail2ban_digest_interval_minutes }}m
+OnBootSec={{ fail2ban_digest_interval_minutes }}m
+
+# If the timer was missed (host was down), run once on next boot rather than
+# firing multiple catch-up runs.
+Persistent=false
+
+[Install]
+WantedBy=timers.target

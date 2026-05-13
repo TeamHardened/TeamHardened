@@ -1,0 +1,214 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: auditd | Template: auditd.conf.j2
+#
+# auditd.conf — Linux Audit daemon configuration
+#
+# This file controls how the auditd daemon behaves: where it writes logs,
+# how it rotates them, what to do when disk space runs low, and how to format
+# audit records. It does NOT define audit rules (what to watch) — those live
+# in /etc/audit/rules.d/hardening.rules.
+#
+# Reference: man auditd.conf(5)
+#
+# Variables controlled in group_vars/all.yml:
+#   auditd_max_log_file_mb   — MiB per log file before rotation
+#   auditd_num_logs          — number of rotated files to keep
+#   auditd_space_left_mb     — disk-space threshold that triggers a warning
+#   auditd_disk_full_action  — what to do when the disk is completely full
+
+# =============================================================================
+# Event source settings
+# =============================================================================
+
+# local_events = yes tells auditd to collect events from this host's kernel.
+# Setting this to "no" would make auditd act as a remote-aggregation receiver
+# only, ignoring local kernel audit records — never appropriate for a host
+# that needs local auditing.
+local_events = yes
+
+# write_logs = yes causes auditd to write records to the log file below.
+# Set to "no" only if you are relying entirely on audisp-remote forwarding
+# without any local copy. Keeping local logs is defence-in-depth: even if
+# remote forwarding is misconfigured, records are still on disk.
+write_logs = yes
+
+# =============================================================================
+# Log file settings
+# =============================================================================
+
+# Absolute path to the primary audit log file. This path is hardcoded by
+# convention and is expected by log-analysis tools (ausearch, aureport, AIDE).
+# Do not change unless you have a specific compliance requirement.
+log_file = /var/log/audit/audit.log
+
+# log_group controls which group can read the audit log. "adm" (Debian/Ubuntu)
+# or "root" (RHEL/SUSE) allows members of the admin group to run ausearch/
+# aureport without requiring sudo. The file is created mode 0600 by auditd
+# itself; this setting only affects supplemental read access for the group.
+log_group = root
+
+# ENRICHED format appends human-readable interpretations alongside raw values.
+# For example, a raw UID number is also shown as the username; a syscall number
+# is also shown as the syscall name. This makes records legible to analysts who
+# do not have the numeric-to-name lookup tables memorised, and makes grep-based
+# analysis faster without requiring ausearch --interpret.
+#
+# Alternative: RAW — stores only numeric values. Smaller records but requires
+# translation tools to read meaningfully.
+log_format = ENRICHED
+
+# =============================================================================
+# Write performance / durability
+# =============================================================================
+
+# INCREMENTAL_ASYNC: buffer records in memory and flush to disk periodically
+# (every `freq` records). This is the best balance between I/O performance
+# and durability: writes are batched rather than one fsync per record, but
+# records are flushed frequently enough that very few are lost if the daemon
+# crashes. For high-security environments requiring zero record loss, use SYNC
+# (one fsync per record) at the cost of significantly higher I/O overhead.
+flush = INCREMENTAL_ASYNC
+
+# Number of records to buffer before forcing a disk flush. 50 means auditd
+# writes at most 50 records to the OS write buffer before calling fsync().
+# Higher values = better throughput; lower values = stronger durability.
+freq = 50
+
+# priority_boost gives the auditd process higher scheduling priority than
+# normal processes. A value of 4 (0 = no boost, max ~20) ensures the daemon
+# is not starved for CPU when the system is under heavy load and audit events
+# are being generated rapidly. Starving auditd causes records to back up in
+# the kernel's netlink socket and eventually be dropped.
+priority_boost = 4
+
+# =============================================================================
+# Log rotation
+# =============================================================================
+
+# Maximum size in MiB of each individual audit log file before auditd rotates
+# it. When audit.log reaches this size, it is renamed to audit.log.1 and a
+# new audit.log is opened. Keeping files small makes search tools faster and
+# limits how much data is lost if a single file is corrupted.
+max_log_file = {{ auditd_max_log_file_mb }}
+
+# Number of rotated log files to keep. With 5 files at 50 MiB each, auditd
+# retains up to 250 MiB of audit history before the oldest file is overwritten.
+# The logrotate role (which runs after auditd) also rotates audit logs weekly
+# with 52-week retention — this is a safety net for within-week rotation.
+num_logs = {{ auditd_num_logs }}
+
+# Action when a log file reaches max_log_file:
+#   ROTATE    — rotate immediately (current behaviour matches logrotate's weekly)
+#   SUSPEND   — stop writing logs (dangerous: silent audit gap)
+#   SYSLOG    — log a warning via syslog but keep writing (fills disk)
+#   KEEP_LOGS — keep all rotated files indefinitely (fills disk)
+#
+# ROTATE is the only safe production choice — it bounds disk usage and ensures
+# continuous logging without manual intervention.
+max_log_file_action = ROTATE
+
+# =============================================================================
+# Disk space management
+# =============================================================================
+
+# MiB of free space on the audit partition that triggers space_left_action.
+# At this threshold, auditd sends a warning before the disk becomes full.
+# Set slightly above the total size of all audit log files so you have time
+# to react before logging stops.
+space_left = {{ auditd_space_left_mb }}
+
+# Action when free space falls below space_left:
+#   email  — send a warning email to action_mail_acct (see below).
+#   SYSLOG — log a warning via syslog (useful if mail is not configured yet).
+#   SUSPEND / HALT — stop logging (dangerous: creates audit gap).
+#
+# "email" routes through the system's mail command, which nullmailer relays
+# to the external SMTP provider configured in group_vars/all.yml.
+space_left_action = email
+
+# verify_email = yes causes auditd to confirm that the mail command is
+# reachable before attempting to send. Prevents log spam when the mail
+# system is misconfigured.
+verify_email = yes
+
+# Email address to notify when disk space is low. "root" is aliased in
+# /etc/aliases to alert_email (configured by the nullmailer role), so
+# alerts reach the administrator's external mailbox.
+action_mail_acct = root
+
+# admin_space_left is a second, lower threshold (MiB) — a last-resort warning
+# that the disk is critically close to full. At this point auditd should be
+# suspending operations rather than continuing to write and risk filling the
+# disk completely, which would affect other system processes.
+admin_space_left = 50
+admin_space_left_action = SUSPEND
+
+# Action when the audit partition is completely full:
+#   ROTATE  — force-rotate the log, potentially overwriting old records
+#   SUSPEND — stop writing logs (creates audit gap but doesn't crash system)
+#   HALT    — halt the system (maximum compliance; inappropriate for servers)
+#
+# ROTATE keeps logging at the cost of overwriting older records. SUSPEND is
+# safer for system stability. Choose based on your compliance requirements.
+disk_full_action = {{ auditd_disk_full_action }}
+
+# disk_error_action handles hardware errors writing to the audit log.
+# SUSPEND stops writing rather than crashing or looping on errors.
+# If disk errors occur, the administrator should be alerted via syslog
+# and the disk health should be investigated immediately.
+disk_error_action = SUSPEND
+
+# =============================================================================
+# Dispatcher (audisp) settings
+# =============================================================================
+
+# disp_qos controls what happens when the dispatcher (audispd) is too slow
+# to consume records from auditd:
+#   lossy    — auditd drops records rather than blocking (high throughput)
+#   lossless — auditd blocks until the dispatcher is ready (no dropped records)
+#
+# "lossy" is appropriate for most environments — dropping a small number of
+# records under spike load is preferable to backing up the kernel audit queue
+# and eventually crashing auditd. In high-compliance environments (PCI-DSS
+# requiring all records), set to "lossless" and ensure the dispatcher is fast.
+disp_qos = lossy
+
+# =============================================================================
+# Record format options
+# =============================================================================
+
+# name_format = HOSTNAME embeds the hostname in every audit record. This is
+# critical when records are forwarded to a remote syslog server that aggregates
+# logs from multiple hosts — without hostname context, records from different
+# servers are indistinguishable. Alternatives: NONE (omit hostname), FQD (use
+# the fully-qualified domain name).
+name_format = HOSTNAME
+
+# name = (blank) means use the system's hostname as returned by gethostname().
+# Set this to a static string if the hostname is dynamically assigned (e.g.,
+# ephemeral cloud instances) and you want consistent naming in audit records.
+# name =
+
+# =============================================================================
+# TCP listener (disabled)
+#
+# auditd can act as a remote aggregation server, receiving audit records from
+# other hosts over TCP. This is not the architecture used here — remote
+# forwarding is handled by audisp-syslog → rsyslog → remote syslog server.
+# Leaving these at defaults (no tcp_listen_port) disables the listener.
+# =============================================================================
+
+# Uncomment to aggregate audit records from remote auditd instances:
+# tcp_listen_port = 60
+# tcp_listen_queue = 5
+# tcp_max_per_addr = 1
+# tcp_client_max_idle = 0
+
+# Use TCP as the transport for remote aggregation (when enabled above).
+# This setting has no effect when tcp_listen_port is not set.
+transport = TCP
+
+# distribute_network = no means auditd does not attempt to distribute network
+# configuration changes to connected remote audit clients. Relevant only when
+# acting as an aggregation hub.
+distribute_network = no

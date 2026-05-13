@@ -1,0 +1,109 @@
+---
+# =============================================================================
+# fail2ban — log-based brute-force protection
+#
+# fail2ban monitors log files for repeated authentication failures and inserts
+# temporary iptables DROP rules for offending source IPs. It is especially
+# effective against credential-stuffing bots that hammer the SSH port with
+# password guesses. Even with key-only SSH auth enabled, stopping these bots
+# reduces log noise and prevents them from reaching the PAM stack at all.
+#
+# Architecture:
+#   - jail.local defines which logs to watch and the ban thresholds
+#   - action.d/mail-nullmailer.conf sends ban alerts via the system `mail`
+#     command, which routes through nullmailer (no Sendmail dependency)
+# =============================================================================
+
+- name: Install fail2ban
+  ansible.builtin.package:
+    name: "{{ fail2ban_package }}"
+    state: present
+
+# Create the action directory in case it doesn't already exist. The package
+# creates it on most distros but we ensure it's present before templating.
+- name: Ensure fail2ban action.d directory exists
+  ansible.builtin.file:
+    path: /etc/fail2ban/action.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Deploy a custom mail action that uses the system `mail` command rather than
+# Sendmail. On this playbook, mail is routed through nullmailer (see the
+# nullmailer role) so alerts reach the operator without an MTA dependency.
+# The template sends: banned IP, failure count, whois lookup, recent log lines.
+- name: Deploy fail2ban mail action for nullmailer
+  ansible.builtin.template:
+    src: fail2ban-action-mail.j2
+    dest: /etc/fail2ban/action.d/mail-nullmailer.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart fail2ban
+
+# jail.local overrides the defaults in jail.conf (which is managed by the
+# package and should not be edited directly — package upgrades overwrite it).
+# All site-local customisation belongs in jail.local.
+- name: Deploy fail2ban jail configuration
+  ansible.builtin.template:
+    src: fail2ban-jail.local.j2
+    dest: /etc/fail2ban/jail.local
+    owner: root
+    group: root
+    mode: "0640"    # 0640 — readable by root:root only; jails may reference
+                    # log paths that are not world-readable
+  notify: Restart fail2ban
+
+- name: Enable and start fail2ban
+  ansible.builtin.service:
+    name: "{{ fail2ban_service }}"
+    state: started
+    enabled: true
+
+# --- Ban digest (batch email) ------------------------------------------------
+# Ban events are written to per-jail queue files by actionban (see the mail
+# action template). A systemd timer flushes and emails all queued bans every
+# fail2ban_digest_interval_minutes minutes, producing one email per interval
+# rather than one per ban.
+
+- name: Create fail2ban ban queue directory
+  ansible.builtin.file:
+    path: /var/spool/fail2ban-digest
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Deploy fail2ban digest script
+  ansible.builtin.template:
+    src: fail2ban-digest.sh.j2
+    dest: /usr/local/sbin/fail2ban-digest.sh
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Deploy fail2ban-digest systemd service unit
+  ansible.builtin.template:
+    src: fail2ban-digest.service.j2
+    dest: /etc/systemd/system/fail2ban-digest.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Deploy fail2ban-digest systemd timer unit
+  ansible.builtin.template:
+    src: fail2ban-digest.timer.j2
+    dest: /etc/systemd/system/fail2ban-digest.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Enable and start fail2ban-digest timer
+  ansible.builtin.systemd:
+    name: fail2ban-digest.timer
+    state: started
+    enabled: true
+    daemon_reload: true

@@ -1,0 +1,266 @@
+---
+# =============================================================================
+# Docker mode: swarm
+# Initializes this host as a Docker Swarm manager, or joins it to an existing
+# swarm as a manager or worker.
+#
+# Idempotency: the `docker info` check guards all init/join tasks so they are
+# skipped on re-runs against an already-active swarm node.
+#
+# IMPORTANT: Switching FROM swarm mode to compose or none is not automated.
+# You must manually run `docker swarm leave --force` on this host before
+# changing docker_mode. Re-running the playbook will not undo swarm membership.
+# =============================================================================
+
+# Check whether this node is already participating in a swarm. The LocalNodeState
+# field returns: inactive | active | pending | error | locked
+- name: Check current Swarm membership state
+  ansible.builtin.command: docker info --format '{{ "{{" }}.Swarm.LocalNodeState{{ "}}" }}'
+  register: swarm_state
+  changed_when: false
+
+# --- Manager path ---
+
+# Initialize a new swarm only when no swarm exists on this manager.
+# community.docker.docker_swarm is idempotent itself, but the explicit guard
+# makes intent clear and prevents redundant API calls on re-runs.
+- name: Initialize Docker Swarm (manager, first run only)
+  community.docker.docker_swarm:
+    state: present
+    advertise_addr: "{{ swarm_advertise_addr }}"
+  when:
+    - swarm_role == 'manager'
+    - swarm_state.stdout == 'inactive'
+  register: swarm_init_result
+
+# Store the join tokens as facts so they can be distributed to workers
+# in subsequent plays or displayed to the operator for manual distribution.
+- name: Store swarm join tokens as host facts
+  ansible.builtin.set_fact:
+    swarm_manager_join_token: "{{ swarm_init_result.swarm_facts.JoinTokens.Manager }}"
+    swarm_worker_join_token: "{{ swarm_init_result.swarm_facts.JoinTokens.Worker }}"
+  when:
+    - swarm_role == 'manager'
+    - swarm_init_result is changed
+
+- name: Display swarm join tokens (save these to vault/secrets.yml)
+  ansible.builtin.debug:
+    msg:
+      - "Swarm initialized. Save these tokens to vault/secrets.yml:"
+      - "vault_swarm_manager_token: {{ swarm_manager_join_token | default('(already initialized)') }}"
+      - "vault_swarm_worker_token:  {{ swarm_worker_join_token | default('(already initialized)') }}"
+      - "vault_swarm_manager_addr:  {{ swarm_advertise_addr }}:2377"
+  when:
+    - swarm_role == 'manager'
+    - swarm_init_result is changed
+
+# --- Worker path ---
+
+# Join an existing swarm as a worker. The vault_swarm_worker_token and
+# vault_swarm_manager_addr variables must be set in vault/secrets.yml.
+# Obtain them from the manager: docker swarm join-token worker
+- name: Join Docker Swarm as worker
+  community.docker.docker_swarm:
+    state: join
+    advertise_addr: "{{ swarm_advertise_addr }}"
+    join_token: "{{ vault_swarm_worker_token }}"
+    remote_addrs:
+      - "{{ vault_swarm_manager_addr }}"
+  when:
+    - swarm_role == 'worker'
+    - swarm_state.stdout == 'inactive'
+
+# --- Display cluster state (manager only) ---
+
+- name: Show current swarm node list
+  ansible.builtin.command: docker node ls
+  register: swarm_nodes
+  changed_when: false
+  when: swarm_role == 'manager'
+
+- name: Display swarm node list
+  ansible.builtin.debug:
+    var: swarm_nodes.stdout_lines
+  when: swarm_role == 'manager'
+
+# =============================================================================
+# Firewall: open Swarm cluster ports — restricted to inventory hosts only
+#
+# Swarm cluster traffic (management, gossip, overlay) must only be accepted
+# from known peer nodes. Opening these ports to 0.0.0.0 would expose the
+# cluster management API and overlay network to the public internet.
+#
+# IPs are derived at runtime from the Ansible inventory via hostvars so there
+# is no separate list to maintain. ansible_host is used when set (explicit IP);
+# otherwise the inventory hostname is used as a fallback.
+#
+# NOTE: if you add a new swarm node to inventory later, re-run the playbook
+# against ALL swarm hosts (not just the new one) so every existing node's
+# firewall is updated with the new peer's IP.
+#
+# TCP 2377 — cluster management API
+# TCP/UDP 7946 — node-to-node gossip for cluster state
+# UDP 4789 — VXLAN overlay network traffic between containers
+# =============================================================================
+
+- name: Allow Docker Swarm cluster management (TCP 2377) from inventory hosts
+  community.general.ufw:
+    rule: allow
+    port: "2377"
+    proto: tcp
+    from_ip: "{{ hostvars[item]['ansible_host'] | default(item) }}"
+    comment: "Docker Swarm cluster mgmt — {{ item }}"
+  loop: "{{ groups['all'] }}"
+
+- name: Allow Docker Swarm node gossip (TCP 7946) from inventory hosts
+  community.general.ufw:
+    rule: allow
+    port: "7946"
+    proto: tcp
+    from_ip: "{{ hostvars[item]['ansible_host'] | default(item) }}"
+    comment: "Docker Swarm gossip TCP — {{ item }}"
+  loop: "{{ groups['all'] }}"
+
+- name: Allow Docker Swarm node gossip (UDP 7946) from inventory hosts
+  community.general.ufw:
+    rule: allow
+    port: "7946"
+    proto: udp
+    from_ip: "{{ hostvars[item]['ansible_host'] | default(item) }}"
+    comment: "Docker Swarm gossip UDP — {{ item }}"
+  loop: "{{ groups['all'] }}"
+
+- name: Allow Docker Swarm overlay network VXLAN (UDP 4789) from inventory hosts
+  community.general.ufw:
+    rule: allow
+    port: "4789"
+    proto: udp
+    from_ip: "{{ hostvars[item]['ansible_host'] | default(item) }}"
+    comment: "Docker Swarm VXLAN — {{ item }}"
+  loop: "{{ groups['all'] }}"
+
+# =============================================================================
+# Project deployment: Swarm stacks and Compose sidecars
+#
+# Processes docker_projects and routes each project to the correct deployment
+# mechanism based on its compose file content:
+#   - compose file contains `deploy:` → deployed as a Swarm stack
+#   - no `deploy:` key → deployed as a standalone Compose project on the manager
+#
+# Runs after cluster firewall rules so the overlay network is established
+# before stacks are deployed. Runs before the service port-discovery section
+# below so newly deployed stacks are visible to `docker service ls` on the
+# same playbook run.
+# =============================================================================
+
+- name: Deploy docker_projects as Swarm stacks or Compose sidecars
+  ansible.builtin.include_tasks: mode_swarm_projects.yml
+  when: docker_projects | length > 0
+
+# =============================================================================
+# Firewall: open ports for running Swarm service published ports
+#
+# Docker Swarm's ingress routing mesh means a published port on any service is
+# reachable on EVERY node in the cluster — not just the node where the task is
+# scheduled. An external client hitting any node on port 8080 will be routed
+# to whichever node is running the container. Therefore UFW must allow the
+# published port on all nodes, not just the manager.
+#
+# Discovery runs once from the first inventory host (which must be a manager —
+# workers cannot query the service list). The resulting port list is broadcast
+# to all hosts as a fact, then each node opens its own UFW rules.
+#
+# On first provisioning there are typically no services running yet; the port
+# list will be empty and no UFW rules are added. Re-run `--tags docker` after
+# deploying your Swarm stacks to sync the firewall with the live service set.
+# =============================================================================
+
+# Step 1: Collect the names of all currently running Swarm services.
+# `docker service ls` only works on a manager node. We delegate to the first
+# inventory host and assume it is the manager. If it is a worker, the command
+# exits non-zero and the subsequent port-discovery tasks are skipped gracefully.
+- name: Get names of all running Swarm services
+  ansible.builtin.command: docker service ls --format "{{ '{{' }}.Name{{ '}}' }}"
+  register: _swarm_service_names
+  changed_when: false
+  failed_when: false    # Worker nodes cannot run this command — skip silently
+  run_once: true
+  delegate_to: "{{ groups['all'][0] }}"
+
+# Step 2: Query the full service spec for each service using the Ansible module.
+# community.docker.docker_swarm_service_info requires a service name, so we
+# loop over the names collected above. Each result contains the service's
+# Endpoint.Ports list with PublishedPort, Protocol, and PublishMode fields.
+- name: Get service info (ports, endpoint spec) for each Swarm service
+  community.docker.docker_swarm_service_info:
+    name: "{{ item }}"
+  register: _swarm_all_service_info
+  loop: "{{ _swarm_service_names.stdout_lines | default([]) }}"
+  loop_control:
+    label: "{{ item }}"
+  run_once: true
+  delegate_to: "{{ groups['all'][0] }}"
+  when: _swarm_service_names.stdout_lines | default([]) | length > 0
+
+# Step 3: Extract published ports into a flat list of {port, proto, comment} dicts.
+# We use the Endpoint.Ports field (runtime state) rather than Spec.EndpointSpec.Ports
+# (desired state) because only runtime state reflects ports that are actually live.
+# Only ports with PublishMode == 'ingress' are opened — 'host' mode publishes on a
+# specific node's IP only and does not use the ingress mesh.
+- name: Build flat list of Swarm service published ports
+  ansible.builtin.set_fact:
+    _swarm_published_ports: >-
+      {%- set _blocked = ufw_blocked_ports | default([]) -%}
+      {%- set ns = namespace(ports=[]) -%}
+      {%- for result in _swarm_all_service_info.results | default([]) -%}
+        {%- for service in result.services | default([]) -%}
+          {%- for port in service.Endpoint.Ports | default([]) -%}
+            {%- set _proto = port.Protocol | lower -%}
+            {%- set _pub   = port.PublishedPort | string -%}
+            {%- set _is_blocked = _blocked | selectattr('port', 'equalto', _pub)
+                                           | selectattr('proto', 'equalto', _proto)
+                                           | list | length > 0 -%}
+            {# Skip ports with host-mode publishing (not on the ingress mesh) and
+               ports explicitly listed in ufw_blocked_ports. The blocked check matches
+               on both port number and protocol so that blocking 9000/tcp does not
+               accidentally suppress 9000/udp. #}
+            {%- if port.PublishMode | default('ingress') == 'ingress'
+                and port.PublishedPort is defined
+                and not _is_blocked -%}
+              {%- set _ = ns.ports.append({
+                'port':    _pub,
+                'proto':   _proto,
+                'comment': 'Swarm: ' ~ result.item
+                           ~ ' (' ~ _proto
+                           ~ '/' ~ _pub ~ ')'
+              }) -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ ns.ports }}
+  run_once: true
+  delegate_to: "{{ groups['all'][0] }}"
+
+# Step 4: Broadcast the ports list from the manager to every node.
+# The set_fact above only sets _swarm_published_ports on groups['all'][0].
+# This task runs on all hosts and reads the value from hostvars so every
+# node has the same ports list before the UFW tasks execute.
+- name: Broadcast Swarm published ports list to all nodes
+  ansible.builtin.set_fact:
+    _swarm_published_ports: "{{ hostvars[groups['all'][0]]._swarm_published_ports | default([]) }}"
+
+# Step 5: Open UFW rules on every node for each discovered published port.
+# The ingress mesh routes inbound traffic regardless of which node receives it,
+# so every node must allow the port — not just the node running the container.
+- name: Open UFW for Swarm service published ports (all nodes — ingress mesh)
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.port }}"
+    proto: "{{ item.proto }}"
+    comment: "{{ item.comment }}"
+    state: enabled
+  loop: "{{ _swarm_published_ports }}"
+  loop_control:
+    label: "{{ item.comment }}"
+  when: _swarm_published_ports | length > 0

@@ -1,0 +1,56 @@
+---
+# =============================================================================
+# Role: storage — GlusterFS replicated filesystem for Docker Swarm volumes
+#
+# This role is skipped entirely when storage_enabled: false (the default).
+# It is designed for docker_mode: swarm deployments where persistent data
+# must be available on every node that might schedule a given service.
+#
+# Architecture: every swarm node runs glusterd as both a server (brick) and
+# a FUSE client. Docker services bind-mount paths under storage_mount_base
+# into containers — no special Docker volume plugin is required.
+#
+# Sub-task files:
+#   packages.yml  — install glusterd, enable repos, configure MAC (SELinux/AppArmor)
+#   service.yml   — enable and start glusterd
+#   peers.yml     — probe all inventory hosts into the GlusterFS trusted pool
+#   volumes.yml   — create, start, and harden each volume (run_once)
+#   mounts.yml    — FUSE-mount each volume via /etc/fstab
+#   firewall.yml  — UFW rules restricted to inventory host IPs
+# =============================================================================
+
+# Skip the entire role on this host if storage is not enabled.
+# ansible.builtin.meta: end_host exits only the current host's task list,
+# not the whole play — other hosts continue unaffected.
+- name: Skip storage role (storage_enabled is false)
+  ansible.builtin.meta: end_host
+  when: not storage_enabled | bool
+
+- name: Warn if storage_enabled but docker_mode is not swarm
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: storage_enabled=true but docker_mode={{ docker_mode }}.
+      The storage role is designed for docker_mode=swarm deployments.
+      Continuing, but replicated volumes are only useful on multi-node swarms.
+  when: docker_mode != 'swarm'
+
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+- name: Install GlusterFS packages and configure MAC
+  ansible.builtin.include_tasks: packages.yml
+
+- name: Enable and start glusterd
+  ansible.builtin.include_tasks: service.yml
+
+- name: Probe swarm peers into GlusterFS trusted pool
+  ansible.builtin.include_tasks: peers.yml
+
+- name: Create and configure GlusterFS replicated volumes
+  ansible.builtin.include_tasks: volumes.yml
+
+- name: Mount GlusterFS volumes via FUSE
+  ansible.builtin.include_tasks: mounts.yml
+
+- name: Open GlusterFS firewall ports between inventory hosts
+  ansible.builtin.include_tasks: firewall.yml

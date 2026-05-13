@@ -1,0 +1,130 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Purpose
+
+An open source Ansible playbook to provision a Linux host server with Docker. Goals in priority order:
+
+1. **Security hardening** — defense-in-depth using well-understood Linux primitives
+2. **Ease of maintenance** — clear variable names, sensible defaults, minimal manual steps after first run
+3. **Education** — every security measure must include inline comments or task descriptions explaining *why* it exists and *what threat* it mitigates, targeting inexperienced Linux admins
+
+This project lives alongside `../host-docker`, which is a more opinionated sibling playbook. This `host` playbook should be more general-purpose and reusable.
+
+## Supported Target Distributions
+
+The playbook is designed to provision any of the following distributions:
+
+| Distribution | Family | MAC | Support EOL |
+|---|---|---|---|
+| Rocky Linux 9.5 / AlmaLinux 9.5 | RHEL | SELinux | 2032 |
+| Debian 12 "Bookworm" | Debian | AppArmor | 2028 (2030 ELTS) |
+| Ubuntu Server 26.04 LTS | Debian/Ubuntu | AppArmor | 2031 (2038 Pro) |
+| openSUSE Leap 16.0 | SUSE | SELinux | 2027 |
+
+**MAC strategy:** Roles detect the target OS family and apply SELinux hardening (RHEL/SUSE) or AppArmor hardening (Debian/Ubuntu) accordingly. No role should hardcode a specific MAC system. Use `ansible_os_family` and `ansible_distribution` facts to branch where behavior differs between families.
+
+## Commands
+
+```bash
+# Install required Ansible collections
+ansible-galaxy collection install -r requirements.yml
+
+# First run (bootstrap — establishes users, SSH, firewall before hardening)
+ansible-playbook playbook.yml -i inventory/hosts.ini --tags bootstrap -k
+
+# Full provisioning run
+ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
+
+# Run a single role
+ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role_name> --ask-vault-pass
+
+# Dry run (check mode)
+ansible-playbook playbook.yml -i inventory/hosts.ini --check --diff --ask-vault-pass
+
+# Lint
+ansible-lint playbook.yml
+
+# Encrypt a secret with Vault
+ansible-vault encrypt_string 'secret_value' --name 'var_name'
+
+# Edit the vault secrets file
+ansible-vault edit vault/secrets.yml
+```
+
+## Architecture
+
+### Role Execution Order
+
+Roles run in sequence; order matters for dependencies and lockout safety:
+
+```
+base → users → ssh → firewall      ← tagged "bootstrap" (safe first run)
+     → auditd → docker → <hardening roles>
+```
+
+The bootstrap tag covers only the first 4 roles to avoid locking yourself out before SSH and firewall are configured.
+
+### Directory Layout
+
+```
+host/
+├── playbook.yml          # top-level play, defines role order
+├── ansible.cfg           # inventory path, remote user, SSH key, pipelining
+├── requirements.yml      # galaxy collections (community.general, community.docker, ansible.posix)
+├── inventory/
+│   └── hosts.ini         # target hosts; port 22 on first run, then configured ssh_port
+├── group_vars/
+│   └── all.yml           # all user-facing configuration lives here
+├── vault/
+│   └── secrets.yml       # ansible-vault encrypted secrets (never plaintext)
+└── roles/
+    └── <role>/
+        ├── tasks/main.yml
+        ├── templates/    # Jinja2 (.j2) config files
+        └── handlers/main.yml
+```
+
+### Key Design Decisions
+
+**Variable organization:** All configuration lives in `group_vars/all.yml`. Roles read variables from there; they do not define defaults that users are expected to change.
+
+**Template comments:** Jinja2 templates that generate security-sensitive config files (sshd_config, auditd rules, sysctl.conf, etc.) must include comments explaining each non-obvious setting and what attack it prevents.
+
+**Task naming:** Task `name` fields should be clear, concise plain English descriptions of what is being done (e.g., `"Disable core dumps"`). Use inline comments in the task body to explain why and how.
+
+**Bootstrap safety:** The first 4 roles (base, users, ssh, firewall) must be safe to run independently via `--tags bootstrap` on a fresh server with default SSH on port 22.
+
+**Secrets:** Only vault-encrypted values go in `vault/secrets.yml`. Reference them as `{{ vault_<name> }}`. A `vault/secrets.yml.example` with placeholder values must be kept in sync.
+
+**Idempotency:** Every task must be idempotent. Prefer Ansible modules over `shell`/`command`; use `shell` only when no module exists, and add `changed_when` conditions.
+
+### Role Responsibilities
+
+Roles should be narrow in scope. Each role owns one concern:
+
+- `base` — timezone, essential packages, remove insecure packages, disable unused services, sysctl hardening
+- `users` — admin accounts, SSH public keys, sudo configuration, shell environment
+- `ssh` — sshd_config hardening, mandatory TOTP/2FA
+- `firewall` — UFW rules (deny by default, allow only SSH initially)
+- `docker` — Docker CE install, hardened daemon.json, log rotation
+- `auditd` — syscall audit rules
+- `nullmailer` — outbound-only SMTP relay, disk-queued alert delivery
+- Additional hardening roles as needed (fail2ban, unattended-upgrades, mac, etc.)
+
+### Email Alerting
+
+Security alerts route through nullmailer to an external SMTP provider. Configure relay credentials in vault. All roles that generate alerts use the sender address defined in `group_vars/all.yml`.
+
+## Secrets Management
+
+Secrets are encrypted with `ansible-vault`. The vault password should be stored in a password manager, not on disk unencrypted. 
+
+## Documentation Standard
+
+This playbook targets users who may not have deep Linux experience. Follow these documentation rules:
+
+- Every role must have a `README.md` explaining what it does, what security threats it addresses, and what the configurable variables mean
+- Non-obvious settings require an inline comment citing the threat model (e.g., `# Disable IP source routing — prevents network packet spoofing`)
+- Security tradeoffs (e.g., disabling a service that some users need) must be noted with instructions on how to re-enable safely

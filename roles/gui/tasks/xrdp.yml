@@ -1,0 +1,84 @@
+---
+# Configure xrdp for XFCE remote desktop access.
+#
+# xrdp creates an independent X11 session per RDP connection — no display
+# manager is needed. Each connection authenticates via PAM (system username
+# + password), which applies the password policy configured by the base role.
+
+# Generate a self-signed TLS certificate for xrdp if one does not exist.
+# Self-signed is acceptable for internal/Tailscale use; replace with a CA-
+# signed certificate if your organisation requires it.
+# `creates:` makes this idempotent — runs only when the cert does not exist.
+#
+# POST-QUANTUM STATUS: RSA-4096 is broken by Shor's algorithm. Validity is
+# intentionally capped at 730 days (2 years) to limit the harvest-now-decrypt-
+# later window — shorter-lived certs mean less ciphertext is exposed if a CRQC
+# becomes available before the cert expires. Re-run this role (after deleting
+# the existing cert) every ~2 years, or automate rotation via a cron task.
+#
+# Migration path (when ready): replace `-newkey rsa:4096` with a post-quantum
+# or hybrid algorithm once OpenSSL + liboqs support stabilises (NIST FIPS 204
+# ML-DSA/Dilithium). See PQC_ROADMAP.md.
+- name: Generate self-signed TLS certificate for xrdp
+  ansible.builtin.command:
+    cmd: >-
+      openssl req -x509 -newkey rsa:4096
+      -keyout /etc/xrdp/key.pem
+      -out /etc/xrdp/cert.pem
+      -days 730
+      -nodes
+      -subj "/CN={{ server_hostname }}"
+    creates: /etc/xrdp/cert.pem
+  notify: Restart xrdp
+
+# Restrict certificate to xrdp-readable only — the private key must not be
+# world-readable. xrdp runs as the xrdp user; the cert/key need to be readable
+# by that user. We set group ownership to xrdp and mode 0640.
+- name: Set xrdp TLS certificate permissions
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    owner: root
+    group: xrdp
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: /etc/xrdp/cert.pem, mode: "0644" }
+    - { path: /etc/xrdp/key.pem,  mode: "0640" }
+
+- name: Deploy xrdp main configuration
+  ansible.builtin.template:
+    src: xrdp.ini.j2
+    dest: /etc/xrdp/xrdp.ini
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart xrdp
+
+- name: Deploy xrdp session manager configuration
+  ansible.builtin.template:
+    src: xrdp-sesman.ini.j2
+    dest: /etc/xrdp/sesman.ini
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart xrdp-sesman
+
+- name: Deploy XFCE session startup script
+  ansible.builtin.template:
+    src: startwm.sh.j2
+    dest: /etc/xrdp/startwm.sh
+    owner: root
+    group: root
+    mode: "0755"    # executable — xrdp-sesman runs this as the connecting user
+  notify: Restart xrdp-sesman
+
+- name: Enable and start xrdp
+  ansible.builtin.service:
+    name: xrdp
+    state: started
+    enabled: true
+
+- name: Enable and start xrdp-sesman
+  ansible.builtin.service:
+    name: xrdp-sesman
+    state: started
+    enabled: true

@@ -1,0 +1,223 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: logging | Template: logrotate-security.conf.j2
+#
+# Consolidated logrotate configuration for all security-relevant log files
+# produced by the roles in this playbook.
+#
+# Retention: {{ log_rotate_keep }} {{ log_rotate_frequency }} rotations
+# = approximately one year of archives, satisfying common compliance
+# requirements (PCI-DSS 10.7, SOC 2, ISO 27001 A.12.4).
+#
+# Compression: gzip with delaycompress so the most recent rotated file stays
+# uncompressed for 24 h — making it easy to inspect recent history without
+# running gunzip first. All older archives are compressed to save disk space.
+#
+# sharedscripts: postrotate runs once even when multiple paths match the glob,
+# preventing repeated service-signal calls that could cause race conditions.
+
+# -------------------------------------------------------------------------
+# Authentication log
+# Records SSH logins, sudo usage, PAM authentication events, and su attempts.
+# This is the primary log for detecting brute-force, privilege escalation,
+# and unauthorised access — it must be retained for the full compliance window.
+# Path differs by OS family: /var/log/auth.log (Debian/Ubuntu) or
+# /var/log/secure (RHEL/SUSE). Resolved at deploy time from vars/.
+# -------------------------------------------------------------------------
+{{ auth_log_path }} {
+    {{ log_rotate_frequency }}
+    rotate {{ log_rotate_keep }}
+    compress
+    delaycompress
+    missingok
+    notifempty
+    sharedscripts
+    postrotate
+        # Signal syslog-ng to reopen its log file handles after rotation.
+        # Without this, syslog-ng keeps writing to the old (renamed) file
+        # descriptor and the new auth.log / secure file stays empty.
+        /usr/bin/systemctl kill -s HUP syslog-ng.service 2>/dev/null || true
+    endscript
+}
+
+# -------------------------------------------------------------------------
+# auditd kernel audit log
+# Contains a record of every syscall captured by audit rules — privilege
+# changes, file access, network configuration, module loading, and more.
+# auditd writes exclusively to this file; it must be signalled to reopen
+# after rotation so audit records are not lost between rotations.
+# -------------------------------------------------------------------------
+/var/log/audit/audit.log {
+    {{ log_rotate_frequency }}
+    rotate {{ log_rotate_keep }}
+    compress
+    delaycompress
+    missingok
+    notifempty
+    sharedscripts
+    postrotate
+        # SIGHUP causes auditd to close and reopen its log file, ensuring
+        # audit records flow into the new file immediately after rotation.
+        /usr/bin/systemctl kill -s HUP auditd.service 2>/dev/null || true
+    endscript
+}
+
+# -------------------------------------------------------------------------
+# AIDE file integrity check log
+# AIDE writes a report of any changed, added, or removed files each time the
+# daily integrity check runs. Alerts indicate potential tampering with system
+# binaries or configuration files — the canonical sign of a successful intrusion.
+# -------------------------------------------------------------------------
+/var/log/aide/aide-check.log {
+    {{ log_rotate_frequency }}
+    rotate {{ log_rotate_keep }}
+    compress
+    delaycompress
+    missingok
+    notifempty
+}
+
+# -------------------------------------------------------------------------
+# Weekly security scan log
+# Aggregates output from the rkhunter and chkrootkit scans run by the
+# security_scanning role. Findings indicate rootkits, backdoors, or
+# suspicious binaries. Log is also written by the weekly-security-scan.sh
+# script deployed by the security_scanning role.
+# -------------------------------------------------------------------------
+/var/log/security-scan.log {
+    {{ log_rotate_frequency }}
+    rotate {{ log_rotate_keep }}
+    compress
+    delaycompress
+    missingok
+    notifempty
+}
+
+# -------------------------------------------------------------------------
+# Lynis system audit logs
+# Lynis writes two files: lynis.log (full scan detail) and lynis-report.dat
+# (machine-readable findings). The cron wrapper captures its output to
+# lynis-cron.log so cron failures are visible separately from scan output.
+# Monthly scan cycle — weekly rotation still provides a useful history trail
+# and ensures the log directory does not grow unbounded.
+# -------------------------------------------------------------------------
+/var/log/lynis.log
+/var/log/lynis-cron.log {
+    {{ log_rotate_frequency }}
+    rotate {{ log_rotate_keep }}
+    compress
+    delaycompress
+    missingok
+    notifempty
+}
+
+# -------------------------------------------------------------------------
+# ClamAV malware scan logs
+# ClamAV writes scan summaries and virus detections to files in /var/log/clamav/.
+# The glob covers all log files produced by clamscan and clamdscan so new log
+# files added by package updates are automatically rotated without config changes.
+# -------------------------------------------------------------------------
+/var/log/clamav/*.log {
+    {{ log_rotate_frequency }}
+    rotate {{ log_rotate_keep }}
+    compress
+    delaycompress
+    missingok
+    notifempty
+    sharedscripts
+    postrotate
+        # Signal clamd (if running) to reopen its log file after rotation.
+        /usr/bin/systemctl kill -s HUP clamav-daemon.service 2>/dev/null || \
+        /usr/bin/systemctl kill -s HUP clamd@scan.service 2>/dev/null || true
+    endscript
+}
+
+# -------------------------------------------------------------------------
+# Logwatch daily digest log
+# Logwatch's cron job produces a summary of auth failures, disk usage, cron
+# activity, and other system events. This log captures the output of each
+# cron invocation so you can review what was sent even after the email digest
+# has been purged from the mail client.
+# -------------------------------------------------------------------------
+/var/log/logwatch.log {
+    {{ log_rotate_frequency }}
+    rotate {{ log_rotate_keep }}
+    compress
+    delaycompress
+    missingok
+    notifempty
+}
+
+# -------------------------------------------------------------------------
+# fail2ban ban/unban log
+# Records every IP that fail2ban has blocked and when bans were lifted.
+# Essential for investigating brute-force campaigns and correlating blocked IPs
+# with other events in the auth log. fail2ban must be signalled after rotation
+# so it reopens its log file and does not write to the renamed archive.
+# -------------------------------------------------------------------------
+/var/log/fail2ban.log {
+    {{ log_rotate_frequency }}
+    rotate {{ log_rotate_keep }}
+    compress
+    delaycompress
+    missingok
+    notifempty
+    sharedscripts
+    postrotate
+        /usr/bin/systemctl kill -s HUP fail2ban.service 2>/dev/null || true
+    endscript
+}
+
+# -------------------------------------------------------------------------
+# sudo I/O log
+# The users role configures sudo with I/O logging enabled, capturing the full
+# input/output of every sudo session. These logs are invaluable for post-
+# incident forensics: they show exactly what commands a compromised or
+# misbehaving admin ran under elevated privileges.
+# -------------------------------------------------------------------------
+/var/log/sudo.log {
+    {{ log_rotate_frequency }}
+    rotate {{ log_rotate_keep }}
+    compress
+    delaycompress
+    missingok
+    notifempty
+}
+
+# -------------------------------------------------------------------------
+# Docker auto-update script log
+# The docker role deploys an auto-update-rollback script that pulls new
+# container images and rolls back on health-check failure. Its cron output
+# goes here, providing an audit trail of which images were updated and whether
+# any rollbacks occurred.
+# -------------------------------------------------------------------------
+/var/log/docker-updates.log {
+    {{ log_rotate_frequency }}
+    rotate {{ log_rotate_keep }}
+    compress
+    delaycompress
+    missingok
+    notifempty
+}
+
+# -------------------------------------------------------------------------
+# UFW blocked egress log
+# Written by syslog-ng's 70-egress-alert.conf drop-in (deployed by the
+# firewall role) when egress_filtering_enabled: true. Each line records a
+# blocked outbound connection attempt with timestamp, protocol, destination
+# port, and destination IP. The daily cron script ufw-egress-alert.sh emails
+# a digest of new entries and tracks its position via a stamp file, so
+# rotation does not cause re-alerting of already-processed lines.
+# -------------------------------------------------------------------------
+/var/log/ufw-egress-block.log {
+    {{ log_rotate_frequency }}
+    rotate {{ log_rotate_keep }}
+    compress
+    delaycompress
+    missingok
+    notifempty
+    postrotate
+        # Reset the stamp file so the next cron run re-baselines against the
+        # new (empty) log rather than an out-of-date line count.
+        rm -f /var/lib/ufw-egress-alert.stamp
+    endscript
+}

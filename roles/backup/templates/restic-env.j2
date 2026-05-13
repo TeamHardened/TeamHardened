@@ -1,0 +1,17 @@
+# /etc/restic/env — Restic environment variables
+# Managed by Ansible — do not edit manually.
+# Mode 0600, owned root:root. Never world-readable — this file grants full
+# access to the backup repository when combined with the passphrase.
+
+RESTIC_REPOSITORY={{ backup_restic_repo }}
+
+# restic reads the passphrase from this file rather than the environment,
+# preventing it from appearing in `ps` output or process environment listings.
+RESTIC_PASSWORD_FILE=/etc/restic/password
+
+{% if vault_backup_aws_access_key_id | default('') | length > 0 %}
+# S3-compatible storage credentials (Wasabi, B2, MinIO, AWS S3).
+# Only present when backup_restic_repo uses an s3: or b2: URI.
+AWS_ACCESS_KEY_ID={{ vault_backup_aws_access_key_id }}
+AWS_SECRET_ACCESS_KEY={{ vault_backup_aws_secret_access_key }}
+{% endif %}

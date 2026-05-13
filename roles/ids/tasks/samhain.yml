@@ -1,0 +1,102 @@
+---
+# =============================================================================
+# Samhain — host-based intrusion detection system (HIDS)
+#
+# Samhain monitors the integrity of the system from the inside. On first run,
+# it builds a cryptographic baseline (SHA-256 hashes, inode metadata, ACLs) for
+# every monitored file. On subsequent runs, it compares the live state against
+# this baseline and alerts on any discrepancy.
+#
+# Why Samhain complements network-based detection (Snort, PSAD):
+#   Network tools detect attacks in transit. Samhain detects the aftermath —
+#   the attacker's footprint left on disk after they've gained access. Replaced
+#   /sbin/sshd, a new entry in /etc/passwd, a modified /etc/sudoers — these are
+#   the canonical indicators of a successful intrusion and none of them appear
+#   in network traffic after the fact.
+#
+# Samhain also monitors:
+#   - SUID/SGID binaries (privilege-escalation vectors)
+#   - Open ports (new listening services may indicate backdoors)
+#   - Login events (new logins are correlated against expected accounts)
+#   - Running processes (unexpected daemons may be rootkits or malware)
+#
+# Note: samhain_available is set per-distribution in vars/*.yml. This task file
+# is only included when samhain_available is true (Debian/Ubuntu).
+# =============================================================================
+
+- name: Install Samhain
+  ansible.builtin.package:
+    name: "{{ samhain_package }}"
+    state: present
+
+# Ensure the Samhain configuration directory exists. On some distros the
+# package creates /etc/samhain/; on others it uses /etc/samhainrc directly.
+- name: Ensure Samhain configuration directory exists
+  ansible.builtin.file:
+    path: "{{ samhain_conf_path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+# Ensure the database directory exists before initialisation. Samhain writes
+# the baseline file here. Mode 0700 prevents unprivileged users from reading
+# the database — an attacker who can read the database can calculate what
+# changes will evade detection.
+- name: Ensure Samhain database directory exists
+  ansible.builtin.file:
+    path: "{{ samhain_db_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# Deploy the Samhain configuration file. The template sets:
+#   - Mail severity threshold (only alerts at/above samhain_email_severity)
+#   - Database path
+#   - Monitored directories with appropriate check types
+#   - Syslog facility (LOG_LOCAL4) for remote log forwarding
+- name: Deploy Samhain configuration
+  ansible.builtin.template:
+    src: samhain.rc.j2
+    dest: "{{ samhain_conf_path }}"
+    owner: root
+    group: root
+    mode: "0640"    # 0640 — config references database path and mail address;
+                    # restrict to root only
+  notify: Restart samhain
+
+# Check whether the Samhain baseline database already exists before attempting
+# to initialise it. Re-running `samhain -t init` on an existing database would
+# overwrite the baseline, erasing the history against which future runs compare.
+# This is an idempotency-critical check.
+- name: Check whether Samhain baseline database exists
+  ansible.builtin.stat:
+    path: "{{ samhain_db_path }}"
+  register: samhain_db
+
+# Initialise the Samhain database on first install. This can take several
+# minutes on a fully populated filesystem. The `creates:` argument makes the
+# command module idempotent: if the database already exists, this task is skipped.
+#
+# Threat model note: the database must be initialised from a known-good system
+# state (immediately after provisioning, before any exposure to untrusted traffic).
+# Initialising after a compromise would baseline the attacker's files as legitimate.
+- name: Initialise Samhain baseline database (first run only)
+  ansible.builtin.command: samhain -t init
+  when: not samhain_db.stat.exists
+  changed_when: true    # Database creation is a meaningful state change
+  # failed_when: false — initialisation may emit warnings on some distros
+  # (e.g., unreadable kernel files) but still produce a usable database.
+  failed_when: false
+
+- name: Enable and start Samhain
+  ansible.builtin.service:
+    name: "{{ samhain_service }}"
+    state: started
+    enabled: true
+  # Samhain may not ship a fully functional systemd unit on all distributions.
+  # The service will be running via the init.d script or the unit file provided
+  # by the package. Ignore errors here to avoid blocking the rest of the play
+  # on distros where the unit name differs from the expected package name.
+  failed_when: false

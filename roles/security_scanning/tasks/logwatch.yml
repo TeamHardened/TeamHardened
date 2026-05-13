@@ -1,0 +1,48 @@
+---
+# =============================================================================
+# Logwatch — daily log digest
+#
+# Logwatch aggregates and summarises logs from /var/log into a daily email
+# digest. It does not alert on specific events in real time — instead it
+# surfaces patterns across a full day's logs that individual alert tools miss:
+# the cumulative count of auth failures, cron job failures, disk warnings, etc.
+# =============================================================================
+
+- name: Install Logwatch
+  ansible.builtin.package:
+    name: "{{ logwatch_package }}"
+    state: present
+
+- name: Create Logwatch config directory
+  ansible.builtin.file:
+    path: /etc/logwatch/conf
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy Logwatch configuration
+  ansible.builtin.template:
+    src: logwatch.conf.j2
+    dest: /etc/logwatch/conf/logwatch.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+# Logwatch ships with a cron.daily entry that runs it automatically.
+# We override the schedule so it runs at the configured time rather than
+# whenever cron.daily fires (which varies by distro).
+- name: Disable Logwatch's default cron.daily entry
+  ansible.builtin.file:
+    path: /etc/cron.daily/00logwatch
+    state: absent
+  failed_when: false
+
+- name: Schedule daily Logwatch digest (cron)
+  ansible.builtin.cron:
+    name: "Logwatch daily log digest"
+    minute: "{{ logwatch_minute }}"
+    hour: "{{ logwatch_hour }}"
+    user: root
+    job: "/usr/sbin/logwatch --output mail >> /var/log/logwatch.log 2>&1"
+    state: present

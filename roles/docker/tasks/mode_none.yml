@@ -1,0 +1,23 @@
+---
+# =============================================================================
+# Docker mode: none
+# Docker CE is installed and the daemon is hardened, but no orchestration
+# layer (Swarm or Compose) is configured.
+#
+# This mode is appropriate for:
+#   - Build / CI hosts that need Docker but not persistent workloads
+#   - Bastion or jump hosts
+#   - Hosts where orchestration will be configured manually
+#   - Development environments where automated orchestration is not desired
+#
+# To switch to a different mode later, update docker_mode in
+# group_vars/all.yml (or host_vars/<hostname>.yml) and re-run:
+#   ansible-playbook playbook.yml --tags docker
+# =============================================================================
+
+- name: Confirm Docker is running in standalone mode
+  ansible.builtin.debug:
+    msg: >-
+      Docker is installed in 'none' mode — no Swarm or Compose orchestration
+      is configured. The daemon is running and hardened. To add orchestration,
+      set docker_mode to 'swarm' or 'compose' and re-run with --tags docker.

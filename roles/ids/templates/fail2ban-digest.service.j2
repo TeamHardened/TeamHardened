@@ -1,0 +1,13 @@
+[Unit]
+Description=fail2ban ban digest — batch email of queued bans
+After=network.target nullmailer.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/fail2ban-digest.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=fail2ban-digest
+
+[Install]
+WantedBy=multi-user.target

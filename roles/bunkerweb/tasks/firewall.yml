@@ -1,0 +1,58 @@
+---
+# =============================================================================
+# UFW rules for BunkerWeb.
+#
+# Public ports (80, 443): open unconditionally — required for Let's Encrypt
+# ACME HTTP-01 challenges (80) and WAF-protected production traffic (443).
+#
+# Admin UI port: NEVER opened on the public interface.
+# The compose template binds the UI to 127.0.0.1, and Docker's iptables rules
+# honour that binding — it will not be reachable from the public internet.
+# The UFW rule below is belt-and-suspenders confirmation of that intent.
+#
+# When tailscale_enabled and bunkerweb_ui_open_on_tailscale, the UI port is
+# opened on the tailscale0 interface only. The tailscale0 interface requires
+# WireGuard authentication before any packet reaches it, so this is equivalent
+# to "accessible only to authenticated Tailscale peers".
+# =============================================================================
+
+# HTTP — required for Let's Encrypt ACME HTTP-01 challenges and for redirecting
+# plain-HTTP visitors to HTTPS. Without this, cert issuance fails and any user
+# with a http:// bookmark gets a connection timeout.
+- name: Open HTTP port 80 in UFW (Let's Encrypt challenges and HTTP→HTTPS redirect)
+  community.general.ufw:
+    rule: allow
+    port: "80"
+    proto: tcp
+    comment: "BunkerWeb — HTTP (Let's Encrypt ACME + HTTP→HTTPS redirect)"
+
+# HTTPS — all WAF-protected production traffic. ModSecurity CRS, rate limiting,
+# bot filtering, and all other BunkerWeb security features apply at this port.
+- name: Open HTTPS port 443 in UFW (WAF-protected production traffic)
+  community.general.ufw:
+    rule: allow
+    port: "443"
+    proto: tcp
+    comment: "BunkerWeb — HTTPS (WAF-protected, TLS terminated by BunkerWeb)"
+
+# BunkerWeb UI — Tailscale-only access. The port is bound to 127.0.0.1 in the
+# compose file so Docker's iptables rules never expose it publicly. This UFW
+# rule additionally opens it on the tailscale0 WireGuard interface for
+# authenticated tailnet peers. No public rule is created under any circumstances.
+#
+# To access without Tailscale: SSH tunnel:
+#   ssh -L {{ bunkerweb_ui_port }}:localhost:{{ bunkerweb_ui_port }} admin@server
+- name: Open BunkerWeb UI port on Tailscale interface (tailnet-only access to admin UI)
+  community.general.ufw:
+    rule: allow
+    interface: tailscale0
+    direction: in
+    port: "{{ bunkerweb_ui_port | string }}"
+    proto: tcp
+    comment: >-
+      BunkerWeb UI ({{ bunkerweb_ui_port }}) — Tailscale only.
+      SSH tunnel if no Tailscale: ssh -L {{ bunkerweb_ui_port }}:localhost:{{ bunkerweb_ui_port }} admin@server
+  when:
+    - bunkerweb_ui_enabled | bool
+    - tailscale_enabled | bool
+    - bunkerweb_ui_open_on_tailscale | bool

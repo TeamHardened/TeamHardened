@@ -1,0 +1,52 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: ids | Template: fail2ban-action-mail.j2
+# Deployed to: /etc/fail2ban/action.d/mail-nullmailer.conf
+#
+# Custom fail2ban mail action using a write-to-buffer approach.
+#
+# Ban events are written to a per-jail queue file rather than emailing
+# immediately. A systemd timer (fail2ban-digest.timer) reads all queue files
+# every {{ fail2ban_digest_interval_minutes }} minutes and sends one digest
+# email covering all bans since the last flush. This eliminates per-ban email
+# noise during bot surges while ensuring every ban is recorded and delivered.
+#
+# Substitution tags used in action definitions:
+#   <name>     — jail name (e.g., "sshd")
+#   <ip>       — the banned IP address
+#   <failures> — number of failures that triggered the ban
+#   <time>     — epoch time of the ban
+#   <matches>  — recent log lines that matched the filter
+#   dest       — destination email (passed from jail.local)
+#   sender     — From address (passed from jail.local)
+
+[Definition]
+
+# actionstart / actionstop: no-op.
+# Removing these eliminates the noise emails that fire on every playbook run
+# (which restarts fail2ban). A running fail2ban is verified implicitly by the
+# fact that bans arrive in the digest.
+actionstart =
+actionstop  =
+
+# actioncheck fires before actionban to verify the ban mechanism is functional.
+actioncheck =
+
+# actionban: append a line to the jail queue file.
+# The digest timer reads all queue files and sends one batched email.
+# Queue directory is created by the fail2ban-digest role task.
+#
+# Format: ISO-timestamp | jail | ip | failures
+actionban = printf '%%s | %%s | %%s | %%s failures\n' \
+    "$(date '+%%Y-%%m-%%d %%H:%%M:%%S %%Z')" "<name>" "<ip>" "<failures>" \
+    >> /var/spool/fail2ban-digest/<name>.queue
+
+# actionunban: no-op.
+# Natural ban expiry generates no notification — the admin does not need to
+# know each time a bot's ban window closes. Manual unbans appear in the
+# fail2ban journal and can be reviewed with: fail2ban-client status <jail>
+actionunban =
+
+[Init]
+name   = default
+dest   = {{ alert_email }}
+sender = {{ from_email }}

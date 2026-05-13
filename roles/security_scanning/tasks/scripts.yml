@@ -1,0 +1,21 @@
+---
+# Deploy scan scripts before the tool-specific tasks so the scripts are in
+# place even if individual tools are disabled. The Jinja2 conditionals inside
+# the templates omit sections for disabled tools automatically.
+
+- name: Deploy weekly security scan script (rootkit + malware modes)
+  ansible.builtin.template:
+    src: security-scan.sh.j2
+    dest: /usr/local/sbin/weekly-security-scan.sh
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Deploy AIDE check script
+  ansible.builtin.template:
+    src: aide-check.sh.j2
+    dest: /usr/local/sbin/aide-check.sh
+    owner: root
+    group: root
+    mode: "0750"
+  when: aide_enabled | bool

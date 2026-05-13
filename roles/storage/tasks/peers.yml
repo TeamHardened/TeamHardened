@@ -1,0 +1,54 @@
+---
+# =============================================================================
+# Probe all inventory hosts into the GlusterFS trusted storage pool.
+#
+# IDEMPOTENCY APPROACH:
+# gluster peer probe is idempotent in exit code (probing an already-peered
+# host returns success), but triggers a "changed" event in Ansible every run.
+# We parse "gluster peer status" first and only probe hosts not yet listed.
+#
+# RACE CONDITION PREVENTION:
+# Peer probing must be driven by exactly one node. If two nodes simultaneously
+# probe each other, glusterd can deadlock on the handshake. run_once: true +
+# delegate_to: groups['all'][0] ensures probing always originates from the
+# first inventory host, regardless of how many hosts Ansible is targeting.
+#
+# NOTE: When adding a new node to an existing cluster, re-run the playbook
+# against ALL swarm hosts (not just the new one) so every node's peer list
+# is updated. The probing node (groups['all'][0]) must be reachable from all
+# others before peer probing will succeed.
+# =============================================================================
+
+- name: Query existing GlusterFS peer list
+  ansible.builtin.command: gluster peer status
+  register: gluster_peers
+  changed_when: false
+  run_once: true
+  delegate_to: "{{ groups['all'][0] }}"
+
+# Probe every host except the node doing the probing (a node cannot peer
+# with itself). The IP check against gluster_peers.stdout ensures we skip
+# hosts that are already in the trusted pool.
+- name: Probe inventory hosts into GlusterFS trusted pool
+  ansible.builtin.command: >-
+    gluster peer probe {{ hostvars[item]['ansible_host'] | default(item) }}
+  loop: "{{ groups['all'] }}"
+  when:
+    - item != groups['all'][0]
+    - hostvars[item]['ansible_host'] | default(item) not in gluster_peers.stdout
+  changed_when: true
+  run_once: true
+  delegate_to: "{{ groups['all'][0] }}"
+
+- name: Verify all peers are connected
+  ansible.builtin.command: gluster peer status
+  register: gluster_peers_final
+  changed_when: false
+  run_once: true
+  delegate_to: "{{ groups['all'][0] }}"
+
+- name: Display peer status
+  ansible.builtin.debug:
+    var: gluster_peers_final.stdout_lines
+  run_once: true
+  delegate_to: "{{ groups['all'][0] }}"

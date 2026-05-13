@@ -1,0 +1,49 @@
+---
+# OS-specific variables for the gui role on Debian and Ubuntu.
+
+# Individual XFCE component packages rather than the xfce4 metapackage.
+# The metapackage pulls in recommends (Avahi, PulseAudio, Bluetooth) that
+# the server does not need. Individual packages give exact control.
+# install_recommends: false in packages.yml provides belt-and-suspenders.
+gui_xfce_packages:
+  - xfce4-session
+  - xfce4-panel
+  - xfce4-terminal
+  - xfce4-screensaver      # screen locker; replaces xscreensaver (active CVE history)
+  - xfwm4                  # window manager
+  - xfdesktop4             # desktop background and icons
+  - thunar                 # file manager
+  - xorg                   # X.Org server (xrdp's Xorg backend needs it)
+  - dbus-x11               # X11-specific D-Bus session bus launcher
+
+gui_xrdp_packages:
+  - xrdp
+
+gui_tigervnc_packages:
+  - tigervnc-standalone-server
+  - tigervnc-xorg-extension
+
+gui_display_manager_package: lightdm
+
+# Services that XFCE recommends may enable, re-disabled in disable_services.yml.
+# Listed here so the task file iterates this list rather than hardcoding names.
+gui_bloat_services:
+  - avahi-daemon
+  - bluetooth
+  - cups
+  - cups-browsed
+  - colord
+  - accounts-daemon
+  - gvfs-daemon
+
+# AppArmor profile paths for GUI-related daemons.
+# enforce mode is set in selinux_apparmor.yml.
+gui_apparmor_profiles:
+  - /etc/apparmor.d/usr.sbin.xrdp
+  - /etc/apparmor.d/usr.sbin.xrdp-sesman
+
+# fail2ban log path for xrdp auth failures.
+gui_xrdp_log: /var/log/xrdp-sesman.log
+
+# Auth log path for VNC failures.
+gui_auth_log: /var/log/auth.log

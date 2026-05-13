@@ -1,0 +1,41 @@
+---
+# =============================================================================
+# chkrootkit — independent rootkit scanner
+#
+# chkrootkit uses different detection methods to rkhunter (string scanning in
+# binaries, interface promiscuity checks, deleted-file detection) so running
+# both catches what either misses alone. Its output is included in the weekly
+# rootkit scan script alongside rkhunter results.
+# =============================================================================
+
+- name: Install chkrootkit (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: "{{ chkrootkit_package }}"
+    state: present
+  when: ansible_os_family == 'Debian'
+
+- name: Install chkrootkit (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: "{{ chkrootkit_package }}"
+    state: present
+  # chkrootkit may not be in EPEL for all RHEL 9 versions — fail gracefully
+  failed_when: false
+  register: chkrootkit_rhel_install
+  when: ansible_os_family == 'RedHat'
+
+- name: Warn if chkrootkit unavailable (RHEL)
+  ansible.builtin.debug:
+    msg: >-
+      chkrootkit could not be installed from package repos on this RHEL-family
+      host. The rootkit scan will run rkhunter only. Install chkrootkit manually
+      from source if required: https://www.chkrootkit.org/
+  when:
+    - ansible_os_family == 'RedHat'
+    - chkrootkit_rhel_install is failed or chkrootkit_rhel_install.rc | default(0) != 0
+
+- name: Install chkrootkit (SUSE/openSUSE)
+  community.general.zypper:
+    name: "{{ chkrootkit_package }}"
+    state: present
+  failed_when: false
+  when: ansible_os_family == 'Suse'

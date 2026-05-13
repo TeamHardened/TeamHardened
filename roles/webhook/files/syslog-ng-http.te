@@ -1,0 +1,12 @@
+module syslog-ng-http 1.0;
+
+require {
+    type syslogd_t;
+    type http_port_t;
+    class tcp_socket name_connect;
+}
+
+# Allow syslog-ng http() destination to connect outbound to HTTPS (port 443).
+# This is needed when the syslogd_can_network_connect boolean does not exist
+# in the installed selinux-policy-targeted version.
+allow syslogd_t http_port_t:tcp_socket name_connect;

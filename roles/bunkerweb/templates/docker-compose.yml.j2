@@ -1,0 +1,305 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: bunkerweb | Template: docker-compose.yml.j2
+# Deployed to: /opt/bunkerweb/docker-compose.yml
+#
+# BunkerWeb WAF stack — supports both Docker Compose and Docker Swarm.
+# Secrets (LE email, UI credentials, CrowdSec key) are in bw.env (mode 0600)
+# and loaded via env_file: so they do not appear in this file or in
+# `docker inspect` output.
+#
+# docker_mode : {{ docker_mode }}
+# UI enabled  : {{ bunkerweb_ui_enabled | bool | string | lower }}
+# CrowdSec    : {{ bunkerweb_use_crowdsec | bool | string | lower }}
+# Swarm mode  : {{ (docker_mode == 'swarm') | string | lower }}
+
+services:
+
+  # ===========================================================================
+  # bunkerweb — the WAF / reverse proxy.
+  #
+  # Listens on 8080 (HTTP) and 8443 (HTTPS) inside the container. Docker maps
+  # these to host ports 80 and 443. The offset allows the process to run as a
+  # non-root user inside the container (ports < 1024 require root on Linux).
+  # ===========================================================================
+  bunkerweb:
+    image: bunkerity/bunkerweb:{{ bunkerweb_version }}
+
+    ports:
+{% if docker_mode == 'swarm' %}
+      # mode: host bypasses the Swarm routing mesh so BunkerWeb receives the
+      # real client IP on every request. Without this, the mesh gateway IP
+      # replaces the client IP, breaking rate limiting, bad behaviour tracking,
+      # and country blocking — all of which operate per source IP.
+      - target: 8080
+        published: 80
+        mode: host
+      - target: 8443
+        published: 443
+        mode: host
+{% else %}
+      - "80:8080"
+      - "443:8443"
+{% endif %}
+
+    environment:
+      # --- Identity ---
+      # SERVER_NAME lists every domain this BunkerWeb instance handles.
+      # Let's Encrypt will obtain a certificate for each name. All names must
+      # resolve to this host's public IP before the first deploy.
+      - SERVER_NAME={{ bunkerweb_server_names | join(' ') }}
+
+      # --- TLS / Let's Encrypt ---
+      # AUTO_LETS_ENCRYPT obtains and auto-renews certificates via ACME HTTP-01.
+      # Port 80 must be reachable from the internet for challenges to succeed.
+      # Contact email (for expiry warnings) is in bw.env as EMAIL_LETS_ENCRYPT.
+      - AUTO_LETS_ENCRYPT={{ bunkerweb_auto_lets_encrypt | ternary('yes', 'no') }}
+
+      # --- ModSecurity / OWASP Core Rule Set ---
+      # ModSecurity is a WAF engine that inspects every request against a
+      # ruleset. The OWASP CRS covers the OWASP Top 10 attack classes: SQL
+      # injection, XSS, command injection, path traversal, and more. No custom
+      # rule authoring is required — the CRS is a production-ready baseline.
+      - USE_MODSECURITY={{ bunkerweb_use_modsecurity | ternary('yes', 'no') }}
+      - USE_MODSECURITY_CRS={{ bunkerweb_use_modsecurity_crs | ternary('yes', 'no') }}
+      # Paranoia level 1: broad coverage, few false positives (recommended start).
+      # Level 2-4: increasingly strict; test with your application before raising.
+      - MODSECURITY_CRS_PARANOIA_LEVEL={{ bunkerweb_crs_paranoia_level }}
+
+      # --- Bad behaviour auto-ban ---
+      # Tracks per-IP error rates and response codes. IPs that generate more
+      # than BAD_BEHAVIOR_THRESHOLD bad requests in a sliding window are
+      # temporarily banned. Catches scanners, brute-force tools, and
+      # application-layer DDoS probes that use valid HTTP syntax.
+      - USE_BAD_BEHAVIOR={{ bunkerweb_use_bad_behavior | ternary('yes', 'no') }}
+      - BAD_BEHAVIOR_THRESHOLD={{ bunkerweb_bad_behavior_threshold }}
+
+      # --- Bot filtering ---
+      # Issues a JavaScript challenge to requests that match known bot user-agent
+      # patterns or exhibit headless-browser behaviour. Real browsers pass
+      # silently; most automated scrapers and bots cannot solve it.
+      # Disable if your application is an API consumed by non-browser clients.
+      - USE_ANTIBOT={{ bunkerweb_use_antibot | ternary('yes', 'no') }}
+
+      # --- Rate limiting ---
+      # NGINX ngx_http_limit_req_module: caps requests per second per client IP.
+      # Primary mitigation for credential-stuffing floods and application-layer
+      # DDoS. Increase LIMIT_REQ_RATE for high-traffic API endpoints.
+      - USE_LIMIT_REQ={{ bunkerweb_use_limit_req | ternary('yes', 'no') }}
+      - LIMIT_REQ_RATE={{ bunkerweb_limit_req_rate }}
+
+      # --- Request constraints ---
+      # Blocking disallowed HTTP methods at the WAF layer prevents verbs like
+      # DELETE or TRACE from ever reaching backend applications.
+      - ALLOWED_METHODS={{ bunkerweb_allowed_methods }}
+      # MAX_CLIENT_SIZE limits request body size — mitigates large-payload DoS.
+      - MAX_CLIENT_SIZE={{ bunkerweb_max_client_size }}
+
+      # --- Compression ---
+      - USE_GZIP={{ bunkerweb_use_gzip | ternary('yes', 'no') }}
+
+{% if bunkerweb_blacklist_countries | length > 0 %}
+      # --- Country blocklist ---
+      # Block all requests originating from these ISO 3166-1 alpha-2 countries.
+      # Use with caution: corporate VPNs, CDN edge nodes, and Tor exit nodes may
+      # appear to originate from blocked countries, causing false positives.
+      - BLACKLIST_COUNTRY={{ bunkerweb_blacklist_countries | join(' ') }}
+{% endif %}
+
+{% if bunkerweb_use_crowdsec | bool %}
+      # --- CrowdSec collaborative threat intelligence ---
+      # Blocks IPs flagged by the global CrowdSec community (compromised hosts,
+      # known scanners, botnet C2 infrastructure). CrowdSec API key is in bw.env.
+      - USE_CROWDSEC=yes
+{% endif %}
+
+{% if bunkerweb_log_to_volume | bool %}
+      # --- Volume logging ---
+      # Write NGINX-format access and error logs to the bw-data volume in
+      # addition to Docker's json-file log driver. Managed by logrotate
+      # (deployed by tasks/logrotate.yml).
+      - ACCESS_LOG=/data/nginx/access.log
+      - ERROR_LOG=/data/nginx/error.log
+{% endif %}
+
+    env_file:
+      # bw.env holds: EMAIL_LETS_ENCRYPT, ADMIN_USERNAME/PASSWORD (if UI
+      # enabled), CROWDSEC_API_KEY (if CrowdSec enabled). Mode 0600 on the
+      # host prevents non-root processes from reading it.
+      - /opt/bunkerweb/bw.env
+
+    networks:
+      - bw-universe
+      # bw-services: BunkerWeb proxies to backend containers on this network.
+      # Backend services join bw-services and declare routing via Docker labels.
+      - bw-services
+
+{% if docker_mode == 'swarm' %}
+    deploy:
+      # global: one BunkerWeb instance per Swarm node. Every node becomes a
+      # WAF entry point. Use a load balancer in front to distribute traffic.
+      # Change to `replicated` with `replicas: 1` for a single-node entry point.
+      mode: {{ bunkerweb_swarm_mode }}
+      restart_policy:
+        condition: on-failure
+        delay: 10s
+        max_attempts: 3
+      update_config:
+        # Perform rolling updates: stop old task, start new task, verify health.
+        order: stop-first
+        failure_action: rollback
+{% else %}
+    restart: unless-stopped
+{% endif %}
+    depends_on:
+      - bw-scheduler
+
+  # ===========================================================================
+  # bw-scheduler — configuration manager and certificate renewal daemon.
+  #
+  # Watches for container/service label changes on the bw-services network and
+  # reconfigures BunkerWeb without a full restart. Also handles Let's Encrypt
+  # renewal via an internal cron schedule.
+  #
+  # SECURITY NOTE — Docker socket mount:
+  #   bw-scheduler needs /var/run/docker.sock to discover containers (compose
+  #   mode) or services (swarm mode) by label. The :ro flag prevents it from
+  #   starting/stopping Docker resources. Even read-only socket access grants
+  #   broad visibility into host processes; mitigated by:
+  #     - Official BunkerWeb image only (not third-party)
+  #     - :ro mount — cannot modify Docker state
+  #     - Placement constraint: runs only on manager nodes (swarm)
+  #     - no-new-privileges: true in daemon.json (set by the docker role)
+  # ===========================================================================
+  bw-scheduler:
+    image: bunkerity/bunkerweb-scheduler:{{ bunkerweb_version }}
+
+    environment:
+      - BUNKERWEB_TAG={{ bunkerweb_version }}
+      - DOCKER_HOST=unix:///var/run/docker.sock
+{% if docker_mode == 'swarm' %}
+      # USE_SWARM=yes switches bw-scheduler to the Swarm service discovery API
+      # so it reads labels from `docker service ls` rather than `docker ps`.
+      # Without this, label-based auto-discovery does not work in Swarm mode.
+      - USE_SWARM=yes
+{% endif %}
+
+    volumes:
+      # bw-data: certificates, CRS rule updates, BunkerWeb's internal database.
+      # Must be a named volume (not a bind-mount) so Docker manages permissions.
+      - bw-data:/data
+      # Docker socket: read-only access for container/service discovery.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+    networks:
+      - bw-universe
+
+{% if docker_mode == 'swarm' %}
+    deploy:
+      # Must run on a manager node — only managers have the Docker socket and
+      # the Swarm API access that bw-scheduler requires for service discovery.
+      placement:
+        constraints:
+          - node.role == manager
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        delay: 10s
+        max_attempts: 3
+{% else %}
+    restart: unless-stopped
+{% endif %}
+
+{% if bunkerweb_ui_enabled | bool %}
+  # ===========================================================================
+  # bw-ui — optional web administration interface for BunkerWeb.
+  #
+  # Bound to 127.0.0.1:{{ bunkerweb_ui_port }} — never reachable from the
+  # public internet. Docker's iptables rules honour the 127.0.0.1 binding
+  # and do not NAT this port to any external interface.
+  #
+  # Access options (in order of preference):
+  #   1. Tailscale: http://100.x.x.x:{{ bunkerweb_ui_port }}
+  #      (requires tailscale_enabled: true and bunkerweb_ui_open_on_tailscale: true)
+  #   2. SSH tunnel: ssh -L {{ bunkerweb_ui_port }}:localhost:{{ bunkerweb_ui_port }} admin@server
+  #      then open: http://localhost:{{ bunkerweb_ui_port }}
+  #
+  # Admin credentials are in vault/secrets.yml as vault_bunkerweb_ui_user /
+  # vault_bunkerweb_ui_password, passed to the container via bw.env.
+  # ===========================================================================
+  bw-ui:
+    image: bunkerity/bunkerweb-ui:{{ bunkerweb_version }}
+
+    ports:
+      # 127.0.0.1 prefix: critical. Without this, Docker's iptables DNAT rules
+      # would expose this port on all interfaces, bypassing UFW's INPUT chain
+      # even with no matching UFW rule. See: https://docs.docker.com/network/iptables/
+      - "127.0.0.1:{{ bunkerweb_ui_port }}:7000"
+
+    env_file:
+      - /opt/bunkerweb/bw.env
+
+    networks:
+      - bw-universe
+
+{% if docker_mode == 'swarm' %}
+    deploy:
+      # Pin to the manager node for predictable Tailscale/SSH-tunnel access.
+      # If the UI floated to different workers, the tunnel target would change.
+      placement:
+        constraints:
+          - node.role == manager
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+{% else %}
+    restart: unless-stopped
+{% endif %}
+    depends_on:
+      - bw-scheduler
+{% endif %}
+
+# =============================================================================
+# Networks
+# =============================================================================
+
+networks:
+  bw-services:
+    # Backend services that BunkerWeb protects connect to this network and
+    # declare their routing config via Docker labels (see README.md).
+    # Name is stable so external compose projects can reference it with
+    # `external: true` without depending on the compose project name prefix.
+    name: bw-services
+{% if docker_mode == 'swarm' %}
+    driver: overlay
+    driver_opts:
+      # Encrypt inter-node overlay traffic. This protects HTTP requests between
+      # BunkerWeb and backend services on multi-node Swarm clusters. No-op on
+      # a single-node Swarm but harmless and good hygiene.
+      encrypted: "true"
+    # attachable: true allows standalone `docker run` containers (not in a
+    # stack) to join bw-services. Required if any backend services are started
+    # outside of a Swarm stack.
+    attachable: true
+{% endif %}
+
+  bw-universe:
+    # Internal BunkerWeb communication bus: bw-scheduler → bunkerweb → bw-ui.
+    # No user services should join this network.
+    name: bw-universe
+{% if docker_mode == 'swarm' %}
+    driver: overlay
+    driver_opts:
+      encrypted: "true"
+{% endif %}
+
+# =============================================================================
+# Volumes
+# =============================================================================
+
+volumes:
+  bw-data:
+    # Holds: Let's Encrypt certificates, ModSecurity CRS updates, BunkerWeb's
+    # internal SQLite configuration database.
+    # BACKUP: add /var/lib/docker/volumes/bw-data to backup_sources in
+    # group_vars/all.yml when backup_enabled: true.
+    name: bw-data
