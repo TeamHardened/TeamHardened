@@ -1,0 +1,58 @@
+# =============================================================================
+# virtualbox.pkrvars.hcl.example — VirtualBox build variable template
+#
+# Copy to packer/vars/virtualbox.pkrvars.hcl (without .example), fill in values.
+# (packer/.gitignore excludes *.pkrvars.hcl)
+#
+# REQUIREMENTS:
+#   - VirtualBox installed on the build machine
+#   - Packer installed (VirtualBox builder is a plugin — run: packer init first)
+#
+# USAGE:
+#   cp packer/vars/virtualbox.pkrvars.hcl.example packer/vars/virtualbox.pkrvars.hcl
+#   # edit packer/vars/virtualbox.pkrvars.hcl with your values
+#   packer init packer/builds/virtualbox.pkr.hcl
+#   packer build -var-file=packer/vars/virtualbox.pkrvars.hcl packer/builds/virtualbox.pkr.hcl
+# =============================================================================
+
+# ISO URL. Can be an https:// URL (Packer downloads it) or a file:// URL for
+# a locally cached ISO (faster, avoids re-downloading):
+#   vbox_iso_url = "file:///home/user/isos/debian-12.6.0-amd64-netinst.iso"
+#
+# Debian 12 example:
+#   vbox_iso_url = "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-12.6.0-amd64-netinst.iso"
+#
+# Rocky Linux 9 example:
+#   vbox_iso_url = "https://download.rockylinux.org/pub/rocky/9/isos/x86_64/Rocky-9.3-x86_64-minimal.iso"
+vbox_iso_url = "REPLACE_WITH_ISO_URL_OR_FILE_PATH"
+
+# ISO checksum. Format: sha256:<hex-hash>
+# Find on the OS distribution's download page (SHA256SUMS file).
+vbox_iso_checksum = "sha256:REPLACE_WITH_CHECKSUM"
+
+# Name for the exported VM artifact.
+vbox_vm_name = "golden-bootstrap"
+
+# VM resources.
+vbox_cpus   = 2
+vbox_memory = 2048
+
+# Disk size in MB. 20480 = 20 GB.
+vbox_disk_size = 20480
+
+# Output directory for the exported OVF/OVA artifact.
+vbox_output_directory = "output-virtualbox"
+
+# Run headlessly (no GUI window). Set to false to see the installer console
+# for debugging — requires a graphical desktop environment.
+vbox_headless = true
+
+# Export format.
+# ovf  — directory with .ovf + .vmdk files (easy to inspect)
+# ova  — single-file archive (easy to share)
+# vagrant — Vagrant box format
+vbox_format = "ovf"
+
+# OS family — affects Ansible variable loading.
+# Options: debian | rhel | ubuntu | suse
+os_family = "debian"

@@ -1,0 +1,11 @@
+# Claude Code internal state — never commit worktrees or local settings
+.claude/worktrees/
+.claude/settings.local.json
+
+# Ansible runtime artifacts
+*.retry
+.facts_cache/
+
+# Vault password files (if ever placed at project root)
+.vault-pass
+*.vault-pass

@@ -1,0 +1,82 @@
+#cloud-config
+# =============================================================================
+# Ubuntu 26.04 LTS Subiquity autoinstall configuration
+#
+# This file is served by Packer's built-in HTTP server during ISO-based builds.
+# Ubuntu's Subiquity installer reads it from the cloud-init NoCloud datasource
+# at the URL specified in boot_command:
+#   ds=nocloud-net;s=http://{{ .HTTPIP }}:{{ .HTTPPort }}/ubuntu26-cloud-init/
+#
+# IMPORTANT — PASSWORD PLACEHOLDER:
+#   The password field below contains a PLACEHOLDER HASH that will not work.
+#   Before using this file, replace it with a real SHA-512 hash:
+#
+#     python3 -c "import crypt; print(crypt.crypt('packer', crypt.mksalt(crypt.METHOD_SHA512)))"
+#
+#   Or using openssl:
+#     openssl passwd -6 'packer'
+#
+#   The hash is build-time only — the ubuntu user is deleted by sysprep.sh
+#   before the snapshot is taken. Never reuse this password on a real server.
+#
+# SECURITY NOTE: This password is TEMPORARY. sysprep.sh removes the ubuntu
+# user and all build credentials before the snapshot is created.
+#
+# REFERENCE: https://ubuntu.com/server/docs/install/autoinstall-reference
+# =============================================================================
+
+autoinstall:
+  version: 1
+
+  # System locale.
+  locale: en_US.UTF-8
+
+  # Keyboard layout.
+  keyboard:
+    layout: us
+
+  # Initial user account. The ubuntu user gets sudo access for Ansible.
+  identity:
+    hostname: golden-image
+    username: ubuntu
+    # WARNING: PLACEHOLDER HASH — replace before using this file!
+    # Generate with: openssl passwd -6 'packer'
+    # This hash is for the temporary build user only; sysprep.sh deletes
+    # the ubuntu user before the snapshot is taken.
+    password: "$6$rounds=4096$saltsalt$REPLACE_WITH_REAL_HASH_SEE_COMMENTS_ABOVE"
+
+  # Enable SSH server and allow password authentication during the build.
+  # The ssh role later deploys a hardened sshd_config that disables password auth.
+  ssh:
+    install-server: true
+    allow-pw: true
+
+  # Packages installed during the autoinstall phase.
+  # Additional packages (hardening tools, Docker deps) are installed by Ansible.
+  packages:
+    - openssh-server
+    - python3
+    - sudo
+    - curl
+
+  # LVM partitioning: mirrors the Debian preseed autopart --type=lvm approach.
+  # LVM allows online volume resizing without rebooting.
+  storage:
+    layout:
+      name: lvm
+
+  # Late commands run after package installation, chrooted into the new system.
+  late-commands:
+    - |
+      curtin in-target -- bash -c '
+        # Enable root SSH login for Packer communicator (build-time only).
+        # The ssh role disables this permanently during the full provisioning run.
+        sed -i "s/^#\?PermitRootLogin.*/PermitRootLogin yes/" /etc/ssh/sshd_config
+        sed -i "s/^#\?PasswordAuthentication.*/PasswordAuthentication yes/" /etc/ssh/sshd_config
+
+        # Grant passwordless sudo to the ubuntu build user.
+        # Required for Ansible become: true before the users role creates
+        # proper admin accounts. Removed by sysprep.sh before snapshot.
+        echo "ubuntu ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/ubuntu-initial
+        chmod 440 /etc/sudoers.d/ubuntu-initial
+      '

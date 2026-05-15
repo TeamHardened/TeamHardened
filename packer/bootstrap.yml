@@ -1,0 +1,108 @@
+---
+# =============================================================================
+# Packer Bootstrap Play — vault-free Ansible play for golden image builds
+#
+# WHY THIS FILE EXISTS:
+#   The main playbook.yml loads vault/secrets.yml (ansible-vault encrypted),
+#   which means running it requires --ask-vault-pass or a vault password file.
+#   During a Packer image build, no secrets are needed: the bootstrap roles
+#   (base, users, ssh, firewall) only consume group_vars/ variables, not vault
+#   vars. This file is identical in structure to playbook.yml but deliberately
+#   omits the vars_files: vault/secrets.yml stanza so Packer can run Ansible
+#   without a vault password at all.
+#
+# WHAT IS OMITTED vs playbook.yml:
+#   - vars_files: vault/secrets.yml  (no vault vars required for bootstrap)
+#   - container_mode prompt           (passed as -e container_mode=none via
+#                                      extra_arguments in common.pkr.hcl)
+#   - all non-bootstrap roles         (Docker, auditd, IDS, etc. run later
+#                                      via the full provisioning run on live nodes)
+#
+# HOW THIS IS INVOKED:
+#   Packer's ansible provisioner calls this play and passes:
+#     -e ssh_port=22
+#     -e container_mode=none
+#     -e server_hostname=golden-image
+#     -e @group_vars/all/quickstart.yml
+#     -e @group_vars/all/features.yml
+#     -e @group_vars/all/advanced.yml
+# =============================================================================
+
+- name: Packer bootstrap — bake base/users/ssh/firewall into golden image
+  hosts: all
+  become: true
+  # NOTE: No vars_files block. Bootstrap roles do not use vault variables.
+  # All configuration comes from group_vars/all/*.yml passed via extra_arguments.
+
+  pre_tasks:
+    # Verify the target is a supported distribution before doing anything.
+    # This catches accidental runs against unsupported targets early.
+    - name: Verify supported distribution
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution in ['Rocky', 'AlmaLinux', 'Debian', 'Ubuntu']
+            or ansible_os_family == 'Suse'
+        fail_msg: >-
+          Unsupported distribution: {{ ansible_distribution }}.
+          Supported: Rocky Linux, AlmaLinux (RHEL family),
+          Debian 12, Ubuntu 26.04 LTS, openSUSE Leap 16.
+
+    # Update the package cache so subsequent package tasks use current metadata.
+    # Each family uses a different package manager; the when: guards ensure only
+    # the correct one fires for the target OS.
+    - name: Update apt package cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_os_family == 'Debian'
+
+    - name: Update dnf package cache (RHEL/Rocky/AlmaLinux)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_os_family == 'RedHat'
+
+    - name: Refresh zypper repositories (SUSE/openSUSE)
+      ansible.builtin.command: zypper --non-interactive refresh
+      register: zypper_refresh
+      changed_when: "'Repository' in zypper_refresh.stdout"
+      when: ansible_os_family == 'Suse'
+
+    # container_mode is passed by Packer as -e container_mode=none.
+    # The assert below ensures it was actually passed and has a valid value.
+    - name: Validate container_mode value
+      ansible.builtin.assert:
+        that: container_mode in ['swarm', 'compose', 'kubernetes', 'none']
+        fail_msg: >-
+          container_mode must be one of: swarm, compose, kubernetes, none.
+          Got: '{{ container_mode }}'
+
+  roles:
+    # -------------------------------------------------------------------------
+    # 1. Base OS hardening — timezone, packages, sysctl, disable unneeded
+    #    services, PAM password policy, mount options, login banner.
+    # -------------------------------------------------------------------------
+    - role: base
+      tags: [base, bootstrap]
+
+    # -------------------------------------------------------------------------
+    # 2. Administrator accounts — create users, install SSH keys, configure
+    #    sudo with full I/O logging, deploy TOTP enrollment scripts.
+    #    Must run before ssh role so AllowGroups has members in the admin group.
+    # -------------------------------------------------------------------------
+    - role: users
+      tags: [users, bootstrap]
+
+    # -------------------------------------------------------------------------
+    # 3. SSH hardening — non-standard port, mandatory key+TOTP 2FA, no root
+    #    login, no password authentication, restricted algorithms.
+    #    Runs after users so AllowGroups ({{ admin_group }}) has members.
+    # -------------------------------------------------------------------------
+    - role: ssh
+      tags: [ssh, bootstrap]
+
+    # -------------------------------------------------------------------------
+    # 4. UFW firewall — default-deny inbound, allow only SSH.
+    #    Completes the bootstrap baseline baked into the golden image.
+    # -------------------------------------------------------------------------
+    - role: firewall
+      tags: [firewall, bootstrap]

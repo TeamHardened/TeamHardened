@@ -1,0 +1,42 @@
+# =============================================================================
+# linode.pkrvars.hcl.example — Linode build variable template
+#
+# Copy this file to packer/vars/linode.pkrvars.hcl (without .example),
+# fill in your values, and keep the real file out of git.
+# (packer/.gitignore already excludes *.pkrvars.hcl)
+#
+# USAGE:
+#   cp packer/vars/linode.pkrvars.hcl.example packer/vars/linode.pkrvars.hcl
+#   # edit packer/vars/linode.pkrvars.hcl with your values
+#   packer init packer/builds/linode.pkr.hcl
+#   packer build -var-file=packer/vars/linode.pkrvars.hcl packer/builds/linode.pkr.hcl
+# =============================================================================
+
+# Your Linode Personal Access Token.
+# Required scopes: Linodes:read_write, Images:read_write
+# Create at: Linode Cloud Manager → Profile (top-right) → API Tokens → Create Token
+linode_token = "REPLACE_WITH_LINODE_API_TOKEN"
+
+# Linode region where the build VM is created and the image is saved.
+# The resulting image is regional — nodes must be created in the same region,
+# or you can clone the image to other regions from the Cloud Manager → Images.
+linode_region = "us-east"
+
+# Instance type for the build VM. g6-nanode-1 is cheapest (1 vCPU, 1 GB RAM).
+# Billing is hourly; a ~15-minute build costs a fraction of a cent.
+linode_instance_type = "g6-nanode-1"
+
+# Base image slug for the build. The resulting image inherits the base OS.
+# Options:
+#   "linode/debian12"      — Debian 12 "Bookworm" (default)
+#   "linode/rocky9"        — Rocky Linux 9
+#   "linode/ubuntu26.04"   — Ubuntu 26.04 LTS (when available on Linode)
+linode_image = "linode/debian12"
+
+# Label for the saved private image in your Linode account.
+linode_image_label = "golden-bootstrap"
+
+# OS family — used for image metadata labels and Ansible variables.
+# Must match the base image OS.
+# Options: debian | rhel | ubuntu | suse
+os_family = "debian"

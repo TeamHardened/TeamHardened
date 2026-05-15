@@ -1,0 +1,39 @@
+# =============================================================================
+# hetzner.pkrvars.hcl.example — Hetzner Cloud build variable template
+#
+# Copy to packer/vars/hetzner.pkrvars.hcl (without .example), fill in values.
+# (packer/.gitignore excludes *.pkrvars.hcl)
+#
+# USAGE:
+#   cp packer/vars/hetzner.pkrvars.hcl.example packer/vars/hetzner.pkrvars.hcl
+#   # edit packer/vars/hetzner.pkrvars.hcl with your values
+#   packer init packer/builds/hetzner.pkr.hcl
+#   packer build -var-file=packer/vars/hetzner.pkrvars.hcl packer/builds/hetzner.pkr.hcl
+# =============================================================================
+
+# Hetzner Cloud API Token with Read/Write permissions.
+# Create at: Hetzner Cloud Console → Project → Security → API Tokens → Generate API Token
+hcloud_token = "REPLACE_WITH_HCLOUD_API_TOKEN"
+
+# Hetzner Cloud location for the build server.
+# Options: nbg1 (Nuremberg), fsn1 (Falkenstein), hel1 (Helsinki), ash (Ashburn), sin (Singapore)
+# Note: Hetzner snapshots are NOT location-specific — a snapshot made in nbg1
+# can launch servers in any location.
+hcloud_location = "nbg1"
+
+# Server type for the build VM.
+# cx22 = cheapest x86 (2 vCPU, 4 GB RAM)
+# cax11 = cheapest ARM64 (2 vCPU, 4 GB RAM) — use only for ARM64 images
+hcloud_server_type = "cx22"
+
+# Base image name.
+# Options: debian-12, rocky-9, ubuntu-24.04
+# Check current list: hcloud image list --type system
+hcloud_base_image = "debian-12"
+
+# Base name for the saved snapshot. A timestamp is appended automatically.
+hcloud_snapshot_name = "golden-bootstrap"
+
+# OS family — used for snapshot labels and Ansible variables.
+# Options: debian | rhel | ubuntu | suse
+os_family = "debian"

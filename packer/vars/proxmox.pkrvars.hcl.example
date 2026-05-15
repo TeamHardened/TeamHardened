@@ -1,0 +1,82 @@
+# =============================================================================
+# proxmox.pkrvars.hcl.example — Proxmox VE build variable template
+#
+# Copy to packer/vars/proxmox.pkrvars.hcl (without .example), fill in values.
+# (packer/.gitignore excludes *.pkrvars.hcl)
+#
+# USAGE:
+#   cp packer/vars/proxmox.pkrvars.hcl.example packer/vars/proxmox.pkrvars.hcl
+#   # edit packer/vars/proxmox.pkrvars.hcl with your values
+#   packer init packer/builds/proxmox.pkr.hcl
+#   packer build -var-file=packer/vars/proxmox.pkrvars.hcl packer/builds/proxmox.pkr.hcl
+# =============================================================================
+
+# Proxmox VE API URL.
+# Format: https://<proxmox-host-or-ip>:8006/api2/json
+# Find your Proxmox host name/IP in Proxmox UI → top-left header.
+proxmox_api_url = "https://proxmox.lan:8006/api2/json"
+
+# Proxmox API username in user@realm format.
+# Recommended: create a dedicated API user with minimal permissions.
+# See packer/variables/proxmox.pkr.hcl for required permission list.
+# In Proxmox UI: Datacenter → Permissions → Users → Add User
+proxmox_username = "packer@pve"
+
+# Proxmox API password. Can also be set via the PROXMOX_PASSWORD env var:
+#   export PROXMOX_PASSWORD="your-password"
+proxmox_password = "REPLACE_WITH_PROXMOX_PASSWORD"
+
+# Skip TLS verification for self-signed certificates.
+# Set to true if your Proxmox server uses a self-signed cert (common in home labs).
+# In Proxmox UI: Datacenter → Certificates shows the current cert.
+proxmox_tls_insecure = false
+
+# Proxmox cluster node name where the build VM will be created.
+# Find in Proxmox UI → Datacenter → left panel: the node name below "Datacenter".
+proxmox_node = "pve"
+
+# Storage pool for the build VM disk.
+# Find in Proxmox UI → Datacenter → Storage (left panel shows available pools).
+# Common values: local-lvm (LVM thin), local-zfs (ZFS), ceph (Ceph cluster)
+proxmox_storage_pool = "local-lvm"
+
+# VM ID for the build VM and resulting template.
+# WARNING: 9000 is conventional for templates but check for conflicts across
+# ALL nodes. In Proxmox UI: Datacenter → Summary shows all VMs by ID.
+proxmox_vm_id = 9000
+
+# Name for the resulting VM template.
+proxmox_template_name = "golden-bootstrap"
+
+# ISO URL and checksum for the chosen OS.
+# The ISO is downloaded to proxmox_iso_storage and cached for reuse.
+# Find the checksum on the OS distribution's download page (SHA256SUMS file).
+#
+# Debian 12 example:
+#   proxmox_iso_url      = "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-12.6.0-amd64-netinst.iso"
+#   proxmox_iso_checksum = "sha256:REPLACE_WITH_CHECKSUM_FROM_SHA256SUMS_FILE"
+#
+# Rocky Linux 9 example:
+#   proxmox_iso_url      = "https://download.rockylinux.org/pub/rocky/9/isos/x86_64/Rocky-9.3-x86_64-minimal.iso"
+#   proxmox_iso_checksum = "sha256:REPLACE_WITH_CHECKSUM"
+#
+# Ubuntu 26.04 example:
+#   proxmox_iso_url      = "https://releases.ubuntu.com/26.04/ubuntu-26.04-live-server-amd64.iso"
+#   proxmox_iso_checksum = "sha256:REPLACE_WITH_CHECKSUM"
+proxmox_iso_url      = "REPLACE_WITH_ISO_URL"
+proxmox_iso_checksum = "sha256:REPLACE_WITH_CHECKSUM"
+
+# Storage pool where the downloaded ISO is stored.
+# In Proxmox UI: Datacenter → Storage → local → Content shows ISOs.
+proxmox_iso_storage = "local"
+
+# VM resources.
+proxmox_cores  = 2
+proxmox_memory = 2048
+
+# Disk size for the build VM (and resulting template).
+proxmox_disk_size = "20G"
+
+# OS family — affects Ansible variable loading.
+# Options: debian | rhel | ubuntu | suse
+os_family = "debian"

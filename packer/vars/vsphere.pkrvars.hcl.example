@@ -1,0 +1,64 @@
+# =============================================================================
+# vsphere.pkrvars.hcl.example — VMware vSphere build variable template
+#
+# Copy to packer/vars/vsphere.pkrvars.hcl (without .example), fill in values.
+# (packer/.gitignore excludes *.pkrvars.hcl)
+#
+# USAGE:
+#   cp packer/vars/vsphere.pkrvars.hcl.example packer/vars/vsphere.pkrvars.hcl
+#   # edit packer/vars/vsphere.pkrvars.hcl with your values
+#   packer init packer/builds/vsphere.pkr.hcl
+#   packer build -var-file=packer/vars/vsphere.pkrvars.hcl packer/builds/vsphere.pkr.hcl
+# =============================================================================
+
+# vCenter Server FQDN or IP address (the VCSA endpoint, not an ESXi host).
+vsphere_server = "vcenter.example.com"
+
+# vCenter username. A dedicated service account is strongly recommended.
+# See packer/variables/vsphere.pkr.hcl for required permissions.
+vsphere_username = "packer@vsphere.local"
+
+# vCenter password. Can also be set via the VSPHERE_PASSWORD env var:
+#   export VSPHERE_PASSWORD="your-password"
+vsphere_password = "REPLACE_WITH_VSPHERE_PASSWORD"
+
+# Skip TLS verification for self-signed/internal CA certs.
+vsphere_insecure_connection = false
+
+# vSphere datacenter name as shown in vCenter UI → Hosts and Clusters.
+vsphere_datacenter = "REPLACE_WITH_DATACENTER_NAME"
+
+# vSphere cluster name.
+vsphere_cluster = "REPLACE_WITH_CLUSTER_NAME"
+
+# vSphere datastore for the build VM disk.
+vsphere_datastore = "REPLACE_WITH_DATASTORE_NAME"
+
+# vSphere portgroup for the build VM.
+# The VM must be able to reach Packer's HTTP server on ports 8080-8090.
+vsphere_network = "VM Network"
+
+# Folder where the template will be placed. Created automatically if missing.
+vsphere_folder = "Templates"
+
+# Name for the VM and resulting template.
+vsphere_vm_name = "golden-bootstrap"
+
+# VM resources.
+vsphere_cpus   = 2
+vsphere_memory = 2048
+
+# Disk size in MB. 20480 = 20 GB.
+vsphere_disk_size = 20480
+
+# ISO URL or datastore path.
+# HTTPS URL:     vsphere_iso_url = "https://cdimage.debian.org/..."
+# Datastore path: vsphere_iso_url = "[datastore1] ISOs/debian-12.iso"
+vsphere_iso_url = "REPLACE_WITH_ISO_URL_OR_DATASTORE_PATH"
+
+# ISO checksum. Format: sha256:<hex-hash>
+vsphere_iso_checksum = "sha256:REPLACE_WITH_CHECKSUM"
+
+# OS family — affects Ansible variable loading.
+# Options: debian | rhel | ubuntu | suse
+os_family = "debian"

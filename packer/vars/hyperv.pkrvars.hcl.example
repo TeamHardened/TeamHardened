@@ -1,0 +1,58 @@
+# =============================================================================
+# hyperv.pkrvars.hcl.example — Hyper-V build variable template
+#
+# Copy to packer/vars/hyperv.pkrvars.hcl (without .example), fill in values.
+# (packer/.gitignore excludes *.pkrvars.hcl)
+#
+# REQUIREMENTS:
+#   - Windows 10/11 Pro/Enterprise or Windows Server 2016+ with Hyper-V role
+#   - Packer running from an elevated (Administrator) PowerShell prompt
+#   - A Hyper-V virtual switch with external network access
+#
+# USAGE (from Administrator PowerShell):
+#   Copy-Item packer\vars\hyperv.pkrvars.hcl.example packer\vars\hyperv.pkrvars.hcl
+#   # Edit packer\vars\hyperv.pkrvars.hcl
+#   packer build -var-file=packer/vars/hyperv.pkrvars.hcl packer/builds/hyperv.pkr.hcl
+# =============================================================================
+
+# ISO URL.
+hyperv_iso_url = "REPLACE_WITH_ISO_URL_OR_FILE_PATH"
+
+# ISO checksum. Format: sha256:<hex-hash>
+hyperv_iso_checksum = "sha256:REPLACE_WITH_CHECKSUM"
+
+# Hyper-V virtual switch name.
+# IMPORTANT: This must match EXACTLY what is shown in:
+#   Hyper-V Manager → Virtual Switch Manager → switch name (left panel)
+# The switch must have external network access so the build VM can:
+#   1. Reach Packer's HTTP server (ports 8080-8090) for the preseed/kickstart
+#   2. Reach the internet for package downloads during Ansible provisioning
+# Common switch names: "Default Switch", "External Switch", "LAN"
+hyperv_switch_name = "REPLACE_WITH_EXACT_SWITCH_NAME"
+
+# VM name.
+hyperv_vm_name = "golden-bootstrap"
+
+# VM resources.
+hyperv_cpus   = 2
+hyperv_memory = 2048
+
+# Disk size in MB. 20480 = 20 GB.
+hyperv_disk_size = 20480
+
+# Generation 2 = UEFI (required for Secure Boot).
+# Change to 1 only for legacy BIOS installations (older ISOs that don't
+# support UEFI).
+hyperv_generation = 2
+
+# Enable Secure Boot. Only available with Generation 2.
+hyperv_enable_secure_boot = true
+
+# Secure Boot template. MicrosoftUEFICertificateAuthority is correct for all
+# supported Linux distributions (Debian, Ubuntu, Rocky, openSUSE) — it
+# includes the Microsoft UEFI CA that signs the Linux shim bootloader.
+hyperv_secure_boot_template = "MicrosoftUEFICertificateAuthority"
+
+# OS family — affects Ansible variable loading.
+# Options: debian | rhel | ubuntu | suse
+os_family = "debian"

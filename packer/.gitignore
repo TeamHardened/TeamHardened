@@ -1,0 +1,20 @@
+# =============================================================================
+# Packer .gitignore
+#
+# Credentials and secrets must never be committed to the repository.
+# The .example files ARE committed as documentation — only the real files
+# containing actual credentials are excluded here.
+# =============================================================================
+
+# Per-platform variable files containing API tokens and credentials.
+# Copy from *.pkrvars.hcl.example, fill in values, and keep out of git.
+vars/*.pkrvars.hcl
+
+# Auto-loaded variable files (loaded automatically by Packer without -var-file).
+# Never create *.auto.pkrvars.hcl with credentials — they are too easy to
+# accidentally commit since they don't require an explicit -var-file flag.
+*.auto.pkrvars.hcl
+
+# Vault password files that Packer or Ansible might reference.
+*.vault-pass
+.vault-pass

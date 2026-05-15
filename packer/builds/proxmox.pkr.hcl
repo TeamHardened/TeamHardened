@@ -1,0 +1,192 @@
+# =============================================================================
+# proxmox.pkr.hcl — Packer build definition for Proxmox VE
+#
+# Creates a Proxmox VM template with the bootstrap Ansible roles pre-applied.
+# Nodes cloned from this template skip straight to the full provisioning run.
+#
+# HOW PROXMOX BUILDS WORK:
+#   Unlike cloud builds, Proxmox uses an ISO-based installation. Packer:
+#     1. Downloads the ISO and uploads it to Proxmox storage
+#     2. Creates a VM and boots from the ISO
+#     3. Serves a preseed/kickstart file via a local HTTP server (http_directory)
+#     4. The VM's installer fetches the preseed via boot_command parameters
+#     5. After installation, Packer connects via SSH and runs the provisioners
+#     6. Packer converts the finished VM to a template
+#
+#   HTTP SERVER NOTE: Packer runs a small HTTP server on the Packer host's IP
+#   to serve the preseed/kickstart file. The build VM must be able to reach
+#   this IP on ports http_port_min–http_port_max (8080–8090). Check that:
+#     - The Proxmox VM is on a network with a route to the Packer host
+#     - No firewall on the Packer host blocks connections on ports 8080–8090
+#
+#   VM TEMPLATE ID: 9000 is conventional for templates. Ensure it does not
+#   conflict with existing VMs across all Proxmox nodes.
+#
+#   QEMU GUEST AGENT: Installed before sysprep to enable clean shutdown
+#   signalling and accurate IP reporting in the Proxmox UI.
+#
+# USAGE:
+#   packer init packer/builds/proxmox.pkr.hcl
+#   packer build -var-file=packer/vars/proxmox.pkrvars.hcl packer/builds/proxmox.pkr.hcl
+# =============================================================================
+
+packer {
+  required_plugins {
+    proxmox = {
+      version = ">= 1.1.0"
+      source  = "github.com/hashicorp/proxmox"
+    }
+  }
+}
+
+source "proxmox-iso" "bootstrap" {
+  # ---- Connection ----
+  proxmox_url              = var.proxmox_api_url
+  username                 = var.proxmox_username
+  password                 = var.proxmox_password
+  insecure_skip_tls_verify = var.proxmox_tls_insecure
+  node                     = var.proxmox_node
+
+  # ---- VM identity ----
+  vm_id   = var.proxmox_vm_id
+  vm_name = var.proxmox_template_name
+
+  # ---- Resources ----
+  cores  = var.proxmox_cores
+  memory = var.proxmox_memory
+
+  # os = "l26" tells Proxmox this is a Linux 2.6+ kernel — enables virtio
+  # balloon, paravirtual clocksource, and other optimizations.
+  os = "l26"
+
+  # ---- Boot disk ----
+  # virtio-scsi-pci is the preferred SCSI controller for Linux VMs — it uses
+  # the paravirtual driver (lower CPU overhead than emulated SCSI) and
+  # supports hotplug and discard (TRIM).
+  scsi_controller = "virtio-scsi-pci"
+
+  disks {
+    type         = "scsi"
+    storage_pool = var.proxmox_storage_pool
+    disk_size    = var.proxmox_disk_size
+    # raw format: no snapshot/copy-on-write overhead; best performance on LVM
+    format       = "raw"
+  }
+
+  # ---- Network ----
+  network_adapters {
+    model  = "virtio"
+    bridge = "vmbr0"
+  }
+
+  # ---- ISO ----
+  iso_url          = var.proxmox_iso_url
+  iso_checksum     = var.proxmox_iso_checksum
+  iso_storage_pool = var.proxmox_iso_storage
+  unmount_iso      = true
+
+  # ---- HTTP server (preseed/kickstart) ----
+  # Packer serves files from this directory via a temporary HTTP server.
+  # boot_command below instructs the installer to fetch the preseed from
+  # http://{{ .HTTPIP }}:{{ .HTTPPort }}/<filename>
+  http_directory = "${path.root}/../packer/http"
+  http_port_min  = 8080
+  http_port_max  = 8090
+
+  # ---- Boot sequence ----
+  # NOTE: boot_command is highly OS-specific. The commands below are a
+  # PLACEHOLDER — you must customize them for your chosen OS and boot loader.
+  #
+  # Debian 12 example (GRUB menu → advanced options → preseed URL):
+  #   boot_command = [
+  #     "<esc><wait>",
+  #     "auto url=http://{{ .HTTPIP }}:{{ .HTTPPort }}/debian12-preseed.cfg<enter>"
+  #   ]
+  #
+  # Rocky Linux 9 example:
+  #   boot_command = [
+  #     "<up><wait>",
+  #     "e<wait>",
+  #     "<down><down><end>",
+  #     " inst.ks=http://{{ .HTTPIP }}:{{ .HTTPPort }}/rocky9-ks.cfg<wait>",
+  #     "<F10><wait>"
+  #   ]
+  boot_wait    = "10s"
+  boot_command = [
+    # TODO: Replace with OS-specific boot commands.
+    # See packer/http/ for preseed/kickstart files.
+    # See comments above for Debian 12 and Rocky Linux 9 examples.
+  ]
+
+  # ---- Communicator ----
+  communicator = "ssh"
+  ssh_username  = "root"
+  # NOTE: The root password here must match the password set in the
+  # preseed/kickstart file. For production use, consider ssh_private_key_file
+  # instead: inject a temporary public key via the preseed late_command and
+  # reference its private key here.
+  ssh_password  = "packer"
+  ssh_port      = 22
+  ssh_timeout   = "20m"
+
+  # ---- Template ----
+  template_name        = var.proxmox_template_name
+  template_description = "Bootstrap golden image — built by Packer on ${local.timestamp}"
+
+  # Enable the QEMU guest agent. Allows Proxmox to:
+  #   - Properly shut down the VM (via guest agent, not ACPI power off)
+  #   - Read the VM's IP address from inside the guest
+  #   - Quiesce the filesystem before snapshots
+  qemu_agent = true
+}
+
+build {
+  name    = "proxmox-bootstrap"
+  sources = ["source.proxmox-iso.bootstrap"]
+
+  # Step 1: Create the packer-build user BEFORE Ansible runs.
+  provisioner "shell" {
+    script = "${path.root}/../packer/scripts/bootstrap-user.sh"
+    environment_vars = [
+      "BUILD_PUBLIC_KEY=${build.SSHPublicKey}",
+      "ADMIN_GROUP=${var.admin_group}",
+    ]
+  }
+
+  # Step 2: Run the bootstrap Ansible play.
+  provisioner "ansible" {
+    playbook_file = "${path.root}/../packer/bootstrap.yml"
+    user          = var.build_username
+    ansible_env_vars = [
+      "ANSIBLE_CONFIG=${local.ansible_project_root}/ansible.cfg",
+      "ANSIBLE_FORCE_COLOR=1",
+    ]
+    extra_arguments = local.ansible_extra_arguments
+  }
+
+  # Step 3: Install QEMU guest agent.
+  # Must run after Ansible (which may have changed the package lists) and
+  # before sysprep (which cleans up). Uses command -v guards to detect the
+  # package manager, supporting all four target distributions.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "echo '==> Installing QEMU guest agent'",
+      "if command -v apt-get &>/dev/null; then",
+      "  apt-get install -y qemu-guest-agent",
+      "elif command -v dnf &>/dev/null; then",
+      "  dnf install -y qemu-guest-agent",
+      "elif command -v zypper &>/dev/null; then",
+      "  zypper install -y qemu-guest-agent",
+      "fi",
+      "systemctl enable qemu-guest-agent || true",
+    ]
+    execute_command = "sudo bash -c '{{ .Vars }} {{ .Path }}'"
+  }
+
+  # Step 4: Sysprep — clean the image before the template snapshot.
+  provisioner "shell" {
+    script          = "${path.root}/../packer/scripts/sysprep.sh"
+    execute_command = "sudo bash '{{ .Path }}'"
+  }
+}
