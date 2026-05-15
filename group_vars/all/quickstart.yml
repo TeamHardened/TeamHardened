@@ -1,0 +1,128 @@
+---
+# =============================================================================
+# QUICK START — edit this file before your first playbook run.
+#
+# Every variable here either has a placeholder that will break things if left
+# unchanged, or has a safe default with a first-run gotcha attached to it.
+#
+# Optional features live in features.yml.
+# Tuning parameters with safe defaults live in advanced.yml.
+# Passwords, tokens, and keys belong in vault/secrets.yml.
+#
+# Ansible loads all .yml files from this directory automatically — the split
+# is transparent to the playbook runtime.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Server identity
+# -----------------------------------------------------------------------------
+server_hostname: "server.example.com"   # ← CHANGE THIS
+
+# UTC is strongly recommended for servers — DST transitions create 1-hour log
+# gaps that break cross-host forensic timelines. Only change for compliance
+# requirements (e.g. "America/New_York").
+server_timezone: "UTC"
+
+# -----------------------------------------------------------------------------
+# SSH port
+#
+# Leave at 22 for a fresh server — safe for bootstrap. Moving SSH off port 22
+# reduces automated credential-stuffing noise without stopping a targeted
+# attacker who will port-scan anyway.
+#
+# To change after bootstrap:
+#   1. Update this value
+#   2. Update ansible_port in inventory/hosts.ini to match
+#   3. Re-run: ansible-playbook playbook.yml --tags ssh,firewall --ask-vault-pass
+# -----------------------------------------------------------------------------
+ssh_port: 22
+
+# -----------------------------------------------------------------------------
+# Administrator accounts
+#
+# Every entry becomes a Unix account with sudo access and SSH key login.
+# Add one entry per person who needs shell access to this server.
+#
+# uid — required, unique, never reused or changed after creation. Fixed UIDs
+#   ensure consistent file ownership on cluster nodes. Reserve 1001–1049.
+#
+# suspended — set true to lock a departing admin without deleting the account.
+#   Preserves file ownership audit trails on shared storage.
+# -----------------------------------------------------------------------------
+admin_group: admins
+docker_projects_group: docker-projects
+admin_uid_start: 1001
+
+admin_users:                            # ← CHANGE THIS
+  - name: admin1
+    uid: 1001
+    comment: "Primary Administrator"
+    ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... admin1@workstation"
+  # - name: admin2
+  #   uid: 1002
+  #   comment: "Secondary Administrator"
+  #   ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... admin2@workstation"
+  # - name: former-admin
+  #   uid: 1003
+  #   comment: "Former Administrator — departed 2026-04-01"
+  #   ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... former@workstation"
+  #   suspended: true
+
+# -----------------------------------------------------------------------------
+# Security alert email
+#
+# Security tools (auditd, AIDE, fail2ban, ClamAV, Logwatch) send alerts to
+# root, which is aliased to alert_email. nullmailer relays through the chosen
+# SMTP provider. Set credentials in vault/secrets.yml.
+#
+# Providers: gmail | outlook | fastmail | protonmail | custom
+# -----------------------------------------------------------------------------
+alert_email: "admin@example.com"        # ← CHANGE THIS — where alerts are delivered
+from_email: "server@example.com"        # ← CHANGE THIS — must match SMTP provider rules
+alert_email_subject_prefix: "[SERVER]"
+
+alert_smtp_provider: gmail    # gmail | outlook | fastmail | protonmail | custom
+
+# Custom SMTP relay (only used when alert_smtp_provider: custom)
+alert_smtp_host: ""           # e.g. "smtp.your-isp.com"
+alert_smtp_port: 587
+alert_smtp_tls: starttls      # starttls | ssl | none
+
+# -----------------------------------------------------------------------------
+# Container mode
+#
+# Set this to avoid an interactive prompt on every playbook run.
+#   compose    — Standalone Docker Compose host (auto-update, systemd services)
+#   swarm      — Docker Swarm cluster node (set swarm_role below)
+#   kubernetes — Kubernetes node (host prerequisites only; bootstrap separately)
+#   none       — Docker CE only; no orchestration
+#
+# For CI/CD: ansible-playbook playbook.yml -e container_mode=compose
+# -----------------------------------------------------------------------------
+container_mode: compose    # ← CHANGE THIS: compose | swarm | kubernetes | none
+
+# Swarm only: set swarm_role and add join tokens to vault/secrets.yml.
+swarm_role: manager    # manager | worker
+swarm_advertise_addr: "{{ ansible_default_ipv4.address }}"
+
+# -----------------------------------------------------------------------------
+# fail2ban — workstation IP allowlist
+#
+# Add your workstation's IP here before bootstrap. Without it, repeated failed
+# SSH attempts from your own machine (wrong key, typo) can trigger a ban and
+# lock you out — especially dangerous right after hardening is first applied.
+# -----------------------------------------------------------------------------
+fail2ban_ignoreip: "127.0.0.1/8 ::1"   # ← ADD YOUR WORKSTATION IP
+                                         # e.g. "127.0.0.1/8 ::1 203.0.113.5"
+
+# -----------------------------------------------------------------------------
+# Inbound firewall ports
+#
+# Only SSH is opened by default. Add ports only when a service genuinely needs
+# to be publicly reachable. Reach admin tools via SSH tunnel instead:
+#   ssh -L 8080:localhost:8080 admin1@server.example.com
+# -----------------------------------------------------------------------------
+ufw_allowed_ports:
+  - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
+  # - { port: 80,  proto: tcp, comment: "HTTP  — add only if running a web server" }
+  # - { port: 443, proto: tcp, comment: "HTTPS — add only if running a web server" }

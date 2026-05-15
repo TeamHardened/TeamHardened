@@ -1,0 +1,15 @@
+---
+# Package repository configuration for RHEL-family distributions
+# (Rocky Linux 9, AlmaLinux 9).
+#
+# Cloudflare provides a .repo file that dnf can consume directly. It contains
+# the baseurl and GPG key URL; dnf imports the GPG key automatically on first
+# use because gpgcheck is set in the file. Using the upstream .repo file
+# avoids hardcoding the baseurl and GPG key URL here — Cloudflare's repo file
+# is the canonical source of truth for those values.
+
+# URL of Cloudflare's .repo file for RHEL-family systems.
+cloudflared_rhel_repo_url: "https://pkg.cloudflare.com/cloudflared-ascii.repo"
+
+cloudflared_package: cloudflared
+cloudflared_service: cloudflared

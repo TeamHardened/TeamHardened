@@ -1,0 +1,521 @@
+---
+# =============================================================================
+# ADVANCED — safe defaults for all tuning parameters.
+#
+# You do NOT need to edit this file for a standard deployment. Change values
+# here only when you have a specific reason to deviate from the defaults.
+# Each setting documents why it exists and what it controls.
+# =============================================================================
+
+# =============================================================================
+# Email / SMTP (Proton Mail Bridge options)
+# =============================================================================
+
+# Pin to a specific release for reproducibility. Check for updates at:
+#   https://github.com/ProtonMail/proton-bridge/releases
+# Only relevant when alert_smtp_provider: protonmail.
+protonmail_bridge_version: "3.12.0"
+protonmail_bridge_port: 1025
+
+# =============================================================================
+# Docker daemon and project tuning
+# =============================================================================
+
+# How often (minutes) the auto-update timer runs. Pulls new images and rolls
+# back if health checks fail. Only active when container_mode: compose or swarm.
+docker_update_interval_minutes: 60
+
+# Container log file limits. json-file driver rotates at max-size and keeps
+# max-file copies. At 50m × 5 files = 250 MB maximum per container.
+docker_log_max_size: "50m"
+docker_log_max_file: "5"
+
+# =============================================================================
+# Storage — GlusterFS options
+# (only active when storage_enabled: true and storage_mode: glusterfs)
+# =============================================================================
+
+# Where GlusterFS volumes are FUSE-mounted. Docker Swarm stacks bind-mount
+# subdirectories of this path into containers.
+storage_mount_base: /mnt/gluster
+
+# Where GlusterFS stores brick data on each node.
+# IMPORTANT for production: set this to a dedicated block device, not the OS
+# disk. A full OS disk is unrecoverable; a full brick is self-contained.
+# Can also be set in features.yml by uncommenting storage_brick_base there.
+storage_brick_base: /data/gluster
+
+# Replica count: copies maintained across nodes.
+# 2 = survives 1 node failure; 3 = survives 2 node failures (no split-brain).
+# Must not exceed inventory host count.
+storage_replica_count: 2
+
+# GlusterFS port for management/peer communication. UFW restricts to inventory
+# host IPs only.
+storage_gluster_port: 24007
+
+# Port range for brick data replication traffic. Each volume uses one port per brick.
+storage_brick_port_start: 49152
+storage_brick_port_end: 49251
+
+# Volumes to create. Each entry becomes a GlusterFS replicated volume mounted
+# at storage_mount_base/<name> on every Swarm node.
+storage_volumes: []
+  # - name: myapp-data
+  #   mode: "0750"
+  #   owner: root
+  #   group: docker-projects
+
+# GlusterFS TLS for management and data traffic. Not yet implemented — set false.
+# Post-quantum note: when implementing, use ML-DSA (NIST FIPS 204) or hybrid
+# RSA+Dilithium certificates. See PQC_ROADMAP.md.
+storage_tls_enabled: false
+
+# =============================================================================
+# Storage — Longhorn options
+# (only active when storage_enabled: true and storage_mode: longhorn)
+# =============================================================================
+
+# Longhorn Manager API and internal gRPC port range (node-to-node).
+# UFW restricts these to inventory peer IPs only.
+longhorn_manager_port_start: 9500
+longhorn_manager_port_end: 9503
+
+# iSCSI data replication port (default Longhorn volume frontend).
+# UFW restricts this to inventory peer IPs only.
+longhorn_iscsi_port: 3260
+
+# =============================================================================
+# Backup — Restic tuning
+# (only active when backup_enabled: true)
+# =============================================================================
+
+# Glob patterns excluded from all backup sources.
+backup_excludes:
+  - /var/log/journal        # Systemd journal: binary, large, low restore value
+  - "*.tmp"
+  - "*.swp"
+
+# Snapshot retention policy. restic forget --prune applies these after each run.
+backup_keep_last: 7         # Always keep the 7 most recent snapshots
+backup_keep_daily: 14       # One per day for 2 weeks
+backup_keep_weekly: 8       # One per week for 2 months
+backup_keep_monthly: 6      # One per month for 6 months
+
+# Systemd OnCalendar format. A random delay is added to avoid thundering-herd
+# when multiple hosts share a backup destination.
+backup_schedule: "*-*-* 02:30:00"
+backup_prune_schedule: "*-*-* 03:00:00"
+backup_check_schedule: "Sun *-*-* 04:00:00"
+
+# "auto" uses zstd for compressible data and skips already-compressed formats.
+backup_compression: auto
+
+# Stop docker-project-*.service units before backup for consistent snapshots.
+# Causes a brief outage during the backup window — see roles/backup/README.md
+# for the database-dump alternative that avoids downtime.
+backup_stop_compose: false
+
+# =============================================================================
+# Firewall — egress filtering
+# =============================================================================
+
+# UFW blocked ports — explicit DENY rules. Also suppresses Docker auto-discovery
+# for these ports even if they appear in a compose file or Swarm service.
+ufw_blocked_ports: []
+  # - { port: "9000", proto: tcp, comment: "Internal API — loopback only" }
+
+# When egress_filtering_enabled: true, the UFW outbound default changes from
+# allow-all to deny-all. Every outbound connection must then appear in
+# firewall_egress_allow. Safe adoption: leave false until the allow-list is
+# complete, then enable — a missing rule silently blocks the service.
+#
+# IMPORTANT — Docker containers bypass UFW's OUTPUT chain. Container egress is
+# controlled via the DOCKER-USER iptables chain using docker_user entries below.
+# Kubernetes nodes use NetworkPolicy (enforced by the CNI plugin) instead.
+egress_filtering_enabled: false
+
+firewall_egress_allow:
+  # --- Core host networking (always required when egress filtering is on) ----
+  - { process: dns,           proto: udp, port: 53,  dest: any, comment: "DNS resolution" }
+  - { process: dns,           proto: tcp, port: 53,  dest: any, comment: "DNS/TCP fallback for large responses" }
+  - { process: ntp,           proto: udp, port: 123, dest: any, comment: "Time sync (NTP)" }
+  - { process: package_repos, proto: tcp, port: 80,  dest: any, comment: "Package repos (HTTP)" }
+  - { process: package_repos, proto: tcp, port: 443, dest: any, comment: "Package repos (HTTPS)" }
+
+  # --- nullmailer SMTP relay — auto-added from alert_smtp_provider -----------
+  # Port and destination are derived from alert_smtp_provider at deploy time.
+  # To lock to specific IPs, add your own smtp_relay entry and auto-injection
+  # is skipped.
+  # - { process: smtp_relay, proto: tcp, port: 587, dest: smtp.gmail.com,        comment: "nullmailer SMTP (Gmail) [auto]" }
+  # - { process: smtp_relay, proto: tcp, port: 587, dest: smtp-mail.outlook.com, comment: "nullmailer SMTP (Outlook) [auto]" }
+  # - { process: smtp_relay, proto: tcp, port: 465, dest: smtp.fastmail.com,     comment: "nullmailer SMTP TLS (Fastmail) [auto]" }
+  # - { process: smtp_relay, proto: tcp, port: <alert_smtp_port>, dest: <alert_smtp_host>, comment: "nullmailer SMTP (custom) [auto]" }
+  # Proton Mail Bridge → Proton API (loopback leg needs no rule):
+  # - { process: protonmail_bridge, proto: tcp, port: 443, dest: any, comment: "Proton Mail Bridge [auto]" }
+
+  # --- Remote syslog TLS — auto-added when syslog_remote_host is set --------
+  # - { process: syslog_remote, proto: tcp, port: "{{ syslog_remote_port }}", dest: "{{ syslog_remote_host }}", comment: "Remote syslog TLS [auto]" }
+
+  # --- Webhook HTTPS — auto-added when webhook_enabled: true ----------------
+  # Destinations derived from webhook_targets.type at deploy time.
+  # - { process: webhook, proto: tcp, port: 443, dest: hooks.slack.com, comment: "Webhook → Slack [auto]" }
+  # - { process: webhook, proto: tcp, port: 443, dest: discord.com,     comment: "Webhook → Discord [auto]" }
+  # - { process: webhook, proto: tcp, port: 443, dest: any,             comment: "Webhook → generic [auto]" }
+
+  # --- Security tool updates — auto-added when each tool is enabled ---------
+  # - { process: clamav_updates,   proto: tcp, port: 443, dest: any, comment: "ClamAV freshclam [auto]" }
+  # - { process: rkhunter_updates, proto: tcp, port: 443, dest: any, comment: "rkhunter updates [auto]" }
+
+  # --- Tailscale — auto-added when tailscale_enabled: true ------------------
+  # - { process: tailscale, proto: udp, port: 41641, dest: any, comment: "Tailscale WireGuard peers [auto]" }
+  # - { process: tailscale, proto: tcp, port: 443,   dest: any, comment: "Tailscale coordination server [auto]" }
+
+  # --- Docker Swarm — auto-added per peer when container_mode: swarm --------
+  # - { process: docker_swarm, proto: tcp, port: 2377, dest: <peer_ip>, comment: "Swarm manager API [auto]" }
+  # - { process: docker_swarm, proto: tcp, port: 7946, dest: <peer_ip>, comment: "Swarm gossip TCP [auto]" }
+  # - { process: docker_swarm, proto: udp, port: 7946, dest: <peer_ip>, comment: "Swarm gossip UDP [auto]" }
+  # - { process: docker_swarm, proto: udp, port: 4789, dest: <peer_ip>, comment: "Swarm VXLAN overlay [auto]" }
+
+  # --- Kubernetes — auto-added per peer when container_mode: kubernetes -----
+  # - { process: kubernetes, proto: tcp, port: 6443,  dest: <peer_ip>, comment: "Kubernetes API server [auto]" }
+  # - { process: kubernetes, proto: tcp, port: 10250, dest: <peer_ip>, comment: "kubelet API [auto]" }
+  # - { process: kubernetes, proto: tcp, port: 10256, dest: <peer_ip>, comment: "kube-proxy metrics [auto]" }
+  # - { process: kubernetes, proto: udp, port: 8472,  dest: <peer_ip>, comment: "VXLAN overlay (Flannel/Cilium) [auto]" }
+
+  # --- GlusterFS — auto-added per peer when storage_mode: glusterfs --------
+  # - { process: glusterfs, proto: tcp, port: "{{ storage_gluster_port }}", dest: <peer_ip>, comment: "GlusterFS management [auto]" }
+  # - { process: glusterfs, proto: tcp, port: "49152:49251",               dest: <peer_ip>, comment: "GlusterFS brick data [auto]" }
+
+  # --- Longhorn — auto-added per peer when storage_mode: longhorn -----------
+  # - { process: longhorn, proto: tcp, port: "9500:9503", dest: <peer_ip>, comment: "Longhorn Manager gRPC [auto]" }
+  # - { process: longhorn, proto: tcp, port: 3260,        dest: <peer_ip>, comment: "Longhorn iSCSI [auto]" }
+
+  # --- Docker container egress (DOCKER-USER chain — not UFW OUTPUT) ---------
+  # UFW's outgoing deny does NOT reach Docker container traffic, which travels
+  # via the FORWARD chain. These docker_user entries are written to the
+  # DOCKER-USER chain by the docker role after dockerd starts. Not applicable
+  # for container_mode: kubernetes (use NetworkPolicy instead).
+  #
+  # Mode A — allow all container egress (default):
+  - { process: docker_user, proto: any, port: any, dest: any, comment: "Allow all container egress — replace with specific ports to restrict" }
+  # Mode B — restrict to common ports (remove Mode A and uncomment these):
+  # - { process: docker_user, proto: tcp, port: 80,   dest: any, comment: "Container HTTP" }
+  # - { process: docker_user, proto: tcp, port: 443,  dest: any, comment: "Container HTTPS" }
+  # - { process: docker_user, proto: udp, port: 53,   dest: any, comment: "Container DNS" }
+  # - { process: docker_user, proto: tcp, port: 53,   dest: any, comment: "Container DNS/TCP" }
+  # - { process: docker_user, proto: udp, port: 123,  dest: any, comment: "Container NTP" }
+  # - { process: docker_user, proto: tcp, port: 587,  dest: any, comment: "Container SMTP submission" }
+  # - { process: docker_user, proto: tcp, port: 5432, dest: any, comment: "Container PostgreSQL" }
+  # - { process: docker_user, proto: tcp, port: 3306, dest: any, comment: "Container MySQL/MariaDB" }
+  # - { process: docker_user, proto: tcp, port: 6379, dest: any, comment: "Container Redis" }
+
+# =============================================================================
+# Security scanning
+# =============================================================================
+
+# Set false to skip the security_scanning role entirely. Disable individual
+# tools below rather than this flag when only one tool is problematic.
+scanning_enabled: true
+
+aide_enabled: true       # Cryptographic file integrity baseline
+lynis_enabled: true      # CIS-benchmark system audit
+rkhunter_enabled: true   # Rootkit and backdoor scanner
+chkrootkit_enabled: true # Independent rootkit scanner
+clamav_enabled: true     # Malware scanner (broad coverage)
+logwatch_enabled: true   # Daily log digest
+
+# Scan schedules. All times are in server_timezone. Spread across off-peak
+# hours to avoid concurrent disk I/O.
+aide_check_hour: 3        # AIDE: daily
+aide_check_minute: 0
+logwatch_hour: 6          # Logwatch: daily morning digest
+logwatch_minute: 0
+rootkit_scan_dow: 0       # rkhunter + chkrootkit: weekly (0 = Sunday)
+rootkit_scan_hour: 2
+rootkit_scan_minute: 30
+malware_scan_dow: 0       # ClamAV + maldet: weekly (same day, different hour)
+malware_scan_hour: 4
+malware_scan_minute: 0
+lynis_scan_dom: 1         # Lynis: monthly on the 1st
+lynis_scan_hour: 5
+lynis_scan_minute: 0
+
+# =============================================================================
+# SBOM scanning — tuning
+# (only active when sbom_scan_enabled: true in features.yml)
+# =============================================================================
+
+# Severity levels that trigger immediate email + webhook alert.
+sbom_scan_severity_alert: "CRITICAL,HIGH"
+
+# Severity level included in the weekly digest (lower urgency).
+sbom_scan_severity_digest: "MEDIUM"
+
+# Scan pulled Docker images in addition to host OS packages.
+sbom_scan_images_enabled: true
+
+# Directory where runtime SBOMs are written (root-only, mode 0750).
+sbom_scan_dir: /var/lib/sbom
+
+# Weekly scan schedule. Default: Monday 07:00 — after logwatch (06:00) and
+# AIDE (03:00) to avoid concurrent disk I/O.
+sbom_scan_schedule: "Mon *-*-* 07:00:00"
+
+# =============================================================================
+# IDS — per-tool toggles and tuning
+# =============================================================================
+
+# Set false to skip the ids role entirely.
+ids_enabled: true
+
+fail2ban_enabled: true
+snort_enabled: true      # Skipped automatically on RHEL/SUSE (not in standard repos)
+psad_enabled: true       # Skipped automatically on RHEL/SUSE
+samhain_enabled: true    # Skipped automatically on RHEL/SUSE
+
+# --- fail2ban ----------------------------------------------------------------
+fail2ban_bantime: 86400          # Ban duration in seconds (24 hours)
+fail2ban_maxretry: 5             # Failed attempts within findtime before ban
+fail2ban_findtime: 600           # Sliding window in seconds (10 minutes)
+
+# Digest email interval. Ban events are batched and flushed every N minutes
+# rather than sending one email per ban event during bot surges.
+fail2ban_digest_interval_minutes: 15
+
+# --- Snort -------------------------------------------------------------------
+# Interface to monitor. Leave blank to auto-detect from
+# ansible_default_ipv4.interface. Override for multi-interface servers.
+snort_interface: ""
+
+# --- PSAD --------------------------------------------------------------------
+# Danger level that triggers automatic IP blocking (1–5).
+# 5 = high volume required before auto-blocking (lower false positives).
+psad_auto_block_danger_level: 5
+
+# Minimum danger level for email alert.
+# 4 = 1500 dropped packets (deliberate scan). 1 = any drop cluster (very chatty).
+psad_email_alert_danger_level: 4
+
+# Seconds to keep an auto-blocked IP. 0 = permanent until `psad --flush`.
+psad_block_timeout: 86400
+
+# --- Samhain -----------------------------------------------------------------
+samhain_email_alerts: true
+samhain_email_severity: 4    # 0–9; 4 catches violations without flooding inboxes
+
+# =============================================================================
+# auditd
+# =============================================================================
+
+auditd_max_log_file_mb: 50       # Max size per log file before rotation
+auditd_num_logs: 5               # Rotated log files to retain (50 MB × 5 = 250 MB)
+
+# Action when disk is completely full.
+# ROTATE = overwrite oldest (keeps auditing running)
+# SUSPEND = stop writing (creates audit gap)
+# HALT = halt system (compliance extreme; almost never appropriate for servers)
+auditd_disk_full_action: ROTATE
+
+# Alert threshold (MiB of free space). Email sent when this is crossed.
+# Set above total audit log size to allow time to react.
+auditd_space_left_mb: 75
+
+# =============================================================================
+# Kernel / sysctl hardening
+# =============================================================================
+
+# Set false only if a specific sysctl setting conflicts with required
+# functionality. Settings and their threat models are in:
+#   roles/base/templates/sysctl-hardening.conf.j2
+sysctl_hardening: true
+
+# =============================================================================
+# Unattended upgrades
+# =============================================================================
+
+unattended_upgrades_email: "{{ alert_email }}"
+unattended_upgrades_reboot: false              # Enable only during maintenance windows
+unattended_upgrades_reboot_time: "04:00"
+
+# =============================================================================
+# Tailscale — advanced options
+# (only active when tailscale_enabled: true in features.yml)
+# =============================================================================
+
+# Advertise this host as a Tailscale exit node (VPN gateway for other tailnet
+# members). Requires approval in the Tailscale admin console.
+tailscale_advertise_exit_node: false
+
+# Accept subnet routes advertised by other tailnet peers.
+tailscale_accept_routes: false
+
+# Enable Tailscale SSH. Tailscale handles SSH auth using your identity provider.
+# Sessions can be recorded by Tailscale. Requires an ACL policy entry granting
+# SSH access — without it, Tailscale rejects all SSH over the tailnet.
+# See roles/tailscale/README.md for ACL setup.
+tailscale_ssh: true
+
+# =============================================================================
+# Logging
+# =============================================================================
+
+logging_enabled: true
+
+log_rotate_frequency: weekly
+log_rotate_keep: 52    # 52 weekly rotations = 1 year (satisfies PCI-DSS 10.7)
+
+# --- Remote syslog — advanced options ----------------------------------------
+# (syslog_remote_host and syslog_remote_port are in features.yml)
+
+# Syslog facilities to forward. This is informational — the syslog-ng template
+# encodes the equivalent filter directly. Update both here and in
+# roles/logging/templates/syslog-ng-remote.conf.j2 if you add facilities.
+#   auth/authpriv = SSH, sudo, PAM | kern = iptables DROPs
+#   local6 = auditd via audisp-syslog | local4 = Samhain HIDS
+syslog_remote_facilities: "auth,authpriv.*;kern.*;daemon.warn;daemon.err;local6.*;local4.*"
+
+# Mutual TLS: this host presents a client certificate to the remote server.
+# Requires vault_syslog_client_cert and vault_syslog_client_key in vault/secrets.yml.
+syslog_mtls_enabled: false
+
+# Disk queue for syslog-ng when the remote server is unreachable.
+# Messages are replayed when connectivity is restored.
+syslog_queue_dir: /var/spool/syslog-ng
+syslog_queue_max_mb: 256    # Max queue size; oldest dropped when full
+
+# =============================================================================
+# Webhook — advanced options
+# (only active when webhook_enabled: true in features.yml)
+# =============================================================================
+
+webhook_timeout_seconds: 10    # Per-attempt HTTP POST timeout
+
+# Aggregation window for high-volume sources (fail2ban bans, UFW blocks).
+# Events within this window are consolidated into one notification.
+webhook_grouping_window_seconds: 120
+
+# =============================================================================
+# Desktop GUI — advanced options
+# (only active when gui_enabled: true in features.yml)
+# =============================================================================
+
+gui_desktop: xfce    # Only xfce is currently supported
+gui_rdp_port: 3389
+gui_vnc_port: 5901   # Only used when gui_remote_access: tigervnc
+gui_x11_forwarding: false    # Enable only when gui_remote_access: x11
+
+# Add a fail2ban jail for RDP/VNC login failures (strongly recommended if
+# gui_open_remote_port: true).
+gui_fail2ban_jail: true
+
+# RDP virtual channel controls. Each adds capability but also attack surface.
+gui_rdp_channel_clipboard: true    # Copy/paste between remote and local machine
+gui_rdp_channel_drives: false      # Mount local drives in the remote session
+gui_rdp_channel_printer: false     # Print from remote session to local printers
+gui_rdp_channel_audio: false       # Play server audio through local speakers
+
+# =============================================================================
+# BunkerWeb WAF — advanced options
+# (only active when bunkerweb_enabled: true in features.yml)
+# =============================================================================
+
+# Version tag. Controls auto-upgrade range when bunkerweb_auto_update_enabled:
+#   "1.6.1" = pinned   "1.6" = patch-floating   "1" = minor-floating
+bunkerweb_version: "1.6"
+
+# Automatically obtain and renew Let's Encrypt certificates for all
+# bunkerweb_server_names. Requires port 80 open (added automatically).
+bunkerweb_auto_lets_encrypt: true
+
+# ModSecurity WAF engine + OWASP Core Rule Set (SQLi, XSS, OWASP Top 10).
+# Disable CRS only if your application generates too many false positives at
+# paranoia level 1 — prefer adding CRS exclusion rules first.
+bunkerweb_use_modsecurity: true
+bunkerweb_use_modsecurity_crs: true
+
+# CRS paranoia level: 1 = broad coverage, low false positives (recommended).
+# 2+ = stricter; test before production. 3/4 = expect false positives.
+bunkerweb_crs_paranoia_level: 1
+
+# Per-IP bad behaviour auto-ban. Tracks 4xx/5xx error rates and scan patterns.
+bunkerweb_use_bad_behavior: true
+bunkerweb_bad_behavior_threshold: 10
+
+# JavaScript challenge for bot user-agents. Disable for pure API services
+# (non-browser clients cannot complete JS challenges).
+bunkerweb_use_antibot: true
+
+# Per-IP rate limiting.
+bunkerweb_use_limit_req: true
+bunkerweb_limit_req_rate: "2r/s"    # Raise for high-traffic APIs
+
+# HTTP verb allowlist. Add verbs only if your API genuinely requires them.
+bunkerweb_allowed_methods: "GET POST HEAD"
+
+# Request body size cap. Increase for file upload services; decrease for
+# JSON-only APIs.
+bunkerweb_max_client_size: "10m"
+
+bunkerweb_use_gzip: true
+
+# Country blocklist (ISO 3166-1 alpha-2 codes). Use with caution — CDN edges
+# and corporate proxies may appear to come from blocked countries.
+bunkerweb_blacklist_countries: []
+  # - "CN"
+  # - "RU"
+
+# CrowdSec community threat feed integration. Requires a free CrowdSec account
+# and API key in vault/secrets.yml. Register at: https://app.crowdsec.net/
+bunkerweb_use_crowdsec: false
+
+# Web UI (bound to 127.0.0.1 only — access via SSH tunnel or Tailscale).
+# Credentials go in vault/secrets.yml.
+bunkerweb_ui_enabled: false
+bunkerweb_ui_port: 7000
+bunkerweb_ui_open_on_tailscale: true    # Reachable at http://100.x.x.x:7000 on tailnet
+
+# NGINX access/error logs written to bw-data volume (in addition to Docker logs).
+bunkerweb_log_to_volume: false
+
+# Auto-update: pull bunkerweb_version tag periodically; restart only on digest change.
+bunkerweb_auto_update_enabled: false
+bunkerweb_auto_update_schedule: "Tue *-*-* 06:30:00"
+
+# Swarm scheduling mode: "global" (one per node) | "replicated" (single instance).
+bunkerweb_swarm_mode: "global"
+
+# =============================================================================
+# Monitoring — advanced options
+# (only active when monitoring_enabled: true in features.yml)
+# =============================================================================
+
+monitoring_bind_address: "127.0.0.1"    # Never 0.0.0.0 — SSH tunnel only
+monitoring_port: 19999
+
+# Each 1-second sample costs ~1 byte/metric. ~2000 metrics × 86400 s ≈ 175 MB.
+monitoring_retention_seconds: 86400    # 1 day
+
+# Alert thresholds
+monitoring_alert_cpu_warn_pct:    75    # 10-min average
+monitoring_alert_cpu_crit_pct:    90
+monitoring_alert_mem_warn_pct:    80
+monitoring_alert_mem_crit_pct:    95
+monitoring_alert_disk_warn_pct:   80    # per mount point
+monitoring_alert_disk_crit_pct:   90
+monitoring_alert_load_warn_ratio: 0.7   # load avg ÷ CPU count
+monitoring_alert_load_crit_ratio: 1.0
+
+# Systemd units excluded from health monitoring. Glob patterns supported.
+# Everything not listed is monitored automatically — no watchlist needed.
+monitoring_excluded_services:
+  - "session-*.scope"    # PAM login sessions — created and destroyed per login
+  - "user@*.service"     # Per-user systemd manager — starts/stops per session
+
+monitoring_smart_enabled: true    # S.M.A.R.T. disk health (requires smartmontools)
+
+# Netdata Cloud sync (disabled — sends hostname and metric metadata to
+# app.netdata.cloud). Metric values do not leave the host unless streaming
+# is also configured.
+monitoring_cloud_enabled: false
+# vault_netdata_claim_token: ""    # Required when cloud_enabled: true (in vault/secrets.yml)

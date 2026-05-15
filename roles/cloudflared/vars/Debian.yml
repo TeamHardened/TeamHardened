@@ -1,0 +1,30 @@
+---
+# Package repository configuration for Debian and Ubuntu.
+#
+# Cloudflare maintains a single apt repository for all Debian-family
+# distributions. The repository is signed with a GPG key served over HTTPS;
+# the signed-by= clause in the apt source line enforces that only packages
+# signed by Cloudflare's key are accepted.
+
+# Cloudflare's GPG key in binary (.gpg) format.
+# This key is used by apt to verify the signature of every package downloaded
+# from the cloudflared repository. Apt will refuse to install any package
+# whose signature does not match this key.
+cloudflared_gpg_url: "https://pkg.cloudflare.com/cloudflare-main.gpg"
+
+# Where to write the GPG key. /usr/share/keyrings/ is the Debian-standard
+# location for third-party repository signing keys. The signed-by= clause in
+# the apt source entry references this path.
+cloudflared_gpg_path: /usr/share/keyrings/cloudflare-main.gpg
+
+# APT repository source line.
+# Cloudflare uses a single "main" component that covers both Debian and Ubuntu.
+# The signed-by= clause binds this source to the GPG key above so packages
+# from any other origin are rejected even if the key is on the keyring.
+cloudflared_repo_line: >-
+  deb [signed-by={{ cloudflared_gpg_path }}]
+  https://pkg.cloudflare.com/cloudflared
+  {{ ansible_distribution_release }} main
+
+cloudflared_package: cloudflared
+cloudflared_service: cloudflared

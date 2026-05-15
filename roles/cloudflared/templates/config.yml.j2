@@ -1,0 +1,34 @@
+# /etc/cloudflared/config.yml
+# Managed by Ansible — local changes will be overwritten on the next run.
+#
+# This file defines the ingress rules that map public hostnames to local
+# services. cloudflared reads it at start-up and re-reads it on SIGHUP
+# (triggered by the Ansible handler when the file changes).
+#
+# HOW IT WORKS:
+#   1. cloudflared connects outbound to Cloudflare's edge over HTTPS/QUIC.
+#      No inbound firewall ports need to be opened — the tunnel is entirely
+#      initiated by this host, similar to how a browser opens a connection.
+#   2. Cloudflare routes incoming requests for the listed hostnames through
+#      the tunnel to this host.
+#   3. cloudflared forwards each request to the local service URL defined
+#      in the ingress rules below.
+#
+# NOTE: The tunnel credentials (token) are NOT stored in this file.
+# `cloudflared service install <token>` embeds the token in the systemd unit
+# at /etc/systemd/system/cloudflared.service. This config file contains only
+# the ingress routing rules and is safe to review without exposing secrets.
+
+ingress:
+{% for rule in cloudflared_ingress %}
+  # Route {{ rule.hostname }} → {{ rule.service }}
+  - hostname: {{ rule.hostname }}
+    service: {{ rule.service }}
+{% endfor %}
+  # Catch-all rule: cloudflared requires a final rule with no hostname.
+  # Requests that do not match any listed hostname receive HTTP 404.
+  # Without this rule, cloudflared refuses to start — it validates that all
+  # possible requests have a matching rule. The explicit 404 is also clearer
+  # than the implicit behaviour and prevents unexpected hostnames from being
+  # accidentally proxied.
+  - service: http_status:404

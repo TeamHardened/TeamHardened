@@ -137,14 +137,27 @@
       when: tailscale_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 6. auditd — comprehensive syscall audit rules: identity changes, sudo/su
+    # 6. Cloudflare Tunnel — exposes container services via a secure outbound
+    #    tunnel to Cloudflare's edge. No inbound firewall ports are opened;
+    #    cloudflared makes outbound HTTPS/QUIC connections only. Cloudflare's
+    #    edge provides DDoS protection and TLS termination automatically.
+    #    Must run after the firewall role so UFW is active (outbound is already
+    #    allowed by default, which is all cloudflared needs).
+    #    Skipped when cloudflared_enabled: false (default).
+    # -------------------------------------------------------------------------
+    - role: cloudflared
+      tags: [cloudflared]
+      when: cloudflared_enabled | bool
+
+    # -------------------------------------------------------------------------
+    # 7. auditd — comprehensive syscall audit rules: identity changes, sudo/su
     #    usage, privileged commands, network config, kernel module loading.
     # -------------------------------------------------------------------------
     - role: auditd
       tags: [auditd]
 
     # -------------------------------------------------------------------------
-    # 7. Logging — logrotate drop-in for all security-relevant logs (1-year
+    # 8. Logging — logrotate drop-in for all security-relevant logs (1-year
     #    retention) and optional TLS-encrypted remote syslog forwarding.
     #    Runs after auditd so the audit log path exists before logrotate is
     #    configured. Runs before Docker so container update logs are covered.
@@ -155,14 +168,14 @@
       tags: [logging]
 
     # -------------------------------------------------------------------------
-    # 8. Docker CE + daemon hardening + orchestration mode configuration.
+    # 9. Docker CE + daemon hardening + orchestration mode configuration.
     #    Mode (swarm/compose/kubernetes/none) is controlled by container_mode.
     # -------------------------------------------------------------------------
     - role: docker
       tags: [docker]
 
     # -------------------------------------------------------------------------
-    # 9. Storage — replicated storage for persistent workloads.
+    # 10. Storage — replicated storage for persistent workloads.
     #    GlusterFS (Swarm) or Longhorn prerequisites (Kubernetes) depending on
     #    storage_mode. Skipped when storage_enabled: false (default).
     #    See roles/storage/README.md.
@@ -172,14 +185,14 @@
       when: storage_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 10. nullmailer — outbound-only SMTP relay. Security alerts from auditd,
+    # 11. nullmailer — outbound-only SMTP relay. Security alerts from auditd,
     #    AIDE, fail2ban, and other tools are delivered through this relay.
     # -------------------------------------------------------------------------
     - role: nullmailer
       tags: [nullmailer, mail]
 
     # -------------------------------------------------------------------------
-    # 11. webhook — optional webhook delivery for security alerts.
+    # 12. webhook — optional webhook delivery for security alerts.
     #     Installs syslog-ng alongside rsyslog and configures it to POST
     #     auditd events, fail2ban bans, and scan findings to Slack, Discord,
     #     or a generic HTTP endpoint via syslog-ng's native http() destination.
@@ -191,7 +204,7 @@
       when: webhook_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 12. IDS — fail2ban, Snort, PSAD, Samhain. Four complementary layers of
+    # 13. IDS — fail2ban, Snort, PSAD, Samhain. Four complementary layers of
     #    intrusion detection. All alert via nullmailer. Skipped when
     #    ids_enabled: false. Enabled by default.
     # -------------------------------------------------------------------------
@@ -200,7 +213,7 @@
       when: ids_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 13. Security scanning — AIDE, Lynis, rkhunter, chkrootkit, ClamAV,
+    # 14. Security scanning — AIDE, Lynis, rkhunter, chkrootkit, ClamAV,
     #    maldet, Logwatch. Scheduled scans with email alerts on findings.
     #    Per-tool enable flags in group_vars/all.yml. Enabled by default.
     # -------------------------------------------------------------------------
@@ -209,7 +222,7 @@
       when: scanning_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 14. Desktop GUI — optional XFCE desktop environment for graphical
+    # 15. Desktop GUI — optional XFCE desktop environment for graphical
     #    administration. Access via xrdp (recommended) over Tailscale, or
     #    SSH X11 forwarding. See roles/gui/README.md for the security
     #    tradeoffs before enabling.
@@ -220,7 +233,7 @@
       tags: [gui]
 
     # -------------------------------------------------------------------------
-    # 15. Restic encrypted backups — backs up project files, GlusterFS mounts,
+    # 16. Restic encrypted backups — backs up project files, GlusterFS mounts,
     #    /etc, and /var/log on a scheduled basis. Skipped when
     #    backup_enabled: false (default). See roles/backup/README.md.
     # -------------------------------------------------------------------------
@@ -229,7 +242,7 @@
       when: backup_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 16. BunkerWeb WAF — NGINX-based Web Application Firewall with OWASP CRS,
+    # 17. BunkerWeb WAF — NGINX-based Web Application Firewall with OWASP CRS,
     #    automatic Let's Encrypt TLS, rate limiting, bot filtering, and optional
     #    CrowdSec integration. Deployed as a Docker Compose or Swarm stack.
     #    Ports 80/443 opened in UFW. Admin UI (port 7000) bound to 127.0.0.1
@@ -244,7 +257,7 @@
       when: bunkerweb_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 17. SBOM scan — generates a CycloneDX SBOM from installed OS packages and
+    # 18. SBOM scan — generates a CycloneDX SBOM from installed OS packages and
     #    scans it weekly for CVEs using trivy. Runs last so the SBOM captures
     #    every package installed by all preceding roles. Alerts via nullmailer
     #    and the webhook pipeline. Skipped when sbom_scan_enabled: false (default).

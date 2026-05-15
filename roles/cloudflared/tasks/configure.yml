@@ -1,0 +1,88 @@
+---
+# =============================================================================
+# tasks/configure.yml — Write the cloudflared ingress config and verify
+# the tunnel is active
+#
+# The ingress config file (/etc/cloudflared/config.yml) maps public hostnames
+# to local service URLs. cloudflared reads this file at startup and on SIGHUP.
+# Changing it triggers a service restart via the handler.
+#
+# When cloudflared_ingress is empty the config file is still written with
+# just the catch-all 404 rule. This keeps the service running in a valid
+# state while the operator adds routes later.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Ensure the config directory exists
+#
+# /etc/cloudflared/ may not exist before a first-time `service install` if
+# the package creates it lazily. Creating it here ensures the config task
+# below can always write the file.
+# -----------------------------------------------------------------------------
+
+- name: Ensure /etc/cloudflared directory exists
+  ansible.builtin.file:
+    path: /etc/cloudflared
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+  # mode 0750: the config directory is readable by root and the cloudflared
+  # service account only. The config file contains the ingress rules (which
+  # enumerate internal service endpoints); restricting read access limits
+  # exposure if the system is compromised by a low-privilege user.
+
+# -----------------------------------------------------------------------------
+# Write the ingress config
+#
+# The template iterates over cloudflared_ingress to produce one ingress entry
+# per hostname → service pair. A mandatory catch-all 404 rule is always appended
+# last — cloudflared refuses to start without it.
+# -----------------------------------------------------------------------------
+
+- name: Write cloudflared ingress config
+  ansible.builtin.template:
+    src: config.yml.j2
+    dest: /etc/cloudflared/config.yml
+    owner: root
+    group: root
+    mode: "0640"
+    validate: "cloudflared tunnel ingress validate %s"
+  notify: Restart cloudflared
+  # mode 0640: readable by root and cloudflared's service group; not readable
+  # by other users. The file contains the list of tunnelled hostnames, which
+  # is not a secret but does enumerate internal service endpoints.
+  #
+  # validate: runs `cloudflared tunnel ingress validate` against a temp copy
+  # of the file before writing it. If the config is syntactically invalid,
+  # the task fails before the bad file reaches disk, preventing a broken state.
+  #
+  # notify: Restart cloudflared — the handler fires at end-of-play only if
+  # the template actually changed. No-op runs do not restart the service.
+
+# -----------------------------------------------------------------------------
+# Verify the tunnel is connected
+#
+# `cloudflared tunnel info` returns JSON describing the tunnel's current
+# connection status. We use it purely for an informational display to the
+# operator so they can confirm the connector is live. The task never fails
+# on the display step — if the daemon is still starting, the info may not
+# yet be available, and that is acceptable.
+# -----------------------------------------------------------------------------
+
+- name: Display cloudflared tunnel connection status
+  ansible.builtin.command: cloudflared tunnel info
+  register: _cloudflared_info
+  changed_when: false
+  failed_when: false
+  # changed_when: false — reading status never changes system state.
+  # failed_when: false — the daemon may be briefly unavailable immediately
+  # after install. A failure here is cosmetic; the enabled systemd unit will
+  # bring it up and it will connect when it is ready.
+
+- name: Show cloudflared tunnel status
+  ansible.builtin.debug:
+    msg: "{{ _cloudflared_info.stdout_lines | default(['cloudflared tunnel info unavailable — daemon may still be starting']) }}"
+  # The output shows the tunnel UUID, its registered name in the Cloudflare
+  # dashboard, and the number of active connections (typically 4 redundant
+  # connections to different Cloudflare edge PoPs).

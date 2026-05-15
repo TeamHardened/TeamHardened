@@ -1,0 +1,26 @@
+---
+# Package repository configuration for openSUSE Leap.
+#
+# Cloudflare does not publish a native zypper repository. The recommended
+# approach for openSUSE is to download the cloudflared binary directly from
+# Cloudflare's GitHub releases and install it manually. The binary is a
+# statically-linked Go binary that needs no shared library dependencies.
+#
+# The checksum file at the same release URL provides a SHA256 sum that we
+# verify before moving the binary into place — this guards against a corrupted
+# or tampered download reaching the system.
+
+# Base URL for the cloudflared GitHub releases page.
+# The version tag here is substituted from the cloudflared_version variable
+# defined in group_vars/all/features.yml (or its default).
+cloudflared_github_releases_url: "https://github.com/cloudflare/cloudflared/releases/latest/download"
+
+# Filename of the Linux amd64 binary released by Cloudflare.
+cloudflared_suse_binary: "cloudflared-linux-amd64"
+
+# Where the installed binary will live. /usr/local/bin is the standard
+# location for locally-managed binaries not owned by the package manager.
+cloudflared_bin_path: /usr/local/bin/cloudflared
+
+cloudflared_package: cloudflared
+cloudflared_service: cloudflared

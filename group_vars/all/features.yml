@@ -1,0 +1,194 @@
+---
+# =============================================================================
+# FEATURES — flip a flag to true and fill in the section immediately below it.
+# Leave a feature false and its entire config block is irrelevant.
+#
+# Fine-grained tuning for every feature lives in advanced.yml.
+# Secrets go in vault/secrets.yml.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Docker Compose projects (container_mode: compose or swarm)
+#
+# List git-hosted Compose projects to clone and manage. UFW rules for
+# published ports are opened automatically — no need to declare them
+# separately. Ports bound to 127.0.0.1 in the compose file stay closed.
+# -----------------------------------------------------------------------------
+docker_projects_dir: /opt/docker-projects
+
+docker_projects: []
+  # - name: my-app
+  #   repo: "https://github.com/your-org/my-app.git"
+  #   branch: main
+  #   compose_file: docker-compose.yml   # relative to project dir; default: docker-compose.yml
+  #   update_enabled: true               # include in periodic auto-update cycle
+  #   rollback_wait_seconds: 30          # seconds to wait before health check
+  #   stack_name: myapp                  # Swarm stack name; defaults to name if omitted
+
+# -----------------------------------------------------------------------------
+# Storage replication
+# -----------------------------------------------------------------------------
+storage_enabled: false
+
+# Backend: glusterfs (Swarm) | longhorn (Kubernetes)
+# Defaults to glusterfs for swarm, longhorn for kubernetes when unset.
+# storage_mode: glusterfs
+
+# GlusterFS: storage_brick_base must point at a dedicated block device.
+# Using the OS disk risks data loss if it fills up. See advanced.yml for all
+# storage options (replica count, ports, volume definitions).
+# storage_brick_base: /data/gluster
+
+# -----------------------------------------------------------------------------
+# Encrypted backups (Restic)
+#
+# Restic encrypts client-side before data leaves the host. All supported
+# repository types: s3:, sftp:, b2:, rclone:, local path.
+# Repository passphrase goes in vault/secrets.yml — losing it is unrecoverable.
+# See roles/backup/README.md for restore procedures.
+# -----------------------------------------------------------------------------
+backup_enabled: false
+
+backup_restic_repo: ""      # e.g. "s3:s3.amazonaws.com/my-bucket"
+                             # Multi-node Swarm: "s3:.../{{ inventory_hostname }}"
+
+backup_sources:
+  - /opt/docker-projects    # Compose project files and git repos
+  - /mnt/gluster            # GlusterFS FUSE mounts — persistent Docker data
+  - /etc                    # System configuration
+  - /var/log                # Audit and security logs
+
+# -----------------------------------------------------------------------------
+# Tailscale VPN
+#
+# Joins this host to your tailnet and gives it a stable 100.x.x.x IP reachable
+# by all tailnet members — eliminating the need to open firewall ports for
+# monitoring endpoints, admin panels, and internal APIs.
+#
+# Get an auth key at: https://login.tailscale.com/admin/settings/keys
+# Set vault_tailscale_authkey in vault/secrets.yml.
+# -----------------------------------------------------------------------------
+tailscale_enabled: false
+
+tailscale_hostname: "{{ server_hostname }}"
+tailscale_tags: []    # e.g. ["tag:server"] — must be defined in Tailscale admin console
+
+# -----------------------------------------------------------------------------
+# Remote syslog forwarding (TLS)
+#
+# Forwards security-relevant logs to a remote collector or SIEM over TLS.
+# Forwarding logs off-host means an attacker who compromises this server
+# cannot destroy evidence by deleting local logs.
+#
+# CA certificate (and optionally client cert/key for mTLS) go in
+# vault/secrets.yml. See advanced.yml for mTLS and queue options.
+# -----------------------------------------------------------------------------
+syslog_remote_host: ""    # e.g. "syslog.example.com" — leave blank to disable
+syslog_remote_port: 6514  # RFC 5425 syslog-over-TLS port
+
+# -----------------------------------------------------------------------------
+# Webhook alerts (Slack / Discord / generic HTTPS)
+#
+# Security alerts are posted to webhook URLs in addition to email. Both fire
+# simultaneously — enabling webhooks does not replace email.
+# Webhook URLs go in vault/secrets.yml as vault_webhook_url_*.
+# -----------------------------------------------------------------------------
+webhook_enabled: false
+
+webhook_targets: []
+  # - name: "Slack #security-alerts"
+  #   url: "{{ vault_webhook_url_slack }}"
+  #   type: slack
+  # - name: "Discord #security"
+  #   url: "{{ vault_webhook_url_discord }}"
+  #   type: discord
+  # - name: "Internal SIEM"
+  #   url: "{{ vault_webhook_url_siem }}"
+  #   type: generic
+
+# -----------------------------------------------------------------------------
+# SBOM scanning and CVE alerting
+#
+# Generates a CycloneDX SBOM from installed OS packages and scans weekly for
+# CVEs using distro-specific OVAL data (eliminates false positives from
+# backported security fixes). CRITICAL/HIGH findings trigger immediate alerts.
+# -----------------------------------------------------------------------------
+sbom_scan_enabled: false
+
+# -----------------------------------------------------------------------------
+# BunkerWeb WAF (Web Application Firewall)
+#
+# NGINX-based reverse proxy with OWASP ModSecurity CRS, automatic Let's
+# Encrypt TLS, rate limiting, and bot filtering.
+# Requires container_mode: compose or swarm. For Kubernetes use an Ingress
+# Controller. LE email and UI credentials go in vault/secrets.yml.
+# See roles/bunkerweb/README.md.
+# -----------------------------------------------------------------------------
+bunkerweb_enabled: false
+
+bunkerweb_server_names: []    # ← Required when enabled. All names must resolve
+                               # to this host's public IP before first deploy.
+  # - "example.com"
+  # - "www.example.com"
+
+# -----------------------------------------------------------------------------
+# Monitoring (Netdata)
+#
+# Installs Netdata as a local metrics agent. Dashboard is bound to localhost —
+# access via SSH tunnel:
+#   ssh -L 19999:localhost:19999 admin1@server.example.com
+#   open http://localhost:19999
+#
+# For long-term storage and multi-host views, pair with an external
+# Prometheus + Grafana server — see docs/monitoring-server/.
+# -----------------------------------------------------------------------------
+monitoring_enabled: false
+
+# Allow an external Prometheus server to scrape this host's metrics.
+monitoring_prometheus_enabled: false
+monitoring_prometheus_allowed_ips: []
+  # - "10.0.0.5"      # monitoring server IP
+  # - "100.x.x.x"     # Tailscale IP of monitoring server (preferred)
+
+# -----------------------------------------------------------------------------
+# Desktop GUI (XFCE + remote access)
+#
+# WARNING: a desktop environment increases attack surface. Only enable on
+# servers that genuinely require graphical administration.
+# Strongly recommended: use Tailscale for access rather than opening the
+# RDP/VNC port to the public internet. See roles/gui/README.md.
+# -----------------------------------------------------------------------------
+gui_enabled: false
+
+gui_remote_access: xrdp        # xrdp (recommended) | x11 | tigervnc
+gui_open_remote_port: false    # Keep false — access via SSH tunnel or Tailscale
+gui_display_manager: false     # Only for physical workstations with a local monitor
+
+# -----------------------------------------------------------------------------
+# Snort home network
+#
+# Set to your server's public IP (/32) or trusted CIDR if you have one.
+# "any" works for first deployment but reduces Snort rule specificity.
+# Example: "203.0.113.10/32"
+# -----------------------------------------------------------------------------
+snort_home_net: "any"
+
+# -----------------------------------------------------------------------------
+# Cloudflare Tunnel (cloudflared)
+#
+# Exposes container services via a secure outbound tunnel to Cloudflare's edge.
+# cloudflared makes outbound HTTPS/QUIC connections — no inbound firewall ports
+# are opened and the host's public IP never appears in DNS. Cloudflare's edge
+# provides DDoS protection and TLS termination automatically.
+#
+# Create a tunnel at: https://one.dash.cloudflare.com/ → Networks → Tunnels
+# Set vault_cloudflared_tunnel_token in vault/secrets.yml.
+# See roles/cloudflared/README.md for full setup instructions.
+# -----------------------------------------------------------------------------
+cloudflared_enabled: false
+
+cloudflared_ingress: []
+  # - hostname: app.example.com
+  #   service: http://localhost:8080
+  # - hostname: admin.example.com
+  #   service: http://localhost:9000

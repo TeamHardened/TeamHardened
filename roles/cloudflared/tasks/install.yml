@@ -1,0 +1,164 @@
+---
+# =============================================================================
+# tasks/install.yml — Install the cloudflared package from Cloudflare's
+# official repository and start the daemon
+#
+# Each distribution family uses a different package manager and repository
+# format. The per-distro logic is separated into clearly labelled blocks so
+# it is easy to see exactly what happens on each target OS.
+#
+# We deliberately avoid the `curl | sh` convenience script sometimes shown
+# in Cloudflare's documentation. That approach is not idempotent (it re-runs
+# on every playbook execution), harder to audit, and bypasses Ansible's
+# module-level idempotency tracking. Using the package manager directly means:
+#   - The task is a no-op when the package is already at the correct version
+#   - GPG signatures are verified before any package is installed
+#   - The package manager handles updates cleanly in future runs
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Debian / Ubuntu
+# -----------------------------------------------------------------------------
+
+- name: Install curl and gpg prerequisites (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name:
+      - curl
+      - gpg
+    state: present
+    update_cache: false
+  when: ansible_os_family == 'Debian'
+  # curl fetches the GPG key; gpg is used by apt to verify package signatures.
+  # These are typically pre-installed, but listed explicitly for reproducibility.
+
+# Cloudflare's GPG key is in binary (.gpg) format — no dearmoring required.
+# get_url is idempotent: it compares the remote ETag/Last-Modified against the
+# local file and skips the download when the file has not changed.
+- name: Download Cloudflare GPG signing key (Debian/Ubuntu)
+  ansible.builtin.get_url:
+    url: "{{ cloudflared_gpg_url }}"
+    dest: "{{ cloudflared_gpg_path }}"
+    mode: "0644"
+    owner: root
+    group: root
+  when: ansible_os_family == 'Debian'
+  # apt's signed-by= mechanism checks package signatures against this key
+  # before allowing installation. If the key is absent or wrong, apt refuses
+  # to install any package from the cloudflared repository.
+
+# The apt_repository module writes a .list file to /etc/apt/sources.list.d/
+# and runs `apt-get update` automatically when the repo entry changes.
+# The signed-by= clause binds this repository to the GPG key above.
+- name: Add Cloudflare apt repository (Debian/Ubuntu)
+  ansible.builtin.apt_repository:
+    repo: "{{ cloudflared_repo_line }}"
+    filename: cloudflared
+    state: present
+    update_cache: true
+  when: ansible_os_family == 'Debian'
+
+# -----------------------------------------------------------------------------
+# RHEL / Rocky Linux / AlmaLinux
+# -----------------------------------------------------------------------------
+
+# Cloudflare's .repo file contains the baseurl and GPG key URL. dnf reads it
+# on the next package operation and imports the GPG key automatically because
+# gpgcheck=1 is set in the file.
+- name: Add Cloudflare YUM/DNF repository (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.get_url:
+    url: "{{ cloudflared_rhel_repo_url }}"
+    dest: /etc/yum.repos.d/cloudflared.repo
+    mode: "0644"
+    owner: root
+    group: root
+  when: ansible_os_family == 'RedHat'
+  # Using get_url instead of yum_repository because Cloudflare's .repo file
+  # already contains all required fields (baseurl, gpgkey, gpgcheck).
+  # Consuming the canonical .repo file is simpler than replicating those fields.
+
+# -----------------------------------------------------------------------------
+# openSUSE Leap — binary installation (no native zypper repo)
+# -----------------------------------------------------------------------------
+
+# Cloudflare does not publish a zypper repository for openSUSE. The binary is
+# a statically-linked Go executable with no shared library dependencies, so
+# direct binary installation works cleanly.
+- name: Download cloudflared binary (openSUSE Leap)
+  ansible.builtin.get_url:
+    url: "{{ cloudflared_github_releases_url }}/{{ cloudflared_suse_binary }}"
+    dest: "{{ cloudflared_bin_path }}"
+    mode: "0755"
+    owner: root
+    group: root
+  when: ansible_os_family == 'Suse'
+  # get_url is idempotent: the binary is only re-downloaded when the remote
+  # file has changed. The 0755 mode makes it executable by all users, which
+  # is required for systemd to launch it as the cloudflared service account.
+
+# -----------------------------------------------------------------------------
+# Install the cloudflared package (Debian and RHEL families only)
+# openSUSE is handled by the binary download above.
+# -----------------------------------------------------------------------------
+
+- name: Install cloudflared package
+  ansible.builtin.package:
+    name: "{{ cloudflared_package }}"
+    state: present
+  when: ansible_os_family in ['Debian', 'RedHat']
+  # ansible.builtin.package delegates to the correct package manager (apt, dnf)
+  # based on ansible_pkg_mgr. This works because both repos provide a package
+  # named "cloudflared".
+
+# -----------------------------------------------------------------------------
+# Register the tunnel using the token-based method
+#
+# `cloudflared service install <token>` writes a systemd unit file to
+# /etc/systemd/system/cloudflared.service that embeds the tunnel token
+# in the unit's Environment= directive. This is the simplest and most
+# secure installation method:
+#   - No credential JSON files are needed on disk
+#   - The token is confined to the systemd unit (readable only by root)
+#   - Re-running with the same token is a no-op because the unit already exists
+#
+# SECURITY: no_log: true suppresses the task output. Without it, the tunnel
+# token would appear in plaintext in any run log, CI/CD artifact, or terminal
+# history. A leaked tunnel token allows an attacker to connect additional
+# origin servers to your Cloudflare tunnel.
+# -----------------------------------------------------------------------------
+
+- name: Check whether cloudflared systemd service unit is already installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/cloudflared.service
+  register: _cloudflared_unit
+  # We check for the unit file rather than the service state because
+  # `cloudflared service install` is what writes the unit. If the file exists,
+  # the token has already been registered and re-running the install command
+  # would be a no-op at best, or would overwrite the unit unnecessarily.
+
+- name: Register cloudflared tunnel via service install (writes systemd unit)
+  ansible.builtin.command: >-
+    cloudflared service install {{ vault_cloudflared_tunnel_token }}
+  when: not _cloudflared_unit.stat.exists
+  no_log: true
+  changed_when: true
+  # no_log: true is required because vault_cloudflared_tunnel_token appears in
+  # the command line. The token is sensitive — exposure allows an attacker to
+  # impersonate this origin connector and intercept or modify tunnelled traffic.
+  #
+  # changed_when: true — this task only runs when the unit does not exist, so
+  # every execution that reaches this point represents a real state change.
+
+# -----------------------------------------------------------------------------
+# Enable and start the cloudflared daemon
+# -----------------------------------------------------------------------------
+
+- name: Enable and start cloudflared daemon
+  ansible.builtin.systemd:
+    name: "{{ cloudflared_service }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  # enabled: true ensures cloudflared starts automatically on reboot. Without
+  # this, the outbound tunnel disappears after a reboot and any hostname routes
+  # pointing to this connector become unreachable until the daemon is manually
+  # started — defeating the purpose of a reliable tunnel.

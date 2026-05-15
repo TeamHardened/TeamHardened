@@ -1,0 +1,17 @@
+---
+# =============================================================================
+# Handlers: cloudflared
+#
+# Handlers are triggered by notify: directives in tasks. They run once at the
+# end of a play, even if notified multiple times, preventing redundant restarts.
+# =============================================================================
+
+- name: Restart cloudflared
+  ansible.builtin.systemd:
+    name: cloudflared
+    state: restarted
+    daemon_reload: true
+  # Restarting cloudflared drops the outbound tunnel connection to Cloudflare
+  # and immediately re-establishes it. In-flight requests through the tunnel
+  # will be dropped; Cloudflare retries automatically for transient errors.
+  # The service typically reconnects within a few seconds.

@@ -1,0 +1,135 @@
+---
+# =============================================================================
+# Role: cloudflared — Cloudflare Tunnel connector (outbound-only)
+#
+# What this role does, in order:
+#   1. Guards on cloudflared_enabled — if false, removes cloudflared and stops
+#      the service (clean removal path), then ends processing for this host
+#   2. Loads per-OS-family package and repository variables
+#   3. Installs cloudflared from Cloudflare's official repository and
+#      registers the tunnel using the token-based method
+#   4. Writes the ingress config that maps public hostnames to local services
+#   5. Displays tunnel connection status
+#
+# Why this role exists:
+#   The default firewall posture of this playbook is deny-all inbound. That
+#   is the correct security stance, but it creates a challenge for exposing
+#   container services to the public internet: opening ports 80 and 443 on
+#   the host means every web-facing service must be proxied through a single
+#   entry point (BunkerWeb), and the host's public IP is directly visible.
+#
+#   Cloudflare Tunnel solves this differently: cloudflared makes outbound
+#   HTTPS/QUIC connections to Cloudflare's edge and registers as a connector
+#   for one or more hostnames. Incoming requests for those hostnames are
+#   routed through Cloudflare's network and arrive at this host through the
+#   already-established outbound tunnel. The host never needs to accept any
+#   inbound connections — no firewall ports are opened.
+#
+#   Additional benefits:
+#     - Cloudflare's edge provides DDoS protection, WAF, and TLS termination
+#       for free in front of your tunnelled services.
+#     - The host's public IP is never exposed to end users or in DNS records.
+#     - Access policies (Zero Trust) can be layered on top in the Cloudflare
+#       dashboard without any changes to this playbook.
+#
+# IMPORTANT — no firewall ports are opened by this role:
+#   cloudflared connects outbound over HTTPS (port 443) and QUIC (UDP 443).
+#   Both protocols are already permitted by the default UFW outbound policy
+#   (allow all outbound). The tunnel carries inbound request traffic back
+#   through those same outbound connections. Zero inbound ports are needed.
+#
+# Prerequisites:
+#   - vault_cloudflared_tunnel_token must be set in vault/secrets.yml
+#   - The tunnel must be created in the Cloudflare Zero Trust dashboard first
+#     (Networks → Tunnels → Create a tunnel → choose "Cloudflared")
+#   - DNS CNAME records must be configured in Cloudflare DNS pointing each
+#     hostname to <tunnel-id>.cfargotunnel.com (the dashboard does this
+#     automatically when you add routes in the tunnel configuration)
+#   - See roles/cloudflared/README.md for setup instructions
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Removal path: clean up when cloudflared_enabled is false
+#
+# When an operator sets cloudflared_enabled: false on a host that previously
+# had cloudflared installed, this block removes the package and stops the
+# service. This ensures the playbook is the authoritative state manager —
+# disabling the feature in config removes the software, rather than leaving
+# an orphaned running service.
+# -----------------------------------------------------------------------------
+- name: Unregister and remove cloudflared (cloudflared_enabled is false)
+  when: not (cloudflared_enabled | bool)
+  block:
+    - name: Stop and disable cloudflared service
+      ansible.builtin.systemd:
+        name: cloudflared
+        state: stopped
+        enabled: false
+      failed_when: false
+      # failed_when: false — the service may not exist on a fresh host where
+      # cloudflared was never installed. A missing unit is not an error.
+
+    - name: Remove cloudflared systemd unit (service uninstall)
+      ansible.builtin.command: cloudflared service uninstall
+      failed_when: false
+      changed_when: true
+      # cloudflared service uninstall removes the systemd unit file written
+      # by `service install`. failed_when: false because the command may
+      # not exist if the package was already removed.
+
+    - name: Remove cloudflared package (Debian/Ubuntu and RHEL)
+      ansible.builtin.package:
+        name: cloudflared
+        state: absent
+      failed_when: false
+      # Removing the package also deletes the cloudflared binary and any
+      # files the package manager tracks. The config in /etc/cloudflared/
+      # is left in place (standard package manager behaviour for config files)
+      # so that re-enabling the feature preserves previous ingress rules.
+
+    - name: Remove cloudflared binary (openSUSE — binary install)
+      ansible.builtin.file:
+        path: /usr/local/bin/cloudflared
+        state: absent
+      when: ansible_os_family == 'Suse'
+      # On openSUSE the binary was installed manually by get_url; the package
+      # module task above is a no-op. We remove the binary explicitly here.
+
+- name: Skip cloudflared role (cloudflared_enabled is false)
+  ansible.builtin.meta: end_host
+  when: not (cloudflared_enabled | bool)
+  # meta: end_host stops processing this role for the current host only.
+  # Other hosts in the inventory continue normally. The removal block above
+  # has already cleaned up; this guard prevents the install tasks below
+  # from running on hosts where cloudflared is disabled.
+
+# -----------------------------------------------------------------------------
+# Load per-OS-family variables
+#
+# Each vars/ file defines the package name, service name, and repository
+# URLs appropriate for that distribution family. Loading them here keeps
+# the install and configure tasks clean of if/when blocks for every distro.
+# ansible_os_family values: Debian, RedHat, Suse
+# -----------------------------------------------------------------------------
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+# -----------------------------------------------------------------------------
+# Install cloudflared
+#
+# Installs the cloudflared package from Cloudflare's official repository and
+# registers the tunnel token as a systemd service. See tasks/install.yml for
+# per-distro repository setup details and the token registration step.
+# -----------------------------------------------------------------------------
+- name: Install cloudflared
+  ansible.builtin.include_tasks: install.yml
+
+# -----------------------------------------------------------------------------
+# Configure cloudflared
+#
+# Writes the ingress config that maps public hostnames to local services, then
+# verifies the tunnel connector is active. See tasks/configure.yml for the
+# config template, validation step, and status display.
+# -----------------------------------------------------------------------------
+- name: Configure cloudflared
+  ansible.builtin.include_tasks: configure.yml
