@@ -97,6 +97,30 @@ services:
       # --- Compression ---
       - USE_GZIP={{ bunkerweb_use_gzip | ternary('yes', 'no') }}
 
+{% if cloudflared_enabled | bool %}
+      # --- Cloudflare Tunnel real-IP passthrough ---
+      # When cloudflared routes traffic to BunkerWeb, connections arrive from
+      # localhost or the Docker bridge gateway — not from the real client IP.
+      # Without this block, per-IP WAF features (rate limiting, bad behaviour
+      # tracking, country blocking) would see all traffic as the same source
+      # address, defeating their purpose entirely.
+      #
+      # cloudflared adds CF-Connecting-IP (set by Cloudflare's edge to the
+      # original client IP) before forwarding into the tunnel. The NGINX
+      # ngx_http_realip_module reads this header and replaces the connection
+      # source address with the real client IP for all subsequent processing.
+      - USE_REAL_IP=yes
+      # Trust connections from localhost and Docker bridge networks (172.16/12).
+      # cloudflared connects to host port 80; Docker NAT may rewrite the source
+      # to the bridge gateway. Both ranges are covered by default.
+      # Override via bunkerweb_cloudflared_real_ip_from in advanced.yml if your
+      # Docker daemon uses a non-standard bridge CIDR.
+      - REAL_IP_FROM={{ bunkerweb_cloudflared_real_ip_from }}
+      # CF-Connecting-IP is the Cloudflare header carrying the real client IP.
+      # Do not change this unless Cloudflare changes the header name.
+      - REAL_IP_HEADER=CF-Connecting-IP
+{% endif %}
+
 {% if bunkerweb_blacklist_countries | length > 0 %}
       # --- Country blocklist ---
       # Block all requests originating from these ISO 3166-1 alpha-2 countries.

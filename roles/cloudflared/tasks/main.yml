@@ -32,11 +32,17 @@
 #     - Access policies (Zero Trust) can be layered on top in the Cloudflare
 #       dashboard without any changes to this playbook.
 #
-# IMPORTANT — no firewall ports are opened by this role:
-#   cloudflared connects outbound over HTTPS (port 443) and QUIC (UDP 443).
-#   Both protocols are already permitted by the default UFW outbound policy
-#   (allow all outbound). The tunnel carries inbound request traffic back
-#   through those same outbound connections. Zero inbound ports are needed.
+# IMPORTANT — no inbound firewall ports are opened by this role:
+#   cloudflared connects outbound over HTTPS (TCP 443) and QUIC (UDP 443).
+#   The tunnel carries inbound request traffic back through those same
+#   established outbound connections. Zero inbound ports are needed.
+#
+#   Egress filtering: when egress_filtering_enabled: true in advanced.yml,
+#   the UFW outbound default is deny-all and explicit outbound rules are
+#   required. The firewall role auto-adds TCP 443 and UDP 443 allow rules
+#   when cloudflared_enabled: true — you do not need to add them manually
+#   to firewall_egress_allow. If egress_filtering_enabled: false (default),
+#   all outbound traffic is permitted and no additional rules are needed.
 #
 # Prerequisites:
 #   - vault_cloudflared_tunnel_token must be set in vault/secrets.yml

@@ -20,8 +20,35 @@
 # the ingress routing rules and is safe to review without exposing secrets.
 
 ingress:
+{% if bunkerweb_enabled | bool %}
+{#  BunkerWeb WAF integration — routes bunkerweb_server_names through the WAF.     #}
+{#                                                                                  #}
+{#  All hostnames declared in bunkerweb_server_names are forwarded to BunkerWeb's  #}
+{#  HTTP listener (localhost:80). BunkerWeb applies ModSecurity OWASP CRS, rate    #}
+{#  limiting, bot filtering, and bad behaviour detection before proxying each       #}
+{#  request to the correct backend container (via Docker label discovery).          #}
+{#                                                                                  #}
+{#  Real-IP passthrough: cloudflared sets CF-Connecting-IP to the original client  #}
+{#  IP before forwarding. BunkerWeb is configured to read this header               #}
+{#  (USE_REAL_IP / REAL_IP_HEADER in docker-compose.yml) so per-IP WAF features   #}
+{#  (rate limiting, bad behaviour, country blocking) see the real client IP,        #}
+{#  not the Docker bridge gateway address.                                          #}
+{#                                                                                  #}
+{#  WARNING: Do NOT replace `http://localhost:80` with a direct container port.    #}
+{#  Doing so routes the request around the WAF. Configure backend routing in       #}
+{#  BunkerWeb using Docker labels on your containers.                               #}
+{% for name in bunkerweb_server_names %}
+  # Route {{ name }} → BunkerWeb WAF (localhost:80) → backend container
+  - hostname: {{ name }}
+    service: http://localhost:80
+{% endfor %}
+{% endif %}
 {% for rule in cloudflared_ingress %}
-  # Route {{ rule.hostname }} → {{ rule.service }}
+{#  Direct-to-service routes: for services not proxied through BunkerWeb, or      #}
+{#  for all routes when bunkerweb_enabled: false.                                  #}
+{#  WARNING: entries here bypass the WAF. Prefer bunkerweb_server_names for all   #}
+{#  web-facing services when bunkerweb_enabled: true.                              #}
+  # Route {{ rule.hostname }} → {{ rule.service }} (direct, bypasses WAF)
   - hostname: {{ rule.hostname }}
     service: {{ rule.service }}
 {% endfor %}

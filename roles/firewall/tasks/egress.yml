@@ -219,6 +219,28 @@
     - tailscale_enabled | bool
     - (firewall_egress_allow | selectattr('process', 'equalto', 'tailscale') | list | length) == 0
 
+# cloudflared requires outbound HTTPS and QUIC to Cloudflare's edge:
+#   TCP 443 — initial HTTPS connection to the Cloudflare coordination server
+#             and tunnel management traffic
+#   UDP 443 — QUIC transport for tunnel data traffic (preferred over TCP 443
+#             when available; cloudflared falls back to TCP if UDP is blocked)
+- name: Auto-add cloudflared egress rules (cloudflared_enabled=true)
+  community.general.ufw:
+    rule: allow
+    direction: out
+    port: "443"
+    proto: "{{ item }}"
+    comment: "Egress: cloudflared → Cloudflare edge [auto:cloudflared]"
+  loop:
+    - tcp
+    - udp
+  when:
+    - cloudflared_enabled | bool
+    - (firewall_egress_allow | selectattr('process', 'equalto', 'cloudflared') | list | length) == 0
+  # The selectattr guard prevents duplicate rules when the operator has manually
+  # added a cloudflared entry to firewall_egress_allow (e.g. with a scoped
+  # to_ip). When a manual entry exists, auto-injection is skipped entirely.
+
 # Docker Swarm requires inter-node reachability on:
 #   TCP 2377 — manager API (cluster management traffic)
 #   TCP+UDP 7946 — node gossip (node health, service discovery)

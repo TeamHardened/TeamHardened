@@ -181,6 +181,19 @@ snort_home_net: "any"
 # are opened and the host's public IP never appears in DNS. Cloudflare's edge
 # provides DDoS protection and TLS termination automatically.
 #
+# BunkerWeb WAF integration (recommended):
+#   When bunkerweb_enabled: true, all hostnames listed in bunkerweb_server_names
+#   are automatically routed through BunkerWeb before reaching your containers.
+#   You do NOT need to list those hostnames in cloudflared_ingress — the
+#   cloudflared role reads bunkerweb_server_names directly. BunkerWeb applies
+#   full WAF inspection (ModSecurity CRS, rate limiting, bot filtering) to every
+#   tunnelled request. Real-IP passthrough is configured automatically so
+#   per-IP WAF features see the actual client IP, not the tunnel address.
+#
+#   cloudflared_ingress is only needed for services that are NOT behind
+#   BunkerWeb (e.g. non-HTTP protocols, or services intentionally excluded from
+#   the WAF). Entries here bypass WAF inspection.
+#
 # Create a tunnel at: https://one.dash.cloudflare.com/ → Networks → Tunnels
 # Set vault_cloudflared_tunnel_token in vault/secrets.yml.
 # See roles/cloudflared/README.md for full setup instructions.
@@ -188,7 +201,10 @@ snort_home_net: "any"
 cloudflared_enabled: false
 
 cloudflared_ingress: []
-  # - hostname: app.example.com
-  #   service: http://localhost:8080
-  # - hostname: admin.example.com
-  #   service: http://localhost:9000
+  # Direct-to-service routes (bypass WAF). Use for non-HTTP services or
+  # services intentionally excluded from BunkerWeb. For web services,
+  # list the hostname in bunkerweb_server_names instead (see above).
+  # - hostname: db.example.com
+  #   service: tcp://localhost:5432
+  # - hostname: ssh.example.com
+  #   service: ssh://localhost:22

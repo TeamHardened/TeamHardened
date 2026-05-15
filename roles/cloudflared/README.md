@@ -29,6 +29,36 @@ Additional benefits at no cost from Cloudflare's free tier:
 5. Cloudflare routes requests for your configured hostnames through those connections to this host.
 6. `cloudflared` forwards each request to the matching local service URL.
 
+## BunkerWeb WAF integration
+
+When `bunkerweb_enabled: true`, all tunnelled traffic is automatically routed through the BunkerWeb WAF before reaching your containers. You do **not** configure individual service URLs for BunkerWeb-proxied services — the cloudflared role reads `bunkerweb_server_names` directly and routes each hostname to BunkerWeb's HTTP listener (`localhost:80`). BunkerWeb applies full WAF inspection (ModSecurity OWASP CRS, rate limiting, bot filtering, bad behaviour detection) to every request before proxying to the correct backend container.
+
+```
+Internet → Cloudflare edge → cloudflared tunnel → BunkerWeb WAF (localhost:80) → container
+```
+
+**Without BunkerWeb** (`bunkerweb_enabled: false`), configure direct routes in `cloudflared_ingress`. Note that these bypass all WAF inspection:
+
+```
+Internet → Cloudflare edge → cloudflared tunnel → container (no WAF)
+```
+
+### Real-IP passthrough
+
+cloudflared forwards requests to BunkerWeb via localhost. Without additional configuration, BunkerWeb's NGINX would see all requests as originating from `127.0.0.1` or the Docker bridge gateway — breaking per-IP rate limiting, bad behaviour tracking, and country blocking.
+
+This playbook solves this automatically: when `cloudflared_enabled: true`, BunkerWeb is configured with:
+
+| Setting | Value | Purpose |
+|---|---|---|
+| `USE_REAL_IP` | `yes` | Enable NGINX realip module |
+| `REAL_IP_FROM` | `127.0.0.1 172.16.0.0/12` | Trust connections from localhost and Docker bridge |
+| `REAL_IP_HEADER` | `CF-Connecting-IP` | Read real IP from Cloudflare's header |
+
+Cloudflare's edge sets the `CF-Connecting-IP` header to the original client IP before packets enter the tunnel. BunkerWeb's NGINX reads this header and uses it as the source IP for all WAF decisions.
+
+If your Docker daemon uses a custom bridge CIDR, override `bunkerweb_cloudflared_real_ip_from` in `group_vars/all/advanced.yml`.
+
 ## Prerequisites
 
 Before running this role you must:
@@ -39,22 +69,43 @@ Before running this role you must:
    - Choose **Cloudflared** as the connector type
    - Copy the tunnel token shown on the install step (it looks like `eyJhIjoiYW...`)
 3. Add `vault_cloudflared_tunnel_token` to `vault/secrets.yml` (see Secrets section below).
-4. Set `cloudflared_enabled: true` and populate `cloudflared_ingress` in `group_vars/all/features.yml`.
+4. Set `cloudflared_enabled: true` in `group_vars/all/features.yml`.
+5. If using BunkerWeb: ensure the hostnames are in `bunkerweb_server_names` (no changes to `cloudflared_ingress` needed). If not using BunkerWeb: populate `cloudflared_ingress`.
 
-DNS CNAME records for each hostname in `cloudflared_ingress` can be configured either:
+DNS CNAME records for each hostname can be configured either:
 - **In the Cloudflare dashboard** when you configure the tunnel routes (recommended — done automatically).
 - Or manually in Cloudflare DNS as `<hostname> CNAME <tunnel-id>.cfargotunnel.com`.
 
 ## Enabling this role
 
-1. Set `cloudflared_enabled: true` in `group_vars/all/features.yml`.
-2. Add your tunnel token to `vault/secrets.yml`:
+### With BunkerWeb WAF (recommended)
+
+1. Set both `cloudflared_enabled: true` and `bunkerweb_enabled: true` in `group_vars/all/features.yml`.
+2. List your public hostnames in `bunkerweb_server_names`:
+
+   ```yaml
+   bunkerweb_server_names:
+     - "app.example.com"
+     - "admin.example.com"
+   ```
+
+3. Add your tunnel token to `vault/secrets.yml`:
 
    ```yaml
    vault_cloudflared_tunnel_token: "eyJhIjoiYW..."
    ```
 
-3. Define at least one ingress rule:
+4. Run the playbook:
+
+   ```bash
+   ansible-playbook playbook.yml -i inventory/hosts.ini --tags cloudflared,bunkerweb --ask-vault-pass
+   ```
+
+### Without BunkerWeb
+
+1. Set `cloudflared_enabled: true` in `group_vars/all/features.yml`.
+2. Add your tunnel token to `vault/secrets.yml`.
+3. Define ingress rules with explicit service targets:
 
    ```yaml
    cloudflared_ingress:
@@ -83,16 +134,34 @@ The same token can be reused across playbook runs — it identifies the tunnel p
 
 ## Variables
 
-All variables live in `group_vars/all/features.yml`. Quick reference:
+**`group_vars/all/features.yml`:**
 
 | Variable | Default | Description |
 |---|---|---|
 | `cloudflared_enabled` | `false` | Set `true` to install and activate the tunnel connector |
-| `cloudflared_ingress` | `[]` | List of hostname → service mappings (see below) |
+| `cloudflared_ingress` | `[]` | Direct-to-service routes, bypassing the WAF (see below) |
+
+**`group_vars/all/advanced.yml`:**
+
+| Variable | Default | Description |
+|---|---|---|
+| `bunkerweb_cloudflared_real_ip_from` | `"127.0.0.1 172.16.0.0/12"` | IP ranges trusted for real-IP extraction; only active when `cloudflared_enabled: true` |
 
 ### `cloudflared_ingress`
 
-A list of ingress rules. Each entry maps a public hostname to a local service URL:
+When `bunkerweb_enabled: true`, **you do not need `cloudflared_ingress`** for web-facing services. List those hostnames in `bunkerweb_server_names` instead — cloudflared routes them through BunkerWeb automatically.
+
+Use `cloudflared_ingress` only for services that should **not** go through the WAF (non-HTTP protocols, or services intentionally excluded):
+
+```yaml
+cloudflared_ingress:
+  - hostname: db.example.com
+    service: tcp://localhost:5432   # database — not HTTP, can't go through BunkerWeb
+  - hostname: ssh.example.com
+    service: ssh://localhost:22     # SSH browser terminal
+```
+
+When `bunkerweb_enabled: false`, use `cloudflared_ingress` for all routes:
 
 ```yaml
 cloudflared_ingress:
@@ -100,21 +169,17 @@ cloudflared_ingress:
     service: http://localhost:8080
   - hostname: admin.example.com
     service: http://localhost:9000
-  - hostname: grafana.example.com
-    service: http://localhost:3000
 ```
 
-**`hostname`** must be a fully qualified domain name on a zone managed by your Cloudflare account. The corresponding DNS record must point to your tunnel (either configured in the Cloudflare dashboard or manually as a CNAME to `<tunnel-id>.cfargotunnel.com`).
+**`service`** URL formats:
 
-**`service`** is the URL of the local service that cloudflared will forward requests to. Common formats:
-
-| Protocol | Example | When to use |
+| Protocol | Example | Notes |
 |---|---|---|
-| `http://` | `http://localhost:8080` | Container or local service without TLS |
-| `https://` | `https://localhost:8443` | Service with self-signed or valid TLS |
-| `tcp://` | `tcp://localhost:5432` | Raw TCP (e.g. database — requires Zero Trust policy) |
-| `ssh://` | `ssh://localhost:22` | SSH via browser terminal (requires Zero Trust) |
-| `http_status:404` | — | Catch-all (automatically appended; do not add manually) |
+| `http://` | `http://localhost:8080` | Plain HTTP to local service |
+| `https://` | `https://localhost:8443` | HTTPS to local service (self-signed cert OK) |
+| `tcp://` | `tcp://localhost:5432` | Raw TCP — requires a Zero Trust Access policy |
+| `ssh://` | `ssh://localhost:22` | SSH via browser terminal — requires Zero Trust |
+| `http_status:404` | — | Catch-all (appended automatically; do not add manually) |
 
 ### Secret
 

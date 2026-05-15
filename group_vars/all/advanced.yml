@@ -485,6 +485,13 @@ bunkerweb_auto_update_schedule: "Tue *-*-* 06:30:00"
 # Swarm scheduling mode: "global" (one per node) | "replicated" (single instance).
 bunkerweb_swarm_mode: "global"
 
+# Source IPs to trust when extracting the real client IP from the
+# CF-Connecting-IP header (only active when cloudflared_enabled: true).
+# Covers localhost (cloudflared → Docker userland proxy) and Docker's default
+# bridge CIDR (Docker NAT rewrites the source to the bridge gateway). Adjust
+# if your Docker daemon uses a custom --bip or fixed-cidr-v4 value.
+bunkerweb_cloudflared_real_ip_from: "127.0.0.1 172.16.0.0/12"
+
 # =============================================================================
 # Monitoring — advanced options
 # (only active when monitoring_enabled: true in features.yml)
