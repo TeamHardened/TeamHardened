@@ -189,7 +189,13 @@ The vault password is the master key to `vault/secrets.yml`, which encrypts ever
 
 ### Sharing it
 
-Use a shared vault in a team password manager — 1Password Teams, Bitwarden Organizations, or similar. Store the vault password as a secure note, labeled clearly: `Ansible vault password — [project name]`. Access can be revoked per-user when someone leaves without changing the password, until an admin departs at which point you rekey (see below).
+Use a shared vault in a team password manager. Options:
+
+- **1Password Teams** — proprietary commercial SaaS
+- **Bitwarden Organizations** — FOSS client; hosted service is proprietary SaaS
+- **Vaultwarden** — FOSS self-hosted Bitwarden-compatible server (AGPL); the official Bitwarden or any compatible client connects to it. Gives full control over where the password manager data lives. See [github.com/dani-garcia/vaultwarden](https://github.com/dani-garcia/vaultwarden).
+
+Store the vault password as a secure note, labeled clearly: `Ansible vault password — [project name]`. Access can be revoked per-user when someone leaves without changing the password, until an admin departs at which point you rekey (see below).
 
 Do not store the vault password in any file on any machine. The `vault_password_file` option in `ansible.cfg` is commented out intentionally. A file containing the vault password on a stolen or compromised laptop exposes every secret.
 

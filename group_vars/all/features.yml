@@ -49,8 +49,38 @@ storage_enabled: false
 # -----------------------------------------------------------------------------
 backup_enabled: false
 
-backup_restic_repo: ""      # e.g. "s3:s3.amazonaws.com/my-bucket"
-                             # Multi-node Swarm: "s3:.../{{ inventory_hostname }}"
+backup_restic_repo: ""
+  # Repository URI — choose one format below. Restic encrypts before data
+  # leaves the host regardless of backend. Credentials for backends that
+  # require them go in vault/secrets.yml.
+  #
+  # AWS S3 (proprietary):
+  #   "s3:s3.amazonaws.com/my-bucket"
+  #   requires: vault_backup_aws_access_key_id, vault_backup_aws_secret_access_key
+  #
+  # Backblaze B2 (proprietary):
+  #   "b2:my-bucket-name"
+  #   requires: vault_backup_aws_access_key_id (B2 key ID),
+  #             vault_backup_aws_secret_access_key (B2 application key)
+  #
+  # MinIO — FOSS self-hosted S3-compatible object storage:
+  #   "s3:https://minio.example.com/my-bucket"
+  #   Same credentials format as AWS S3. Run MinIO on any host.
+  #   https://min.io/  (AGPL)
+  #
+  # SFTP — any SSH server; no proprietary account required:
+  #   "sftp:backupuser@backup-host.example.com:/backups/{{ inventory_hostname }}"
+  #   Uses SSH key authentication. Ensure the ansible service account's SSH key
+  #   is in backupuser's authorized_keys on the backup host. No vault variables
+  #   needed when using key-based auth.
+  #
+  # Local path — disk attached to this host (no off-site protection):
+  #   "/var/backups/restic"
+  #   No credentials needed. Combine with backup_stop_compose: false for
+  #   consistent snapshots without downtime.
+  #
+  # Multi-node Swarm — include hostname to avoid concurrent writes to the same repo:
+  #   "s3:s3.amazonaws.com/my-bucket/{{ inventory_hostname }}"
 
 backup_sources:
   - /opt/docker-projects    # Compose project files and git repos
@@ -65,13 +95,28 @@ backup_sources:
 # by all tailnet members — eliminating the need to open firewall ports for
 # monitoring endpoints, admin panels, and internal APIs.
 #
-# Get an auth key at: https://login.tailscale.com/admin/settings/keys
+# Default: uses Tailscale's hosted coordination server (login.tailscale.com).
+#
+# Self-hosted alternative — Headscale (FOSS, Apache 2.0):
+#   Set tailscale_login_server to your Headscale instance URL. Headscale
+#   reimplements the Tailscale coordination protocol and gives you full
+#   control over the server. The Tailscale client (installed by this role)
+#   is unchanged; only the coordination server differs.
+#   https://github.com/juanfont/headscale
+#
+# Get a Tailscale auth key at: https://login.tailscale.com/admin/settings/keys
+# For Headscale: generate a pre-auth key in the Headscale admin UI or CLI.
 # Set vault_tailscale_authkey in vault/secrets.yml.
 # -----------------------------------------------------------------------------
 tailscale_enabled: false
 
 tailscale_hostname: "{{ server_hostname }}"
-tailscale_tags: []    # e.g. ["tag:server"] — must be defined in Tailscale admin console
+tailscale_tags: []    # e.g. ["tag:server"] — must be defined in Tailscale/Headscale admin console
+
+# Coordination server URL. Leave empty to use Tailscale's default hosted server.
+# Set to your Headscale URL to use the self-hosted FOSS alternative:
+#   tailscale_login_server: "https://headscale.example.com"
+tailscale_login_server: ""
 
 # -----------------------------------------------------------------------------
 # Remote syslog forwarding (TLS)
@@ -96,12 +141,20 @@ syslog_remote_port: 6514  # RFC 5425 syslog-over-TLS port
 webhook_enabled: false
 
 webhook_targets: []
+  # Proprietary SaaS options:
   # - name: "Slack #security-alerts"
   #   url: "{{ vault_webhook_url_slack }}"
   #   type: slack
   # - name: "Discord #security"
   #   url: "{{ vault_webhook_url_discord }}"
   #   type: discord
+  #
+  # FOSS self-hosted alternatives:
+  # - name: "Mattermost #security-alerts"   # Mattermost (AGPL) — self-hosted Slack alternative
+  #   url: "{{ vault_webhook_url_mattermost }}"
+  #   type: mattermost                       # uses Slack-compatible incoming webhook format
+  #
+  # Generic HTTP endpoint (any self-hosted receiver):
   # - name: "Internal SIEM"
   #   url: "{{ vault_webhook_url_siem }}"
   #   type: generic

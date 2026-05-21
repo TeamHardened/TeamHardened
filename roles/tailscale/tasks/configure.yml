@@ -73,6 +73,7 @@
     tailscale up
     --authkey={{ vault_tailscale_authkey }}
     --hostname={{ tailscale_hostname }}
+    {% if tailscale_login_server | default('') | length > 0 %}--login-server={{ tailscale_login_server }}{% endif %}
     {% if tailscale_tags | length > 0 %}--advertise-tags={{ tailscale_tags | join(',') }}{% endif %}
     {% if tailscale_advertise_exit_node | bool %}--advertise-exit-node{% endif %}
     {% if tailscale_accept_routes | bool %}--accept-routes{% endif %}
@@ -84,6 +85,12 @@
   # the command line. Ansible logs the full command by default; without no_log,
   # the auth key would be written to the Ansible run log, syslog (if configured),
   # and any CI/CD pipeline that captures stdout. Treat auth keys like passwords.
+  #
+  # --login-server: only included when tailscale_login_server is set in
+  # features.yml. Omitting it uses Tailscale's default coordination server
+  # (login.tailscale.com). Setting it to a Headscale URL routes all coordination
+  # traffic through the self-hosted server instead — the Tailscale client and
+  # WireGuard protocol are unchanged; only the coordination backend differs.
   changed_when: true
   # The task only runs when not already authenticated, so every execution that
   # reaches this point represents a genuine state change (unauthenticated → authenticated).

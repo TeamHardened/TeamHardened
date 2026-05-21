@@ -128,8 +128,12 @@ destination d_webhook_{{ loop.index }} {
         method("POST")
         headers("Content-Type: application/json")
 
-{% if target.type == "slack" %}
-        # Slack Incoming Webhook — `text` field is required.
+{% if target.type in ["slack", "mattermost"] %}
+        # Slack / Mattermost Incoming Webhook — `text` field is required by both.
+        # Mattermost's incoming webhook API is Slack-compatible: it accepts the
+        # same {"text": "..."} JSON payload, making the two types interchangeable
+        # at the syslog-ng level. Use type: mattermost for self-hosted Mattermost
+        # (AGPL) and type: slack for the proprietary Slack SaaS.
         # Hostname prefix makes multi-host deployments immediately identifiable
         # without opening the full message.
         body("$(format-json --pair text=[{{ server_hostname }}] ${MSG})")
@@ -138,6 +142,8 @@ destination d_webhook_{{ loop.index }} {
         body("$(format-json --pair content=[{{ server_hostname }}] ${MSG})")
 {% else %}
         # Generic format — flat JSON with standard syslog fields.
+        # Use type: generic for any self-hosted HTTP receiver (custom SIEM,
+        # alertmanager webhook receiver, n8n, etc.).
         body("$(format-json --pair hostname={{ server_hostname }} --pair program=${PROGRAM} --pair facility=${FACILITY} --pair level=${LEVEL} --pair message=${MSG} --pair timestamp=${ISODATE})")
 {% endif %}
         timeout({{ webhook_timeout_seconds }})
