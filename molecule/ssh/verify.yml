@@ -1,0 +1,178 @@
+---
+# =============================================================================
+# molecule/ssh/verify.yml — assert ssh role security properties
+#
+# Every assert uses a clear fail_msg that explains what went wrong and why
+# it matters — consistent with this project's education-first standard.
+#
+# Assertions cover:
+#   1. sshd service is running
+#   2. sshd is listening on the configured port (2222) and NOT on port 22
+#   3. PasswordAuthentication is disabled (key-only login)
+#   4. PermitRootLogin is disabled
+#   5. X11Forwarding is disabled
+#   6. AllowGroups is set (restricts SSH access to admin group members)
+#   7. No CBC-mode ciphers (vulnerable to POODLE/BEAST)
+#   8. Admin group and user exist
+#   9. .ssh directory has correct permissions (0700 required by StrictModes)
+# =============================================================================
+
+- name: Verify — ssh role security assertions
+  hosts: all
+  become: true
+  tasks:
+
+    # -------------------------------------------------------------------------
+    # Service state
+    # -------------------------------------------------------------------------
+
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Assert SSH daemon is running
+      ansible.builtin.assert:
+        that: >-
+          ansible_facts.services.get('ssh.service', {}).get('state') == 'running'
+          or ansible_facts.services.get('sshd.service', {}).get('state') == 'running'
+        fail_msg: >-
+          SSH daemon is not running. Admins cannot connect to this server.
+          Debug: systemctl status ssh  (or sshd on RHEL/Rocky)
+
+    # -------------------------------------------------------------------------
+    # Port binding
+    # -------------------------------------------------------------------------
+
+    - name: Check listening ports
+      ansible.builtin.command: ss -tlnp
+      register: ss_output
+      changed_when: false
+
+    - name: Assert SSH is listening on port 2222 (configured ssh_port)
+      ansible.builtin.assert:
+        that: >-
+          '0.0.0.0:2222' in ss_output.stdout
+          or '*:2222' in ss_output.stdout
+          or ':::2222' in ss_output.stdout
+        fail_msg: >-
+          SSH is not listening on port 2222. The ssh role did not apply
+          the ssh_port setting. Check roles/ssh/templates/sshd_config.j2
+          and verify Port {{ ssh_port }} is rendered correctly.
+
+    - name: Assert SSH is NOT listening on port 22 (old default)
+      ansible.builtin.assert:
+        that: >-
+          '0.0.0.0:22 ' not in ss_output.stdout
+          and '*:22 ' not in ss_output.stdout
+        fail_msg: >-
+          SSH is still listening on port 22 in addition to port 2222.
+          The old default port was not removed. This means clients connecting
+          to port 22 bypass any port-based firewall rules targeting port 2222.
+          Check that the sshd_config template sets Port correctly and that no
+          drop-in config in sshd_config.d/ is re-adding port 22.
+
+    # -------------------------------------------------------------------------
+    # sshd_config security settings
+    # -------------------------------------------------------------------------
+
+    - name: Read deployed sshd_config
+      ansible.builtin.slurp:
+        src: /etc/ssh/sshd_config
+      register: sshd_config_b64
+
+    - name: Decode sshd_config content
+      ansible.builtin.set_fact:
+        sshd_config: "{{ sshd_config_b64.content | b64decode }}"
+
+    - name: Assert PasswordAuthentication is disabled
+      ansible.builtin.assert:
+        that: "'PasswordAuthentication no' in sshd_config"
+        fail_msg: >-
+          PasswordAuthentication is not set to 'no'. Password logins are enabled,
+          allowing brute-force and credential-stuffing attacks against any account
+          with a weak password. The ssh role must set PasswordAuthentication no
+          in the sshd_config template. SSH key authentication is always required.
+
+    - name: Assert PermitRootLogin is disabled
+      ansible.builtin.assert:
+        that: >-
+          'PermitRootLogin no' in sshd_config
+          or 'PermitRootLogin prohibit-password' in sshd_config
+        fail_msg: >-
+          PermitRootLogin is not disabled. Direct root SSH login gives an attacker
+          immediate root access if a key is compromised or if a configuration error
+          re-enables password authentication. Admins should sudo after logging in
+          as a named account so all privileged actions are audit-logged.
+
+    - name: Assert X11Forwarding is disabled
+      ansible.builtin.assert:
+        that: "'X11Forwarding no' in sshd_config"
+        fail_msg: >-
+          X11Forwarding is not disabled. X11 forwarding allows the server to connect
+          to the client's X display, which can be exploited by a malicious server or
+          a compromised process on the server to read keystrokes and screen contents.
+          Only enable when gui_x11_forwarding: true is required for remote desktop use.
+
+    - name: Assert AllowGroups is set to restrict SSH access
+      ansible.builtin.assert:
+        that: "'AllowGroups' in sshd_config"
+        fail_msg: >-
+          AllowGroups is not set in sshd_config. Without it, any valid Unix user
+          account (including service accounts created by packages) can attempt SSH
+          login. AllowGroups restricts SSH to members of the admin group only,
+          preventing service accounts from being used as pivot points.
+
+    - name: Assert no CBC ciphers are configured
+      ansible.builtin.assert:
+        that: "'-cbc' not in sshd_config"
+        fail_msg: >-
+          CBC-mode ciphers are present in sshd_config. CBC (Cipher Block Chaining)
+          mode is vulnerable to padding oracle attacks (POODLE for SSLv3, BEAST for
+          TLS 1.0). Modern SSH should use only CTR (counter) or GCM (Galois/Counter
+          Mode) ciphers which are not susceptible to these attacks.
+
+    # -------------------------------------------------------------------------
+    # User and group state
+    # -------------------------------------------------------------------------
+
+    - name: Assert admin group exists
+      ansible.builtin.getent:
+        database: group
+        key: admins
+
+    - name: Assert testadmin user exists
+      ansible.builtin.getent:
+        database: passwd
+        key: testadmin
+
+    # -------------------------------------------------------------------------
+    # .ssh directory permissions
+    # -------------------------------------------------------------------------
+
+    - name: Check testadmin SSH directory permissions
+      ansible.builtin.stat:
+        path: /home/testadmin/.ssh
+      register: ssh_dir_stat
+
+    - name: Assert .ssh directory has correct permissions (700)
+      ansible.builtin.assert:
+        that: ssh_dir_stat.stat.mode == '0700'
+        fail_msg: >-
+          /home/testadmin/.ssh has mode {{ ssh_dir_stat.stat.mode }} instead of 0700.
+          OpenSSH's StrictModes (enabled by default) will refuse to use authorized_keys
+          from a directory that is group-readable (0750) or world-readable (0755).
+          This would prevent testadmin from logging in even with a valid SSH key.
+          The users role must set mode: '0700' when creating the .ssh directory.
+
+    - name: Check authorized_keys permissions
+      ansible.builtin.stat:
+        path: /home/testadmin/.ssh/authorized_keys
+      register: authkeys_stat
+
+    - name: Assert authorized_keys has correct permissions (600)
+      ansible.builtin.assert:
+        that: authkeys_stat.stat.mode == '0600'
+        fail_msg: >-
+          /home/testadmin/.ssh/authorized_keys has mode {{ authkeys_stat.stat.mode }}
+          instead of 0600. OpenSSH's StrictModes rejects authorized_keys files that
+          are writable by anyone other than the owner. A group-writable authorized_keys
+          allows group members to add their own public keys and gain unauthorized access.

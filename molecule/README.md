@@ -1,0 +1,249 @@
+# How Molecule works
+
+Molecule is a testing framework for Ansible roles. It spins up throwaway machines, runs your role against them, checks that the role actually did what it was supposed to do, then tears everything down. The whole cycle takes a few minutes and leaves nothing behind.
+
+This project uses Molecule to test the `ssh` and `firewall` roles — the two roles whose failures are most dangerous. A broken `ssh` role could deploy a configuration that looks valid but uses weak ciphers or leaves password authentication on. A broken `firewall` role could leave ports open that should be closed, or close the SSH port before your connection finishes. Neither failure causes a loud error; both would be silently wrong in production.
+
+---
+
+## The problem Molecule solves
+
+Running `ansible-lint` tells you whether your task files are syntactically correct and follow safe patterns. It does not tell you whether the role actually works. The only way to know that `PasswordAuthentication no` ends up in the deployed `sshd_config` is to deploy it somewhere and check.
+
+Before Molecule, the options were:
+- Test against a real server (slow, risky, hard to clean up)
+- Trust that the template is correct without verifying (the current state without tests)
+- Write a custom script that spins up a VM, runs the playbook, and checks results (a lot of work)
+
+Molecule does the third option for you. Each test scenario defines what machines to create, what role to run, and what assertions to check — and Molecule handles the lifecycle.
+
+---
+
+## The five stages
+
+Every `molecule test` run goes through the same stages in order:
+
+```
+dependency → create → converge → verify → destroy
+```
+
+**dependency** — installs Ansible Galaxy collections listed in `requirements.yml`. In this project the Galaxy collections (`community.general`, `community.docker`, `ansible.posix`) are needed because the roles use modules from them, like `community.general.ufw` in the firewall role.
+
+**create** — starts the test machines. In this project that means launching Docker containers. Two containers start simultaneously: one running Debian 12, one running Rocky Linux 9. The containers use images built specifically for Ansible testing (`geerlingguy/docker-*-ansible`) that have Python and sudo pre-installed.
+
+**converge** — runs the Ansible playbook defined in `converge.yml` against the containers. This is where the role being tested actually executes. The converge playbook is not identical to `playbook.yml` — it sets CI-safe variable values and only runs the roles needed for this test.
+
+**verify** — runs the playbook defined in `verify.yml`. This playbook contains only `ansible.builtin.assert` tasks that read the state of the container and check it matches expectations. No role tasks run here — it is purely inspection and assertion.
+
+**destroy** — stops and removes the containers regardless of whether any earlier stage failed. You will never be left with orphaned containers after `molecule test`.
+
+---
+
+## What runs inside the containers
+
+The containers are ordinary Docker containers with one unusual requirement: they need to run `systemd` as PID 1.
+
+That is not the default. By default, Docker containers start with whatever command you give them (`/bin/bash`, a single process, etc.) and there is no init system. That is a problem for Ansible roles that manage services with `systemctl`, because `systemctl` only works when systemd is the init system.
+
+`molecule.yml` configures this:
+
+```yaml
+platforms:
+  - name: ssh-debian12
+    image: "geerlingguy/docker-debian12-ansible:latest"
+    privileged: true          # systemd needs certain kernel capabilities
+    cgroupns_mode: host       # systemd needs access to the host cgroup namespace
+    command: /lib/systemd/systemd   # start systemd as PID 1
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw   # systemd manages cgroups here
+```
+
+With this configuration, `systemctl status sshd` works inside the container exactly as it would on a real server. The verify playbook uses `ansible.builtin.service_facts` to check service state, and `systemctl` returns accurate results.
+
+Without `privileged: true` and the cgroup mount, systemd either fails to start or runs in a degraded mode where service management does not work. This is why the `geerlingguy` images are used rather than plain `debian:12` or `rockylinux:9` — they are purpose-built for this pattern.
+
+---
+
+## The converge playbook
+
+`converge.yml` is the playbook Molecule runs to apply the role. It is not a simplified version of `playbook.yml` — it is a standalone playbook written specifically for testing that sets every variable the role needs.
+
+The `ssh` converge (`molecule/ssh/converge.yml`) runs two roles in sequence:
+
+```yaml
+roles:
+  - role: users
+  - role: ssh
+```
+
+The `users` role must run first because the `ssh` role deploys an `sshd_config` with `AllowGroups admins`. Before sshd accepts that config, it validates it with `sshd -t`. If the `admins` group does not exist yet when that validation runs, sshd rejects the config and the task fails. Running `users` first creates the group.
+
+Variable values in `converge.yml` are chosen to exercise real code paths while remaining safe for CI:
+
+```yaml
+ssh_port: 2222
+```
+
+`2222` is used instead of `22` deliberately. Using `22` would test the default path; using a non-default port tests that the role correctly applies `ssh_port` wherever it appears in the template. If the role had a bug where `Port` was hardcoded to `22`, the verify step would catch it because the assertion checks for `2222`.
+
+```yaml
+ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKeyMoleculeOnly testadmin@molecule"
+```
+
+This key is syntactically valid (the `users` role installs it into `authorized_keys`) but will never authenticate against any real server. It keeps the role's key-installation code path exercised without embedding a real private key anywhere in the repository.
+
+---
+
+## The verify playbook
+
+`verify.yml` is an Ansible playbook that contains only assertion tasks. After `converge.yml` applies the role, `verify.yml` inspects the resulting system state and fails if anything is wrong.
+
+A typical assertion from `molecule/ssh/verify.yml`:
+
+```yaml
+- name: Assert PasswordAuthentication is disabled
+  ansible.builtin.assert:
+    that: "'PasswordAuthentication no' in sshd_config"
+    fail_msg: >-
+      PasswordAuthentication is not set to 'no'. Password logins are enabled,
+      allowing brute-force and credential-stuffing attacks against any account
+      with a weak password. The ssh role must set PasswordAuthentication no
+      in the sshd_config template. SSH key authentication is always required.
+```
+
+The `that:` condition is a Jinja2 expression that evaluates to true or false. The `fail_msg:` is what you see in the CI output if the assertion fails — it explains what the problem is and why it matters, not just what the raw failure was.
+
+The `sshd_config` variable was set in an earlier task by reading the deployed file directly:
+
+```yaml
+- name: Read deployed sshd_config
+  ansible.builtin.slurp:
+    src: /etc/ssh/sshd_config
+  register: sshd_config_b64
+
+- name: Decode sshd_config content
+  ansible.builtin.set_fact:
+    sshd_config: "{{ sshd_config_b64.content | b64decode }}"
+```
+
+`slurp` reads the file content as base64; `b64decode` turns it back into a string. Subsequent assertions can then check for specific strings in that content.
+
+This approach — reading and checking the actual deployed file — is more reliable than checking variables or template outputs. It verifies the end result, not the process that produced it.
+
+---
+
+## What the scenarios test
+
+### `molecule/ssh/` — the ssh role
+
+| Assertion | Why it matters |
+|---|---|
+| sshd is running | A role that applies config but fails to restart sshd leaves the old config in effect |
+| Listening on port 2222, not port 22 | Verifies `ssh_port` is applied everywhere in the template |
+| `PasswordAuthentication no` | Password login allows brute-force attacks |
+| `PermitRootLogin no` (or `prohibit-password`) | Direct root login bypasses per-user audit logging |
+| `X11Forwarding no` | X11 forwarding can be exploited to capture keystrokes on the client |
+| `AllowGroups admins` present | Without this, any service account with a shell can attempt SSH login |
+| No `-cbc` ciphers | CBC-mode ciphers are vulnerable to POODLE and BEAST padding oracle attacks |
+| `admins` group exists | A prerequisite for AllowGroups to be meaningful |
+| `testadmin` user exists | The users role created the expected account |
+| `~/.ssh` is mode `0700` | sshd's `StrictModes` refuses `authorized_keys` in directories with wider permissions |
+| `authorized_keys` is mode `0600` | A group-writable `authorized_keys` lets group members add their own keys |
+
+### `molecule/firewall/` — the firewall role
+
+| Assertion | Why it matters |
+|---|---|
+| UFW status shows `active` | Rules are only enforced when UFW is active |
+| Default incoming policy is `deny` | Default-allow means every new service is publicly reachable until explicitly blocked |
+| Default routed policy is `deny` | Without this, the server could be used to pivot to other hosts on the network |
+| Port 22 is open | SSH must be open before UFW is enabled, or the Ansible control connection is lost mid-run |
+| Port 80 is NOT open | Port 80 should only be opened by the BunkerWeb role — not by the firewall role itself |
+| Port 443 is NOT open | Same reasoning as port 80 |
+| UFW systemd unit is enabled | Firewall rules must survive a reboot |
+
+---
+
+## Running molecule
+
+**Full test cycle** (create, converge, verify, destroy):
+
+```bash
+cd molecule/ssh
+molecule test
+
+# or from the project root:
+ANSIBLE_ROLES_PATH=$(pwd)/roles molecule test --scenario-name ssh
+```
+
+**Step-by-step for debugging:**
+
+```bash
+cd molecule/ssh
+
+# Start containers and apply the role; keep running even if something fails
+molecule converge
+
+# Run only the assertion playbook
+molecule verify
+
+# Open a shell inside the Debian 12 container to investigate manually
+molecule login --host ssh-debian12
+
+# Check things manually inside the container, for example:
+#   cat /etc/ssh/sshd_config
+#   systemctl status sshd
+#   ss -tlnp
+#   ufw status verbose
+
+# When done
+molecule destroy
+```
+
+**Running a single task in verify** — if only one assertion is failing and you want faster iteration:
+
+```bash
+# Run verify but skip earlier tasks using Ansible tags
+# (add tags to individual verify tasks first, then use --tags)
+molecule verify -- --tags cipher-check
+```
+
+---
+
+## Adding a new assertion
+
+When you change a role in a way that affects its security properties, add an assertion to the relevant `verify.yml`. The pattern is always the same:
+
+1. **Gather the state** — read a file, run a command, call a fact-gathering module
+2. **Register the output** — store it in a variable with `register:`
+3. **Assert** — check the variable with `ansible.builtin.assert`
+
+Example: adding a check that `PermitEmptyPasswords` is disabled.
+
+```yaml
+# In molecule/ssh/verify.yml, after the sshd_config is already read:
+
+- name: Assert PermitEmptyPasswords is disabled
+  ansible.builtin.assert:
+    that: "'PermitEmptyPasswords no' in sshd_config"
+    fail_msg: >-
+      PermitEmptyPasswords is not set to 'no'. Accounts with no password set
+      could be logged into without any credentials. The ssh role must set
+      PermitEmptyPasswords no in the sshd_config template.
+```
+
+The `sshd_config` variable is already set by an earlier task in the same verify playbook, so this assertion slots in alongside the existing ones without any additional setup.
+
+Keep the `fail_msg` specific: name the setting, explain what it controls, and say which file to look at to fix it. A vague message like "assertion failed" forces the reader to figure out the meaning from context. A good message explains the problem in the CI log without requiring the reader to open any other file.
+
+---
+
+## What Molecule cannot test
+
+Some things can only be verified on a real host:
+
+- **SELinux and AppArmor enforcement** — containers share the host kernel's MAC policy (or have none). An Ansible task that sets an SELinux boolean will run inside a container, but SELinux is not actually enforcing anything. Testing that the right SELinux contexts are applied requires a real VM running with SELinux in enforcing mode.
+- **UFW and iptables interacting with Docker** — Docker modifies iptables rules directly, bypassing UFW's INPUT chain for containers. The firewall role's Docker-specific rules (`DOCKER-USER` chain entries) cannot be verified by checking UFW status alone. This requires a host with Docker actually running.
+- **Network-level firewall behaviour** — an assertion that checks `ufw status` confirms the rules are registered. It does not confirm that a TCP connection to a closed port is actually refused. That requires a real network test from outside the host.
+
+For these cases, the attack-surface scripts in `ci/attack-surface/` are designed to be run against a real host after provisioning. See [ci/README.md](../ci/README.md) for how to use them.

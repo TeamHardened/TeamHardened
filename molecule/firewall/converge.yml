@@ -1,0 +1,47 @@
+---
+# =============================================================================
+# molecule/firewall/converge.yml — provision the firewall role test container
+#
+# Runs only the firewall role. All feature flags that affect UFW rule
+# generation are explicitly disabled so the verify playbook can assert a
+# known-good minimal ruleset (SSH only, no BunkerWeb ports, no egress rules).
+#
+# Individual scenario variations (e.g. bunkerweb_enabled: true) can be tested
+# by adding separate molecule scenarios when that feature coverage is needed.
+# =============================================================================
+
+- name: Converge — run firewall role
+  hosts: all
+  become: true
+  vars:
+    # --- SSH port (22 = default; tests the SSH-is-allowed assertion) ---
+    ssh_port: 22
+    admin_group: admins
+    container_mode: none
+    server_hostname: molecule-test
+    server_timezone: UTC
+
+    # --- UFW configuration ---
+    ufw_allowed_ports:
+      - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
+    ufw_blocked_ports: []
+
+    # --- Egress filtering off — allows package installs in containers ---
+    # Enabling egress filtering in a container environment requires a full
+    # egress allow-list which is out of scope for this bootstrap test.
+    egress_filtering_enabled: false
+
+    # --- Feature flags that affect firewall rule generation ---
+    # All optional features are disabled to test the minimum baseline.
+    tailscale_enabled: false
+    cloudflared_enabled: false
+    bunkerweb_enabled: false
+    webhook_enabled: false
+    ids_enabled: false
+    storage_enabled: false
+
+    # Remote syslog: empty string means no egress rule is auto-injected
+    syslog_remote_host: ""
+
+  roles:
+    - role: firewall

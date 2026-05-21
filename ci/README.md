@@ -1,0 +1,442 @@
+# Running the CI/CD tests locally
+
+This directory contains tools that run automatically in GitHub Actions on every pull request. You can — and should — run the same checks on your own machine before pushing. Catching a problem locally takes seconds; waiting for a CI run takes minutes and requires a second commit to fix.
+
+This guide walks through each tool, explains what it checks, shows you how to run it, and tells you what to do when it finds a problem.
+
+---
+
+## Prerequisites
+
+You need Python 3.8+, pip, and Docker. Install all the Python tools in one shot:
+
+```bash
+pip install -r ci/requirements.txt
+```
+
+That installs: `ansible`, `ansible-lint`, `yamllint`, `molecule`, `molecule-plugins[docker]`, `docker`, and `PyYAML`.
+
+Also install the Ansible Galaxy collections the playbook depends on:
+
+```bash
+ansible-galaxy collection install -r requirements.yml
+```
+
+For the secret scanner and shell linter:
+
+```bash
+# shellcheck — usually available from your system package manager
+sudo apt-get install shellcheck      # Debian/Ubuntu
+brew install shellcheck              # macOS
+
+# gitleaks — download from https://github.com/gitleaks/gitleaks/releases
+# or via package manager:
+brew install gitleaks                # macOS
+# Linux: download the binary from the releases page and place in /usr/local/bin
+```
+
+For Packer validation:
+
+```bash
+# Download from https://developer.hashicorp.com/packer/install
+# or on macOS:
+brew tap hashicorp/tap && brew install hashicorp/tap/packer
+```
+
+---
+
+## Quick reference
+
+Run all checks in the same order CI does:
+
+```bash
+# 1. Configuration conflicts (fastest — run this first)
+python3 ci/conflict-check/check_conflicts.py
+
+# 2. Ansible role linting
+ansible-lint
+
+# 3. YAML structure check
+yamllint .
+
+# 4. Shell script analysis
+shellcheck packer/scripts/*.sh
+
+# 5. Packer HCL formatting
+packer fmt --check --diff packer/
+
+# 6. Packer syntax validation (one per platform)
+packer init packer/builds/linode.pkr.hcl
+packer validate -var "linode_token=placeholder" packer/builds/linode.pkr.hcl
+
+# 7. Secret scan (full git history)
+gitleaks detect --config .gitleaks.toml --source .
+
+# 8. Role unit tests (needs Docker running)
+cd molecule/ssh && molecule test
+cd molecule/firewall && molecule test
+```
+
+---
+
+## Tool-by-tool guide
+
+### 1. Configuration conflict checker
+
+**What it checks:** Reads your `group_vars/all/` files and looks for feature flag combinations that are insecure or broken — for example, enabling the Cloudflare Tunnel without the BunkerWeb WAF (traffic would arrive unfiltered), or having no admin users configured (nobody could SSH in after provisioning).
+
+**How to run:**
+
+```bash
+python3 ci/conflict-check/check_conflicts.py
+```
+
+Run from the project root. No arguments needed — it finds `group_vars/all/` automatically.
+
+**What the output looks like:**
+
+```
+[ERROR] WAF001: cloudflared_enabled: true but bunkerweb_enabled: false
+  Traffic tunnelled through Cloudflare arrives at containers with no WAF
+  inspection. Either enable bunkerweb_enabled: true in features.yml, or
+  add your own application-layer security before enabling cloudflared.
+
+[WARNING] SSH001: ssh_port is 22 (the default port)
+  Port 22 is the default SSH port and receives constant automated
+  credential-stuffing probes. Consider changing to an unprivileged port
+  (1024-65535) in quickstart.yml. Fine for a first run, not for production.
+
+2 finding(s): 1 error, 1 warning
+```
+
+**Severity levels:**
+- `CRITICAL` / `ERROR` — blocks deployment; fix before running the playbook
+- `WARNING` — worth reviewing before production, but won't stop CI
+- `INFO` — informational (e.g. vault/secrets.yml not created yet)
+
+**Exit codes:** `0` if no errors, `1` if any ERROR or CRITICAL findings exist.
+
+**When it flags your config as an error:** Read the remediation text under the finding — it tells you exactly which file to edit and what change to make.
+
+---
+
+### 2. `ansible-lint`
+
+**What it checks:** Scans every Ansible task file for patterns that are risky or incorrect:
+- Tasks that write files without specifying permissions (`risky-file-permissions`) — a missing `mode:` can leave a config file world-readable
+- Tasks using raw `shell:` commands where an Ansible module exists (`command-instead-of-module`)
+- Tasks that run shell commands without `changed_when:` — Ansible would always report "changed" even when nothing changed, hiding real drift
+
+**How to run:**
+
+```bash
+ansible-lint
+```
+
+Run from the project root. The `.ansible-lint` file configures what to check.
+
+**What the output looks like:**
+
+```
+WARNING  yaml[line-length]: Line too long (167 > 160 characters)
+roles/ssh/templates/sshd_config.j2:42
+
+ERROR    risky-file-permissions: File permissions unset or incorrect
+roles/base/tasks/main.yml:87 Task/Handler: Deploy login banner
+```
+
+Lines marked `WARNING` do not fail CI — they are style notes. Lines marked `ERROR` do.
+
+**Common fixes:**
+
+| Error message | What it means | Fix |
+|---|---|---|
+| `risky-file-permissions` | A `file:`, `template:`, or `copy:` task is missing `mode:` | Add `mode: "0644"` (or appropriate value) to the task |
+| `no-changed-when` | A `command:` or `shell:` task has no `changed_when:` | Add `changed_when: <condition>` or `changed_when: false` if the task is read-only |
+| `command-instead-of-module` | Using `shell: systemctl` instead of `ansible.builtin.systemd` | Replace with the appropriate Ansible module |
+
+---
+
+### 3. `yamllint`
+
+**What it checks:** Validates the YAML syntax and structure of every `.yml` file in the project — not just Ansible files, but also `group_vars/`, `molecule/`, and `.github/workflows/`. Catches missing `---` headers, inconsistent indentation, and structural errors.
+
+**How to run:**
+
+```bash
+yamllint .
+```
+
+Run from the project root. Configuration is in `.yamllint.yml`.
+
+**What the output looks like:**
+
+```
+./group_vars/all/features.yml
+  45:1  warning  missing document start "---"  (document-start)
+
+./roles/ssh/tasks/main.yml
+  12:3  error    wrong indentation: expected 2 but found 3  (indentation)
+```
+
+**Warning vs. error:** Line-length violations are warnings (the project uses long comment lines intentionally). Indentation and structural problems are errors that fail CI.
+
+---
+
+### 4. `shellcheck`
+
+**What it checks:** Static analysis for the bash scripts in `packer/scripts/`. Catches common shell scripting bugs before they become hard-to-debug failures during a Packer build.
+
+**How to run:**
+
+```bash
+shellcheck packer/scripts/*.sh
+```
+
+**What the output looks like:**
+
+```
+packer/scripts/bootstrap-user.sh:66:7: warning: Double quote to prevent globbing
+and word splitting. [SC2086]
+```
+
+The number in brackets (e.g. `SC2086`) is the rule ID. You can look up any rule at [shellcheck.net/wiki](https://www.shellcheck.net/wiki/).
+
+**Suppressing a false positive:** If shellcheck flags something that is intentional, add a comment on the line above:
+
+```bash
+# shellcheck disable=SC2035
+rm -f /home/*/.bash_history 2>/dev/null || true
+```
+
+---
+
+### 5. Packer HCL formatting and validation
+
+**Two separate checks:**
+
+**Formatting check** — verifies all `.pkr.hcl` files are formatted to Packer's canonical style:
+
+```bash
+packer fmt --check --diff packer/
+```
+
+`--check` exits with code 1 if any file needs reformatting. `--diff` shows you exactly what would change. To fix automatically:
+
+```bash
+packer fmt packer/
+```
+
+**Syntax validation** — verifies the HCL syntax and variable bindings without creating any cloud resources:
+
+```bash
+# Download the plugin first (only needed once per build file)
+packer init packer/builds/linode.pkr.hcl
+
+# Validate with a placeholder value for the API token
+packer validate \
+  -var "linode_token=placeholder" \
+  -var "os_family=debian" \
+  packer/builds/linode.pkr.hcl
+```
+
+Replace `linode` with whichever platform you edited (`hetzner`, `proxmox`, `vsphere`, `virtualbox`, `hyperv`). Each platform needs its own sensitive variable substituted:
+
+| Platform | Variable to placeholder |
+|---|---|
+| `linode` | `linode_token` |
+| `hetzner` | `hcloud_token` |
+| `proxmox` | `proxmox_password` |
+| `vsphere` | `vsphere_password` |
+| `virtualbox` | *(no sensitive vars)* |
+| `hyperv` | *(no sensitive vars)* |
+
+---
+
+### 6. Secret scanner (`gitleaks`)
+
+**What it checks:** Scans every commit in your git history for accidentally committed secrets — API tokens, SSH private keys, Tailscale auth keys, Cloudflare tunnel tokens, Docker Swarm join tokens, and unencrypted vault files.
+
+**Important:** This scans your entire git history, not just the current working tree. A secret committed three months ago and then "deleted" in a later commit is still in the history and still leaks.
+
+**How to run:**
+
+```bash
+gitleaks detect --config .gitleaks.toml --source .
+```
+
+To scan only the staged changes (faster for a pre-commit check):
+
+```bash
+gitleaks protect --config .gitleaks.toml --staged
+```
+
+**What the output looks like when a secret is found:**
+
+```
+○
+    │╲
+    │ ○
+    ○ ░
+    ░    gitleaks
+
+Finding:     vault_tailscale_authkey: "tskey-auth-ACTUALREALTOKEN..."
+Secret:      tskey-auth-ACTUALREALTOKEN...
+RuleID:      tailscale-authkey
+Entropy:     4.12
+File:        vault/secrets.yml
+Line:        12
+Commit:      a3f9c1e
+Author:      Your Name
+Date:        2026-05-15T10:23:00Z
+```
+
+**What to do if gitleaks finds a real secret:**
+
+1. **Revoke the secret immediately.** For a Tailscale key: Tailscale admin console → Keys → delete it. For a Cloudflare token: Zero Trust → Tunnels → (your tunnel) → Regenerate token.
+2. **Remove it from git history.** The secret is in a past commit, so deleting the file is not enough. Use `git filter-repo` to rewrite history:
+   ```bash
+   pip install git-filter-repo
+   git filter-repo --path vault/secrets.yml --invert-paths
+   ```
+   Then force-push and notify anyone with a clone that they need to re-clone.
+3. **Add the new (rotated) secret** to `vault/secrets.yml` and encrypt it properly.
+
+**If gitleaks flags a file that is intentionally plaintext** (e.g. `vault/secrets.yml.example` or `ci/test-vault/secrets.yml`): these are already in the `.gitleaks.toml` allowlist. If you add a new intentional plaintext file, add its path to the `[[allowlist]]` section of `.gitleaks.toml`.
+
+---
+
+### 7. Molecule role tests
+
+**What it checks:** Runs the `ssh` and `firewall` Ansible roles inside Docker containers and then verifies that the roles actually did what they were supposed to do — not just that they ran without errors, but that the resulting configuration is correct.
+
+For the `ssh` role this means: sshd is listening on the configured port, password authentication is disabled, root login is disabled, weak ciphers are absent, and the admin group's `.ssh` directory has correct permissions.
+
+For the `firewall` role this means: UFW is active, the default inbound policy is deny, SSH is open, and ports 80/443 are closed when BunkerWeb is not enabled.
+
+**Requirements:** Docker must be running on your machine.
+
+```bash
+# Check Docker is running
+docker info
+```
+
+**How to run (one role at a time):**
+
+```bash
+# Test the ssh role
+cd molecule/ssh
+molecule test
+
+# Test the firewall role
+cd molecule/firewall
+molecule test
+```
+
+Or from the project root using `ANSIBLE_ROLES_PATH`:
+
+```bash
+ANSIBLE_ROLES_PATH=$(pwd)/roles molecule test --scenario-name ssh
+```
+
+**What `molecule test` does:** It runs the full lifecycle automatically:
+
+1. `create` — starts Docker containers (Debian 12 and Rocky Linux 9)
+2. `converge` — runs the Ansible role against both containers
+3. `verify` — runs the assertions in `verify.yml` to check the results
+4. `destroy` — stops and removes the containers
+
+**If a step fails, the containers are still destroyed** — you will not be left with orphaned containers. To keep containers running for debugging after a failure, use `molecule converge` followed by `molecule verify` separately:
+
+```bash
+cd molecule/ssh
+
+# Start containers and apply the role (keep running even if verify fails)
+molecule converge
+
+# Run only the assertions
+molecule verify
+
+# If you want to SSH into the container to investigate
+molecule login --host ssh-debian12
+
+# When done, clean up
+molecule destroy
+```
+
+**What the output looks like when an assertion fails:**
+
+```
+TASK [Assert PasswordAuthentication is disabled] *******************************
+fatal: [ssh-debian12]: FAILED! => {
+    "assertion": "'PasswordAuthentication no' in sshd_config",
+    "evaluated_to": false,
+    "msg": "PasswordAuthentication is not set to no. Password logins are enabled,
+            which allows brute-force attacks. Check roles/ssh/templates/sshd_config.j2."
+}
+```
+
+The `msg` field explains what the problem is and which file to look at. Fix the role, then re-run `molecule test`.
+
+---
+
+### 8. Attack surface checks
+
+These two scripts are run manually after a provisioning run against a real or test host to verify the expected ports are listening and no unexpected SUID binaries were added.
+
+**Port enumeration:**
+
+```bash
+# Run on the target host after provisioning
+ssh admin@your-server 'bash -s' < ci/attack-surface/check_ports.sh
+```
+
+The script prints external-facing vs. loopback-only listening ports. Compare the output against `ci/attack-surface/expected_ports.yml` for your provisioning scenario. Any port listed as external that is not in the expected baseline is a finding.
+
+**SUID/SGID binary check:**
+
+```bash
+# Before running the playbook — take a snapshot of existing SUID binaries
+ssh admin@your-server 'bash -s' < ci/attack-surface/check_suid.sh snapshot /tmp/suid-before.txt
+
+# Run the playbook...
+
+# After the playbook — take another snapshot and compare
+ssh admin@your-server 'bash -s' < ci/attack-surface/check_suid.sh snapshot /tmp/suid-after.txt
+ssh admin@your-server 'bash -s' < ci/attack-surface/check_suid.sh diff /tmp/suid-before.txt /tmp/suid-after.txt
+```
+
+If the diff shows new SUID binaries, investigate each one. A package install side-effect that adds a SUID binary you did not intend is a privilege escalation risk.
+
+---
+
+## How CI handles the vault password
+
+The main `playbook.yml` requires `vault/secrets.yml` to be present and encrypted. During CI, the file `ci/test-vault/secrets.yml` is used instead — it contains synthetic placeholder values (no real secrets) and satisfies the `vars_files:` requirement without needing a vault password.
+
+For local testing of the full playbook (not just individual roles), you can use the same file:
+
+```bash
+ansible-playbook playbook.yml \
+  -i inventory/hosts.ini \
+  --vault-password-file /dev/null \
+  -e @ci/test-vault/secrets.yml \
+  --tags bootstrap
+```
+
+This is for testing only — never use the CI test vault values in a real deployment.
+
+---
+
+## What runs automatically in GitHub Actions
+
+You do not need to run everything manually before every commit. The CI pipeline runs automatically:
+
+| When | What runs |
+|---|---|
+| Every PR push | Conflict check, ansible-lint, yamllint, shellcheck, packer validate, secret scan, Molecule (ssh + firewall) |
+| Every push to `main`/`master` | All of the above |
+| Changes to `group_vars/**`, `roles/**`, `packer/**` | Config validation, packer fmt check |
+| Every Monday 06:00 UTC | Trivy CVE scan of container images, Galaxy collection version audit |
+
+Findings from the weekly CVE scan appear in **GitHub → Security → Code scanning alerts** — no action needed unless a CRITICAL or HIGH CVE is found in a container image used by the playbook.

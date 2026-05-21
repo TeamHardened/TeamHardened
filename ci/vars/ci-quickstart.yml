@@ -1,0 +1,48 @@
+---
+# =============================================================================
+# ci/vars/ci-quickstart.yml — CI-specific variable overrides
+#
+# Passed to ansible-playbook with -e @ci/vars/ci-quickstart.yml
+# These override the user-facing values in group_vars/all/quickstart.yml to
+# keep the CI environment predictable and self-contained.
+#
+# Why overrides rather than editing group_vars/all/quickstart.yml directly:
+#   group_vars/ contains the project's actual defaults and placeholder guidance
+#   for real users. Editing it for CI would pollute it with CI-specific values
+#   that confuse operators. Using -e overrides at CI invocation time keeps
+#   the separation clean.
+# =============================================================================
+
+# A predictable fully-qualified hostname for CI. Using example.com (RFC 2606
+# reserved domain) ensures no DNS lookups are attempted for this name.
+server_hostname: "ci-test-host.example.com"
+
+# UTC is the correct timezone for servers (avoids DST log gaps) and is the
+# only reasonable choice for a CI environment.
+server_timezone: "UTC"
+
+# Non-standard port so CI exercises the ssh_port behaviour (the playbook
+# must open this port in UFW and configure sshd to listen on it).
+# Port 2222 is used instead of 22 to test the port-change code path without
+# conflicting with the host's own SSH daemon.
+ssh_port: 2222
+
+# The admin group name — must match what the ssh role sets in AllowGroups.
+admin_group: admins
+
+# The Docker projects group (used by users role).
+docker_projects_group: docker-projects
+
+# Starting UID for admin accounts. Fixed UIDs ensure consistent file ownership
+# in tests. 1001 matches the default in quickstart.yml.
+admin_uid_start: 1001
+
+# A single synthetic admin user for CI testing.
+# The SSH key is obviously fake (NotReal suffix) and will never authenticate
+# against any real server. It satisfies the users role's key deployment task
+# without exposing any real credentials.
+admin_users:
+  - name: testadmin
+    uid: 1001
+    comment: "CI Test Administrator"
+    ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKeyForCIOnlyNotReal testadmin@ci"

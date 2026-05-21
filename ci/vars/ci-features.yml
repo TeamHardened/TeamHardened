@@ -1,0 +1,54 @@
+---
+# =============================================================================
+# ci/vars/ci-features.yml — CI feature flags (bootstrap-only baseline)
+#
+# All optional features disabled. Individual test jobs enable specific
+# features by passing -e <flag>=true on the ansible-playbook command line.
+#
+# WHY EVERYTHING IS DISABLED BY DEFAULT:
+#   CI tests the bootstrap roles (base, users, ssh, firewall) which are the
+#   most security-critical and must work on every supported distribution.
+#   Optional features (Tailscale, cloudflared, BunkerWeb, etc.) require
+#   external credentials and services not available in the CI environment.
+#   Testing them would require mocking those services or using real API keys,
+#   both of which introduce complexity and risk outside the CI scope.
+#
+#   Feature-specific tests should be added as separate matrix entries or
+#   dedicated molecule scenarios when the feature logic is complex enough to
+#   warrant it.
+# =============================================================================
+
+# Disable Tailscale — requires a real tailscale auth key and outbound UDP
+tailscale_enabled: false
+
+# Disable cloudflared — requires a real Cloudflare tunnel token
+cloudflared_enabled: false
+
+# Disable BunkerWeb WAF — requires Docker and external image pulls
+bunkerweb_enabled: false
+
+# Disable GlusterFS/Longhorn storage — requires dedicated block devices
+storage_enabled: false
+
+# Disable Restic backups — requires a real repository and passphrase
+backup_enabled: false
+
+# Disable webhook alerting — requires real webhook URLs
+webhook_enabled: false
+
+# Disable IDS (fail2ban, Snort, PSAD, Samhain) — these work in CI but are
+# excluded from the bootstrap-only scenario to keep test scope minimal
+ids_enabled: false
+
+# Disable security scanning tools — these work in CI but are excluded from
+# the bootstrap-only scenario to keep test scope minimal
+scanning_enabled: false
+
+# Disable SBOM scanning — requires trivy and internet access for CVE feeds
+sbom_scan_enabled: false
+
+# Disable desktop GUI — xrdp and XFCE are not needed for headless CI servers
+gui_enabled: false
+
+# Disable Netdata monitoring — not needed for CI functional tests
+monitoring_enabled: false

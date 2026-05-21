@@ -28,14 +28,26 @@ on:
       - main
       - master
     paths:
-      # Rebuild when bootstrap role tasks change.
+      # Rebuild when bootstrap role code changes — these are the only four roles
+      # baked into the golden image. Role logic changes affect the image;
+      # variable changes (admin_users, feature flags, secrets) do not.
+      #
+      # Why group_vars/all/** is NOT here:
+      #   admin_users, feature flags, and secrets are applied by the full
+      #   provisioning run after a node is launched from the image — they are
+      #   not baked in. Adding a new admin only requires running the playbook
+      #   against live hosts, not rebuilding the image. Rebuilding on every
+      #   quickstart.yml change would create unnecessary cloud spend and image
+      #   churn for changes that have no effect on what is baked.
+      #
+      #   The one exception — if ssh_port or another bootstrap-phase variable
+      #   changes in quickstart.yml in a way that needs to be reflected in the
+      #   image, trigger a manual build via workflow_dispatch.
       - "packer/**"
       - "roles/base/**"
       - "roles/users/**"
       - "roles/ssh/**"
       - "roles/firewall/**"
-      # Rebuild when variable files change (admin_users, ssh_port, etc.).
-      - "group_vars/all/**"
 
   # Allow manual builds with platform selection.
   workflow_dispatch:

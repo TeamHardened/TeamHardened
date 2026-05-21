@@ -1,0 +1,39 @@
+---
+# =============================================================================
+# .yamllint.yml — yamllint configuration for this playbook
+#
+# line-length: max 160 (warning, not error)
+#   This project uses long inline comments to explain security rationale to
+#   inexperienced admins. A hard 80/120-char limit would force comments onto
+#   multiple lines, fragmenting explanations and reducing readability. 160
+#   characters allows fully self-contained explanations on a single line while
+#   still catching genuinely unreasonable line lengths.
+#
+# document-start: present
+#   Enforces the '---' YAML document header. This project uses '---' at the
+#   top of every file consistently; making it a rule catches files that
+#   accidentally omit it (common when creating new role files quickly).
+#
+# check-multi-line-strings: false
+#   Avoids false positives in Jinja2 template strings embedded in YAML. Jinja2
+#   expressions inside >- or | blocks often look like incorrect indentation to
+#   a strict YAML linter but are syntactically correct after template rendering.
+# =============================================================================
+
+extends: default
+
+rules:
+  line-length:
+    max: 160
+    level: warning
+  truthy:
+    allowed-values: ['true', 'false', 'yes', 'no']
+    check-keys: false
+  comments:
+    min-spaces-from-content: 1
+  document-start:
+    present: true
+  indentation:
+    spaces: 2
+    indent-sequences: true
+    check-multi-line-strings: false

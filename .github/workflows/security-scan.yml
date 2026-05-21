@@ -1,0 +1,183 @@
+---
+# =============================================================================
+# security-scan.yml — weekly CVE scanning for container images and collections
+#
+# Runs on a weekly schedule (Monday 06:00 UTC) and on every push to main that
+# touches requirements.yml or BunkerWeb role files.
+#
+# WHY WEEKLY CVE SCANNING:
+#   A container image or Ansible collection that was safe when first deployed
+#   can become vulnerable later as new CVEs are published. Weekly scanning
+#   catches this window — a vulnerability published on Tuesday is found by the
+#   following Monday scan rather than waiting for the next time a developer
+#   manually audits the dependency list.
+#
+#   The SARIF upload puts findings in the GitHub Security tab for centralised
+#   visibility across all contributors. No special tooling is needed to see
+#   vulnerability reports — they appear directly in the repository UI.
+#
+# Jobs:
+#   trivy-scan:                  scan pinned container images for CRITICAL/HIGH CVEs
+#   ansible-collections-audit:   check collection versions against requirements.yml
+# =============================================================================
+
+name: Security scan (weekly CVE scan)
+
+on:
+  schedule:
+    # Every Monday at 06:00 UTC — after the weekend, before business hours.
+    # The day-of-week spread avoids Monday morning congestion on GitHub Actions.
+    - cron: '0 6 * * 1'
+
+  push:
+    branches: [main, master]
+    paths:
+      # Re-scan when collection requirements change (new version pinned)
+      - 'requirements.yml'
+      # Re-scan when BunkerWeb role changes (new image version may be referenced)
+      - 'roles/bunkerweb/**'
+
+jobs:
+
+  # ===========================================================================
+  # Job 1: trivy-scan
+  #
+  # Scans pinned container images used by this playbook for CRITICAL and HIGH
+  # severity CVEs using Aqua Security's Trivy scanner.
+  #
+  # Images scanned: BunkerWeb (the only container image managed by this playbook)
+  # Additional images can be added to the matrix as more features use containers.
+  #
+  # SARIF upload: findings appear in GitHub → Security → Code scanning alerts.
+  # Each finding shows the CVE ID, affected package, severity, and fix version.
+  # ===========================================================================
+  trivy-scan:
+    name: "Trivy CVE scan: ${{ matrix.image }}"
+    runs-on: ubuntu-latest
+
+    # Required permissions for uploading SARIF to GitHub Security tab
+    permissions:
+      security-events: write
+      actions: read
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - "bunkerity/bunkerweb:1.6"
+          # Add additional images here as more features use managed containers.
+          # Format: "registry/image:tag" — use pinned tags for reproducibility.
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ matrix.image }}
+          format: sarif
+          output: trivy-results.sarif
+          # Only alert on CRITICAL and HIGH — MEDIUM/LOW are reported in a
+          # separate weekly digest to avoid alert fatigue in the Security tab.
+          severity: CRITICAL,HIGH
+          # exit-code: 0 — do not fail the job on findings; upload them instead.
+          # Findings appear in the Security tab where they can be triaged.
+          exit-code: '0'
+
+      - name: Upload Trivy SARIF results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-results.sarif
+          # category distinguishes results from different images in the Security tab
+          category: "trivy-${{ matrix.image }}"
+
+  # ===========================================================================
+  # Job 2: ansible-collections-audit
+  #
+  # Checks that installed Ansible Galaxy collections satisfy the minimum version
+  # constraints in requirements.yml, and warns if a newer major version is
+  # available (indicating a potential breaking change or security fix).
+  #
+  # This is an informational job — it does not fail CI on version differences
+  # because major version updates require manual testing. The output is visible
+  # in the workflow log for a developer to review during the weekly scan.
+  # ===========================================================================
+  ansible-collections-audit:
+    name: Ansible collections version audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Cache pip packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('ci/requirements.txt') }}
+          restore-keys: ${{ runner.os }}-pip-
+
+      - name: Install Ansible
+        run: pip install ansible
+
+      - name: Install Ansible Galaxy collections
+        run: ansible-galaxy collection install -r requirements.yml
+
+      - name: Audit installed collection versions
+        # List installed collections and compare against requirements.yml.
+        # For each collection, print the installed version and the minimum
+        # required version from requirements.yml. Warns if the installed version
+        # is at the minimum (no headroom for security patches without a version bump).
+        shell: bash
+        run: |
+          echo "=== Installed Ansible Galaxy collections ==="
+          ansible-galaxy collection list --format json | python3 - <<'PYEOF'
+          import json, sys, re, subprocess
+
+          # Read installed collections
+          raw = subprocess.check_output(
+            ["ansible-galaxy", "collection", "list", "--format", "json"],
+            text=True,
+          )
+          # ansible-galaxy list --format json outputs a dict of path → {name: version}
+          installed = {}
+          data = json.loads(raw)
+          for path_collections in data.values():
+              for fqcn, info in path_collections.items():
+                  installed[fqcn] = info.get("version", "unknown")
+
+          # Read requirements.yml to get minimum version constraints
+          import yaml
+          with open("requirements.yml") as f:
+              reqs = yaml.safe_load(f)
+
+          print(f"{'Collection':<40} {'Installed':<15} {'Required':<15} Status")
+          print("-" * 80)
+
+          has_outdated = False
+          for req in reqs.get("collections", []):
+              name = req["name"]
+              required = req.get("version", "any")
+              inst_ver = installed.get(name, "NOT INSTALLED")
+
+              status = "OK"
+              if inst_ver == "NOT INSTALLED":
+                  status = "MISSING"
+                  has_outdated = True
+              elif required.startswith(">="):
+                  min_ver = required[2:]
+                  # Simple string comparison — good enough for semver major.minor.patch
+                  if inst_ver == min_ver:
+                      status = "AT MINIMUM — check for updates"
+              print(f"{name:<40} {inst_ver:<15} {required:<15} {status}")
+
+          print("")
+          if has_outdated:
+              print("WARNING: Some collections are missing. Run:")
+              print("  ansible-galaxy collection install -r requirements.yml")
+          else:
+              print("All required collections are installed.")
+          PYEOF

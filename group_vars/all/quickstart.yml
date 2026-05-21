@@ -48,7 +48,27 @@ ssh_port: 22
 #
 # suspended — set true to lock a departing admin without deleting the account.
 #   Preserves file ownership audit trails on shared storage.
+#
+# ssh_public_key — paste the full contents of ~/.ssh/id_ed25519.pub (or the
+#   equivalent for your key type). Valid key types:
+#     ssh-ed25519          (recommended)
+#     ssh-rsa              (legacy; use 4096-bit minimum)
+#     ecdsa-sha2-nistp256  (elliptic curve)
+#     sk-ssh-ed25519@openssh.com  (hardware security key, e.g. YubiKey)
 # -----------------------------------------------------------------------------
+
+# UID registry — update this table whenever an admin is added, suspended, or
+# removed. Never reassign a UID that has appeared in this table, even after
+# the account is suspended or removed. If UID 1002 is later assigned to a new
+# person, that new person would own every file the old admin created —
+# including audit logs, making forensic reconstruction unreliable.
+#
+# UID  | Name              | Status    | Added      | Departed
+# -----+-------------------+-----------+------------+----------
+# 1001 | admin1            | active    | YYYY-MM-DD |
+#
+# Next available UID: 1002
+
 admin_group: admins
 docker_projects_group: docker-projects
 admin_uid_start: 1001

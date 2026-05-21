@@ -1,0 +1,39 @@
+---
+# =============================================================================
+# .ansible-lint — ansible-lint configuration for this playbook
+#
+# profile: safety
+#   Catches risky Ansible patterns without pure style noise:
+#     - risky-file-permissions: flags tasks that set world-writable or
+#       insecure permissions on files (e.g. mode: '0777')
+#     - no-free-form: flags the legacy free-form task syntax that is harder
+#       to parse and more error-prone than the fully-qualified module form
+#     - command-instead-of-module: flags uses of shell/command when an
+#       idiomatic Ansible module exists (modules are safer — they handle
+#       error conditions, idempotency, and privilege separation correctly)
+#     - no-changed-when: flags shell/command tasks missing a changed_when
+#       condition, which would cause every run to report spurious changes
+#
+# Style rules (yaml[line-length], name[casing]) are in warn_list not
+# skip_list so they appear in output but do not fail CI. This project uses
+# long inline comments for educational purposes; hard-failing on line length
+# would penalise the documentation-first approach.
+# =============================================================================
+
+profile: safety
+
+exclude_paths:
+  - .git/
+  - ci/
+  - packer/
+  - molecule/
+
+warn_list:
+  - yaml[line-length]
+  - name[casing]
+
+skip_list:
+  - yaml[truthy]
+
+offline: false
+use_default_rules: true

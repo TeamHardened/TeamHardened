@@ -1,0 +1,131 @@
+# System Requirements
+
+## Target server — at a glance
+
+| | Minimum | Recommended |
+|---|---|---|
+| **CPU** | 2 cores | 4 cores |
+| **RAM** | 512 MB | 2 GB |
+| **Disk** | 8 GB | 20 GB |
+
+The minimum covers a base hardened system with Docker and all default security
+tools enabled. The recommended figures leave headroom for Docker container
+workloads running alongside scheduled security scans, and enough disk for
+1-year log retention as required by PCI-DSS 10.7, SOC 2, and ISO 27001 A.12.4.
+
+---
+
+## What drives resource usage
+
+**RAM** is dominated by ClamAV's signature database (~100 MB resident when
+`clamd` is running) and, if enabled, Docker's daemon (~60–120 MB). Everything
+else — auditd, fail2ban, syslog-ng, scanning tools — is collectively under
+50 MB. The 2 GB recommendation leaves comfortable room for application
+containers on top of system daemons.
+
+**Disk** is dominated by three factors: the OS and playbook packages (~4–5 GB
+total after provisioning), 1-year security log archives (~2–3 GB at default
+weekly rotation with 52 weeks retained), and Docker image and container log
+storage (~300 MB per container for logs at `max-size: 50m, max-file: 5`).
+The 20 GB recommendation accommodates all three with room for a few container
+images.
+
+**CPU** is not a steady-state concern. The 2-core minimum exists because AIDE
+and ClamAV scans can saturate a single core during their scheduled weekly
+windows; with 2 cores, scans complete in the background without impacting
+running containers.
+
+---
+
+## Options that significantly increase requirements
+
+| Option | Additional RAM | Additional Disk | Notes |
+|---|---|---|---|
+| `bunkerweb_enabled: true` | +150–350 MB | +600 MB | Runs three Docker containers: `bunkerweb` (NGINX + ModSecurity), `bw-scheduler` (cert renewal, config reload), and optionally `bw-ui`. Budget **1 GB RAM** if BunkerWeb is enabled alongside application containers. |
+| `cloudflared_enabled: true` | +30–50 MB | +100 MB | Statically-linked Go binary; very lightweight. No steady-state CPU overhead — the tunnel is an idle persistent connection. |
+| `gui_enabled: true` | +100–300 MB per active RDP session | +300 MB | Negligible when no session is connected; budget **4 GB RAM** if GUI is enabled. |
+| `storage_enabled: true` | +50 MB | actual data × `storage_replica_count` | With 2 replicas, a 100 GB dataset needs 100 GB of brick space **per node**; requires `container_mode: swarm`. |
+| `monitoring_enabled: true` | +50–175 MB | 175 MB at default 1-day retention; ~5 GB at 30 days | Retention grows linearly — use the external Prometheus stack in `docs/monitoring-server/` for anything beyond 7 days. |
+| `backup_enabled: true` | +30–50 MB (during backup window only) | 30–50% of source data size if using a local repository | CPU-intensive during the scheduled backup window; no steady-state overhead. |
+| `container_mode: swarm` | +10–20 MB gossip overhead per node | negligible | Requires 3+ nodes for a fault-tolerant manager quorum. |
+
+The external **Prometheus + Grafana** monitoring server (`docs/monitoring-server/`)
+runs on a separate host. Expect ~50 MB/day of Prometheus storage per monitored
+host at the default 10-second scrape interval, and roughly 5 GB total for
+90-day retention of a single host.
+
+---
+
+## Control machine requirements
+
+The control machine is the workstation or CI runner that runs `ansible-playbook`,
+`packer build`, and the CI testing tools. It does not need to be a server —
+a developer laptop is fine. The target server requirements above do not apply
+here.
+
+### Ansible (required)
+
+| Requirement | Version |
+|---|---|
+| Python | 3.9+ |
+| Ansible | 9.0+ (ansible-core 2.16+) |
+
+Install Ansible collections after cloning:
+
+```bash
+ansible-galaxy collection install -r requirements.yml
+```
+
+### Packer (optional — for building golden images)
+
+Required only if you are building VM images with the templates in `packer/`.
+Not needed for normal playbook runs.
+
+| Requirement | Version | Notes |
+|---|---|---|
+| Packer | 1.11+ | Download from [developer.hashicorp.com/packer/install](https://developer.hashicorp.com/packer/install) |
+| Platform API access | — | Cloud builds (Linode, Hetzner) need an API token; local builds (Proxmox, VirtualBox, Hyper-V) need network access to the hypervisor |
+| Ansible | same as above | Packer's Ansible provisioner invokes `ansible-playbook` on the control machine |
+
+Cloud builds (Linode, Hetzner) create a temporary VM, run the provisioner,
+and take a snapshot. You are billed for the build time (typically 10–15 minutes
+at the smallest instance size). No local disk or RAM overhead beyond Packer
+itself (~100 MB RAM).
+
+ISO-based builds (Proxmox, vSphere, VirtualBox, Hyper-V) run on the control
+machine or a machine with hypervisor access. VirtualBox and Hyper-V builds run
+locally and require enough RAM to run the VM during the build (2 GB minimum
+allocated to the build VM, so 3+ GB free on the host).
+
+### CI/CD testing tools (optional — for local test runs)
+
+Required only to run the CI checks locally. GitHub Actions runs these
+automatically on every pull request; you do not need them installed to use
+the playbook.
+
+Install everything in one step:
+
+```bash
+pip install -r ci/requirements.txt
+```
+
+That installs: `ansible`, `ansible-lint`, `yamllint`, `molecule`,
+`molecule-plugins[docker]`, `docker`, `PyYAML`.
+
+| Tool | Purpose | Install |
+|---|---|---|
+| `ansible-lint` | Catches risky Ansible patterns before they reach a server | via `ci/requirements.txt` |
+| `yamllint` | Validates YAML structure across all config files | via `ci/requirements.txt` |
+| `molecule` | Unit-tests individual Ansible roles in Docker containers | via `ci/requirements.txt` |
+| `shellcheck` | Static analysis for `packer/scripts/*.sh` | `apt install shellcheck` / `brew install shellcheck` |
+| `gitleaks` | Scans git history for accidentally committed secrets | [github.com/gitleaks/gitleaks/releases](https://github.com/gitleaks/gitleaks/releases) |
+| `packer` | HCL syntax validation (`packer validate`) | same as above |
+| Docker | Required by Molecule to run test containers | [docs.docker.com/get-docker](https://docs.docker.com/get-docker/) |
+
+Molecule tests spin up Docker containers with systemd (`geerlingguy/docker-*-ansible`
+images). Each container requires ~200–400 MB RAM. The `ssh` and `firewall`
+scenarios each start two containers simultaneously (Debian 12 + Rocky Linux 9),
+so 1–2 GB free RAM is needed during a `molecule test` run.
+
+See [ci/README.md](ci/README.md) for how to run each tool locally, and
+[molecule/README.md](molecule/README.md) for how Molecule works.

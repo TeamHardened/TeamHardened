@@ -1,0 +1,84 @@
+---
+# =============================================================================
+# expected_ports.yml — known-good port baseline after each provisioning scenario
+#
+# Used by check_ports.sh to detect unexpected listening services. Any port in
+# the actual ss output but NOT in the expected list is flagged as a potential
+# attack surface expansion.
+#
+# Ports are specified as "proto:port" strings.
+#   "external" — listening on all interfaces (0.0.0.0 or ::) — reachable from
+#                the network; the primary attack surface this playbook protects.
+#   "loopback_only" — listening on 127.0.0.1 or ::1 only — not reachable from
+#                    the network; not considered public attack surface.
+#
+# Jinja2 expressions ({{ ssh_port }}) are rendered by the calling script or
+# CI job before comparison. In human review, read {{ ssh_port }} as the
+# configured ssh_port value (default: 22, recommended non-standard: 2222+).
+# =============================================================================
+
+scenarios:
+
+  # ---------------------------------------------------------------------------
+  # bootstrap_only: After the first four roles only (base, users, ssh, firewall)
+  #
+  # Only SSH should be externally reachable. The firewall role sets UFW to
+  # default-deny inbound and opens only the configured ssh_port. nullmailer
+  # binds its local submission port to 127.0.0.1 (loopback only).
+  # ---------------------------------------------------------------------------
+  bootstrap_only:
+    description: "After bootstrap phase only — no features enabled"
+    external:
+      - "tcp:{{ ssh_port }}"   # SSH on configured port (default 22)
+    loopback_only:
+      - "tcp:25"               # nullmailer local submission port (localhost only)
+
+  # ---------------------------------------------------------------------------
+  # with_bunkerweb: After bootstrap + BunkerWeb WAF enabled
+  #
+  # BunkerWeb opens ports 80 and 443 publicly — required for Let's Encrypt
+  # HTTP-01 challenges (port 80) and HTTPS traffic (port 443). The BunkerWeb
+  # admin UI binds to 127.0.0.1 only; access via SSH tunnel:
+  #   ssh -L 7000:localhost:7000 admin@server.example.com
+  #   open http://localhost:7000
+  # ---------------------------------------------------------------------------
+  with_bunkerweb:
+    description: "Bootstrap + BunkerWeb WAF (ports 80/443 open for LE challenges)"
+    external:
+      - "tcp:{{ ssh_port }}"
+      - "tcp:80"               # BunkerWeb HTTP — Let's Encrypt HTTP-01 challenges
+      - "tcp:443"              # BunkerWeb HTTPS — WAF-protected inbound traffic
+    loopback_only:
+      - "tcp:25"
+      - "tcp:7000"             # BunkerWeb UI (127.0.0.1 only — SSH tunnel access)
+
+  # ---------------------------------------------------------------------------
+  # with_tailscale: After bootstrap + Tailscale
+  #
+  # Tailscale uses WireGuard: outbound UDP connections to coordination servers
+  # and peers. It does NOT open any public listening port for inbound traffic.
+  # The tailscale0 virtual interface is WireGuard-authenticated and is not
+  # considered public attack surface (only tailnet members can reach it).
+  # No new ports should appear in ss -tlnp / ss -ulnp (on 0.0.0.0 or ::).
+  # ---------------------------------------------------------------------------
+  with_tailscale:
+    description: "Bootstrap + Tailscale — no new public ports (Tailscale is outbound WireGuard)"
+    external:
+      - "tcp:{{ ssh_port }}"
+    loopback_only:
+      - "tcp:25"
+
+  # ---------------------------------------------------------------------------
+  # with_cloudflared: After bootstrap + cloudflared
+  #
+  # cloudflared makes outbound HTTPS/QUIC connections to Cloudflare's edge
+  # network. No listening ports are opened — the tunnel is entirely outbound.
+  # The host's public IP never appears in DNS (Cloudflare edge terminates).
+  # No new ports should appear in ss -tlnp / ss -ulnp.
+  # ---------------------------------------------------------------------------
+  with_cloudflared:
+    description: "Bootstrap + cloudflared — outbound tunnel only, no new listening ports"
+    external:
+      - "tcp:{{ ssh_port }}"
+    loopback_only:
+      - "tcp:25"

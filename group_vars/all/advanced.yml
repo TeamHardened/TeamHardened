@@ -422,7 +422,7 @@ gui_rdp_channel_audio: false       # Play server audio through local speakers
 
 # Version tag. Controls auto-upgrade range when bunkerweb_auto_update_enabled:
 #   "1.6.1" = pinned   "1.6" = patch-floating   "1" = minor-floating
-bunkerweb_version: "1.6"
+bunkerweb_version: "1"
 
 # Automatically obtain and renew Let's Encrypt certificates for all
 # bunkerweb_server_names. Requires port 80 open (added automatically).

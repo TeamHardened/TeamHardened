@@ -1,0 +1,128 @@
+---
+# =============================================================================
+# molecule/firewall/verify.yml — assert firewall role security properties
+#
+# Every assert uses a clear fail_msg explaining what went wrong and why it
+# matters — consistent with this project's education-first standard.
+#
+# Assertions cover:
+#   1. UFW is active (rules are enforced)
+#   2. UFW default inbound policy is deny
+#   3. UFW default routed/forwarded policy is deny
+#   4. SSH port (22) is allowed inbound
+#   5. Ports 80 and 443 are NOT open (BunkerWeb is disabled in this scenario)
+# =============================================================================
+
+- name: Verify — firewall role security assertions
+  hosts: all
+  become: true
+  tasks:
+
+    # -------------------------------------------------------------------------
+    # UFW active state
+    # -------------------------------------------------------------------------
+
+    - name: Get UFW status verbose
+      ansible.builtin.command: ufw status verbose
+      register: ufw_status
+      changed_when: false
+
+    - name: Assert UFW is active
+      ansible.builtin.assert:
+        that: "'Status: active' in ufw_status.stdout"
+        fail_msg: >-
+          UFW is not active. The firewall is not enforcing any rules — all inbound
+          traffic is permitted. The firewall role must run 'ufw enable' to activate
+          the ruleset. Without an active firewall, every port that any service binds
+          to is reachable from the network.
+
+    # -------------------------------------------------------------------------
+    # Default policies
+    # -------------------------------------------------------------------------
+
+    - name: Assert UFW default inbound policy is deny
+      ansible.builtin.assert:
+        that: "'Default: deny (incoming)' in ufw_status.stdout"
+        fail_msg: >-
+          UFW default incoming policy is not 'deny'. Inbound traffic that does not
+          match any explicit ALLOW rule will be permitted instead of blocked. A
+          default-allow policy means every service that binds to a port is publicly
+          reachable until an explicit DENY rule is added — the opposite of
+          defence-in-depth. The firewall role must set: ufw default deny incoming.
+
+    - name: Assert UFW default routed/forwarded policy is deny
+      ansible.builtin.assert:
+        that: >-
+          'deny (routed)' in ufw_status.stdout
+          or 'disabled (routed)' in ufw_status.stdout
+        fail_msg: >-
+          UFW default routed/forwarded policy is not 'deny'. Packets that would be
+          forwarded (routed) through this host are not blocked by default. Without
+          this, an attacker with limited host access could route traffic through it
+          to pivot into internal networks or use the server as a stepping stone for
+          attacks on third parties, making forensic attribution harder.
+
+    # -------------------------------------------------------------------------
+    # Explicit rules
+    # -------------------------------------------------------------------------
+
+    - name: Get UFW rules numbered
+      ansible.builtin.command: ufw status numbered
+      register: ufw_numbered
+      changed_when: false
+
+    - name: Assert SSH port 22 is allowed inbound
+      ansible.builtin.assert:
+        that: >-
+          '22' in ufw_numbered.stdout
+          or '22/tcp' in ufw_numbered.stdout
+        fail_msg: >-
+          SSH port 22 is not open in UFW. The firewall role is required to open
+          the configured ssh_port (22 in this scenario) BEFORE enabling UFW —
+          otherwise the Ansible control connection would be dropped mid-run and
+          all future playbook runs would be locked out. Check that the firewall
+          role applies the SSH limit/allow rule before `ufw enable`.
+
+    - name: Assert port 80 is NOT open (BunkerWeb not enabled)
+      ansible.builtin.assert:
+        that: >-
+          '80/tcp' not in ufw_numbered.stdout
+          and ' 80 ' not in ufw_numbered.stdout
+        fail_msg: >-
+          Port 80 is open in UFW but bunkerweb_enabled is false in this scenario.
+          An unexpected port is open. Port 80 should only be opened by the BunkerWeb
+          role when bunkerweb_enabled: true. This suggests either a rule was added
+          outside the expected code path, or a feature flag is not being respected.
+          An unexpected open port expands the attack surface without a corresponding
+          service to justify it.
+
+    - name: Assert port 443 is NOT open (BunkerWeb not enabled)
+      ansible.builtin.assert:
+        that: >-
+          '443/tcp' not in ufw_numbered.stdout
+          and ' 443 ' not in ufw_numbered.stdout
+        fail_msg: >-
+          Port 443 is open in UFW but bunkerweb_enabled is false in this scenario.
+          An unexpected port is open. Port 443 should only be opened by the BunkerWeb
+          role when bunkerweb_enabled: true. This suggests either a rule was added
+          outside the expected code path, or a feature flag is not being respected.
+          An unexpected open port expands the attack surface without a corresponding
+          service to justify it.
+
+    # -------------------------------------------------------------------------
+    # UFW service persistence
+    # -------------------------------------------------------------------------
+
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Assert UFW service is enabled (starts at boot)
+      ansible.builtin.assert:
+        that: >-
+          ansible_facts.services.get('ufw.service', {}).get('status') == 'enabled'
+          or ansible_facts.services.get('ufw', {}).get('status') == 'enabled'
+        fail_msg: >-
+          UFW service is not enabled to start at boot. After a reboot, UFW would
+          not be active and all inbound connections would be permitted until an
+          administrator manually re-enabled it. The firewall role must enable the
+          UFW systemd unit so the ruleset is restored automatically on every boot.

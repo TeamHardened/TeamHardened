@@ -1,0 +1,80 @@
+# =============================================================================
+# .gitleaks.toml — gitleaks secret scanning configuration
+#
+# Extends the gitleaks default ruleset (covers AWS keys, GCP credentials,
+# generic API tokens, private keys, etc.) with project-specific rules for
+# the secret types used by this playbook.
+#
+# Allowlists cover synthetic placeholder files that are intentionally
+# plaintext and contain no real credentials.
+# =============================================================================
+
+[extend]
+# Pull in gitleaks' built-in rules (AWS, GCP, GitHub, Slack, etc.)
+# so we don't have to replicate them here.
+useDefault = true
+
+# =============================================================================
+# Project-specific rules
+# =============================================================================
+
+[[rules]]
+# Ansible vault files MUST start with $ANSIBLE_VAULT. A vault/secrets.yml
+# that contains readable YAML key:value pairs is NOT encrypted — the secrets
+# are exposed in plaintext. This rule catches that pattern.
+# Note: the gitleaks allowlist below skips vault/secrets.yml.example and
+# ci/test-vault/ which are intentionally plaintext placeholder files.
+id = "ansible-vault-plaintext"
+description = "Plaintext Ansible vault variable detected — encrypted files start with $ANSIBLE_VAULT, not key: value pairs"
+regex = '''vault_[a-zA-Z_]+:\s+["']?[A-Za-z0-9+/]{20,}'''
+path = '''vault/secrets\.yml$'''
+tags = ["ansible", "vault", "critical"]
+
+[[rules]]
+# Tailscale auth keys are used to enroll devices in a tailnet. A leaked key
+# allows an attacker to add unauthorised devices to your network mesh, gaining
+# access to all tailnet-routable services. Auth keys are one-time or reusable
+# depending on how they were generated in the Tailscale admin console.
+id = "tailscale-authkey"
+description = "Tailscale auth key detected — rotate immediately at https://login.tailscale.com/admin/settings/keys"
+regex = '''tskey-auth-[A-Za-z0-9_-]{32,}'''
+tags = ["tailscale", "high"]
+
+[[rules]]
+# Cloudflare Tunnel tokens are base64-encoded JSON JWTs that start with 'eyJ'.
+# A leaked token allows an attacker to register additional tunnel connectors
+# under your Cloudflare account, enabling traffic interception or proxying.
+# Rotate via: Cloudflare Zero Trust dashboard → Networks → Tunnels →
+# (your tunnel) → Configure → Regenerate token.
+id = "cloudflare-tunnel-token"
+description = "Cloudflare Tunnel token detected — rotate immediately in the Cloudflare Zero Trust dashboard"
+regex = '''eyJ[A-Za-z0-9+/=]{100,}'''
+tags = ["cloudflare", "high"]
+
+[[rules]]
+# Docker Swarm join tokens allow nodes to join the swarm as workers or managers.
+# A leaked worker token lets an attacker add a rogue node to your swarm cluster.
+# A leaked manager token grants full cluster control. Rotate with:
+#   docker swarm join-token --rotate worker
+#   docker swarm join-token --rotate manager
+id = "swarm-join-token"
+description = "Docker Swarm join token detected — rotate with: docker swarm join-token --rotate worker|manager"
+regex = '''SWMTKN-1-[A-Za-z0-9_-]{50,}'''
+tags = ["docker", "high"]
+
+# =============================================================================
+# Allowlists — paths that are intentionally plaintext (no real secrets)
+# =============================================================================
+
+[allowlist]
+description = "Synthetic placeholder files — intentionally plaintext, contain no real secrets"
+paths = [
+    # vault/secrets.yml.example is the template with obvious placeholder values.
+    # It is safe to commit; it is documented as the copy source, not a real vault.
+    '''vault/secrets\.yml\.example$''',
+    # ci/test-vault/ contains a plaintext file with synthetic CI values used to
+    # satisfy the vars_files: vault/secrets.yml requirement in playbook.yml during
+    # testing. Values are obviously fake (ci-test-*, CITEST*). The gitleaks
+    # ansible-vault-plaintext rule would otherwise fire on this file.
+    '''ci/test-vault/''',
+]

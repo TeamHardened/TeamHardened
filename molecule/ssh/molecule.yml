@@ -1,0 +1,59 @@
+---
+# =============================================================================
+# molecule/ssh/molecule.yml — Molecule test configuration for the ssh role
+#
+# Tests the ssh role on Debian 12 and Rocky Linux 9 simultaneously using
+# Docker containers with systemd available. The verify playbook asserts all
+# security-critical sshd_config settings are present and correct.
+#
+# Images: geerlingguy/docker-*-ansible images are purpose-built for Ansible
+# testing inside Docker. They include Python, systemd, and sudo pre-installed.
+# privileged: true and the cgroup mount are required for systemd to function
+# inside a Docker container (systemd needs /sys/fs/cgroup writable).
+#
+# Run from the project root:
+#   molecule test --scenario-name ssh
+#   # or from the molecule/ssh/ directory:
+#   molecule test
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  - name: ssh-debian12
+    image: "geerlingguy/docker-debian12-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    cgroupns_mode: host
+    command: /lib/systemd/systemd
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+
+  - name: ssh-rockylinux9
+    image: "geerlingguy/docker-rockylinux9-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    cgroupns_mode: host
+    command: /usr/lib/systemd/systemd
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+
+provisioner:
+  name: ansible
+  inventory:
+    host_vars:
+      ssh-debian12:
+        ansible_python_interpreter: /usr/bin/python3
+      ssh-rockylinux9:
+        ansible_python_interpreter: /usr/bin/python3
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+
+verifier:
+  name: ansible

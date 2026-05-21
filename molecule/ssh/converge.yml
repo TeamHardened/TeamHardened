@@ -1,0 +1,58 @@
+---
+# =============================================================================
+# molecule/ssh/converge.yml — provision the ssh role test container
+#
+# Runs the users role first because the ssh role's sshd_config sets
+# AllowGroups to {{ admin_group }}. If the admin group does not exist when
+# sshd validates the config (via `sshd -t -f %s`), validation fails and the
+# template task aborts — locking out the test before it begins.
+#
+# Variables here mirror what a real deployment would use, with CI-safe values:
+#   ssh_port: 2222 — exercises the non-default port code path
+#   admin_users: synthetic key — satisfies users role without a real key
+#   egress_filtering_enabled: false — allows package installs to reach the internet
+# =============================================================================
+
+- name: Converge — run users then ssh role
+  hosts: all
+  become: true
+  vars:
+    # --- Identity ---
+    server_hostname: molecule-test
+    server_timezone: UTC
+    container_mode: none
+
+    # --- Admin accounts ---
+    admin_group: admins
+    docker_projects_group: docker-projects
+    admin_uid_start: 1001
+    admin_users:
+      - name: testadmin
+        uid: 1001
+        comment: "Molecule Test Admin"
+        # This key is syntactically valid but will never authenticate against
+        # any real server. It satisfies the users role's authorized_keys task.
+        ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKeyMoleculeOnly testadmin@molecule"
+
+    # --- SSH role variables ---
+    # Non-standard port to exercise the port-change code path
+    ssh_port: 2222
+
+    # GUI-related SSH variables
+    gui_x11_forwarding: false
+
+    # Tailscale SSH (tailscale_enabled: false means tailscale_ssh is irrelevant
+    # to sshd_config, but setting it false explicitly avoids undefined variable errors)
+    tailscale_enabled: false
+    tailscale_ssh: false
+
+    # Disable egress filtering so package installs (OpenSSH, google-authenticator)
+    # can reach distribution repositories inside the Docker container
+    egress_filtering_enabled: false
+
+  roles:
+    # users role must run first — creates admin_group and testadmin account.
+    # The ssh role's AllowGroups directive references admin_group; sshd -t
+    # (the config validator) rejects configs that reference non-existent groups.
+    - role: users
+    - role: ssh
