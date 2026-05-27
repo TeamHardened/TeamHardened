@@ -1,0 +1,69 @@
+# Managed by Ansible — do not edit manually.
+# Role: knockd | Template: knockd.conf.j2
+# Deployed to: /etc/knockd.conf
+#
+# Port knocking pre-authentication barrier for SSH.
+#
+# A client must attempt connections to the configured port sequence in order
+# before UFW will open SSH access from that source IP. knockd watches at the
+# raw packet level (libpcap) — the knock ports need not be open in UFW.
+#
+# Keep this file and its contents confidential. The knock sequence is a shared
+# secret: anyone who reads this file can knock themselves in. Mode 0600 (set
+# by Ansible) prevents non-root users from reading it.
+#
+# Client command (install `knock` package on the client machine):
+#   Open SSH:  knock {{ server_hostname }} {{ port_knocking_sequence | join(' ') }}
+#   Close SSH: knock {{ server_hostname }} {{ port_knocking_sequence | reverse | list | join(' ') }}
+
+[options]
+    logfile   = /var/log/knockd.log
+    # Use the primary network interface. Overridable via port_knocking_interface
+    # in group_vars/all/advanced.yml. Necessary when the server has multiple
+    # interfaces and the public internet arrives on a non-default one.
+    interface = {{ port_knocking_interface | default(ansible_default_ipv4.interface, true) }}
+
+# =============================================================================
+# Open sequence — grants SSH access to the source IP
+# =============================================================================
+#
+# Sequence: {{ port_knocking_sequence | join(' → ') }}
+# Window:   {{ port_knocking_seq_timeout }}s — all three ports must be knocked
+#           within this window. If the window expires mid-sequence, the client
+#           must start the sequence from the first port again.
+#
+[openSSH]
+    sequence      = {{ port_knocking_sequence | join(',') }}
+    seq_timeout   = {{ port_knocking_seq_timeout }}
+    start_command = /usr/sbin/ufw allow from %IP% to any port {{ ssh_port }} proto tcp
+{% if port_knocking_autoclose_seconds | int > 0 %}
+    # cmd_timeout: {{ port_knocking_autoclose_seconds }}s after start_command succeeds,
+    # stop_command is run automatically. This limits the exposure window — even if
+    # the operator forgets to knock the close sequence, the rule expires.
+    cmd_timeout   = {{ port_knocking_autoclose_seconds }}
+    stop_command  = /usr/sbin/ufw delete allow from %IP% to any port {{ ssh_port }} proto tcp
+{% endif %}
+    tcpflags      = syn
+    # tcpflags = syn — match only the initial SYN packet (connection attempt),
+    # not SYNACK or established-connection packets. This is the standard mode for
+    # port knocking: the client does not need to complete a TCP handshake, just
+    # send the initial SYN to each port in sequence.
+
+{% if port_knocking_autoclose_seconds | int == 0 %}
+# =============================================================================
+# Close sequence — revokes SSH access from the source IP
+# =============================================================================
+#
+# Knock the reverse of the open sequence to close SSH access.
+# Sequence: {{ port_knocking_sequence | reverse | list | join(' → ') }}
+#
+# When port_knocking_autoclose_seconds > 0, this section is omitted because
+# access is revoked automatically by cmd_timeout.
+#
+[closeSSH]
+    sequence    = {{ port_knocking_sequence | reverse | list | join(',') }}
+    seq_timeout = {{ port_knocking_seq_timeout }}
+    command     = /usr/sbin/ufw delete allow from %IP% to any port {{ ssh_port }} proto tcp
+    tcpflags    = syn
+
+{% endif %}

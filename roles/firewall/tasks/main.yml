@@ -168,6 +168,11 @@
     port: "{{ ssh_port | string }}"
     proto: tcp
     comment: "SSH (rate-limited — auto-bans IPs exceeding 6 connections/30s)"
+  when: not (port_knocking_enabled | default(false) | bool)
+  # Skipped when port_knocking_enabled: true — the knockd role manages SSH
+  # access dynamically via per-IP UFW rules. A public allow rule here would
+  # defeat port knocking by leaving SSH reachable without the knock sequence.
+  #
   # UFW's built-in rate limit: after 6 new TCP connections from the same source
   # IP within a 30-second window, UFW inserts a temporary DROP rule for that IP.
   # This stops credential-stuffing bots without requiring fail2ban for SSH.
@@ -196,6 +201,12 @@
   loop: "{{ ufw_allowed_ports }}"
   loop_control:
     label: "{{ item.comment | default(item.port | string) }}"
+  when: not (port_knocking_enabled | default(false) | bool and item.port | string == ssh_port | string)
+  # Skip the SSH entry from ufw_allowed_ports when port_knocking_enabled: true.
+  # The SSH port in ufw_allowed_ports defaults to the ssh_port value; letting it
+  # through here would open SSH publicly and defeat port knocking.
+  # Non-SSH ports (80, 443, etc.) in ufw_allowed_ports are always processed.
+  #
   # community.general.ufw is idempotent: re-running with the same rule is a
   # no-op. Adding a duplicate rule does not create duplicate iptables entries.
 

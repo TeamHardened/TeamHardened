@@ -1,0 +1,171 @@
+---
+# =============================================================================
+# Role: knockd — optional port knocking (pre-authentication barrier for SSH)
+#
+# Port knocking closes the SSH port to the public internet and requires a
+# client to attempt connections to a secret sequence of closed ports before
+# UFW grants that source IP access to SSH. An attacker with no knowledge of
+# the sequence sees no open port and cannot begin an attack.
+#
+# Security model — what it adds and what it does not replace:
+#   Adds:     Reduces attack surface — automated SSH scanners and credential-
+#             stuffing bots never reach sshd because the port is closed.
+#   Does not: Replace SSH key authentication, TOTP 2FA, or fail2ban. Port
+#             knocking is obscurity on top of cryptographic access control,
+#             not a substitute for it. An attacker who intercepts the knock
+#             sequence and the source IP can replay it — use short auto-close
+#             windows (port_knocking_autoclose_seconds) and TLS-encrypted
+#             knock clients (knockd supports TCP/UDP, not TLS; use Tailscale
+#             as the overlay for a higher-assurance alternative).
+#
+# How it works:
+#   1. The firewall role skips the public SSH rule when port_knocking_enabled: true
+#   2. knockd listens at the raw packet level (libpcap) on all closed ports
+#   3. When the configured sequence of SYN packets arrives from one source IP,
+#      knockd runs `ufw allow from <IP> to any port <ssh_port>` to grant access
+#   4. After port_knocking_autoclose_seconds, that rule is automatically removed
+#      (or the operator knocks the reverse sequence to close manually)
+#
+# This role always runs so that it can handle both the enable and disable paths
+# without requiring a manual cleanup step when port_knocking_enabled: false.
+# =============================================================================
+
+# =============================================================================
+# Enable path
+# =============================================================================
+
+- name: Install knockd (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: knockd
+    state: present
+    update_cache: false
+  when:
+    - port_knocking_enabled | bool
+    - ansible_os_family == 'Debian'
+
+# EPEL is enabled by the firewall role for RHEL/Rocky/AlmaLinux.
+# The 'knock' package in EPEL 9 ships /usr/sbin/knockd (both client and server).
+- name: Install knockd (RHEL/Rocky/AlmaLinux — from EPEL)
+  ansible.builtin.dnf:
+    name: knock
+    state: present
+  when:
+    - port_knocking_enabled | bool
+    - ansible_os_family == 'RedHat'
+
+# On openSUSE, knockd may require the 'security:tools' OBS repository if it is
+# not present in the standard oss/non-oss channels. If this task fails, add
+# the repository manually then re-run:
+#   zypper addrepo https://download.opensuse.org/repositories/security:tools/openSUSE_Leap_16.0/ security-tools
+#   zypper install knockd
+- name: Install knockd (openSUSE Leap)
+  community.general.zypper:
+    name: knockd
+    state: present
+  when:
+    - port_knocking_enabled | bool
+    - ansible_os_family == 'Suse'
+
+- name: Deploy knockd configuration
+  ansible.builtin.template:
+    src: knockd.conf.j2
+    dest: /etc/knockd.conf
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Restart knockd
+  when: port_knocking_enabled | bool
+  # mode 0600 — /etc/knockd.conf contains the knock sequence, which is a
+  # shared secret. A world-readable config lets any local user read the
+  # sequence and knock themselves in without a network interception.
+
+# On Debian/Ubuntu, the knockd systemd unit sources /etc/default/knockd.
+# START_KNOCKD=0 (the package default) causes the service to exit immediately.
+- name: Enable knockd daemon in /etc/default/knockd (Debian/Ubuntu)
+  ansible.builtin.lineinfile:
+    path: /etc/default/knockd
+    regexp: '^START_KNOCKD='
+    line: 'START_KNOCKD=1'
+    create: false
+  notify: Restart knockd
+  when:
+    - port_knocking_enabled | bool
+    - ansible_os_family == 'Debian'
+
+# Remove the public SSH UFW rules defensively. The firewall role skips these
+# rules when port_knocking_enabled: true (checked via group_vars), but this
+# task handles any stale rules from a previous run with port knocking disabled.
+#
+# failed_when: false — acceptable if the rule does not exist (e.g., the
+# firewall role correctly skipped it because port knocking was already enabled).
+- name: Remove public SSH rate-limit UFW rule (knockd manages SSH dynamically)
+  community.general.ufw:
+    rule: limit
+    port: "{{ ssh_port | string }}"
+    proto: tcp
+    delete: true
+  when: port_knocking_enabled | bool
+  failed_when: false
+
+- name: Remove public SSH allow UFW rule (knockd manages SSH dynamically)
+  community.general.ufw:
+    rule: allow
+    port: "{{ ssh_port | string }}"
+    proto: tcp
+    delete: true
+  when: port_knocking_enabled | bool
+  failed_when: false
+
+- name: Start and enable knockd service
+  ansible.builtin.systemd:
+    name: knockd
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: port_knocking_enabled | bool
+
+- name: Display port knocking usage instructions
+  ansible.builtin.debug:
+    msg:
+      - "Port knocking is ENABLED — SSH is closed to the public internet."
+      - ""
+      - "  Open SSH:   knock {{ server_hostname }} {{ port_knocking_sequence | join(' ') }}"
+      - "  Close SSH:  knock {{ server_hostname }} {{ port_knocking_sequence | reverse | list | join(' ') }}"
+      - ""
+      - "  Install knock client:"
+      - "    Debian/Ubuntu:        apt install knockd"
+      - "    RHEL/Rocky/AlmaLinux: dnf install knock"
+      - "    macOS:                brew install knock"
+      - "    Windows:              https://www.zeroflux.org/projects/knock"
+      - ""
+      - "  Knock sequence (keep secret): {{ port_knocking_sequence | join(' → ') }}"
+  when: port_knocking_enabled | bool
+
+- name: Display port knocking auto-close window
+  ansible.builtin.debug:
+    msg: "  Auto-close: SSH access revoked automatically after {{ port_knocking_autoclose_seconds }}s"
+  when:
+    - port_knocking_enabled | bool
+    - port_knocking_autoclose_seconds | int > 0
+
+# =============================================================================
+# Disable path — stop knockd and let the firewall role's SSH rule take effect
+# =============================================================================
+
+- name: Check if knockd binary is installed (disable path)
+  ansible.builtin.stat:
+    path: /usr/sbin/knockd
+  register: _knockd_bin
+  when: not (port_knocking_enabled | bool)
+
+- name: Stop and disable knockd service (port knocking disabled)
+  ansible.builtin.systemd:
+    name: knockd
+    state: stopped
+    enabled: false
+  when:
+    - not (port_knocking_enabled | bool)
+    - _knockd_bin.stat.exists | default(false)
+  # The firewall role runs before this role and has already re-added the public
+  # SSH rate-limit rule, so SSH access is restored before knockd is stopped.
+  failed_when: false

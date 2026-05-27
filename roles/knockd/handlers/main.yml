@@ -1,0 +1,9 @@
+---
+- name: Restart knockd
+  ansible.builtin.systemd:
+    name: knockd
+    state: restarted
+    daemon_reload: true
+  when: port_knocking_enabled | bool
+  # Guard: only restart if actually enabled. A template change while
+  # port_knocking_enabled: false should not attempt to restart a stopped service.

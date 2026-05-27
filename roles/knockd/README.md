@@ -1,0 +1,115 @@
+# knockd — Port Knocking Pre-Authentication for SSH
+
+Port knocking adds a secret challenge layer in front of SSH. The SSH port is kept closed on the public internet; a client must attempt connections to a secret sequence of closed ports in order before `knockd` opens SSH access for that source IP.
+
+## What it does
+
+1. `knockd` listens on the network interface at the raw packet level (libpcap), watching all ports without opening any of them.
+2. The SSH UFW rule is removed — the SSH port appears closed to the world.
+3. When `knockd` sees a SYN packet to port A, then port B, then port C (in order, within the timeout window), from the same source IP, it runs:
+   ```
+   ufw allow from <source_IP> to any port <ssh_port> proto tcp
+   ```
+4. After the configured auto-close window (or upon receiving the reverse knock sequence), the rule is removed.
+
+## What threat it addresses
+
+**Automated SSH scanners and credential-stuffing bots** — these tools scan for open SSH ports and attempt logins at high volume. With port knocking, `nmap` and similar scanners see a closed SSH port. The bots stop there; they never reach `sshd`.
+
+**Targeted attackers who know your SSH port** — port knocking does not protect against an attacker who intercepts network traffic and observes the knock sequence. It is obscurity on top of cryptographic access control, not a replacement for it. SSH key authentication and TOTP 2FA remain essential.
+
+## What it does NOT replace
+
+- **SSH public key authentication** — still required; knockd only controls firewall access
+- **TOTP 2FA** — still enforced by `sshd` after knockd opens the port
+- **fail2ban** — still monitors `sshd` logs for repeated failures (belt-and-suspenders)
+
+Consider using **Tailscale** (`tailscale_enabled: true`) as a higher-assurance alternative: WireGuard encryption protects the knock equivalent, and mutual authentication happens at the network layer rather than relying on traffic analysis by an observer.
+
+## Variables
+
+### features.yml
+
+| Variable | Default | Description |
+|---|---|---|
+| `port_knocking_enabled` | `false` | Enable or disable port knocking |
+| `port_knocking_sequence` | `[7000, 8000, 9000]` | Three-port knock sequence. **Change this before deploy.** |
+
+### advanced.yml
+
+| Variable | Default | Description |
+|---|---|---|
+| `port_knocking_seq_timeout` | `15` | Seconds to complete the sequence. All three ports must be knocked within this window. |
+| `port_knocking_autoclose_seconds` | `30` | Seconds before the per-IP UFW rule is automatically revoked. Set to `0` to disable auto-close (requires manual reverse knock to close). |
+| `port_knocking_interface` | `""` | Network interface to monitor. Empty string auto-detects from `ansible_default_ipv4.interface`. Override for multi-homed servers. |
+
+## Choosing a sequence
+
+Pick three ports that are:
+- **Not assigned to running services** — a port your server already uses will not produce a clean SYN to `knockd`.
+- **Not in the common port list** — avoid ports 80, 443, 8080, 8443, 3306, 5432 that scanners probe routinely.
+- **Not obviously sequential** — `1234, 1235, 1236` is weaker than `47291, 12039, 55847`.
+- **Below 65535** — valid TCP port range.
+
+Generate a random sequence:
+```bash
+python3 -c "import random; print(random.sample(range(1024, 65535), 3))"
+```
+
+## Client usage
+
+Install the `knock` client:
+
+| Platform | Command |
+|---|---|
+| Debian/Ubuntu | `apt install knockd` |
+| RHEL/Rocky/AlmaLinux | `dnf install knock` |
+| macOS | `brew install knock` |
+| Windows | Download from https://www.zeroflux.org/projects/knock |
+
+Open SSH access from your current IP:
+```bash
+knock your-server.example.com 7000 8000 9000
+ssh -p 2222 admin1@your-server.example.com
+```
+
+Close SSH access when done:
+```bash
+knock your-server.example.com 9000 8000 7000
+```
+
+If `port_knocking_autoclose_seconds > 0`, the rule closes automatically — the close knock is still available for early revocation.
+
+## Firewall interaction
+
+When `port_knocking_enabled: true`, the firewall role skips the public SSH `limit` and `allow` rules. `knockd` adds and removes per-IP rules dynamically:
+
+```
+# After successful knock from 203.0.113.5:
+ufw allow from 203.0.113.5 to any port 2222 proto tcp
+
+# After close knock or auto-close timeout:
+ufw delete allow from 203.0.113.5 to any port 2222 proto tcp
+```
+
+These dynamic rules do not appear in `group_vars` and are not idempotent across playbook runs — they are transient access grants, not permanent firewall configuration.
+
+## Re-running the playbook while locked out
+
+If you re-run the playbook from a host that has not knocked:
+
+1. Use an existing SSH session to knock on the server itself: `knock localhost 7000 8000 9000`
+2. Or add your workstation IP to the `fail2ban_ignoreip` list and temporarily disable port knocking (`port_knocking_enabled: false`) to regain access via the Ansible runner.
+3. Use out-of-band console access (cloud provider console, IPMI) to temporarily allow SSH.
+
+**Always test a new knock sequence from a second terminal before closing your current SSH session.**
+
+## Disabling port knocking
+
+Set `port_knocking_enabled: false` and re-run the playbook:
+
+```bash
+ansible-playbook playbook.yml --ask-vault-pass
+```
+
+The firewall role re-adds the public SSH rate-limit rule, and the knockd role stops the `knockd` service. No manual UFW cleanup is required.

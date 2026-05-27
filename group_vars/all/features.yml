@@ -218,6 +218,36 @@ gui_open_remote_port: false    # Keep false — access via SSH tunnel or Tailsca
 gui_display_manager: false     # Only for physical workstations with a local monitor
 
 # -----------------------------------------------------------------------------
+# Port knocking — pre-authentication barrier for SSH
+#
+# When enabled, the SSH port is closed to the public internet. A client must
+# attempt connections to the three ports below (in order, within the timeout)
+# before UFW opens SSH access from that source IP. Automated SSH scanners and
+# bots cannot reach sshd because they see no open port.
+#
+# Port knocking adds obscurity on top of key-based auth and TOTP 2FA — it does
+# not replace them. Use Tailscale (tailscale_enabled: true) for a higher-
+# assurance alternative that uses WireGuard encryption and mutual authentication.
+#
+# Client: install `knock` (Linux/macOS) or download for Windows.
+#   Open SSH:  knock your-server.example.com 7000 8000 9000
+#   Close SSH: knock your-server.example.com 9000 8000 7000
+#
+# WARNING: choose a non-obvious sequence before deploying. The default values
+# below are public examples — any attacker who reads this file can use them.
+# Generate a random sequence: python3 -c "import random; print(random.sample(range(1024, 65535), 3))"
+#
+# See roles/knockd/README.md for full client setup, security tradeoffs, and
+# lockout recovery instructions.
+# -----------------------------------------------------------------------------
+port_knocking_enabled: false
+
+port_knocking_sequence:    # ← CHANGE THESE before enabling
+  - 7000
+  - 8000
+  - 9000
+
+# -----------------------------------------------------------------------------
 # Snort home network
 #
 # Set to your server's public IP (/32) or trusted CIDR if you have one.
