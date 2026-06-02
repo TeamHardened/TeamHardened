@@ -94,13 +94,44 @@ ufw delete allow from 203.0.113.5 to any port 2222 proto tcp
 
 These dynamic rules do not appear in `group_vars` and are not idempotent across playbook runs — they are transient access grants, not permanent firewall configuration.
 
-## Re-running the playbook while locked out
+## Running Ansible against a port-knocking host
 
-If you re-run the playbook from a host that has not knocked:
+Ansible connects via SSH, so it faces the same closed port as any other client. There are two clean approaches:
 
-1. Use an existing SSH session to knock on the server itself: `knock localhost 7000 8000 9000`
-2. Or add your workstation IP to the `fail2ban_ignoreip` list and temporarily disable port knocking (`port_knocking_enabled: false`) to regain access via the Ansible runner.
-3. Use out-of-band console access (cloud provider console, IPMI) to temporarily allow SSH.
+### Recommended: Tailscale alongside port knocking
+
+Enable both `tailscale_enabled: true` and `port_knocking_enabled: true`. Point Ansible at the host's Tailscale IP (`100.x.x.x`) in your inventory:
+
+```ini
+# inventory/hosts.ini
+[all]
+myserver ansible_host=100.x.x.x ansible_port=2222
+```
+
+Tailscale traffic arrives on `tailscale0`, a separate interface from the one knockd monitors. The UFW `tailscale0` allow rules are permanent and unaffected by port knocking, so Ansible connects without ever needing to knock. This is the intended pairing.
+
+### Without Tailscale: knock before running the playbook
+
+Use the provided wrapper script, which knocks, waits briefly for UFW to update, then runs the playbook:
+
+```bash
+scripts/ansible-knock.sh [ansible-playbook arguments]
+
+# Example:
+scripts/ansible-knock.sh playbook.yml --ask-vault-pass
+```
+
+The script reads the knock sequence and server hostname from `group_vars/all`. Once Ansible's SSH session is established, iptables state tracking keeps it alive regardless of the auto-close window — the playbook runs to completion even if the per-IP rule expires mid-run.
+
+Increase `port_knocking_autoclose_seconds` if Ansible's initial connection is slow (e.g. on high-latency links). The default 30 seconds is ample for most connections.
+
+## Recovering from lockout
+
+If you cannot connect and cannot knock:
+
+1. Use an existing SSH session to knock from the server itself: `knock localhost 7000 8000 9000`
+2. Use out-of-band console access (cloud provider console, IPMI) to temporarily allow SSH.
+3. Set `port_knocking_enabled: false` and re-run via an already-open session or console — the firewall role restores the public SSH rule automatically.
 
 **Always test a new knock sequence from a second terminal before closing your current SSH session.**
 

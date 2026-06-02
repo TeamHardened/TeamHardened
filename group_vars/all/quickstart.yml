@@ -71,7 +71,6 @@ ssh_port: 22
 
 admin_group: admins
 docker_projects_group: docker-projects
-admin_uid_start: 1001
 
 admin_users:                            # ← CHANGE THIS
   - name: admin1
@@ -119,7 +118,7 @@ alert_smtp_tls: starttls      # starttls | ssl | none
 #
 # For CI/CD: ansible-playbook playbook.yml -e container_mode=compose
 # -----------------------------------------------------------------------------
-container_mode: compose    # ← CHANGE THIS: compose | swarm | kubernetes | none
+# container_mode: compose    # Uncomment and set to suppress the interactive prompt
 
 # Swarm only: set swarm_role and add join tokens to vault/secrets.yml.
 swarm_role: manager    # manager | worker

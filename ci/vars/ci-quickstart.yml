@@ -33,10 +33,6 @@ admin_group: admins
 # The Docker projects group (used by users role).
 docker_projects_group: docker-projects
 
-# Starting UID for admin accounts. Fixed UIDs ensure consistent file ownership
-# in tests. 1001 matches the default in quickstart.yml.
-admin_uid_start: 1001
-
 # A single synthetic admin user for CI testing.
 # The SSH key is obviously fake (NotReal suffix) and will never authenticate
 # against any real server. It satisfies the users role's key deployment task

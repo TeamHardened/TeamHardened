@@ -25,7 +25,6 @@
     # --- Admin accounts ---
     admin_group: admins
     docker_projects_group: docker-projects
-    admin_uid_start: 1001
     admin_users:
       - name: testadmin
         uid: 1001

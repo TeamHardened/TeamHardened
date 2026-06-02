@@ -6,6 +6,9 @@
 *.retry
 .facts_cache/
 
+# Interactive-prompt responses (contains real hostnames, emails, SSH keys)
+group_vars/all/z_saved.yml
+
 # Vault password files (if ever placed at project root)
 .vault-pass
 *.vault-pass

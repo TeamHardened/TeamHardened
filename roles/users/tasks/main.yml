@@ -48,7 +48,7 @@
     that: item.uid is defined
     fail_msg: >-
       admin_users entry '{{ item.name }}' is missing a required 'uid' field.
-      Set a unique uid ({{ admin_uid_start }}–{{ admin_uid_start + 49 }})
+      Set a unique uid in the reserved range (1001–1049)
       and never change it after the account is created.
   loop: "{{ admin_users }}"
   loop_control:
