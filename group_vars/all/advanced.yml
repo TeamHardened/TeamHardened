@@ -334,7 +334,7 @@ sysctl_hardening: true
 # Unattended upgrades
 # =============================================================================
 
-unattended_upgrades_email: "{{ alert_email }}"
+unattended_upgrades_email: "{{ alert_email_ops }}"
 unattended_upgrades_reboot: false              # Enable only during maintenance windows
 unattended_upgrades_reboot_time: "04:00"
 

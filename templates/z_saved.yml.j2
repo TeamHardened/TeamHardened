@@ -12,9 +12,6 @@ server_hostname: "{{ server_hostname }}"
 {% if server_timezone != "UTC" %}
 server_timezone: "{{ server_timezone }}"
 {% endif %}
-{% if alert_email != "admin@example.com" %}
-alert_email: "{{ alert_email }}"
-{% endif %}
 {% if from_email != "server@example.com" %}
 from_email: "{{ from_email }}"
 {% endif %}
@@ -29,7 +26,7 @@ alert_smtp_tls: "{{ alert_smtp_tls }}"
 {% if container_mode is defined %}
 container_mode: "{{ container_mode }}"
 {% endif %}
-{% set _active = admin_users | rejectattr('suspended', 'equalto', true) | list %}
+{% set _active = admin_users | rejectattr('suspended', 'string') | list %}
 {% if _active | rejectattr('name', 'match', '^(admin\d+|former-admin)$') | list | length > 0
    or _active | rejectattr('ssh_public_key', 'search', '@workstation') | list | length > 0 %}
 admin_users:

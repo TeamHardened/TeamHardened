@@ -45,9 +45,25 @@ ssh_port: 22
 #
 # uid — required, unique, never reused or changed after creation. Fixed UIDs
 #   ensure consistent file ownership on cluster nodes. Reserve 1001–1049.
+#   Never reassign a UID that has ever appeared here, even after an account is
+#   suspended or removed — the new person would inherit file ownership of every
+#   file the old admin created, including audit logs.
 #
-# suspended — set true to lock a departing admin without deleting the account.
+# added — ISO date the account was created (YYYY-MM-DD). Immutable audit record.
+#
+# suspended — departure date (YYYY-MM-DD) to lock a departing admin without
+#   deleting the account. Leave blank (or omit) for active admins.
 #   Preserves file ownership audit trails on shared storage.
+#
+# email — alert delivery address for this admin. Omit to receive no email
+#   alerts for this account.
+#
+# alert_level — controls which alerts are sent to this admin's email address.
+#   Ignored when email is omitted.
+#     security  — security events: intrusion detection, malware, file-integrity
+#                 changes, fail2ban bans, CVE advisories
+#     all       — security events plus operational notices: package upgrade
+#                 reports, Docker update summaries, Logwatch digests
 #
 # ssh_public_key — paste the full contents of ~/.ssh/id_ed25519.pub (or the
 #   equivalent for your key type). Valid key types:
@@ -57,46 +73,45 @@ ssh_port: 22
 #     sk-ssh-ed25519@openssh.com  (hardware security key, e.g. YubiKey)
 # -----------------------------------------------------------------------------
 
-# UID registry — update this table whenever an admin is added, suspended, or
-# removed. Never reassign a UID that has appeared in this table, even after
-# the account is suspended or removed. If UID 1002 is later assigned to a new
-# person, that new person would own every file the old admin created —
-# including audit logs, making forensic reconstruction unreliable.
-#
-# UID  | Name              | Status    | Added      | Departed
-# -----+-------------------+-----------+------------+----------
-# 1001 | admin1            | active    | YYYY-MM-DD |
-#
-# Next available UID: 1002
-
 admin_group: admins
 docker_projects_group: docker-projects
 
+# Next available UID: 1002
 admin_users:                            # ← CHANGE THIS
   - name: admin1
     uid: 1001
     comment: "Primary Administrator"
+    added: "YYYY-MM-DD"
+    suspended:
+    email: "admin1@example.com"         # ← CHANGE THIS
+    alert_level: all
     ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... admin1@workstation"
   # - name: admin2
   #   uid: 1002
   #   comment: "Secondary Administrator"
+  #   added: "YYYY-MM-DD"
+  #   suspended:
+  #   email: "admin2@example.com"
+  #   alert_level: security
   #   ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... admin2@workstation"
   # - name: former-admin
   #   uid: 1003
-  #   comment: "Former Administrator — departed 2026-04-01"
+  #   comment: "Former Administrator"
+  #   added: "YYYY-MM-DD"
+  #   suspended: "2026-04-01"
+  #   email: "former-admin@example.com"
   #   ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... former@workstation"
-  #   suspended: true
 
 # -----------------------------------------------------------------------------
 # Security alert email
 #
 # Security tools (auditd, AIDE, fail2ban, ClamAV, Logwatch) send alerts to
-# root, which is aliased to alert_email. nullmailer relays through the chosen
-# SMTP provider. Set credentials in vault/secrets.yml.
+# root, which nullmailer aliases to each admin's email address based on their
+# alert_level (configured in admin_users above). Set relay credentials in
+# vault/secrets.yml.
 #
 # Providers: gmail | outlook | fastmail | protonmail | custom
 # -----------------------------------------------------------------------------
-alert_email: "admin@example.com"        # ← CHANGE THIS — where alerts are delivered
 from_email: "server@example.com"        # ← CHANGE THIS — must match SMTP provider rules
 alert_email_subject_prefix: "[SERVER]"
 
@@ -118,7 +133,7 @@ alert_smtp_tls: starttls      # starttls | ssl | none
 #
 # For CI/CD: ansible-playbook playbook.yml -e container_mode=compose
 # -----------------------------------------------------------------------------
-# container_mode: compose    # Uncomment and set to suppress the interactive prompt
+container_mode: compose    # compose | swarm | kubernetes | none
 
 # Swarm only: set swarm_role and add join tokens to vault/secrets.yml.
 swarm_role: manager    # manager | worker
