@@ -12,7 +12,7 @@
       bunkerweb_enabled: true requires container_mode to be 'compose' or 'swarm'.
       Current value: '{{ container_mode }}'.
       For Kubernetes, use an Ingress Controller (NGINX Ingress, Istio, etc.) instead.
-      Set container_mode in group_vars/all.yml.
+      Set container_mode in group_vars/all.yml .
 
 - name: Assert at least one server name is defined
   ansible.builtin.assert:
@@ -28,7 +28,7 @@
       - vault_bunkerweb_le_email | length > 0
     fail_msg: >-
       bunkerweb_auto_lets_encrypt: true requires vault_bunkerweb_le_email to be
-      set in vault/secrets.yml. Add: vault_bunkerweb_le_email: "you@example.com"
+      set in vault/secrets.yml . Add: vault_bunkerweb_le_email: "you@example.com"
   when: bunkerweb_auto_lets_encrypt | bool
 
 - name: Assert UI credentials are set (required when bunkerweb_ui_enabled: true)
@@ -40,7 +40,7 @@
       - vault_bunkerweb_ui_password | length > 0
     fail_msg: >-
       bunkerweb_ui_enabled: true requires vault_bunkerweb_ui_user and
-      vault_bunkerweb_ui_password to be set in vault/secrets.yml.
+      vault_bunkerweb_ui_password to be set in vault/secrets.yml .
   when: bunkerweb_ui_enabled | bool
 
 - name: Assert CrowdSec API key is set (required when bunkerweb_use_crowdsec: true)
@@ -50,7 +50,7 @@
       - vault_bunkerweb_crowdsec_api_key | length > 0
     fail_msg: >-
       bunkerweb_use_crowdsec: true requires vault_bunkerweb_crowdsec_api_key to
-      be set in vault/secrets.yml. Obtain a key at https://app.crowdsec.net/
+      be set in vault/secrets.yml . Obtain a key at https://app.crowdsec.net/
   when: bunkerweb_use_crowdsec | bool
 
 - name: Warn if paranoia level is above 1 (expect false positives)

@@ -245,7 +245,7 @@ TCPKeepAlive no
 # implementation in mainline releases (as of 2026). When support lands, update
 # this line to a hybrid scheme that falls back gracefully:
 #   KexAlgorithms mlkem768x25519-sha256,curve25519-sha256,...
-# Track: https://www.openssh.com/releasenotes.html and PQC_ROADMAP.md.
+# Track: https://www.openssh.com/releasenotes.html and PQC_ROADMAP.md .
 KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512
 
 # Symmetric encryption ciphers. Only AEAD (authenticated encryption with
@@ -370,7 +370,7 @@ AcceptEnv LANG LC_*
 
 {% if tailscale_ssh | bool %}
 # --- Tailscale SSH note -------------------------------------------------------
-# tailscale_ssh is enabled in group_vars/all.yml. When a client connects via
+# tailscale_ssh is enabled in group_vars/all.yml . When a client connects via
 # the Tailscale interface (tailscale0), Tailscale's daemon intercepts the
 # connection and handles authentication using your Tailscale identity provider
 # (Google, GitHub, etc.) and ACL policy — instead of the SSH key + TOTP flow

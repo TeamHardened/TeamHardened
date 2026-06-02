@@ -19,7 +19,7 @@
 [options]
     logfile   = /var/log/knockd.log
     # Use the primary network interface. Overridable via port_knocking_interface
-    # in group_vars/all/advanced.yml. Necessary when the server has multiple
+    # in group_vars/all/advanced.yml . Necessary when the server has multiple
     # interfaces and the public internet arrives on a non-default one.
     interface = {{ port_knocking_interface | default(ansible_default_ipv4.interface, true) }}
 

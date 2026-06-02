@@ -4,7 +4,7 @@
 #
 # Restic encrypts all data client-side before it leaves the host. The backup
 # repository is cryptographically opaque: a compromised destination server
-# cannot read any backup data without the passphrase stored in vault/secrets.yml.
+# cannot read any backup data without the passphrase stored in vault/secrets.yml .
 #
 # Set backup_enabled: true in group_vars/all.yml to activate this role.
 # Safe to leave disabled — it is off by default so new hosts are not silently
@@ -20,7 +20,7 @@
     that: backup_restic_repo | length > 0
     fail_msg: >-
       backup_restic_repo is empty. Set it to a valid Restic repository URI in
-      group_vars/all.yml. Examples:
+      group_vars/all.yml . Examples:
         Local:  /mnt/backup-disk
         SFTP:   sftp:user@backup-host:/path/to/repo
         S3:     s3:s3.amazonaws.com/bucket-name

@@ -98,7 +98,7 @@ jobs:
   # Job 2: ansible-collections-audit
   #
   # Checks that installed Ansible Galaxy collections satisfy the minimum version
-  # constraints in requirements.yml, and warns if a newer major version is
+  # constraints in requirements.yml , and warns if a newer major version is
   # available (indicating a potential breaking change or security fix).
   #
   # This is an informational job — it does not fail CI on version differences
@@ -127,9 +127,9 @@ jobs:
         run: ansible-galaxy collection install -r requirements.yml
 
       - name: Audit installed collection versions
-        # List installed collections and compare against requirements.yml.
+        # List installed collections and compare against requirements.yml .
         # For each collection, print the installed version and the minimum
-        # required version from requirements.yml. Warns if the installed version
+        # required version from requirements.yml . Warns if the installed version
         # is at the minimum (no headroom for security patches without a version bump).
         shell: bash
         run: |

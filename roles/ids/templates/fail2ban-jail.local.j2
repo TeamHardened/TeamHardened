@@ -55,7 +55,7 @@ backend     = auto
 
 {% if fail2ban_send_email | bool %}
 # Send an alert email each time an IP is banned. Uses the mail-nullmailer
-# action defined in action.d/mail-nullmailer.conf, which routes through the
+# action defined in action.d/mail-nullmailer.conf , which routes through the
 # system `mail` command and nullmailer — no Sendmail dependency.
 #
 # %(action_mwl)s is the built-in compound action that bans + sends whois info

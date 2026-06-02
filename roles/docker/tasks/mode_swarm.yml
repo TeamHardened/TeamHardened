@@ -57,7 +57,7 @@
 # --- Worker path ---
 
 # Join an existing swarm as a worker. The vault_swarm_worker_token and
-# vault_swarm_manager_addr variables must be set in vault/secrets.yml.
+# vault_swarm_manager_addr variables must be set in vault/secrets.yml .
 # Obtain them from the manager: docker swarm join-token worker
 - name: Join Docker Swarm as worker
   community.docker.docker_swarm:

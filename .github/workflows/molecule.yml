@@ -64,7 +64,7 @@ jobs:
 
       - name: Run Molecule tests
         # working-directory points molecule at the scenario directory.
-        # molecule.yml, converge.yml, and verify.yml are all in molecule/<role>/.
+        # molecule.yml , converge.yml , and verify.yml are all in molecule/<role>/.
         # ANSIBLE_ROLES_PATH tells Ansible where to find roles/ so the converge
         # playbook can reference role: ssh and role: firewall by short name.
         # ANSIBLE_COLLECTIONS_PATH ensures collections installed in the previous

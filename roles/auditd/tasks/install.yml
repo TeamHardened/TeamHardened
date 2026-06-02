@@ -3,7 +3,7 @@
 # install.yml — Install auditd and audisp plugin packages
 #
 # Package names differ across OS families; the actual names are defined in
-# vars/Debian.yml, vars/RedHat.yml, and vars/Suse.yml loaded by main.yml.
+# vars/Debian.yml , vars/RedHat.yml , and vars/Suse.yml loaded by main.yml .
 #
 # Two packages are needed on all distros:
 #

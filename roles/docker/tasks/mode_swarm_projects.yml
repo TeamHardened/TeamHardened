@@ -24,7 +24,7 @@
 # =============================================================================
 # Section A: Shared setup — clone repos and set ownership on the manager.
 #
-# project_repos.yml is shared with mode_compose.yml. The apply: block injects
+# project_repos.yml is shared with mode_compose.yml . The apply: block injects
 # run_once: true and delegate_to: groups['all'][0] into every task, confining
 # all setup to the primary manager. Workers pull images from the registry
 # independently when Swarm schedules tasks; they do not need the compose files.
@@ -256,7 +256,7 @@
 # that monitors the Swarm cluster from the manager and does not need to be
 # distributed across nodes.
 #
-# compose_project_services.yml is shared with mode_compose.yml. The apply:
+# compose_project_services.yml is shared with mode_compose.yml . The apply:
 # block confines all tasks to the primary manager. The vars: block overrides
 # docker_projects so only sidecar entries are baked into the update script
 # and the per-project systemd service files.

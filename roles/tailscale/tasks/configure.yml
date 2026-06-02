@@ -56,7 +56,7 @@
 # issues a node key and registers this host in the tailnet. After this command
 # completes, the tailscale0 interface has a stable 100.x.x.x address.
 #
-# The command is built from the tailscale_* variables in group_vars/all.yml.
+# The command is built from the tailscale_* variables in group_vars/all.yml .
 # Optional flags (--advertise-tags, --advertise-exit-node, --accept-routes,
 # --ssh) are only included when the corresponding variable is truthy, keeping
 # the command clean and avoiding unintended flag side effects.
@@ -87,7 +87,7 @@
   # and any CI/CD pipeline that captures stdout. Treat auth keys like passwords.
   #
   # --login-server: only included when tailscale_login_server is set in
-  # features.yml. Omitting it uses Tailscale's default coordination server
+  # features.yml . Omitting it uses Tailscale's default coordination server
   # (login.tailscale.com). Setting it to a Headscale URL routes all coordination
   # traffic through the self-hosted server instead — the Tailscale client and
   # WireGuard protocol are unchanged; only the coordination backend differs.

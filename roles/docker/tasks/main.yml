@@ -16,7 +16,7 @@
 # =============================================================================
 
 # Load per-OS package names and repository URLs. Each family has a vars/ file
-# (Debian.yml, RedHat.yml, Suse.yml) that defines docker_packages,
+# (Debian.yml , RedHat.yml , Suse.yml) that defines docker_packages,
 # docker_old_packages, docker_repo_url, and docker_gpg_url.
 - name: Load OS-family-specific variables
   ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
@@ -161,7 +161,7 @@
 # Daemon hardening
 # The daemon.json template applies security settings to the Docker daemon
 # itself, independent of what individual containers do. Settings and their
-# threat models are documented in roles/docker/README.md.
+# threat models are documented in roles/docker/README.md .
 # =============================================================================
 
 - name: Create /etc/docker directory

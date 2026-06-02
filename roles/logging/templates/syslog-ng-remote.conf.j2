@@ -4,7 +4,7 @@
 #
 # Configures syslog-ng to forward security-relevant log messages to a remote
 # syslog server over TLS. This file is deployed ONLY when syslog_remote_host
-# is set in group_vars/all.yml.
+# is set in group_vars/all.yml .
 #
 # Remote target : {{ syslog_remote_host }}:{{ syslog_remote_port }}
 # Mutual TLS    : {{ syslog_mtls_enabled | bool | string | lower }}
@@ -92,7 +92,7 @@ destination d_remote_syslog {
             # takes priority over throughput.
             reliable(yes)
 
-            # Directory for disk queue files. Created by syslog_ng.yml.
+            # Directory for disk queue files. Created by syslog_ng.yml .
             dir("{{ syslog_queue_dir }}")
         )
     );

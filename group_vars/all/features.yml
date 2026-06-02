@@ -3,8 +3,8 @@
 # FEATURES — flip a flag to true and fill in the section immediately below it.
 # Leave a feature false and its entire config block is irrelevant.
 #
-# Fine-grained tuning for every feature lives in advanced.yml.
-# Secrets go in vault/secrets.yml.
+# Fine-grained tuning for every feature lives in advanced.yml .
+# Secrets go in vault/secrets.yml .
 # =============================================================================
 
 # -----------------------------------------------------------------------------
@@ -26,18 +26,8 @@ docker_projects: []
   #   stack_name: myapp                  # Swarm stack name; defaults to name if omitted
 
 # -----------------------------------------------------------------------------
-# Storage replication
+# Storage replication between hosts is an advanced feature — see advanced.yml .
 # -----------------------------------------------------------------------------
-storage_enabled: false
-
-# Backend: glusterfs (Swarm) | longhorn (Kubernetes)
-# Defaults to glusterfs for swarm, longhorn for kubernetes when unset.
-# storage_mode: glusterfs
-
-# GlusterFS: storage_brick_base must point at a dedicated block device.
-# Using the OS disk risks data loss if it fills up. See advanced.yml for all
-# storage options (replica count, ports, volume definitions).
-# storage_brick_base: /data/gluster
 
 # -----------------------------------------------------------------------------
 # Encrypted backups (Restic)
@@ -52,7 +42,7 @@ backup_enabled: false
 backup_restic_repo: ""
   # Repository URI — choose one format below. Restic encrypts before data
   # leaves the host regardless of backend. Credentials for backends that
-  # require them go in vault/secrets.yml.
+  # require them go in vault/secrets.yml .
   #
   # AWS S3 (proprietary):
   #   "s3:s3.amazonaws.com/my-bucket"
@@ -106,7 +96,7 @@ backup_sources:
 #
 # Get a Tailscale auth key at: https://login.tailscale.com/admin/settings/keys
 # For Headscale: generate a pre-auth key in the Headscale admin UI or CLI.
-# Set vault_tailscale_authkey in vault/secrets.yml.
+# Set vault_tailscale_authkey in vault/secrets.yml .
 # -----------------------------------------------------------------------------
 tailscale_enabled: false
 
@@ -126,7 +116,7 @@ tailscale_login_server: ""
 # cannot destroy evidence by deleting local logs.
 #
 # CA certificate (and optionally client cert/key for mTLS) go in
-# vault/secrets.yml. See advanced.yml for mTLS and queue options.
+# vault/secrets.yml . See advanced.yml for mTLS and queue options.
 # -----------------------------------------------------------------------------
 syslog_remote_host: ""    # e.g. "syslog.example.com" — leave blank to disable
 syslog_remote_port: 6514  # RFC 5425 syslog-over-TLS port
@@ -184,8 +174,8 @@ sbom_scan_enabled: false
 # NGINX-based reverse proxy with OWASP ModSecurity CRS, automatic Let's
 # Encrypt TLS, rate limiting, and bot filtering.
 # Requires container_mode: compose or swarm. For Kubernetes use an Ingress
-# Controller. LE email and UI credentials go in vault/secrets.yml.
-# See roles/bunkerweb/README.md.
+# Controller. LE email and UI credentials go in vault/secrets.yml .
+# See roles/bunkerweb/README.md .
 # -----------------------------------------------------------------------------
 bunkerweb_enabled: false
 
@@ -219,7 +209,7 @@ monitoring_prometheus_allowed_ips: []
 # WARNING: a desktop environment increases attack surface. Only enable on
 # servers that genuinely require graphical administration.
 # Strongly recommended: use Tailscale for access rather than opening the
-# RDP/VNC port to the public internet. See roles/gui/README.md.
+# RDP/VNC port to the public internet. See roles/gui/README.md .
 # -----------------------------------------------------------------------------
 gui_enabled: false
 
@@ -288,7 +278,7 @@ snort_home_net: "any"
 #   the WAF). Entries here bypass WAF inspection.
 #
 # Create a tunnel at: https://one.dash.cloudflare.com/ → Networks → Tunnels
-# Set vault_cloudflared_tunnel_token in vault/secrets.yml.
+# Set vault_cloudflared_tunnel_token in vault/secrets.yml .
 # See roles/cloudflared/README.md for full setup instructions.
 # -----------------------------------------------------------------------------
 cloudflared_enabled: false

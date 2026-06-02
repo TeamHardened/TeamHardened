@@ -13,7 +13,7 @@
 # Pin the version with protonmail_bridge_version in group_vars/all.yml and
 # verify the filename format matches the release assets for that version.
 #
-# ONE-TIME INTERACTIVE SETUP IS REQUIRED after first install. See README.md.
+# ONE-TIME INTERACTIVE SETUP IS REQUIRED after first install. See README.md .
 # =============================================================================
 
 # Dedicated system user — the bridge runs unprivileged and stores its config,
@@ -44,7 +44,7 @@
 # Install the bridge package
 # The binary is expected at /usr/bin/proton-bridge after installation.
 # If a newer version changes this path, update the stat check and the
-# systemd ExecStart in templates/protonmail-bridge.service.j2.
+# systemd ExecStart in templates/protonmail-bridge.service.j2 .
 # =============================================================================
 
 - name: Check whether Proton Mail Bridge binary is already installed

@@ -31,18 +31,26 @@ docker_log_max_size: "50m"
 docker_log_max_file: "5"
 
 # =============================================================================
-# Storage — GlusterFS options
-# (only active when storage_enabled: true and storage_mode: glusterfs)
+# Storage replication
+# (replicated persistent volumes for Swarm and Kubernetes workloads)
 # =============================================================================
+
+# Enable replicated storage. Requires at least 2 inventory hosts.
+storage_enabled: false
+
+# Backend: glusterfs (Swarm) | longhorn (Kubernetes)
+# Defaults to glusterfs for swarm, longhorn for kubernetes when unset.
+storage_mode: glusterfs
+
+# --- GlusterFS ---------------------------------------------------------------
 
 # Where GlusterFS volumes are FUSE-mounted. Docker Swarm stacks bind-mount
 # subdirectories of this path into containers.
 storage_mount_base: /mnt/gluster
 
 # Where GlusterFS stores brick data on each node.
-# IMPORTANT for production: set this to a dedicated block device, not the OS
-# disk. A full OS disk is unrecoverable; a full brick is self-contained.
-# Can also be set in features.yml by uncommenting storage_brick_base there.
+# IMPORTANT: set this to a dedicated block device, not the OS disk.
+# A full OS disk is unrecoverable; a full brick is self-contained.
 storage_brick_base: /data/gluster
 
 # Replica count: copies maintained across nodes.
@@ -68,13 +76,10 @@ storage_volumes: []
 
 # GlusterFS TLS for management and data traffic. Not yet implemented — set false.
 # Post-quantum note: when implementing, use ML-DSA (NIST FIPS 204) or hybrid
-# RSA+Dilithium certificates. See PQC_ROADMAP.md.
+# RSA+Dilithium certificates. See PQC_ROADMAP.md .
 storage_tls_enabled: false
 
-# =============================================================================
-# Storage — Longhorn options
-# (only active when storage_enabled: true and storage_mode: longhorn)
-# =============================================================================
+# --- Longhorn ----------------------------------------------------------------
 
 # Longhorn Manager API and internal gRPC port range (node-to-node).
 # UFW restricts these to inventory peer IPs only.
@@ -398,7 +403,7 @@ log_rotate_keep: 52    # 52 weekly rotations = 1 year (satisfies PCI-DSS 10.7)
 syslog_remote_facilities: "auth,authpriv.*;kern.*;daemon.warn;daemon.err;local6.*;local4.*"
 
 # Mutual TLS: this host presents a client certificate to the remote server.
-# Requires vault_syslog_client_cert and vault_syslog_client_key in vault/secrets.yml.
+# Requires vault_syslog_client_cert and vault_syslog_client_key in vault/secrets.yml .
 syslog_mtls_enabled: false
 
 # Disk queue for syslog-ng when the remote server is unreachable.
@@ -488,11 +493,11 @@ bunkerweb_blacklist_countries: []
   # - "RU"
 
 # CrowdSec community threat feed integration. Requires a free CrowdSec account
-# and API key in vault/secrets.yml. Register at: https://app.crowdsec.net/
+# and API key in vault/secrets.yml . Register at: https://app.crowdsec.net/
 bunkerweb_use_crowdsec: false
 
 # Web UI (bound to 127.0.0.1 only — access via SSH tunnel or Tailscale).
-# Credentials go in vault/secrets.yml.
+# Credentials go in vault/secrets.yml .
 bunkerweb_ui_enabled: false
 bunkerweb_ui_port: 7000
 bunkerweb_ui_open_on_tailscale: true    # Reachable at http://100.x.x.x:7000 on tailnet

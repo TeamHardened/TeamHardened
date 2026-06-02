@@ -29,7 +29,7 @@
     DEBIAN_FRONTEND: noninteractive
 
 # Determine which network interface to monitor. If the operator has set
-# snort_interface in group_vars/all.yml, use that. Otherwise, fall back to
+# snort_interface in group_vars/all.yml , use that. Otherwise, fall back to
 # the interface Ansible detected as the default IPv4 route interface.
 # Using the wrong interface means Snort sees no traffic and generates no alerts.
 - name: Detect primary network interface for Snort

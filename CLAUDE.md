@@ -90,7 +90,7 @@ host/
 
 **Variable organization:** All configuration lives in `group_vars/all.yml`. Roles read variables from there; they do not define defaults that users are expected to change.
 
-**Template comments:** Jinja2 templates that generate security-sensitive config files (sshd_config, auditd rules, sysctl.conf, etc.) must include comments explaining each non-obvious setting and what attack it prevents.
+**Template comments:** Jinja2 templates that generate security-sensitive config files (sshd_config, auditd rules, sysctl.conf , etc.) must include comments explaining each non-obvious setting and what attack it prevents.
 
 **Task naming:** Task `name` fields should be clear, concise plain English descriptions of what is being done (e.g., `"Disable core dumps"`). Use inline comments in the task body to explain why and how.
 
@@ -108,7 +108,7 @@ Roles should be narrow in scope. Each role owns one concern:
 - `users` — admin accounts, SSH public keys, sudo configuration, shell environment
 - `ssh` — sshd_config hardening, mandatory TOTP/2FA
 - `firewall` — UFW rules (deny by default, allow only SSH initially)
-- `docker` — Docker CE install, hardened daemon.json, log rotation
+- `docker` — Docker CE install, hardened daemon.json , log rotation
 - `auditd` — syscall audit rules
 - `nullmailer` — outbound-only SMTP relay, disk-queued alert delivery
 - Additional hardening roles as needed (fail2ban, unattended-upgrades, mac, etc.)

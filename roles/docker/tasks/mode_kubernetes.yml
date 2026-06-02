@@ -45,7 +45,7 @@
     state: started
     enabled: true
 
-# Confirm the Docker daemon received iptables=false in daemon.json. If this
+# Confirm the Docker daemon received iptables=false in daemon.json . If this
 # fails, something has overridden the rendered daemon.json outside of Ansible.
 - name: Verify Docker daemon has iptables management disabled
   ansible.builtin.command: docker info --format '{{ "{{" }}.RuncVersion{{ "}}" }}'

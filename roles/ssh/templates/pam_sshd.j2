@@ -64,11 +64,11 @@ account include     system-auth
 
 # --- Session setup ------------------------------------------------------------
 
-# Set resource limits (ulimit) for the login session from /etc/security/limits.conf.
+# Set resource limits (ulimit) for the login session from /etc/security/limits.conf .
 # This prevents a single session from consuming unlimited memory or file descriptors.
 session required    pam_limits.so
 
-# Set environment variables from /etc/environment and /etc/security/pam_env.conf.
+# Set environment variables from /etc/environment and /etc/security/pam_env.conf .
 session required    pam_env.so
 
 # Session modules: mount user namespaces, run session scripts, etc.

@@ -64,7 +64,7 @@ jobs:
   # Job 2: yaml-lint
   #
   # Validates YAML structure across all files in the repository using the
-  # configuration in .yamllint.yml. Line-length violations are warnings;
+  # configuration in .yamllint.yml . Line-length violations are warnings;
   # structural issues (bad indentation, missing document-start) are errors.
   # ===========================================================================
   yaml-lint:

@@ -2,7 +2,7 @@
 # Deploy a fail2ban jail for RDP or VNC authentication failures.
 #
 # The jail config is a drop-in in /etc/fail2ban/jail.d/ so it does not modify
-# the ids role's jail.local. fail2ban reads all *.conf and *.local files in
+# the ids role's jail.local . fail2ban reads all *.conf and *.local files in
 # jail.d/ after jail.local — the drop-in is additive, not a replacement.
 #
 # Prerequisite: fail2ban must already be installed (by the ids role). This task

@@ -12,7 +12,7 @@
 #   Unified daemon means a single config language and a single place to
 #   manage log routing, filtering, and forwarding. The webhook role and
 #   the remote-forwarding config both add conf.d drop-ins that reference
-#   the standardised 's_system' source defined in syslog-ng.conf.j2.
+#   the standardised 's_system' source defined in syslog-ng.conf.j2 .
 # =============================================================================
 
 - name: Install syslog-ng

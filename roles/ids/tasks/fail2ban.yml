@@ -44,7 +44,7 @@
 
 # jail.local overrides the defaults in jail.conf (which is managed by the
 # package and should not be edited directly — package upgrades overwrite it).
-# All site-local customisation belongs in jail.local.
+# All site-local customisation belongs in jail.local .
 - name: Deploy fail2ban jail configuration
   ansible.builtin.template:
     src: fail2ban-jail.local.j2

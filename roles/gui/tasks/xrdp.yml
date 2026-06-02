@@ -18,7 +18,7 @@
 #
 # Migration path (when ready): replace `-newkey rsa:4096` with a post-quantum
 # or hybrid algorithm once OpenSSL + liboqs support stabilises (NIST FIPS 204
-# ML-DSA/Dilithium). See PQC_ROADMAP.md.
+# ML-DSA/Dilithium). See PQC_ROADMAP.md .
 - name: Generate self-signed TLS certificate for xrdp
   ansible.builtin.command:
     cmd: >-

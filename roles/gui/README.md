@@ -134,7 +134,7 @@ vncpasswd
 1. **Tailscale-first access**: keep `gui_open_remote_port: false` and `tailscale_enabled: true`. xrdp is never reachable from the public internet — only from authenticated Tailscale peers.
 2. **TLS mandatory on xrdp**: `security_layer=tls`, `crypt_level=high`. No classic RDP encryption (RC4).
 3. **Virtual channels individually controlled**: clipboard on by default (useful for admins); drives, printer, and audio off by default. Each is a documented, opt-in risk.
-4. **Root login blocked**: `AllowRootLogin=false` in sesman.ini. Admins must use named accounts.
+4. **Root login blocked**: `AllowRootLogin=false` in sesman.ini . Admins must use named accounts.
 5. **Short session timeout**: disconnected sessions are killed after 2 minutes (`KillDisconnected=true`, `DisconnectedTimeLimit=120`).
 6. **fail2ban jail**: bans IPs after 5 auth failures within 10 minutes. Mitigates brute-force when the port is publicly exposed.
 7. **AppArmor/SELinux enforced**: xrdp profiles are enforced on Debian/Ubuntu; SELinux booleans and port labels are set on RHEL/openSUSE.

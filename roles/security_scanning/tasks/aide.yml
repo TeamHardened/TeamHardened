@@ -91,7 +91,7 @@
 
 # --- Automatic baseline refresh after package updates ------------------------
 # When the system's automatic package updater applies changes, it calls
-# aide-post-update.sh, which runs `aide --update` and moves the new database
+# aide-post-update.sh , which runs `aide --update` and moves the new database
 # into place. This keeps the AIDE baseline current so the next scheduled check
 # reports only genuine integrity violations, not expected update changes.
 #

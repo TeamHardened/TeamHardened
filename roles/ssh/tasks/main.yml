@@ -31,7 +31,7 @@
 
 # Load OS-family-specific variables (ssh_package, totp_package, sshd_service,
 # sshd_config_path, sshd_config_dir, pam_sshd_path). The vars/ directory
-# contains Debian.yml, RedHat.yml, and Suse.yml — Ansible maps ansible_os_family
+# contains Debian.yml , RedHat.yml , and Suse.yml — Ansible maps ansible_os_family
 # directly to the file name.
 - name: Load OS-family-specific variables
   ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"

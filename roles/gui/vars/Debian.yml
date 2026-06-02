@@ -25,7 +25,7 @@ gui_tigervnc_packages:
 
 gui_display_manager_package: lightdm
 
-# Services that XFCE recommends may enable, re-disabled in disable_services.yml.
+# Services that XFCE recommends may enable, re-disabled in disable_services.yml .
 # Listed here so the task file iterates this list rather than hardcoding names.
 gui_bloat_services:
   - avahi-daemon
@@ -37,7 +37,7 @@ gui_bloat_services:
   - gvfs-daemon
 
 # AppArmor profile paths for GUI-related daemons.
-# enforce mode is set in selinux_apparmor.yml.
+# enforce mode is set in selinux_apparmor.yml .
 gui_apparmor_profiles:
   - /etc/apparmor.d/usr.sbin.xrdp
   - /etc/apparmor.d/usr.sbin.xrdp-sesman

@@ -4,7 +4,7 @@ Generates a Software Bill of Materials (SBOM) from installed OS packages on each
 
 ## Why this approach differs from application SBOM tooling
 
-Most SBOM tools scan a dependency manifest (package.json, go.sum, requirements.txt). This role takes a different approach: it reads the **OS package manager database at runtime** on each managed host. This produces a ground-truth inventory of what is actually installed — including exact distribution-specific version strings that carry backported security patches not reflected in upstream version numbers.
+Most SBOM tools scan a dependency manifest (package.json , go.sum , requirements.txt). This role takes a different approach: it reads the **OS package manager database at runtime** on each managed host. This produces a ground-truth inventory of what is actually installed — including exact distribution-specific version strings that carry backported security patches not reflected in upstream version numbers.
 
 Trivy uses distro-specific OVAL data (Debian Security Tracker, RHEL OVAL, Ubuntu Security Notices, SUSE OVAL) to resolve whether a vulnerability is actually present in the installed version. This eliminates the false positives that NVD-only scanners produce against distro-packaged software — a package showing as "openssl 3.0.2" may already have the fix backported as "3.0.2-0ubuntu1.18".
 

@@ -161,7 +161,7 @@
           It must match the sender identity your SMTP provider expects — check
           your provider's "allowed senders" or "verified domains" settings.
 
-          To suppress this prompt, set from_email in group_vars/all/quickstart.yml.
+          To suppress this prompt, set from_email in group_vars/all/quickstart.yml .
 
           Enter the SMTP From address
       register: from_email_input
@@ -177,7 +177,7 @@
         that: "'@' in from_email"
         fail_msg: >-
           from_email does not look like an email address: '{{ from_email }}'.
-          Set a valid address in group_vars/all/quickstart.yml.
+          Set a valid address in group_vars/all/quickstart.yml .
       when: from_email_input is defined
 
     # SMTP provider determines which relay nullmailer uses for all security alerts.
@@ -201,7 +201,7 @@
             Outlook:  https://account.microsoft.com/security
             Fastmail: Settings → Privacy & Security → Integrations → New App Password
 
-          To suppress this prompt, set alert_smtp_provider in group_vars/all/quickstart.yml.
+          To suppress this prompt, set alert_smtp_provider in group_vars/all/quickstart.yml .
 
           Enter provider [gmail]
       register: _smtp_provider_input
@@ -255,7 +255,7 @@
         that: alert_smtp_host | length > 0
         fail_msg: >-
           alert_smtp_host cannot be empty when alert_smtp_provider is "custom".
-          Set it in group_vars/all/quickstart.yml.
+          Set it in group_vars/all/quickstart.yml .
       when: _custom_smtp_setup | bool
 
     - name: Prompt for alert_smtp_port (custom provider)
@@ -343,7 +343,7 @@
           Rules: lowercase letters, digits, hyphens, underscores; must start with
           a letter or underscore; no spaces.
 
-          To suppress this prompt, set name in group_vars/all/quickstart.yml.
+          To suppress this prompt, set name in group_vars/all/quickstart.yml .
 
           Enter the Unix username for uid={{ item.uid }}
       register: _name_prompts
@@ -505,7 +505,7 @@
         fail_msg: >-
           admin_users entry "{{ item.name }}" has an invalid email address:
           "{{ item.email }}". Must contain @.
-          Set a valid address in group_vars/all/quickstart.yml.
+          Set a valid address in group_vars/all/quickstart.yml .
       loop: >-
         {{ admin_users
            | rejectattr('suspended', 'string')
@@ -692,7 +692,7 @@
     #    Runs after auditd so the audit log path exists before logrotate is
     #    configured. Runs before Docker so container update logs are covered.
     #    Set logging_enabled: false to skip. Remote forwarding is activated
-    #    only when syslog_remote_host is set in group_vars/all.yml.
+    #    only when syslog_remote_host is set in group_vars/all.yml .
     # -------------------------------------------------------------------------
     - role: logging
       tags: [logging]
@@ -708,7 +708,7 @@
     # 11. Storage — replicated storage for persistent workloads.
     #    GlusterFS (Swarm) or Longhorn prerequisites (Kubernetes) depending on
     #    storage_mode. Skipped when storage_enabled: false (default).
-    #    See roles/storage/README.md.
+    #    See roles/storage/README.md .
     # -------------------------------------------------------------------------
     - role: storage
       tags: [storage]
@@ -745,7 +745,7 @@
     # -------------------------------------------------------------------------
     # 15. Security scanning — AIDE, Lynis, rkhunter, chkrootkit, ClamAV,
     #    maldet, Logwatch. Scheduled scans with email alerts on findings.
-    #    Per-tool enable flags in group_vars/all.yml. Enabled by default.
+    #    Per-tool enable flags in group_vars/all.yml . Enabled by default.
     # -------------------------------------------------------------------------
     - role: security_scanning
       tags: [scanning]
@@ -765,7 +765,7 @@
     # -------------------------------------------------------------------------
     # 17. Restic encrypted backups — backs up project files, GlusterFS mounts,
     #    /etc, and /var/log on a scheduled basis. Skipped when
-    #    backup_enabled: false (default). See roles/backup/README.md.
+    #    backup_enabled: false (default). See roles/backup/README.md .
     # -------------------------------------------------------------------------
     - role: backup
       tags: [backup]
@@ -791,7 +791,7 @@
     #    scans it weekly for CVEs using trivy. Runs last so the SBOM captures
     #    every package installed by all preceding roles. Alerts via nullmailer
     #    and the webhook pipeline. Skipped when sbom_scan_enabled: false (default).
-    #    See roles/sbom_scan/README.md and sbom/README.md.
+    #    See roles/sbom_scan/README.md and sbom/README.md .
     # -------------------------------------------------------------------------
     - role: sbom_scan
       tags: [sbom_scan, scanning]

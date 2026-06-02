@@ -8,7 +8,7 @@
 #                   compressed to conserve disk space.
 #   2. remote_syslog — optional TLS-encrypted forwarding to a remote syslog
 #                   collector (e.g. a SIEM or log aggregator). Activated only
-#                   when syslog_remote_host is set in group_vars/all.yml.
+#                   when syslog_remote_host is set in group_vars/all.yml .
 #                   Messages are queued to disk when the server is unreachable,
 #                   preventing loss during network outages.
 #

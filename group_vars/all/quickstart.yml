@@ -5,9 +5,9 @@
 # Every variable here either has a placeholder that will break things if left
 # unchanged, or has a safe default with a first-run gotcha attached to it.
 #
-# Optional features live in features.yml.
-# Tuning parameters with safe defaults live in advanced.yml.
-# Passwords, tokens, and keys belong in vault/secrets.yml.
+# Optional features live in features.yml .
+# Tuning parameters with safe defaults live in advanced.yml .
+# Passwords, tokens, and keys belong in vault/secrets.yml .
 #
 # Ansible loads all .yml files from this directory automatically — the split
 # is transparent to the playbook runtime.
@@ -108,7 +108,7 @@ admin_users:                            # ← CHANGE THIS
 # Security tools (auditd, AIDE, fail2ban, ClamAV, Logwatch) send alerts to
 # root, which nullmailer aliases to each admin's email address based on their
 # alert_level (configured in admin_users above). Set relay credentials in
-# vault/secrets.yml.
+# vault/secrets.yml .
 #
 # Providers: gmail | outlook | fastmail | protonmail | custom
 # -----------------------------------------------------------------------------
@@ -135,7 +135,7 @@ alert_smtp_tls: starttls      # starttls | ssl | none
 # -----------------------------------------------------------------------------
 container_mode: compose    # compose | swarm | kubernetes | none
 
-# Swarm only: set swarm_role and add join tokens to vault/secrets.yml.
+# Swarm only: set swarm_role and add join tokens to vault/secrets.yml .
 swarm_role: manager    # manager | worker
 swarm_advertise_addr: "{{ ansible_default_ipv4.address }}"
 

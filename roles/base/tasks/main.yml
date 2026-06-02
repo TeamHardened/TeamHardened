@@ -48,7 +48,7 @@
 # local timezones cause 1-hour log gaps twice a year, which breaks log
 # correlation across hosts and complicates forensic timeline reconstruction.
 # If compliance requires local time, set server_timezone to a tz database
-# name (e.g. "America/New_York") in group_vars/all.yml.
+# name (e.g. "America/New_York") in group_vars/all.yml .
 - name: Set system timezone to {{ server_timezone }}
   community.general.timezone:
     name: "{{ server_timezone }}"

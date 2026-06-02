@@ -37,7 +37,7 @@
 #   The tunnel carries inbound request traffic back through those same
 #   established outbound connections. Zero inbound ports are needed.
 #
-#   Egress filtering: when egress_filtering_enabled: true in advanced.yml,
+#   Egress filtering: when egress_filtering_enabled: true in advanced.yml ,
 #   the UFW outbound default is deny-all and explicit outbound rules are
 #   required. The firewall role auto-adds TCP 443 and UDP 443 allow rules
 #   when cloudflared_enabled: true — you do not need to add them manually
