@@ -137,6 +137,12 @@ syslog_remote_port: 6514  # RFC 5425 syslog-over-TLS port
 # Security alerts are posted to webhook URLs in addition to email. Both fire
 # simultaneously — enabling webhooks does not replace email.
 # Webhook URLs go in vault/secrets.yml as vault_webhook_url_*.
+#
+# alert_level — mirrors the per-admin email setting. Defaults to all if omitted.
+#   security  — security events: intrusion detection, malware, file-integrity
+#               changes, fail2ban bans, CVE advisories
+#   all       — security events plus operational notices: package upgrade
+#               reports, Docker update summaries, Logwatch digests
 # -----------------------------------------------------------------------------
 webhook_enabled: false
 
@@ -145,19 +151,23 @@ webhook_targets: []
   # - name: "Slack #security-alerts"
   #   url: "{{ vault_webhook_url_slack }}"
   #   type: slack
+  #   alert_level: security
   # - name: "Discord #security"
   #   url: "{{ vault_webhook_url_discord }}"
   #   type: discord
+  #   alert_level: all
   #
   # FOSS self-hosted alternatives:
   # - name: "Mattermost #security-alerts"   # Mattermost (AGPL) — self-hosted Slack alternative
   #   url: "{{ vault_webhook_url_mattermost }}"
   #   type: mattermost                       # uses Slack-compatible incoming webhook format
+  #   alert_level: security
   #
   # Generic HTTP endpoint (any self-hosted receiver):
   # - name: "Internal SIEM"
   #   url: "{{ vault_webhook_url_siem }}"
   #   type: generic
+  #   alert_level: all
 
 # -----------------------------------------------------------------------------
 # SBOM scanning and CVE alerting
