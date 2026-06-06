@@ -1,0 +1,24 @@
+---
+# Deploy wg0.conf. The template contains the private key in plaintext, so
+# no_log: true prevents the rendered content from appearing in Ansible's
+# diff output or log files. The file itself is root-only (mode 0600).
+- name: Deploy /etc/wireguard/wg0.conf
+  ansible.builtin.template:
+    src: wg0.conf.j2
+    dest: /etc/wireguard/wg0.conf
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart wg-quick@wg0
+
+- name: Enable and start wg-quick@wg0 service
+  ansible.builtin.systemd:
+    name: "wg-quick@wg0"
+    state: started
+    enabled: true
+    daemon_reload: true
+  # enabled: true creates the systemd symlink so the tunnel comes up after
+  # reboots. started brings it up immediately on this run. If wg0.conf changed
+  # above, the handler (notified by the template task) restarts the service
+  # after all tasks complete.

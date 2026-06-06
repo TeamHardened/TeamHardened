@@ -1,0 +1,37 @@
+# SFTP backup server — SSH file transfer as a Restic backend
+#
+# Runs on a SEPARATE machine (backup server, NAS, or spare host). Uses the
+# atmoz/sftp image (MIT) which auto-provisions the backup user and data
+# directory. Restic encrypts client-side — this server stores only ciphertext.
+#
+# Prerequisites on the backed-up host (via Ansible):
+#   - backup_enabled: true in features.yml
+#   - backup_restic_repo: "sftp:backupuser@SFTP_HOST:/backups/hostname" in features.yml
+#   - vault_backup_sftp_key in vault/secrets.yml (private key for backupuser)
+#
+# Usage:
+#   cp authorized_keys.example authorized_keys
+#   # Paste the backup host's public key into authorized_keys
+#   docker compose up -d
+
+services:
+
+  sftp:
+    image: atmoz/sftp:latest
+    container_name: sftp-backup
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - sftp_data:/home/backupuser/backups
+      - ./authorized_keys:/home/backupuser/.ssh/authorized_keys:ro
+    ports:
+      - "2222:22"    # Non-standard port reduces automated scan noise.
+                     # Add to ufw_allowed_ports in quickstart.yml if this host
+                     # is also managed by this playbook:
+                     #   - { port: 2222, proto: tcp, comment: "SFTP backup" }
+    command: "backupuser::1001::backups"    # user::uid::home-subdirs
+
+volumes:
+  sftp_data:
+    driver: local

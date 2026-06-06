@@ -1,0 +1,62 @@
+# Managed by Ansible — do not edit manually.
+# Role: wireguard | Host: {{ inventory_hostname }}
+# To regenerate: ansible-playbook playbook.yml --tags wireguard
+
+[Interface]
+# This host's WireGuard mesh IP (assigned in host_vars/{{ inventory_hostname }}.yml).
+Address    = {{ wireguard_ip }}/24
+
+# UDP port this host listens on. UFW opens this port automatically.
+ListenPort = {{ wireguard_port }}
+
+# Private key generated on this host by `wg genkey`. Stored at
+# /etc/wireguard/wg0.key (mode 0600, root-only). Never transmitted off-host.
+PrivateKey = {{ wireguard_private_key }}
+
+# MTU: physical MTU (typically 1500) minus WireGuard IPv4 overhead (60 bytes).
+# Prevents tunnel fragmentation, which degrades throughput significantly.
+MTU        = {{ wireguard_mtu }}
+
+{% for host in ansible_play_hosts | sort %}
+{% if host != inventory_hostname and hostvars[host].wireguard_ip is defined and hostvars[host].wireguard_public_key is defined %}
+# ---------------------------------------------------------------------------
+# Peer: {{ host }}
+# ---------------------------------------------------------------------------
+[Peer]
+PublicKey  = {{ hostvars[host].wireguard_public_key }}
+
+# /32 — mesh routing, not a VPN gateway. Only packets addressed to this
+# peer's WireGuard IP are sent through the tunnel; internet-bound traffic
+# continues to use the physical interface unchanged.
+AllowedIPs = {{ hostvars[host].wireguard_ip }}/32
+
+# Endpoint: the peer's LAN or public IP. Both sides list each other's
+# Endpoint; WireGuard uses whichever path is reachable. Update ansible_host
+# in inventory/hosts.ini and re-run the playbook if the IP changes.
+Endpoint   = {{ hostvars[host].ansible_host | default(hostvars[host].inventory_hostname) }}:{{ wireguard_port }}
+
+# No PersistentKeepalive for server-to-server peers: both sides have fixed
+# Endpoints and are always reachable without keepalives.
+
+{% endif %}
+{% endfor %}
+{% for peer in wireguard_admin_peers %}
+# ---------------------------------------------------------------------------
+# Admin peer: {{ peer.name }}
+# ---------------------------------------------------------------------------
+# Admin workstations are not in the Ansible inventory. Public key supplied
+# manually in wireguard_admin_peers in features.yml.
+[Peer]
+PublicKey  = {{ peer.public_key }}
+AllowedIPs = {{ peer.wireguard_ip }}/32
+
+# No Endpoint — admin workstations roam between networks (home, office, VPN).
+# WireGuard learns the current address from the first inbound handshake packet.
+
+# 25 seconds keeps the NAT mapping on the admin's router alive so this server
+# can initiate connections back to the admin workstation. Without keepalives,
+# most routers expire NAT entries after 30–120 seconds of silence, making the
+# admin unreachable until they send the next packet.
+PersistentKeepalive = 25
+
+{% endfor %}

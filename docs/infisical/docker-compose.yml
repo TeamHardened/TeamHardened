@@ -1,0 +1,94 @@
+# Infisical — self-hosted secrets manager (MIT)
+#
+# Runs on THIS server or a dedicated secrets server. The web UI binds to
+# localhost only; access via SSH tunnel or Tailscale. Never expose Infisical
+# directly to the public internet — it holds all your infrastructure secrets.
+#
+# Usage:
+#   cp .env.example .env && $EDITOR .env
+#   docker compose up -d
+#   # Then complete setup in the web UI — see README.md
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # PostgreSQL — Infisical's primary datastore
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: infisical-postgres
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    environment:
+      POSTGRES_USER: infisical
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: infisical
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U infisical"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
+  # Redis — session cache and background job queue
+  # ---------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: infisical-redis
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
+  # Infisical — secrets management UI and API
+  # ---------------------------------------------------------------------------
+  infisical:
+    image: infisical/infisical:latest-postgres
+    container_name: infisical
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      # Core — required. See .env.example for generation commands.
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      AUTH_SECRET: ${AUTH_SECRET}
+      DB_CONNECTION_URI: "postgresql://infisical:${DB_PASSWORD}@postgres/infisical"
+      REDIS_URL: "redis://redis:6379"
+      SITE_URL: ${SITE_URL}
+      # SMTP — optional. Only needed for email invitations to team members.
+      # Without SMTP, invite links are shown in the UI instead.
+      # SMTP_HOST: ${SMTP_HOST}
+      # SMTP_PORT: ${SMTP_PORT}
+      # SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS}
+      # SMTP_FROM_NAME: ${SMTP_FROM_NAME}
+      # SMTP_USERNAME: ${SMTP_USERNAME}
+      # SMTP_PASSWORD: ${SMTP_PASSWORD}
+      # SMTP_SECURE: "true"
+    ports:
+      - "127.0.0.1:8080:8080"    # localhost only; access via SSH tunnel or Tailscale
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:8080/api/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local

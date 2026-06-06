@@ -1,0 +1,123 @@
+---
+# =============================================================================
+# change-ssh-port.yml — Move SSH to a different port on a provisioned host.
+#
+# WHY A SEPARATE PLAYBOOK:
+# Changing the SSH port is a deliberate, once-per-host decision — not a side
+# effect of running the main playbook. Handling it separately means the main
+# playbook always connects on the port already in inventory/hosts.ini with no
+# two-step dance and no risk of connecting on the wrong port mid-run.
+#
+# WHEN TO RUN:
+# After the initial provisioning run, if you want to move SSH off port 22.
+# Most single-server deployments are fine leaving ssh_port: 22.
+#
+# USAGE:
+#   1. Set ssh_port in group_vars/all/quickstart.yml to the desired new port.
+#   2. Run this playbook (inventory still has the old port):
+#        ansible-playbook change-ssh-port.yml -i inventory/hosts.ini --ask-vault-pass
+#   3. Update ansible_port in inventory/hosts.ini to match the new port.
+#
+# RECOVERY:
+# If this playbook fails after opening the new port but before closing the old
+# one, both ports are temporarily open — the host is reachable on both. Run
+# the playbook again to complete the transition. If it fails before the new
+# port opens, the host is still reachable on the old port unchanged.
+# =============================================================================
+
+- name: Change SSH port
+  hosts: all
+  become: true
+  vars_files:
+    - vault/secrets.yml
+
+  vars:
+    # Target port — must match ssh_port in group_vars/all/quickstart.yml .
+    new_port: "{{ ssh_port }}"
+    # Current port — read from inventory (ansible_port defaults to 22 when unset).
+    current_port: "{{ ansible_port | default(22) }}"
+
+  pre_tasks:
+    # Catch the case where the operator forgot to update ssh_port before running.
+    - name: Verify new_port differs from current_port
+      ansible.builtin.assert:
+        that: new_port | int != current_port | int
+        fail_msg: >-
+          ssh_port ({{ new_port }}) already matches ansible_port in inventory
+          ({{ current_port }}) — nothing to do. Update ssh_port in
+          group_vars/all/quickstart.yml before running this playbook.
+
+    - name: Validate new_port is in a legal port range
+      ansible.builtin.assert:
+        that:
+          - new_port | int > 0
+          - new_port | int <= 65535
+        fail_msg: "ssh_port must be between 1 and 65535. Got: {{ new_port }}"
+
+    # Load OS-family variables from the ssh role (sshd_service, sshd_config_path)
+    # so this playbook stays in sync with the role without duplicating the values.
+    - name: Load OS-family variables from ssh role
+      ansible.builtin.include_vars: "roles/ssh/vars/{{ ansible_os_family }}.yml"
+
+  tasks:
+
+    # Open the new port BEFORE modifying sshd_config. If sshd is restarted on
+    # the new port before UFW permits it, the host becomes unreachable on both
+    # old and new ports simultaneously. Opening first eliminates that window.
+    - name: Open new SSH port in UFW
+      community.general.ufw:
+        rule: limit
+        port: "{{ new_port | string }}"
+        proto: tcp
+        comment: "SSH"
+
+    # Replace only the Port directive — all other hardening settings written by
+    # the ssh role remain intact. The validate clause runs sshd -t against the
+    # modified file before Ansible places it at the destination; a bad config
+    # aborts here and leaves the original file unchanged.
+    - name: Update Port directive in sshd_config
+      ansible.builtin.lineinfile:
+        path: "{{ sshd_config_path }}"
+        regexp: '^Port '
+        line: "Port {{ new_port }}"
+        validate: /usr/sbin/sshd -t -f %s
+        backup: true
+
+    # Restart (not reload) to ensure the new listening socket is created.
+    # OpenSSH preserves all existing authenticated sessions across restarts —
+    # the Ansible control connection on the old port stays open and subsequent
+    # tasks continue uninterrupted.
+    - name: Restart sshd to apply new port
+      ansible.builtin.systemd:
+        name: "{{ sshd_service }}"
+        state: restarted
+
+    # Confirm sshd is accepting connections on the new port from the Ansible
+    # controller before closing the old port. If sshd failed to start (bad
+    # config, port already in use), this task fails here and the old port
+    # UFW rule is left intact — the host is still reachable for remediation.
+    - name: Verify sshd is listening on new port
+      ansible.builtin.wait_for:
+        host: "{{ ansible_host | default(inventory_hostname) }}"
+        port: "{{ new_port }}"
+        state: started
+        timeout: 30
+      delegate_to: localhost
+      become: false
+
+    # Only remove the old rule after confirming the new port is live. Removing
+    # first would leave a gap where neither port is reachable if sshd fails.
+    - name: Close old SSH port in UFW
+      community.general.ufw:
+        rule: limit
+        port: "{{ current_port | string }}"
+        proto: tcp
+        delete: true
+
+    - name: SSH port change complete
+      ansible.builtin.debug:
+        msg:
+          - "SSH port changed: {{ current_port }} → {{ new_port }}"
+          - ""
+          - "Update ansible_port in inventory/hosts.ini before the next run:"
+          - "  ansible_port={{ new_port }}"

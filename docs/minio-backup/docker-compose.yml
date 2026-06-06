@@ -1,0 +1,45 @@
+# MinIO — S3-compatible object storage as a Restic backup backend (AGPL-3.0)
+#
+# Runs on a SEPARATE machine from the host being backed up, or on a NAS/spare
+# host. Restic encrypts client-side before data reaches MinIO — this server
+# sees only ciphertext regardless of its own access controls.
+#
+# Both the S3 API and web console bind to localhost only on this server.
+# Access via SSH tunnel or Tailscale.
+#
+# Prerequisites on the backed-up host (via Ansible):
+#   - backup_enabled: true in features.yml
+#   - backup_restic_repo: "s3:http://MINIO_HOST:9000/restic-bucket" in features.yml
+#   - vault_backup_aws_access_key_id / vault_backup_aws_secret_access_key in vault/secrets.yml
+#
+# Usage:
+#   cp .env.example .env && $EDITOR .env
+#   docker compose up -d
+#   # Then create the bucket — see README.md
+
+services:
+
+  minio:
+    image: minio/minio:latest
+    container_name: minio-backup
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio_data:/data
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports:
+      - "127.0.0.1:9000:9000"    # S3 API — localhost only; access via Tailscale/tunnel
+      - "127.0.0.1:9001:9001"    # Web console — localhost only
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  minio_data:
+    driver: local

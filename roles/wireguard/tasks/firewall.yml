@@ -1,0 +1,31 @@
+---
+# WireGuard peers initiate handshakes by sending a UDP packet to this port.
+# The port must be reachable from any source because peers may change IP
+# (roaming admin workstations) or come from IPs not known at deploy time.
+#
+# Security note: WireGuard silently discards packets from peers whose public
+# key is not in wg0.conf. Opening this port exposes no meaningful attack
+# surface — an unknown sender receives no response and cannot cause any
+# observable behaviour on the host.
+- name: Allow WireGuard UDP port inbound (from any source — handshake initiations)
+  community.general.ufw:
+    rule: allow
+    port: "{{ wireguard_port | string }}"
+    proto: udp
+    comment: "WireGuard mesh — peer handshake port (unknown peers are silently discarded)"
+
+# Trust all traffic arriving on the wg0 interface. Every packet on wg0 has
+# been authenticated and decrypted by the WireGuard kernel module using the
+# private key and the peer's public key. Only peers listed in wg0.conf can
+# produce valid packets — the authentication is cryptographic, not IP-based.
+#
+# This rule allows cross-host services (syslog on 6514, MinIO on 9000,
+# Prometheus on 19999, Mattermost on 8065) to be reached on their WireGuard
+# IPs without per-port UFW rules. Services should bind to wireguard_ip rather
+# than 0.0.0.0 so they are reachable only through the encrypted mesh.
+- name: Allow all inbound traffic on WireGuard interface (wg0)
+  community.general.ufw:
+    rule: allow
+    interface: wg0
+    direction: in
+    comment: "WireGuard mesh — kernel-authenticated, encrypted peer traffic only"

@@ -366,6 +366,38 @@ port_knocking_autoclose_seconds: 30
 port_knocking_interface: ""
 
 # =============================================================================
+# WireGuard — advanced options
+# (only active when wireguard_enabled: true in features.yml)
+# =============================================================================
+
+# UDP port WireGuard listens on. The IANA assigned port is 51820.
+# UFW opens this port automatically (from any source — unknown peers are
+# cryptographically rejected by the kernel module before any processing occurs).
+wireguard_port: 51820
+
+# CIDR for the WireGuard mesh subnet. All peers (servers and admin workstations)
+# get a unique IP from this range. Choose a /24 that does not overlap with:
+#   - Your LAN (commonly 192.168.x.x, 10.0.x.x, 172.16–31.x.x)
+#   - Docker's default bridge (172.17.0.0/16)
+#   - Any cloud VPC subnet your hosts use
+# 10.100.0.0/24 avoids the most common home and cloud LAN ranges.
+# Server IPs: .1–.50 (assign in host_vars/<hostname>.yml)
+# Admin workstations: .200–.254 (assign in wireguard_admin_peers in features.yml)
+wireguard_subnet: "10.100.0.0/24"
+
+# MTU for the wg0 interface. WireGuard adds 60 bytes of overhead per packet
+# (IPv4). Subtract from the physical interface MTU:
+#   Standard Ethernet (1500) - 60 = 1420
+#   Jumbo frames   (9000) - 60 = 8940
+# Leave at 1420 unless your network uses jumbo frames.
+wireguard_mtu: 1420
+
+# Directory on the Ansible controller where admin client config files are
+# written (one per wireguard_admin_peers entry). Git-ignore this directory —
+# it contains convenience output, not source code.
+wireguard_client_configs_dir: "wireguard-clients"
+
+# =============================================================================
 # Tailscale — advanced options
 # (only active when tailscale_enabled: true in features.yml)
 # =============================================================================
@@ -520,7 +552,7 @@ bunkerweb_swarm_mode: "global"
 bunkerweb_cloudflared_real_ip_from: "127.0.0.1 172.16.0.0/12"
 
 # =============================================================================
-# Monitoring — advanced options
+# Monitoring — advanced options for Netdata → Prometheus + Grafana
 # (only active when monitoring_enabled: true in features.yml)
 # =============================================================================
 

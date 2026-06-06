@@ -2,11 +2,15 @@
 # =============================================================================
 # Linux Host Server — Master Playbook
 #
-# FIRST RUN (bootstrap — creates users, hardens SSH, configures firewall):
-#   ansible-playbook playbook.yml -i inventory/hosts.ini --tags bootstrap -k
+# FIRST RUN (fresh server on port 22 — use -k for password auth):
+#   ansible-playbook playbook.yml -i inventory/hosts.ini -k --ask-vault-pass
 #
-# SUBSEQUENT RUNS (full provisioning):
+# SUBSEQUENT RUNS:
 #   ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
+#
+# CHANGE SSH PORT (after first run, if moving off port 22):
+#   ansible-playbook change-ssh-port.yml -i inventory/hosts.ini --ask-vault-pass
+#   # Then update ansible_port in inventory/hosts.ini
 #
 # SINGLE ROLE:
 #   ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role> --ask-vault-pass
@@ -612,6 +616,26 @@
       # run_once: true — only one write needed regardless of inventory size.
       # mode: 0600 — z_saved.yml may contain SSH keys and SMTP credentials.
 
+    # Resolve the per-host IP to use as UFW src in auto-generated cross-host rules.
+    # Priority order:
+    #   1. wireguard_ip (host_vars/<hostname>.yml) — static, always correct even on first run
+    #   2. ansible_tailscale0.ipv4.address — read from gathered facts when the
+    #      tailscale0 interface already exists (i.e. Tailscale was enrolled on a
+    #      prior run). Falls back to ansible_host on the very first run when
+    #      Tailscale hasn't enrolled yet; a subsequent --tags firewall run will
+    #      pick up the real Tailscale IP once it is enrolled.
+    #   3. ansible_host — LAN or public IP from inventory (plain-network fallback)
+    - name: Resolve per-host VPN IP for cross-host firewall rule generation
+      ansible.builtin.set_fact:
+        _vpn_ip: >-
+          {%- if wireguard_enabled | bool and wireguard_ip is defined -%}
+            {{ wireguard_ip }}
+          {%- elif tailscale_enabled | bool and 'tailscale0' in (ansible_interfaces | default([])) -%}
+            {{ ansible_tailscale0.ipv4.address }}
+          {%- else -%}
+            {{ ansible_host }}
+          {%- endif -%}
+
   roles:
     # -------------------------------------------------------------------------
     # 1. Base OS hardening — timezone, packages, sysctl, disable unneeded
@@ -680,14 +704,31 @@
       when: cloudflared_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 8. auditd — comprehensive syscall audit rules: identity changes, sudo/su
+    # 8. WireGuard mesh VPN — self-hosted encrypted peer-to-peer mesh using
+    #    the WireGuard kernel module (built into Linux 5.6+). Each host
+    #    generates its own keypair; public keys are exchanged via hostvars and
+    #    deployed to every peer's wg0.conf. Admin workstation client configs
+    #    are written to wireguard-clients/ on the Ansible controller.
+    #    Cross-host services (syslog, Restic, Prometheus, Mattermost) bind to
+    #    their WireGuard IP so they are reachable only through the mesh.
+    #    Requires wireguard_ip in host_vars/<hostname>.yml for each host.
+    #    Must run after the firewall role (adds UFW rules for wg0).
+    #    Run without --limit so all hosts exchange public keys simultaneously.
+    #    Skipped when wireguard_enabled: false (default).
+    # -------------------------------------------------------------------------
+    - role: wireguard
+      tags: [wireguard]
+      when: wireguard_enabled | bool
+
+    # -------------------------------------------------------------------------
+    # 9. auditd — comprehensive syscall audit rules: identity changes, sudo/su
     #    usage, privileged commands, network config, kernel module loading.
     # -------------------------------------------------------------------------
     - role: auditd
       tags: [auditd]
 
     # -------------------------------------------------------------------------
-    # 9. Logging — logrotate drop-in for all security-relevant logs (1-year
+    # 10. Logging — logrotate drop-in for all security-relevant logs (1-year
     #    retention) and optional TLS-encrypted remote syslog forwarding.
     #    Runs after auditd so the audit log path exists before logrotate is
     #    configured. Runs before Docker so container update logs are covered.
@@ -698,14 +739,14 @@
       tags: [logging]
 
     # -------------------------------------------------------------------------
-    # 10. Docker CE + daemon hardening + orchestration mode configuration.
+    # 11. Docker CE + daemon hardening + orchestration mode configuration.
     #    Mode (swarm/compose/kubernetes/none) is controlled by container_mode.
     # -------------------------------------------------------------------------
     - role: docker
       tags: [docker]
 
     # -------------------------------------------------------------------------
-    # 11. Storage — replicated storage for persistent workloads.
+    # 12. Storage — replicated storage for persistent workloads.
     #    GlusterFS (Swarm) or Longhorn prerequisites (Kubernetes) depending on
     #    storage_mode. Skipped when storage_enabled: false (default).
     #    See roles/storage/README.md .
@@ -715,14 +756,14 @@
       when: storage_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 12. nullmailer — outbound-only SMTP relay. Security alerts from auditd,
+    # 13. nullmailer — outbound-only SMTP relay. Security alerts from auditd,
     #    AIDE, fail2ban, and other tools are delivered through this relay.
     # -------------------------------------------------------------------------
     - role: nullmailer
       tags: [nullmailer, mail]
 
     # -------------------------------------------------------------------------
-    # 13. webhook — optional webhook delivery for security alerts.
+    # 14. webhook — optional webhook delivery for security alerts.
     #     Installs syslog-ng alongside rsyslog and configures it to POST
     #     auditd events, fail2ban bans, and scan findings to Slack, Discord,
     #     or a generic HTTP endpoint via syslog-ng's native http() destination.
@@ -734,7 +775,7 @@
       when: webhook_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 14. IDS — fail2ban, Snort, PSAD, Samhain. Four complementary layers of
+    # 15. IDS — fail2ban, Snort, PSAD, Samhain. Four complementary layers of
     #    intrusion detection. All alert via nullmailer. Skipped when
     #    ids_enabled: false. Enabled by default.
     # -------------------------------------------------------------------------
@@ -743,7 +784,7 @@
       when: ids_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 15. Security scanning — AIDE, Lynis, rkhunter, chkrootkit, ClamAV,
+    # 16. Security scanning — AIDE, Lynis, rkhunter, chkrootkit, ClamAV,
     #    maldet, Logwatch. Scheduled scans with email alerts on findings.
     #    Per-tool enable flags in group_vars/all.yml . Enabled by default.
     # -------------------------------------------------------------------------
@@ -752,7 +793,7 @@
       when: scanning_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 16. Desktop GUI — optional XFCE desktop environment for graphical
+    # 17. Desktop GUI — optional XFCE desktop environment for graphical
     #    administration. Access via xrdp (recommended) over Tailscale, or
     #    SSH X11 forwarding. See roles/gui/README.md for the security
     #    tradeoffs before enabling.
@@ -763,7 +804,7 @@
       tags: [gui]
 
     # -------------------------------------------------------------------------
-    # 17. Restic encrypted backups — backs up project files, GlusterFS mounts,
+    # 18. Restic encrypted backups — backs up project files, GlusterFS mounts,
     #    /etc, and /var/log on a scheduled basis. Skipped when
     #    backup_enabled: false (default). See roles/backup/README.md .
     # -------------------------------------------------------------------------
@@ -772,7 +813,7 @@
       when: backup_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 18. BunkerWeb WAF — NGINX-based Web Application Firewall with OWASP CRS,
+    # 19. BunkerWeb WAF — NGINX-based Web Application Firewall with OWASP CRS,
     #    automatic Let's Encrypt TLS, rate limiting, bot filtering, and optional
     #    CrowdSec integration. Deployed as a Docker Compose or Swarm stack.
     #    Ports 80/443 opened in UFW. Admin UI (port 7000) bound to 127.0.0.1
@@ -787,7 +828,7 @@
       when: bunkerweb_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 19. SBOM scan — generates a CycloneDX SBOM from installed OS packages and
+    # 20. SBOM scan — generates a CycloneDX SBOM from installed OS packages and
     #    scans it weekly for CVEs using trivy. Runs last so the SBOM captures
     #    every package installed by all preceding roles. Alerts via nullmailer
     #    and the webhook pipeline. Skipped when sbom_scan_enabled: false (default).

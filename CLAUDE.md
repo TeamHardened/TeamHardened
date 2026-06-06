@@ -31,11 +31,14 @@ The playbook is designed to provision any of the following distributions:
 # Install required Ansible collections
 ansible-galaxy collection install -r requirements.yml
 
-# First run (bootstrap — establishes users, SSH, firewall before hardening)
-ansible-playbook playbook.yml -i inventory/hosts.ini --tags bootstrap -k
+# First run (fresh server on port 22)
+ansible-playbook playbook.yml -i inventory/hosts.ini -k --ask-vault-pass
 
 # Full provisioning run
 ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
+
+# Change SSH port on an already-provisioned host (then update ansible_port in hosts.ini)
+ansible-playbook change-ssh-port.yml -i inventory/hosts.ini --ask-vault-pass
 
 # Run a single role
 ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role_name> --ask-vault-pass
@@ -74,7 +77,7 @@ host/
 ├── ansible.cfg           # inventory path, remote user, SSH key, pipelining
 ├── requirements.yml      # galaxy collections (community.general, community.docker, ansible.posix)
 ├── inventory/
-│   └── hosts.ini         # target hosts; port 22 on first run, then configured ssh_port
+│   └── hosts.ini         # target hosts; ansible_port must match ssh_port in quickstart.yml
 ├── group_vars/
 │   └── all.yml           # all user-facing configuration lives here
 ├── vault/
@@ -94,7 +97,7 @@ host/
 
 **Task naming:** Task `name` fields should be clear, concise plain English descriptions of what is being done (e.g., `"Disable core dumps"`). Use inline comments in the task body to explain why and how.
 
-**Bootstrap safety:** The first 4 roles (base, users, ssh, firewall) must be safe to run independently via `--tags bootstrap` on a fresh server with default SSH on port 22.
+**Bootstrap safety:** The first 4 roles (base, users, ssh, firewall) are tagged `bootstrap` and are safe to run on a fresh server with default SSH on port 22. The full playbook run (`-k --ask-vault-pass`) is the recommended first-run path — the bootstrap tag remains for targeted re-runs of just those roles.
 
 **Secrets:** Only vault-encrypted values go in `vault/secrets.yml`. Reference them as `{{ vault_<name> }}`. A `vault/secrets.yml.example` with placeholder values must be kept in sync.
 

@@ -1,0 +1,133 @@
+# Mattermost — Self-hosted Slack Alternative
+
+This directory contains a Docker Compose stack that runs Mattermost Team Edition
+on the provisioned host and wires it into the playbook's webhook alert pipeline.
+
+```
+Security tool (fail2ban, AIDE, …)
+  → syslog-ng (webhook role)
+    → POST to Mattermost incoming webhook
+      → #security-alerts channel
+```
+
+---
+
+## Prerequisites
+
+### On this host (via Ansible)
+
+In `features.yml`:
+
+```yaml
+webhook_enabled: true
+
+webhook_targets:
+  - name: "Mattermost #security-alerts"
+    url: "{{ vault_webhook_url_mattermost }}"
+    type: mattermost
+    alert_level: security
+```
+
+`vault_webhook_url_mattermost` is set in `vault/secrets.yml` — you generate
+the URL during Mattermost setup (step 5 below) and add it then.
+
+---
+
+## Setup
+
+**1. Copy this directory into a git repo your server can clone.**
+
+The playbook manages Docker Compose projects as git repos (see `docker_projects`
+in `features.yml`). Create a private git repo, copy these files into it, and
+set the `repo:` URL in `docker_projects`.
+
+**2. Create the environment file:**
+
+```bash
+cp .env.example .env
+$EDITOR .env
+```
+
+Set `POSTGRES_PASSWORD` to a strong random value:
+
+```bash
+openssl rand -base64 32
+```
+
+Set `MATTERMOST_SITE_URL` to the address where users will reach Mattermost.
+For SSH-tunnel-only access use `http://localhost:8065`. For Tailscale access
+use `http://100.x.x.x:8065` (the host's Tailscale IP).
+
+**3. Start the stack:**
+
+```bash
+docker compose up -d
+```
+
+**4. Complete initial setup via SSH tunnel:**
+
+```bash
+ssh -L 8065:localhost:8065 admin1@your-server.example.com
+```
+
+Open `http://localhost:8065` in your browser and complete the setup wizard.
+Create an admin account, then create a team and a `#security-alerts` channel.
+
+**5. Create an incoming webhook:**
+
+Go to Main Menu → Integrations → Incoming Webhooks → Add Incoming Webhook.
+
+- **Title:** Security Alerts
+- **Channel:** #security-alerts
+- **Lock to this channel:** checked
+
+Copy the webhook URL. Add it to `vault/secrets.yml` on the Ansible controller:
+
+```bash
+ansible-vault edit vault/secrets.yml
+```
+
+```yaml
+vault_webhook_url_mattermost: "http://localhost:8065/hooks/xxxxxxxxxxxx"
+```
+
+If Mattermost is reachable over Tailscale, use the Tailscale IP instead of
+`localhost` — the webhook role posts from the server itself, not from your
+workstation.
+
+**6. Deploy the webhook configuration:**
+
+```bash
+ansible-playbook playbook.yml --tags webhook --ask-vault-pass
+```
+
+**7. Test a webhook delivery:**
+
+```bash
+curl -X POST -H 'Content-type: application/json' \
+  --data '{"text": "Test alert from Ansible playbook"}' \
+  "$(ansible-vault view vault/secrets.yml | grep vault_webhook_url_mattermost | awk '{print $2}')"
+```
+
+---
+
+## Directory structure
+
+```
+docs/mattermost/
+├── docker-compose.yml    # Mattermost Team Edition + PostgreSQL
+└── .env.example          # Copy to .env, set passwords and site URL
+```
+
+---
+
+## Security notes
+
+- Mattermost binds to `127.0.0.1:8065` — not reachable from the public internet.
+  Access via SSH tunnel or Tailscale only.
+- The PostgreSQL password is stored in `.env`, excluded from git by `.gitignore`.
+  Never commit `.env`.
+- Mattermost logs are sent to stdout (`MM_LOGSETTINGS_ENABLEFILE: false`) and
+  captured by Docker. They are rotated by the logrotate drop-in deployed by the
+  logging role.
+- Both containers run with `no-new-privileges:true`.

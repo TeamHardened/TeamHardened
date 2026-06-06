@@ -1,0 +1,9 @@
+---
+- name: Restart wg-quick@wg0
+  ansible.builtin.systemd:
+    name: "wg-quick@wg0"
+    state: restarted
+  # wg-quick@wg0 is a systemd template unit. Restarting tears down the existing
+  # wg0 interface and recreates it from /etc/wireguard/wg0.conf. Brief packet
+  # loss during restart is expected; existing TCP connections to WireGuard IPs
+  # will reconnect automatically once the interface is back up (~1 second).

@@ -1,0 +1,91 @@
+---
+# =============================================================================
+# Key generation — Phase 1 of 2.
+#
+# This file runs on every host in the play simultaneously (no serial: 1).
+# After all hosts complete Phase 1, their wireguard_public_key facts are
+# visible to every other host via hostvars, enabling Phase 2 (configure.yml)
+# to render a complete mesh config. See README.md for the ordering requirement.
+# =============================================================================
+
+- name: Ensure /etc/wireguard directory exists
+  ansible.builtin.file:
+    path: /etc/wireguard
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  # mode 0700: private keys live here — no other user needs directory access.
+
+- name: Check whether WireGuard private key already exists
+  ansible.builtin.stat:
+    path: /etc/wireguard/wg0.key
+  register: _wg_key_stat
+
+- name: Generate WireGuard private key (first run only)
+  ansible.builtin.shell:
+    cmd: wg genkey > /etc/wireguard/wg0.key
+  when: not _wg_key_stat.stat.exists
+  changed_when: true
+  # wg genkey outputs a Base64-encoded 32-byte Curve25519 private key.
+  # Redirecting to the file keeps the key out of Ansible's task output.
+  # The `creates:` argument is not used because `shell` does not support it
+  # directly here — the stat guard above is equivalent and more explicit.
+
+- name: Set private key permissions (root read-only)
+  ansible.builtin.file:
+    path: /etc/wireguard/wg0.key
+    owner: root
+    group: root
+    mode: "0600"
+  # Enforce even if the key pre-existed — a previously misconfigured permission
+  # would otherwise silently persist. A world-readable private key defeats all
+  # WireGuard security guarantees.
+
+- name: Derive public key from private key
+  ansible.builtin.shell:
+    cmd: wg pubkey < /etc/wireguard/wg0.key
+  register: _wg_pubkey_cmd
+  changed_when: false
+  # wg pubkey is a pure mathematical derivation — deterministic, no side effects.
+  # changed_when: false because the command never modifies state.
+
+- name: Write public key to /etc/wireguard/wg0.pub
+  ansible.builtin.copy:
+    content: "{{ _wg_pubkey_cmd.stdout }}\n"
+    dest: /etc/wireguard/wg0.pub
+    owner: root
+    group: root
+    mode: "0644"
+  # Public keys are not secret but root ownership prevents accidental modification.
+
+# Restore SELinux file contexts after key creation so wg-quick can read the
+# key files under enforcing mode on RHEL-family systems.
+- name: Restore SELinux file contexts on /etc/wireguard after key generation (RHEL family)
+  ansible.builtin.command: restorecon -Rv /etc/wireguard
+  register: _wg_restorecon_keys
+  changed_when: _wg_restorecon_keys.stdout | length > 0
+  when: ansible_os_family == 'RedHat'
+
+# Slurp the private key into an in-memory fact for use by the wg0.conf template.
+# no_log: true ensures the key never appears in Ansible's output or log files.
+- name: Read private key into memory for template rendering
+  ansible.builtin.slurp:
+    src: /etc/wireguard/wg0.key
+  register: _wg_privkey_raw
+  no_log: true
+
+- name: Set wireguard_private_key fact (ephemeral — in-memory only)
+  ansible.builtin.set_fact:
+    wireguard_private_key: "{{ _wg_privkey_raw.content | b64decode | trim }}"
+  no_log: true
+  # This fact is consumed only by configure.yml's template task.
+  # It is not written to disk on the controller and is discarded when the
+  # play ends. The no_log guard prevents it from appearing in any diff output.
+
+# Publish this host's public key to hostvars so every other host's wg0.conf
+# template can reference it as hostvars[hostname].wireguard_public_key.
+- name: Set wireguard_public_key fact (shared across hostvars)
+  ansible.builtin.set_fact:
+    wireguard_public_key: "{{ _wg_pubkey_cmd.stdout | trim }}"
+  # No no_log needed — public keys are not secret.

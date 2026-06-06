@@ -1,0 +1,46 @@
+---
+# Generate WireGuard client config files for admin workstations. These files
+# are written to wireguard-clients/ on the Ansible controller — not on any
+# target host. Admin workstations are not in the inventory so the playbook
+# cannot configure them directly; the operator imports the generated file.
+#
+# The generated file has a placeholder where the admin's private key goes.
+# The playbook never sees admin private keys — admins generate their own
+# keypairs locally and supply only the public key in wireguard_admin_peers.
+
+- name: Ensure wireguard-clients output directory exists on controller
+  ansible.builtin.file:
+    path: "{{ playbook_dir }}/{{ wireguard_client_configs_dir }}"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  run_once: true
+  # mode 0700: the directory is not secret but limiting access avoids
+  # casual exposure of server Endpoints to unintended readers.
+
+- name: Generate client config for each admin workstation peer
+  ansible.builtin.template:
+    src: wg-client.conf.j2
+    dest: "{{ playbook_dir }}/{{ wireguard_client_configs_dir }}/{{ item.name }}.conf"
+    mode: "0600"
+  vars:
+    peer: "{{ item }}"
+  loop: "{{ wireguard_admin_peers }}"
+  delegate_to: localhost
+  run_once: true
+  # delegate_to: localhost — the template renders on the Ansible controller.
+  # hostvars for all play hosts is available here, so [Peer] sections for
+  # every server host can be populated.
+  # run_once: true — only one set of output files is needed regardless of
+  # how many target hosts are in the play.
+
+- name: Remind operator about generated client configs
+  ansible.builtin.debug:
+    msg:
+      - "WireGuard client configs written to {{ playbook_dir }}/{{ wireguard_client_configs_dir }}/"
+      - "Each admin must:"
+      - "  1. Open their .conf file and replace PASTE_YOUR_PRIVATE_KEY_HERE"
+      - "     with the contents of their local private key file."
+      - "  2. Import the completed config into the WireGuard app or run:"
+      - "     sudo wg-quick up /path/to/<name>.conf"
+  run_once: true

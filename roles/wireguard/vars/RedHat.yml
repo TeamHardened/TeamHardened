@@ -1,0 +1,3 @@
+---
+wireguard_package: wireguard-tools
+# Requires EPEL — already enabled by the firewall role on RHEL-family systems.

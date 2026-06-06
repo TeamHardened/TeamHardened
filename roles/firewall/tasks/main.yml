@@ -7,11 +7,14 @@
 #   2. Resets UFW to a clean state (first run only — skipped if already active)
 #   3. Sets default policies: deny inbound, allow outbound, deny routed
 #   4. Allows SSH with rate limiting BEFORE enabling UFW (lockout safety)
-#   5. Opens additional ports from ufw_allowed_ports (group_vars/all.yml)
-#   6. Blocks ports listed in ufw_blocked_ports with explicit DENY rules
-#   7. Enables UFW and ensures it starts at boot
-#   8. Enables UFW logging at the "low" level (required by PSAD for port-scan detection)
-#   9. Displays the resulting ruleset
+#   5. Opens public-internet ports from ufw_allowed_ports and
+#      docker_projects[].public_ports
+#   6. Applies cross-host rules — auto-generated from docker_projects[].peer_ports
+#      for each peer host, merged with manual ufw_cross_host_rules
+#   7. Blocks ports listed in ufw_blocked_ports with explicit DENY rules
+#   8. Enables UFW and ensures it starts at boot
+#   9. Enables UFW logging at the "low" level (required by PSAD for port-scan detection)
+#  10. Displays the resulting ruleset
 #
 # Tagged: bootstrap — safe to run in isolation on a fresh server.
 # Running --tags bootstrap runs only the first four roles (base, users, ssh,
@@ -211,7 +214,47 @@
   # no-op. Adding a duplicate rule does not create duplicate iptables entries.
 
 # -----------------------------------------------------------------------------
-# Step 6: Block ports listed in ufw_blocked_ports
+# Step 5b: Open public ports declared in docker_projects[].public_ports
+#
+# Each docker_projects entry may declare public_ports: a list of {port, proto}
+# pairs to open to the public internet. Equivalent to adding those ports to
+# ufw_allowed_ports; declaring them here keeps all firewall intent for a
+# Compose project in one place. Only use public_ports for services that
+# genuinely need internet-facing access — internal admin tools and service-to-
+# service APIs belong in peer_ports (Step 6) instead.
+# -----------------------------------------------------------------------------
+
+- name: Open public ports declared in docker_projects
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.1.port | string }}"
+    proto: "{{ item.1.proto | default('tcp') }}"
+    comment: "{{ item.0.name }} — {{ item.1.comment | default(item.1.port | string) }}"
+    state: enabled
+  loop: >-
+    {{ docker_projects | default([])
+       | selectattr('public_ports', 'defined')
+       | subelements('public_ports') }}
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1.port }}/{{ item.1.proto | default('tcp') }}"
+
+# -----------------------------------------------------------------------------
+# Step 6: Apply cross-host inbound rules (auto-generated + manual)
+#
+# In a multi-host play, rules are auto-generated from cross_host_services
+# (advanced.yml) for every service active on this host: the service's ports are
+# opened for each authorised peer using that peer's resolved _vpn_ip (WireGuard
+# IP → Tailscale IP → ansible_host). Single-host plays produce no auto-generated
+# rules. Manual entries in ufw_cross_host_rules are merged in and applied
+# alongside — use them for services not in cross_host_services, external sources
+# not in the Ansible inventory, or per-group overrides.
+# -----------------------------------------------------------------------------
+
+- name: Apply cross-host firewall rules (auto-generated + manual)
+  ansible.builtin.include_tasks: cross_host_rules.yml
+
+# -----------------------------------------------------------------------------
+# Step 8: Block ports listed in ufw_blocked_ports
 #
 # WHY explicit DENY rules rather than simply omitting the ALLOW rule:
 #
@@ -247,7 +290,7 @@
   # a no-op and does not create duplicate iptables entries.
 
 # -----------------------------------------------------------------------------
-# Step 7: Enable UFW and ensure it starts at boot
+# Step 9: Enable UFW and ensure it starts at boot
 #
 # `state: enabled` translates to `ufw --force enable` on the managed host.
 # The --force flag suppresses UFW's interactive confirmation prompt ("Command
@@ -275,7 +318,7 @@
   # service is marked enabled even if the module path differs by distro.
 
 # -----------------------------------------------------------------------------
-# Step 8: Enable UFW logging
+# Step 10: Enable UFW logging
 #
 # UFW logging writes DROP and REJECT events to the kernel log (kern.log /
 # /var/log/syslog on Debian/Ubuntu; /var/log/messages on RHEL/SUSE).
@@ -301,7 +344,7 @@
   # PSAD requires at minimum "low" to receive DROP log entries.
 
 # -----------------------------------------------------------------------------
-# Step 9: Display resulting ruleset (informational — not a security control)
+# Step 11: Display resulting ruleset (informational — not a security control)
 # -----------------------------------------------------------------------------
 
 - name: Retrieve UFW status for display
@@ -316,7 +359,7 @@
   # Expected: SSH (rate-limited + allowed), default policies as set above.
 
 # -----------------------------------------------------------------------------
-# Step 10: Apply egress (outbound) allow rules
+# Step 11: Apply egress (outbound) allow rules
 #
 # Only active when egress_filtering_enabled: true. Applies UFW out rules from
 # firewall_egress_allow (excluding docker_user entries, which are applied to
@@ -329,7 +372,7 @@
   when: egress_filtering_enabled | bool
 
 # -----------------------------------------------------------------------------
-# Step 11: Deploy egress block alerting (syslog-ng conf.d + daily cron)
+# Step 12: Deploy egress block alerting (syslog-ng conf.d + daily cron)
 #
 # Only active when egress_filtering_enabled: true — when the outbound default
 # is allow-all there are no [UFW BLOCK] egress events to detect.

@@ -1,0 +1,59 @@
+---
+# Auto-generate source-IP-restricted UFW inbound rules from
+# docker_projects[].peer_ports, then merge with manually-specified
+# ufw_cross_host_rules and apply the result.
+#
+# For each docker_projects entry on this host that declares peer_ports,
+# inbound access is granted on those ports to every authorised peer host, using
+# each peer's resolved _vpn_ip (WireGuard IP → Tailscale IP → ansible_host,
+# set in pre_tasks). Peer scope is controlled by accepted_from_groups on the
+# docker_projects entry; defaults to all play hosts.
+#
+# Single-host plays are a no-op: the peer loop produces no entries, the merged
+# list equals ufw_cross_host_rules, and the UFW task is skipped when both are empty.
+
+- name: Auto-generate cross-host inbound rules from docker_projects[].peer_ports
+  ansible.builtin.set_fact:
+    _auto_cross_host_rules: >-
+      {%- set rules = [] -%}
+      {%- for project in docker_projects | default([]) -%}
+        {%- if project.peer_ports is defined and project.peer_ports | length > 0 -%}
+          {%- for peer in ansible_play_hosts if peer != inventory_hostname -%}
+            {%- set peer_allowed = namespace(found=false) -%}
+            {%- for grp in project.accepted_from_groups | default(['all_hosts']) -%}
+              {%- if grp == 'all_hosts' or peer in (groups[grp] | default([])) -%}
+                {%- set peer_allowed.found = true -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- if peer_allowed.found -%}
+              {%- set peer_ip = hostvars[peer].get('_vpn_ip', hostvars[peer]['ansible_host']) -%}
+              {%- for port_entry in project.peer_ports -%}
+                {%- set _ = rules.append({
+                  'src': peer_ip,
+                  'port': port_entry.port | string,
+                  'proto': port_entry.proto | default('tcp'),
+                  'comment': project.name ~ ' from ' ~ peer ~ ' [auto]'
+                }) -%}
+              {%- endfor -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ rules }}
+
+- name: Merge auto-generated and manual cross-host rules
+  ansible.builtin.set_fact:
+    _merged_cross_host_rules: "{{ _auto_cross_host_rules + ufw_cross_host_rules }}"
+
+- name: Apply merged cross-host firewall rules
+  community.general.ufw:
+    rule: allow
+    src: "{{ item.src }}"
+    port: "{{ item.port | string }}"
+    proto: "{{ item.proto | default('tcp') }}"
+    comment: "{{ item.comment | default(item.port | string) }}"
+    state: enabled
+  loop: "{{ _merged_cross_host_rules }}"
+  loop_control:
+    label: "{{ item.src }} → {{ item.port }}/{{ item.proto | default('tcp') }}"
+  when: _merged_cross_host_rules | length > 0

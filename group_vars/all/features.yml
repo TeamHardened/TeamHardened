@@ -10,9 +10,23 @@
 # -----------------------------------------------------------------------------
 # Docker Compose projects (container_mode: compose or swarm)
 #
-# List git-hosted Compose projects to clone and manage. UFW rules for
-# published ports are opened automatically — no need to declare them
-# separately. Ports bound to 127.0.0.1 in the compose file stay closed.
+# List git-hosted Compose projects to clone and manage. Two optional fields
+# drive automatic UFW rules — docker_projects is the single source of truth
+# for all firewall needs of a Compose project:
+#
+#   public_ports     — opened to the public internet (e.g. HTTP 80 / HTTPS 443
+#                      for a web server). Only use for services that genuinely
+#                      need internet-facing access.
+#
+#   peer_ports       — opened only to peer hosts in this Ansible play, using
+#                      each peer's VPN IP (WireGuard → Tailscale → LAN IP).
+#                      For service-to-service traffic that must never be
+#                      reachable from the public internet. Add
+#                      accepted_from_groups: [group_name] to restrict to
+#                      specific inventory groups instead of all play hosts.
+#
+# Both fields are optional. Omit or leave empty for services that need no new
+# firewall rules (e.g. services reached exclusively via SSH tunnel).
 # -----------------------------------------------------------------------------
 docker_projects_dir: /opt/docker-projects
 
@@ -24,6 +38,156 @@ docker_projects: []
   #   update_enabled: true               # include in periodic auto-update cycle
   #   rollback_wait_seconds: 30          # seconds to wait before health check
   #   stack_name: myapp                  # Swarm stack name; defaults to name if omitted
+  #   public_ports: []                   # e.g. [{port: 443, proto: tcp, comment: "HTTPS"}]
+  #   peer_ports: []                     # e.g. [{port: 9000, proto: tcp}]
+  #
+  # Companion service examples — complete Docker Compose files, .env templates,
+  # and setup guides are in docs/ for each service listed below.
+  #
+  # ---------------------------------------------------------------------------
+  # Mattermost — self-hosted Slack alternative for webhook alerts (AGPL-3.0)
+  # See docs/mattermost/ for the full compose file and setup guide.
+  # ---------------------------------------------------------------------------
+  # - name: mattermost
+  #   repo: "https://github.com/YOUR-ORG/mattermost-compose.git"
+  #   branch: main
+  #   compose_file: docker-compose.yml
+  #   update_enabled: true
+  #   rollback_wait_seconds: 60        # DB migrations can be slow on first start
+  #   stack_name: mattermost
+  #   public_ports:
+  #     - { port: 80,  proto: tcp, comment: "HTTP"  }
+  #     - { port: 443, proto: tcp, comment: "HTTPS" }
+  #   peer_ports: []             # users connect via public ports above
+  #
+  # → In webhook_targets above:
+  #     - name: "Mattermost #security-alerts"
+  #       url: "{{ vault_webhook_url_mattermost }}"
+  #       type: mattermost
+  #       alert_level: security
+  #
+  # ---------------------------------------------------------------------------
+  # MinIO — S3-compatible object storage as a Restic backup backend (AGPL-3.0)
+  # See docs/minio-backup/ for the full compose file and setup guide.
+  # ---------------------------------------------------------------------------
+  # - name: minio-backup
+  #   repo: "https://github.com/YOUR-ORG/minio-backup-compose.git"
+  #   branch: main
+  #   compose_file: docker-compose.yml
+  #   update_enabled: true
+  #   rollback_wait_seconds: 30
+  #   stack_name: minio-backup
+  #   public_ports: []                 # never expose S3 API to the internet
+  #   peer_ports:
+  #     - { port: 9000, proto: tcp }   # Restic S3 API from backup clients
+  #
+  # → backup_enabled: true
+  # → backup_restic_repo: "s3:http://100.x.x.x:9000/restic-bucket"
+  #
+  # ---------------------------------------------------------------------------
+  # SFTP server — SSH file transfer as a Restic backup backend
+  # See docs/sftp-backup/ for the full compose file and setup guide.
+  # ---------------------------------------------------------------------------
+  # - name: sftp-backup
+  #   repo: "https://github.com/YOUR-ORG/sftp-backup-compose.git"
+  #   branch: main
+  #   compose_file: docker-compose.yml
+  #   update_enabled: true
+  #   rollback_wait_seconds: 15
+  #   stack_name: sftp-backup
+  #   public_ports: []
+  #   peer_ports:
+  #     - { port: 2222, proto: tcp }   # SFTP from backup clients
+  #
+  # → backup_enabled: true
+  # → backup_restic_repo: "sftp:backupuser@100.x.x.x:/backups/{{ inventory_hostname }}"
+  #
+  # ---------------------------------------------------------------------------
+  # Remote syslog collector — receives TLS syslog (RFC 5425) from this host
+  # See docs/syslog-collector/ for the full compose file and setup guide.
+  # ---------------------------------------------------------------------------
+  # - name: syslog-collector
+  #   repo: "https://github.com/YOUR-ORG/syslog-collector-compose.git"
+  #   branch: main
+  #   compose_file: docker-compose.yml
+  #   update_enabled: true
+  #   rollback_wait_seconds: 15
+  #   stack_name: syslog-collector
+  #   public_ports: []
+  #   peer_ports:
+  #     - { port: 6514, proto: tcp }   # TLS syslog (RFC 5425) from forwarding hosts
+  #
+  # → syslog_remote_host: "100.x.x.x"   # Tailscale IP of the collector
+  # → syslog_remote_port: 6514
+  #
+  # ---------------------------------------------------------------------------
+  # Prometheus + Grafana — long-term metrics storage and multi-host dashboards
+  # See docs/monitoring-server/ for the full compose file and setup guide.
+  # ---------------------------------------------------------------------------
+  # - name: monitoring
+  #   repo: "https://github.com/YOUR-ORG/monitoring-compose.git"
+  #   branch: main
+  #   compose_file: docker-compose.yml
+  #   update_enabled: true
+  #   rollback_wait_seconds: 30
+  #   stack_name: monitoring
+  #   public_ports: []                 # Grafana (3000) and Prometheus (9090) via SSH tunnel
+  #   peer_ports: []             # this host scrapes others — nothing connects inbound.
+  #                                    # On monitored hosts, monitoring_prometheus_allowed_ips
+  #                                    # opens Netdata (port 19999) to this server.
+  #
+  # → monitoring_enabled: true
+  #
+  # ---------------------------------------------------------------------------
+  # Infisical — self-hosted secrets manager; replaces ansible-vault for teams
+  # and CI pipelines. MIT licence. See docs/infisical/ for the full compose
+  # file, Ansible integration guide, and migration steps from ansible-vault .
+  # Teams with more complex requirements (dynamic credentials, HSM backends)
+  # should evaluate HashiCorp Vault instead — see docs/infisical/README.md .
+  # ---------------------------------------------------------------------------
+  # - name: infisical
+  #   repo: "https://github.com/YOUR-ORG/infisical-compose.git"
+  #   branch: main
+  #   compose_file: docker-compose.yml
+  #   update_enabled: true
+  #   rollback_wait_seconds: 45        # PostgreSQL init takes a moment on first start
+  #   stack_name: infisical
+  #   public_ports: []                 # never expose to the internet — VPN-only access
+  #   peer_ports:
+  #     - { port: 8080, proto: tcp }   # secrets API from app servers
+  #   # accepted_from_groups: [all_hosts]   # optional: restrict to e.g. [app_servers]
+  #
+  # → Browser access from your workstation (not a play peer): SSH tunnel
+  #   ssh -L 8080:localhost:8080 admin1@your-server.example.com
+  # → Run playbooks on any host using Infisical for secrets:
+  #   infisical run --projectId <id> --env prod -- ansible-playbook playbook.yml
+  #
+  # ---------------------------------------------------------------------------
+  # Headscale — self-hosted Tailscale coordination server (Apache 2.0)
+  # Replaces Tailscale's hosted control plane with your own instance. All
+  # Tailscale clients are unchanged; only the coordination server differs.
+  # After deploying, set tailscale_login_server below to your Headscale URL
+  # and generate a pre-auth key with: docker exec headscale headscale preauthkeys create --user <user>
+  # See docs/headscale/ for the full compose file and setup guide.
+  # ---------------------------------------------------------------------------
+  # - name: headscale
+  #   repo: "https://github.com/YOUR-ORG/headscale-compose.git"
+  #   branch: main
+  #   compose_file: docker-compose.yml
+  #   update_enabled: true
+  #   rollback_wait_seconds: 15
+  #   stack_name: headscale
+  #   public_ports:
+  #     - { port: 80,  proto: tcp, comment: "HTTP (ACME challenge / redirect to HTTPS)" }
+  #     - { port: 443, proto: tcp, comment: "HTTPS — Tailscale client control plane"    }
+  #   peer_ports: []             # Tailscale clients connect via the public ports above
+  #
+  # → Set in features.yml after deploying:
+  #     tailscale_login_server: "https://headscale.example.com"
+  # → Manage nodes via the headscale CLI:
+  #     docker exec headscale headscale users create myuser
+  #     docker exec headscale headscale preauthkeys create --user myuser --expiration 1h
+
 
 # -----------------------------------------------------------------------------
 # Storage replication between hosts is an advanced feature — see advanced.yml .
@@ -107,6 +271,57 @@ tailscale_tags: []    # e.g. ["tag:server"] — must be defined in Tailscale/Hea
 # Set to your Headscale URL to use the self-hosted FOSS alternative:
 #   tailscale_login_server: "https://headscale.example.com"
 tailscale_login_server: ""
+
+# -----------------------------------------------------------------------------
+# WireGuard mesh VPN (fully self-hosted — no coordination server required)
+#
+# Connects all inventory hosts and admin workstations into an encrypted peer-
+# to-peer mesh using the WireGuard kernel module (built into Linux 5.6+,
+# available on all four supported distributions without DKMS).
+#
+# Each host generates its own Curve25519 keypair on first run; public keys are
+# exchanged automatically by the playbook via hostvars. Private keys never
+# leave the host that generated them.
+#
+# Cross-host services (syslog, Restic, Prometheus, Mattermost) should bind to
+# their WireGuard IP (wireguard_ip in host_vars) rather than 0.0.0.0, so they
+# are reachable only through the encrypted mesh without per-port UFW rules.
+#
+# Each host needs a unique wireguard_ip assigned in host_vars/<hostname>.yml .
+# See roles/wireguard/README.md for subnet planning and admin workstation setup.
+#
+# WireGuard vs Tailscale — choose one:
+#   WireGuard (this role) — fully self-hosted, no external account or
+#     coordination server. Requires assigning IPs and managing peers manually.
+#   Tailscale (tailscale_enabled) — simpler setup with automatic NAT traversal
+#     and a web admin console, but depends on Tailscale's coordination server
+#     (proprietary SaaS). A self-hosted alternative exists via Headscale
+#     (FOSS, Apache 2.0) — see the tailscale block below.
+# Both can be enabled simultaneously — they use different interfaces (wg0 vs
+# tailscale0) — but running both is rarely useful.
+# -----------------------------------------------------------------------------
+wireguard_enabled: false
+
+# Admin workstation peers — laptops, desktops, and workstations that should
+# be part of the mesh but are not in the Ansible inventory.
+#
+# How to add an admin workstation:
+#   1. On the workstation, generate a keypair:
+#        wg genkey | tee ~/.wireguard/wg0.key | wg pubkey > ~/.wireguard/wg0.pub
+#        chmod 600 ~/.wireguard/wg0.key
+#   2. Copy the public key: cat ~/.wireguard/wg0.pub
+#   3. Add an entry below with a unique wireguard_ip from the high end of
+#      wireguard_subnet (admin peers use .200–.254 by convention).
+#   4. Re-run: ansible-playbook playbook.yml --tags wireguard --ask-vault-pass
+#   5. Import wireguard-clients/<name>.conf on the workstation and insert the
+#      private key where indicated.
+wireguard_admin_peers: []
+  # - name: "alice-laptop"
+  #   wireguard_ip: "10.100.0.200"
+  #   public_key: "base64pubkeyhere=="
+  # - name: "bob-workstation"
+  #   wireguard_ip: "10.100.0.201"
+  #   public_key: "base64pubkeyhere=="
 
 # -----------------------------------------------------------------------------
 # Remote syslog forwarding (TLS)

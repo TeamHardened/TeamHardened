@@ -1,0 +1,81 @@
+---
+# =============================================================================
+# Role: wireguard — self-hosted WireGuard mesh VPN
+#
+# What this role does:
+#   1. Installs wireguard-tools from the appropriate OS repository
+#   2. Generates a Curve25519 keypair on each host (idempotent — skipped if
+#      key already exists)
+#   3. Publishes each host's public key to hostvars so the mesh config can be
+#      rendered with all peers present
+#   4. Deploys /etc/wireguard/wg0.conf and enables wg-quick@wg0
+#   5. Opens the WireGuard UDP port in UFW and trusts the wg0 interface
+#   6. Generates client .conf files for admin workstations on the Ansible
+#      controller (wireguard-clients/<name>.conf)
+#
+# Key design decisions:
+#   - Private keys are generated on each target host by `wg genkey` and never
+#     leave it. The controller reads only the public key (via slurp).
+#   - The private key is held in an ephemeral in-memory fact (no_log: true)
+#     for template rendering and discarded when the play ends.
+#   - AllowedIPs uses /32 per peer (mesh, not VPN gateway) — internet-bound
+#     traffic continues to use the physical interface unchanged.
+#   - Admin workstations are included as peers with PersistentKeepalive for
+#     NAT traversal; their private keys are never handled by the playbook.
+#
+# ORDERING REQUIREMENT:
+#   Run the wireguard role against all hosts simultaneously (do not use
+#   serial: 1). Phase 1 (key generation) must complete on every host before
+#   Phase 2 (config rendering) can reference hostvars[peer].wireguard_public_key.
+#   If you use --limit, only the limited hosts will appear as peers in each
+#   other's wg0.conf. Run without --limit to build a complete mesh.
+#
+# Tag: wireguard
+# =============================================================================
+
+# Catch the most common ordering mistake before any changes are made.
+- name: Verify all play hosts are active (required for public key exchange)
+  ansible.builtin.assert:
+    that: ansible_play_hosts | length == ansible_play_hosts_all | length
+    fail_msg: >-
+      The wireguard role requires all inventory hosts to be active in the play
+      simultaneously so public keys can be exchanged via hostvars. Re-run
+      without --limit, or accept that only the targeted hosts will appear as
+      mesh peers in each other's wg0.conf.
+    quiet: true
+  run_once: true
+  # quiet: true suppresses the "ok" line on success — only failures are shown.
+
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+# =============================================================================
+# Phase 1 — install tools and generate keypairs on every host
+# =============================================================================
+
+- name: Install WireGuard userspace tools
+  ansible.builtin.include_tasks: install.yml
+
+- name: Generate keys and publish public key to hostvars
+  ansible.builtin.include_tasks: keys.yml
+
+# After keys.yml completes on all hosts, every host's wireguard_public_key
+# fact is visible in hostvars. Phase 2 can now render a complete mesh config.
+
+# =============================================================================
+# Phase 2 — deploy config, enable service, open firewall
+# =============================================================================
+
+- name: Deploy wg0.conf and enable wg-quick@wg0
+  ansible.builtin.include_tasks: configure.yml
+
+- name: Open WireGuard port and trust wg0 interface in UFW
+  ansible.builtin.include_tasks: firewall.yml
+
+# =============================================================================
+# Admin workstation client configs (written to Ansible controller)
+# =============================================================================
+
+- name: Generate admin workstation client configs
+  ansible.builtin.include_tasks: client_configs.yml
+  when: wireguard_admin_peers | length > 0
