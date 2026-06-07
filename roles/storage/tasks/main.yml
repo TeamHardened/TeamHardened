@@ -1,30 +1,15 @@
 ---
 # =============================================================================
-# Role: storage — replicated storage for persistent workloads
+# Role: storage — replicated block storage for Kubernetes workloads
 #
-# Selects a storage backend based on storage_mode (or an intelligent default):
+# Supported backend:
 #
-#   glusterfs — Replicated POSIX filesystem. Designed for container_mode: swarm.
-#               Each node runs glusterd; Docker services bind-mount paths under
-#               storage_mount_base into containers. Deprecated for Kubernetes
-#               (built-in volume type removed in K8s 1.26).
+#   longhorn — Block storage prerequisites only. Requires container_mode: kubernetes.
+#              Installs open-iscsi and enables iscsid. The Longhorn Helm chart is
+#              applied separately after cluster bootstrap — this role only satisfies
+#              node prerequisites.
 #
-#   longhorn  — Block storage prerequisites only. Designed for
-#               container_mode: kubernetes. Installs open-iscsi and enables
-#               iscsid. The Longhorn Helm chart is applied separately after
-#               cluster bootstrap — this role only satisfies node prerequisites.
-#
-# Default storage_mode when unset:
-#   kubernetes → longhorn
-#   all others → glusterfs
-#
-# Sub-task files (GlusterFS path):
-#   packages.yml  — install glusterd, enable repos, configure MAC
-#   service.yml   — enable and start glusterd
-#   peers.yml     — probe all inventory hosts into the GlusterFS trusted pool
-#   volumes.yml   — create, start, and harden each volume (run_once)
-#   mounts.yml    — FUSE-mount each volume via /etc/fstab
-#   firewall.yml  — UFW rules restricted to inventory host IPs
+# storage_mode defaults to 'longhorn' when unset.
 # =============================================================================
 
 # Skip the entire role on this host if storage is not enabled.
@@ -38,49 +23,7 @@
 # both files stay in sync without duplicating defaults in multiple places.
 - name: Resolve effective storage mode
   ansible.builtin.set_fact:
-    _effective_storage_mode: >-
-      {{ storage_mode | default(
-           'longhorn' if container_mode | default('none') == 'kubernetes'
-           else 'glusterfs'
-         ) }}
-
-- name: Warn if storage_mode=glusterfs but container_mode is kubernetes
-  ansible.builtin.debug:
-    msg: >-
-      WARNING: storage_mode=glusterfs is not supported with container_mode=kubernetes.
-      The Kubernetes built-in glusterfs volume type was removed in K8s 1.26.
-      Set storage_mode: longhorn or storage_mode: glusterfs only for Swarm clusters.
-  when:
-    - _effective_storage_mode == 'glusterfs'
-    - container_mode | default('none') == 'kubernetes'
-
-# =============================================================================
-# GlusterFS path
-# =============================================================================
-
-- name: Configure GlusterFS replicated storage
-  when: _effective_storage_mode == 'glusterfs'
-  block:
-    - name: Load OS-family-specific variables (GlusterFS)
-      ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
-
-    - name: Install GlusterFS packages and configure MAC
-      ansible.builtin.include_tasks: packages.yml
-
-    - name: Enable and start glusterd
-      ansible.builtin.include_tasks: service.yml
-
-    - name: Probe swarm peers into GlusterFS trusted pool
-      ansible.builtin.include_tasks: peers.yml
-
-    - name: Create and configure GlusterFS replicated volumes
-      ansible.builtin.include_tasks: volumes.yml
-
-    - name: Mount GlusterFS volumes via FUSE
-      ansible.builtin.include_tasks: mounts.yml
-
-    - name: Open GlusterFS firewall ports between inventory hosts
-      ansible.builtin.include_tasks: firewall.yml
+    _effective_storage_mode: "{{ storage_mode | default('longhorn') }}"
 
 # =============================================================================
 # Longhorn path — host prerequisites only

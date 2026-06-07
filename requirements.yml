@@ -7,7 +7,7 @@
 collections:
   - name: community.general   # zypper, ufw, acl modules
     version: ">=8.0.0"
-  - name: community.docker    # docker_swarm module
+  - name: community.docker    # docker_compose and docker_container modules
     version: ">=3.0.0"
   - name: ansible.posix       # acl, sysctl modules
     version: ">=1.5.0"

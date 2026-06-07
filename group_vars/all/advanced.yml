@@ -22,7 +22,7 @@ protonmail_bridge_port: 1025
 # =============================================================================
 
 # How often (minutes) the auto-update timer runs. Pulls new images and rolls
-# back if health checks fail. Only active when container_mode: compose or swarm.
+# back if health checks fail. Only active when container_mode: compose.
 docker_update_interval_minutes: 60
 
 # Container log file limits. json-file driver rotates at max-size and keeps
@@ -32,52 +32,23 @@ docker_log_max_file: "5"
 
 # =============================================================================
 # Storage replication
-# (replicated persistent volumes for Swarm and Kubernetes workloads)
+# (replicated persistent volumes for Kubernetes workloads)
 # =============================================================================
 
-# Enable replicated storage. Requires at least 2 inventory hosts.
+# Enable replicated storage. Requires at least 2 inventory hosts and
+# container_mode: kubernetes.
 storage_enabled: false
 
-# Backend: glusterfs (Swarm) | longhorn (Kubernetes)
-# Defaults to glusterfs for swarm, longhorn for kubernetes when unset.
-storage_mode: glusterfs
+# Backend: longhorn (Kubernetes only).
+storage_mode: longhorn
 
-# --- GlusterFS ---------------------------------------------------------------
-
-# Where GlusterFS volumes are FUSE-mounted. Docker Swarm stacks bind-mount
-# subdirectories of this path into containers.
-storage_mount_base: /mnt/gluster
-
-# Where GlusterFS stores brick data on each node.
-# IMPORTANT: set this to a dedicated block device, not the OS disk.
-# A full OS disk is unrecoverable; a full brick is self-contained.
-storage_brick_base: /data/gluster
-
-# Replica count: copies maintained across nodes.
-# 2 = survives 1 node failure; 3 = survives 2 node failures (no split-brain).
-# Must not exceed inventory host count.
-storage_replica_count: 2
-
-# GlusterFS port for management/peer communication. UFW restricts to inventory
-# host IPs only.
-storage_gluster_port: 24007
-
-# Port range for brick data replication traffic. Each volume uses one port per brick.
-storage_brick_port_start: 49152
-storage_brick_port_end: 49251
-
-# Volumes to create. Each entry becomes a GlusterFS replicated volume mounted
-# at storage_mount_base/<name> on every Swarm node.
+# Volumes to create. Each entry becomes a Longhorn PersistentVolumeClaim
+# managed by the Longhorn Helm chart.
 storage_volumes: []
   # - name: myapp-data
   #   mode: "0750"
   #   owner: root
   #   group: docker-projects
-
-# GlusterFS TLS for management and data traffic. Not yet implemented — set false.
-# Post-quantum note: when implementing, use ML-DSA (NIST FIPS 204) or hybrid
-# RSA+Dilithium certificates. See PQC_ROADMAP.md .
-storage_tls_enabled: false
 
 # --- Longhorn ----------------------------------------------------------------
 
@@ -126,94 +97,49 @@ backup_stop_compose: false
 # =============================================================================
 
 # UFW blocked ports — explicit DENY rules. Also suppresses Docker auto-discovery
-# for these ports even if they appear in a compose file or Swarm service.
+# for these ports even if they appear in a compose file.
 ufw_blocked_ports: []
   # - { port: "9000", proto: tcp, comment: "Internal API — loopback only" }
 
 # When egress_filtering_enabled: true, the UFW outbound default changes from
-# allow-all to deny-all. Every outbound connection must then appear in
-# firewall_egress_allow. Safe adoption: leave false until the allow-list is
-# complete, then enable — a missing rule silently blocks the service.
+# allow-all to deny-all. The firewall role then auto-injects allow rules for:
 #
-# IMPORTANT — Docker containers bypass UFW's OUTPUT chain. Container egress is
-# controlled via the DOCKER-USER iptables chain using docker_user entries below.
-# Kubernetes nodes use NetworkPolicy (enforced by the CNI plugin) instead.
+#   process: dns             — always         (udp+tcp/53)
+#   process: ntp             — always         (udp/123)
+#   process: package_repos   — always         (tcp/80+443)
+#   process: smtp_relay      — always         (port+dest derived from alert_smtp_provider)
+#   process: protonmail_bridge — alert_smtp_provider: protonmail
+#   process: syslog_remote   — syslog_remote_host is set
+#   process: webhook         — webhook_enabled: true
+#   process: clamav_updates  — clamav_enabled: true
+#   process: rkhunter_updates — rkhunter_enabled: true
+#   process: wireguard       — wireguard_enabled: true  (udp/wireguard_port → any)
+#   process: tailscale       — tailscale_enabled: true  (udp/41641 + tcp/443)
+#   process: cloudflared     — cloudflared_enabled: true
+#   process: kubernetes      — container_mode: kubernetes (per inventory peer)
+#   process: longhorn        — storage_mode: longhorn    (per inventory peer)
+#
+# Container egress is declared per-project via egress_ports on each
+# docker_projects entry in features.yml, and is applied to the DOCKER-USER
+# iptables chain by the docker role (not UFW).
+#
+# IMPORTANT — Safe adoption: leave egress_filtering_enabled: false until you
+# have verified your auto-generated rules are complete. A missing rule silently
+# blocks the affected service.
+#
+# Override or extend: add entries here only when auto-injection cannot derive
+# the right rule — e.g. to lock an auto-injected rule to a specific destination
+# IP, or to allow a custom outbound service not covered by any feature flag.
+# When an entry with the same process name exists here, auto-injection for that
+# process is skipped entirely.
 egress_filtering_enabled: false
 
-firewall_egress_allow:
-  # --- Core host networking (always required when egress filtering is on) ----
-  - { process: dns,           proto: udp, port: 53,  dest: any, comment: "DNS resolution" }
-  - { process: dns,           proto: tcp, port: 53,  dest: any, comment: "DNS/TCP fallback for large responses" }
-  - { process: ntp,           proto: udp, port: 123, dest: any, comment: "Time sync (NTP)" }
-  - { process: package_repos, proto: tcp, port: 80,  dest: any, comment: "Package repos (HTTP)" }
-  - { process: package_repos, proto: tcp, port: 443, dest: any, comment: "Package repos (HTTPS)" }
+firewall_egress_allow: []
+  # Add entries here only to override auto-injection or allow a custom outbound
+  # service not covered by any feature flag. Using the same process name as an
+  # auto-injected rule suppresses that rule entirely in favour of this entry.
+  # - { process: my_service, proto: tcp, port: 8443, dest: api.example.com, comment: "Custom API" }
 
-  # --- nullmailer SMTP relay — auto-added from alert_smtp_provider -----------
-  # Port and destination are derived from alert_smtp_provider at deploy time.
-  # To lock to specific IPs, add your own smtp_relay entry and auto-injection
-  # is skipped.
-  # - { process: smtp_relay, proto: tcp, port: 587, dest: smtp.gmail.com,        comment: "nullmailer SMTP (Gmail) [auto]" }
-  # - { process: smtp_relay, proto: tcp, port: 587, dest: smtp-mail.outlook.com, comment: "nullmailer SMTP (Outlook) [auto]" }
-  # - { process: smtp_relay, proto: tcp, port: 465, dest: smtp.fastmail.com,     comment: "nullmailer SMTP TLS (Fastmail) [auto]" }
-  # - { process: smtp_relay, proto: tcp, port: <alert_smtp_port>, dest: <alert_smtp_host>, comment: "nullmailer SMTP (custom) [auto]" }
-  # Proton Mail Bridge → Proton API (loopback leg needs no rule):
-  # - { process: protonmail_bridge, proto: tcp, port: 443, dest: any, comment: "Proton Mail Bridge [auto]" }
-
-  # --- Remote syslog TLS — auto-added when syslog_remote_host is set --------
-  # - { process: syslog_remote, proto: tcp, port: "{{ syslog_remote_port }}", dest: "{{ syslog_remote_host }}", comment: "Remote syslog TLS [auto]" }
-
-  # --- Webhook HTTPS — auto-added when webhook_enabled: true ----------------
-  # Destinations derived from webhook_targets.type at deploy time.
-  # - { process: webhook, proto: tcp, port: 443, dest: hooks.slack.com, comment: "Webhook → Slack [auto]" }
-  # - { process: webhook, proto: tcp, port: 443, dest: discord.com,     comment: "Webhook → Discord [auto]" }
-  # - { process: webhook, proto: tcp, port: 443, dest: any,             comment: "Webhook → generic [auto]" }
-
-  # --- Security tool updates — auto-added when each tool is enabled ---------
-  # - { process: clamav_updates,   proto: tcp, port: 443, dest: any, comment: "ClamAV freshclam [auto]" }
-  # - { process: rkhunter_updates, proto: tcp, port: 443, dest: any, comment: "rkhunter updates [auto]" }
-
-  # --- Tailscale — auto-added when tailscale_enabled: true ------------------
-  # - { process: tailscale, proto: udp, port: 41641, dest: any, comment: "Tailscale WireGuard peers [auto]" }
-  # - { process: tailscale, proto: tcp, port: 443,   dest: any, comment: "Tailscale coordination server [auto]" }
-
-  # --- Docker Swarm — auto-added per peer when container_mode: swarm --------
-  # - { process: docker_swarm, proto: tcp, port: 2377, dest: <peer_ip>, comment: "Swarm manager API [auto]" }
-  # - { process: docker_swarm, proto: tcp, port: 7946, dest: <peer_ip>, comment: "Swarm gossip TCP [auto]" }
-  # - { process: docker_swarm, proto: udp, port: 7946, dest: <peer_ip>, comment: "Swarm gossip UDP [auto]" }
-  # - { process: docker_swarm, proto: udp, port: 4789, dest: <peer_ip>, comment: "Swarm VXLAN overlay [auto]" }
-
-  # --- Kubernetes — auto-added per peer when container_mode: kubernetes -----
-  # - { process: kubernetes, proto: tcp, port: 6443,  dest: <peer_ip>, comment: "Kubernetes API server [auto]" }
-  # - { process: kubernetes, proto: tcp, port: 10250, dest: <peer_ip>, comment: "kubelet API [auto]" }
-  # - { process: kubernetes, proto: tcp, port: 10256, dest: <peer_ip>, comment: "kube-proxy metrics [auto]" }
-  # - { process: kubernetes, proto: udp, port: 8472,  dest: <peer_ip>, comment: "VXLAN overlay (Flannel/Cilium) [auto]" }
-
-  # --- GlusterFS — auto-added per peer when storage_mode: glusterfs --------
-  # - { process: glusterfs, proto: tcp, port: "{{ storage_gluster_port }}", dest: <peer_ip>, comment: "GlusterFS management [auto]" }
-  # - { process: glusterfs, proto: tcp, port: "49152:49251",               dest: <peer_ip>, comment: "GlusterFS brick data [auto]" }
-
-  # --- Longhorn — auto-added per peer when storage_mode: longhorn -----------
-  # - { process: longhorn, proto: tcp, port: "9500:9503", dest: <peer_ip>, comment: "Longhorn Manager gRPC [auto]" }
-  # - { process: longhorn, proto: tcp, port: 3260,        dest: <peer_ip>, comment: "Longhorn iSCSI [auto]" }
-
-  # --- Docker container egress (DOCKER-USER chain — not UFW OUTPUT) ---------
-  # UFW's outgoing deny does NOT reach Docker container traffic, which travels
-  # via the FORWARD chain. These docker_user entries are written to the
-  # DOCKER-USER chain by the docker role after dockerd starts. Not applicable
-  # for container_mode: kubernetes (use NetworkPolicy instead).
-  #
-  # Mode A — allow all container egress (default):
-  - { process: docker_user, proto: any, port: any, dest: any, comment: "Allow all container egress — replace with specific ports to restrict" }
-  # Mode B — restrict to common ports (remove Mode A and uncomment these):
-  # - { process: docker_user, proto: tcp, port: 80,   dest: any, comment: "Container HTTP" }
-  # - { process: docker_user, proto: tcp, port: 443,  dest: any, comment: "Container HTTPS" }
-  # - { process: docker_user, proto: udp, port: 53,   dest: any, comment: "Container DNS" }
-  # - { process: docker_user, proto: tcp, port: 53,   dest: any, comment: "Container DNS/TCP" }
-  # - { process: docker_user, proto: udp, port: 123,  dest: any, comment: "Container NTP" }
-  # - { process: docker_user, proto: tcp, port: 587,  dest: any, comment: "Container SMTP submission" }
-  # - { process: docker_user, proto: tcp, port: 5432, dest: any, comment: "Container PostgreSQL" }
-  # - { process: docker_user, proto: tcp, port: 3306, dest: any, comment: "Container MySQL/MariaDB" }
-  # - { process: docker_user, proto: tcp, port: 6379, dest: any, comment: "Container Redis" }
 
 # =============================================================================
 # Security scanning
@@ -540,9 +466,6 @@ bunkerweb_log_to_volume: false
 # Auto-update: pull bunkerweb_version tag periodically; restart only on digest change.
 bunkerweb_auto_update_enabled: false
 bunkerweb_auto_update_schedule: "Tue *-*-* 06:30:00"
-
-# Swarm scheduling mode: "global" (one per node) | "replicated" (single instance).
-bunkerweb_swarm_mode: "global"
 
 # Source IPs to trust when extracting the real client IP from the
 # CF-Connecting-IP header (only active when cloudflared_enabled: true).

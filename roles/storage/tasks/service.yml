@@ -1,7 +1,0 @@
----
-- name: Enable and start glusterd
-  ansible.builtin.systemd:
-    name: glusterd
-    state: started
-    enabled: true
-    daemon_reload: true

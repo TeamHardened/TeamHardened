@@ -1,6 +1,6 @@
 # Role: docker
 
-Installs Docker CE, hardens the Docker daemon, and configures the host for one of three orchestration modes controlled by the `container_mode` variable.
+Installs Docker CE, hardens the Docker daemon, and configures the host for one of three orchestration modes controlled by the `container_mode` variable: `compose`, `kubernetes`, or `none`.
 
 ## What this role does
 
@@ -26,26 +26,13 @@ Installs Docker CE, hardens the Docker daemon, and configures the host for one o
 
 Set `container_mode` in `group_vars/all.yml` or pass it on the command line (`-e container_mode=compose`). If it is unset when the playbook runs, you will be prompted to choose.
 
-### `swarm` — Docker Swarm cluster node
-
-Initializes a new Swarm (if `swarm_role: manager` and no swarm exists) or joins an existing one (if `swarm_role: worker`). Also opens the three ports required for Swarm cluster communication on UFW.
-
-**To switch away from swarm mode:** You must manually run `docker swarm leave --force` before changing `container_mode`. The playbook cannot safely perform a swarm leave automatically.
-
-**To rotate join tokens:**
-```bash
-docker swarm join-token --rotate worker
-docker swarm join-token --rotate manager
-```
-Update `vault/secrets.yml` with the new tokens after rotation.
-
 ### `compose` — Standalone Docker Compose host
 
 Clones each project listed in `docker_projects` into `docker_projects_dir`, creates a systemd service per project (`docker-project-<name>.service`), and sets up a periodic auto-update timer (`docker-auto-update.timer`) that pulls new images and rolls back on health-check failure.
 
 ### `none` — Docker only
 
-Docker CE is installed and hardened, but no Swarm or Compose orchestration is configured. Appropriate for build hosts, bastion nodes, or hosts where orchestration is managed manually. To add orchestration later, change `container_mode` and re-run `--tags docker`.
+Docker CE is installed and hardened, but no orchestration is configured. Appropriate for build hosts, bastion nodes, or hosts where orchestration is managed manually. To add orchestration later, change `container_mode` and re-run `--tags docker`.
 
 ## Daemon hardening (daemon.json)
 
@@ -64,12 +51,6 @@ All modes receive these settings:
 | `storage-driver` | `overlay2` | Recommended driver for all modern kernels; efficient copy-on-write layering |
 | `iptables` | `true` | Allows Docker to manage its own iptables rules for NAT and port forwarding |
 
-**Swarm-only additions:**
-
-| Setting | Value | Why |
-|---|---|---|
-| `metrics-addr` | `127.0.0.1:9323` | Exposes Prometheus metrics for Swarm cluster monitoring. Bound to loopback only — exposing to `0.0.0.0` would leak cluster topology to the network |
-
 ## Variables
 
 All variables are defined in `group_vars/all.yml`. The role reads them from there.
@@ -78,17 +59,7 @@ All variables are defined in `group_vars/all.yml`. The role reads them from ther
 
 | Variable | Default | Description |
 |---|---|---|
-| `container_mode` | *(prompt)* | `swarm`, `compose`, or `none`. Unset triggers an interactive prompt |
-
-### Swarm variables (used only when `container_mode: swarm`)
-
-| Variable | Default | Description |
-|---|---|---|
-| `swarm_role` | `manager` | `manager` to initialize/manage the swarm; `worker` to join an existing one |
-| `swarm_advertise_addr` | Primary IP | IP address Swarm listens on for cluster traffic |
-| `vault_swarm_worker_token` | vault | Token workers use to join the swarm. Obtain from manager: `docker swarm join-token worker` |
-| `vault_swarm_manager_token` | vault | Token additional managers use to join. Obtain from manager: `docker swarm join-token manager` |
-| `vault_swarm_manager_addr` | vault | `host:2377` of the manager to join (workers only) |
+| `container_mode` | *(prompt)* | `compose`, `kubernetes`, or `none`. Unset triggers an interactive prompt |
 
 ### Compose variables (used only when `container_mode: compose`)
 
@@ -115,19 +86,6 @@ docker_projects:
 |---|---|---|
 | `docker_log_max_size` | `50m` | Max size of each container log file |
 | `docker_log_max_file` | `5` | Number of rotated log files to retain |
-
-## Firewall note
-
-The `docker` role opens Swarm cluster ports directly via UFW when `container_mode: swarm`. This is a deliberate deviation from the convention that all firewall rules flow through the `firewall` role — co-locating the rules with the reason they are needed makes it easier to understand and audit the full impact of choosing swarm mode.
-
-Ports opened in swarm mode, **restricted to inventory hosts only**:
-- TCP 2377 — Swarm cluster management API
-- TCP/UDP 7946 — Node gossip protocol
-- UDP 4789 — VXLAN overlay network
-
-The `from_ip` for each rule is derived at runtime from `hostvars[item].ansible_host` (falling back to the inventory hostname). This means Swarm cluster ports are never open to the public internet — only to the IPs explicitly listed in `inventory/hosts.ini`.
-
-**Adding a new swarm node:** re-run the playbook against **all** swarm hosts, not just the new one. Existing nodes need their firewall updated with the new peer's IP before cluster traffic can flow.
 
 ## ACL note
 

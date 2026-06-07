@@ -21,11 +21,10 @@ server_hostname: "ci-test-host.example.com"
 # only reasonable choice for a CI environment.
 server_timezone: "UTC"
 
-# Non-standard port so CI exercises the ssh_port behaviour (the playbook
-# must open this port in UFW and configure sshd to listen on it).
-# Port 2222 is used instead of 22 to test the port-change code path without
-# conflicting with the host's own SSH daemon.
-ssh_port: 2222
+# Default SSH port — matches what a freshly provisioned host uses before
+# change-ssh-port.yml is run. The playbook must open this port in UFW and
+# configure sshd to listen on it.
+ssh_port: 22
 
 # The admin group name — must match what the ssh role sets in AllowGroups.
 admin_group: admins

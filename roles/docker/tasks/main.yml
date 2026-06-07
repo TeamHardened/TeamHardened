@@ -9,7 +9,6 @@
 #
 # After installing Docker CE (common to all modes), this role delegates to a
 # mode-specific sub-task file controlled by the container_mode variable:
-#   mode_swarm.yml      — initialize or join a Docker Swarm cluster
 #   mode_compose.yml    — deploy Compose projects with systemd and auto-update
 #   mode_kubernetes.yml — configure host as a Kubernetes node (prereqs only)
 #   mode_none.yml       — no orchestration; Docker only
@@ -214,7 +213,7 @@
 # =============================================================================
 # Mode-specific configuration
 # Dispatch to the appropriate sub-task file based on container_mode.
-# If container_mode is not in [swarm, compose, kubernetes, none], Ansible will
+# If container_mode is not in [compose, kubernetes, none], Ansible will
 # fail here with a "file not found" error — a second safety net after the
 # assert in playbook.yml's pre_tasks.
 # =============================================================================

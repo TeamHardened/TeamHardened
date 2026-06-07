@@ -5,11 +5,11 @@
 # configuration errors here prevents partial deployments.
 # =============================================================================
 
-- name: Assert container_mode is compose or swarm (BunkerWeb requires Docker)
+- name: Assert container_mode is compose (BunkerWeb requires Docker Compose)
   ansible.builtin.assert:
-    that: container_mode in ['compose', 'swarm']
+    that: container_mode == 'compose'
     fail_msg: >-
-      bunkerweb_enabled: true requires container_mode to be 'compose' or 'swarm'.
+      bunkerweb_enabled: true requires container_mode to be 'compose'.
       Current value: '{{ container_mode }}'.
       For Kubernetes, use an Ingress Controller (NGINX Ingress, Istio, etc.) instead.
       Set container_mode in group_vars/all.yml .
@@ -61,10 +61,3 @@
       for most applications. Test thoroughly before deploying to production.
   when: bunkerweb_crs_paranoia_level | int > 1
 
-- name: Warn that swarm mode requires mode:host port publishing
-  ansible.builtin.debug:
-    msg: >-
-      BunkerWeb Swarm mode: ports will be published with mode:host to preserve
-      real client IPs for WAF features (rate limiting, bad behaviour, country
-      blocking). The Swarm routing mesh is intentionally bypassed.
-  when: container_mode == 'swarm'

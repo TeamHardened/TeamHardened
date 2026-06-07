@@ -10,23 +10,6 @@ Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/opt/bunkerweb
 
-{% if container_mode == 'swarm' %}
-# Swarm mode: use `docker stack deploy` to create or update the stack.
-# This is idempotent — running it on an already-running stack performs a
-# rolling update of any services whose definition changed.
-ExecStart=/usr/bin/docker stack deploy \
-    --compose-file /opt/bunkerweb/docker-compose.yml \
-    --with-registry-auth \
-    bunkerweb
-
-ExecStop=/usr/bin/docker stack rm bunkerweb
-
-ExecReload=/usr/bin/docker stack deploy \
-    --compose-file /opt/bunkerweb/docker-compose.yml \
-    --with-registry-auth \
-    bunkerweb
-{% else %}
-# Compose mode: pull latest images then bring the stack up.
 ExecStartPre=/usr/bin/docker compose \
     -f /opt/bunkerweb/docker-compose.yml \
     pull --quiet
@@ -42,7 +25,6 @@ ExecStop=/usr/bin/docker compose \
 ExecReload=/usr/bin/docker compose \
     -f /opt/bunkerweb/docker-compose.yml \
     up -d --remove-orphans
-{% endif %}
 
 Restart=on-failure
 RestartSec=30s

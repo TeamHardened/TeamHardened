@@ -2,15 +2,13 @@
 # Role: bunkerweb | Template: docker-compose.yml.j2
 # Deployed to: /opt/bunkerweb/docker-compose.yml
 #
-# BunkerWeb WAF stack — supports both Docker Compose and Docker Swarm.
+# BunkerWeb WAF stack — Docker Compose mode.
 # Secrets (LE email, UI credentials, CrowdSec key) are in bw.env (mode 0600)
 # and loaded via env_file: so they do not appear in this file or in
 # `docker inspect` output.
 #
-# container_mode : {{ container_mode }}
 # UI enabled  : {{ bunkerweb_ui_enabled | bool | string | lower }}
 # CrowdSec    : {{ bunkerweb_use_crowdsec | bool | string | lower }}
-# Swarm mode  : {{ (container_mode == 'swarm') | string | lower }}
 
 services:
 
@@ -25,21 +23,8 @@ services:
     image: bunkerity/bunkerweb:{{ bunkerweb_version }}
 
     ports:
-{% if container_mode == 'swarm' %}
-      # mode: host bypasses the Swarm routing mesh so BunkerWeb receives the
-      # real client IP on every request. Without this, the mesh gateway IP
-      # replaces the client IP, breaking rate limiting, bad behaviour tracking,
-      # and country blocking — all of which operate per source IP.
-      - target: 8080
-        published: 80
-        mode: host
-      - target: 8443
-        published: 443
-        mode: host
-{% else %}
       - "80:8080"
       - "443:8443"
-{% endif %}
 
     environment:
       # --- Identity ---
@@ -157,23 +142,7 @@ services:
       # Backend services join bw-services and declare routing via Docker labels.
       - bw-services
 
-{% if container_mode == 'swarm' %}
-    deploy:
-      # global: one BunkerWeb instance per Swarm node. Every node becomes a
-      # WAF entry point. Use a load balancer in front to distribute traffic.
-      # Change to `replicated` with `replicas: 1` for a single-node entry point.
-      mode: {{ bunkerweb_swarm_mode }}
-      restart_policy:
-        condition: on-failure
-        delay: 10s
-        max_attempts: 3
-      update_config:
-        # Perform rolling updates: stop old task, start new task, verify health.
-        order: stop-first
-        failure_action: rollback
-{% else %}
     restart: unless-stopped
-{% endif %}
     depends_on:
       - bw-scheduler
 
@@ -185,13 +154,12 @@ services:
   # renewal via an internal cron schedule.
   #
   # SECURITY NOTE — Docker socket mount:
-  #   bw-scheduler needs /var/run/docker.sock to discover containers (compose
-  #   mode) or services (swarm mode) by label. The :ro flag prevents it from
-  #   starting/stopping Docker resources. Even read-only socket access grants
-  #   broad visibility into host processes; mitigated by:
+  #   bw-scheduler needs /var/run/docker.sock to discover containers by label.
+  #   The :ro flag prevents it from starting/stopping Docker resources. Even
+  #   read-only socket access grants broad visibility into host processes;
+  #   mitigated by:
   #     - Official BunkerWeb image only (not third-party)
   #     - :ro mount — cannot modify Docker state
-  #     - Placement constraint: runs only on manager nodes (swarm)
   #     - no-new-privileges: true in daemon.json (set by the docker role)
   # ===========================================================================
   bw-scheduler:
@@ -200,12 +168,6 @@ services:
     environment:
       - BUNKERWEB_TAG={{ bunkerweb_version }}
       - DOCKER_HOST=unix:///var/run/docker.sock
-{% if container_mode == 'swarm' %}
-      # USE_SWARM=yes switches bw-scheduler to the Swarm service discovery API
-      # so it reads labels from `docker service ls` rather than `docker ps`.
-      # Without this, label-based auto-discovery does not work in Swarm mode.
-      - USE_SWARM=yes
-{% endif %}
 
     volumes:
       # bw-data: certificates, CRS rule updates, BunkerWeb's internal database.
@@ -217,21 +179,7 @@ services:
     networks:
       - bw-universe
 
-{% if container_mode == 'swarm' %}
-    deploy:
-      # Must run on a manager node — only managers have the Docker socket and
-      # the Swarm API access that bw-scheduler requires for service discovery.
-      placement:
-        constraints:
-          - node.role == manager
-      replicas: 1
-      restart_policy:
-        condition: on-failure
-        delay: 10s
-        max_attempts: 3
-{% else %}
     restart: unless-stopped
-{% endif %}
 
 {% if bunkerweb_ui_enabled | bool %}
   # ===========================================================================
@@ -265,19 +213,7 @@ services:
     networks:
       - bw-universe
 
-{% if container_mode == 'swarm' %}
-    deploy:
-      # Pin to the manager node for predictable Tailscale/SSH-tunnel access.
-      # If the UI floated to different workers, the tunnel target would change.
-      placement:
-        constraints:
-          - node.role == manager
-      replicas: 1
-      restart_policy:
-        condition: on-failure
-{% else %}
     restart: unless-stopped
-{% endif %}
     depends_on:
       - bw-scheduler
 {% endif %}
@@ -293,28 +229,11 @@ networks:
     # Name is stable so external compose projects can reference it with
     # `external: true` without depending on the compose project name prefix.
     name: bw-services
-{% if container_mode == 'swarm' %}
-    driver: overlay
-    driver_opts:
-      # Encrypt inter-node overlay traffic. This protects HTTP requests between
-      # BunkerWeb and backend services on multi-node Swarm clusters. No-op on
-      # a single-node Swarm but harmless and good hygiene.
-      encrypted: "true"
-    # attachable: true allows standalone `docker run` containers (not in a
-    # stack) to join bw-services. Required if any backend services are started
-    # outside of a Swarm stack.
-    attachable: true
-{% endif %}
 
   bw-universe:
     # Internal BunkerWeb communication bus: bw-scheduler → bunkerweb → bw-ui.
     # No user services should join this network.
     name: bw-universe
-{% if container_mode == 'swarm' %}
-    driver: overlay
-    driver_opts:
-      encrypted: "true"
-{% endif %}
 
 # =============================================================================
 # Volumes

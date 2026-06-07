@@ -71,11 +71,10 @@
 # intends.
 #
 # IMPORTANT: We only reset when UFW is NOT already active. If UFW is active,
-# it means other roles (mode_swarm.yml, storage/firewall.yml) may have already
-# added rules. Resetting an active UFW would silently drop those rules, causing
-# Docker Swarm or GlusterFS to lose connectivity mid-run.
+# it means other roles may have already added rules. Resetting an active UFW
+# would silently drop those rules, causing unexpected loss of connectivity.
 #
-# The `ufw status` command exits 0 with "Status: active" when UFW is running,
+# The `ufw status` command exits 0 with "Status: active" when UFW is running
 # and exits 0 with "Status: inactive" when it is not. We parse stdout to decide.
 # -----------------------------------------------------------------------------
 
@@ -92,7 +91,7 @@
   changed_when: true
   when: "'Status: inactive' in ufw_current_status.stdout"
   # Only reset when UFW is not yet active. An already-active UFW has live rules
-  # (possibly from swarm or storage roles) that must not be discarded.
+  # (possibly from prior role runs) that must not be discarded.
 
 # -----------------------------------------------------------------------------
 # Step 3: Set default policies
@@ -271,7 +270,7 @@
 #   block host-level access (e.g. direct connections to the host IP on a service
 #   that is not containerised) but cannot override Docker's own iptables rules
 #   for published container ports. The primary value of ufw_blocked_ports in the
-#   Docker context is that mode_compose.yml and mode_swarm.yml skip opening a
+#   Docker context is that mode_compose.yml skips opening a
 #   UFW ALLOW rule for any port in this list — keeping `ufw status` truthful and
 #   preventing defence-in-depth regression if Docker's iptables rules are flushed.
 # -----------------------------------------------------------------------------
@@ -364,7 +363,7 @@
 # Only active when egress_filtering_enabled: true. Applies UFW out rules from
 # firewall_egress_allow (excluding docker_user entries, which are applied to
 # the DOCKER-USER iptables chain by the docker role after dockerd starts).
-# Also auto-injects per-peer rules for Tailscale, Docker Swarm, and GlusterFS
+# Also auto-injects per-peer rules for Tailscale, Kubernetes, and Longhorn
 # when those features are enabled.
 # -----------------------------------------------------------------------------
 - name: Apply outbound egress allow rules

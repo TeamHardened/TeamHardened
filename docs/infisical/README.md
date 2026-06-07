@@ -118,9 +118,6 @@ to the Infisical secret name to use when populating the project.
 | `vault_backup_aws_secret_access_key` | `VAULT_BACKUP_AWS_SECRET_ACCESS_KEY` |
 | `vault_tailscale_authkey` | `VAULT_TAILSCALE_AUTHKEY` |
 | `vault_cloudflared_tunnel_token` | `VAULT_CLOUDFLARED_TUNNEL_TOKEN` |
-| `vault_swarm_worker_token` | `VAULT_SWARM_WORKER_TOKEN` |
-| `vault_swarm_manager_token` | `VAULT_SWARM_MANAGER_TOKEN` |
-| `vault_swarm_manager_addr` | `VAULT_SWARM_MANAGER_ADDR` |
 | `vault_syslog_ca_cert` | `VAULT_SYSLOG_CA_CERT` |
 | `vault_syslog_client_cert` | `VAULT_SYSLOG_CLIENT_CERT` |
 | `vault_syslog_client_key` | `VAULT_SYSLOG_CLIENT_KEY` |

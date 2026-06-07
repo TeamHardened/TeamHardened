@@ -571,7 +571,6 @@
           container_mode is set to "compose". Confirm this or choose another.
 
             compose    — Standalone Docker Compose host with auto-update and rollback
-            swarm      — Docker Swarm cluster node (set swarm_role: manager or worker)
             kubernetes — Kubernetes node (configures host prerequisites; cluster
                          bootstrap is performed separately via kubeadm or similar)
             none       — Docker CE installed only; no orchestration configured
@@ -594,9 +593,9 @@
     # Fail loudly on invalid input rather than silently running the wrong mode.
     - name: Validate container_mode value
       ansible.builtin.assert:
-        that: container_mode in ['swarm', 'compose', 'kubernetes', 'none']
+        that: container_mode in ['compose', 'kubernetes', 'none']
         fail_msg: >-
-          container_mode must be one of: swarm, compose, kubernetes, none.
+          container_mode must be one of: compose, kubernetes, none.
           Got: '{{ container_mode }}'
 
     # Write all collected values back to the controller so re-runs skip the
@@ -740,16 +739,15 @@
 
     # -------------------------------------------------------------------------
     # 11. Docker CE + daemon hardening + orchestration mode configuration.
-    #    Mode (swarm/compose/kubernetes/none) is controlled by container_mode.
+    #    Mode (compose/kubernetes/none) is controlled by container_mode.
     # -------------------------------------------------------------------------
     - role: docker
       tags: [docker]
 
     # -------------------------------------------------------------------------
-    # 12. Storage — replicated storage for persistent workloads.
-    #    GlusterFS (Swarm) or Longhorn prerequisites (Kubernetes) depending on
-    #    storage_mode. Skipped when storage_enabled: false (default).
-    #    See roles/storage/README.md .
+    # 12. Storage — replicated block storage for Kubernetes workloads.
+    #    Installs Longhorn node prerequisites. Skipped when
+    #    storage_enabled: false (default). See roles/storage/README.md .
     # -------------------------------------------------------------------------
     - role: storage
       tags: [storage]
@@ -804,8 +802,8 @@
       tags: [gui]
 
     # -------------------------------------------------------------------------
-    # 18. Restic encrypted backups — backs up project files, GlusterFS mounts,
-    #    /etc, and /var/log on a scheduled basis. Skipped when
+    # 18. Restic encrypted backups — backs up project files, /etc, and /var/log
+    #    on a scheduled basis. Skipped when
     #    backup_enabled: false (default). See roles/backup/README.md .
     # -------------------------------------------------------------------------
     - role: backup

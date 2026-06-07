@@ -3,9 +3,8 @@
   ansible.builtin.systemd:
     daemon_reload: true
 
-# Restart BunkerWeb by re-applying the compose/stack file. In compose mode this
-# is equivalent to `docker compose up -d --remove-orphans`; in swarm mode it is
-# `docker stack deploy`, which performs a rolling update of affected services.
+# Restart BunkerWeb by re-applying the compose file.
+# Equivalent to `docker compose up -d --remove-orphans`.
 - name: Restart BunkerWeb
   ansible.builtin.systemd:
     name: bunkerweb.service

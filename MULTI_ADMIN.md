@@ -287,11 +287,11 @@ ansible-playbook playbook.yml -i inventory/hosts.ini \
 
 ```ini
 [webservers]
-web1  ansible_host=203.0.113.10  ansible_port=2222  ansible_python_interpreter=/usr/bin/python3
-web2  ansible_host=203.0.113.11  ansible_port=2222  ansible_python_interpreter=/usr/bin/python3
+web1  ansible_host=203.0.113.10  ansible_port=22  ansible_python_interpreter=/usr/bin/python3
+web2  ansible_host=203.0.113.11  ansible_port=22  ansible_python_interpreter=/usr/bin/python3
 
 [databases]
-db1   ansible_host=203.0.113.20  ansible_port=2222  ansible_python_interpreter=/usr/bin/python3
+db1   ansible_host=203.0.113.20  ansible_port=22  ansible_python_interpreter=/usr/bin/python3
 ```
 
 Groups let you run against a subset of hosts: `-l webservers` targets only the web servers.
@@ -401,7 +401,7 @@ Before applying the playbook to restore the expected state, understand the sourc
 | Suspend admin | `admin: suspend <name> (departed YYYY-MM-DD)` | `admin: suspend formeradmin (departed 2026-05-20)` |
 | Rotate secret | `security: rotate <what>` | `security: rotate tailscale auth key` |
 | Feature change | `feat: enable <feature>` | `feat: enable bunkerweb` |
-| Config change | `config: <description>` | `config: move ssh_port to 2222` |
+| Config change | `config: <description>` | `config: change alert_smtp_provider to fastmail` |
 | Security fix | `security: <description>` | `security: rekey vault after departure` |
 
 ### PR description for security config changes

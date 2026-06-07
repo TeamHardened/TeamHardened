@@ -1,58 +1,52 @@
 # Role: storage
 
-Deploys GlusterFS replicated storage across all Docker Swarm nodes so that persistent data volumes are available on every node that might schedule a given service.
+Installs Longhorn node prerequisites on each Kubernetes cluster node so that
+[Longhorn](https://longhorn.io/) (a CNCF project) can be deployed via its Helm chart
+after cluster bootstrap.
 
-## Why GlusterFS
+## What this role does
 
-GlusterFS is a user-space distributed filesystem (FUSE-based) that replicates data peer-to-peer across all nodes. It was chosen over alternatives for this playbook for the following reasons:
+Longhorn is a distributed block storage system for Kubernetes. It provides replicated
+PersistentVolumes using iSCSI as the volume frontend and NFS for ReadWriteMany (RWX)
+volumes. This role satisfies the node-level OS prerequisites that Longhorn requires
+before its Helm chart is applied:
 
-- **No dedicated infrastructure** — every swarm node is both a storage server and client; there is no separate storage cluster to manage
-- **Available in standard repos** on all four target distros (with minor repo additions noted below)
-- **Works on shared OS disks** — no dedicated block device required (though one is recommended for production)
-- **Survives node failures** — a replica-2 volume continues serving reads and writes when one node is down; replica-3 survives two
-- **Plain POSIX mount** — Docker sees a local directory; no special volume plugin required
+- Installs `open-iscsi` (Debian/Ubuntu) or `iscsi-initiator-utils` (RHEL) or
+  `open-iscsi` (SUSE) — Longhorn uses iSCSI to attach block volumes to pods
+- Installs `nfs-common` / `nfs-utils` / `nfs-client` — required for Longhorn RWX
+  volumes provisioned via the NFS provisioner
+- Enables and starts `iscsid` — Longhorn Engine cannot attach volumes without it
 
-**Ceph** is a stronger choice at enterprise scale (better performance under heavy write load, CRUSH-map placement control, S3-compatible object gateway). It is planned as an alternative backend (`storage_backend: ceph`) but is not yet implemented. The architecture is already designed for it: `main.yml` will dispatch to `backend_{{ storage_backend }}.yml` when Ceph support is added.
+The Longhorn Helm chart itself is applied separately after cluster bootstrap:
 
-## How Docker Swarm services use the volumes
-
-Each node FUSE-mounts its GlusterFS volumes at `storage_mount_base/<name>` (e.g. `/mnt/gluster/myapp-data`). Docker Swarm stacks reference this path using a `local` bind volume:
-
-```yaml
-# In your docker-compose.yml (Swarm stack)
-volumes:
-  myapp-data:
-    driver: local
-    driver_opts:
-      type: none
-      device: /mnt/gluster/myapp-data
-      o: bind
+```bash
+helm repo add longhorn https://charts.longhorn.io
+helm repo update
+helm install longhorn longhorn/longhorn \
+  --namespace longhorn-system \
+  --create-namespace
 ```
 
-When Swarm reschedules a service to a different node, the data is already present on that node — no migration or sync step is needed.
+## Prerequisites
+
+- `container_mode: kubernetes` — this role is designed for Kubernetes workloads only
+- `storage_enabled: true` — the role skips itself entirely unless this is set
+- At least 2 inventory hosts — Longhorn replicates data across nodes
 
 ## Enabling the role
 
-The role is **disabled by default** (`storage_enabled: false`) so that single-node or compose deployments are unaffected. Set it in `group_vars/all.yml`:
+The role is **disabled by default** (`storage_enabled: false`) so that single-node
+or compose deployments are unaffected. Set it in `group_vars/all.yml`:
 
 ```yaml
 storage_enabled: true
+storage_mode: longhorn    # only valid value
 ```
 
-Then define at least one volume:
-
-```yaml
-storage_volumes:
-  - name: myapp-data
-    mode: "0750"
-    owner: root
-    group: docker-projects
-```
-
-Run with:
-```bash
-ansible-playbook playbook.yml -i inventory/hosts.ini --tags storage --ask-vault-pass
-```
+Then define volumes as PersistentVolumeClaims in your Kubernetes manifests or Helm
+values after the Longhorn chart is installed. The `storage_volumes` variable in
+`advanced.yml` is reserved for future Ansible-managed PVC creation; it is not used
+by this role today.
 
 ## Variables
 
@@ -61,91 +55,27 @@ All variables are defined in `group_vars/all.yml`.
 | Variable | Default | Description |
 |---|---|---|
 | `storage_enabled` | `false` | Master switch. Must be explicitly set to `true`. |
-| `storage_mount_base` | `/mnt/gluster` | Base path where volumes are FUSE-mounted on each node. Docker bind-mounts point here. |
-| `storage_brick_base` | `/data/gluster` | Base path where GlusterFS stores brick data. Ideally a dedicated block device. |
-| `storage_replica_count` | `2` | File copies across nodes. 2 = survives 1 failure; 3 = survives 2. Must not exceed inventory host count. See **Split-brain** warning below. |
-| `storage_gluster_port` | `24007` | glusterd management port (peer probing, volume admin). UFW-restricted to inventory hosts only. |
-| `storage_brick_port_start` | `49152` | Start of port range for brick data replication traffic. |
-| `storage_brick_port_end` | `49251` | End of brick port range. 100 ports supports up to 100 volumes. |
-| `storage_volumes` | `[]` | List of volumes to create. See schema below. |
-| `storage_tls_enabled` | `false` | *(Planned)* Enable TLS for GlusterFS management and data traffic. Not yet implemented. |
+| `storage_mode` | `longhorn` | Storage backend. Only `longhorn` is supported. |
+| `longhorn_manager_port_start` | `9500` | Longhorn Manager API and gRPC port range start. UFW-restricted to inventory peer IPs only. |
+| `longhorn_manager_port_end` | `9503` | Longhorn Manager API and gRPC port range end. |
+| `longhorn_iscsi_port` | `3260` | iSCSI data replication port. UFW-restricted to inventory peer IPs only. |
 
-**Volume schema:**
-```yaml
-storage_volumes:
-  - name: myapp-data           # Volume name; becomes a subdirectory of storage_mount_base
-    mode: "0750"               # Permissions on the mount point directory
-    owner: root                # Mount point owner
-    group: docker-projects     # Mount point group
-```
+## Firewall
 
-## Distro-specific notes
-
-| Distribution | What packages.yml does |
-|---|---|
-| Debian 12 | Installs from default repos; enforces the shipped AppArmor profile |
-| Ubuntu 26.04 | Enables the `universe` repository first, then installs; enforces AppArmor profile |
-| Rocky / AlmaLinux 9 | Enables CRB (CodeReady Builder) repo before installing; sets `virt_use_fusefs` SELinux boolean; labels brick dirs with `glusterd_brick_t` |
-| openSUSE Leap 16.0 | Adds the OBS `filesystems` repository; sets `virt_use_fusefs` SELinux boolean; labels brick dirs |
-
-## Adding a new swarm node
-
-Re-run the playbook against **all** swarm hosts — not just the new one:
-
-```bash
-ansible-playbook playbook.yml -i inventory/hosts.ini --tags docker,storage --ask-vault-pass
-```
-
-Existing nodes need their firewall updated with the new peer's IP and need to probe the new node into the trusted pool. Running only against the new host leaves existing nodes unaware of it.
-
-## Replacing a failed node (manual procedure)
-
-Node replacement cannot be safely automated — `gluster volume replace-brick` with incorrect arguments can cause data loss. Perform these steps manually:
-
-1. Provision the replacement host with the playbook (installs glusterd, probes into the pool, mounts volumes).
-2. On the manager node (`groups['all'][0]`), for each volume:
-   ```bash
-   # Identify the dead node's brick path
-   gluster volume info VOLNAME
-
-   # Replace it with the new node's brick
-   gluster volume replace-brick VOLNAME \
-     DEAD_HOST_IP:/data/gluster/VOLNAME/brick \
-     NEW_HOST_IP:/data/gluster/VOLNAME/brick \
-     commit force
-
-   # Trigger self-heal to sync data to the new brick
-   gluster volume heal VOLNAME
-   ```
-3. Monitor heal progress:
-   ```bash
-   gluster volume heal VOLNAME info
-   ```
-
-## Split-brain warning (`storage_replica_count: 2`)
-
-A replica-2 volume on a two-node cluster (1 manager + 1 worker) enters **split-brain** if both nodes are writing when a network partition occurs. Split-brain means each node has a different version of a file and GlusterFS cannot determine which is correct.
-
-**Detection:** `gluster volume heal VOLNAME info split-brain`
-
-**Recovery:** `gluster volume heal VOLNAME split-brain source-brick HOST:/path` (manual; choose which version to keep)
-
-**Recommendation:** Use `storage_replica_count: 3` with at least 3 swarm nodes in production to eliminate split-brain. A replica-3 volume uses an arbiter-based quorum and can always determine the correct file version.
-
-## Encryption
-
-**In transit:** GlusterFS supports TLS for management and data channels. Set `storage_tls_enabled: true` when this is implemented (planned). Until then, ensure all swarm nodes communicate over a private network interface, not a public one. The UFW rules restrict GlusterFS ports to inventory host IPs only.
-
-**At rest:** GlusterFS does not encrypt brick data on disk. For at-rest encryption, configure LUKS on the block device used for `storage_brick_base` before running this playbook. The brick base directory is then created on the encrypted filesystem.
+Longhorn cluster traffic must not be reachable from the public internet. When
+`egress_filtering_enabled: true`, the firewall role automatically adds egress rules
+to allow outbound Longhorn ports to inventory peer IPs only. Inbound rules are managed
+by the `storage/tasks/firewall.yml` sub-task, which restricts the Longhorn Manager
+port range and iSCSI port to inventory host IPs.
 
 ## Post-quantum cryptography status
 
-**In transit (when `storage_tls_enabled: true` is implemented):**
+Longhorn's inter-node replication traffic is not encrypted in transit by default.
+Longhorn does not currently expose a TLS option for its gRPC or iSCSI traffic.
+Until Longhorn adds TLS support, ensure all cluster nodes communicate over a private
+network interface (VPN or dedicated VLAN), not a public one.
 
-GlusterFS TLS uses X.509 certificates. If those certificates use RSA or ECDSA — the default for most CA tooling today — they are broken by Shor's algorithm on a CRQC. An adversary recording inter-node replication traffic could later decrypt all replicated data (harvest-now-decrypt-later).
-
-**Requirement for implementation:** When `storage_tls_enabled` is implemented, generate the GlusterFS certificates using **ML-DSA (NIST FIPS 204)** or a hybrid RSA+Dilithium scheme from the outset rather than retrofitting post-quantum certificates later. Use short validity periods (≤ 1 year).
-
-**At rest:** LUKS uses AES-256 (symmetric), which is safe against Grover's algorithm at the current key size. No change needed for at-rest encryption.
+**At rest:** LUKS on the block devices used by Longhorn bricks provides AES-256
+encryption, which is safe against Grover's algorithm at the current key size.
 
 See `PQC_ROADMAP.md` at the repository root for the overall migration timeline.

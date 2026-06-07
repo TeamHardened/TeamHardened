@@ -71,9 +71,9 @@
     # The assert below ensures it was actually passed and has a valid value.
     - name: Validate container_mode value
       ansible.builtin.assert:
-        that: container_mode in ['swarm', 'compose', 'kubernetes', 'none']
+        that: container_mode in ['compose', 'kubernetes', 'none']
         fail_msg: >-
-          container_mode must be one of: swarm, compose, kubernetes, none.
+          container_mode must be one of: compose, kubernetes, none.
           Got: '{{ container_mode }}'
 
   roles:

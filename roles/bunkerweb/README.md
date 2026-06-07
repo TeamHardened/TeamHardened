@@ -1,6 +1,6 @@
 # Role: bunkerweb
 
-Deploys [BunkerWeb](https://www.bunkerweb.io/) — an NGINX-based Web Application Firewall — as a Docker stack. Provides OWASP ModSecurity Core Rule Set protection, automatic Let's Encrypt TLS, DDoS mitigation, bot filtering, and an optional CrowdSec integration. Supports both Docker Compose and Docker Swarm modes.
+Deploys [BunkerWeb](https://www.bunkerweb.io/) — an NGINX-based Web Application Firewall — as a Docker Compose stack. Provides OWASP ModSecurity Core Rule Set protection, automatic Let's Encrypt TLS, DDoS mitigation, bot filtering, and an optional CrowdSec integration.
 
 ## Security threats addressed
 
@@ -17,7 +17,7 @@ Deploys [BunkerWeb](https://www.bunkerweb.io/) — an NGINX-based Web Applicatio
 
 ## Prerequisites
 
-- `container_mode: compose` or `container_mode: swarm` — the role fails validation if `container_mode: none`
+- `container_mode: compose` — the role fails validation if `container_mode` is not `compose`
 - At least one entry in `bunkerweb_server_names` that resolves to this host's public IP
 - Port 80 and 443 open in UFW (added automatically by this role)
 - nullmailer role configured (for Let's Encrypt expiry notifications)
@@ -77,12 +77,6 @@ All variables are defined in `group_vars/all.yml`.
 |---|---|---|
 | `bunkerweb_log_to_volume` | `false` | Write NGINX-format access/error logs to the `bw-data` volume (managed by logrotate) |
 
-### Swarm
-
-| Variable | Default | Description |
-|---|---|---|
-| `bunkerweb_swarm_mode` | `global` | Swarm service mode: `global` (one per node) or `replicated` (single instance) |
-
 ## Vault secrets (`vault/secrets.yml`)
 
 | Variable | Required when | Description |
@@ -95,8 +89,6 @@ All variables are defined in `group_vars/all.yml`.
 ## Connecting backend services
 
 Backend services join the `bw-services` Docker network and declare their routing configuration via Docker labels. BunkerWeb's scheduler auto-discovers them — no NGINX config editing required.
-
-### Docker Compose mode
 
 In `docker-compose.yml` of your application stack:
 
@@ -115,28 +107,6 @@ services:
       - "bunkerweb.USE_REVERSE_PROXY=yes"
       - "bunkerweb.REVERSE_PROXY_URL=/"
       - "bunkerweb.REVERSE_PROXY_HOST=http://myapp:8080"
-```
-
-### Docker Swarm mode
-
-In Swarm mode, labels must be on the **service** (`deploy.labels:`), not the container (`labels:`):
-
-```yaml
-networks:
-  bw-services:
-    external: true
-
-services:
-  myapp:
-    image: myapp:latest
-    networks:
-      - bw-services
-    deploy:
-      labels:
-        - "bunkerweb.SERVER_NAME=myapp.example.com"
-        - "bunkerweb.USE_REVERSE_PROXY=yes"
-        - "bunkerweb.REVERSE_PROXY_URL=/"
-        - "bunkerweb.REVERSE_PROXY_HOST=http://myapp:8080"
 ```
 
 ## Accessing the BunkerWeb UI
@@ -158,21 +128,6 @@ tailscale ip -4   # run this on the server
 # Then open: http://100.x.x.x:7000
 ```
 
-## Docker Swarm specifics
-
-When `container_mode: swarm`, the following differences apply automatically:
-
-| Feature | Compose | Swarm |
-|---|---|---|
-| Port publishing | Direct binding | `mode: host` (bypasses routing mesh to preserve real client IPs) |
-| Service discovery | Container labels | Service `deploy.labels:` |
-| Scheduler placement | Any node | Manager nodes only (requires Docker socket) |
-| UI placement | Any node | Manager node only (for predictable tunnel access) |
-| `bunkerweb` replicas | N/A | `bunkerweb_swarm_mode: global` (one per node) |
-| Network driver | bridge | overlay (encrypted) |
-
-**Why `mode: host` for ports in Swarm:** The Swarm routing mesh replaces the real client IP with the mesh gateway IP. BunkerWeb's rate limiting, bad behaviour tracking, and country blocking all operate per source IP — they would target the mesh gateway rather than the attacker without `mode: host`.
-
 ## Backup
 
 The `bw-data` Docker volume contains Let's Encrypt certificates and BunkerWeb's configuration database. Add it to `backup_sources` in `group_vars/all.yml`:
@@ -180,7 +135,6 @@ The `bw-data` Docker volume contains Let's Encrypt certificates and BunkerWeb's 
 ```yaml
 backup_sources:
   - /opt/docker-projects
-  - /mnt/gluster
   - /etc
   - /var/log
   - /var/lib/docker/volumes/bw-data   # add this line
@@ -220,7 +174,7 @@ cat /var/log/bunkerweb-update.log
 
 ## Security tradeoffs
 
-**Docker socket mount on `bw-scheduler`:** `bw-scheduler` mounts `/var/run/docker.sock:ro` to discover containers/services by label. Even read-only socket access grants wide visibility into the host's container metadata. Mitigations: official image only, `:ro` prevents state modification, Swarm placement constraint limits it to manager nodes, `no-new-privileges: true` in `daemon.json`.
+**Docker socket mount on `bw-scheduler`:** `bw-scheduler` mounts `/var/run/docker.sock:ro` to discover containers by label. Even read-only socket access grants wide visibility into the host's container metadata. Mitigations: official image only, `:ro` prevents state modification, `no-new-privileges: true` in `daemon.json`.
 
 **`docker inspect` env exposure:** Secrets passed via `env_file:` are still visible in `docker inspect <container>` under the `Env` array. Mitigating factors: `bw.env` on the host is `0600` (non-root processes cannot read it), and `docker` group membership is restricted to admins by the `docker` role. Do not add untrusted users to the `docker` group.
 

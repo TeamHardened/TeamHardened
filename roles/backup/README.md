@@ -62,13 +62,10 @@ Controlled by `backup_sources` in `group_vars/all.yml`. Defaults:
 | Path | What it contains |
 |---|---|
 | `/opt/docker-projects` | Compose project files and git repos |
-| `/mnt/gluster` | GlusterFS FUSE mounts — persistent Docker data |
 | `/etc` | System configuration |
 | `/var/log` | Audit and security logs |
 
-**Back up `/mnt/gluster/` (FUSE mount), not `/data/gluster/` (brick directory).** The FUSE mount is the logical view Docker services use. The brick directory contains GlusterFS internal metadata that restic should not interpret.
-
-For Docker Compose hosts (non-Swarm), also add `/var/lib/docker/volumes` to `backup_sources` if services use Docker-managed volumes.
+For Docker Compose hosts, also add `/var/lib/docker/volumes` to `backup_sources` if services use Docker-managed volumes.
 
 ## Scheduled operations
 
@@ -125,9 +122,11 @@ Restore everything from a snapshot:
 restic restore latest --target /
 ```
 
-## Multi-node Swarm: one repository per node
+## Multi-node Kubernetes: one repository per node
 
-If multiple Swarm nodes back up to the same repository concurrently, restic uses a lock file to prevent corruption — one backup will block until the other releases it. Avoid contention with either:
+If multiple cluster nodes back up to the same repository concurrently, restic uses
+a lock file to prevent corruption — one backup will block until the other releases
+it. Avoid contention with either:
 
 - **Separate repositories per node** (recommended): `backup_restic_repo: "s3:s3.amazonaws.com/bucket/{{ inventory_hostname }}"` in `host_vars/<hostname>.yml`
 - **Offset schedules**: set different `backup_schedule` times per host via `host_vars/`

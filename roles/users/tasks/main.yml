@@ -9,14 +9,14 @@
 #     - SSH authorized_keys installed in exclusive mode (unlisted keys removed)
 #
 #   Suspended (suspended: true):
-#     - Account exists (UID preserved for audit trail and GlusterFS ownership)
+#     - Account exists (UID preserved for audit trail and file ownership)
 #     - Shell set to /sbin/nologin — interactive login blocked
 #     - Password locked — password auth blocked
 #     - Supplementary groups cleared — sudo and project access revoked
 #     - authorized_keys removed — SSH key auth blocked
-#     - DO NOT delete the account or reassign the UID: doing so on a
-#       GlusterFS cluster transfers file ownership to whoever next receives
-#       that UID, silently granting them access to the old admin's data.
+#     - DO NOT delete the account or reassign the UID: doing so transfers file
+#       ownership to whoever next receives that UID, silently granting them
+#       access to the old admin's files on shared storage.
 # =============================================================================
 
 # =============================================================================

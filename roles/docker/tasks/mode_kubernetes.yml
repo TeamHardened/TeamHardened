@@ -27,7 +27,7 @@
 #   - Apply default-deny NetworkPolicy to all workload namespaces
 #   - Label namespaces with pod-security.kubernetes.io/enforce: restricted
 #
-# IMPORTANT: Switching FROM kubernetes mode to swarm or compose is not
+# IMPORTANT: Switching FROM kubernetes mode to compose or none is not
 # automated. You must drain and remove the node from the cluster first:
 #   kubectl drain <node> --ignore-daemonsets --delete-emptydir-data
 #   kubectl delete node <node>

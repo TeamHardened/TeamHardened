@@ -14,7 +14,7 @@
 #
 # Jinja2 expressions ({{ ssh_port }}) are rendered by the calling script or
 # CI job before comparison. In human review, read {{ ssh_port }} as the
-# configured ssh_port value (default: 22, recommended non-standard: 2222+).
+# configured ssh_port value (default: 22; change via change-ssh-port.yml).
 # =============================================================================
 
 scenarios:

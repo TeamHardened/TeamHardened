@@ -127,17 +127,12 @@ alert_smtp_tls: starttls      # starttls | ssl | none
 #
 # Set this to avoid an interactive prompt on every playbook run.
 #   compose    — Standalone Docker Compose host (auto-update, systemd services)
-#   swarm      — Docker Swarm cluster node (set swarm_role below)
 #   kubernetes — Kubernetes node (host prerequisites only; bootstrap separately)
 #   none       — Docker CE only; no orchestration
 #
 # For CI/CD: ansible-playbook playbook.yml -e container_mode=compose
 # -----------------------------------------------------------------------------
-container_mode: compose    # compose | swarm | kubernetes | none
-
-# Swarm only: set swarm_role and add join tokens to vault/secrets.yml .
-swarm_role: manager    # manager | worker
-swarm_advertise_addr: "{{ ansible_default_ipv4.address }}"
+container_mode: compose    # compose | kubernetes | none
 
 # -----------------------------------------------------------------------------
 # fail2ban — workstation IP allowlist

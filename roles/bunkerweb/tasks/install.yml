@@ -38,9 +38,8 @@
     mode: "0600"
   notify: Restart BunkerWeb
 
-# The systemd unit manages the compose/swarm stack as a proper system service:
+# The systemd unit manages the Compose stack as a proper system service:
 # restarts on failure, starts at boot, and provides clean start/stop semantics.
-# For swarm mode the unit uses `docker stack deploy` instead of `docker compose`.
 - name: Deploy BunkerWeb systemd service unit
   ansible.builtin.template:
     src: bunkerweb.service.j2

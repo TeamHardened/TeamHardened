@@ -18,6 +18,6 @@
 - name: Confirm Docker is running in standalone mode
   ansible.builtin.debug:
     msg: >-
-      Docker is installed in 'none' mode — no Swarm or Compose orchestration
-      is configured. The daemon is running and hardened. To add orchestration,
-      set container_mode to 'swarm' or 'compose' and re-run with --tags docker.
+      Docker is installed in 'none' mode — no orchestration is configured.
+      The daemon is running and hardened. To add orchestration,
+      set container_mode to 'compose' or 'kubernetes' and re-run with --tags docker.

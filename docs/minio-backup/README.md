@@ -131,7 +131,7 @@ Restic stores deduplicated, encrypted chunks. With default compression
 | Docker project files | 3–5×          | Text/YAML compresses well      |
 | `/etc`             | 3–5×            |                                |
 | `/var/log`         | 5–10×           | Logs compress extremely well   |
-| GlusterFS data     | Varies          | Depends on content type        |
+| Docker volumes     | Varies          | Depends on content type        |
 
 With 7 daily + 8 weekly snapshots (defaults in `advanced.yml`) and a 10 GB
 source, expect 15–30 GB of Restic repository storage.

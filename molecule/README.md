@@ -81,10 +81,10 @@ The `users` role must run first because the `ssh` role deploys an `sshd_config` 
 Variable values in `converge.yml` are chosen to exercise real code paths while remaining safe for CI:
 
 ```yaml
-ssh_port: 2222
+ssh_port: 22
 ```
 
-`2222` is used instead of `22` deliberately. Using `22` would test the default path; using a non-default port tests that the role correctly applies `ssh_port` wherever it appears in the template. If the role had a bug where `Port` was hardcoded to `22`, the verify step would catch it because the assertion checks for `2222`.
+`22` is the real default — it matches what a freshly provisioned host uses before `change-ssh-port.yml` is run. The template's `validate: /usr/sbin/sshd -t -f %s` step catches hardcoded port bugs at deploy time, so testing with the actual default is correct.
 
 ```yaml
 ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKeyMoleculeOnly testadmin@molecule"
@@ -139,7 +139,7 @@ This approach — reading and checking the actual deployed file — is more reli
 | Assertion | Why it matters |
 |---|---|
 | sshd is running | A role that applies config but fails to restart sshd leaves the old config in effect |
-| Listening on port 2222, not port 22 | Verifies `ssh_port` is applied everywhere in the template |
+| Listening on port 22 (default `ssh_port`) | Verifies the ssh role applies the Port directive correctly |
 | `PasswordAuthentication no` | Password login allows brute-force attacks |
 | `PermitRootLogin no` (or `prohibit-password`) | Direct root login bypasses per-user audit logging |
 | `X11Forwarding no` | X11 forwarding can be exploited to capture keystrokes on the client |

@@ -70,7 +70,7 @@ Install the `knock` client:
 Open SSH access from your current IP:
 ```bash
 knock your-server.example.com 7000 8000 9000
-ssh -p 2222 admin1@your-server.example.com
+ssh admin1@your-server.example.com
 ```
 
 Close SSH access when done:
@@ -86,10 +86,10 @@ When `port_knocking_enabled: true`, the firewall role skips the public SSH `limi
 
 ```
 # After successful knock from 203.0.113.5:
-ufw allow from 203.0.113.5 to any port 2222 proto tcp
+ufw allow from 203.0.113.5 to any port <ssh_port> proto tcp
 
 # After close knock or auto-close timeout:
-ufw delete allow from 203.0.113.5 to any port 2222 proto tcp
+ufw delete allow from 203.0.113.5 to any port <ssh_port> proto tcp
 ```
 
 These dynamic rules do not appear in `group_vars` and are not idempotent across playbook runs — they are transient access grants, not permanent firewall configuration.
@@ -105,7 +105,7 @@ Enable both `tailscale_enabled: true` and `port_knocking_enabled: true`. Point A
 ```ini
 # inventory/hosts.ini
 [all]
-myserver ansible_host=100.x.x.x ansible_port=2222
+myserver ansible_host=100.x.x.x ansible_port=22
 ```
 
 Tailscale traffic arrives on `tailscale0`, a separate interface from the one knockd monitors. The UFW `tailscale0` allow rules are permanent and unaffected by port knocking, so Ansible connects without ever needing to knock. This is the intended pairing.

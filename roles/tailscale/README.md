@@ -86,7 +86,7 @@ Once enrolled, any service bound to `0.0.0.0` or the tailscale0 interface is rea
 
 ```bash
 # SSH directly (no port-forwarding needed)
-ssh -p 2222 admin1@100.x.x.x
+ssh admin1@100.x.x.x
 
 # Prometheus (running on port 9090, loopback or tailscale0 only)
 http://100.x.x.x:9090

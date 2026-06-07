@@ -2,11 +2,7 @@
 # =============================================================================
 # Shared: clone project repos and set ownership.
 #
-# Called from mode_compose.yml (runs on all hosts) and mode_swarm_projects.yml
-# (runs once on the manager via apply: {run_once: true, delegate_to: ...}).
-#
-# The caller supplies `docker_projects` — either the full list (compose mode)
-# or the sidecar or stack subset (swarm mode).
+# Called from mode_compose.yml. The caller supplies `docker_projects`.
 # =============================================================================
 
 # setgid (02775) means newly created files and subdirectories inherit the

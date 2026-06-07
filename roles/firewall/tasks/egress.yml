@@ -8,16 +8,18 @@
 # fighting the automation.
 #
 # Auto-injected services (process name → enable condition):
+#   dns             — always (udp+tcp/53; required for all name-based rules)
+#   ntp             — always (udp/123; required for TLS and TOTP auth)
+#   package_repos   — always (tcp/80+443; required for apt/dnf/zypper updates)
 #   smtp_relay        — always, non-protonmail (port/dest from alert_smtp_provider)
 #   protonmail_bridge — alert_smtp_provider: protonmail (Bridge is a host process)
 #   syslog_remote     — syslog_remote_host is non-empty
 #   webhook         — webhook_enabled: true
 #   clamav_updates  — clamav_enabled + scanning_enabled: true
 #   rkhunter_updates — rkhunter_enabled + scanning_enabled: true
+#   wireguard       — wireguard_enabled: true
 #   tailscale       — tailscale_enabled: true
-#   docker_swarm    — container_mode: swarm (per inventory peer)
 #   kubernetes      — container_mode: kubernetes (per inventory peer)
-#   glusterfs       — storage_mode: glusterfs (per inventory peer)
 #   longhorn        — storage_mode: longhorn (per inventory peer)
 #
 # docker_user entries in firewall_egress_allow are intentionally skipped here —
@@ -29,15 +31,11 @@
 # =============================================================================
 
 # Resolve the effective storage mode. When storage_mode is explicitly set in
-# group_vars/all.yml it is used as-is. When unset, we default to 'glusterfs'
-# for swarm (its designed use case) and 'longhorn' for kubernetes.
+# group_vars/all.yml it is used as-is. When unset, we default to 'longhorn'
+# (the only supported backend; requires container_mode: kubernetes).
 - name: Resolve effective storage mode
   ansible.builtin.set_fact:
-    _effective_storage_mode: >-
-      {{ storage_mode | default(
-           'longhorn' if container_mode | default('none') == 'kubernetes'
-           else 'glusterfs'
-         ) }}
+    _effective_storage_mode: "{{ storage_mode | default('longhorn') }}"
 
 # Allow loopback unconditionally. Blocking lo output breaks unix-socket
 # communication, systemd notification paths, and any service that connects
@@ -64,6 +62,47 @@
   loop: "{{ firewall_egress_allow | selectattr('process', '!=', 'docker_user') | list }}"
   loop_control:
     label: "{{ item.process }}/{{ item.proto }}/{{ item.port }}"
+
+# DNS — always required when egress filtering is on. The host must resolve
+# names for package updates, SMTP relay destinations, and every other
+# auto-injected egress target. Without DNS egress, all name-based rules
+# that reference hostnames (e.g. smtp.gmail.com) silently fail.
+- name: Auto-add DNS egress rules (always required with egress filtering)
+  community.general.ufw:
+    rule: allow
+    direction: out
+    port: "{{ item.port | string }}"
+    proto: "{{ item.proto }}"
+    comment: "Egress: {{ item.comment }} [auto:dns]"
+  loop:
+    - { proto: udp, port: 53, comment: "DNS resolution" }
+    - { proto: tcp, port: 53, comment: "DNS/TCP fallback for large responses" }
+  when: (firewall_egress_allow | selectattr('process', 'equalto', 'dns') | list | length) == 0
+
+# NTP — always required. Without time sync the host's clock drifts, breaking
+# TLS certificate validation, audit log timestamps, and Kerberos/TOTP auth.
+- name: Auto-add NTP egress rule (always required with egress filtering)
+  community.general.ufw:
+    rule: allow
+    direction: out
+    port: "123"
+    proto: udp
+    comment: "Egress: time sync (NTP) [auto:ntp]"
+  when: (firewall_egress_allow | selectattr('process', 'equalto', 'ntp') | list | length) == 0
+
+# Package repositories — always required. Blocking HTTP/HTTPS out prevents
+# apt/dnf/zypper from fetching updates and security patches.
+- name: Auto-add package repository egress rules (always required with egress filtering)
+  community.general.ufw:
+    rule: allow
+    direction: out
+    port: "{{ item | string }}"
+    proto: tcp
+    comment: "Egress: package repositories [auto:package_repos]"
+  loop:
+    - 80
+    - 443
+  when: (firewall_egress_allow | selectattr('process', 'equalto', 'package_repos') | list | length) == 0
 
 # =============================================================================
 # Auto-generated per-feature egress rules
@@ -202,6 +241,23 @@
     - scanning_enabled | bool
     - (firewall_egress_allow | selectattr('process', 'equalto', 'rkhunter_updates') | list | length) == 0
 
+# WireGuard requires outbound UDP on wireguard_port (default 51820) to reach
+# all mesh peers. The destination is opened to "any" rather than scoped to
+# inventory peer IPs because admin workstations (wireguard_admin_peers) have
+# no fixed external endpoint IP — they roam. WireGuard's cryptographic
+# handshake rejects unknown peers at the kernel level before any data flows,
+# so opening the port to any destination does not reduce security.
+- name: Auto-add WireGuard egress rule (wireguard_enabled=true)
+  community.general.ufw:
+    rule: allow
+    direction: out
+    port: "{{ wireguard_port | string }}"
+    proto: udp
+    comment: "Egress: WireGuard mesh peers [auto:wireguard]"
+  when:
+    - wireguard_enabled | bool
+    - (firewall_egress_allow | selectattr('process', 'equalto', 'wireguard') | list | length) == 0
+
 # Tailscale requires:
 #   UDP 41641 — WireGuard peer traffic (direct or via DERP relay)
 #   TCP 443   — coordination server (login.tailscale.com)
@@ -241,33 +297,6 @@
   # added a cloudflared entry to firewall_egress_allow (e.g. with a scoped
   # to_ip). When a manual entry exists, auto-injection is skipped entirely.
 
-# Docker Swarm requires inter-node reachability on:
-#   TCP 2377 — manager API (cluster management traffic)
-#   TCP+UDP 7946 — node gossip (node health, service discovery)
-#   UDP 4789 — VXLAN overlay network (container-to-container across nodes)
-# Rules are scoped to inventory peer IPs rather than opened to any destination.
-- name: Auto-add Docker Swarm egress rules per inventory peer (container_mode=swarm)
-  community.general.ufw:
-    rule: allow
-    direction: out
-    port: "{{ item.1.port | string }}"
-    proto: "{{ item.1.proto }}"
-    to_ip: "{{ hostvars[item.0]['ansible_host'] | default(item.0) }}"
-    comment: "Egress: {{ item.1.comment }} → {{ item.0 }} [auto:swarm]"
-  loop: >-
-    {{ (groups['all'] | reject('equalto', inventory_hostname) | list)
-       | product([
-           {'proto': 'tcp', 'port': 2377, 'comment': 'Swarm manager API'},
-           {'proto': 'tcp', 'port': 7946, 'comment': 'Swarm gossip TCP'},
-           {'proto': 'udp', 'port': 7946, 'comment': 'Swarm gossip UDP'},
-           {'proto': 'udp', 'port': 4789, 'comment': 'Swarm VXLAN overlay'}
-         ]) | list }}
-  loop_control:
-    label: "{{ item.1.comment }} → {{ item.0 }}"
-  when:
-    - container_mode == 'swarm'
-    - (firewall_egress_allow | selectattr('process', 'equalto', 'docker_swarm') | list | length) == 0
-
 # Kubernetes requires inter-node reachability on:
 #   TCP 6443  — kube-apiserver (control plane nodes only, but workers egress to it)
 #   TCP 10250 — kubelet API (all nodes; control plane calls this on workers)
@@ -296,37 +325,6 @@
   when:
     - container_mode == 'kubernetes'
     - (firewall_egress_allow | selectattr('process', 'equalto', 'kubernetes') | list | length) == 0
-
-# GlusterFS requires:
-#   TCP 24007 (storage_gluster_port)   — management and daemon communication
-#   TCP 49152:49251 (brick port range) — brick data replication between nodes
-# Rules are scoped to inventory peer IPs.
-- name: Set GlusterFS port list for egress rule generation
-  ansible.builtin.set_fact:
-    _glusterfs_egress_ports:
-      - { port: "{{ storage_gluster_port }}", comment: "GlusterFS management" }
-      - { port: "{{ storage_brick_port_start }}:{{ storage_brick_port_end }}", comment: "GlusterFS brick data" }
-  when:
-    - storage_enabled | bool
-    - _effective_storage_mode == 'glusterfs'
-
-- name: Auto-add GlusterFS egress rules per inventory peer (storage_mode=glusterfs)
-  community.general.ufw:
-    rule: allow
-    direction: out
-    port: "{{ item.1.port | string }}"
-    proto: tcp
-    to_ip: "{{ hostvars[item.0]['ansible_host'] | default(item.0) }}"
-    comment: "Egress: {{ item.1.comment }} → {{ item.0 }} [auto:glusterfs]"
-  loop: >-
-    {{ (groups['all'] | reject('equalto', inventory_hostname) | list)
-       | product(_glusterfs_egress_ports) | list }}
-  loop_control:
-    label: "{{ item.1.comment }} → {{ item.0 }}"
-  when:
-    - storage_enabled | bool
-    - _effective_storage_mode == 'glusterfs'
-    - (firewall_egress_allow | selectattr('process', 'equalto', 'glusterfs') | list | length) == 0
 
 # Longhorn requires:
 #   TCP 9500:9503 — Longhorn Manager API and internal gRPC (node-to-node)

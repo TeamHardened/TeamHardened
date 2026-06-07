@@ -1,7 +1,0 @@
----
-# GlusterFS package names for Debian and Ubuntu.
-# On Ubuntu, glusterfs-server lives in the 'universe' repository; packages.yml
-# enables it before attempting the install.
-gluster_packages:
-  - glusterfs-server
-  - glusterfs-client

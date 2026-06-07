@@ -1,12 +1,8 @@
 ---
 # =============================================================================
-# Shared: deploy Compose auto-update infrastructure and per-project services.
+# Deploy Compose auto-update infrastructure and per-project services.
 #
-# Called from mode_compose.yml (all hosts) and mode_swarm_projects.yml for
-# Compose sidecar projects (manager only, via apply: run_once + delegate_to).
-#
-# Expects `docker_projects` to be set by the caller — either the full list
-# (compose mode) or the filtered sidecar list (swarm mode).
+# Called from mode_compose.yml. Expects `docker_projects` to be set by the caller.
 # =============================================================================
 
 # The update-rollback script is rendered from a Jinja2 template so the

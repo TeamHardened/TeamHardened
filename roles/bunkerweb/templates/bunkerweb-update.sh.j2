@@ -38,24 +38,10 @@ log "Current digest: ${digest_before}"
 log "Pulling images (tag: {{ bunkerweb_version }})..."
 
 # Pull all images in the stack.
-{% if container_mode == 'swarm' %}
-# In Swarm mode pull images directly — `docker stack deploy` uses the local
-# daemon's cached image unless the tag's digest has changed.
-for img in \
-    "bunkerity/bunkerweb:{{ bunkerweb_version }}" \
-    "bunkerity/bunkerweb-scheduler:{{ bunkerweb_version }}"{% if bunkerweb_ui_enabled | bool %} \
-    "bunkerity/bunkerweb-ui:{{ bunkerweb_version }}"{% endif %}; do
-    docker pull "$img" 2>&1 | tee -a "$LOG_FILE" || {
-        log "WARN: pull failed for $img — skipping update"
-        exit 0
-    }
-done
-{% else %}
 docker compose -f "$COMPOSE_FILE" pull --quiet 2>&1 | tee -a "$LOG_FILE" || {
     log "WARN: docker compose pull failed — skipping update"
     exit 0
 }
-{% endif %}
 
 digest_after=$(docker inspect \
     --format '{{ '{{' }}index .RepoDigests 0{{ '}}' }}' "$IMAGE" 2>/dev/null \
@@ -70,17 +56,8 @@ fi
 log "New image available: ${digest_before} → ${digest_after}"
 log "Restarting BunkerWeb stack..."
 
-{% if container_mode == 'swarm' %}
-# docker stack deploy performs a rolling update — services are restarted one
-# by one with the new image, maintaining availability during the update.
-docker stack deploy \
-    --compose-file "$COMPOSE_FILE" \
-    --with-registry-auth \
-    bunkerweb 2>&1 | tee -a "$LOG_FILE"
-{% else %}
 docker compose -f "$COMPOSE_FILE" up -d --remove-orphans \
     2>&1 | tee -a "$LOG_FILE"
-{% endif %}
 
 log "BunkerWeb updated to ${digest_after}"
 

@@ -22,7 +22,6 @@
     causes rule conflicts and dropped pod traffic.
     All other modes: iptables=true so Docker can set up port-forwarding NAT rules.
   #}
-  "iptables": {{ (container_mode != 'kubernetes') | lower }}{% if container_mode == 'swarm' %},
-  "metrics-addr": "127.0.0.1:9323"{% endif %}
+  "iptables": {{ (container_mode != 'kubernetes') | lower }}
 
 }

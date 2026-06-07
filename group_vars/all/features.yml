@@ -8,7 +8,7 @@
 # =============================================================================
 
 # -----------------------------------------------------------------------------
-# Docker Compose projects (container_mode: compose or swarm)
+# Docker Compose projects (container_mode: compose)
 #
 # List git-hosted Compose projects to clone and manage. Two optional fields
 # drive automatic UFW rules — docker_projects is the single source of truth
@@ -25,7 +25,14 @@
 #                      accepted_from_groups: [group_name] to restrict to
 #                      specific inventory groups instead of all play hosts.
 #
-# Both fields are optional. Omit or leave empty for services that need no new
+#   egress_ports     — outbound connections this project's containers initiate
+#                      to external hosts (written to the DOCKER-USER iptables
+#                      chain). Only takes effect when egress_filtering_enabled:
+#                      true in advanced.yml. Omit or leave [] to inherit the
+#                      global docker_user catch-all from firewall_egress_allow.
+#                      Each entry: {port, proto, dest (default: any), comment}
+#
+# All fields are optional. Omit or leave empty for services that need no new
 # firewall rules (e.g. services reached exclusively via SSH tunnel).
 # -----------------------------------------------------------------------------
 docker_projects_dir: /opt/docker-projects
@@ -37,9 +44,9 @@ docker_projects: []
   #   compose_file: docker-compose.yml   # relative to project dir; default: docker-compose.yml
   #   update_enabled: true               # include in periodic auto-update cycle
   #   rollback_wait_seconds: 30          # seconds to wait before health check
-  #   stack_name: myapp                  # Swarm stack name; defaults to name if omitted
   #   public_ports: []                   # e.g. [{port: 443, proto: tcp, comment: "HTTPS"}]
   #   peer_ports: []                     # e.g. [{port: 9000, proto: tcp}]
+  #   egress_ports: []                   # e.g. [{port: 443, proto: tcp, dest: any, comment: "HTTPS"}]
   #
   # Companion service examples — complete Docker Compose files, .env templates,
   # and setup guides are in docs/ for each service listed below.
@@ -54,11 +61,13 @@ docker_projects: []
   #   compose_file: docker-compose.yml
   #   update_enabled: true
   #   rollback_wait_seconds: 60        # DB migrations can be slow on first start
-  #   stack_name: mattermost
   #   public_ports:
   #     - { port: 80,  proto: tcp, comment: "HTTP"  }
   #     - { port: 443, proto: tcp, comment: "HTTPS" }
   #   peer_ports: []             # users connect via public ports above
+  #   egress_ports:
+  #     - { port: 443, proto: tcp, dest: any, comment: "HTTPS — push notifications, OAuth, link previews" }
+  #     - { port: 587, proto: tcp, dest: any, comment: "SMTP submission — email integration"               }
   #
   # → In webhook_targets above:
   #     - name: "Mattermost #security-alerts"
@@ -76,10 +85,10 @@ docker_projects: []
   #   compose_file: docker-compose.yml
   #   update_enabled: true
   #   rollback_wait_seconds: 30
-  #   stack_name: minio-backup
   #   public_ports: []                 # never expose S3 API to the internet
   #   peer_ports:
   #     - { port: 9000, proto: tcp }   # Restic S3 API from backup clients
+  #   egress_ports: []                 # storage server — receives connections, needs no external egress
   #
   # → backup_enabled: true
   # → backup_restic_repo: "s3:http://100.x.x.x:9000/restic-bucket"
@@ -94,10 +103,10 @@ docker_projects: []
   #   compose_file: docker-compose.yml
   #   update_enabled: true
   #   rollback_wait_seconds: 15
-  #   stack_name: sftp-backup
   #   public_ports: []
   #   peer_ports:
   #     - { port: 2222, proto: tcp }   # SFTP from backup clients
+  #   egress_ports: []                 # SSH server — receives connections, needs no external egress
   #
   # → backup_enabled: true
   # → backup_restic_repo: "sftp:backupuser@100.x.x.x:/backups/{{ inventory_hostname }}"
@@ -112,10 +121,10 @@ docker_projects: []
   #   compose_file: docker-compose.yml
   #   update_enabled: true
   #   rollback_wait_seconds: 15
-  #   stack_name: syslog-collector
   #   public_ports: []
   #   peer_ports:
   #     - { port: 6514, proto: tcp }   # TLS syslog (RFC 5425) from forwarding hosts
+  #   egress_ports: []                 # log receiver — no outbound connections
   #
   # → syslog_remote_host: "100.x.x.x"   # Tailscale IP of the collector
   # → syslog_remote_port: 6514
@@ -130,11 +139,13 @@ docker_projects: []
   #   compose_file: docker-compose.yml
   #   update_enabled: true
   #   rollback_wait_seconds: 30
-  #   stack_name: monitoring
   #   public_ports: []                 # Grafana (3000) and Prometheus (9090) via SSH tunnel
   #   peer_ports: []             # this host scrapes others — nothing connects inbound.
   #                                    # On monitored hosts, monitoring_prometheus_allowed_ips
   #                                    # opens Netdata (port 19999) to this server.
+  #   egress_ports:
+  #     - { port: 19999, proto: tcp, dest: any, comment: "Netdata scrape — narrow dest to each monitored host's VPN IP in group_vars/monitoring_server/" }
+  #     - { port: 443,   proto: tcp, dest: any, comment: "Grafana plugin downloads"                                                                       }
   #
   # → monitoring_enabled: true
   #
@@ -151,11 +162,13 @@ docker_projects: []
   #   compose_file: docker-compose.yml
   #   update_enabled: true
   #   rollback_wait_seconds: 45        # PostgreSQL init takes a moment on first start
-  #   stack_name: infisical
   #   public_ports: []                 # never expose to the internet — VPN-only access
   #   peer_ports:
   #     - { port: 8080, proto: tcp }   # secrets API from app servers
   #   # accepted_from_groups: [all_hosts]   # optional: restrict to e.g. [app_servers]
+  #   egress_ports:
+  #     - { port: 443, proto: tcp, dest: infisical.com, comment: "HTTPS — licence check and telemetry" }
+  #     - { port: 587, proto: tcp, dest: any,           comment: "SMTP — user invitation emails"       }
   #
   # → Browser access from your workstation (not a play peer): SSH tunnel
   #   ssh -L 8080:localhost:8080 admin1@your-server.example.com
@@ -176,11 +189,12 @@ docker_projects: []
   #   compose_file: docker-compose.yml
   #   update_enabled: true
   #   rollback_wait_seconds: 15
-  #   stack_name: headscale
   #   public_ports:
   #     - { port: 80,  proto: tcp, comment: "HTTP (ACME challenge / redirect to HTTPS)" }
   #     - { port: 443, proto: tcp, comment: "HTTPS — Tailscale client control plane"    }
   #   peer_ports: []             # Tailscale clients connect via the public ports above
+  #   egress_ports:
+  #     - { port: 443, proto: tcp, dest: any, comment: "HTTPS — ACME certificate renewal (Let's Encrypt)" }
   #
   # → Set in features.yml after deploying:
   #     tailscale_login_server: "https://headscale.example.com"
@@ -233,12 +247,11 @@ backup_restic_repo: ""
   #   No credentials needed. Combine with backup_stop_compose: false for
   #   consistent snapshots without downtime.
   #
-  # Multi-node Swarm — include hostname to avoid concurrent writes to the same repo:
+  # Multi-node Kubernetes — include hostname to avoid concurrent writes to the same repo:
   #   "s3:s3.amazonaws.com/my-bucket/{{ inventory_hostname }}"
 
 backup_sources:
   - /opt/docker-projects    # Compose project files and git repos
-  - /mnt/gluster            # GlusterFS FUSE mounts — persistent Docker data
   - /etc                    # System configuration
   - /var/log                # Audit and security logs
 
@@ -388,7 +401,7 @@ sbom_scan_enabled: false
 #
 # NGINX-based reverse proxy with OWASP ModSecurity CRS, automatic Let's
 # Encrypt TLS, rate limiting, and bot filtering.
-# Requires container_mode: compose or swarm. For Kubernetes use an Ingress
+# Requires container_mode: compose. For Kubernetes use an Ingress
 # Controller. LE email and UI credentials go in vault/secrets.yml .
 # See roles/bunkerweb/README.md .
 # -----------------------------------------------------------------------------

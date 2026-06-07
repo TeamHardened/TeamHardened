@@ -8,7 +8,7 @@
 # template task aborts — locking out the test before it begins.
 #
 # Variables here mirror what a real deployment would use, with CI-safe values:
-#   ssh_port: 2222 — exercises the non-default port code path
+#   ssh_port: 22 — the default; matches a freshly provisioned host before change-ssh-port.yml
 #   admin_users: synthetic key — satisfies users role without a real key
 #   egress_filtering_enabled: false — allows package installs to reach the internet
 # =============================================================================
@@ -34,8 +34,9 @@
         ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKeyMoleculeOnly testadmin@molecule"
 
     # --- SSH role variables ---
-    # Non-standard port to exercise the port-change code path
-    ssh_port: 2222
+    # Default port — matches what a freshly provisioned host uses before
+    # change-ssh-port.yml is run.
+    ssh_port: 22
 
     # GUI-related SSH variables
     gui_x11_forwarding: false

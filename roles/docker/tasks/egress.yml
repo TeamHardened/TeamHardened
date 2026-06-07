@@ -1,8 +1,10 @@
 ---
 # =============================================================================
 # Role: docker | Task: egress.yml
-# Writes docker_user entries from firewall_egress_allow to the DOCKER-USER
-# iptables chain to control what Docker containers can reach externally.
+# Auto-generates DOCKER-USER iptables rules from docker_projects[].egress_ports,
+# merges them with docker_user entries from firewall_egress_allow, and writes the
+# result to the DOCKER-USER iptables chain to control what Docker containers can
+# reach externally.
 #
 # WHY this is here and not in the firewall role:
 #   The firewall role runs before the docker role. DOCKER-USER is created by
@@ -20,10 +22,27 @@
 # Called from main.yml when egress_filtering_enabled: true.
 # =============================================================================
 
-- name: Collect docker_user entries from firewall_egress_allow
+- name: Auto-generate DOCKER-USER egress rules from docker_projects[].egress_ports
+  ansible.builtin.set_fact:
+    _auto_docker_egress_rules: >-
+      {%- set rules = [] -%}
+      {%- for project in docker_projects | default([]) -%}
+        {%- for ep in project.egress_ports | default([]) -%}
+          {%- set _ = rules.append({
+            'proto': ep.proto | default('tcp'),
+            'port': ep.port | string,
+            'dest': ep.dest | default('any'),
+            'comment': project.name ~ ' — ' ~ (ep.comment | default(ep.port | string))
+          }) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ rules }}
+
+- name: Merge docker_projects egress rules with manual docker_user entries from firewall_egress_allow
   ansible.builtin.set_fact:
     _docker_user_rules: >-
-      {{ firewall_egress_allow | selectattr('process', 'equalto', 'docker_user') | list }}
+      {{ _auto_docker_egress_rules
+         + (firewall_egress_allow | selectattr('process', 'equalto', 'docker_user') | list) }}
 
 # Determine mode: if any entry has port: "any", the operator wants allow-all
 # behaviour (Mode A). Otherwise, specific ports are listed and a default-deny

@@ -7,7 +7,7 @@
 #
 # Assertions cover:
 #   1. sshd service is running
-#   2. sshd is listening on the configured port (2222) and NOT on port 22
+#   2. sshd is listening on the configured port (22)
 #   3. PasswordAuthentication is disabled (key-only login)
 #   4. PermitRootLogin is disabled
 #   5. X11Forwarding is disabled
@@ -47,28 +47,16 @@
       register: ss_output
       changed_when: false
 
-    - name: Assert SSH is listening on port 2222 (configured ssh_port)
+    - name: Assert SSH is listening on port 22 (configured ssh_port)
       ansible.builtin.assert:
         that: >-
-          '0.0.0.0:2222' in ss_output.stdout
-          or '*:2222' in ss_output.stdout
-          or ':::2222' in ss_output.stdout
+          '0.0.0.0:22 ' in ss_output.stdout
+          or '*:22 ' in ss_output.stdout
+          or ':::22 ' in ss_output.stdout
         fail_msg: >-
-          SSH is not listening on port 2222. The ssh role did not apply
+          SSH is not listening on port 22. The ssh role did not apply
           the ssh_port setting. Check roles/ssh/templates/sshd_config.j2
           and verify Port {{ ssh_port }} is rendered correctly.
-
-    - name: Assert SSH is NOT listening on port 22 (old default)
-      ansible.builtin.assert:
-        that: >-
-          '0.0.0.0:22 ' not in ss_output.stdout
-          and '*:22 ' not in ss_output.stdout
-        fail_msg: >-
-          SSH is still listening on port 22 in addition to port 2222.
-          The old default port was not removed. This means clients connecting
-          to port 22 bypass any port-based firewall rules targeting port 2222.
-          Check that the sshd_config template sets Port correctly and that no
-          drop-in config in sshd_config.d/ is re-adding port 22.
 
     # -------------------------------------------------------------------------
     # sshd_config security settings

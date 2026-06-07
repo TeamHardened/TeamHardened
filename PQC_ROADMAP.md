@@ -131,10 +131,10 @@ system's TLS library support them. Until then, use short-lived certificates
 
 ### Phase 4 — Long-term (2+ years)
 
-**GlusterFS TLS** (`storage_tls_enabled`):
+**Longhorn inter-node TLS** (when Longhorn adds TLS support):
 
-When this feature is implemented (currently `false`), use PQC or hybrid TLS
-certificates from the start rather than RSA/ECDSA.
+When Longhorn adds TLS support for its gRPC and iSCSI channels, use PQC or
+hybrid TLS certificates from the start rather than RSA/ECDSA.
 
 **Restic backup encryption KDF:**
 
