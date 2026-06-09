@@ -24,6 +24,7 @@
 #                      reachable from the public internet. Add
 #                      accepted_from_groups: [group_name] to restrict to
 #                      specific inventory groups instead of all play hosts.
+#                      Each entry: {port, proto (default: tcp), comment}
 #
 #   egress_ports     — outbound connections this project's containers initiate
 #                      to external hosts (written to the DOCKER-USER iptables
@@ -45,7 +46,7 @@ docker_projects: []
   #   update_enabled: true               # include in periodic auto-update cycle
   #   rollback_wait_seconds: 30          # seconds to wait before health check
   #   public_ports: []                   # e.g. [{port: 443, proto: tcp, comment: "HTTPS"}]
-  #   peer_ports: []                     # e.g. [{port: 9000, proto: tcp}]
+  #   peer_ports: []                     # e.g. [{port: 9000, proto: tcp, comment: "Restic S3 API"}]
   #   egress_ports: []                   # e.g. [{port: 443, proto: tcp, dest: any, comment: "HTTPS"}]
   #
   # Companion service examples — complete Docker Compose files, .env templates,
@@ -87,7 +88,7 @@ docker_projects: []
   #   rollback_wait_seconds: 30
   #   public_ports: []                 # never expose S3 API to the internet
   #   peer_ports:
-  #     - { port: 9000, proto: tcp }   # Restic S3 API from backup clients
+  #     - { port: 9000, proto: tcp, comment: "Restic S3 API from backup clients" }
   #   egress_ports: []                 # storage server — receives connections, needs no external egress
   #
   # → backup_enabled: true
@@ -105,7 +106,7 @@ docker_projects: []
   #   rollback_wait_seconds: 15
   #   public_ports: []
   #   peer_ports:
-  #     - { port: 2222, proto: tcp }   # SFTP from backup clients
+  #     - { port: 2222, proto: tcp, comment: "SFTP from backup clients" }
   #   egress_ports: []                 # SSH server — receives connections, needs no external egress
   #
   # → backup_enabled: true
@@ -123,7 +124,7 @@ docker_projects: []
   #   rollback_wait_seconds: 15
   #   public_ports: []
   #   peer_ports:
-  #     - { port: 6514, proto: tcp }   # TLS syslog (RFC 5425) from forwarding hosts
+  #     - { port: 6514, proto: tcp, comment: "TLS syslog (RFC 5425) from forwarding hosts" }
   #   egress_ports: []                 # log receiver — no outbound connections
   #
   # → syslog_remote_host: "100.x.x.x"   # Tailscale IP of the collector
@@ -164,7 +165,7 @@ docker_projects: []
   #   rollback_wait_seconds: 45        # PostgreSQL init takes a moment on first start
   #   public_ports: []                 # never expose to the internet — VPN-only access
   #   peer_ports:
-  #     - { port: 8080, proto: tcp }   # secrets API from app servers
+  #     - { port: 8080, proto: tcp, comment: "secrets API from app servers" }
   #   # accepted_from_groups: [all_hosts]   # optional: restrict to e.g. [app_servers]
   #   egress_ports:
   #     - { port: 443, proto: tcp, dest: infisical.com, comment: "HTTPS — licence check and telemetry" }

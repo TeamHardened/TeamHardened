@@ -32,7 +32,7 @@
                   'src': peer_ip,
                   'port': port_entry.port | string,
                   'proto': port_entry.proto | default('tcp'),
-                  'comment': project.name ~ ' from ' ~ peer ~ ' [auto]'
+                  'comment': (port_entry.comment if port_entry.comment is defined else project.name) ~ ' from ' ~ peer ~ ' [auto]'
                 }) -%}
               {%- endfor -%}
             {%- endif -%}
