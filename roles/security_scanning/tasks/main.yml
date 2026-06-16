@@ -50,6 +50,19 @@
   ansible.builtin.include_tasks: logwatch.yml
   when: logwatch_enabled | bool
 
+- name: Configure kube-bench CIS Kubernetes Benchmark scanner
+  ansible.builtin.include_tasks: kubebench.yml
+  when: kube_bench_enabled | bool and container_mode == 'kubernetes'
+
+- name: Note that kube-bench is skipped (not a Kubernetes node)
+  ansible.builtin.debug:
+    msg: >-
+      kube_bench_enabled is true but container_mode is "{{ container_mode }}"
+      (not "kubernetes"). kube-bench checks Kubernetes node configuration and
+      is only applicable on Kubernetes nodes. To enable, set
+      container_mode: kubernetes in group_vars/all/quickstart.yml .
+  when: kube_bench_enabled | bool and container_mode != 'kubernetes'
+
 # Schedule the weekly rootkit scan only when at least one rootkit scanner
 # is enabled — no point scheduling a script that would run nothing.
 - name: Schedule weekly rootkit scan (cron)

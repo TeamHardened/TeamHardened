@@ -1,0 +1,31 @@
+# Certificate generator node definitions
+#
+# Read by the wazuh-certs-generator container (generate-certs.yml) to create
+# TLS certificates for each Wazuh component. Node names must match the
+# container hostnames defined in docker-compose.yml.
+#
+# The generator creates a self-signed root CA and issues individual certificates
+# for each node listed here. All three Wazuh components use mutual TLS —
+# they verify each other's certificates against this shared root CA.
+#
+# If you add a second Wazuh node for HA, add it here and regenerate.
+
+nodes:
+  indexer:
+    - name: wazuh.indexer
+      ip:
+        - "127.0.0.1"
+      dns:
+        - wazuh.indexer
+  server:
+    - name: wazuh.manager
+      ip:
+        - "127.0.0.1"
+      dns:
+        - wazuh.manager
+  dashboard:
+    - name: wazuh.dashboard
+      ip:
+        - "127.0.0.1"
+      dns:
+        - wazuh.dashboard

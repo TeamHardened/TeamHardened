@@ -1,0 +1,26 @@
+# Falco package repository configuration for Debian and Ubuntu.
+#
+# Falco (falcosecurity.org) provides an official apt repository. Unlike
+# packagecloud-based repos, the Falco repo uses a single "stable main"
+# suite that covers all Debian/Ubuntu releases — no per-codename URL needed.
+
+falco_available: true
+
+# Falco's GPG signing key in PEM/ASCII-armored format.
+# apt's signed-by= requires binary .gpg format — the install task dearmors
+# this key with `gpg --dearmor` before writing to falco_gpg_path.
+falco_gpg_url: "https://falco.org/repo/falcosecurity-packages.asc"
+falco_gpg_path: "/usr/share/keyrings/falco-archive-keyring.gpg"
+
+# APT repository line — single stable channel for all Debian/Ubuntu versions.
+falco_repo_line: >-
+  deb [signed-by={{ falco_gpg_path }}]
+  https://download.falco.org/packages/deb stable main
+
+falco_package: falco
+
+# Systemd service name for the modern eBPF probe driver.
+# modern_ebpf is a CO-RE (Compile Once, Run Everywhere) eBPF probe embedded
+# in the falco binary — no kernel headers, no DKMS, no separate driver loader.
+# All four supported distributions ship kernels ≥ 5.8 (the minimum for CO-RE).
+falco_service: falco-modern-bpf

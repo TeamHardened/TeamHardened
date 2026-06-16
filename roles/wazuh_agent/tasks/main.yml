@@ -1,0 +1,62 @@
+---
+# =============================================================================
+# roles/wazuh_agent — Wazuh HIDS/SIEM agent
+#
+# Installs the Wazuh agent on this host and registers it with the Wazuh
+# manager defined by wazuh_manager_host. The agent collects system logs,
+# runs file integrity checks, and streams events to the manager for
+# correlation and alerting.
+#
+# Prerequisites:
+#   - A running Wazuh manager — see docs/wazuh-server/ for the Docker Compose
+#     reference deployment on a dedicated monitoring_server or log_server host.
+#   - wazuh_manager_host set in group_vars/all/features.yml (or per-group override)
+#   - vault_wazuh_agent_enrollment_password in vault/secrets.yml
+#
+# To enable:
+#   wazuh_agent_enabled: true          # features.yml
+#   wazuh_manager_host: "100.x.x.x"   # features.yml (Tailscale/WireGuard IP preferred)
+# =============================================================================
+
+- name: Load OS-family-specific package variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+- name: Warn and skip — Wazuh has no official package repository for this OS
+  ansible.builtin.debug:
+    msg: >-
+      Wazuh agent is not available for {{ ansible_distribution }} {{ ansible_distribution_version }}
+      (no official package repository). Skipping wazuh_agent role.
+      See roles/wazuh_agent/vars/Suse.yml for details.
+  when: not wazuh_available | bool
+
+- name: End play for this host — Wazuh not available
+  ansible.builtin.meta: end_host
+  when: not wazuh_available | bool
+
+- name: Validate wazuh_manager_host is configured
+  ansible.builtin.assert:
+    that: wazuh_manager_host | length > 0
+    fail_msg: >-
+      wazuh_agent_enabled is true but wazuh_manager_host is empty.
+      Set wazuh_manager_host in group_vars/all/features.yml (or per-group override)
+      to the IP or hostname of your Wazuh manager (docs/wazuh-server/).
+      Using a Tailscale or WireGuard IP is recommended — traffic is encrypted
+      end-to-end and the manager is never reachable from the public internet.
+
+- name: Validate vault_wazuh_agent_enrollment_password is set
+  ansible.builtin.assert:
+    that:
+      - vault_wazuh_agent_enrollment_password is defined
+      - vault_wazuh_agent_enrollment_password | length > 0
+    fail_msg: >-
+      vault_wazuh_agent_enrollment_password must be set in vault/secrets.yml.
+      This is the pre-shared password that authd uses to authenticate agents
+      during enrollment (port 1515 on the Wazuh manager).
+      Generate a strong random password: openssl rand -base64 32
+      Set the same password on the manager — see docs/wazuh-server/README.md.
+
+- name: Install Wazuh agent
+  ansible.builtin.include_tasks: install.yml
+
+- name: Configure Wazuh agent and enroll with manager
+  ansible.builtin.include_tasks: configure.yml

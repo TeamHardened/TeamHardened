@@ -1,0 +1,22 @@
+# CrowdSec package repository configuration for RHEL, Rocky Linux, and AlmaLinux.
+#
+# CrowdSec provides an RPM repository on packagecloud.io. The baseurl uses
+# el/<major_version>/$basearch; $basearch is expanded by DNF/RPM at runtime
+# (not by Ansible) and resolves to x86_64 or aarch64.
+
+crowdsec_available: true
+
+# Packagecloud repo configuration — written directly by yum_repository module
+# rather than downloaded as a .repo file, so the exact parameters are visible here.
+crowdsec_rhel_baseurl: "https://packagecloud.io/crowdsec/crowdsec/el/{{ ansible_distribution_major_version }}/$basearch"
+crowdsec_gpg_url: "https://packagecloud.io/crowdsec/crowdsec/gpgkey"
+
+crowdsec_packages:
+  - crowdsec
+  - crowdsec-firewall-bouncer-iptables
+
+crowdsec_service: crowdsec
+crowdsec_bouncer_service: crowdsec-firewall-bouncer
+
+# Auth log path watched by the crowdsecurity/sshd collection.
+crowdsec_auth_log: /var/log/secure

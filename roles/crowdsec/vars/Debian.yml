@@ -1,0 +1,39 @@
+# CrowdSec package repository configuration for Debian and Ubuntu.
+#
+# CrowdSec is distributed via packagecloud.io — a common hosting platform for
+# third-party apt repositories. The repository URL includes the distribution name
+# (debian/ubuntu) and codename (bookworm/noble), both resolved from Ansible facts
+# at runtime so this file covers all supported Debian-family releases without
+# per-version branches.
+
+crowdsec_available: true
+
+# Packagecloud GPG key — used to verify package signatures.
+# apt's signed-by= mechanism binds this key to this repository only, so a
+# compromise of CrowdSec's signing key cannot affect other apt sources.
+crowdsec_gpg_url: "https://packagecloud.io/crowdsec/crowdsec/gpgkey"
+crowdsec_gpg_path: "/usr/share/keyrings/crowdsec-archive-keyring.gpg"
+
+# APT repository line. `ansible_distribution | lower` produces "debian" or "ubuntu";
+# `ansible_distribution_release` produces the codename (bookworm, noble, etc.).
+crowdsec_repo_line: >-
+  deb [signed-by={{ crowdsec_gpg_path }}]
+  https://packagecloud.io/crowdsec/crowdsec/{{ ansible_distribution | lower }}/
+  {{ ansible_distribution_release }} main
+
+# Engine package and iptables firewall bouncer.
+# The iptables bouncer works on Debian 12+ even though the system's iptables
+# binary is a wrapper around nftables (iptables-nft) — the bouncer's DROP rules
+# are still applied correctly through the compatibility layer.
+# If you prefer native nftables, replace the bouncer package with
+# crowdsec-firewall-bouncer-nftables and verify the backend in
+# /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml.
+crowdsec_packages:
+  - crowdsec
+  - crowdsec-firewall-bouncer-iptables
+
+crowdsec_service: crowdsec
+crowdsec_bouncer_service: crowdsec-firewall-bouncer
+
+# Auth log path watched by the crowdsecurity/sshd collection.
+crowdsec_auth_log: /var/log/auth.log

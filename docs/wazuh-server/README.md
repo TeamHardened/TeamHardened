@@ -1,0 +1,243 @@
+# Wazuh Server — Manager + Indexer + Dashboard
+
+This directory contains a Docker Compose stack that runs a single-node Wazuh SIEM on a **dedicated server** and receives security telemetry from the `wazuh-agent` role deployed on every managed host.
+
+```
+Managed hosts (via Ansible)          Wazuh server (this stack)
+────────────────────────────         ──────────────────────────────────────
+wazuh-agent :1514 ────────────────→  wazuh.manager  (rules, correlation)
+wazuh-agent :1515 ────────────────→  wazuh.manager  (agent enrollment)
+                                     wazuh.indexer  (OpenSearch — event store)
+                                     wazuh.dashboard :443 ──→ SSH tunnel
+                                                               ──→ browser
+```
+
+The dashboard and API are bound to `127.0.0.1` — access them through an SSH tunnel. Agent ports (1514/1515) are exposed to the host network so managed hosts can reach the manager.
+
+---
+
+## Prerequisites
+
+### On the Wazuh server
+
+- Docker Engine 24+ and the Compose plugin (`docker compose`)
+- At least **8 GB RAM** available for the stack (Wazuh Indexer's OpenSearch JVM needs 4 GB; leave the rest for the manager and OS)
+- At least **50 GB** free disk for event storage (depends on number of agents and retention period)
+- Inbound TCP access from agent hosts on ports **1514** and **1515**
+
+### On each managed host (via Ansible)
+
+In `group_vars/all/features.yml` (or per-group override):
+
+```yaml
+wazuh_agent_enabled: true
+wazuh_manager_host: "100.x.x.x"   # Tailscale or WireGuard IP — recommended
+```
+
+In `vault/secrets.yml`:
+
+```yaml
+vault_wazuh_agent_enrollment_password: "your-strong-random-password"
+```
+
+Run the playbook:
+
+```bash
+ansible-playbook playbook.yml --tags wazuh_agent --ask-vault-pass
+```
+
+---
+
+## Setup
+
+**1. Clone or copy this directory onto the Wazuh server.**
+
+**2. Create the environment file:**
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env` and set strong passwords for all four variables. Generate them with:
+
+```bash
+openssl rand -base64 32   # run once per password
+```
+
+**3. Generate TLS certificates (run once):**
+
+```bash
+docker compose -f generate-certs.yml run --rm certs-generator
+```
+
+This reads `config/certs.yml` and writes certificate files to `config/certs/`. The generator creates a self-signed root CA and issues individual certificates for the Indexer, Manager, and Dashboard. All three components verify each other using this shared CA (mutual TLS).
+
+**4. Start the stack:**
+
+```bash
+docker compose up -d
+```
+
+Wait 2–3 minutes for the Indexer to initialise before the other services become healthy:
+
+```bash
+docker compose ps         # check status
+docker compose logs -f    # watch logs during startup
+```
+
+**5. Set the agent enrollment password on the manager.**
+
+The enrollment password must match `vault_wazuh_agent_enrollment_password` in your Ansible vault. After the manager container is running:
+
+```bash
+# Replace 'your-strong-random-password' with the value from vault/secrets.yml
+docker exec wazuh-manager \
+  bash -c 'echo "your-strong-random-password" > /var/ossec/etc/authd.pass && \
+           chmod 640 /var/ossec/etc/authd.pass && \
+           chown root:wazuh /var/ossec/etc/authd.pass'
+
+# Restart the manager to pick up the new password
+docker compose restart wazuh.manager
+```
+
+**6. Open the dashboard:**
+
+```bash
+# Open an SSH tunnel to the Wazuh server
+ssh -L 8443:localhost:443 admin@wazuh-server
+
+# In your browser:
+# https://localhost:8443
+# Username: admin
+# Password: value of INDEXER_PASSWORD from .env
+```
+
+Accept the self-signed certificate warning on first visit (the certificate is issued by the root CA generated in step 3, which your browser does not trust by default).
+
+---
+
+## Adding managed hosts
+
+Agents enroll automatically when the `wazuh_agent` role runs. After the playbook run completes, verify enrollment from the manager:
+
+```bash
+# List registered agents
+docker exec wazuh-manager /var/ossec/bin/agent_control -l
+
+# Check a specific agent's connection status (replace 001 with agent ID)
+docker exec wazuh-manager /var/ossec/bin/agent_control -i 001
+```
+
+A healthy agent shows `Status: Active`.
+
+---
+
+## Directory structure
+
+```
+docs/wazuh-server/
+├── docker-compose.yml           # Main three-service stack
+├── generate-certs.yml           # Certificate generator (run once before main stack)
+├── .env.example                 # Copy to .env, fill in passwords
+└── config/
+    ├── certs.yml                # Node definitions for certificate generator
+    ├── wazuh.indexer.yml        # OpenSearch node configuration
+    └── certs/                   # Created by generate-certs.yml (gitignored)
+        ├── root-ca.pem          # Shared root CA certificate
+        ├── wazuh.indexer.pem    # Indexer TLS certificate
+        ├── wazuh.manager.pem    # Manager/Filebeat TLS certificate
+        ├── wazuh.dashboard.pem  # Dashboard TLS certificate
+        └── admin.pem            # OpenSearch admin certificate
+```
+
+---
+
+## Adding this host to the Ansible inventory
+
+Add the Wazuh server to the appropriate inventory group so the playbook provisions it with the same Linux hardening as every other host:
+
+```ini
+# inventory/hosts.ini
+
+[monitoring_server]
+wazuh01 ansible_host=192.168.1.21 ansible_port=22
+
+# or, if it hosts both Wazuh and your syslog collector:
+[log_server]
+wazuh01 ansible_host=192.168.1.22 ansible_port=22
+```
+
+Create a per-group override so Docker projects are deployed and the agent ports are opened:
+
+```yaml
+# group_vars/monitoring_server/overrides.yml
+docker_projects:
+  - name: wazuh-server
+    repo: "https://github.com/YOUR-ORG/wazuh-server-compose.git"
+    peer_ports:
+      - { port: 1514, proto: tcp, comment: "Wazuh agent-manager communication" }
+      - { port: 1515, proto: tcp, comment: "Wazuh agent enrollment (authd)" }
+```
+
+The `peer_ports` declaration causes the firewall role to automatically open these ports from all other hosts in the inventory — so managed hosts can reach the manager without manual UFW rule configuration.
+
+---
+
+## Retention and storage
+
+Wazuh Indexer (OpenSearch) does not have a built-in automated retention policy. To prevent unbounded disk growth, configure an Index State Management (ISM) policy from the dashboard:
+
+**Dashboard → Index Management → ISM Policies → Create policy:**
+
+```json
+{
+  "policy": {
+    "description": "Delete Wazuh indices older than 90 days",
+    "default_state": "hot",
+    "states": [
+      {
+        "name": "hot",
+        "actions": [],
+        "transitions": [{"state_name": "delete", "conditions": {"min_index_age": "90d"}}]
+      },
+      {
+        "name": "delete",
+        "actions": [{"delete": {}}],
+        "transitions": []
+      }
+    ]
+  }
+}
+```
+
+Rough storage estimates at default event volume:
+
+| Agents | Daily storage | 90-day storage |
+|--------|--------------|----------------|
+| 5      | ~2 GB        | ~180 GB        |
+| 20     | ~8 GB        | ~720 GB        |
+
+Adjust the ISM policy retention period based on your available disk. Compliance requirements (PCI DSS, GDPR) typically mandate 90 days minimum.
+
+---
+
+## Upgrading
+
+Wazuh releases Manager, Indexer, and Dashboard as matching versions — all three must run the same version.
+
+1. Update `WAZUH_VERSION` in `.env`
+2. `docker compose pull`
+3. `docker compose up -d`
+
+Agents do not need to match the manager version exactly — Wazuh supports agents running up to two major versions behind the manager. Update the playbook's Wazuh repo (it always installs the latest in the 4.x series) after upgrading the server.
+
+---
+
+## Security notes
+
+- **Dashboard** is bound to `127.0.0.1:443` — reachable only via SSH tunnel. Never expose the dashboard port directly to the internet.
+- **API** (port 55000) is also bound to `127.0.0.1` — same rationale.
+- **Agent ports** (1514/1515) must be reachable from managed hosts. If using Tailscale or WireGuard, bind these to the VPN interface instead of `0.0.0.0` — agents connect via Tailscale IPs, and the ports are never reachable from the public internet.
+- The **enrollment password** (`authd.pass`) is the credential that allows new agents to register. If it leaks, an attacker could enroll a rogue agent. Rotate it by updating `vault/secrets.yml`, re-running the playbook, and updating `authd.pass` on the manager.
+- **Certificates** in `config/certs/` are gitignored. Store them alongside your Ansible vault backup in a secure location — loss requires re-generating certificates and restarting all three services.
+- The `INDEXER_PASSWORD` in `.env` grants full read/write access to the OpenSearch cluster and to the dashboard. Treat it like a root password.

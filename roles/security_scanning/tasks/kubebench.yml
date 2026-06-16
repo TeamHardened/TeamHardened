@@ -1,0 +1,217 @@
+---
+# =============================================================================
+# kube-bench — CIS Kubernetes Benchmark scanner
+#
+# kube-bench (github.com/aquasecurity/kube-bench) runs the CIS Kubernetes
+# Benchmark against the local node's configuration. It checks:
+#   - kubelet configuration (authentication, authorisation, TLS settings)
+#   - API server flags (audit logging, RBAC mode, admission controllers)
+#   - etcd TLS and access control (control-plane nodes)
+#   - Static Pod manifests and KUBECONFIG permissions
+#   - RBAC role bindings and ServiceAccount token auto-mounting
+#
+# This is the K8s-node analog to Lynis — a configuration compliance scanner
+# that runs on a schedule and alerts on FAIL findings. Like Lynis, it does not
+# take any remediation action — it only reports.
+#
+# WHEN IT RUNS
+#   Monthly, via cron (kube_bench_scan_minute/hour/dom in advanced.yml).
+#   On findings, calls `logger -t security-scan -p daemon.crit` so the
+#   webhook role's existing f_webhook_scan filter forwards the alert.
+#
+# BENCHMARK PROFILE — important for non-kubeadm clusters
+#   kube-bench auto-detects the cluster distribution by looking for
+#   kubeadm-specific binary paths and manifests. This works correctly for
+#   kubeadm-bootstrapped clusters but NOT for k3s, RKE2, or managed clusters
+#   (EKS/GKE/AKS) where binaries are in different paths.
+#
+#   For non-kubeadm clusters, set kube_bench_benchmark in advanced.yml:
+#     k3s:  kube_bench_benchmark: "k3s-cis-1.7"
+#     RKE2: kube_bench_benchmark: "rke2-cis-1.24"
+#   Run `kube-bench run --help` for the full list of --benchmark profiles.
+#
+#   Leaving kube_bench_benchmark: "" (the default) enables auto-detection,
+#   which is correct for kubeadm clusters and will produce a generic CIS 1.x
+#   report for other distributions at the cost of some missed paths.
+#
+# ARCHITECTURE
+#   kube-bench is distributed as a static binary with bundled CIS benchmark
+#   YAML definitions (cfg/ directory). No apt/yum/zypper repo exists — the
+#   binary is downloaded from GitHub releases with a pinned version and
+#   SHA256 checksum for integrity verification.
+# =============================================================================
+
+# =============================================================================
+# Install kube-bench binary
+# =============================================================================
+
+- name: Create kube-bench config directory
+  ansible.builtin.file:
+    path: /etc/kube-bench/cfg
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# =============================================================================
+# Version-gated install — only download/extract/copy when the installed version
+# does not match kube_bench_version. On the first run the binary is absent so
+# the check exits non-zero (failed_when: false), triggering installation.
+# On subsequent runs a matching version is a no-op. Bumping kube_bench_version
+# in advanced.yml triggers a re-install automatically.
+# =============================================================================
+
+- name: Check installed kube-bench version
+  ansible.builtin.command:
+    cmd: /usr/local/bin/kube-bench version
+  register: _kb_installed_version
+  changed_when: false
+  failed_when: false
+
+- name: Set kube-bench install-needed flag
+  ansible.builtin.set_fact:
+    _kb_needs_install: "{{ kube_bench_version not in (_kb_installed_version.stdout | default('')) }}"
+  # True when the binary is absent (failed_when: false → empty stdout) OR when
+  # the installed version string does not contain the target version number.
+
+- name: Determine kube-bench architecture suffix
+  ansible.builtin.set_fact:
+    _kb_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(ansible_architecture, 'amd64') }}"
+  # kube-bench release assets use 'amd64' and 'arm64' naming; Ansible facts
+  # use 'x86_64' and 'aarch64'. Map between the two.
+
+- name: Download kube-bench archive
+  ansible.builtin.get_url:
+    url: "https://github.com/aquasecurity/kube-bench/releases/download/v{{ kube_bench_version }}/kube-bench_{{ kube_bench_version }}_linux_{{ _kb_arch }}.tar.gz"
+    dest: "/tmp/kube-bench_{{ kube_bench_version }}_linux_{{ _kb_arch }}.tar.gz"
+    checksum: "sha256:{{ kube_bench_checksum_amd64 if _kb_arch == 'amd64' else kube_bench_checksum_arm64 }}"
+    mode: "0644"
+    owner: root
+    group: root
+  when: _kb_needs_install | bool
+  # Pinned version and SHA256 checksum prevent supply-chain attacks — a
+  # tampered binary would fail the checksum and the task would error.
+  # Update kube_bench_version and matching checksums in advanced.yml when
+  # upgrading. Current checksums are for v{{ kube_bench_version }}.
+
+- name: Create kube-bench extraction directory
+  ansible.builtin.file:
+    path: /tmp/kube-bench-extract
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: _kb_needs_install | bool
+
+- name: Extract kube-bench binary
+  ansible.builtin.unarchive:
+    src: "/tmp/kube-bench_{{ kube_bench_version }}_linux_{{ _kb_arch }}.tar.gz"
+    dest: /tmp/kube-bench-extract/
+    remote_src: true
+  when: _kb_needs_install | bool
+  # remote_src: true — the archive is already on the remote host (downloaded
+  # by get_url above); do not try to upload it from the Ansible controller.
+
+- name: Install kube-bench binary to /usr/local/bin
+  ansible.builtin.copy:
+    src: /tmp/kube-bench-extract/kube-bench
+    dest: /usr/local/bin/kube-bench
+    owner: root
+    group: root
+    mode: "0755"
+    remote_src: true
+  when: _kb_needs_install | bool
+
+- name: Install kube-bench benchmark definitions
+  ansible.builtin.copy:
+    src: /tmp/kube-bench-extract/cfg/
+    dest: /etc/kube-bench/cfg/
+    owner: root
+    group: root
+    mode: "0644"
+    remote_src: true
+  when: _kb_needs_install | bool
+  # The cfg/ directory contains CIS benchmark YAML files for kubeadm, k3s,
+  # RKE2, EKS, GKE, and other distributions. All are installed so operators
+  # can switch profiles by changing kube_bench_benchmark without re-running
+  # the install step.
+
+- name: Clean up kube-bench download artifacts
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "/tmp/kube-bench_{{ kube_bench_version }}_linux_{{ _kb_arch }}.tar.gz"
+    - /tmp/kube-bench-extract
+  when: _kb_needs_install | bool
+  # Remove temp files — the binary is now installed; no need to keep the tarball.
+
+# =============================================================================
+# Schedule monthly CIS Kubernetes Benchmark scan
+# =============================================================================
+
+- name: Deploy kube-bench scan wrapper script
+  ansible.builtin.copy:
+    dest: /usr/local/sbin/kube-bench-scan.sh
+    content: |
+      #!/bin/bash
+      # /usr/local/sbin/kube-bench-scan.sh
+      # Managed by Ansible — do not edit manually.
+      #
+      # Runs kube-bench against this node's Kubernetes configuration and logs
+      # a syslog alert if any FAIL findings are detected.
+
+      set -euo pipefail
+
+      REPORT=/var/log/kube-bench-report.json
+      BENCHMARK="{{ kube_bench_benchmark }}"
+      CONFIG_DIR=/etc/kube-bench/cfg
+
+      BENCH_FLAG=""
+      [[ -n "$BENCHMARK" ]] && BENCH_FLAG="--benchmark $BENCHMARK"
+
+      /usr/local/bin/kube-bench run \
+          --config-dir "$CONFIG_DIR" \
+          $BENCH_FLAG \
+          --json > "$REPORT" 2>/dev/null
+
+      FAIL_COUNT=$(python3 -c "
+      import json, sys
+      data = json.load(open('$REPORT'))
+      total = sum(t.get('total_fail', 0) for t in data.get('Controls', []))
+      print(total)
+      " 2>/dev/null || echo "0")
+
+      if [[ "$FAIL_COUNT" -gt 0 ]]; then
+          logger -t security-scan -p daemon.crit \
+              "kube-bench: ${FAIL_COUNT} CIS Kubernetes Benchmark FAIL(s) on $(hostname -f). Review /var/log/kube-bench-report.json"
+      fi
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Schedule monthly kube-bench CIS scan (cron)
+  ansible.builtin.cron:
+    name: "Monthly CIS Kubernetes Benchmark (kube-bench)"
+    minute: "{{ kube_bench_scan_minute }}"
+    hour: "{{ kube_bench_scan_hour }}"
+    day: "{{ kube_bench_scan_dom }}"
+    user: root
+    job: "/usr/local/sbin/kube-bench-scan.sh >> /var/log/kube-bench.log 2>&1"
+    state: present
+
+- name: Configure logrotate for kube-bench logs
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/kube-bench
+    content: |
+      /var/log/kube-bench.log
+      /var/log/kube-bench-report.json {
+          monthly
+          rotate 12
+          compress
+          missingok
+          notifempty
+      }
+    owner: root
+    group: root
+    mode: "0644"

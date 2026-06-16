@@ -48,7 +48,7 @@ All variables are defined in `group_vars/all.yml`.
 | Variable | Default | Description |
 |---|---|---|
 | `sbom_scan_enabled` | `false` | Master switch. Must be explicitly set to `true`. |
-| `sbom_scan_images_enabled` | `true` | Scan pulled Docker images and generate per-image SBOMs. Set `false` on hosts where Docker is not in use. |
+| `sbom_scan_images_enabled` | `true` | Scan running Docker containers and generate per-container SBOMs. Only containers with `status=running` at scan time are included — cached or stopped images are skipped. Set `false` on hosts where Docker is not in use. |
 | `sbom_scan_severity_alert` | `CRITICAL,HIGH` | CVE severity levels that trigger an immediate email + webhook alert |
 | `sbom_scan_severity_digest` | `MEDIUM` | Severity level included in the weekly digest (lower urgency, same email) |
 | `sbom_scan_dir` | `/var/lib/sbom` | Directory on each managed host where SBOMs are written |

@@ -172,6 +172,28 @@ lynis_scan_dom: 1         # Lynis: monthly on the 1st
 lynis_scan_hour: 5
 lynis_scan_minute: 0
 
+# kube-bench CIS Kubernetes Benchmark (container_mode: kubernetes only).
+# Off by default — only applies to Kubernetes nodes.
+kube_bench_enabled: false
+
+# Benchmark profile to pass to `kube-bench run --benchmark`.
+# Leave empty for auto-detection (correct for kubeadm clusters).
+# For non-kubeadm distributions set explicitly:
+#   k3s:  "k3s-cis-1.7"    RKE2: "rke2-cis-1.24"
+# Run `kube-bench run --help` for all available --benchmark values.
+kube_bench_benchmark: ""
+
+# kube-bench release version and SHA256 checksums.
+# To upgrade: update the version, download the new checksums file from
+# https://github.com/aquasecurity/kube-bench/releases, and update both hashes.
+kube_bench_version: "0.15.6"
+kube_bench_checksum_amd64: "783882d23a13837ffd9d2a3dc713d86bed121802f51c93465f47add4dae9eb23"
+kube_bench_checksum_arm64: "69a3870f5ce3578429de8d5d771b7703a062eec64b8d7e6d014b15350fcb4a35"
+
+kube_bench_scan_dom: 15       # kube-bench: monthly on the 15th
+kube_bench_scan_hour: 5
+kube_bench_scan_minute: 30
+
 # =============================================================================
 # SBOM scanning — tuning
 # (only active when sbom_scan_enabled: true in features.yml)
@@ -183,7 +205,9 @@ sbom_scan_severity_alert: "CRITICAL,HIGH"
 # Severity level included in the weekly digest (lower urgency).
 sbom_scan_severity_digest: "MEDIUM"
 
-# Scan pulled Docker images in addition to host OS packages.
+# Scan running Docker containers in addition to host OS packages.
+# Only containers with status=running at scan time are included — stopped or
+# cached images that no container is actively using are skipped.
 sbom_scan_images_enabled: true
 
 # Directory where runtime SBOMs are written (root-only, mode 0750).
@@ -234,6 +258,44 @@ psad_block_timeout: 86400
 # --- Samhain -----------------------------------------------------------------
 samhain_email_alerts: true
 samhain_email_severity: 4    # 0–9; 4 catches violations without flooding inboxes
+
+# =============================================================================
+# CrowdSec — collaborative intrusion prevention
+# (only active when crowdsec_enabled: true in features.yml)
+# =============================================================================
+
+# How often the digest timer polls for new local-scenario bans and emits a
+# syslog line (program "crowdsec", daemon.warn facility). Tune upward to
+# reduce webhook notifications during bot surges; tune downward for faster
+# alerting. Does not affect CrowdSec's ban latency — the bouncer acts on each
+# decision immediately. This only affects how quickly the notification fires.
+crowdsec_digest_interval_minutes: 60
+
+# Additional CrowdSec collections to install beyond the defaults.
+# Find collections at: https://hub.crowdsec.net/
+# Example: ["crowdsecurity/postfix", "crowdsecurity/vsftpd"]
+crowdsec_extra_collections: []
+
+# =============================================================================
+# Falco — container and host runtime security monitoring
+# (only active when falco_enabled: true in features.yml)
+# =============================================================================
+
+# Minimum alert priority forwarded to syslog. Falco's default `debug` floods
+# the log channel with routine events. `warning` is recommended for production:
+# it includes anomalies (shell in container, sensitive file read, etc.) while
+# suppressing routine informational events.
+#
+# Options: debug | info | notice | warning | error | critical
+falco_min_priority: warning
+
+# Additional Falco rule files to load alongside the default ruleset.
+# The default rules (/etc/falco/falco_rules.yaml, from the package) are always
+# loaded. Add site-specific overrides or suppressions here — see:
+#   https://falco.org/docs/rules/appending-rules/
+# These files are NOT managed by this playbook — create them manually.
+# Example: ["/etc/falco/falco_rules.local.yaml"]
+falco_custom_rules: []
 
 # =============================================================================
 # auditd
@@ -508,3 +570,29 @@ monitoring_smart_enabled: true    # S.M.A.R.T. disk health (requires smartmontoo
 # is also configured.
 monitoring_cloud_enabled: false
 # vault_netdata_claim_token: ""    # Required when cloud_enabled: true (in vault/secrets.yml)
+
+# =============================================================================
+# Wazuh agent — advanced options
+# (only active when wazuh_agent_enabled: true in features.yml)
+# =============================================================================
+
+# TCP port the agent uses to send events to the manager. Matches the manager's
+# ossec.conf <remote><port> — change only if you deviated from the default.
+wazuh_manager_port: 1514
+
+# TCP port the manager's authd daemon listens on for agent enrollment.
+# Must be reachable from each managed host on first playbook run.
+wazuh_manager_enrollment_port: 1515
+
+# Wazuh agent groups — groups are created on the manager and control which
+# shared/agent.conf policies are pushed to this host. The manager must have
+# the group created before the agent can be assigned to it. Leave empty to
+# use the default group (which applies the manager's global agent.conf).
+# Example: ["linux", "web-server"]
+wazuh_agent_groups: []
+
+# Additional filesystem paths to include in File Integrity Monitoring (FIM).
+# Paths listed here are monitored in addition to the defaults (/etc, /usr/bin,
+# /usr/sbin, /bin, /sbin, /boot). Added as <directories check_all="yes"> entries.
+# Example: ["/opt/myapp/config", "/srv/data"]
+wazuh_fim_extra_dirs: []

@@ -1,0 +1,98 @@
+---
+# =============================================================================
+# tasks/install.yml — Add the Falco repository and install the falco package
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Debian / Ubuntu
+# -----------------------------------------------------------------------------
+
+- name: Install curl and gpg prerequisites (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name:
+      - curl
+      - gpg
+    state: present
+  when: ansible_os_family == 'Debian'
+
+- name: Download Falco GPG signing key (Debian/Ubuntu)
+  ansible.builtin.get_url:
+    url: "{{ falco_gpg_url }}"
+    dest: /tmp/falco-packages.asc
+    mode: "0644"
+    owner: root
+    group: root
+  when: ansible_os_family == 'Debian'
+
+- name: Dearmor Falco GPG key into keyring (Debian/Ubuntu)
+  ansible.builtin.shell:
+    cmd: gpg --dearmor -o "{{ falco_gpg_path }}" /tmp/falco-packages.asc
+    creates: "{{ falco_gpg_path }}"
+  when: ansible_os_family == 'Debian'
+  # Falco's key is PEM/ASCII-armored. apt's signed-by= requires the binary
+  # .gpg format. gpg --dearmor converts between the two.
+  # creates: makes this idempotent — skipped when the keyring already exists.
+
+- name: Set Falco keyring permissions (Debian/Ubuntu)
+  ansible.builtin.file:
+    path: "{{ falco_gpg_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_os_family == 'Debian'
+
+- name: Add Falco apt repository (Debian/Ubuntu)
+  ansible.builtin.apt_repository:
+    repo: "{{ falco_repo_line }}"
+    filename: falco
+    state: present
+    update_cache: true
+  when: ansible_os_family == 'Debian'
+
+# -----------------------------------------------------------------------------
+# RHEL / Rocky Linux / AlmaLinux
+# -----------------------------------------------------------------------------
+
+- name: Import Falco GPG key (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.rpm_key:
+    key: "{{ falco_gpg_url }}"
+    state: present
+  when: ansible_os_family == 'RedHat'
+  # Pre-import the signing key so dnf install verifies package signatures
+  # without an interactive confirmation prompt.
+
+- name: Add Falco YUM/DNF repository (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.get_url:
+    url: "{{ falco_rhel_repo_url }}"
+    dest: /etc/yum.repos.d/falcosecurity.repo
+    mode: "0644"
+    owner: root
+    group: root
+  when: ansible_os_family == 'RedHat'
+  # Falco's .repo file includes baseurl, gpgcheck=1, and the key reference.
+  # Placing it directly avoids duplicating those fields in a yum_repository
+  # task — same pattern used for roles/sbom_scan (Trivy).
+
+# -----------------------------------------------------------------------------
+# Install falco package (all distributions)
+# -----------------------------------------------------------------------------
+
+- name: Install falco package
+  ansible.builtin.package:
+    name: "{{ falco_package }}"
+    state: present
+  notify: Restart falco
+  # ansible.builtin.package delegates to apt/dnf based on ansible_pkg_mgr.
+  # The Falco installer may present an interactive dialog asking which driver
+  # to use — this is bypassed by the FALCO_DRIVER_LOADER_OPTIONS override
+  # set in the configure task (modern_ebpf needs no loader dialog).
+
+- name: Enable and start Falco (modern eBPF driver)
+  ansible.builtin.systemd:
+    name: "{{ falco_service }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  # falco-modern-bpf.service starts the Falco engine with the CO-RE eBPF probe.
+  # This service name is specific to the modern_ebpf driver; the legacy driver
+  # uses the plain `falco.service` unit name.

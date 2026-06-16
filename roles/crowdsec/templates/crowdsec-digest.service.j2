@@ -1,0 +1,13 @@
+[Unit]
+Description=CrowdSec ban digest — log summary of recent local bans
+After=network.target crowdsec.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/crowdsec-digest.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=crowdsec-digest
+
+[Install]
+WantedBy=multi-user.target

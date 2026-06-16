@@ -116,6 +116,22 @@ filter f_webhook_ufw_egress {
     match("OUT=[^ ]" value("MESSAGE") type("pcre"));
 };
 
+filter f_webhook_crowdsec {
+    # CrowdSec ban-digest summaries from crowdsec-digest.sh.
+    # The script calls `logger -t crowdsec -p daemon.warn` when local-scenario
+    # bans are found (excludes CAPI/community-blocklist noise). One line per
+    # digest interval (default hourly) — not per individual ban event.
+    program("crowdsec");
+};
+
+filter f_webhook_falco {
+    # Falco runtime security alerts from the modern_ebpf engine.
+    # Falco writes to syslog with program "falco". Only events at or above
+    # falco_min_priority (default: warning) reach syslog — lower-priority
+    # events are filtered by Falco before they reach this point.
+    program("falco");
+};
+
 # =============================================================================
 # Destinations
 # =============================================================================
@@ -173,6 +189,25 @@ log {
 log {
     source(s_system);
     filter(f_webhook_scan);
+{% for target in webhook_targets %}
+    destination(d_webhook_{{ loop.index }});
+{% endfor %}
+    flags(flow-control);
+};
+
+# CrowdSec and Falco — immediate, no aggregation
+log {
+    source(s_system);
+    filter(f_webhook_crowdsec);
+{% for target in webhook_targets %}
+    destination(d_webhook_{{ loop.index }});
+{% endfor %}
+    flags(flow-control);
+};
+
+log {
+    source(s_system);
+    filter(f_webhook_falco);
 {% for target in webhook_targets %}
     destination(d_webhook_{{ loop.index }});
 {% endfor %}

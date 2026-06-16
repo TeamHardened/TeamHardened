@@ -1,0 +1,117 @@
+---
+# =============================================================================
+# tasks/configure.yml — Configure CrowdSec acquisition and collections
+# =============================================================================
+
+# Deploy the acquisition config that tells CrowdSec which log files to watch
+# and which detection collections to apply. Restart is triggered on change
+# so new sources are picked up immediately.
+- name: Deploy CrowdSec acquisition configuration
+  ansible.builtin.template:
+    src: acquis.yaml.j2
+    dest: /etc/crowdsec/acquis.yaml
+    owner: root
+    group: root
+    mode: "0640"
+  notify: Restart crowdsec
+
+# =============================================================================
+# Install CrowdSec scenario collections
+#
+# Collections bundle scenarios (detection rules) and parsers together. `cscli
+# collections install` is idempotent — it exits 0 with no changes when the
+# collection is already present and up to date. We capture stderr to detect
+# real errors while ignoring "already installed" output.
+# =============================================================================
+
+- name: Install crowdsecurity/linux base collection
+  ansible.builtin.command:
+    cmd: cscli collections install crowdsecurity/linux
+  register: _crowdsec_linux_col
+  changed_when: "'crowdsecurity/linux' not in _crowdsec_linux_col.stdout or 'up-to-date' not in _crowdsec_linux_col.stdout"
+  failed_when: _crowdsec_linux_col.rc != 0
+  # crowdsecurity/linux is the foundation collection — it includes syslog
+  # parsers, common Linux scenario patterns, and the base-http-scenarios
+  # dependency. It is always installed regardless of what other collections
+  # are enabled.
+
+- name: Install crowdsecurity/sshd collection
+  ansible.builtin.command:
+    cmd: cscli collections install crowdsecurity/sshd
+  register: _crowdsec_sshd_col
+  changed_when: "'crowdsecurity/sshd' not in _crowdsec_sshd_col.stdout or 'up-to-date' not in _crowdsec_sshd_col.stdout"
+  failed_when: _crowdsec_sshd_col.rc != 0
+  # Detects: SSH brute-force (>N failures/window), slow/distributed scans,
+  # and credential-stuffing patterns across multiple source IPs.
+
+- name: Install crowdsecurity/iptables collection
+  ansible.builtin.command:
+    cmd: cscli collections install crowdsecurity/iptables
+  register: _crowdsec_iptables_col
+  changed_when: "'crowdsecurity/iptables' not in _crowdsec_iptables_col.stdout or 'up-to-date' not in _crowdsec_iptables_col.stdout"
+  failed_when: _crowdsec_iptables_col.rc != 0
+  # Detects port scans from UFW DROP log lines (kern.log [UFW BLOCK] entries).
+  # Matches TCP SYN scans, UDP scans, and stealth scan variants.
+
+- name: Install crowdsecurity/nginx collection (BunkerWeb)
+  ansible.builtin.command:
+    cmd: cscli collections install crowdsecurity/nginx
+  register: _crowdsec_nginx_col
+  changed_when: "'crowdsecurity/nginx' not in _crowdsec_nginx_col.stdout or 'up-to-date' not in _crowdsec_nginx_col.stdout"
+  failed_when: _crowdsec_nginx_col.rc != 0
+  when: bunkerweb_enabled | bool
+  # Only installed when BunkerWeb WAF is active and nginx access logs are
+  # configured as an acquisition source. Detects HTTP brute-force, path
+  # traversal, and bot-style crawling patterns.
+
+- name: Install crowdsecurity/http-cve collection (BunkerWeb)
+  ansible.builtin.command:
+    cmd: cscli collections install crowdsecurity/http-cve
+  register: _crowdsec_cve_col
+  changed_when: "'crowdsecurity/http-cve' not in _crowdsec_cve_col.stdout or 'up-to-date' not in _crowdsec_cve_col.stdout"
+  failed_when: _crowdsec_cve_col.rc != 0
+  when: bunkerweb_enabled | bool
+  # Detects exploitation attempts for specific CVEs visible in HTTP traffic:
+  # Log4Shell (CVE-2021-44228), Spring4Shell, Confluence RCE, etc.
+
+- name: Install extra CrowdSec collections
+  ansible.builtin.command:
+    cmd: "cscli collections install {{ item }}"
+  register: _crowdsec_extra_col
+  changed_when: "item not in _crowdsec_extra_col.stdout or 'up-to-date' not in _crowdsec_extra_col.stdout"
+  failed_when: _crowdsec_extra_col.rc != 0
+  loop: "{{ crowdsec_extra_collections }}"
+  # Install any additional collections listed in crowdsec_extra_collections
+  # (advanced.yml). Supports custom scenario sets beyond the defaults above.
+  # Find available collections at: https://hub.crowdsec.net/
+
+# =============================================================================
+# Optional: CrowdSec Console enrollment
+#
+# Enrolling this agent with the CrowdSec Console (app.crowdsec.net) enables:
+#   - Community blocklist subscription — pre-ban IPs reported by the global
+#     CrowdSec network before they probe your server
+#   - Web dashboard for visualising decisions and alert history
+#
+# The community blocklist API is a proprietary SaaS service. See NON_FOSS.md
+# for the tradeoff discussion. Default: crowdsec_enroll: false (local-only).
+# =============================================================================
+
+- name: Check CrowdSec Console enrollment status
+  ansible.builtin.command:
+    cmd: cscli console status
+  register: _crowdsec_console_status
+  changed_when: false
+  failed_when: false
+  when: crowdsec_enroll | bool
+
+- name: Enroll with CrowdSec Console
+  ansible.builtin.command:
+    cmd: "cscli console enroll {{ vault_crowdsec_enroll_key }}"
+  when:
+    - crowdsec_enroll | bool
+    - "'Enrolled' not in (_crowdsec_console_status.stdout | default(''))"
+  changed_when: true
+  notify: Restart crowdsec
+  # One-time enrollment — subsequent runs detect "Enrolled" in console status
+  # and skip this task, making it idempotent.

@@ -1,0 +1,16 @@
+# Falco package repository configuration for RHEL, Rocky Linux, and AlmaLinux.
+#
+# Falco provides a .repo file at a canonical URL that includes baseurl, gpgkey,
+# and gpgcheck. The install task places it directly in /etc/yum.repos.d/ via
+# get_url — same approach used by roles/sbom_scan for the Trivy RHEL repo.
+
+falco_available: true
+
+falco_gpg_url: "https://falco.org/repo/falcosecurity-packages.asc"
+
+# Canonical .repo file URL provided by Falco Security.
+# Contains baseurl for x86_64 and aarch64, GPG key reference, and gpgcheck=1.
+falco_rhel_repo_url: "https://falco.org/repo/falcosecurity-rpm.repo"
+
+falco_package: falco
+falco_service: falco-modern-bpf

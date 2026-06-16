@@ -1,0 +1,40 @@
+#!/bin/bash
+# /usr/local/sbin/crowdsec-digest.sh
+# Managed by Ansible — do not edit manually.
+#
+# Lists all local CrowdSec decisions (bans) added in the last
+# {{ crowdsec_digest_interval_minutes }} minutes by locally-run scenarios
+# (--origin crowdsec). Excludes CAPI decisions from the community blocklist
+# because those can number in the hundreds and are not actionable individually.
+#
+# When new local bans exist, emits one syslog line at daemon.warn via logger,
+# which is picked up by the webhook role's f_webhook_crowdsec filter if
+# webhook_enabled: true. Runs every {{ crowdsec_digest_interval_minutes }}
+# minutes via crowdsec-digest.timer. Exits silently when no new bans exist.
+
+set -euo pipefail
+
+INTERVAL_MINUTES="{{ crowdsec_digest_interval_minutes }}"
+HOSTNAME_FQDN="{{ server_hostname }}"
+
+# Query only decisions added by local scenarios (not community blocklist).
+# --since PThm = ISO 8601 duration (e.g. PT60M = last 60 minutes).
+DECISIONS=$(cscli decisions list -o json --origin crowdsec \
+    --since "PT${INTERVAL_MINUTES}M" 2>/dev/null || echo "[]")
+
+COUNT=$(echo "$DECISIONS" | python3 -c "import json,sys; d=json.load(sys.stdin); print(len(d) if d else 0)" 2>/dev/null || echo "0")
+
+[[ "$COUNT" -eq 0 ]] && exit 0
+
+# Build a compact summary: IPs and the scenario that triggered each ban.
+SUMMARY=$(echo "$DECISIONS" | python3 -c "
+import json, sys
+decisions = json.load(sys.stdin)
+items = ['{} ({})'.format(d.get('value','?'), d.get('reason','?')) for d in decisions[:10]]
+if len(decisions) > 10:
+    items.append('... and {} more'.format(len(decisions) - 10))
+print(', '.join(items))
+" 2>/dev/null || echo "see: cscli decisions list --origin crowdsec")
+
+logger -t crowdsec -p daemon.warn \
+    "${COUNT} new CrowdSec ban(s) on ${HOSTNAME_FQDN} in the last ${INTERVAL_MINUTES}m: ${SUMMARY}"

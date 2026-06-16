@@ -1,0 +1,15 @@
+---
+# =============================================================================
+# tasks/configure.yml — Deploy Falco configuration
+# =============================================================================
+
+- name: Deploy Falco configuration
+  ansible.builtin.template:
+    src: falco.yaml.j2
+    dest: /etc/falco/falco.yaml
+    owner: root
+    group: root
+    mode: "0640"
+  notify: Restart falco
+  # Configures: modern_ebpf engine, syslog output only, minimum priority
+  # threshold. Restart is triggered on change so the new config is loaded.

@@ -1,0 +1,88 @@
+---
+# =============================================================================
+# tasks/install.yml — Add the Wazuh repository and install the agent package
+#
+# Wazuh publishes signed packages for Debian/Ubuntu (apt) and RHEL/Rocky/Alma
+# (dnf/yum) via packages.wazuh.com. Using the official repo is preferred over
+# a downloaded binary for the same reasons as CrowdSec and Falco:
+#   - Package manager handles future upgrades via the standard apt/dnf cycle
+#   - GPG signatures are verified before installation
+#   - Idempotent: no-op when the correct version is already installed
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Debian / Ubuntu
+# -----------------------------------------------------------------------------
+
+- name: Install curl and gpg prerequisites (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name:
+      - curl
+      - gpg
+    state: present
+  when: ansible_os_family == 'Debian'
+
+- name: Download Wazuh GPG signing key (Debian/Ubuntu)
+  ansible.builtin.get_url:
+    url: "{{ wazuh_gpg_url }}"
+    dest: /tmp/wazuh-public.key
+    mode: "0644"
+    owner: root
+    group: root
+  when: ansible_os_family == 'Debian'
+
+- name: Dearmor Wazuh GPG key into keyring (Debian/Ubuntu)
+  ansible.builtin.shell:
+    cmd: gpg --dearmor -o "{{ wazuh_gpg_path }}" /tmp/wazuh-public.key
+    creates: "{{ wazuh_gpg_path }}"
+  when: ansible_os_family == 'Debian'
+  # creates: makes this idempotent — skipped when the keyring file already exists.
+
+- name: Set Wazuh keyring permissions (Debian/Ubuntu)
+  ansible.builtin.file:
+    path: "{{ wazuh_gpg_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_os_family == 'Debian'
+
+- name: Add Wazuh apt repository (Debian/Ubuntu)
+  ansible.builtin.apt_repository:
+    repo: "{{ wazuh_repo_line }}"
+    filename: wazuh
+    state: present
+    update_cache: true
+  when: ansible_os_family == 'Debian'
+
+# -----------------------------------------------------------------------------
+# RHEL / Rocky Linux / AlmaLinux
+# -----------------------------------------------------------------------------
+
+- name: Import Wazuh GPG key (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.rpm_key:
+    key: "{{ wazuh_gpg_url }}"
+    state: present
+  when: ansible_os_family == 'RedHat'
+
+- name: Add Wazuh DNF repository (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.yum_repository:
+    name: wazuh
+    description: Wazuh repository
+    baseurl: "{{ wazuh_rhel_baseurl }}"
+    gpgcheck: true
+    gpgkey: "{{ wazuh_gpg_url }}"
+    repo_gpgcheck: false
+    enabled: true
+  when: ansible_os_family == 'RedHat'
+
+# -----------------------------------------------------------------------------
+# Install wazuh-agent (all distributions)
+# -----------------------------------------------------------------------------
+
+- name: Install Wazuh agent package
+  ansible.builtin.package:
+    name: "{{ wazuh_package }}"
+    state: present
+  # The package creates /var/ossec/ and all required directories. The agent
+  # starts disabled — the configure step deploys ossec.conf and authd.pass,
+  # then enables the service after successful enrollment.

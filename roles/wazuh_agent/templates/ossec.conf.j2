@@ -1,0 +1,155 @@
+<!-- /var/ossec/etc/ossec.conf — Wazuh agent configuration -->
+<!-- Managed by Ansible — do not edit manually. -->
+<!-- See roles/wazuh_agent/README.md for variable descriptions. -->
+
+<ossec_config>
+
+  <!-- =========================================================================
+       Manager connection and auto-enrollment
+       =====================================================================-->
+  <client>
+    <server>
+      <address>{{ wazuh_manager_host }}</address>
+      <!-- Port 1514: agent-manager communication (Wazuh binary protocol, TLS) -->
+      <port>{{ wazuh_manager_port }}</port>
+      <protocol>tcp</protocol>
+    </server>
+
+    <!-- Auto-enrollment via authd (port 1515 on the manager).
+         On first start, the agent presents authd.pass and receives a unique
+         agent ID + shared key. Subsequent restarts reuse the stored key.
+         This makes enrollment fully idempotent — no manual agent-auth needed. -->
+    <enrollment>
+      <enabled>yes</enabled>
+      <agent_name>{{ ansible_hostname }}</agent_name>
+{% if wazuh_agent_groups | length > 0 %}
+      <!-- Agent groups control which shared agent.conf policies the manager
+           pushes to this host. Groups are created/managed on the manager. -->
+      <groups>{{ wazuh_agent_groups | join(',') }}</groups>
+{% endif %}
+      <!-- authd.pass must match the password configured on the manager's authd. -->
+      <authorization_pass_path>/var/ossec/etc/authd.pass</authorization_pass_path>
+    </enrollment>
+
+    <notify_time>10</notify_time>
+    <time-reconnect>60</time-reconnect>
+    <auto_restart>yes</auto_restart>
+  </client>
+
+  <!-- =========================================================================
+       Logging
+       =====================================================================-->
+  <logging>
+    <log_format>plain</log_format>
+  </logging>
+
+  <!-- =========================================================================
+       File Integrity Monitoring (FIM / syscheck)
+       Detects unauthorised changes to system binaries, config files, and other
+       high-value paths. Hashes are compared on each scan cycle. Changes in
+       realtime-monitored paths trigger an immediate alert without waiting for
+       the next full scan.
+       =====================================================================-->
+  <syscheck>
+    <!-- Full scan every 12 hours — between full scans, realtime dirs alert
+         immediately via inotify/FSEvents. -->
+    <frequency>43200</frequency>
+    <scan_on_start>yes</scan_on_start>
+
+    <!-- Core OS directories — binaries, libraries, boot files -->
+    <directories check_all="yes">/etc,/usr/bin,/usr/sbin</directories>
+    <directories check_all="yes">/bin,/sbin,/boot</directories>
+
+    <!-- Realtime monitoring for the highest-value targets: SSH keys,
+         sudo rules, PAM config. Any write triggers an instant alert. -->
+    <directories check_all="yes" realtime="yes">/etc/ssh,/etc/sudoers.d,/etc/pam.d</directories>
+    <directories check_all="yes" realtime="yes">/etc/sudoers</directories>
+
+{% if wazuh_fim_extra_dirs | length > 0 %}
+    <!-- Additional directories from wazuh_fim_extra_dirs in advanced.yml -->
+{% for dir in wazuh_fim_extra_dirs %}
+    <directories check_all="yes">{{ dir }}</directories>
+{% endfor %}
+
+{% endif %}
+    <!-- Paths below change frequently and legitimately — monitoring them would
+         generate constant false-positive alerts with no security value. -->
+    <ignore>/etc/mtab</ignore>
+    <ignore>/etc/hosts.deny</ignore>
+    <ignore>/etc/adjtime</ignore>
+    <ignore>/etc/random-seed</ignore>
+    <ignore>/etc/mail/statistics</ignore>
+    <ignore>/etc/cups/certs</ignore>
+    <ignore>/etc/dumpdates</ignore>
+    <ignore>/var/ossec/etc/client.keys</ignore>
+    <ignore>/var/ossec/logs</ignore>
+  </syscheck>
+
+  <!-- =========================================================================
+       Active response — disabled
+       Active response allows the manager to push remediation commands to agents
+       (e.g. block IPs, kill processes). This is disabled by default because
+       automated response actions can lock out legitimate administrators if the
+       manager fires on a false positive. CrowdSec (roles/crowdsec) and
+       fail2ban (roles/ids) handle local blocking with better context.
+       Enable only if you have tuned rules thoroughly and understand the risks.
+       =====================================================================-->
+  <active-response>
+    <disabled>yes</disabled>
+  </active-response>
+
+  <!-- =========================================================================
+       Syscollector — hardware, software, and network inventory
+       Runs a scan on startup and then weekly. Inventory is stored on the
+       manager and used for vulnerability detection (manager-side CVE matching
+       against installed package versions).
+       =====================================================================-->
+  <wodle name="syscollector">
+    <disabled>no</disabled>
+    <interval>7d</interval>
+    <scan_on_start>yes</scan_on_start>
+    <hardware>yes</hardware>
+    <os>yes</os>
+    <network>yes</network>
+    <packages>yes</packages>   <!-- enables manager-side vulnerability detection -->
+    <ports all="no">yes</ports>
+    <processes>yes</processes>
+  </wodle>
+
+  <!-- =========================================================================
+       Log sources — which local log files the agent reads and forwards
+       The manager evaluates these against its detection rule set.
+       =====================================================================-->
+
+  <!-- Authentication events: SSH logins, sudo, su, PAM failures -->
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>{{ wazuh_auth_log }}</location>
+  </localfile>
+
+  <!-- Package manager log: installs, upgrades, removals -->
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>{{ wazuh_package_log }}</location>
+  </localfile>
+
+  <!-- Kernel log: hardware errors, iptables drops, OOM events -->
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/kern.log</location>
+  </localfile>
+
+  <!-- Syslog: general system messages -->
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/syslog</location>
+  </localfile>
+
+  <!-- auditd: syscall audit events (identity changes, privilege escalation,
+       network config changes) — see roles/auditd for the rule set -->
+  <localfile>
+    <log_format>audit</log_format>
+    <location>/var/log/audit/audit.log</location>
+  </localfile>
+
+</ossec_config>

@@ -773,7 +773,19 @@
       when: webhook_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 15. IDS — fail2ban, Snort, PSAD, Samhain. Four complementary layers of
+    # 15. CrowdSec — collaborative intrusion prevention. Watches sshd auth logs,
+    #    UFW kernel drop logs, and (optionally) BunkerWeb nginx access logs.
+    #    Blocks attacking IPs via iptables DROP rules (bouncer).
+    #    Optionally enrolls with the hosted CrowdSec Console community blocklist.
+    #    Must run after webhook so syslog-ng CrowdSec filters are in place.
+    #    Skipped when crowdsec_enabled: false (default).
+    # -------------------------------------------------------------------------
+    - role: crowdsec
+      tags: [crowdsec, ids]
+      when: crowdsec_enabled | bool
+
+    # -------------------------------------------------------------------------
+    # 16. IDS — fail2ban, Snort, PSAD, Samhain. Four complementary layers of
     #    intrusion detection. All alert via nullmailer. Skipped when
     #    ids_enabled: false. Enabled by default.
     # -------------------------------------------------------------------------
@@ -782,16 +794,41 @@
       when: ids_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 16. Security scanning — AIDE, Lynis, rkhunter, chkrootkit, ClamAV,
-    #    maldet, Logwatch. Scheduled scans with email alerts on findings.
-    #    Per-tool enable flags in group_vars/all.yml . Enabled by default.
+    # 17. Falco — eBPF-based container and host runtime security monitoring.
+    #    Detects post-compromise behaviour: shell in container, sensitive file
+    #    reads, unexpected network connections, privilege escalation. Alerts
+    #    via syslog (program "falco") picked up by the webhook role filter.
+    #    Must run after docker so the container runtime is present for Falco's
+    #    container metadata enrichment. Skipped when falco_enabled: false (default).
+    # -------------------------------------------------------------------------
+    - role: falco
+      tags: [falco]
+      when: falco_enabled | bool
+
+    # -------------------------------------------------------------------------
+    # 18. Wazuh agent — HIDS/SIEM agent. Streams file integrity events,
+    #    authentication logs, syscall audit events, and software inventory
+    #    to a central Wazuh manager for cross-host correlation and long-term
+    #    retention. The server stack (Manager + Indexer + Dashboard) runs
+    #    separately — see docs/wazuh-server/. Skipped when
+    #    wazuh_agent_enabled: false (default).
+    # -------------------------------------------------------------------------
+    - role: wazuh_agent
+      tags: [wazuh_agent, wazuh, ids]
+      when: wazuh_agent_enabled | bool
+
+    # -------------------------------------------------------------------------
+    # 19. Security scanning — AIDE, Lynis, rkhunter, chkrootkit, ClamAV,
+    #    maldet, Logwatch, kube-bench (kubernetes mode only). Scheduled scans
+    #    with email alerts on findings. Per-tool enable flags in advanced.yml .
+    #    Enabled by default.
     # -------------------------------------------------------------------------
     - role: security_scanning
       tags: [scanning]
       when: scanning_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 17. Desktop GUI — optional XFCE desktop environment for graphical
+    # 20. Desktop GUI — optional XFCE desktop environment for graphical
     #    administration. Access via xrdp (recommended) over Tailscale, or
     #    SSH X11 forwarding. See roles/gui/README.md for the security
     #    tradeoffs before enabling.
@@ -802,7 +839,7 @@
       tags: [gui]
 
     # -------------------------------------------------------------------------
-    # 18. Restic encrypted backups — backs up project files, /etc, and /var/log
+    # 21. Restic encrypted backups — backs up project files, /etc, and /var/log
     #    on a scheduled basis. Skipped when
     #    backup_enabled: false (default). See roles/backup/README.md .
     # -------------------------------------------------------------------------
@@ -811,7 +848,7 @@
       when: backup_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 19. BunkerWeb WAF — NGINX-based Web Application Firewall with OWASP CRS,
+    # 22. BunkerWeb WAF — NGINX-based Web Application Firewall with OWASP CRS,
     #    automatic Let's Encrypt TLS, rate limiting, bot filtering, and optional
     #    CrowdSec integration. Deployed as a Docker Compose or Swarm stack.
     #    Ports 80/443 opened in UFW. Admin UI (port 7000) bound to 127.0.0.1
@@ -826,7 +863,7 @@
       when: bunkerweb_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 20. SBOM scan — generates a CycloneDX SBOM from installed OS packages and
+    # 23. SBOM scan — generates a CycloneDX SBOM from installed OS packages and
     #    scans it weekly for CVEs using trivy. Runs last so the SBOM captures
     #    every package installed by all preceding roles. Alerts via nullmailer
     #    and the webhook pipeline. Skipped when sbom_scan_enabled: false (default).

@@ -1,0 +1,117 @@
+---
+# =============================================================================
+# tasks/install.yml — Add the CrowdSec repository and install packages
+#
+# CrowdSec ships native packages for Debian/Ubuntu (apt) and RHEL/Rocky/Alma
+# (dnf) via packagecloud.io. Using the official package repository is preferred
+# over downloading a binary directly:
+#   - Package manager handles future updates via the standard upgrade cycle
+#   - GPG signatures are verified before installation
+#   - Idempotent: no-op when the package is already installed
+#
+# We deliberately avoid `curl | sh` installer scripts. See:
+#   roles/tailscale/tasks/install.yml for the same rationale.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Debian / Ubuntu
+# -----------------------------------------------------------------------------
+
+- name: Install curl and gpg prerequisites (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name:
+      - curl
+      - gpg
+    state: present
+  when: ansible_os_family == 'Debian'
+
+- name: Download CrowdSec GPG signing key (Debian/Ubuntu)
+  ansible.builtin.get_url:
+    url: "{{ crowdsec_gpg_url }}"
+    dest: /tmp/crowdsec-public.key
+    mode: "0644"
+    owner: root
+    group: root
+  when: ansible_os_family == 'Debian'
+
+- name: Dearmor CrowdSec GPG key into keyring (Debian/Ubuntu)
+  ansible.builtin.shell:
+    cmd: gpg --dearmor -o "{{ crowdsec_gpg_path }}" /tmp/crowdsec-public.key
+    creates: "{{ crowdsec_gpg_path }}"
+  when: ansible_os_family == 'Debian'
+  # Packagecloud provides the key in PEM/ASCII-armored format.
+  # apt's signed-by= requires binary .gpg format — gpg --dearmor converts it.
+  # creates: makes this idempotent — skipped when the keyring already exists.
+
+- name: Set CrowdSec keyring permissions (Debian/Ubuntu)
+  ansible.builtin.file:
+    path: "{{ crowdsec_gpg_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_os_family == 'Debian'
+
+- name: Add CrowdSec apt repository (Debian/Ubuntu)
+  ansible.builtin.apt_repository:
+    repo: "{{ crowdsec_repo_line }}"
+    filename: crowdsec
+    state: present
+    update_cache: true
+  when: ansible_os_family == 'Debian'
+  # apt_repository writes /etc/apt/sources.list.d/crowdsec.list and runs
+  # apt-get update automatically when the repo entry changes.
+
+# -----------------------------------------------------------------------------
+# RHEL / Rocky Linux / AlmaLinux
+# -----------------------------------------------------------------------------
+
+- name: Import CrowdSec GPG key (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.rpm_key:
+    key: "{{ crowdsec_gpg_url }}"
+    state: present
+  when: ansible_os_family == 'RedHat'
+  # rpm_key pre-imports the signing key so dnf install can verify package
+  # signatures without an interactive prompt (dnf would otherwise ask the
+  # operator to confirm key import on first use).
+
+- name: Add CrowdSec DNF repository (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.yum_repository:
+    name: crowdsec
+    description: CrowdSec Security Engine (packagecloud.io)
+    baseurl: "{{ crowdsec_rhel_baseurl }}"
+    gpgcheck: true
+    gpgkey: "{{ crowdsec_gpg_url }}"
+    repo_gpgcheck: false
+    sslverify: true
+    enabled: true
+  when: ansible_os_family == 'RedHat'
+  # baseurl includes $basearch which DNF expands to x86_64 or aarch64 at
+  # install time. repo_gpgcheck: false because packagecloud does not sign
+  # the repository metadata itself — only individual packages are GPG-signed.
+
+# -----------------------------------------------------------------------------
+# Install crowdsec packages (all distributions)
+# -----------------------------------------------------------------------------
+
+- name: Install CrowdSec engine and firewall bouncer
+  ansible.builtin.package:
+    name: "{{ crowdsec_packages }}"
+    state: present
+  notify:
+    - Restart crowdsec
+    - Restart crowdsec-firewall-bouncer
+
+- name: Enable and start CrowdSec engine
+  ansible.builtin.systemd:
+    name: "{{ crowdsec_service }}"
+    state: started
+    enabled: true
+
+- name: Enable and start CrowdSec firewall bouncer
+  ansible.builtin.systemd:
+    name: "{{ crowdsec_bouncer_service }}"
+    state: started
+    enabled: true
+  # The bouncer connects to LAPI on 127.0.0.1:8080 and programs iptables DROP
+  # rules for each decision. Its own CROWDSEC_CHAIN_INPUT chain is inserted
+  # before UFW's chains so banned IPs are dropped before any UFW rule is reached.

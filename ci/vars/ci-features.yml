@@ -52,3 +52,20 @@ gui_enabled: false
 
 # Disable Netdata monitoring — not needed for CI functional tests
 monitoring_enabled: false
+
+# Disable Wazuh agent — requires a running Wazuh manager (docs/wazuh-server/)
+# and network connectivity to ports 1514/1515; neither is available in CI
+wazuh_agent_enabled: false
+
+# Disable CrowdSec — requires internet access to CrowdSec's hub API for
+# collection downloads, and modifies iptables (bouncer) which complicates
+# molecule's docker-in-docker test containers
+crowdsec_enabled: false
+
+# Disable Falco — modern_ebpf probe requires kernel BPF access not available
+# in molecule's docker-in-docker test containers
+falco_enabled: false
+
+# Disable kube-bench — requires container_mode: kubernetes and a real cluster
+# with Kubernetes binaries installed (kubeadm/kubelet/kubectl)
+kube_bench_enabled: false

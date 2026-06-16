@@ -1,0 +1,45 @@
+---
+# =============================================================================
+# tasks/configure.yml — Deploy agent config and enroll with the Wazuh manager
+#
+# Wazuh 4.x agents support automatic self-enrollment via the <enrollment> block
+# in ossec.conf. When the service starts, it connects to the manager's authd
+# daemon (port 1515) using a pre-shared password from /var/ossec/etc/authd.pass,
+# receives an agent ID + key pair, and begins forwarding events immediately.
+# This eliminates manual agent-auth steps and makes enrollment fully idempotent:
+# re-running the playbook on an already-registered agent is a no-op.
+# =============================================================================
+
+- name: Deploy Wazuh agent configuration (ossec.conf)
+  ansible.builtin.template:
+    src: ossec.conf.j2
+    dest: /var/ossec/etc/ossec.conf
+    owner: root
+    group: wazuh
+    mode: "0640"
+  notify: Restart wazuh-agent
+  # ossec.conf is owned root:wazuh (640) so the wazuh process can read it but
+  # unprivileged processes cannot. Restarting the agent picks up config changes.
+
+- name: Deploy enrollment pre-shared password (/var/ossec/etc/authd.pass)
+  ansible.builtin.copy:
+    content: "{{ vault_wazuh_agent_enrollment_password }}"
+    dest: /var/ossec/etc/authd.pass
+    owner: root
+    group: wazuh
+    mode: "0640"
+  no_log: true
+  notify: Restart wazuh-agent
+  # authd.pass must match the password configured on the manager's authd service.
+  # no_log: true prevents the password from appearing in Ansible output or logs.
+  # 0640 root:wazuh — only the wazuh process and root can read the secret.
+
+- name: Enable and start Wazuh agent service
+  ansible.builtin.systemd:
+    name: "{{ wazuh_service }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  # On first start after enrollment config is in place, the agent authenticates
+  # with authd, receives a unique agent ID, and begins streaming events to the
+  # manager. Subsequent starts reuse the established identity without re-enrolling.

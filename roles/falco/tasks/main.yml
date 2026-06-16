@@ -1,0 +1,50 @@
+---
+# =============================================================================
+# Role: falco — eBPF-based container and host runtime security monitoring
+#
+# Falco (CNCF project, Apache 2.0) monitors kernel system calls in real time
+# using an eBPF probe and alerts when behaviour matches known-bad patterns:
+#
+#   - Shell spawned inside a container
+#   - Read of sensitive files (/etc/shadow, /etc/passwd) by unexpected processes
+#   - Write to directories that should be read-only (e.g. /etc, /usr)
+#   - Privilege escalation via setuid/setgid execution
+#   - Network connection opened by a process that should not be networked
+#
+# This fills the gap that auditd and Docker daemon hardening cannot fill:
+# auditd sees syscalls on the host but has no container context; Falco sees
+# syscalls with full container metadata (image name, pod name, namespace).
+#
+# Driver: modern_ebpf (CO-RE, kernel 5.8+, no DKMS, no kernel headers)
+#   All four supported distributions ship kernels ≥ 5.8, qualifying for the
+#   modern eBPF probe. The legacy kernel-module and eBPF-classic drivers
+#   require DKMS/kernel headers and are deliberately not used here.
+#
+# Note: roles/base/templates/sysctl-hardening.conf.j2 sets
+# kernel.unprivileged_bpf_disabled = 1 (only unprivileged BPF is blocked).
+# Falco runs as root and uses privileged BPF — it is unaffected.
+# =============================================================================
+
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+- name: Warn that Falco is unavailable on this distribution
+  ansible.builtin.debug:
+    msg: >-
+      Falco Security does not provide an official package repository for
+      {{ ansible_distribution }} {{ ansible_distribution_version }}.
+      The falco tasks have been skipped. On Kubernetes nodes, consider
+      deploying Falco via the official Helm chart (falcosecurity/falco)
+      which is distribution-agnostic. Set falco_available: true in
+      roles/falco/vars/{{ ansible_os_family }}.yml after a manual install.
+  when: not (falco_available | bool)
+
+- name: End play for this host (Falco unavailable)
+  ansible.builtin.meta: end_host
+  when: not (falco_available | bool)
+
+- name: Install Falco
+  ansible.builtin.include_tasks: install.yml
+
+- name: Configure Falco
+  ansible.builtin.include_tasks: configure.yml

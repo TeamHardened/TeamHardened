@@ -1,0 +1,218 @@
+# Wazuh SIEM — single-node stack: Manager + Indexer + Dashboard
+#
+# Runs on a SEPARATE dedicated machine (monitoring_server or log_server group).
+# All three components share an internal Docker network. The dashboard and API
+# are bound to 127.0.0.1 — access via SSH tunnel. Agent ports (1514/1515) are
+# exposed to the internal network so managed hosts can connect.
+#
+# Architecture:
+#
+#   Agents (each managed host)               Wazuh server (this host)
+#   ──────────────────────────               ────────────────────────────────────
+#   wazuh-agent ──:1514────────────────────→ wazuh.manager  (events, rules)
+#   wazuh-agent ──:1515────────────────────→ wazuh.manager  (enrollment/authd)
+#                                            wazuh.indexer  (OpenSearch storage)
+#                                            wazuh.dashboard :443 ─→ SSH tunnel
+#                                                                     ─→ browser
+#
+# Prerequisites:
+#   1. Generate TLS certificates (run once):
+#      docker compose -f generate-certs.yml run --rm certs-generator
+#   2. Set the enrollment password on the manager — see README.md
+#   3. Copy .env.example to .env and fill in passwords
+#   4. Add this host to [monitoring_server] or [log_server] in inventory/hosts.ini
+#   5. Set wazuh_manager_host + wazuh_agent_enabled in group_vars/all/features.yml
+#
+# Usage:
+#   cp .env.example .env && $EDITOR .env
+#   docker compose -f generate-certs.yml run --rm certs-generator
+#   docker compose up -d
+#
+# Access the dashboard:
+#   ssh -L 8443:localhost:443 admin@wazuh-server
+#   open https://localhost:8443
+#   (accept the self-signed certificate warning on first visit)
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # Wazuh Indexer (OpenSearch fork)
+  # Stores all security events, alerts, and agent inventory data. The manager
+  # forwards events here via an internal Filebeat instance. The dashboard reads
+  # from here for visualisation and search.
+  #
+  # Memory: set INDEXER_HEAP in .env to half of available RAM, leaving the
+  # other half for the OS and the other containers. Minimum 1 GB; 4 GB+
+  # recommended for production use with more than a few agents.
+  # ---------------------------------------------------------------------------
+  wazuh.indexer:
+    image: wazuh/wazuh-indexer:${WAZUH_VERSION}
+    container_name: wazuh-indexer
+    hostname: wazuh.indexer
+    restart: unless-stopped
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+        # mlock prevents the JVM heap from being swapped to disk. Wazuh
+        # Indexer (OpenSearch) requires this for stable performance.
+      nofile:
+        soft: 65536
+        hard: 65536
+    environment:
+      OPENSEARCH_JAVA_OPTS: "-Xms${INDEXER_HEAP:-1g} -Xmx${INDEXER_HEAP:-1g}"
+      bootstrap.memory_lock: "true"
+    volumes:
+      - wazuh-indexer-data:/var/lib/wazuh-indexer
+      - ./config/wazuh.indexer.yml:/usr/share/wazuh-indexer/opensearch.yml:ro
+      - ./config/certs/root-ca.pem:/usr/share/wazuh-indexer/certs/root-ca.pem:ro
+      - ./config/certs/wazuh.indexer.pem:/usr/share/wazuh-indexer/certs/indexer.pem:ro
+      - ./config/certs/wazuh.indexer-key.pem:/usr/share/wazuh-indexer/certs/indexer-key.pem:ro
+      - ./config/certs/admin.pem:/usr/share/wazuh-indexer/certs/admin.pem:ro
+      - ./config/certs/admin-key.pem:/usr/share/wazuh-indexer/certs/admin-key.pem:ro
+    networks:
+      - wazuh-net
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          curl -ks
+          -u "admin:${INDEXER_PASSWORD}"
+          https://localhost:9200/_cluster/health
+          | grep -qE '"status":"(green|yellow)"'
+      interval: 30s
+      timeout: 10s
+      retries: 12
+      start_period: 90s
+      # OpenSearch takes 60-90 seconds to initialise on first start. The
+      # manager waits for this health check before it starts forwarding events.
+
+  # ---------------------------------------------------------------------------
+  # Wazuh Manager
+  # Receives and analyses security events from agents using a rule-based engine.
+  # Runs an internal Filebeat instance that forwards enriched alerts to the
+  # Indexer. The authd daemon (port 1515) authenticates agent enrollment
+  # requests using the pre-shared password in /var/ossec/etc/authd.pass.
+  #
+  # Ports (exposed to the Docker host and external network):
+  #   1514/tcp — agent-manager communication (Wazuh binary protocol, encrypted)
+  #   1515/tcp — agent enrollment (authd, pre-shared password)
+  # Port (bound to localhost only — SSH tunnel access):
+  #   55000/tcp — Wazuh REST API
+  # ---------------------------------------------------------------------------
+  wazuh.manager:
+    image: wazuh/wazuh-manager:${WAZUH_VERSION}
+    container_name: wazuh-manager
+    hostname: wazuh.manager
+    restart: unless-stopped
+    environment:
+      INDEXER_URL: "https://wazuh.indexer:9200"
+      INDEXER_USERNAME: "admin"
+      INDEXER_PASSWORD: "${INDEXER_PASSWORD}"
+      FILEBEAT_SSL_VERIFICATION_MODE: "full"
+      SSL_CERTIFICATE_AUTHORITIES: "/etc/ssl/root-ca.pem"
+      SSL_CERTIFICATE: "/etc/ssl/filebeat.pem"
+      SSL_KEY: "/etc/ssl/filebeat.key"
+    volumes:
+      # Named volumes for persistent manager state: agent keys, rules, logs,
+      # queued events. Using named volumes (not bind mounts) ensures Docker
+      # manages permissions correctly and the data survives container upgrades.
+      - wazuh-manager-api-config:/var/ossec/api/configuration
+      - wazuh-manager-etc:/var/ossec/etc
+      - wazuh-manager-logs:/var/ossec/logs
+      - wazuh-manager-queue:/var/ossec/queue
+      - wazuh-manager-var-multigroups:/var/ossec/var/multigroups
+      - wazuh-manager-integrations:/var/ossec/integrations
+      - wazuh-manager-active-response:/var/ossec/active-response/bin
+      - wazuh-manager-agentless:/var/ossec/agentless
+      - wazuh-manager-wodles:/var/ossec/wodles
+      - wazuh-filebeat-etc:/etc/filebeat
+      - wazuh-filebeat-var:/var/lib/filebeat
+      # TLS certificates for Filebeat → Indexer communication
+      - ./config/certs/root-ca.pem:/etc/ssl/root-ca.pem:ro
+      - ./config/certs/wazuh.manager.pem:/etc/ssl/filebeat.pem:ro
+      - ./config/certs/wazuh.manager-key.pem:/etc/ssl/filebeat.key:ro
+    ports:
+      # These two ports must be reachable from all managed hosts.
+      # If using Tailscale/WireGuard, open them only to VPN peers (more secure).
+      # If not using a VPN, restrict these to your server IPs in the host firewall.
+      - "1514:1514"                 # Agent event channel
+      - "1515:1515"                 # Agent enrollment (authd)
+      - "127.0.0.1:55000:55000"    # API — localhost only; SSH tunnel to use
+    networks:
+      - wazuh-net
+    depends_on:
+      wazuh.indexer:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------------------
+  # Wazuh Dashboard (OpenSearch Dashboards fork)
+  # Web UI for searching alerts, viewing agent inventory, running compliance
+  # reports, and managing rules. Bound to 127.0.0.1 on port 443 — never expose
+  # this directly to the internet.
+  #
+  # Access via SSH tunnel:
+  #   ssh -L 8443:localhost:443 admin@wazuh-server
+  #   open https://localhost:8443   (accept self-signed cert on first visit)
+  #
+  # Default login: admin / value of INDEXER_PASSWORD from .env
+  # ---------------------------------------------------------------------------
+  wazuh.dashboard:
+    image: wazuh/wazuh-dashboard:${WAZUH_VERSION}
+    container_name: wazuh-dashboard
+    hostname: wazuh.dashboard
+    restart: unless-stopped
+    environment:
+      INDEXER_USERNAME: "admin"
+      INDEXER_PASSWORD: "${INDEXER_PASSWORD}"
+      WAZUH_API_URL: "https://wazuh.manager"
+      DASHBOARD_USERNAME: "kibanaserver"
+      DASHBOARD_PASSWORD: "${DASHBOARD_PASSWORD}"
+      API_USERNAME: "wazuh-wui"
+      API_PASSWORD: "${API_PASSWORD}"
+      SERVER_SSL_ENABLED: "true"
+      SERVER_SSL_CERTIFICATE: "/usr/share/wazuh-dashboard/certs/wazuh-dashboard.pem"
+      SERVER_SSL_KEY: "/usr/share/wazuh-dashboard/certs/wazuh-dashboard-key.pem"
+    volumes:
+      - wazuh-dashboard-config:/usr/share/wazuh-dashboard/config
+      - ./config/certs/root-ca.pem:/usr/share/wazuh-dashboard/certs/root-ca.pem:ro
+      - ./config/certs/wazuh.dashboard.pem:/usr/share/wazuh-dashboard/certs/wazuh-dashboard.pem:ro
+      - ./config/certs/wazuh.dashboard-key.pem:/usr/share/wazuh-dashboard/certs/wazuh-dashboard-key.pem:ro
+    ports:
+      # localhost only — the dashboard is accessed via SSH tunnel, not directly.
+      # This is the same security posture as the monitoring-server Grafana/Prometheus:
+      # never expose admin interfaces to the internet, even with authentication.
+      - "127.0.0.1:443:443"
+    networks:
+      - wazuh-net
+    depends_on:
+      - wazuh.manager
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          curl -ks https://localhost:443/api/status
+          | grep -q '"state":"green"'
+      interval: 30s
+      timeout: 10s
+      retries: 6
+      start_period: 60s
+
+networks:
+  wazuh-net:
+    driver: bridge
+
+volumes:
+  wazuh-indexer-data:
+  wazuh-manager-api-config:
+  wazuh-manager-etc:
+  wazuh-manager-logs:
+  wazuh-manager-queue:
+  wazuh-manager-var-multigroups:
+  wazuh-manager-integrations:
+  wazuh-manager-active-response:
+  wazuh-manager-agentless:
+  wazuh-manager-wodles:
+  wazuh-filebeat-etc:
+  wazuh-filebeat-var:
+  wazuh-dashboard-config:

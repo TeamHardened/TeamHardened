@@ -1,0 +1,17 @@
+---
+- name: Restart crowdsec
+  ansible.builtin.systemd:
+    name: "{{ crowdsec_service }}"
+    state: restarted
+  listen: Restart crowdsec
+
+- name: Restart crowdsec-firewall-bouncer
+  ansible.builtin.systemd:
+    name: "{{ crowdsec_bouncer_service }}"
+    state: restarted
+  listen: Restart crowdsec-firewall-bouncer
+
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+  listen: Reload systemd

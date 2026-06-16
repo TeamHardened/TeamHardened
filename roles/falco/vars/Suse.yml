@@ -1,0 +1,9 @@
+# Falco package repository configuration for openSUSE Leap.
+#
+# Falco Security does not provide an official zypper/OBS repository for
+# openSUSE. falco_available: false causes tasks/main.yml to emit a warning and
+# skip installation. On openSUSE Leap 16.0 Kubernetes nodes, consider deploying
+# Falco via the official Helm chart instead (falcosecurity/falco Helm chart),
+# which uses a container-based deployment that is distribution-agnostic.
+
+falco_available: false

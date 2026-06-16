@@ -486,6 +486,92 @@ port_knocking_sequence:    # ← CHANGE THESE before enabling
 snort_home_net: "any"
 
 # -----------------------------------------------------------------------------
+# CrowdSec — collaborative intrusion prevention
+#
+# A modern, crowdsourced-threat-intelligence successor to fail2ban. The local
+# agent watches log sources, detects attack patterns via behavioural scenarios,
+# and instructs a firewall bouncer to block offending IPs with iptables DROP
+# rules. Both CrowdSec and fail2ban (roles/ids) run simultaneously —
+# fail2ban uses simple thresholds; CrowdSec uses multi-source heuristics.
+#
+# Optionally enroll with CrowdSec's hosted Console (app.crowdsec.net) to
+# subscribe to the community blocklist — a crowd-sourced feed of known-bad IPs
+# reported by the global CrowdSec network. This optional cloud component is
+# proprietary SaaS (see NON_FOSS.md). Default: local-only, no cloud dependency.
+#
+# Supported: Debian 12, Ubuntu 26.04 LTS, Rocky/AlmaLinux 9.
+# Not supported: openSUSE (no official zypper repository available).
+# See roles/crowdsec/README.md .
+# -----------------------------------------------------------------------------
+crowdsec_enabled: false
+
+# Enroll with CrowdSec Console for community blocklist + web dashboard.
+# Requires vault_crowdsec_enroll_key in vault/secrets.yml .
+# Register free at: https://app.crowdsec.net/
+# Proprietary SaaS — see NON_FOSS.md . Default: false (local-only, FOSS).
+crowdsec_enroll: false
+
+# -----------------------------------------------------------------------------
+# Falco — container and host runtime security monitoring
+#
+# Falco (CNCF, Apache 2.0) uses an eBPF probe to monitor kernel system calls
+# in real time. It detects post-compromise behaviour that auditd and Docker
+# daemon hardening cannot see from the outside:
+#
+#   - Shell spawned inside a running container
+#   - Sensitive file reads (/etc/shadow, SSH keys) by unexpected processes
+#   - Writes to directories that should be read-only (/etc, /usr)
+#   - Privilege escalation via setuid/setgid execution
+#   - Unexpected network connections opened by container processes
+#
+# Driver: modern_ebpf (CO-RE — no DKMS, no kernel headers required).
+# Requires kernel ≥ 5.8 — all four supported distributions qualify.
+#
+# Supported: Debian 12, Ubuntu 26.04 LTS, Rocky/AlmaLinux 9.
+# Not supported: openSUSE (no official zypper repository available;
+#   consider the Falco Helm chart for K8s nodes on openSUSE).
+# See roles/falco/README.md .
+# -----------------------------------------------------------------------------
+falco_enabled: false
+
+# -----------------------------------------------------------------------------
+# Wazuh HIDS/SIEM agent
+#
+# Wazuh (Apache 2.0) is a host-based intrusion detection and SIEM platform.
+# The agent runs on each provisioned host and streams security telemetry to a
+# central Wazuh manager for cross-host correlation:
+#
+#   - File Integrity Monitoring (FIM): detects changes to binaries, configs,
+#     and SSH keys in near-real-time via inotify
+#   - Authentication events: SSH logins, sudo, su, PAM failures — correlated
+#     across all hosts to detect credential stuffing and lateral movement
+#   - Syscall audit forwarding: forwards auditd events to the manager
+#     for long-term retention and compliance reporting
+#   - Software inventory: package list forwarded to manager for CVE matching
+#
+# This role installs the AGENT only. The server (Manager + Indexer + Dashboard)
+# runs as a Docker Compose stack on a dedicated monitoring_server or log_server
+# host — see docs/wazuh-server/ for setup instructions.
+#
+# Prerequisites:
+#   - A running Wazuh manager (see docs/wazuh-server/)
+#   - wazuh_manager_host set below
+#   - vault_wazuh_agent_enrollment_password in vault/secrets.yml
+#
+# Supported: Debian 12, Ubuntu 26.04 LTS, Rocky/AlmaLinux 9.
+# Not supported: openSUSE (no official package repository).
+# See roles/wazuh_agent/README.md .
+# -----------------------------------------------------------------------------
+wazuh_agent_enabled: false
+
+# IP or hostname of the Wazuh manager (required when wazuh_agent_enabled: true).
+# Tailscale or WireGuard IP strongly recommended — agent-manager traffic is
+# encrypted end-to-end and the manager is never reachable from the internet.
+# Set per-group in group_vars/monitoring_server/ or group_vars/log_server/ if
+# different host groups point at different managers.
+wazuh_manager_host: ""
+
+# -----------------------------------------------------------------------------
 # Cloudflare Tunnel (cloudflared)
 #
 # Exposes container services via a secure outbound tunnel to Cloudflare's edge.

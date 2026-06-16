@@ -1,0 +1,61 @@
+---
+# =============================================================================
+# Role: crowdsec — collaborative intrusion prevention system
+#
+# CrowdSec is a modern, crowdsourced-threat-intelligence successor to fail2ban.
+# The local agent watches log sources, runs detection scenarios (behavioural
+# heuristics), and instructs the firewall bouncer to DROP attacking IPs.
+#
+# Layering with the ids role (fail2ban):
+#   - fail2ban  — reactive: bans IPs after N failures in a time window
+#   - CrowdSec  — proactive + reactive: bans IPs matching behavioural attack
+#                 patterns AND (optionally) pre-bans IPs from the community
+#                 blocklist (crowdsec_enroll: true) before they even probe you
+#
+# Components installed:
+#   crowdsec                          — security engine and local API (LAPI)
+#   crowdsec-firewall-bouncer-iptables — enforces bans via iptables DROP rules
+#
+# LAPI binds to 127.0.0.1:8080 (loopback only). No new inbound firewall ports
+# are opened. The bouncer connects to LAPI locally — no internet access required
+# for local-only operation (crowdsec_enroll: false, the default).
+# =============================================================================
+
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+- name: Warn that CrowdSec is unavailable on this distribution
+  ansible.builtin.debug:
+    msg: >-
+      CrowdSec does not provide an official package repository for
+      {{ ansible_distribution }} {{ ansible_distribution_version }}.
+      The crowdsec tasks have been skipped. To enable CrowdSec manually,
+      build from source (https://github.com/crowdsecurity/crowdsec) or
+      use the static binary release, then set crowdsec_available: true
+      in roles/crowdsec/vars/{{ ansible_os_family }}.yml and re-run
+      with --tags crowdsec.
+  when: not (crowdsec_available | bool)
+
+- name: End play for this host (CrowdSec unavailable)
+  ansible.builtin.meta: end_host
+  when: not (crowdsec_available | bool)
+
+- name: Validate vault_crowdsec_enroll_key is set when crowdsec_enroll is true
+  ansible.builtin.assert:
+    that:
+      - vault_crowdsec_enroll_key is defined
+      - vault_crowdsec_enroll_key | length > 0
+    fail_msg: >-
+      crowdsec_enroll is true but vault_crowdsec_enroll_key is not set.
+      Add vault_crowdsec_enroll_key to vault/secrets.yml (see
+      vault/secrets.yml.example for instructions) and re-encrypt.
+  when: crowdsec_enroll | bool
+
+- name: Install CrowdSec engine and firewall bouncer
+  ansible.builtin.include_tasks: install.yml
+
+- name: Configure CrowdSec acquisition and collections
+  ansible.builtin.include_tasks: configure.yml
+
+- name: Deploy CrowdSec ban-digest timer
+  ansible.builtin.include_tasks: digest.yml

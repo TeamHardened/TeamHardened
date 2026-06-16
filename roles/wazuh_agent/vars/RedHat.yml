@@ -1,0 +1,11 @@
+---
+wazuh_available: true
+
+wazuh_gpg_url: "https://packages.wazuh.com/key/GPG-KEY-WAZUH"
+wazuh_rhel_baseurl: "https://packages.wazuh.com/4.x/yum"
+
+wazuh_package: wazuh-agent
+wazuh_service: wazuh-agent
+
+wazuh_auth_log: /var/log/secure
+wazuh_package_log: /var/log/dnf.rpm.log

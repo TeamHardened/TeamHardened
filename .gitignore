@@ -12,3 +12,7 @@ group_vars/all/z_saved.yml
 # Vault password files (if ever placed at project root)
 .vault-pass
 *.vault-pass
+
+# Docker Compose environment files (contain real passwords — never commit)
+docs/*/.env
+docs/wazuh-server/config/certs/

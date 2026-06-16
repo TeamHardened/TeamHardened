@@ -1,0 +1,46 @@
+# Managed by Ansible — do not edit manually.
+# Role: crowdsec | Template: acquis.yaml.j2
+# Deployed to: /etc/crowdsec/acquis.yaml
+#
+# Acquisition configuration — tells the CrowdSec engine which log files to
+# watch and which detection scenario collections to apply to each source.
+#
+# Each source block is a YAML document separated by ---. The `labels` field
+# maps to scenario collections installed via `cscli collections install`.
+
+---
+# SSH authentication logs
+# The crowdsecurity/sshd collection detects brute-force credential-stuffing,
+# distributed SSH scans, and bot surges — the same threat class that fail2ban
+# addresses, but with behaviour-based pattern matching rather than simple
+# threshold counting.
+filenames:
+  - {{ crowdsec_auth_log }}
+labels:
+  type: syslog
+
+---
+# Kernel iptables DROP log (UFW logging)
+# UFW logs every blocked packet to the kernel facility using the [UFW BLOCK]
+# prefix. The crowdsecurity/iptables collection runs the port-scan detection
+# scenarios against these log lines, catching TCP SYN scans, UDP probes, and
+# XMAS/NULL scans that the firewall is already dropping.
+filenames:
+  - /var/log/kern.log
+labels:
+  type: syslog
+
+{% if bunkerweb_enabled | bool %}
+---
+# BunkerWeb / nginx access log
+# When BunkerWeb WAF is enabled, its nginx process writes access logs that
+# include HTTP status codes, request paths, and User-Agent strings. The
+# crowdsecurity/nginx and crowdsecurity/http-cve collections detect:
+#   - Credential-stuffing attacks on login endpoints
+#   - Path traversal and directory-listing probes
+#   - CVE exploitation attempts (Log4Shell, Spring4Shell, etc.)
+filenames:
+  - /var/log/nginx/access.log
+labels:
+  type: nginx
+{% endif %}

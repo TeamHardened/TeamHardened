@@ -1,0 +1,6 @@
+---
+- name: Restart falco
+  ansible.builtin.systemd:
+    name: "{{ falco_service }}"
+    state: restarted
+  listen: Restart falco

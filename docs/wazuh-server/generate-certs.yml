@@ -1,0 +1,30 @@
+# Certificate generator — run this ONCE before starting the main compose stack.
+#
+# Creates TLS certificates for all three Wazuh components (Indexer, Manager,
+# Dashboard) using the wazuh-certs-generator image. Reads the node definitions
+# from config/certs.yml and writes individual certificate files to config/certs/.
+#
+# Usage (run from this directory):
+#   docker compose -f generate-certs.yml run --rm certs-generator
+#
+# Output (in config/certs/):
+#   root-ca.pem, root-ca-key.pem       — self-signed root CA
+#   wazuh.indexer.pem, ...-key.pem     — Indexer TLS cert
+#   wazuh.manager.pem, ...-key.pem     — Manager/Filebeat TLS cert
+#   wazuh.dashboard.pem, ...-key.pem   — Dashboard TLS cert
+#   admin.pem, admin-key.pem           — OpenSearch admin cert (security API)
+#
+# After generation, start the main stack:
+#   docker compose up -d
+
+services:
+  certs-generator:
+    image: wazuh/wazuh-certs-generator:${WAZUH_VERSION}
+    volumes:
+      - ./config/certs.yml:/config/certs.yml:ro
+      - ./config/certs:/certificates
+    # The generator reads certs.yml, creates a self-signed root CA, and issues
+    # individual TLS certificates for each node. Certificates are placed in
+    # /certificates/ inside the container, which maps to ./config/certs/ here.
+    # All internal Wazuh TLS uses mutual authentication — each component
+    # verifies the others' certificates against the shared root CA.

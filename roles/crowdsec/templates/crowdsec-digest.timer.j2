@@ -1,0 +1,16 @@
+[Unit]
+Description=CrowdSec ban digest timer
+
+[Timer]
+# Check for new CrowdSec bans every N minutes. This interval controls how
+# quickly a ban appears in webhook/syslog notifications after CrowdSec
+# issues the decision. Tune crowdsec_digest_interval_minutes in advanced.yml.
+OnUnitActiveSec={{ crowdsec_digest_interval_minutes }}m
+OnBootSec={{ crowdsec_digest_interval_minutes }}m
+
+# If the timer was missed (host was down), run once on next boot rather than
+# firing multiple catch-up runs.
+Persistent=false
+
+[Install]
+WantedBy=timers.target
