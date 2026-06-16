@@ -65,6 +65,33 @@
     <directories check_all="yes" realtime="yes">/etc/ssh,/etc/sudoers.d,/etc/pam.d</directories>
     <directories check_all="yes" realtime="yes">/etc/sudoers</directories>
 
+{% if container_mode | default('compose') == 'kubernetes' %}
+    <!-- Kubernetes node: realtime FIM for cluster PKI and container runtime
+         config. These paths are the Kubernetes equivalents of /etc/ssh —
+         modification represents immediate cluster-wide compromise risk.
+
+         /etc/kubernetes/ — TLS certificates and kubeconfigs for every control-
+           plane component (API server, etcd, controller-manager) plus
+           admin.conf (cluster-admin kubeconfig). A modified cert can grant
+           cluster-admin access without going through the API server at all.
+           /etc is already in the 12-hour full scan above; we add realtime
+           here because a cert change should fire immediately, not hours later.
+
+         /var/lib/kubelet/pki/ — the kubelet's own TLS client certificate.
+           If replaced, the kubelet presents a forged identity to the API
+           server; on the next restart it joins the cluster as a different
+           node identity or fails authentication entirely. Either outcome is
+           a service-affecting security event that warrants an immediate alert.
+
+         /etc/containerd/ — containerd daemon configuration. Disabling the
+           default seccomp profile, AppArmor runtime, or restricting which
+           runtimes are permitted starts here. Modification outside of a
+           planned change is suspicious. -->
+    <directories check_all="yes" realtime="yes">/etc/kubernetes</directories>
+    <directories check_all="yes" realtime="yes">/var/lib/kubelet/pki</directories>
+    <directories check_all="yes" realtime="yes">/etc/containerd</directories>
+
+{% endif %}
 {% if wazuh_fim_extra_dirs | length > 0 %}
     <!-- Additional directories from wazuh_fim_extra_dirs in advanced.yml -->
 {% for dir in wazuh_fim_extra_dirs %}

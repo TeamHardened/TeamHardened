@@ -19,20 +19,33 @@ Trivy uses distro-specific OVAL data (Debian Security Tracker, RHEL OVAL, Ubuntu
 | Path | Contents |
 |---|---|
 | `{{ sbom_scan_dir }}/current.cdx.json` | CycloneDX JSON SBOM — all installed OS packages with exact versions and PURLs |
-| `{{ sbom_scan_dir }}/images/<name>.cdx.json` | One CycloneDX SBOM per pulled Docker image (when `sbom_scan_images_enabled: true`) |
+| `{{ sbom_scan_dir }}/images/<name>.cdx.json` | One CycloneDX SBOM per running Docker container (when `sbom_scan_images_enabled: true` and `container_mode != kubernetes`) |
+| `{{ sbom_scan_dir }}/k8s-last-alert.sha256` | Hash of the last K8s scan alert sent — used for deduplication (`container_mode: kubernetes` only) |
 | `/var/log/cve-scan.log` | Scan run log — timestamps, finding counts, send confirmations |
 
 All SBOM files are overwritten on each weekly scan run. They are not committed to the Ansible repository. See `sbom/README.md` in the playbook root for VEX false-positive suppressions and Galaxy collection version tracking.
 
-### Image SBOM naming
+### Container scan modes
 
-Image names are sanitised for use as filenames by replacing `/`, `:`, `.`, and `@` with `_`:
+The `sbom_scan_images_enabled` variable controls container/workload scanning in addition to the host OS SBOM scan. Its behaviour differs by `container_mode`:
 
-| Image | SBOM filename |
+| `container_mode` | `sbom_scan_images_enabled: true` behaviour |
 |---|---|
-| `nginx:latest` | `nginx_latest.cdx.json` |
-| `ghcr.io/owner/repo:v1.2.3` | `ghcr.io_owner_repo_v1.2.3.cdx.json` |
-| `registry.example.com:5000/myapp:prod` | `registry.example.com_5000_myapp_prod.cdx.json` |
+| `compose` or `none` | `docker ps --filter status=running` → per-container CycloneDX SBOM → `trivy sbom` |
+| `kubernetes` | `trivy k8s cluster` — Kubernetes API enumerates all pods cluster-wide; no intermediate SBOM files |
+
+**Why `trivy k8s` on Kubernetes nodes?** Modern Kubernetes uses containerd as the container runtime (Docker support was removed in K8s 1.24). `docker ps` returns empty on containerd-backed nodes, and `crictl ps` only sees pods on the local node. `trivy k8s` queries the Kubernetes API and covers the entire cluster from a single control-plane node — it also deduplicates shared images across pods and maps findings to namespace/deployment/pod for triage.
+
+**Worker node behaviour:** The scan script detects control-plane nodes at runtime by checking for a readable kubeconfig at the standard paths (`/etc/kubernetes/admin.conf` for kubeadm, `/etc/rancher/k3s/k3s.yaml` for k3s, `/etc/rancher/rke2/rke2.yaml` for RKE2, `/root/.kube/config` as a fallback). On worker nodes where none of these exist, the K8s scan function logs a message and returns cleanly — no error, no alert. Running the scan on multiple control-plane nodes is harmless (read-only API calls) but redundant; HA setups can optionally pin the cron to one node.
+
+### Docker container SBOM naming
+
+Container names are sanitised for use as filenames by replacing `/`, `:`, `.`, and `@` with `_`. The SBOM filename uses the container name, not the image name, so the alert identifies the service:
+
+| Container name | SBOM filename |
+|---|---|
+| `nginx-proxy` | `nginx-proxy.cdx.json` |
+| `project_web_1` | `project_web_1.cdx.json` |
 
 ## Alerts
 

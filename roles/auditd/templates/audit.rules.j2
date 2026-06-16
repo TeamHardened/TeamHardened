@@ -336,9 +336,85 @@
 -w /etc/systemd/system/ -p wa -k systemd-timers
 
 ## =============================================================================
-## Section 12: Docker and container activity
+## Section 12: Container runtime activity
 ##
-## Threat model: Docker's threat model is layered. On this host we monitor:
+## The rules in this section differ by container orchestration mode because
+## the privileged interface — the socket that grants root-equivalent access to
+## every container on the host — is different depending on which runtime is
+## the primary one. Kubernetes nodes use containerd directly (via the CRI);
+## Compose hosts use the Docker daemon. Both are watched for:
+##   • Socket access (anyone with write access can spawn privileged containers)
+##   • Runtime data directories (direct writes bypass integrity checks)
+##   • Config files (modification can disable security features)
+##   • Management binaries (execution by non-privileged users is a red flag)
+## =============================================================================
+
+{% if container_mode | default('compose') == 'kubernetes' %}
+## --- Kubernetes node (container_mode: kubernetes) ----------------------------
+##
+## On Kubernetes nodes, kubelet talks to containerd via the CRI socket, not the
+## Docker daemon. The attack surfaces differ from a Compose host:
+##
+##   containerd socket (/run/containerd/containerd.sock)
+##     Anyone with write access can instruct containerd to create a privileged
+##     container mounting the host root filesystem — identical threat to
+##     docker.sock. The socket path uses /run (tmpfs) not /var/run.
+##
+##   Cluster PKI and kubeconfigs (/etc/kubernetes/)
+##     Contains TLS certificates for the API server, etcd, and controller-
+##     manager, plus admin.conf (cluster-admin kubeconfig). Modification or
+##     exfiltration of these files is equivalent to full cluster takeover.
+##     Writing a new client cert here bypasses RBAC for all future requests.
+##
+##   Kubelet data directory (/var/lib/kubelet/)
+##     Pod secrets and ConfigMaps are bind-mounted into containers from
+##     subdirectories here. A process that can write to this path can inject
+##     arbitrary content into running pods on the next restart. Also contains
+##     kubelet's own TLS assets (/var/lib/kubelet/pki/).
+##
+##   Cluster management binaries (kubectl, kubeadm)
+##     Execution by non-root users warrants logging. On a production node,
+##     kubectl should only be run by the cluster admin (UID 0 or a dedicated
+##     admin account). Unexpected invocations may indicate lateral movement.
+##
+##   etcd data directory (/var/lib/etcd/ — control-plane nodes only)
+##     etcd is the source of truth for all cluster state. Direct writes to
+##     its data directory completely bypass Kubernetes RBAC — an attacker with
+##     write access here can create cluster-admin credentials without any API
+##     call. Monitor for writes by any process other than etcd itself.
+
+## containerd CRI socket — write access = root on every pod on this node
+-w /run/containerd/containerd.sock  -p rwxa -k containerd-socket
+
+## Cluster PKI directory — cert/key changes can grant cluster-admin access
+-w /etc/kubernetes/                 -p wa   -k k8s-pki
+
+## containerd configuration — disabling seccomp/AppArmor enforcement starts here
+-w /etc/containerd/                 -p wa   -k containerd-config
+
+## Kubelet data — pod secrets are bind-mounted from here into running containers
+-w /var/lib/kubelet/                -p wa   -k kubelet-data
+
+## etcd data — direct writes bypass RBAC; all cluster state stored here
+-w /var/lib/etcd/                   -p wa   -k etcd-data
+
+## Cluster management binary execution by any UID
+-w /usr/local/bin/kubectl           -p x    -k k8s-admin
+-w /usr/bin/kubectl                 -p x    -k k8s-admin
+-w /usr/local/bin/kubeadm           -p x    -k k8s-admin
+-w /usr/bin/kubeadm                 -p x    -k k8s-admin
+-w /usr/local/bin/crictl            -p x    -k k8s-admin
+
+## Docker still present on K8s nodes (image builds / local inspection),
+## but the daemon is not the Kubernetes runtime — watch the socket and binary
+## for unexpected use outside of build workflows.
+-w /var/run/docker.sock  -p rwxa -k docker-socket
+-w /usr/bin/docker       -p x    -k docker
+
+{% else %}
+## --- Docker Compose host (container_mode: compose or none) -------------------
+##
+## Docker's threat model is layered. On this host we monitor:
 ##   1. The Docker socket (/var/run/docker.sock) — anyone with access to this
 ##      socket has effective root over the host because they can start a
 ##      privileged container that mounts the host filesystem.
@@ -346,7 +422,6 @@
 ##      or container layers bypass Docker's copy-on-write integrity.
 ##   3. The docker binary — execution of docker commands is security-relevant
 ##      for non-root users (docker group members have root-equivalent access).
-## =============================================================================
 
 ## Docker socket — access is root-equivalent; any non-daemon access is suspicious
 -w /var/run/docker.sock  -p rwxa -k docker-socket
@@ -359,6 +434,7 @@
 
 ## Docker daemon and client configuration
 -w /etc/docker/          -p wa   -k docker-config
+{% endif %}
 
 ## =============================================================================
 ## Section 13: File deletion and renaming by privileged users
