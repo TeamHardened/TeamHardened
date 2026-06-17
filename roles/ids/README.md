@@ -1,0 +1,94 @@
+# Role: ids
+
+Installs and configures four complementary intrusion detection tools. Each addresses a different attack surface — running all four is defence-in-depth. Controlled by `ids_enabled` in `features.yml`; individual tools have their own flags.
+
+## Tools
+
+### fail2ban — log-based brute-force protection
+
+Watches authentication logs for repeated failures and inserts temporary iptables `DROP` rules for offending source IPs. Even with key-only SSH auth enabled (meaning password guesses fail instantly), stopping bots at the firewall level reduces PAM stack load and log noise.
+
+Ban events are batched into a digest email every `fail2ban_digest_interval_minutes` minutes rather than sending one email per ban — a bot surge triggering hundreds of bans in minutes produces one email, not hundreds.
+
+### Snort — network intrusion detection
+
+Deep-packet inspection against a signature database of known attack patterns: malware C2 callbacks, specific CVE exploit byte sequences, reconnaissance tool fingerprints. Detects malicious traffic by content, not just by authentication outcome. **Note:** Snort is only available on Debian/Ubuntu from standard repositories. On RHEL and openSUSE, `snort_available` is set to `false` in `vars/` and the task is skipped with a warning.
+
+### PSAD — port-scan detection
+
+Reads UFW `[UFW BLOCK]` log lines (enabled by the `firewall` role's `low` logging level) and scores them by scan pattern and volume. Auto-inserts iptables `DROP` rules for confirmed scanners. Requires no additional packet capture — it works entirely from existing firewall log entries. **Note:** PSAD is Debian/Ubuntu only; skipped with a warning on RHEL and openSUSE.
+
+### Samhain — host-based integrity monitoring
+
+Builds a cryptographic baseline of system files on first run, then alerts on unexpected changes — file content, permissions, ownership, SUID/SGID state, and open network ports. Complements AIDE (in the `security_scanning` role): Samhain runs continuously and alerts in near-real-time, while AIDE runs as a scheduled batch job. **Note:** Samhain is Debian/Ubuntu only; skipped with a warning on RHEL and openSUSE.
+
+## Security threats addressed
+
+| Threat | Tool |
+|---|---|
+| SSH credential-stuffing and brute-force | fail2ban |
+| Slow/distributed brute-force staying under per-IP thresholds | CrowdSec (separate role, uses heuristics across sources) |
+| Known malware C2 callbacks, exploit traffic | Snort |
+| Port scanning as a precursor to targeting | PSAD |
+| File tampering after a successful intrusion | Samhain |
+| Persistence via modified binaries or config files | Samhain |
+
+## Syslog integration
+
+IDS tools log to facilities already forwarded by the `logging` role:
+
+| Tool | Facility |
+|---|---|
+| fail2ban | `auth` |
+| Snort | `auth` (`LOG_AUTH LOG_ALERT`) |
+| PSAD | `daemon` (`daemon.warn`, `daemon.err`) |
+| Samhain | `local4` |
+
+No additional rsyslog configuration is needed when `syslog_remote_host` is set and the `logging` role has run.
+
+## Variables
+
+| Variable | Description |
+|---|---|
+| `ids_enabled` | Master switch. `false` skips the entire role. |
+| `fail2ban_enabled` | Enable fail2ban (default: `true` when `ids_enabled`) |
+| `fail2ban_ignoreip` | Space-separated IPs/CIDRs to never ban. **Add your workstation IP before first run.** |
+| `fail2ban_maxretry` | Failures before ban (default: `5`) |
+| `fail2ban_findtime` | Observation window in seconds (default: `600`) |
+| `fail2ban_bantime` | Ban duration in seconds; `-1` for permanent (default: `86400` = 24h) |
+| `fail2ban_digest_interval_minutes` | How often to send a batched ban digest email (default: `30`) |
+| `snort_enabled` | Enable Snort network IDS (default: `true`) |
+| `snort_home_net` | Your server's public IP or CIDR — used in Snort rule matching |
+| `psad_enabled` | Enable PSAD port-scan detection (default: `true`) |
+| `samhain_enabled` | Enable Samhain host integrity monitoring (default: `true`) |
+
+All variables are defined in `group_vars/all/` (quickstart, features, or advanced).
+
+## Distribution availability
+
+| Tool | Debian/Ubuntu | RHEL/Rocky/Alma | openSUSE |
+|---|---|---|---|
+| fail2ban | yes | yes | yes |
+| Snort | yes | no (warn + skip) | no (warn + skip) |
+| PSAD | yes | no (warn + skip) | no (warn + skip) |
+| Samhain | yes | no (warn + skip) | no (warn + skip) |
+
+## Verification
+
+```bash
+# fail2ban — show active jails and banned IPs
+sudo fail2ban-client status
+sudo fail2ban-client status sshd
+
+# fail2ban — test an unban (if you locked yourself out)
+sudo fail2ban-client set sshd unbanip <your-ip>
+
+# Snort — check service status
+sudo systemctl status snort
+
+# PSAD — show scan detection status and top scanners
+sudo psad --Status
+
+# Samhain — show current database
+sudo samhain -t check 2>&1 | tail -20
+```
