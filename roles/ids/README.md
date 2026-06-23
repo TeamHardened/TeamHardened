@@ -16,11 +16,11 @@ Deep-packet inspection against a signature database of known attack patterns: ma
 
 ### PSAD — port-scan detection
 
-Reads UFW `[UFW BLOCK]` log lines (enabled by the `firewall` role's `low` logging level) and scores them by scan pattern and volume. Auto-inserts iptables `DROP` rules for confirmed scanners. Requires no additional packet capture — it works entirely from existing firewall log entries. **Note:** PSAD is Debian/Ubuntu only; skipped with a warning on RHEL and openSUSE.
+Reads UFW (Uncomplicated Firewall) `[UFW BLOCK]` log lines (enabled by the `firewall` role's `low` logging level) and scores them by scan pattern and volume. Auto-inserts iptables `DROP` rules for confirmed scanners. Requires no additional packet capture — it works entirely from existing firewall log entries. **Note:** PSAD is Debian/Ubuntu only; skipped with a warning on RHEL and openSUSE.
 
 ### Samhain — host-based integrity monitoring
 
-Builds a cryptographic baseline of system files on first run, then alerts on unexpected changes — file content, permissions, ownership, SUID/SGID state, and open network ports. Complements AIDE (in the `security_scanning` role): Samhain runs continuously and alerts in near-real-time, while AIDE runs as a scheduled batch job. **Note:** Samhain is Debian/Ubuntu only; skipped with a warning on RHEL and openSUSE.
+Builds a cryptographic baseline of system files on first run, then alerts on unexpected changes — file content, permissions, ownership, SUID/SGID state, and open network ports. Complements AIDE (Advanced Intrusion Detection Environment, in the `security_scanning` role): Samhain runs continuously and alerts in near-real-time, while AIDE runs as a scheduled batch job. **Note:** Samhain is Debian/Ubuntu only; skipped with a warning on RHEL and openSUSE.
 
 ## Security threats addressed
 

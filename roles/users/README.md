@@ -59,7 +59,7 @@ All variables are defined in `group_vars/all/quickstart.yml`.
 | `uid` | yes | Fixed UID in the range 1001–1049. Never change after creation. |
 | `ssh_public_key` | yes | Full public key string (e.g. `ssh-ed25519 AAAA... user@host`) |
 | `role` | no | `superuser` (full sudo + docker access) or `project-admin` (scoped to assigned projects). Default: `superuser`. |
-| `comment` | no | GECOS field — full name or description |
+| `comment` | no | GECOS (GE Comprehensive OS) user information field — full name or description |
 | `added` | no | ISO date the account was created (`YYYY-MM-DD`). Immutable audit record. |
 | `suspended` | no | ISO date the account was suspended. Presence of any truthy value triggers suspension. |
 | `email` | no | Alert delivery address. Omit to receive no email alerts. |
@@ -76,7 +76,7 @@ Full access to the host. Members of the OS sudo group (`sudo`/`wheel`), the `doc
 Scoped access to assigned Docker Compose projects only. Members of `admin_group` (for SSH login) and per-project groups (`docker-project-<name>`) for each project that lists them in `project_admins` . **Not** in the OS sudo group, **not** in `docker-projects`, and **not** in the `docker` group.
 
 Project-admins can:
-- SSH into the server (key + TOTP, same as superusers)
+- SSH into the server (key + TOTP (time-based one-time password), same as superusers)
 - Edit `.env` and config files in their assigned project directories
 - Run `sudo systemctl restart docker-project-<name>.service` for their projects
 - View service logs via `journalctl -u docker-project-<name>.service`

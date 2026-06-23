@@ -34,7 +34,7 @@ The `audit.rules.j2` template deploys rules in the following groups:
 | Sudo/su | Binary execution + `/etc/sudoers`, `/etc/sudoers.d/` |
 | Root commands | All `execve` calls by `euid=0` |
 | SSH config | `sshd_config`, `authorized_keys` (all users) |
-| PAM configuration | `/etc/pam.d/` — changes affect what authentication requires |
+| PAM (Pluggable Authentication Modules) configuration | `/etc/pam.d/` — changes affect what authentication requires |
 | Network configuration | `/etc/hosts`, `/etc/resolv.conf`, `/etc/sysconfig/network*` |
 | Cron and timers | All cron directories and systemd timer paths |
 | Kernel modules | `init_module`, `finit_module`, `delete_module` syscalls |

@@ -1,6 +1,6 @@
 # Role: ssh
 
-Hardens the OpenSSH server configuration, enforces two-factor authentication (SSH key + TOTP), replaces weak host keys, and configures PAM to require a Google Authenticator code on every login.
+Hardens the OpenSSH server configuration, enforces two-factor authentication (SSH key + TOTP), replaces weak host keys, and configures PAM (Pluggable Authentication Modules) to require a Google Authenticator code on every login.
 
 ## What it does
 
@@ -73,7 +73,7 @@ After the role runs, each admin must enroll their phone as a TOTP device **befor
 /usr/local/sbin/setup-totp.sh
 ```
 
-The script displays a QR code. Scan it with Google Authenticator, Authy, or any RFC 6238-compatible TOTP app. Save the emergency scratch codes in a password manager.
+The script displays a QR code. Scan it with Google Authenticator, Authy, or any RFC (Request for Comments) 6238-compatible TOTP app. Save the emergency scratch codes in a password manager.
 
 Once **all** admins have enrolled, remove `nullok` from `roles/ssh/templates/pam_sshd.j2` and re-run:
 
@@ -113,7 +113,7 @@ All algorithms deployed by this role are best-in-class for classical security bu
 
 | Component | Algorithm | Quantum status | Replacement when available |
 |---|---|---|---|
-| Key exchange | `curve25519-sha256`, `diffie-hellman-group16/18` | Broken by Shor's algorithm | ML-KEM (NIST FIPS 203), hybrid `mlkem768x25519-sha256` |
+| Key exchange | `curve25519-sha256`, `diffie-hellman-group16/18` | Broken by Shor's algorithm | ML-KEM (NIST Federal Information Processing Standards, FIPS 203), hybrid `mlkem768x25519-sha256` |
 | Host key signatures | `ecdsa-sha2-nistp384/256`, `rsa-sha2-512/256` | Broken by Shor's algorithm | ML-DSA (NIST FIPS 204) |
 | Host key / user auth | `ssh-ed25519` | Not directly broken by Shor's; not provably PQC-safe | Hybrid Ed25519+ML-DSA |
 | Symmetric ciphers | AES-256-GCM, ChaCha20-Poly1305 | Safe (Grover's halves to ~128-bit) | No change needed |

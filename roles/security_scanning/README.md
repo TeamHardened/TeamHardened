@@ -4,7 +4,7 @@ Installs and schedules a suite of security scanning tools: file integrity monito
 
 ## Tools
 
-### AIDE — file integrity monitoring
+### AIDE (Advanced Intrusion Detection Environment) — file integrity monitoring
 
 Builds a cryptographic hash database of monitored system paths on first install. A daily cron job compares the live filesystem against that baseline and emails the operator if anything has changed. Detects binary replacement (rootkits swapping `ls`, `ps`, `sshd`), config file tampering, and permission changes.
 
@@ -12,7 +12,7 @@ The database is stored at restricted permissions so it cannot be updated without
 
 ### Lynis — CIS benchmark compliance audit
 
-Runs monthly and checks several hundred configuration points derived from the CIS Linux Benchmark: sysctl settings, file permissions, service state, package inventory, PAM configuration, and more. Produces a scored report in `/var/log/lynis.log`. Does not send email — review the report manually after a monthly run. Catches configuration drift before an attacker does.
+Runs monthly and checks several hundred configuration points derived from the CIS (Center for Internet Security) Linux Benchmark: sysctl settings, file permissions, service state, package inventory, PAM configuration, and more. Produces a scored report in `/var/log/lynis.log`. Does not send email — review the report manually after a monthly run. Catches configuration drift before an attacker does.
 
 ### rkhunter — rootkit scanner
 

@@ -67,13 +67,13 @@ Every other role — hardening, firewall, auditd, IDS, scanning, logging — run
 
 **Single host (the default).** One entry in `inventory/hosts.ini` . The playbook runs top to bottom and the firewall opens only SSH. No VPN, no cross-host rules, no external management services required. This is the starting point for most deployments.
 
-**Multi-host Compose.** Add hosts to the inventory and declare inter-service dependencies in `docker_projects[].peer_ports` . The [firewall](roles/firewall/README.md) role auto-generates source-IP-restricted UFW rules for each peer, using VPN IPs when [WireGuard](roles/wireguard/README.md) or [Tailscale](roles/tailscale/README.md) is enabled. A syslog collector on one host receives forwarded logs from all others via the [logging](roles/logging/README.md) role. [Wazuh](roles/wazuh_agent/README.md) correlates security events across the fleet from a central manager.
+**Multi-host Compose.** Add hosts to the inventory and declare inter-service dependencies in `docker_projects[].peer_ports` . The [firewall](roles/firewall/README.md) role auto-generates source-IP-restricted UFW (Uncomplicated Firewall) rules for each peer, using VPN IPs when [WireGuard](roles/wireguard/README.md) or [Tailscale](roles/tailscale/README.md) is enabled. A syslog collector on one host receives forwarded logs from all others via the [logging](roles/logging/README.md) role. [Wazuh](roles/wazuh_agent/README.md) correlates security events across the fleet from a central manager.
 
 **Kubernetes cluster.** Set `container_mode: kubernetes` and add all nodes to the inventory. The playbook hardens every node identically, then the Kubernetes-specific features activate:
 
 - [auditd](roles/auditd/README.md) watches `containerd.sock`, `/etc/kubernetes/` PKI, and etcd data instead of `docker.sock`
 - [sbom_scan](roles/sbom_scan/README.md) uses `trivy k8s cluster` from a control-plane node to scan every pod across all namespaces in a single pass — worker nodes skip the scan cleanly
-- [security_scanning](roles/security_scanning/README.md) runs [kube-bench](https://github.com/aquasecurity/kube-bench) monthly against the CIS Kubernetes Benchmark
+- [security_scanning](roles/security_scanning/README.md) runs [kube-bench](https://github.com/aquasecurity/kube-bench) monthly against the CIS (Center for Internet Security) Kubernetes Benchmark
 - [Wazuh](roles/wazuh_agent/README.md) adds realtime FIM for `/etc/kubernetes/`, `/var/lib/kubelet/pki/`, and `/etc/containerd/`
 - [storage](roles/storage/README.md) deploys Longhorn for replicated persistent volumes with auto-generated firewall rules between nodes
 - Egress filtering auto-injects per-peer rules for Kubernetes and Longhorn traffic when enabled
@@ -107,12 +107,12 @@ What this playbook provides at the host level for deployed services:
 
 What remains the responsibility of admins and project owners for each deployed service:
 
-- **Application-layer security** — authentication, authorization, input validation, session management, CSRF protection, secure headers. A containerized web application has the same OWASP Top 10 vulnerabilities as any other web application.
+- **Application-layer security** — authentication, authorization, input validation, session management, CSRF (cross-site request forgery) protection, secure headers. A containerized web application has the same OWASP Top 10 vulnerabilities as any other web application.
 - **Dependency management** — keeping application-level packages, frameworks, and libraries up to date. The host's unattended-upgrades patch OS packages; your application's `package.json`, `requirements.txt`, or `composer.lock` are yours to maintain.
 - **Secrets within containers** — database passwords, API keys, and other secrets used by your application must not be baked into images or committed to Compose files. Use Docker secrets, environment variables from a secrets manager, or mounted vault files.
 - **Image provenance** — pulling container images from trusted registries, verifying signatures, and using pinned digests rather than mutable tags like `latest` .
 
-**Web application firewalls** are one example of the gap between host security and application security. The [bunkerweb](roles/bunkerweb/README.md) role deploys an NGINX-based reverse proxy with the OWASP ModSecurity Core Rule Set, automatic TLS, rate limiting, and bot filtering. It protects any web application behind it from common attack patterns — SQL injection, XSS, path traversal, and scanner fingerprinting — without changes to the application itself. But even BunkerWeb requires per-application tuning: a WordPress site with dozens of plugins will need rule exclusions for legitimate plugin behaviour that ModSecurity flags as suspicious, and the admin must decide which plugins are trustworthy enough to whitelist. That tuning is inherently application-specific and cannot be automated by a host-level playbook.
+**Web application firewalls** are one example of the gap between host security and application security. The [bunkerweb](roles/bunkerweb/README.md) role deploys an NGINX-based reverse proxy with the OWASP ModSecurity Core Rule Set, automatic TLS, rate limiting, and bot filtering. It protects any web application behind it from common attack patterns — SQL injection, XSS (cross-site scripting), path traversal, and scanner fingerprinting — without changes to the application itself. But even BunkerWeb requires per-application tuning: a WordPress site with dozens of plugins will need rule exclusions for legitimate plugin behaviour that ModSecurity flags as suspicious, and the admin must decide which plugins are trustworthy enough to whitelist. That tuning is inherently application-specific and cannot be automated by a host-level playbook.
 
 **Delegating project management** without granting full host access is where the [project-admin role](#project-admin-least-privilege-access) fits. A superuser can assign a project-admin to a specific Docker project, giving them the ability to restart the service, edit configuration files, and receive project-specific alerts — without granting sudo, Docker socket access, or visibility into other projects. On [dev servers](#dev-server-relaxed-access) (`unsafe_dev_server=true`), project-admins additionally gain Docker group access and writable compose files so they can build and test their applications in a realistic environment. The distinction is host-level, not user-level: the same project-admin account has scoped access on production and relaxed access on dev, controlled entirely by the inventory.
 
@@ -215,7 +215,7 @@ If you are new to server administration or security, this section introduces the
 > Authentication is proof that you are who you claim to be. The strength of that proof depends on how many independent factors are required and how resistant each factor is to theft or forgery. Security professionals categorize factors into three types:
 >
 > - **Something you know** — a password or passphrase
-> - **Something you have** — a private key file, a hardware token, or a phone running a TOTP app
+> - **Something you have** — a private key file, a hardware token, or a phone running a TOTP (time-based one-time password) app
 > - **Something you are** — a fingerprint or other biometric (rarely used for server authentication)
 >
 > Requiring two factors from different categories — "multi-factor authentication" (MFA) — means that compromising one factor is not enough. A stolen password is useless without the phone. A stolen SSH key is useless without the TOTP code.
@@ -224,7 +224,7 @@ If you are new to server administration or security, this section introduces the
 >
 > - **SSH login** requires both an SSH private key (something you have) and a TOTP code from a phone app (something you have, independently) — see [Public key + TOTP two-factor authentication](#public-key--totp-two-factor-authentication). [Password authentication disabled](#password-authentication-disabled) removes the weakest factor entirely.
 > - **Cryptographic algorithms** are restricted to modern, well-audited options. Weak host keys are removed in favor of [Ed25519 and ECDSA-384](#ed25519-and-ecdsa-384-host-keys-only). The [cipher, MAC, and key-exchange suite](#restricted-cipher-mac-and-key-exchange-suite) is limited to AEAD ciphers and Encrypt-Then-MAC, blocking entire classes of cryptographic attacks.
-> - **Local passwords** (for sudo and console access) are enforced by [PAM password quality enforcement](#pam-password-quality-enforcement) — minimum 12 characters, mixed complexity, dictionary checks, and reuse prevention. Weak passwords are rejected at the system level.
+> - **Local passwords** (for sudo and console access) are enforced by [PAM (Pluggable Authentication Modules) password quality enforcement](#pam-password-quality-enforcement) — minimum 12 characters, mixed complexity, dictionary checks, and reuse prevention. Weak passwords are rejected at the system level.
 >
 > The inconvenience of multi-factor authentication is real but small. The inconvenience of recovering from a breach caused by a stolen password is enormous.
 
@@ -364,7 +364,7 @@ Expand any item to learn what it does and why it matters.
 
 > **Prevents unprivileged users from reading kernel memory addresses, removing a prerequisite step in privilege-escalation exploits.**
 >
-> The kernel's symbol table (`/proc/kallsyms`) maps every function and data structure to its virtual memory address. Kernel exploits often need to know these addresses to overwrite function pointers or ROP-chain their way to root. This playbook sets `kernel.kptr_restrict=2`, which hides these addresses from all non-root users. Combined with ASLR, an attacker must both guess the base address *and* find the offset — making blind kernel exploits impractical.
+> The kernel's symbol table (`/proc/kallsyms`) maps every function and data structure to its virtual memory address. Kernel exploits often need to know these addresses to overwrite function pointers or ROP-chain (return-oriented programming) their way to root. This playbook sets `kernel.kptr_restrict=2`, which hides these addresses from all non-root users. Combined with ASLR, an attacker must both guess the base address *and* find the offset — making blind kernel exploits impractical.
 >
 > [Read more ↗](https://docs.kernel.org/admin-guide/sysctl/kernel.html)
 
@@ -1030,7 +1030,7 @@ Expand any item to learn what it does and why it matters.
 
 > **Watches every kernel system call in real time and alerts on behavior that indicates post-compromise activity inside containers or on the host.**
 >
-> Falco attaches a CO-RE eBPF probe to the kernel that intercepts every system call made by every process on the host. The built-in ruleset includes hundreds of behavioral patterns that indicate post-exploitation: a shell spawned inside a container, a process reading `/etc/shadow`, a container mounting the host filesystem, `kubectl exec` into a production pod, or a process establishing an outbound connection to an unexpected IP. Unlike signature-based tools that look at file content, Falco sees what processes *do* — making it effective against novel malware.
+> Falco attaches a CO-RE (Compile Once - Run Everywhere) eBPF probe to the kernel that intercepts every system call made by every process on the host. The built-in ruleset includes hundreds of behavioral patterns that indicate post-exploitation: a shell spawned inside a container, a process reading `/etc/shadow`, a container mounting the host filesystem, `kubectl exec` into a production pod, or a process establishing an outbound connection to an unexpected IP. Unlike signature-based tools that look at file content, Falco sees what processes *do* — making it effective against novel malware.
 >
 > [Read more ↗](https://falco.org/docs/)
 
@@ -1126,7 +1126,7 @@ Expand any item to learn what it does and why it matters.
 
 > **Generates a software bill of materials for each running container and scans for known vulnerabilities weekly.**
 >
-> Trivy generates a CycloneDX SBOM (Software Bill of Materials) from each running container's image layer database and scans it against distro-specific vulnerability data (Debian Security Tracker, RHEL OVAL, Ubuntu Security Notices). Using running containers rather than all pulled images means only actively-running services are scanned — a stopped container is not a live risk. The scan uses distro OVAL data to avoid false positives from packages where the distribution has backported a fix without changing the version number.
+> Trivy generates a CycloneDX SBOM (Software Bill of Materials) from each running container's image layer database and scans it against distro-specific vulnerability data (Debian Security Tracker, RHEL OVAL (Open Vulnerability and Assessment Language), Ubuntu Security Notices). Using running containers rather than all pulled images means only actively-running services are scanned — a stopped container is not a live risk. The scan uses distro OVAL data to avoid false positives from packages where the distribution has backported a fix without changing the version number.
 >
 > [Read more ↗](https://trivy.dev/)
 
@@ -1148,7 +1148,7 @@ Expand any item to learn what it does and why it matters.
 
 > **Emails and fires a webhook the moment a critical or high-severity CVE is found in any installed package or container image.**
 >
-> Not all CVEs require the same urgency. CRITICAL (CVSS 9.0–10.0) and HIGH (CVSS 7.0–8.9) vulnerabilities in production software typically have exploits available within days of disclosure. The scan script sends an immediate email and (if configured) a webhook notification to Slack/Discord the moment any of these are found, distinct from the weekly digest. A deduplication hash prevents the same finding from firing an alert every week — you hear about new findings, not repeated ones.
+> Not all CVEs require the same urgency, ranked with the Common Vulnerability Scoring System. CRITICAL (CVSS 9.0–10.0) and HIGH (CVSS 7.0–8.9) vulnerabilities in production software typically have exploits available within days of disclosure. The scan script sends an immediate email and (if configured) a webhook notification to Slack/Discord the moment any of these are found, distinct from the weekly digest. A deduplication hash prevents the same finding from firing an alert every week — you hear about new findings, not repeated ones.
 >
 > [Read more ↗](https://trivy.dev/)
 

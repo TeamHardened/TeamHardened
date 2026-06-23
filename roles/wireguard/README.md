@@ -12,7 +12,7 @@ Builds a self-hosted WireGuard mesh VPN across all inventory hosts. Each server-
 **Phase 2 — after all public keys are collected:**
 4. Deploys `/etc/wireguard/wg0.conf` with one `[Peer]` block per inventory host and per admin workstation.
 5. Enables and starts `wg-quick@wg0`.
-6. Opens the WireGuard UDP port in UFW and marks the `wg0` interface as trusted.
+6. Opens the WireGuard UDP port in UFW (Uncomplicated Firewall) and marks the `wg0` interface as trusted.
 7. Generates admin workstation `.conf` files on the Ansible controller at `wireguard-clients/<name>.conf` (when `wireguard_admin_peers` is configured).
 
 ## Design decisions
@@ -95,7 +95,7 @@ ansible-playbook playbook.yml --tags wireguard --limit server1 --ask-vault-pass
 | NAT traversal | Manual (static IPs or DDNS) | Automatic |
 | Admin console | `wg show` on each host | Web UI at `login.tailscale.com` |
 | External dependency | None | Tailscale coordination server |
-| Self-hosted alternative | N/A (no coordination needed) | Headscale (FOSS, Apache 2.0) |
+| Self-hosted alternative | N/A (no coordination needed) | Headscale (FOSS aka free and open-source software), Apache 2.0) |
 
 Both can be enabled simultaneously on different interfaces (`wg0` vs `tailscale0`), though running both is rarely useful.
 
