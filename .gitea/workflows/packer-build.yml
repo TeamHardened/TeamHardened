@@ -1,0 +1,199 @@
+---
+# This file is identical to .forgejo/workflows/packer-build.yml — keep them in sync.
+#
+# =============================================================================
+# Gitea Actions equivalent of .github/workflows/packer-build.yml
+# Forgejo/Gitea use act_runner which supports GitHub Actions syntax.
+# Third-party marketplace actions are replaced with direct CLI commands.
+# =============================================================================
+#
+# packer-build.yml — Automated golden image builds via Gitea Actions
+#
+# Triggers when bootstrap roles or their configuration change, ensuring the
+# golden image always reflects the current state of the playbook.
+#
+# INCLUDED PLATFORMS: Linode and Hetzner Cloud (cloud platforms with
+# straightforward API authentication — no ISO or local hypervisor required).
+#
+# NOT INCLUDED (and why):
+#   VirtualBox — requires a local hypervisor; CI runners do not typically
+#                support VirtualBox's kernel modules.
+#   Hyper-V    — Windows-only; requires a self-hosted Windows runner.
+#   Proxmox    — requires a self-hosted runner with network access to the
+#                Proxmox API and HTTP server reachability from the build VM.
+#   vSphere    — requires a self-hosted runner inside the vSphere network.
+#
+# To use Proxmox or vSphere in CI, add a self-hosted runner on a machine
+# inside the target network and change `runs-on` to the runner's label.
+# =============================================================================
+
+name: Packer golden image build
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      # Rebuild when bootstrap role code changes — these are the only four roles
+      # baked into the golden image. Role logic changes affect the image;
+      # variable changes (admin_users, feature flags, secrets) do not.
+      #
+      # Why group_vars/all/** is NOT here:
+      #   admin_users, feature flags, and secrets are applied by the full
+      #   provisioning run after a node is launched from the image — they are
+      #   not baked in. Adding a new admin only requires running the playbook
+      #   against live hosts, not rebuilding the image. Rebuilding on every
+      #   quickstart.yml change would create unnecessary cloud spend and image
+      #   churn for changes that have no effect on what is baked.
+      #
+      #   The one exception — if ssh_port or another bootstrap-phase variable
+      #   changes in quickstart.yml in a way that needs to be reflected in the
+      #   image, trigger a manual build via workflow_dispatch.
+      - "packer/**"
+      - "roles/base/**"
+      - "roles/users/**"
+      - "roles/ssh/**"
+      - "roles/firewall/**"
+
+  # Allow manual builds with platform selection.
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Platform to build"
+        required: true
+        default: "linode"
+        type: choice
+        options:
+          - linode
+          - hetzner
+          - all
+
+# Cancel in-progress builds when a new push arrives on the same branch.
+# This avoids billing for builds that will be superseded immediately.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ===========================================================================
+  # Linode golden image build
+  # ===========================================================================
+  build-linode:
+    name: Build Linode image
+    runs-on: ubuntu-latest
+
+    # Skip this job when workflow_dispatch specifies hetzner only.
+    if: >-
+      github.event_name == 'push' ||
+      github.event.inputs.platform == 'linode' ||
+      github.event.inputs.platform == 'all'
+
+    env:
+      # The LINODE_TOKEN secret must be added to the Forgejo/Gitea repository
+      # settings under Settings → Secrets.
+      LINODE_TOKEN: ${{ secrets.LINODE_TOKEN }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Packer
+        # Manual Packer install replaces hashicorp/setup-packer@main which may
+        # not be available on self-hosted Forgejo/Gitea act_runner instances.
+        run: |
+          curl -fsSL https://releases.hashicorp.com/packer/1.11.2/packer_1.11.2_linux_amd64.zip \
+            -o /tmp/packer.zip
+          sudo unzip -o /tmp/packer.zip -d /usr/local/bin/
+          rm /tmp/packer.zip
+          packer version
+
+      - name: Set up Python and install Ansible
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install ansible
+
+      - name: Install Ansible collections
+        run: ansible-galaxy collection install -r requirements.yml
+
+      - name: Packer init (download Linode plugin)
+        run: packer init packer/builds/linode.pkr.hcl
+
+      - name: Packer validate
+        run: |
+          packer validate \
+            -var "linode_token=${LINODE_TOKEN}" \
+            -var "os_family=debian" \
+            packer/builds/linode.pkr.hcl
+        # Note: validate checks HCL syntax and variable bindings but does not
+        # create any cloud resources — safe to run without credentials in PRs
+        # (LINODE_TOKEN would be empty for fork PRs, causing validate to fail
+        # on the sensitive variable check; add a check for this if needed).
+
+      - name: Packer build
+        run: |
+          packer build \
+            -var "linode_token=${LINODE_TOKEN}" \
+            -var "image_tag=${{ github.sha }}" \
+            -var "os_family=debian" \
+            -var "linode_image=linode/debian12" \
+            -var "linode_region=us-east" \
+            packer/builds/linode.pkr.hcl
+
+  # ===========================================================================
+  # Hetzner Cloud golden image build
+  # ===========================================================================
+  build-hetzner:
+    name: Build Hetzner snapshot
+    runs-on: ubuntu-latest
+
+    # Skip this job when workflow_dispatch specifies linode only.
+    if: >-
+      github.event_name == 'push' ||
+      github.event.inputs.platform == 'hetzner' ||
+      github.event.inputs.platform == 'all'
+
+    env:
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Packer
+        # Manual Packer install replaces hashicorp/setup-packer@main which may
+        # not be available on self-hosted Forgejo/Gitea act_runner instances.
+        run: |
+          curl -fsSL https://releases.hashicorp.com/packer/1.11.2/packer_1.11.2_linux_amd64.zip \
+            -o /tmp/packer.zip
+          sudo unzip -o /tmp/packer.zip -d /usr/local/bin/
+          rm /tmp/packer.zip
+          packer version
+
+      - name: Set up Python and install Ansible
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install ansible
+
+      - name: Install Ansible collections
+        run: ansible-galaxy collection install -r requirements.yml
+
+      - name: Packer init (download Hetzner plugin)
+        run: packer init packer/builds/hetzner.pkr.hcl
+
+      - name: Packer validate
+        run: |
+          packer validate \
+            -var "hcloud_token=${HCLOUD_TOKEN}" \
+            -var "os_family=debian" \
+            packer/builds/hetzner.pkr.hcl
+
+      - name: Packer build
+        run: |
+          packer build \
+            -var "hcloud_token=${HCLOUD_TOKEN}" \
+            -var "image_tag=${{ github.sha }}" \
+            -var "os_family=debian" \
+            -var "hcloud_base_image=debian-12" \
+            -var "hcloud_location=nbg1" \
+            packer/builds/hetzner.pkr.hcl

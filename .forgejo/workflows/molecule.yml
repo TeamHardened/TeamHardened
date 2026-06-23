@@ -1,0 +1,84 @@
+---
+# =============================================================================
+# Forgejo Actions equivalent of .github/workflows/molecule.yml
+# Forgejo/Gitea use act_runner which supports GitHub Actions syntax.
+# Third-party marketplace actions are replaced with direct CLI commands.
+# =============================================================================
+#
+# molecule.yml — Molecule role testing on every PR and main push
+#
+# Tests the most security-critical roles (ssh, firewall) against both Debian 12
+# and Rocky Linux 9 simultaneously using Docker containers with systemd.
+#
+# WHY MOLECULE:
+#   Unit testing individual roles catches regressions before a full playbook
+#   run against a real server is possible. The ssh and firewall roles are the
+#   highest-priority roles to test because:
+#     - A broken ssh role can produce a valid-looking but functionally broken
+#       sshd_config (e.g. wrong port, weak ciphers), leaving the server
+#       silently misconfigured.
+#     - A broken firewall role can leave ports open (missing deny) or locked
+#       out (SSH not opened before UFW enable). Either is a security regression.
+#
+# DOCKER IMAGES:
+#   geerlingguy/docker-*-ansible images are purpose-built for Ansible testing
+#   inside Docker. They include Python, systemd, and sudo pre-installed.
+#   privileged: true and the cgroup volume mount (in molecule.yml) allow systemd
+#   to manage services inside the container — required for `systemctl status sshd`.
+#
+# fail-fast: false — run all roles even if one fails, so you see all breakage
+# in one CI run rather than iterating through failures one at a time.
+# =============================================================================
+
+name: Molecule role tests
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+
+  molecule:
+    name: "Molecule: ${{ matrix.role }}"
+    runs-on: ubuntu-latest
+
+    strategy:
+      # Run all matrix entries even if one fails — see all failures at once
+      fail-fast: false
+      matrix:
+        role: [ssh, firewall]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Cache pip packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('ci/requirements.txt') }}
+          restore-keys: ${{ runner.os }}-pip-
+
+      - name: Install Python dependencies
+        run: pip install ansible molecule "molecule-plugins[docker]" docker
+
+      - name: Install Ansible Galaxy collections
+        run: ansible-galaxy collection install -r requirements.yml
+
+      - name: Run Molecule tests
+        # working-directory points molecule at the scenario directory.
+        # molecule.yml , converge.yml , and verify.yml are all in molecule/<role>/.
+        # ANSIBLE_ROLES_PATH tells Ansible where to find roles/ so the converge
+        # playbook can reference role: ssh and role: firewall by short name.
+        # ANSIBLE_COLLECTIONS_PATH ensures collections installed in the previous
+        # step are found regardless of the working directory change.
+        working-directory: molecule/${{ matrix.role }}
+        run: molecule test
+        env:
+          ANSIBLE_ROLES_PATH: ${{ github.workspace }}/roles
+          ANSIBLE_COLLECTIONS_PATH: ~/.ansible/collections
+          ANSIBLE_FORCE_COLOR: "1"
+          # molecule test runs: dependency → create → converge → verify → destroy
+          # If converge or verify fails, destroy still runs to clean up containers.

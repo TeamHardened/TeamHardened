@@ -1,0 +1,116 @@
+---
+# =============================================================================
+# Forgejo Actions equivalent of .github/workflows/config-validate.yml
+# Forgejo/Gitea use act_runner which supports GitHub Actions syntax.
+# Third-party marketplace actions are replaced with direct CLI commands.
+# =============================================================================
+#
+# config-validate.yml — configuration consistency and formatting checks
+#
+# Runs on every PR touching configuration files or playbook logic. Two jobs:
+#
+#   conflict-check:   runs check_conflicts.py against group_vars/all/ to detect
+#                     conflicting feature flag combinations (e.g. cloudflared
+#                     without BunkerWeb WAF, empty admin_users, unencrypted vault)
+#
+#   packer-fmt-check: verifies all Packer HCL files are correctly formatted
+#                     per `packer fmt`. Unformatted files indicate manual edits
+#                     that bypass the standard code style.
+#
+# WHY THESE RUN ON PR ONLY (not on push to main):
+#   conflict-check catches issues in the configuration that would be present on
+#   the operator's machine — catching them pre-merge is the goal. After merge,
+#   the configuration is already deployed or the issue is already known.
+#   packer-fmt failures are a developer workflow issue; the fix belongs in the PR.
+# =============================================================================
+
+name: Configuration validation
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+    paths:
+      - 'group_vars/**'
+      - 'roles/**'
+      - 'playbook.yml'
+      - 'packer/**'
+      - 'ci/**'
+
+jobs:
+
+  # ===========================================================================
+  # Job 1: conflict-check
+  #
+  # Loads group_vars/all/*.yml and runs the conflict detection rules in
+  # ci/conflict-check/check_conflicts.py. Exits 1 (fails CI) if any ERROR or
+  # CRITICAL findings exist. WARNING and INFO are printed but do not fail the job.
+  #
+  # The defaults in group_vars/all/ are intentionally set to safe values (most
+  # features disabled, placeholder admin user). This check verifies that the
+  # feature flag combinations in the repository are consistent — a developer
+  # enabling cloudflared without BunkerWeb in a PR would be caught here.
+  # ===========================================================================
+  conflict-check:
+    name: Configuration conflict check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Cache pip packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('ci/requirements.txt') }}
+          restore-keys: ${{ runner.os }}-pip-
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: Run configuration conflict check
+        run: python3 ci/conflict-check/check_conflicts.py --vars-dir group_vars/all
+        # Exit code 1 if any ERROR or CRITICAL findings. The script prints
+        # human-readable findings with remediation guidance to stdout.
+        # On failure, the output in the Actions log explains exactly what
+        # configuration change is needed and why.
+
+  # ===========================================================================
+  # Job 2: packer-fmt-check
+  #
+  # `packer fmt --check` exits non-zero if any HCL file needs formatting.
+  # `--diff` prints the diff so the developer can see exactly what needs to
+  # change without running packer fmt locally.
+  #
+  # Formatted HCL files are required for readability and consistency.
+  # packer fmt applies the canonical Packer HCL style (2-space indentation,
+  # aligned equals signs in attribute blocks).
+  #
+  # NOTE: hashicorp/setup-packer is replaced with manual install because
+  # third-party marketplace actions may not be available on self-hosted runners.
+  # ===========================================================================
+  packer-fmt-check:
+    name: packer fmt check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Packer
+        # Manual Packer install replaces hashicorp/setup-packer@main which may
+        # not be available on self-hosted Forgejo/Gitea act_runner instances.
+        run: |
+          curl -fsSL https://releases.hashicorp.com/packer/1.11.2/packer_1.11.2_linux_amd64.zip \
+            -o /tmp/packer.zip
+          sudo unzip -o /tmp/packer.zip -d /usr/local/bin/
+          rm /tmp/packer.zip
+          packer version
+
+      - name: Check Packer HCL formatting
+        run: packer fmt --check --diff packer/
+        # --check: exit non-zero if any file needs formatting (CI gate)
+        # --diff:  print the diff so the developer knows what to fix
+        # Fix locally with: packer fmt packer/

@@ -1,0 +1,729 @@
+---
+# =============================================================================
+# bitbucket-pipelines.yml — Bitbucket Pipelines equivalent of the GitHub Actions
+# workflows in .github/workflows/
+#
+# This file translates five GitHub Actions workflows into a single Bitbucket
+# Pipelines configuration:
+#
+#   lint.yml           → default pipeline (ansible-lint, yamllint, shellcheck,
+#                        packer-validate, gitleaks secret scan)
+#   config-validate.yml→ default pipeline (conflict-check, packer-fmt-check)
+#   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall)
+#   security-scan.yml  → branches: main pipeline (Trivy CVE scan, collections audit)
+#   packer-build.yml   → custom pipeline (manual Packer golden image builds)
+#
+# FEATURE MAPPING — GitHub Actions → Bitbucket Pipelines:
+#
+#   GitHub Actions feature            Bitbucket Pipelines equivalent
+#   ────────────────────────────────  ──────────────────────────────────────────
+#   on: push / pull_request           pipelines: default: (runs on every push/PR)
+#   on: push: branches: [main]       pipelines: branches: main:
+#   on: workflow_dispatch             pipelines: custom:
+#   on: schedule: cron               Bitbucket UI: Repository settings → Pipelines
+#                                      → Schedules (choose branch, pipeline, cron)
+#   strategy: matrix                  parallel: with multiple steps
+#   actions/cache (pip)               definitions: caches: pip
+#   GitHub SARIF upload               artifacts: (plain text report — Bitbucket has
+#                                      no SARIF/Security tab equivalent)
+#   secrets.<NAME>                    Repository variables: Repository settings →
+#                                      Pipelines → Repository variables
+#   hashicorp/setup-packer            Manual install via curl + unzip
+#   gitleaks/gitleaks-action          Run gitleaks Docker image directly
+#   aquasecurity/trivy-action         Run trivy Docker image directly
+#   concurrency: cancel-in-progress   Not natively supported (Bitbucket does not
+#                                      cancel in-progress pipelines automatically)
+#
+# MANUAL SETUP REQUIRED:
+#
+#   1. Repository variables (Repository settings → Pipelines → Repository variables):
+#      - LINODE_TOKEN   (secured) — Linode API token for Packer builds
+#      - HCLOUD_TOKEN   (secured) — Hetzner Cloud API token for Packer builds
+#      - GITLEAKS_LICENSE (secured, optional) — only needed for private repositories
+#
+#   2. Scheduled pipelines (Repository settings → Pipelines → Schedules):
+#      - Create a schedule targeting the "main" branch
+#      - Select the "security-scan-scheduled" custom pipeline
+#      - Set cron to: weekly on Monday at 06:00 UTC
+#      - This replaces GitHub Actions' `on: schedule: cron: '0 6 * * 1'`
+#
+#   3. Enable Pipelines (Repository settings → Pipelines → Settings → Enable)
+#
+# =============================================================================
+
+definitions:
+  caches:
+    # Shared pip cache — equivalent to actions/cache with ~/.cache/pip .
+    # Bitbucket caches are keyed by name and expire after 7 days.
+    pip: ~/.cache/pip
+
+pipelines:
+
+  # ===========================================================================
+  # DEFAULT PIPELINE — runs on every push and every pull request
+  #
+  # Translates: lint.yml, config-validate.yml, molecule.yml
+  # These three GitHub workflows all trigger on push to main/master and on PRs.
+  # In Bitbucket, the default pipeline runs for every push (including PRs).
+  # ===========================================================================
+  default:
+
+    # =========================================================================
+    # LINT AND SECRET SCAN (from lint.yml)
+    #
+    # WHY LINT RUNS ON EVERY PR:
+    #   Style, correctness, and secret issues are cheapest to fix before they
+    #   merge. Fixing a leaked secret after it reaches the main branch requires
+    #   key rotation, history rewriting, and notifying affected users. Catching
+    #   it in a PR costs one conversation. The same economics apply to
+    #   ansible-lint violations that indicate risky patterns
+    #   (risky-file-permissions, no-changed-when) — they are trivially fixable
+    #   in a PR and expensive to diagnose in production.
+    # =========================================================================
+
+    # -----------------------------------------------------------------------
+    # ansible-lint (safety profile)
+    #
+    # Uses the 'safety' profile (see .ansible-lint) which catches risky patterns
+    # without pure style noise. Style rules are warnings only — they appear in
+    # output but do not fail the step. The Galaxy collection install is required
+    # because ansible-lint resolves collection-qualified module names.
+    # -----------------------------------------------------------------------
+    - step:
+        name: ansible-lint (safety profile)
+        image: python:3.12-slim
+        caches:
+          - pip
+        script:
+          - pip install ansible ansible-lint
+          - ansible-galaxy collection install -r requirements.yml
+          - ansible-lint
+
+    # -----------------------------------------------------------------------
+    # yamllint
+    #
+    # Validates YAML structure across all files in the repository using the
+    # configuration in .yamllint.yml . Line-length violations are warnings;
+    # structural issues (bad indentation, missing document-start) are errors.
+    # -----------------------------------------------------------------------
+    - step:
+        name: yamllint
+        image: python:3.12-slim
+        caches:
+          - pip
+        script:
+          - pip install yamllint
+          - yamllint .
+
+    # -----------------------------------------------------------------------
+    # shellcheck (packer scripts)
+    #
+    # Static analysis for bash scripts in packer/scripts/. shellcheck catches
+    # common shell scripting errors: unquoted variables, missing exit code
+    # checks, usage of deprecated constructs, and patterns that behave
+    # differently across shells. All scripts in this project use
+    # #!/usr/bin/env bash and set -euo pipefail.
+    # -----------------------------------------------------------------------
+    - step:
+        name: shellcheck (packer scripts)
+        image: koalaman/shellcheck-alpine:latest
+        script:
+          - shellcheck packer/scripts/*.sh
+
+    # -----------------------------------------------------------------------
+    # packer validate (all platforms)
+    #
+    # Validates HCL syntax and variable bindings for all six Packer build
+    # files. `packer validate` checks syntax and ensures all required
+    # variables are provided — it does NOT create any cloud resources, so it
+    # is safe and cheap to run on every PR.
+    #
+    # CI placeholder values are used for all sensitive variables (API tokens,
+    # passwords). Packer validates the variable types and HCL structure
+    # without attempting to authenticate against any cloud provider.
+    #
+    # Uses parallel: to validate all platforms simultaneously — equivalent
+    # to GitHub Actions' matrix strategy.
+    # -----------------------------------------------------------------------
+    - parallel:
+        - step:
+            name: packer validate — Linode
+            image: hashicorp/packer:1.11
+            script:
+              - packer init packer/builds/linode.pkr.hcl
+              - packer validate
+                  -var "linode_token=ci-placeholder"
+                  -var "os_family=debian"
+                  packer/builds/linode.pkr.hcl
+        - step:
+            name: packer validate — Hetzner
+            image: hashicorp/packer:1.11
+            script:
+              - packer init packer/builds/hetzner.pkr.hcl
+              - packer validate
+                  -var "hcloud_token=ci-placeholder"
+                  -var "os_family=debian"
+                  packer/builds/hetzner.pkr.hcl
+        - step:
+            name: packer validate — Proxmox
+            image: hashicorp/packer:1.11
+            script:
+              - packer init packer/builds/proxmox.pkr.hcl
+              - packer validate
+                  -var "proxmox_password=ci-placeholder"
+                  -var "os_family=debian"
+                  packer/builds/proxmox.pkr.hcl
+        - step:
+            name: packer validate — vSphere
+            image: hashicorp/packer:1.11
+            script:
+              - packer init packer/builds/vsphere.pkr.hcl
+              - packer validate
+                  -var "vsphere_password=ci-placeholder"
+                  -var "os_family=debian"
+                  packer/builds/vsphere.pkr.hcl
+        - step:
+            name: packer validate — VirtualBox
+            image: hashicorp/packer:1.11
+            script:
+              - packer init packer/builds/virtualbox.pkr.hcl
+              - packer validate
+                  -var "os_family=debian"
+                  packer/builds/virtualbox.pkr.hcl
+        - step:
+            name: packer validate — Hyper-V
+            image: hashicorp/packer:1.11
+            script:
+              - packer init packer/builds/hyperv.pkr.hcl
+              - packer validate
+                  -var "os_family=debian"
+                  packer/builds/hyperv.pkr.hcl
+
+    # -----------------------------------------------------------------------
+    # gitleaks secret scan
+    #
+    # Full git history scan for secrets using gitleaks and .gitleaks.toml .
+    # clone: depth: full ensures the full commit history is available — a
+    # shallow clone would miss secrets introduced in earlier commits that were
+    # not removed in subsequent ones.
+    #
+    # The free gitleaks tier works without a license for public repositories.
+    # For private repositories, add GITLEAKS_LICENSE to repository variables.
+    # -----------------------------------------------------------------------
+    - step:
+        name: gitleaks secret scan
+        image: zricethezav/gitleaks:latest
+        clone:
+          depth: full
+        script:
+          # Run gitleaks against the full repository history.
+          # --config points to the project's custom allowlist.
+          # --source . scans the current working directory (the cloned repo).
+          - gitleaks detect --config .gitleaks.toml --source . --verbose
+
+    # =========================================================================
+    # CONFIGURATION VALIDATION (from config-validate.yml)
+    #
+    # conflict-check catches conflicting feature flag combinations (e.g.
+    # cloudflared without BunkerWeb WAF, empty admin_users, unencrypted vault).
+    # packer-fmt-check verifies all Packer HCL files are correctly formatted.
+    #
+    # In GitHub Actions these only trigger on PRs touching specific paths.
+    # Bitbucket's condition: changesets: includePaths: provides the same
+    # path-based filtering.
+    # =========================================================================
+
+    # -----------------------------------------------------------------------
+    # Configuration conflict check
+    #
+    # Loads group_vars/all/*.yml and runs the conflict detection rules in
+    # ci/conflict-check/check_conflicts.py . Exits 1 (fails CI) if any ERROR
+    # or CRITICAL findings exist. WARNING and INFO are printed but do not fail
+    # the step.
+    # -----------------------------------------------------------------------
+    - step:
+        name: Configuration conflict check
+        image: python:3.12-slim
+        caches:
+          - pip
+        condition:
+          changesets:
+            includePaths:
+              - "group_vars/**"
+              - "roles/**"
+              - "playbook.yml"
+              - "packer/**"
+              - "ci/**"
+        script:
+          - pip install pyyaml
+          - python3 ci/conflict-check/check_conflicts.py --vars-dir group_vars/all
+          # Exit code 1 if any ERROR or CRITICAL findings. The script prints
+          # human-readable findings with remediation guidance to stdout.
+
+    # -----------------------------------------------------------------------
+    # packer fmt check
+    #
+    # `packer fmt --check` exits non-zero if any HCL file needs formatting.
+    # `--diff` prints the diff so the developer can see exactly what needs to
+    # change without running packer fmt locally.
+    # Fix locally with: packer fmt packer/
+    # -----------------------------------------------------------------------
+    - step:
+        name: packer fmt check
+        image: hashicorp/packer:1.11
+        condition:
+          changesets:
+            includePaths:
+              - "packer/**"
+        script:
+          # --check: exit non-zero if any file needs formatting (CI gate)
+          # --diff:  print the diff so the developer knows what to fix
+          - packer fmt --check --diff packer/
+
+    # =========================================================================
+    # MOLECULE ROLE TESTS (from molecule.yml)
+    #
+    # Tests the most security-critical roles (ssh, firewall) against both
+    # Debian 12 and Rocky Linux 9 simultaneously using Docker containers
+    # with systemd.
+    #
+    # WHY MOLECULE:
+    #   Unit testing individual roles catches regressions before a full
+    #   playbook run against a real server is possible. The ssh and firewall
+    #   roles are the highest-priority roles to test because:
+    #     - A broken ssh role can produce a valid-looking but functionally
+    #       broken sshd_config (e.g. wrong port, weak ciphers), leaving the
+    #       server silently misconfigured.
+    #     - A broken firewall role can leave ports open (missing deny) or
+    #       locked out (SSH not opened before UFW enable). Either is a
+    #       security regression.
+    #
+    # parallel: runs both roles simultaneously — equivalent to GitHub Actions'
+    # strategy: matrix with fail-fast: false .
+    #
+    # DOCKER-IN-DOCKER:
+    #   Molecule needs to start Docker containers inside the pipeline step.
+    #   Bitbucket Pipelines supports this via the docker service declaration.
+    # =========================================================================
+    - parallel:
+        - step:
+            name: "Molecule: ssh"
+            image: python:3.12-slim
+            caches:
+              - pip
+              - docker
+            services:
+              - docker
+            script:
+              - pip install ansible molecule "molecule-plugins[docker]" docker
+              - ansible-galaxy collection install -r requirements.yml
+              - cd molecule/ssh
+              - >-
+                ANSIBLE_ROLES_PATH=../../roles
+                ANSIBLE_COLLECTIONS_PATH=~/.ansible/collections
+                ANSIBLE_FORCE_COLOR=1
+                molecule test
+              # molecule test runs: dependency → create → converge → verify → destroy
+              # If converge or verify fails, destroy still runs to clean up containers.
+
+        - step:
+            name: "Molecule: firewall"
+            image: python:3.12-slim
+            caches:
+              - pip
+              - docker
+            services:
+              - docker
+            script:
+              - pip install ansible molecule "molecule-plugins[docker]" docker
+              - ansible-galaxy collection install -r requirements.yml
+              - cd molecule/firewall
+              - >-
+                ANSIBLE_ROLES_PATH=../../roles
+                ANSIBLE_COLLECTIONS_PATH=~/.ansible/collections
+                ANSIBLE_FORCE_COLOR=1
+                molecule test
+
+  # ===========================================================================
+  # BRANCH-SPECIFIC PIPELINES
+  #
+  # These run only on pushes to the main branch. Translates the parts of
+  # security-scan.yml that trigger on push to main with path filters.
+  # ===========================================================================
+  branches:
+    main:
+
+      # =====================================================================
+      # SECURITY SCAN — Trivy CVE scan + Ansible collections audit
+      # (from security-scan.yml)
+      #
+      # Runs on push to main when requirements.yml or BunkerWeb role files
+      # change. Also intended to run weekly on a schedule (see custom pipeline
+      # and manual setup instructions in the header comment).
+      #
+      # WHY CVE SCANNING:
+      #   A container image or Ansible collection that was safe when first
+      #   deployed can become vulnerable later as new CVEs are published.
+      #   Scanning catches this window — a vulnerability published on Tuesday
+      #   is found by the following Monday scan rather than waiting for the
+      #   next time a developer manually audits the dependency list.
+      # =====================================================================
+
+      # ---------------------------------------------------------------------
+      # Trivy CVE scan: bunkerity/bunkerweb:1.6
+      #
+      # Scans pinned container images used by this playbook for CRITICAL and
+      # HIGH severity CVEs using Aqua Security's Trivy scanner.
+      #
+      # Bitbucket does not support GitHub's SARIF upload / Security tab.
+      # Instead, results are saved as a plain text table and uploaded as a
+      # pipeline artifact for review.
+      # ---------------------------------------------------------------------
+      - step:
+          name: "Trivy CVE scan: bunkerity/bunkerweb:1.6"
+          image: aquasec/trivy:latest
+          condition:
+            changesets:
+              includePaths:
+                - "requirements.yml"
+                - "roles/bunkerweb/**"
+          script:
+            # Trivy scans the container image for CRITICAL and HIGH CVEs.
+            # --severity filters to actionable findings only — MEDIUM/LOW
+            # would be reviewed in a separate weekly digest.
+            # --exit-code 0 means findings are reported but do not fail the
+            # pipeline — they are saved as artifacts for triage.
+            #
+            # NOTE: GitHub Actions uploads SARIF to the Security tab for
+            # centralised visibility. Bitbucket does not have a SARIF
+            # equivalent, so results are saved as a plain text table artifact.
+            - trivy image
+                --severity CRITICAL,HIGH
+                --exit-code 0
+                --format table
+                --output trivy-results.txt
+                bunkerity/bunkerweb:1.6
+            - cat trivy-results.txt
+          artifacts:
+            - trivy-results.txt
+
+      # ---------------------------------------------------------------------
+      # Ansible collections version audit
+      #
+      # Checks that installed Ansible Galaxy collections satisfy the minimum
+      # version constraints in requirements.yml , and warns if a newer major
+      # version is available (indicating a potential breaking change or
+      # security fix).
+      #
+      # This is an informational step — it does not fail CI on version
+      # differences because major version updates require manual testing.
+      # ---------------------------------------------------------------------
+      - step:
+          name: Ansible collections version audit
+          image: python:3.12-slim
+          caches:
+            - pip
+          condition:
+            changesets:
+              includePaths:
+                - "requirements.yml"
+                - "roles/bunkerweb/**"
+          script:
+            - pip install ansible pyyaml
+            - ansible-galaxy collection install -r requirements.yml
+            - |
+              echo "=== Installed Ansible Galaxy collections ==="
+              python3 <<'PYEOF'
+              import json, subprocess, yaml
+
+              # Read installed collections
+              raw = subprocess.check_output(
+                  ["ansible-galaxy", "collection", "list", "--format", "json"],
+                  text=True,
+              )
+              # ansible-galaxy list --format json outputs a dict of path → {name: version}
+              installed = {}
+              data = json.loads(raw)
+              for path_collections in data.values():
+                  for fqcn, info in path_collections.items():
+                      installed[fqcn] = info.get("version", "unknown")
+
+              # Read requirements.yml to get minimum version constraints
+              with open("requirements.yml") as f:
+                  reqs = yaml.safe_load(f)
+
+              print(f"{'Collection':<40} {'Installed':<15} {'Required':<15} Status")
+              print("-" * 80)
+
+              has_outdated = False
+              for req in reqs.get("collections", []):
+                  name = req["name"]
+                  required = req.get("version", "any")
+                  inst_ver = installed.get(name, "NOT INSTALLED")
+
+                  status = "OK"
+                  if inst_ver == "NOT INSTALLED":
+                      status = "MISSING"
+                      has_outdated = True
+                  elif required.startswith(">="):
+                      min_ver = required[2:]
+                      if inst_ver == min_ver:
+                          status = "AT MINIMUM — check for updates"
+                  print(f"{name:<40} {inst_ver:<15} {required:<15} {status}")
+
+              print("")
+              if has_outdated:
+                  print("WARNING: Some collections are missing. Run:")
+                  print("  ansible-galaxy collection install -r requirements.yml")
+              else:
+                  print("All required collections are installed.")
+              PYEOF
+
+  # ===========================================================================
+  # CUSTOM PIPELINES — manual triggers and scheduled runs
+  #
+  # Translates: packer-build.yml (workflow_dispatch) and the scheduled portion
+  # of security-scan.yml (on: schedule: cron).
+  #
+  # Custom pipelines are triggered manually from:
+  #   Bitbucket UI → Pipelines → Run pipeline → select branch and pipeline
+  #
+  # For scheduled execution (weekly CVE scan), configure a Scheduled Pipeline:
+  #   Repository settings → Pipelines → Schedules → Add schedule
+  #   Branch: main | Pipeline: security-scan-scheduled | Cron: weekly Monday 06:00 UTC
+  # ===========================================================================
+  custom:
+
+    # =========================================================================
+    # security-scan-scheduled — weekly CVE scan (manual / scheduled trigger)
+    #
+    # This is the same as the main-branch security scan above, but without
+    # path-based conditions. It is intended to be triggered by Bitbucket's
+    # scheduled pipelines feature (Repository settings → Pipelines → Schedules)
+    # on a weekly cadence, or manually when a developer wants to re-run the
+    # scan without pushing a code change.
+    #
+    # SCHEDULE SETUP (must be done in the Bitbucket UI):
+    #   1. Go to Repository settings → Pipelines → Schedules
+    #   2. Click "Add schedule"
+    #   3. Branch: main
+    #   4. Pipeline: custom: security-scan-scheduled
+    #   5. Schedule: Weekly, Monday, 06:00 UTC
+    #   This replaces GitHub Actions' `on: schedule: cron: '0 6 * * 1'`
+    # =========================================================================
+    security-scan-scheduled:
+      - step:
+          name: "Trivy CVE scan: bunkerity/bunkerweb:1.6"
+          image: aquasec/trivy:latest
+          script:
+            - trivy image
+                --severity CRITICAL,HIGH
+                --exit-code 0
+                --format table
+                --output trivy-results.txt
+                bunkerity/bunkerweb:1.6
+            - cat trivy-results.txt
+          artifacts:
+            - trivy-results.txt
+
+      - step:
+          name: Ansible collections version audit
+          image: python:3.12-slim
+          caches:
+            - pip
+          script:
+            - pip install ansible pyyaml
+            - ansible-galaxy collection install -r requirements.yml
+            - |
+              echo "=== Installed Ansible Galaxy collections ==="
+              python3 <<'PYEOF'
+              import json, subprocess, yaml
+
+              raw = subprocess.check_output(
+                  ["ansible-galaxy", "collection", "list", "--format", "json"],
+                  text=True,
+              )
+              installed = {}
+              data = json.loads(raw)
+              for path_collections in data.values():
+                  for fqcn, info in path_collections.items():
+                      installed[fqcn] = info.get("version", "unknown")
+
+              with open("requirements.yml") as f:
+                  reqs = yaml.safe_load(f)
+
+              print(f"{'Collection':<40} {'Installed':<15} {'Required':<15} Status")
+              print("-" * 80)
+
+              has_outdated = False
+              for req in reqs.get("collections", []):
+                  name = req["name"]
+                  required = req.get("version", "any")
+                  inst_ver = installed.get(name, "NOT INSTALLED")
+
+                  status = "OK"
+                  if inst_ver == "NOT INSTALLED":
+                      status = "MISSING"
+                      has_outdated = True
+                  elif required.startswith(">="):
+                      min_ver = required[2:]
+                      if inst_ver == min_ver:
+                          status = "AT MINIMUM — check for updates"
+                  print(f"{name:<40} {inst_ver:<15} {required:<15} {status}")
+
+              print("")
+              if has_outdated:
+                  print("WARNING: Some collections are missing. Run:")
+                  print("  ansible-galaxy collection install -r requirements.yml")
+              else:
+                  print("All required collections are installed.")
+              PYEOF
+
+    # =========================================================================
+    # Packer golden image builds (from packer-build.yml)
+    #
+    # Manual trigger only — equivalent to GitHub Actions' workflow_dispatch.
+    # Builds golden images on Linode and Hetzner Cloud.
+    #
+    # INCLUDED PLATFORMS: Linode and Hetzner Cloud (cloud platforms with
+    # straightforward API authentication — no ISO or local hypervisor required).
+    #
+    # NOT INCLUDED (and why):
+    #   VirtualBox — requires a local hypervisor; Bitbucket runners do not
+    #                support VirtualBox's kernel modules.
+    #   Hyper-V    — Windows-only; requires a self-hosted Windows runner.
+    #   Proxmox    — requires a self-hosted runner with network access to the
+    #                Proxmox API and HTTP server reachability from the build VM.
+    #   vSphere    — requires a self-hosted runner inside the vSphere network.
+    #
+    # SECRETS REQUIRED (Repository settings → Pipelines → Repository variables):
+    #   - LINODE_TOKEN  (secured) — Linode API personal access token
+    #   - HCLOUD_TOKEN  (secured) — Hetzner Cloud API token
+    # =========================================================================
+    packer-build-linode:
+      - step:
+          name: Build Linode image
+          image: python:3.12-slim
+          caches:
+            - pip
+          script:
+            # Install Packer — Bitbucket does not have a setup-packer action
+            - apt-get update && apt-get install -y curl unzip
+            - export PACKER_VERSION="1.11.2"
+            - curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip" -o /tmp/packer.zip
+            - unzip -o /tmp/packer.zip -d /usr/local/bin/
+            - packer version
+
+            # Install Ansible and Galaxy collections (required by Packer's
+            # ansible provisioner to run the playbook inside the build VM)
+            - pip install ansible
+            - ansible-galaxy collection install -r requirements.yml
+
+            # Packer init downloads the Linode plugin
+            - packer init packer/builds/linode.pkr.hcl
+
+            # Validate before building — catches HCL errors before spending
+            # cloud resources
+            - packer validate
+                -var "linode_token=${LINODE_TOKEN}"
+                -var "os_family=debian"
+                packer/builds/linode.pkr.hcl
+
+            # Build the golden image
+            - packer build
+                -var "linode_token=${LINODE_TOKEN}"
+                -var "image_tag=${BITBUCKET_COMMIT}"
+                -var "os_family=debian"
+                -var "linode_image=linode/debian12"
+                -var "linode_region=us-east"
+                packer/builds/linode.pkr.hcl
+
+    packer-build-hetzner:
+      - step:
+          name: Build Hetzner snapshot
+          image: python:3.12-slim
+          caches:
+            - pip
+          script:
+            # Install Packer
+            - apt-get update && apt-get install -y curl unzip
+            - export PACKER_VERSION="1.11.2"
+            - curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip" -o /tmp/packer.zip
+            - unzip -o /tmp/packer.zip -d /usr/local/bin/
+            - packer version
+
+            # Install Ansible and Galaxy collections
+            - pip install ansible
+            - ansible-galaxy collection install -r requirements.yml
+
+            # Packer init downloads the Hetzner plugin
+            - packer init packer/builds/hetzner.pkr.hcl
+
+            # Validate before building
+            - packer validate
+                -var "hcloud_token=${HCLOUD_TOKEN}"
+                -var "os_family=debian"
+                packer/builds/hetzner.pkr.hcl
+
+            # Build the golden image
+            - packer build
+                -var "hcloud_token=${HCLOUD_TOKEN}"
+                -var "image_tag=${BITBUCKET_COMMIT}"
+                -var "os_family=debian"
+                -var "hcloud_base_image=debian-12"
+                -var "hcloud_location=nbg1"
+                packer/builds/hetzner.pkr.hcl
+
+    packer-build-all:
+      - parallel:
+          - step:
+              name: Build Linode image
+              image: python:3.12-slim
+              caches:
+                - pip
+              script:
+                - apt-get update && apt-get install -y curl unzip
+                - export PACKER_VERSION="1.11.2"
+                - curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip" -o /tmp/packer.zip
+                - unzip -o /tmp/packer.zip -d /usr/local/bin/
+                - packer version
+                - pip install ansible
+                - ansible-galaxy collection install -r requirements.yml
+                - packer init packer/builds/linode.pkr.hcl
+                - packer validate
+                    -var "linode_token=${LINODE_TOKEN}"
+                    -var "os_family=debian"
+                    packer/builds/linode.pkr.hcl
+                - packer build
+                    -var "linode_token=${LINODE_TOKEN}"
+                    -var "image_tag=${BITBUCKET_COMMIT}"
+                    -var "os_family=debian"
+                    -var "linode_image=linode/debian12"
+                    -var "linode_region=us-east"
+                    packer/builds/linode.pkr.hcl
+
+          - step:
+              name: Build Hetzner snapshot
+              image: python:3.12-slim
+              caches:
+                - pip
+              script:
+                - apt-get update && apt-get install -y curl unzip
+                - export PACKER_VERSION="1.11.2"
+                - curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip" -o /tmp/packer.zip
+                - unzip -o /tmp/packer.zip -d /usr/local/bin/
+                - packer version
+                - pip install ansible
+                - ansible-galaxy collection install -r requirements.yml
+                - packer init packer/builds/hetzner.pkr.hcl
+                - packer validate
+                    -var "hcloud_token=${HCLOUD_TOKEN}"
+                    -var "os_family=debian"
+                    packer/builds/hetzner.pkr.hcl
+                - packer build
+                    -var "hcloud_token=${HCLOUD_TOKEN}"
+                    -var "image_tag=${BITBUCKET_COMMIT}"
+                    -var "os_family=debian"
+                    -var "hcloud_base_image=debian-12"
+                    -var "hcloud_location=nbg1"
+                    packer/builds/hetzner.pkr.hcl

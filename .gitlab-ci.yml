@@ -1,0 +1,649 @@
+---
+# =============================================================================
+# .gitlab-ci.yml — GitLab CI equivalent of the GitHub Actions workflows
+#
+# This file translates the five GitHub Actions workflows from .github/workflows/
+# into a single self-contained GitLab CI configuration:
+#
+#   lint.yml           -> lint stage (ansible-lint, yamllint, shellcheck,
+#                                     packer-validate, gitleaks)
+#   config-validate.yml -> validate stage (conflict-check, packer-fmt-check)
+#   molecule.yml       -> test stage (molecule tests for ssh and firewall roles)
+#   security-scan.yml  -> scan stage (trivy CVE scan, collections audit)
+#   packer-build.yml   -> build stage (Linode and Hetzner golden image builds)
+#
+# GitLab CI feature mapping (what replaces what):
+#
+#   GitHub Actions feature          GitLab CI equivalent
+#   --------------------------      -----------------------------------
+#   on: schedule (cron)             Pipeline schedules (Settings -> CI/CD
+#                                     -> Pipeline schedules in the GitLab UI)
+#   secrets.LINODE_TOKEN            CI/CD variables (Settings -> CI/CD
+#                                     -> Variables: $LINODE_TOKEN, $HCLOUD_TOKEN)
+#   secrets.GITLEAKS_LICENSE        CI/CD variable $GITLEAKS_LICENSE (masked)
+#   SARIF upload to Security tab    GitLab security report artifact
+#                                     (artifacts: reports: container_scanning:)
+#   actions/cache@v4                cache: directive with key/paths
+#   strategy.matrix                 parallel: matrix:
+#   continue-on-error: true         allow_failure: true
+#   concurrency: cancel-in-progress interruptible: true + auto_cancel pipeline
+#                                     strategy (Settings -> CI/CD -> General)
+#
+# Manual setup required:
+#
+#   1. Pipeline schedules — create a weekly schedule (Monday 06:00 UTC) in the
+#      GitLab UI at: Settings -> CI/CD -> Pipeline schedules. Set the cron
+#      expression to "0 6 * * 1". This triggers the scan stage jobs.
+#
+#   2. CI/CD variables — add these masked/protected variables at:
+#      Settings -> CI/CD -> Variables:
+#        - LINODE_TOKEN   (masked, protected) — Linode API token for Packer builds
+#        - HCLOUD_TOKEN   (masked, protected) — Hetzner Cloud API token
+#        - GITLEAKS_LICENSE (masked, optional) — required for private repos only
+#
+#   3. Container registry — ensure the project's container registry is enabled
+#      if you want to store built images there.
+#
+#   4. Auto-cancel redundant pipelines — enable in Settings -> CI/CD ->
+#      General pipelines -> Auto-cancel redundant pipelines, to replicate
+#      GitHub's concurrency/cancel-in-progress behavior for Packer builds.
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# Pipeline stages — execution order mirrors the GitHub Actions workflow
+# dependency chain: lint first (fast, cheap), then validate, then test
+# (slower, uses Docker), then scan (scheduled), then build (creates cloud
+# resources, most expensive).
+# ---------------------------------------------------------------------------
+stages:
+  - lint
+  - validate
+  - test
+  - scan
+  - build
+
+# ---------------------------------------------------------------------------
+# Default settings applied to all jobs unless overridden.
+# ---------------------------------------------------------------------------
+default:
+  image: python:3-slim
+
+# ---------------------------------------------------------------------------
+# Global pip cache — shared across all jobs that install Python packages.
+# The cache key is per-branch so that MR branches do not pollute main's cache.
+# ---------------------------------------------------------------------------
+.pip-cache: &pip-cache
+  cache:
+    key: pip-${CI_COMMIT_REF_SLUG}
+    paths:
+      - .cache/pip
+    policy: pull-push
+
+# =============================================================================
+# STAGE: lint
+# =============================================================================
+# WHY LINT RUNS ON EVERY MR:
+#   Style, correctness, and secret issues are cheapest to fix before they merge.
+#   Fixing a leaked secret after it reaches the main branch requires key rotation,
+#   history rewriting, and notifying affected users. Catching it in an MR costs
+#   one conversation. The same economics apply to ansible-lint violations that
+#   indicate risky patterns (risky-file-permissions, no-changed-when) — they are
+#   trivially fixable in an MR and expensive to diagnose in production.
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# Job: ansible-lint (safety profile)
+#
+# Uses the 'safety' profile (see .ansible-lint) which catches risky patterns
+# without pure style noise. Style rules are warnings only — they appear in
+# output but do not fail the job. The Galaxy collection install is required
+# because ansible-lint resolves collection-qualified module names.
+# ---------------------------------------------------------------------------
+ansible-lint:
+  stage: lint
+  <<: *pip-cache
+  variables:
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  before_script:
+    - pip install ansible ansible-lint
+    - ansible-galaxy collection install -r requirements.yml
+  script:
+    - ansible-lint
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+
+# ---------------------------------------------------------------------------
+# Job: yamllint
+#
+# Validates YAML structure across all files in the repository using the
+# configuration in .yamllint.yml . Line-length violations are warnings;
+# structural issues (bad indentation, missing document-start) are errors.
+# ---------------------------------------------------------------------------
+yamllint:
+  stage: lint
+  <<: *pip-cache
+  variables:
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  before_script:
+    - pip install yamllint
+  script:
+    - yamllint .
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+
+# ---------------------------------------------------------------------------
+# Job: shellcheck (packer scripts)
+#
+# Static analysis for bash scripts in packer/scripts/. shellcheck catches
+# common shell scripting errors: unquoted variables, missing exit code checks,
+# usage of deprecated constructs, and patterns that behave differently across
+# shells. All scripts in this project use #!/usr/bin/env bash and set -euo pipefail.
+# ---------------------------------------------------------------------------
+shellcheck:
+  stage: lint
+  image: ubuntu:latest
+  before_script:
+    - apt-get update && apt-get install -y shellcheck
+  script:
+    - shellcheck packer/scripts/*.sh
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+
+# ---------------------------------------------------------------------------
+# Job: packer-validate (all platforms)
+#
+# Validates HCL syntax and variable bindings for all six Packer build files.
+# `packer validate` checks syntax and ensures all required variables are
+# provided — it does NOT create any cloud resources, so it is safe and cheap
+# to run on every MR.
+#
+# CI placeholder values are used for all sensitive variables (API tokens,
+# passwords). Packer validates the variable types and HCL structure without
+# attempting to authenticate against any cloud provider.
+#
+# Platforms validated: linode, hetzner, proxmox, vsphere, virtualbox, hyperv
+# (matching packer/builds/*.pkr.hcl)
+# ---------------------------------------------------------------------------
+packer-validate:
+  stage: lint
+  image: hashicorp/packer:1.11
+  script:
+    # Linode
+    - packer init packer/builds/linode.pkr.hcl
+    - packer validate
+        -var "linode_token=ci-placeholder"
+        -var "os_family=debian"
+        packer/builds/linode.pkr.hcl
+    # Hetzner
+    - packer init packer/builds/hetzner.pkr.hcl
+    - packer validate
+        -var "hcloud_token=ci-placeholder"
+        -var "os_family=debian"
+        packer/builds/hetzner.pkr.hcl
+    # Proxmox
+    - packer init packer/builds/proxmox.pkr.hcl
+    - packer validate
+        -var "proxmox_password=ci-placeholder"
+        -var "os_family=debian"
+        packer/builds/proxmox.pkr.hcl
+    # vSphere
+    - packer init packer/builds/vsphere.pkr.hcl
+    - packer validate
+        -var "vsphere_password=ci-placeholder"
+        -var "os_family=debian"
+        packer/builds/vsphere.pkr.hcl
+    # VirtualBox
+    - packer init packer/builds/virtualbox.pkr.hcl
+    - packer validate
+        -var "os_family=debian"
+        packer/builds/virtualbox.pkr.hcl
+    # Hyper-V
+    - packer init packer/builds/hyperv.pkr.hcl
+    - packer validate
+        -var "os_family=debian"
+        packer/builds/hyperv.pkr.hcl
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+
+# ---------------------------------------------------------------------------
+# Job: gitleaks secret scan
+#
+# Full git history scan for secrets using gitleaks and .gitleaks.toml .
+# GIT_DEPTH: 0 ensures the full commit history is available — a shallow
+# clone would miss secrets introduced in earlier commits that were not
+# removed in subsequent ones.
+#
+# The free gitleaks tier works without a license for public repositories.
+# For private repositories, add GITLEAKS_LICENSE as a CI/CD variable.
+# ---------------------------------------------------------------------------
+gitleaks:
+  stage: lint
+  image:
+    name: zricethezav/gitleaks:latest
+    entrypoint: [""]
+  variables:
+    # Full history required: gitleaks scans all commits, not just HEAD.
+    # A shallow clone (the default) would miss secrets in older commits.
+    GIT_DEPTH: 0
+  script:
+    - gitleaks detect --source . --config .gitleaks.toml --verbose
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+
+# =============================================================================
+# STAGE: validate
+# =============================================================================
+# WHY THESE CHECKS EXIST:
+#   conflict-check catches issues in the configuration that would be present on
+#   the operator's machine — catching them pre-merge is the goal.
+#   packer-fmt failures are a developer workflow issue; the fix belongs in the MR.
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# Job: conflict-check
+#
+# Loads group_vars/all/*.yml and runs the conflict detection rules in
+# ci/conflict-check/check_conflicts.py . Exits 1 (fails CI) if any ERROR or
+# CRITICAL findings exist. WARNING and INFO are printed but do not fail the job.
+#
+# The defaults in group_vars/all/ are intentionally set to safe values (most
+# features disabled, placeholder admin user). This check verifies that the
+# feature flag combinations in the repository are consistent — a developer
+# enabling cloudflared without BunkerWeb in an MR would be caught here.
+# ---------------------------------------------------------------------------
+conflict-check:
+  stage: validate
+  <<: *pip-cache
+  variables:
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  before_script:
+    - pip install pyyaml
+  script:
+    - python3 ci/conflict-check/check_conflicts.py --vars-dir group_vars/all
+    # Exit code 1 if any ERROR or CRITICAL findings. The script prints
+    # human-readable findings with remediation guidance to stdout.
+    # On failure, the output in the pipeline log explains exactly what
+    # configuration change is needed and why.
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - group_vars/**
+        - roles/**
+        - playbook.yml
+        - packer/**
+        - ci/**
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+
+# ---------------------------------------------------------------------------
+# Job: packer-fmt-check
+#
+# `packer fmt --check` exits non-zero if any HCL file needs formatting.
+# `--diff` prints the diff so the developer can see exactly what needs to
+# change without running packer fmt locally.
+#
+# Formatted HCL files are required for readability and consistency.
+# packer fmt applies the canonical Packer HCL style (2-space indentation,
+# aligned equals signs in attribute blocks).
+# ---------------------------------------------------------------------------
+packer-fmt-check:
+  stage: validate
+  image: hashicorp/packer:1.11
+  script:
+    - packer fmt --check --diff packer/
+    # --check: exit non-zero if any file needs formatting (CI gate)
+    # --diff:  print the diff so the developer knows what to fix
+    # Fix locally with: packer fmt packer/
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - group_vars/**
+        - roles/**
+        - playbook.yml
+        - packer/**
+        - ci/**
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+
+# =============================================================================
+# STAGE: test
+# =============================================================================
+# WHY MOLECULE:
+#   Unit testing individual roles catches regressions before a full playbook
+#   run against a real server is possible. The ssh and firewall roles are the
+#   highest-priority roles to test because:
+#     - A broken ssh role can produce a valid-looking but functionally broken
+#       sshd_config (e.g. wrong port, weak ciphers), leaving the server
+#       silently misconfigured.
+#     - A broken firewall role can leave ports open (missing deny) or locked
+#       out (SSH not opened before UFW enable). Either is a security regression.
+#
+# DOCKER IMAGES:
+#   geerlingguy/docker-*-ansible images are purpose-built for Ansible testing
+#   inside Docker. They include Python, systemd, and sudo pre-installed.
+#   privileged: true and the cgroup volume mount (in molecule.yml) allow systemd
+#   to manage services inside the container — required for `systemctl status sshd`.
+#
+# The parallel: matrix: runs all roles even if one fails (GitLab default), so
+# you see all breakage in one CI run rather than iterating one at a time.
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# Job: molecule tests (ssh and firewall roles)
+# ---------------------------------------------------------------------------
+molecule:
+  stage: test
+  image: python:3-slim
+  <<: *pip-cache
+  variables:
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+    ANSIBLE_FORCE_COLOR: "1"
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+  services:
+    # Molecule needs a Docker daemon to create test containers.
+    # GitLab CI provides this via the Docker-in-Docker service.
+    - docker:dind
+  parallel:
+    matrix:
+      - ROLE: [ssh, firewall]
+  before_script:
+    - pip install ansible molecule "molecule-plugins[docker]" docker
+    - ansible-galaxy collection install -r requirements.yml
+  script:
+    # working directory set to the molecule scenario dir for each role.
+    # ANSIBLE_ROLES_PATH tells Ansible where to find roles/ so the converge
+    # playbook can reference role: ssh and role: firewall by short name.
+    # ANSIBLE_COLLECTIONS_PATH ensures collections installed in the previous
+    # step are found regardless of the working directory change.
+    - cd molecule/${ROLE}
+    - >-
+      ANSIBLE_ROLES_PATH=${CI_PROJECT_DIR}/roles
+      ANSIBLE_COLLECTIONS_PATH=~/.ansible/collections
+      molecule test
+    # molecule test runs: dependency -> create -> converge -> verify -> destroy
+    # If converge or verify fails, destroy still runs to clean up containers.
+  allow_failure: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+
+# =============================================================================
+# STAGE: scan
+# =============================================================================
+# WHY WEEKLY CVE SCANNING:
+#   A container image or Ansible collection that was safe when first deployed
+#   can become vulnerable later as new CVEs are published. Weekly scanning
+#   catches this window — a vulnerability published on Tuesday is found by the
+#   following Monday scan rather than waiting for the next time a developer
+#   manually audits the dependency list.
+#
+# NOTE ON SCHEDULING:
+#   GitLab pipeline schedules are configured in the UI, not in YAML.
+#   Create a weekly schedule at: Settings -> CI/CD -> Pipeline schedules
+#   Cron expression: "0 6 * * 1" (Monday 06:00 UTC)
+#   The $CI_PIPELINE_SOURCE == "schedule" rule below ensures these jobs
+#   only run on scheduled pipelines and on pushes to main that touch
+#   relevant paths.
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# Job: trivy-scan
+#
+# Scans pinned container images used by this playbook for CRITICAL and HIGH
+# severity CVEs using Aqua Security's Trivy scanner.
+#
+# Images scanned: BunkerWeb (the only container image managed by this playbook).
+# Additional images can be added to the parallel matrix as more features use
+# containers.
+#
+# GitLab security reports: unlike GitHub's SARIF upload to the Security tab,
+# GitLab uses its own security report format. Trivy outputs JSON which is
+# collected as a container_scanning artifact and appears in the pipeline's
+# Security tab and in MR security widgets.
+# ---------------------------------------------------------------------------
+trivy-scan:
+  stage: scan
+  image:
+    name: aquasec/trivy:latest
+    entrypoint: [""]
+  parallel:
+    matrix:
+      - IMAGE:
+          - "bunkerity/bunkerweb:1.6"
+          # Add additional images here as more features use managed containers.
+          # Format: "registry/image:tag" — use pinned tags for reproducibility.
+  script:
+    # Only alert on CRITICAL and HIGH — MEDIUM/LOW are reported in a
+    # separate weekly digest to avoid alert fatigue in the Security tab.
+    - trivy image
+        --severity CRITICAL,HIGH
+        --format json
+        --output trivy-results.json
+        "${IMAGE}"
+    # exit-code 0 (default) — do not fail the job on findings; upload them
+    # as artifacts instead. Findings appear in the pipeline Security tab
+    # where they can be triaged.
+  artifacts:
+    paths:
+      - trivy-results.json
+    reports:
+      # GitLab parses this as a container scanning report and displays
+      # findings in the pipeline Security tab and MR security widgets.
+      container_scanning: trivy-results.json
+    when: always
+  allow_failure: true
+  rules:
+    # Run on the weekly schedule (configured in GitLab UI, not YAML)
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+    # Run on push to main when dependency or BunkerWeb files change
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+      changes:
+        - requirements.yml
+        - roles/bunkerweb/**
+
+# ---------------------------------------------------------------------------
+# Job: ansible-collections-audit
+#
+# Checks that installed Ansible Galaxy collections satisfy the minimum version
+# constraints in requirements.yml , and warns if a newer major version is
+# available (indicating a potential breaking change or security fix).
+#
+# This is an informational job — it does not fail CI on version differences
+# because major version updates require manual testing. The output is visible
+# in the pipeline log for a developer to review during the weekly scan.
+# ---------------------------------------------------------------------------
+ansible-collections-audit:
+  stage: scan
+  <<: *pip-cache
+  variables:
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  before_script:
+    - pip install ansible pyyaml
+    - ansible-galaxy collection install -r requirements.yml
+  script:
+    - |
+      echo "=== Installed Ansible Galaxy collections ==="
+      python3 <<'PYEOF'
+      import json, sys, subprocess
+
+      # Read installed collections
+      raw = subprocess.check_output(
+        ["ansible-galaxy", "collection", "list", "--format", "json"],
+        text=True,
+      )
+      # ansible-galaxy list --format json outputs a dict of path -> {name: version}
+      installed = {}
+      data = json.loads(raw)
+      for path_collections in data.values():
+          for fqcn, info in path_collections.items():
+              installed[fqcn] = info.get("version", "unknown")
+
+      # Read requirements.yml to get minimum version constraints
+      import yaml
+      with open("requirements.yml") as f:
+          reqs = yaml.safe_load(f)
+
+      print(f"{'Collection':<40} {'Installed':<15} {'Required':<15} Status")
+      print("-" * 80)
+
+      has_outdated = False
+      for req in reqs.get("collections", []):
+          name = req["name"]
+          required = req.get("version", "any")
+          inst_ver = installed.get(name, "NOT INSTALLED")
+
+          status = "OK"
+          if inst_ver == "NOT INSTALLED":
+              status = "MISSING"
+              has_outdated = True
+          elif required.startswith(">="):
+              min_ver = required[2:]
+              # Simple string comparison — good enough for semver major.minor.patch
+              if inst_ver == min_ver:
+                  status = "AT MINIMUM — check for updates"
+          print(f"{name:<40} {inst_ver:<15} {required:<15} {status}")
+
+      print("")
+      if has_outdated:
+          print("WARNING: Some collections are missing. Run:")
+          print("  ansible-galaxy collection install -r requirements.yml")
+      else:
+          print("All required collections are installed.")
+      PYEOF
+  allow_failure: true
+  rules:
+    # Run on the weekly schedule (configured in GitLab UI, not YAML)
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+    # Run on push to main when dependency files change
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+      changes:
+        - requirements.yml
+        - roles/bunkerweb/**
+
+# =============================================================================
+# STAGE: build
+# =============================================================================
+# Packer golden image builds — triggered when bootstrap roles or their
+# configuration change, ensuring the golden image always reflects the
+# current state of the playbook.
+#
+# INCLUDED PLATFORMS: Linode and Hetzner Cloud (cloud platforms with
+# straightforward API authentication — no ISO or local hypervisor required).
+#
+# NOT INCLUDED (and why):
+#   VirtualBox — requires a local hypervisor; GitLab shared runners do not
+#                support VirtualBox's kernel modules.
+#   Hyper-V    — Windows-only; requires a self-hosted Windows runner.
+#   Proxmox    — requires a self-hosted runner with network access to the
+#                Proxmox API and HTTP server reachability from the build VM.
+#   vSphere    — requires a self-hosted runner inside the vSphere network.
+#
+# To use Proxmox or vSphere in CI, register a self-hosted runner on a machine
+# inside the target network and change `tags:` to match the runner's tags.
+#
+# INTERRUPTIBLE: set to true so that GitLab's auto-cancel feature (configured
+# in Settings -> CI/CD) can cancel in-progress builds when a new push arrives,
+# avoiding billing for builds that will be superseded immediately.
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# Job: Linode golden image build
+#
+# The LINODE_TOKEN CI/CD variable must be added at:
+# Settings -> CI/CD -> Variables (masked, protected)
+# ---------------------------------------------------------------------------
+build-linode:
+  stage: build
+  image: python:3-slim
+  <<: *pip-cache
+  interruptible: true
+  variables:
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  before_script:
+    # Install Packer
+    - apt-get update && apt-get install -y wget unzip
+    - wget -q https://releases.hashicorp.com/packer/1.11.2/packer_1.11.2_linux_amd64.zip
+    - unzip packer_1.11.2_linux_amd64.zip -d /usr/local/bin/
+    - rm packer_1.11.2_linux_amd64.zip
+    # Install Ansible
+    - pip install ansible
+    - ansible-galaxy collection install -r requirements.yml
+  script:
+    - packer init packer/builds/linode.pkr.hcl
+    # validate checks HCL syntax and variable bindings but does not
+    # create any cloud resources
+    - packer validate
+        -var "linode_token=${LINODE_TOKEN}"
+        -var "os_family=debian"
+        packer/builds/linode.pkr.hcl
+    - packer build
+        -var "linode_token=${LINODE_TOKEN}"
+        -var "image_tag=${CI_COMMIT_SHA}"
+        -var "os_family=debian"
+        -var "linode_image=linode/debian12"
+        -var "linode_region=us-east"
+        packer/builds/linode.pkr.hcl
+  rules:
+    # Only build on push to main when bootstrap-related files change
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+      changes:
+        - packer/**
+        - roles/base/**
+        - roles/users/**
+        - roles/ssh/**
+        - roles/firewall/**
+    # Allow manual trigger from the GitLab UI (replaces workflow_dispatch)
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+      when: manual
+
+# ---------------------------------------------------------------------------
+# Job: Hetzner Cloud golden image build
+#
+# The HCLOUD_TOKEN CI/CD variable must be added at:
+# Settings -> CI/CD -> Variables (masked, protected)
+# ---------------------------------------------------------------------------
+build-hetzner:
+  stage: build
+  image: python:3-slim
+  <<: *pip-cache
+  interruptible: true
+  variables:
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  before_script:
+    # Install Packer
+    - apt-get update && apt-get install -y wget unzip
+    - wget -q https://releases.hashicorp.com/packer/1.11.2/packer_1.11.2_linux_amd64.zip
+    - unzip packer_1.11.2_linux_amd64.zip -d /usr/local/bin/
+    - rm packer_1.11.2_linux_amd64.zip
+    # Install Ansible
+    - pip install ansible
+    - ansible-galaxy collection install -r requirements.yml
+  script:
+    - packer init packer/builds/hetzner.pkr.hcl
+    - packer validate
+        -var "hcloud_token=${HCLOUD_TOKEN}"
+        -var "os_family=debian"
+        packer/builds/hetzner.pkr.hcl
+    - packer build
+        -var "hcloud_token=${HCLOUD_TOKEN}"
+        -var "image_tag=${CI_COMMIT_SHA}"
+        -var "os_family=debian"
+        -var "hcloud_base_image=debian-12"
+        -var "hcloud_location=nbg1"
+        packer/builds/hetzner.pkr.hcl
+  rules:
+    # Only build on push to main when bootstrap-related files change
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+      changes:
+        - packer/**
+        - roles/base/**
+        - roles/users/**
+        - roles/ssh/**
+        - roles/firewall/**
+    # Allow manual trigger from the GitLab UI (replaces workflow_dispatch)
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+      when: manual
