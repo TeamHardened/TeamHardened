@@ -129,6 +129,27 @@
     _sudo_group: "{{ 'sudo' if ansible_os_family == 'Debian' else 'wheel' }}"
 
 # =============================================================================
+# Dev server warning
+# When unsafe_dev_server: true is set in inventory, project-admins gain docker group
+# membership and writable compose files — both of which are root-equivalent.
+# This warning ensures the operator is aware of the security trade-off.
+# =============================================================================
+
+- name: "WARNING: unsafe_dev_server=true — project-admins will have root-equivalent docker access"
+  ansible.builtin.debug:
+    msg:
+      - "╔══════════════════════════════════════════════════════════════════╗"
+      - "║  WARNING: unsafe_dev_server is TRUE on {{ inventory_hostname }}"
+      - "║"
+      - "║  Project-admins on this host will receive:"
+      - "║    • Docker group membership (root-equivalent host access)"
+      - "║    • Write access to docker-compose.yml files"
+      - "║"
+      - "║  DO NOT enable unsafe_dev_server on production hosts."
+      - "╚══════════════════════════════════════════════════════════════════╝"
+  when: unsafe_dev_server | default(false) | bool
+
+# =============================================================================
 # Per-project groups
 # Created for each docker_projects entry that declares project_admins.
 # These groups scope file access and sudo rules to specific projects.
@@ -291,6 +312,29 @@
     group: root
     mode: "0440"    # sudoers files must be read-only, no world access
     validate: "visudo -cf %s"
+
+# =============================================================================
+# Project-admin notification infrastructure
+# A JSON mapping of project names to project-admin email addresses and a
+# helper script that reads it. Used by the docker role's service failure
+# handler, auto-update rollback alerts, and CVE scan per-project alerts.
+# =============================================================================
+
+- name: Deploy project-admins email mapping
+  ansible.builtin.template:
+    src: project-admins.json.j2
+    dest: /etc/project-admins.json
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Deploy project-admin notification helper script
+  ansible.builtin.template:
+    src: notify-project-admins.sh.j2
+    dest: /usr/local/sbin/notify-project-admins.sh
+    owner: root
+    group: root
+    mode: "0750"
 
 # =============================================================================
 # Shell profile

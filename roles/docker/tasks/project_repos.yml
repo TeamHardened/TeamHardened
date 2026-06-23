@@ -135,11 +135,15 @@
     label: "{{ item.name }}"
   when: _projects_with_admins | length > 0
 
-# Compose files are root-owned and read-only to group members. A project-admin
-# who can edit a compose file can mount the host filesystem, run privileged
-# containers, or bind to any port — making compose file writes equivalent to
-# root access. Changes to compose files must go through git, reviewed and
-# merged by a superuser.
+# On production hosts, compose files are root-owned and read-only to group
+# members. A project-admin who can edit a compose file can mount the host
+# filesystem, run privileged containers, or bind to any port — making
+# compose file writes equivalent to root access. Changes to compose files
+# must go through git, reviewed and merged by a superuser.
+#
+# On dev servers (unsafe_dev_server: true), this lockdown is skipped — project-admins
+# need to edit compose files as part of their development workflow. The dev
+# server login banner and Ansible warning make this trade-off explicit.
 - name: Protect compose files as root-owned read-only in scoped projects
   ansible.builtin.file:
     path: "{{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }}"
@@ -149,4 +153,6 @@
   loop: "{{ _projects_with_admins }}"
   loop_control:
     label: "{{ item.name }}"
-  when: _projects_with_admins | length > 0
+  when:
+    - _projects_with_admins | length > 0
+    - not (unsafe_dev_server | default(false) | bool)

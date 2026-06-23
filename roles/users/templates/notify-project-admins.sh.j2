@@ -1,0 +1,54 @@
+#!/bin/bash
+# /usr/local/sbin/notify-project-admins.sh
+# Managed by Ansible (users role) — do not edit manually.
+#
+# Sends an email to the project-admins assigned to a docker project.
+# Reads /etc/project-admins.json (rendered by the users role) to resolve
+# project name → email addresses.
+#
+# Usage: notify-project-admins.sh <project-name> <subject>
+#   The message body is read from stdin.
+#   If the project has no project_admins, the message is silently discarded.
+#
+# Examples:
+#   echo "Service crashed" | notify-project-admins.sh wordpress "Service failure"
+#   journalctl -u docker-project-wordpress -n50 | notify-project-admins.sh wordpress "Service failure"
+
+set -euo pipefail
+
+PROJECT_NAME="${1:-}"
+SUBJECT="${2:-}"
+FROM_EMAIL="{{ from_email }}"
+SUBJECT_PREFIX="{{ alert_email_subject_prefix }}"
+ADMINS_FILE="/etc/project-admins.json"
+
+if [[ -z "$PROJECT_NAME" || -z "$SUBJECT" ]]; then
+    echo "Usage: $0 <project-name> <subject>" >&2
+    exit 1
+fi
+
+if [[ ! -f "$ADMINS_FILE" ]]; then
+    exit 0
+fi
+
+BODY=$(cat)
+
+EMAILS=$(python3 -c "
+import json, sys
+try:
+    with open('$ADMINS_FILE') as f:
+        data = json.load(f)
+    emails = data.get('$PROJECT_NAME', [])
+    print(' '.join(emails))
+except Exception:
+    pass
+" 2>/dev/null)
+
+if [[ -z "$EMAILS" ]]; then
+    exit 0
+fi
+
+for addr in $EMAILS; do
+    printf '%s\n' "$BODY" \
+        | mail -s "${SUBJECT_PREFIX} ${SUBJECT}" -a "From: $FROM_EMAIL" "$addr" 2>/dev/null || true
+done

@@ -28,3 +28,22 @@ if id -Gn 2>/dev/null | grep -qw "{{ admin_group }}"; then
     export HISTFILESIZE=20000
 
 fi
+{% if unsafe_dev_server | default(false) | bool %}
+
+# =============================================================================
+# DEV SERVER WARNING
+# Displayed on every login to ensure no one mistakes this for production.
+# =============================================================================
+printf '\n\033[1;33m'
+printf '  ╔══════════════════════════════════════════════════════════════╗\n'
+printf '  ║              ⚠  DEVELOPMENT SERVER  ⚠                      ║\n'
+printf '  ║                                                            ║\n'
+printf '  ║  This host has relaxed security for development use.       ║\n'
+printf '  ║  Project-admins have docker group access (root-equivalent) ║\n'
+printf '  ║  and can edit docker-compose.yml files directly.           ║\n'
+printf '  ║                                                            ║\n'
+printf '  ║  All activity is logged. Do not store production secrets   ║\n'
+printf '  ║  or data on this host.                                     ║\n'
+printf '  ╚══════════════════════════════════════════════════════════════╝\n'
+printf '\033[0m\n'
+{% endif %}

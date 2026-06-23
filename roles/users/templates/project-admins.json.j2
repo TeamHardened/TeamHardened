@@ -1,0 +1,17 @@
+{# Rendered by the users role. Maps project names to project-admin emails. #}
+{# Read by /usr/local/sbin/notify-project-admins.sh to route alerts.    #}
+{%- set mapping = {} -%}
+{%- for project in docker_projects | default([]) -%}
+  {%- set emails = [] -%}
+  {%- for username in project.project_admins | default([]) -%}
+    {%- for user in admin_users -%}
+      {%- if user.name == username and user.email is defined and user.email and not (user.suspended | default(false)) -%}
+        {%- set _ = emails.append(user.email) -%}
+      {%- endif -%}
+    {%- endfor -%}
+  {%- endfor -%}
+  {%- if emails | length > 0 -%}
+    {%- set _ = mapping.update({project.name: emails}) -%}
+  {%- endif -%}
+{%- endfor -%}
+{{ mapping | to_nice_json }}

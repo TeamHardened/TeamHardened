@@ -87,15 +87,38 @@ Project-admins cannot:
 - Edit compose files (root-owned, read-only to group)
 - Access other projects' directories
 
-| | Superuser | Project-admin |
-|---|---|---|
-| SSH login | yes | yes |
-| Unrestricted sudo | yes | no |
-| Docker socket | yes | no |
-| All project directories | yes | assigned only |
-| Edit compose files | yes | no (root-owned `0644`) |
-| Edit `.env` / config | yes | assigned projects only |
-| Scoped systemctl sudo | not needed | assigned services only |
+| | Superuser | Project-admin (production) | Project-admin (dev server) |
+|---|---|---|---|
+| SSH login | yes | yes | yes |
+| Unrestricted sudo | yes | no | no |
+| Docker socket | yes | no | **yes** |
+| All project directories | yes | assigned only | assigned only |
+| Edit compose files | yes | no (root-owned `0644`) | **yes** (group-writable) |
+| Edit `.env` / config | yes | assigned projects only | assigned projects only |
+| Scoped systemctl sudo | not needed | assigned services only | not needed (has docker group) |
+| Run `docker compose` directly | yes | no | **yes** |
+| Git pull/push in project dir | yes | yes | yes |
+
+## Dev servers
+
+When `unsafe_dev_server=true` is set in the inventory for a host, the project-admin role is relaxed:
+
+- **Docker group membership** is granted to project-admins (root-equivalent access)
+- **Compose files** remain group-writable instead of being locked to root
+- **A login banner** warns every user that this is a development host
+
+All other hardening (firewall, auditd, IDS, SSH config, sysctl) runs identically. The only difference is that project-admins can build, run, and edit containers for their assigned projects.
+
+**Do not set `unsafe_dev_server=true` on production hosts.** Docker group membership allows any member to run `docker run -v /:/host --privileged` and gain unrestricted root access to the host filesystem. This is intentional on dev servers where the trade-off is acceptable; it is not acceptable in production.
+
+```ini
+# inventory/hosts.ini
+[unsafe_dev_servers]
+dev1.example.com  ansible_port=22  unsafe_dev_server=true
+
+[prod_servers]
+prod1.example.com  ansible_port=2222
+```
 
 ## Bootstrap safety
 

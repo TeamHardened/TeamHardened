@@ -200,8 +200,8 @@
 
 # Superusers need docker group membership to run Docker commands without
 # sudo. Membership in the docker group is equivalent to root access on the
-# host — project-admins are excluded and manage their projects exclusively
-# through scoped systemctl sudo rules.
+# host — on production hosts, project-admins are excluded and manage their
+# projects exclusively through scoped systemctl sudo rules.
 # Falls back to admin_users if the users role has not run (e.g. --tags docker).
 - name: Add superusers to docker group
   ansible.builtin.user:
@@ -211,6 +211,22 @@
   loop: "{{ _superusers | default(admin_users) }}"
   loop_control:
     label: "{{ item.name }}"
+
+# On dev servers (unsafe_dev_server: true in inventory), project-admins also get
+# docker group membership so they can run docker compose and build images
+# directly without sudo. This is root-equivalent access — it is intentional
+# on dev servers and must never be enabled on production hosts.
+- name: Add project-admins to docker group (dev server only)
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    groups: docker
+    append: true
+  loop: "{{ _project_admins | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when:
+    - unsafe_dev_server | default(false) | bool
+    - _project_admins | default([]) | length > 0
 
 # =============================================================================
 # Mode-specific configuration

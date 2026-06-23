@@ -63,6 +63,18 @@
     enabled: true
     daemon_reload: true
 
+# Instantiated template unit triggered by OnFailure= on project services.
+# Sends the failed service's journal output to the global alert email and
+# to the project's project-admins.
+- name: Deploy docker-project-notify@ systemd template unit
+  ansible.builtin.template:
+    src: docker-project-notify@.service.j2
+    dest: /etc/systemd/system/docker-project-notify@.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
 # Each project gets a dedicated systemd service. On boot it pulls the latest
 # image and starts the stack. ExecStop brings the stack down cleanly on shutdown.
 - name: Create systemd service for each docker project

@@ -29,6 +29,13 @@ send_email() {
     printf '%s\n' "$body" | mail -s "$subject" -a "From: $FROM_EMAIL" "$ALERT_EMAIL" 2>/dev/null || true
 }
 
+notify_project() {
+    local project_name="$1"
+    local subject="$2"
+    local body="$3"
+    printf '%s\n' "$body" | /usr/local/sbin/notify-project-admins.sh "$project_name" "$subject" 2>/dev/null || true
+}
+
 # =============================================================================
 # get_services_in_order <compose_file>
 #
@@ -366,10 +373,15 @@ update_project() {
         else
             # Health check failed — roll back this service only
             log "    HEALTH CHECK FAILED for $service — initiating per-service rollback"
+            local rollback_msg
+            rollback_msg=$(printf 'Health check FAILED for service %s in project %s after image update.\nRolling back this service only.\nFailed digest: %s\nUpdates will pause until upstream publishes a new image.\nTo force retry: rm %s\nTime: %s\nServer: %s\nLog: %s\n' \
+                    "$service" "$name" "$digest_after" "$hold_file" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")
             send_email \
                 "{{ alert_email_subject_prefix }} ROLLBACK triggered: $name/$service on $HOSTNAME_FQDN" \
-                "$(printf 'Health check FAILED for service %s in project %s after image update.\nRolling back this service only.\nFailed digest: %s\nUpdates will pause until upstream publishes a new image.\nTo force retry: rm %s\nTime: %s\nServer: %s\nLog: %s\n' \
-                    "$service" "$name" "$digest_after" "$hold_file" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")"
+                "$rollback_msg"
+            notify_project "$name" \
+                "ROLLBACK triggered: $name/$service on $HOSTNAME_FQDN" \
+                "$rollback_msg"
 
             if rollback_service "$name" "$compose_file" "$service"; then
                 # Record the bad digest so future runs skip this image until a
@@ -379,23 +391,38 @@ update_project() {
 
                 if wait_for_service_health "$compose_file" "$service" "$wait_secs"; then
                     log "    $service is healthy after rollback."
+                    local rb_ok_msg
+                    rb_ok_msg=$(printf 'Rollback for service %s in project %s completed. Old image restored.\nUpdates paused until upstream publishes a fix (resumes automatically).\nTo force retry: rm %s\nTime: %s\nServer: %s\n' \
+                            "$service" "$name" "$hold_file" "$(date)" "$HOSTNAME_FQDN")
                     send_email \
                         "{{ alert_email_subject_prefix }} Rollback SUCCESS: $name/$service on $HOSTNAME_FQDN" \
-                        "$(printf 'Rollback for service %s in project %s completed. Old image restored.\nUpdates paused until upstream publishes a fix (resumes automatically).\nTo force retry: rm %s\nTime: %s\nServer: %s\n' \
-                            "$service" "$name" "$hold_file" "$(date)" "$HOSTNAME_FQDN")"
+                        "$rb_ok_msg"
+                    notify_project "$name" \
+                        "Rollback SUCCESS: $name/$service on $HOSTNAME_FQDN" \
+                        "$rb_ok_msg"
                 else
                     log "    CRITICAL: $service in $name unhealthy even after rollback!"
+                    local rb_crit_msg
+                    rb_crit_msg=$(printf 'CRITICAL: Service %s in project %s is unhealthy even after rollback.\nManual intervention required.\nTime: %s\nServer: %s\nLog: %s\n' \
+                            "$service" "$name" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")
                     send_email \
                         "{{ alert_email_subject_prefix }} CRITICAL: $name/$service rollback FAILED on $HOSTNAME_FQDN" \
-                        "$(printf 'CRITICAL: Service %s in project %s is unhealthy even after rollback.\nManual intervention required.\nTime: %s\nServer: %s\nLog: %s\n' \
-                            "$service" "$name" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")"
+                        "$rb_crit_msg"
+                    notify_project "$name" \
+                        "CRITICAL: $name/$service rollback FAILED on $HOSTNAME_FQDN" \
+                        "$rb_crit_msg"
                 fi
             else
                 log "    CRITICAL: Rollback of $service failed!"
+                local rb_fail_msg
+                rb_fail_msg=$(printf 'CRITICAL: Rollback of service %s in project %s failed. Manual intervention required.\nTime: %s\nServer: %s\nLog: %s\n' \
+                        "$service" "$name" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")
                 send_email \
                     "{{ alert_email_subject_prefix }} CRITICAL: $name/$service rollback FAILED on $HOSTNAME_FQDN" \
-                    "$(printf 'CRITICAL: Rollback of service %s in project %s failed. Manual intervention required.\nTime: %s\nServer: %s\nLog: %s\n' \
-                        "$service" "$name" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")"
+                    "$rb_fail_msg"
+                notify_project "$name" \
+                    "CRITICAL: $name/$service rollback FAILED on $HOSTNAME_FQDN" \
+                    "$rb_fail_msg"
             fi
 
             # Abort remaining services — do not update dependents of a broken service
@@ -408,10 +435,15 @@ update_project() {
 
     if [[ "$abort" -eq 0 && "${#updated_services[@]}" -gt 0 ]]; then
         log "  $name fully updated and healthy (services: ${updated_services[*]})"
+        local update_ok_msg
+        update_ok_msg=$(printf 'Project %s updated successfully and is healthy.\nServices updated: %s\nTime: %s\nServer: %s\nLog: %s\n' \
+                "$name" "${updated_services[*]}" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")
         send_email \
             "{{ alert_email_subject_prefix }} Docker update: $name on $HOSTNAME_FQDN" \
-            "$(printf 'Project %s updated successfully and is healthy.\nServices updated: %s\nTime: %s\nServer: %s\nLog: %s\n' \
-                "$name" "${updated_services[*]}" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")"
+            "$update_ok_msg"
+        notify_project "$name" \
+            "Docker update: $name on $HOSTNAME_FQDN" \
+            "$update_ok_msg"
     fi
 }
 
