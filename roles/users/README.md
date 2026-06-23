@@ -4,9 +4,10 @@ Manages the full lifecycle of administrator accounts: creation, SSH key deployme
 
 ## What it does
 
-1. **Creates groups** — `admin_group` and `docker_projects_group` (both created here so they exist during bootstrap, before Docker is installed).
-2. **Validates UIDs** — asserts that every `admin_users` entry has a `uid`, and that no two entries share the same UID. Fails fast before creating anything.
-3. **Creates active accounts** — fixed UID, `/bin/bash` shell, and membership in `admin_group`, `docker_projects_group`, and the OS sudo group (`sudo` on Debian/Ubuntu, `wheel` on RHEL/SUSE).
+1. **Creates groups** — `admin_group`, `docker_projects_group`, and per-project groups (`docker-project-<name>`) for projects that declare `project_admins` .
+2. **Validates** — asserts UIDs are present and unique, role values are valid, and `project_admins` entries reference real `admin_users` names.
+3. **Creates superuser accounts** — fixed UID, `/bin/bash` shell, and membership in `admin_group`, `docker_projects_group`, and the OS sudo group. Superusers get full sudo and docker group membership (added by the docker role).
+4. **Creates project-admin accounts** — fixed UID, `/bin/bash` shell, and membership in `admin_group` (for SSH access) plus per-project groups for each project that lists them. Project-admins do **not** get the docker-projects group, the OS sudo group, or docker group membership.
 4. **Installs SSH keys** — using `exclusive: true`, which removes any key not listed in the playbook. Key rotation takes effect the next time the playbook runs.
 5. **Suspends departing admins** — sets shell to `/sbin/nologin`, locks the password, clears all supplementary groups, and removes `authorized_keys`. The account is preserved (not deleted) to maintain UID-based file ownership in audit logs.
 6. **Locks the root password** — forces all privilege escalation through `sudo`.
@@ -46,7 +47,7 @@ All variables are defined in `group_vars/all/quickstart.yml`.
 
 | Variable | Description |
 |---|---|
-| `admin_users` | List of administrator account definitions. Each entry requires `name`, `uid`, and `ssh_public_key`. Optional: `comment`, `added`, `suspended`, `email`, `alert_level`. |
+| `admin_users` | List of administrator account definitions. Each entry requires `name`, `uid`, and `ssh_public_key`. Optional: `role`, `comment`, `added`, `suspended`, `email`, `alert_level`. |
 | `admin_group` | Name of the Unix group that SSH access is restricted to. Default: `admins`. |
 | `docker_projects_group` | Group for Compose project directory access. Default: `docker-projects`. |
 
@@ -57,11 +58,44 @@ All variables are defined in `group_vars/all/quickstart.yml`.
 | `name` | yes | Unix username |
 | `uid` | yes | Fixed UID in the range 1001–1049. Never change after creation. |
 | `ssh_public_key` | yes | Full public key string (e.g. `ssh-ed25519 AAAA... user@host`) |
+| `role` | no | `superuser` (full sudo + docker access) or `project-admin` (scoped to assigned projects). Default: `superuser`. |
 | `comment` | no | GECOS field — full name or description |
 | `added` | no | ISO date the account was created (`YYYY-MM-DD`). Immutable audit record. |
 | `suspended` | no | ISO date the account was suspended. Presence of any truthy value triggers suspension. |
 | `email` | no | Alert delivery address. Omit to receive no email alerts. |
 | `alert_level` | no | `security` (IDS/malware/FIM alerts) or `all` (security + operational). |
+
+## User roles
+
+### Superuser (default)
+
+Full access to the host. Members of the OS sudo group (`sudo`/`wheel`), the `docker-projects` group, and the `docker` group (added by the docker role). Can run any command via sudo, manage any Docker container directly, and access all project directories.
+
+### Project-admin
+
+Scoped access to assigned Docker Compose projects only. Members of `admin_group` (for SSH login) and per-project groups (`docker-project-<name>`) for each project that lists them in `project_admins` . **Not** in the OS sudo group, **not** in `docker-projects`, and **not** in the `docker` group.
+
+Project-admins can:
+- SSH into the server (key + TOTP, same as superusers)
+- Edit `.env` and config files in their assigned project directories
+- Run `sudo systemctl restart docker-project-<name>.service` for their projects
+- View service logs via `journalctl -u docker-project-<name>.service`
+
+Project-admins cannot:
+- Run arbitrary sudo commands
+- Use the `docker` CLI (no socket access)
+- Edit compose files (root-owned, read-only to group)
+- Access other projects' directories
+
+| | Superuser | Project-admin |
+|---|---|---|
+| SSH login | yes | yes |
+| Unrestricted sudo | yes | no |
+| Docker socket | yes | no |
+| All project directories | yes | assigned only |
+| Edit compose files | yes | no (root-owned `0644`) |
+| Edit `.env` / config | yes | assigned projects only |
+| Scoped systemctl sudo | not needed | assigned services only |
 
 ## Bootstrap safety
 
@@ -76,8 +110,36 @@ Admin accounts must exist before the `ssh` role sets `AllowGroups {{ admin_group
 ## Verification
 
 ```bash
-# Confirm an active account has the expected groups
+# --- Superuser checks ---
+
+# Confirm a superuser has the expected groups (admins, docker-projects, sudo/wheel)
 id alice
+
+# Confirm unrestricted sudo
+sudo -l -U alice              # should show (ALL : ALL) ALL
+
+# --- Project-admin checks ---
+
+# Confirm a project-admin's groups (admins + per-project only, NOT sudo/wheel/docker)
+id bob                        # should show: admins docker-project-wordpress
+
+# Confirm scoped sudo only
+sudo -l -U bob                # should show only systemctl commands for assigned projects
+
+# Confirm project-admin can restart their service
+sudo -u bob sudo systemctl restart docker-project-wordpress.service
+
+# Confirm project-admin CANNOT run arbitrary commands
+sudo -u bob sudo whoami       # should be denied
+
+# Confirm project-admin CANNOT access other projects
+ls /opt/docker-projects/monitoring/.env    # should be permission denied (as bob)
+
+# Confirm compose file is read-only to project-admins
+ls -la /opt/docker-projects/wordpress/docker-compose.yml
+# should be: -rw-r--r-- root root
+
+# --- General checks ---
 
 # Confirm a suspended account cannot log in
 getent passwd former-admin    # shell should be /sbin/nologin

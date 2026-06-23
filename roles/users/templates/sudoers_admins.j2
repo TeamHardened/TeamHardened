@@ -1,22 +1,60 @@
 # /etc/sudoers.d/admins
 # Managed by Ansible — do not edit manually. Changes will be overwritten.
 #
-# Grant full sudo access to the {{ admin_group }} group.
-# PASSWD is required — passwordless sudo (NOPASSWD) is intentionally absent.
-# Requiring a password provides a speed bump that slows down an attacker who
-# has gained shell access with a stolen SSH key but does not know the password.
+# Superusers (members of the OS {{ _sudo_group }} group) get full sudo.
+# Project-admins get scoped sudo for their assigned project services only.
+#
+# PASSWD is required for superusers — the password prompt is a speed bump
+# that slows an attacker who has a stolen SSH key but not the password.
 #
 # All sudo sessions are logged with full I/O capture (commands in, output out).
 # Logs are in /var/log/sudo-io/<username>/ and /var/log/sudo.log.
-# These logs are append-only from the perspective of admins — removing them
-# requires root, which itself generates an audit record.
 
-# Log command input and output for every sudo session
-Defaults:%{{ admin_group }}    log_input
-Defaults:%{{ admin_group }}    log_output
-Defaults:%{{ admin_group }}    logfile=/var/log/sudo.log
-Defaults:%{{ admin_group }}    iolog_dir=/var/log/sudo-io/%{user}
-Defaults:%{{ admin_group }}    log_host
+# =========================================================================
+# Superusers — full sudo via OS sudo group
+# =========================================================================
 
-# Grant full privileges to the admin group
-%{{ admin_group }}    ALL=(ALL:ALL) ALL
+Defaults:%{{ _sudo_group }}    log_input
+Defaults:%{{ _sudo_group }}    log_output
+Defaults:%{{ _sudo_group }}    logfile=/var/log/sudo.log
+Defaults:%{{ _sudo_group }}    iolog_dir=/var/log/sudo-io/%{user}
+Defaults:%{{ _sudo_group }}    log_host
+
+%{{ _sudo_group }}    ALL=(ALL:ALL) ALL
+{% set _pa_names = _project_admins | default([]) | map(attribute='name') | list -%}
+{% set _pa_seen = [] -%}
+{% for project in docker_projects | default([]) -%}
+{%   for username in project.project_admins | default([]) -%}
+{%     if username in _pa_names and username not in _pa_seen -%}
+{%       set _ = _pa_seen.append(username) -%}
+{%     endif -%}
+{%   endfor -%}
+{% endfor -%}
+{% if _pa_seen | length > 0 %}
+
+# =========================================================================
+# Project-admins — scoped sudo for assigned project services only
+#
+# Each project-admin can start, stop, restart, reload, and check the status
+# of their assigned docker-project-<name>.service units. They cannot run
+# arbitrary commands, access the docker socket, or manage other projects.
+#
+# NOPASSWD is used because project-admins are not in the OS sudo group and
+# may not have a local password set (SSH key is their authentication).
+# =========================================================================
+{% for username in _pa_seen %}
+
+Defaults:{{ username }}    log_input
+Defaults:{{ username }}    log_output
+Defaults:{{ username }}    logfile=/var/log/sudo.log
+Defaults:{{ username }}    iolog_dir=/var/log/sudo-io/%{user}
+Defaults:{{ username }}    log_host
+{% endfor %}
+{% for project in docker_projects | default([]) -%}
+{%   for username in project.project_admins | default([]) -%}
+{%     if username in _pa_names %}
+{{ username }}    ALL=(root) NOPASSWD: /usr/bin/systemctl start docker-project-{{ project.name }}.service, /usr/bin/systemctl stop docker-project-{{ project.name }}.service, /usr/bin/systemctl restart docker-project-{{ project.name }}.service, /usr/bin/systemctl reload docker-project-{{ project.name }}.service, /usr/bin/systemctl status docker-project-{{ project.name }}.service
+{%     endif -%}
+{%   endfor -%}
+{% endfor -%}
+{% endif %}

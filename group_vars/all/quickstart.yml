@@ -58,6 +58,14 @@ ssh_port: 22
 # email — alert delivery address for this admin. Omit to receive no email
 #   alerts for this account.
 #
+# role — controls the level of access this admin has on the server.
+#   superuser     — full sudo, docker group membership, access to all docker
+#                   projects. This is the default when role is omitted.
+#   project-admin — scoped access to assigned docker projects only. Can restart
+#                   project services and edit project config files, but cannot
+#                   run arbitrary sudo commands or use the docker CLI directly.
+#                   Must be listed in a project's project_admins to access it.
+#
 # alert_level — controls which alerts are sent to this admin's email address.
 #   Ignored when email is omitted.
 #     security  — security events: intrusion detection, malware, file-integrity
@@ -88,12 +96,22 @@ admin_users:                            # ← CHANGE THIS
     ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... admin1@workstation"
   # - name: admin2
   #   uid: 1002
+  #   role: superuser                      # optional — superuser is the default
   #   comment: "Secondary Administrator"
   #   added: "YYYY-MM-DD"
   #   suspended:
   #   email: "admin2@example.com"
   #   alert_level: security
   #   ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... admin2@workstation"
+  # - name: webdev
+  #   uid: 1004
+  #   role: project-admin                  # scoped — can only manage assigned projects
+  #   comment: "Web Developer"
+  #   added: "YYYY-MM-DD"
+  #   suspended:
+  #   email: "webdev@example.com"
+  #   alert_level: security
+  #   ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... webdev@workstation"
   # - name: former-admin
   #   uid: 1003
   #   comment: "Former Administrator"

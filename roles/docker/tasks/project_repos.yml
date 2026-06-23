@@ -3,6 +3,10 @@
 # Shared: clone project repos and set ownership.
 #
 # Called from mode_compose.yml. The caller supplies `docker_projects`.
+#
+# Projects with project_admins get per-project group ownership so that only
+# assigned project-admins can access the project directory. Projects without
+# project_admins use the blanket docker-projects group (all superusers).
 # =============================================================================
 
 # setgid (02775) means newly created files and subdirectories inherit the
@@ -37,7 +41,27 @@
     label: "{{ item.name }}"
   when: docker_projects | length > 0
 
-- name: Set group ownership on project directories
+# Defensively compute _projects_with_admins if not already set by the users
+# role (e.g. when running --tags docker without --tags users).
+- name: Compute projects with project_admins (if not already set)
+  ansible.builtin.set_fact:
+    _projects_with_admins: >-
+      {{ docker_projects | default([])
+         | selectattr('project_admins', 'defined')
+         | rejectattr('project_admins', 'equalto', [])
+         | list }}
+  when: _projects_with_admins is not defined
+
+- name: Build list of project names with project_admins
+  ansible.builtin.set_fact:
+    _scoped_project_names: "{{ _projects_with_admins | map(attribute='name') | list }}"
+
+# =============================================================================
+# Directory ownership — standard projects (no project_admins)
+# All superusers have access via docker-projects group.
+# =============================================================================
+
+- name: Set group ownership on standard project directories (docker-projects)
   ansible.builtin.file:
     path: "{{ docker_projects_dir }}/{{ item.name }}"
     state: directory
@@ -45,14 +69,11 @@
     group: docker-projects
     mode: "02775"
     recurse: true
-  loop: "{{ docker_projects }}"
+  loop: "{{ docker_projects | rejectattr('name', 'in', _scoped_project_names) | list }}"
   loop_control:
     label: "{{ item.name }}"
-  when: docker_projects | length > 0
 
-# Default ACL ensures group members have rwx on all future files and
-# subdirectories, not just those created by root.
-- name: Set default ACL for docker-projects group on project directories
+- name: Set default ACL for docker-projects group on standard project directories
   ansible.posix.acl:
     path: "{{ docker_projects_dir }}/{{ item.name }}"
     entity: docker-projects
@@ -61,7 +82,71 @@
     recursive: true
     default: true
     state: present
-  loop: "{{ docker_projects }}"
+  loop: "{{ docker_projects | rejectattr('name', 'in', _scoped_project_names) | list }}"
   loop_control:
     label: "{{ item.name }}"
-  when: docker_projects | length > 0
+
+# =============================================================================
+# Directory ownership — scoped projects (have project_admins)
+# Per-project group for project-admins; docker-projects group preserved for
+# superuser access. Compose files are root-owned read-only to prevent
+# project-admins from escalating privileges via compose file edits.
+# =============================================================================
+
+- name: Set group ownership on scoped project directories (per-project group)
+  ansible.builtin.file:
+    path: "{{ docker_projects_dir }}/{{ item.name }}"
+    state: directory
+    owner: root
+    group: "docker-project-{{ item.name }}"
+    mode: "02775"
+    recurse: true
+  loop: "{{ _projects_with_admins }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: _projects_with_admins | length > 0
+
+- name: Set default ACL for per-project group on scoped project directories
+  ansible.posix.acl:
+    path: "{{ docker_projects_dir }}/{{ item.name }}"
+    entity: "docker-project-{{ item.name }}"
+    etype: group
+    permissions: rwx
+    recursive: true
+    default: true
+    state: present
+  loop: "{{ _projects_with_admins }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: _projects_with_admins | length > 0
+
+# Superusers retain access via docker-projects group ACL.
+- name: Preserve docker-projects group ACL on scoped project directories
+  ansible.posix.acl:
+    path: "{{ docker_projects_dir }}/{{ item.name }}"
+    entity: docker-projects
+    etype: group
+    permissions: rwx
+    recursive: true
+    default: true
+    state: present
+  loop: "{{ _projects_with_admins }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: _projects_with_admins | length > 0
+
+# Compose files are root-owned and read-only to group members. A project-admin
+# who can edit a compose file can mount the host filesystem, run privileged
+# containers, or bind to any port — making compose file writes equivalent to
+# root access. Changes to compose files must go through git, reviewed and
+# merged by a superuser.
+- name: Protect compose files as root-owned read-only in scoped projects
+  ansible.builtin.file:
+    path: "{{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ _projects_with_admins }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: _projects_with_admins | length > 0

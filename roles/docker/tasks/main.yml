@@ -198,15 +198,17 @@
     name: docker-projects
     state: present
 
-# Admin users need to be in the docker group to run Docker commands without
-# sudo. Note: membership in the docker group is equivalent to root access
-# on the host — only trusted admins should be listed in admin_users.
-- name: Add admin users to docker group
+# Superusers need docker group membership to run Docker commands without
+# sudo. Membership in the docker group is equivalent to root access on the
+# host — project-admins are excluded and manage their projects exclusively
+# through scoped systemctl sudo rules.
+# Falls back to admin_users if the users role has not run (e.g. --tags docker).
+- name: Add superusers to docker group
   ansible.builtin.user:
     name: "{{ item.name }}"
     groups: docker
     append: true
-  loop: "{{ admin_users }}"
+  loop: "{{ _superusers | default(admin_users) }}"
   loop_control:
     label: "{{ item.name }}"
 

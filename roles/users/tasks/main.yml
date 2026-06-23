@@ -2,10 +2,14 @@
 # =============================================================================
 # Role: users — administrator account lifecycle
 #
+# Two active roles:
+#   superuser     — full sudo, docker group, access to all projects (default)
+#   project-admin — scoped sudo for assigned projects only, no docker group
+#
 # Manages three states for every entry in admin_users:
 #
 #   Active (suspended omitted or false):
-#     - Account exists with fixed UID, login shell, admin group memberships
+#     - Account exists with fixed UID, login shell, role-appropriate groups
 #     - SSH authorized_keys installed in exclusive mode (unlisted keys removed)
 #
 #   Suspended (suspended: true):
@@ -37,10 +41,10 @@
     state: present
 
 # =============================================================================
-# UID validation
-# UIDs must be defined, unique, and never reused. These asserts fail early
-# so the operator knows about a configuration mistake before any accounts
-# are created or modified.
+# Validation
+# UIDs must be defined, unique, and never reused. Role values must be valid.
+# These asserts fail early so the operator knows about a configuration
+# mistake before any accounts are created or modified.
 # =============================================================================
 
 - name: Assert every admin_users entry has a uid field
@@ -63,6 +67,29 @@
       Duplicate UIDs found in admin_users. Each entry must have a unique uid.
       Check group_vars/all.yml for entries sharing the same uid value.
 
+- name: Assert admin_users role field is valid when present
+  ansible.builtin.assert:
+    that: item.role in ['superuser', 'project-admin']
+    fail_msg: >-
+      admin_users entry '{{ item.name }}' has invalid role '{{ item.role }}'.
+      Valid values: superuser, project-admin.
+  loop: "{{ admin_users | selectattr('role', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Assert project_admins entries reference valid admin_users
+  ansible.builtin.assert:
+    that: item.1 in (admin_users | map(attribute='name') | list)
+    fail_msg: >-
+      docker_projects entry '{{ item.0.name }}' lists project_admin
+      '{{ item.1 }}' which is not in admin_users.
+  loop: >-
+    {{ docker_projects | default([])
+       | selectattr('project_admins', 'defined')
+       | subelements('project_admins', skip_missing=True) }}
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1 }}"
+
 # =============================================================================
 # Categorise users
 # Pre-filter the list once so subsequent tasks loop over the right subset
@@ -76,6 +103,21 @@
     _active_users: "{{ admin_users | rejectattr('suspended', 'equalto', true) | list }}"
     _suspended_users: "{{ admin_users | selectattr('suspended', 'equalto', true) | list }}"
 
+# Sub-categorise active users by role. Users with role omitted or set to
+# "superuser" get full access; "project-admin" users get scoped access.
+- name: Categorise active users by role (superuser / project-admin)
+  ansible.builtin.set_fact:
+    _superusers: "{{ _active_users | rejectattr('role', 'equalto', 'project-admin') | list }}"
+    _project_admins: "{{ _active_users | selectattr('role', 'equalto', 'project-admin') | list }}"
+
+- name: Build list of projects with project_admins
+  ansible.builtin.set_fact:
+    _projects_with_admins: >-
+      {{ docker_projects | default([])
+         | selectattr('project_admins', 'defined')
+         | rejectattr('project_admins', 'equalto', [])
+         | list }}
+
 # =============================================================================
 # Determine the sudo group name
 # Debian/Ubuntu use 'sudo'; RHEL and SUSE use 'wheel'. Set once as a fact
@@ -87,15 +129,27 @@
     _sudo_group: "{{ 'sudo' if ansible_os_family == 'Debian' else 'wheel' }}"
 
 # =============================================================================
-# Active accounts
-# append: true — add to groups without removing any already-present
-# memberships (e.g. the 'docker' group added later by the docker role).
-# Using append: false would remove docker group membership on every re-run
-# of the users role unless docker is also listed here, creating a dependency
-# on execution order.
+# Per-project groups
+# Created for each docker_projects entry that declares project_admins.
+# These groups scope file access and sudo rules to specific projects.
 # =============================================================================
 
-- name: Create active admin accounts
+- name: Create per-project groups for projects with project_admins
+  ansible.builtin.group:
+    name: "docker-project-{{ item.name }}"
+    state: present
+  loop: "{{ _projects_with_admins }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: _projects_with_admins | length > 0
+
+# =============================================================================
+# Active accounts — superusers
+# Full access: admin group, docker-projects group, OS sudo group.
+# append: true preserves docker group membership added by the docker role.
+# =============================================================================
+
+- name: Create active superuser accounts
   ansible.builtin.user:
     name: "{{ item.name }}"
     uid: "{{ item.uid }}"
@@ -108,7 +162,37 @@
     shell: /bin/bash
     state: present
     create_home: true
-  loop: "{{ _active_users }}"
+  loop: "{{ _superusers }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# =============================================================================
+# Active accounts — project-admins
+# Limited access: admin group (for SSH via AllowGroups) plus per-project
+# groups for each project that lists them. NOT in docker-projects (no
+# blanket project access), NOT in the OS sudo group (no unrestricted sudo),
+# and NOT in the docker group (no direct Docker socket access — added later
+# by the docker role for superusers only).
+# =============================================================================
+
+- name: Create active project-admin accounts
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    uid: "{{ item.uid }}"
+    comment: "{{ item.comment | default('') }}"
+    groups: >-
+      {%- set project_groups = [] -%}
+      {%- for project in docker_projects | default([]) -%}
+        {%- if item.name in (project.project_admins | default([])) -%}
+          {%- set _ = project_groups.append('docker-project-' ~ project.name) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ [admin_group] + project_groups }}
+    append: true
+    shell: /bin/bash
+    state: present
+    create_home: true
+  loop: "{{ _project_admins }}"
   loop_control:
     label: "{{ item.name }}"
 

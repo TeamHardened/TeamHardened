@@ -45,6 +45,11 @@ docker_projects: []
   #   compose_file: docker-compose.yml   # relative to project dir; default: docker-compose.yml
   #   update_enabled: true               # include in periodic auto-update cycle
   #   rollback_wait_seconds: 30          # seconds to wait before health check
+  #   project_admins: []                 # usernames from admin_users with role: project-admin
+  #                                      # who can manage this project (restart service, edit
+  #                                      # .env and config files). Superusers have access to
+  #                                      # all projects automatically — do not list them here.
+  #                                      # e.g. [webdev, contractor1]
   #   public_ports: []                   # e.g. [{port: 443, proto: tcp, comment: "HTTPS"}]
   #   peer_ports: []                     # e.g. [{port: 9000, proto: tcp, comment: "Restic S3 API"}]
   #   egress_ports: []                   # e.g. [{port: 443, proto: tcp, dest: any, comment: "HTTPS"}]
