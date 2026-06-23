@@ -35,8 +35,6 @@ ansible-playbook playbook.yml -i inventory/hosts.ini --check --diff --ask-vault-
 ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role_name> --ask-vault-pass
 ```
 
-**Moving SSH off port 22 (optional, post-provisioning):** set `ssh_port` in `group_vars/all/quickstart.yml`, run `change-ssh-port.yml`, then update `ansible_port` in `inventory/hosts.ini`. See [`change-ssh-port.yml`](change-ssh-port.yml) for full instructions.
-
 **Configuration:** edit `group_vars/all/quickstart.yml` before your first run. Optional features are toggled in `group_vars/all/features.yml`. Secrets go in `vault/secrets.yml` (encrypted with `ansible-vault`).
 
 ## Architecture
@@ -47,7 +45,7 @@ Roles run in sequence. Order matters — later roles depend on earlier ones bein
 base → users → ssh → firewall 
      → auditd → docker → crowdsec → ids → falco → security_scanning
      → wazuh_agent → sbom_scan → nullmailer → logging → webhook
-     → [optional: tailscale, wireguard, knockd, bunkerweb, backup, gui, storage]
+     → tailscale, wireguard, knockd, bunkerweb, backup, gui, storage
 ```
 
 Each role documents its threat model, variables, and verification commands:
@@ -118,6 +116,54 @@ What remains the responsibility of admins and project owners for each deployed s
 
 The general principle: this playbook builds a hardened foundation. What you run on that foundation — and how securely you configure it — determines your actual security posture.
 
+### Continuous integration and deployment (CI/CD)
+
+CI/CD (Continuous Integration / Continuous Deployment) is the practice of automatically testing and validating every change to your infrastructure code before it reaches a live server. Instead of editing a config file, running the playbook, and hoping nothing breaks, CI/CD catches problems — broken YAML, leaked secrets, insecure patterns, configuration conflicts — in an automated pipeline that runs on every commit or pull request.
+
+**Why CI/CD matters for infrastructure code.** A single misplaced character in `sshd_config` can lock every admin out of a server. A secret accidentally committed to git history is exposed to everyone who has ever cloned the repository. An Ansible task missing `changed_when` will report false changes on every run, masking real drift. These are the exact kinds of errors that humans miss on manual review but automated checks catch reliably.
+
+**What this playbook's CI pipeline checks:**
+
+| Check | What it catches | When it runs |
+|---|---|---|
+| **ansible-lint** | Risky patterns (world-readable file permissions, missing `changed_when`, deprecated modules) | Every pull request |
+| **yamllint** | Broken YAML structure (bad indentation, missing document start markers) | Every pull request |
+| **shellcheck** | Shell scripting errors in Packer provisioning scripts (unquoted variables, missing exit checks) | Every pull request |
+| **gitleaks** | Passwords, API tokens, and private keys accidentally committed to git history | Every pull request (full history scan) |
+| **Configuration conflict check** | Conflicting feature flag combinations (e.g. Cloudflare Tunnel without BunkerWeb, empty admin_users) | Every pull request |
+| **Packer validate** | HCL syntax errors in golden image build files for all six platforms | Every pull request |
+| **Molecule role tests** | Functional tests for the SSH and firewall roles against Debian 12 and Rocky Linux 9 in Docker containers | Every pull request |
+| **Trivy CVE scan** | Known vulnerabilities in container images used by this playbook | Weekly (Monday 06:00 UTC) |
+| **Ansible collections audit** | Outdated Galaxy collection versions that may have security fixes | Weekly |
+| **Packer golden image build** | Automated image builds for Linode and Hetzner Cloud when bootstrap roles change | Push to main |
+
+**Supported CI platforms.** The pipeline is provided in native syntax for five platforms:
+
+| Platform | Configuration file | Notes |
+|---|---|---|
+| GitHub Actions | `.github/workflows/` | Native; marketplace actions for gitleaks, Trivy, Packer |
+| GitLab CI | `.gitlab-ci.yml` | Single file; pipeline schedules configured in the UI |
+| Bitbucket Pipelines | `bitbucket-pipelines.yml` | Single file; scheduled pipelines configured in the UI |
+| Forgejo Actions | `.forgejo/workflows/` | GitHub Actions-compatible via act_runner; marketplace actions replaced with direct CLI |
+| Gitea Actions | `.gitea/workflows/` | Same as Forgejo; identical files in `.gitea/workflows/` |
+
+Each platform's configuration translates the same five workflows. Choose the one that matches your git hosting — the checks are equivalent regardless of platform.
+
+**How it fits into your workflow:**
+
+1. **Make a change** — edit a role, add a variable, enable a feature
+2. **Push a branch and open a pull request** — the CI pipeline runs automatically
+3. **Review the results** — if any check fails, the PR shows exactly what broke and why
+4. **Merge when green** — all checks pass, the change is safe to deploy
+5. **Run the playbook** — `ansible-playbook playbook.yml` applies the merged change to live hosts
+
+CI does not replace running the playbook — it validates the code *before* you run it against a real server. A green CI pipeline means "this change is syntactically correct, follows security best practices, contains no leaked secrets, and passes functional tests." It does not mean "this change will do what you intended" — that still requires reviewing the diff and understanding the change.
+
+**Setting up CI.** The pipeline files are included in this repository and activate automatically when you push to a supported platform. The only manual setup required is:
+
+- **Secrets** — add cloud API tokens (Linode, Hetzner) as CI/CD secrets/variables for Packer builds. The lint, test, and scan jobs need no secrets.
+- **Scheduled pipelines** — GitHub Actions and Forgejo/Gitea handle schedules in the workflow file. GitLab and Bitbucket require creating a pipeline schedule in the web UI (weekly, Monday 06:00 UTC) for CVE scanning.
+
 ---
 
 ## Cybersecurity fundamentals
@@ -125,6 +171,23 @@ The general principle: this playbook builds a hardened foundation. What you run 
 If you are new to server administration or security, this section introduces the core principles behind every measure in this playbook. Understanding *why* these principles matter will help you make informed decisions about which measures to enable, how to respond when something triggers an alert, and how to evaluate security advice you encounter elsewhere. Expand any topic below to learn more.
 
 ---
+
+<details>
+<summary><strong>The CIA Triad — confidentiality, integrity, availability</strong></summary>
+
+> **Every security measure exists to protect one or more of three properties: keeping secrets secret, keeping data trustworthy, and keeping services running.**
+>
+> The CIA Triad is the foundational framework that security professionals use to evaluate threats and prioritize defenses. Every attack targets at least one of these three properties, and every countermeasure protects at least one:
+>
+> - **Confidentiality** — ensuring that information is accessible only to those authorized to see it. A database password stored in plain text violates confidentiality because anyone with file access can read it. An SSH session encrypted with [strong ciphers](#restricted-cipher-mac-and-key-exchange-suite) protects confidentiality because an eavesdropper on the network sees only encrypted bytes. This playbook enforces confidentiality through [secrets management](#secrets-management) (Ansible Vault encryption), [password authentication disabled](#password-authentication-disabled) (no credentials to intercept), [remote syslog over TLS](#remote-syslog-over-tls) (logs encrypted in transit), and [core dumps disabled](#core-dumps-disabled-three-layers) (secrets in RAM cannot be written to disk).
+>
+> - **Integrity** — ensuring that data has not been tampered with and that every change is attributable. A modified `/usr/sbin/sshd` binary violates integrity because the system is running code the administrator did not approve. [AIDE cryptographic file integrity monitoring](#aide-cryptographic-file-integrity-monitoring) protects integrity by detecting unauthorized changes to system files. [Audit rule immutability (-e 2)](#audit-rule-immutability--e-2) protects the integrity of the audit trail itself — an attacker who gains root cannot silently disable auditing. [Exclusive authorized_keys management](#exclusive-authorized_keys-management) protects the integrity of the access control list by removing any key the playbook did not place.
+>
+> - **Availability** — ensuring that services remain accessible to authorized users when needed. A SYN flood that exhausts the server's connection table is an attack on availability. [SYN flood protection](#syn-flood-protection) defends availability by using SYN cookies to handle connection requests without consuming resources. [Automatic OS security updates](#automatic-os-security-updates) protect availability by patching vulnerabilities before they can be exploited to crash services. [Backup and disaster recovery](#backup-and-disaster-recovery) is the ultimate availability safeguard — when everything else fails, you can restore from a known-good state.
+>
+> Most security decisions involve trade-offs between these three properties. Encrypting a database protects confidentiality but adds latency (affecting availability). Requiring two-factor authentication protects integrity of access control but slows down the login process. Understanding which property a measure protects — and which it costs — helps you make informed decisions rather than blindly enabling everything.
+
+</details>
 
 <details>
 <summary><strong>Attack surfaces</strong></summary>
@@ -138,7 +201,7 @@ If you are new to server administration or security, this section introduces the
 > - **Uninstall unnecessary software.** A package that isn't installed can't be exploited. This playbook removes legacy protocols like telnet and FTP that transmit credentials in cleartext — see [Insecure protocol removal](#insecure-protocol-removal) .
 > - **Disable unused services.** A daemon that isn't running can't be reached. The base role stops services like Bluetooth and CUPS that have no place on a headless server — see [Unused service disabling](#unused-service-disabling) .
 > - **Close unnecessary ports.** A port that isn't open can't be scanned. The firewall starts from a default-deny policy where nothing is reachable unless explicitly allowed — see [Default-deny inbound policy](#default-deny-inbound-policy) .
-> - **Restrict outbound access.** A compromised host that can't call home is limited in what it can do. Optional egress filtering restricts outbound connections to known-good destinations — see [Egress filtering (optional)](#egress-filtering-optional) .
+> - **Restrict outbound access.** A compromised host that can't call home is limited in what it can do. Optional egress filtering restricts outbound connections to known-good destinations — see [Egress filtering (optional)](#egress-filtering) .
 >
 > Think of attack surface reduction as locking all the doors and windows in your house, then only unlocking the front door. You haven't made the front door impenetrable, but you've ensured an intruder can't just walk in through the garage.
 
@@ -172,7 +235,7 @@ If you are new to server administration or security, this section introduces the
 >
 > Layering means placing independent controls at different points so an attacker must defeat multiple defenses in sequence. Consider how this playbook protects SSH access:
 >
-> 1. [Port knocking SSH pre-authorization](#port-knocking-ssh-pre-authorization) hides the SSH port from scanners entirely (optional).
+> 1. [Port knocking SSH pre-authorization](#port-knocking-ssh-pre-authorization) hides the SSH port from scanners entirely.
 > 2. [SSH rate limiting](#ssh-rate-limiting) at the UFW level drops connections that arrive too fast, before the SSH daemon even sees them.
 > 3. [MaxAuthTries and MaxStartups rate limiting](#maxauthtries-and-maxstartups-rate-limiting) in the SSH daemon itself limits authentication attempts per connection.
 > 4. [Password authentication disabled](#password-authentication-disabled) eliminates brute-force password attacks entirely.
@@ -199,7 +262,7 @@ If you are new to server administration or security, this section introduces the
 > This playbook applies zero-trust principles at several levels:
 >
 > - **No implicit network trust.** The [Default-deny inbound policy](#default-deny-inbound-policy) blocks all connections by default, even from other hosts on the same network. Internal service ports are opened only to specific peer IPs via [Peer-to-peer port restriction](#peer-to-peer-port-restriction), not to entire subnets.
-> - **Encrypted inter-host traffic.** The [WireGuard mesh VPN](#wireguard-mesh-vpn) and [Tailscale / Headscale mesh VPN](#tailscale--headscale-mesh-vpn) options encrypt all traffic between hosts. A network-level attacker who can sniff traffic between your servers sees only encrypted WireGuard packets.
+> - **Encrypted inter-host traffic.** The [WireGuard mesh VPN](#wireguard-mesh-vpn) and [Tailscale / Headscale mesh VPN](#tailscale--headscale-mesh-vpn) encrypt all traffic between hosts. A network-level attacker who can sniff traffic between your servers sees only encrypted WireGuard packets.
 > - **Authentication at every boundary.** SSH requires [two independent factors](#public-key--totp-two-factor-authentication). Only members of the admin group can attempt login ([AllowGroups restriction](#allowgroups-restriction)). sudo requires re-authentication. There is no point at which "being on the network" is sufficient to gain access.
 > - **Container isolation.** Docker's `no-new-privileges` and disabled inter-container communication ([Docker daemon hardening](#docker-daemon-hardening)) mean containers cannot reach each other by default — each must be explicitly networked with its peers.
 >
@@ -230,7 +293,7 @@ If you are new to server administration or security, this section introduces the
 
 </details>
 
-<details>
+<details id="secrets-management">
 <summary><strong>Secrets management</strong></summary>
 
 > **Secrets saved in plain text will eventually be read by someone who should not have them.**
@@ -321,7 +384,7 @@ If you are new to server administration or security, this section introduces the
 
 </details>
 
-<details>
+<details id="backup-and-disaster-recovery">
 <summary><strong>Backup and disaster recovery</strong></summary>
 
 > **Backups are a security measure, not just an operational convenience — they are your last line of defence against ransomware, data destruction, and catastrophic misconfiguration.**
@@ -469,7 +532,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="syn-flood-protection">
 <summary><strong>SYN flood protection</strong></summary>
 
 > **Answers TCP handshakes without using backlog queue entries, preventing connection-table exhaustion.**
@@ -830,8 +893,8 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details id="egress-filtering-optional">
-<summary><strong>Egress filtering (optional)</strong></summary>
+<details id="egress-filtering">
+<summary><strong>Egress filtering</strong></summary>
 
 > **Changes outbound default to deny-all and allows only whitelisted destinations, containing the blast radius of a compromised host.**
 >
@@ -1156,7 +1219,7 @@ Expand any item to learn what it does and why it matters.
 
 ---
 
-### Host intrusion detection and SIEM agent *(optional)*
+### Host intrusion detection and SIEM agent
 
 <details id="wazuh-hids-agent-enrollment">
 <summary><strong>Wazuh HIDS agent enrollment</strong></summary>
@@ -1253,7 +1316,7 @@ Expand any item to learn what it does and why it matters.
 
 ---
 
-### Optional: VPN and private access
+### VPN and private access
 
 <details id="wireguard-mesh-vpn">
 <summary><strong>WireGuard mesh VPN</strong></summary>
@@ -1285,5 +1348,22 @@ Expand any item to learn what it does and why it matters.
 > Port scanners continuously probe the internet for open SSH ports to target for brute-force attacks. Port knocking keeps the SSH port closed in UFW by default — it only opens for a specific source IP for 30 seconds after that IP sends TCP connections to three secret ports in the correct sequence within a 15-second window. Automated scanners never see an open port. Port knocking is not a replacement for SSH key authentication and 2FA — it is an additional obscurity layer that reduces scanner noise.
 >
 > [Read more ↗](https://github.com/jvinet/knock/)
+
+</details>
+
+<details>
+<summary><strong>Moving SSH to a non-standard port (optional, post-provisioning)</strong></summary>
+
+> **Changing the SSH listening port reduces automated credential-stuffing noise without stopping a targeted attacker who will port-scan anyway.**
+>
+> Most SSH brute-force bots scan only port 22. Moving SSH to a different port eliminates this background noise from your logs and reduces the volume of events that fail2ban and CrowdSec must process. It is not a security boundary — a determined attacker will find the new port in seconds — but it is a low-cost noise reduction measure that makes real threats easier to spot.
+>
+> This is a post-provisioning step handled by a separate playbook to avoid mid-run connection issues:
+>
+> 1. Set `ssh_port` in `group_vars/all/quickstart.yml` to the desired port
+> 2. Run: `ansible-playbook change-ssh-port.yml -i inventory/hosts.ini --ask-vault-pass`
+> 3. Update `ansible_port` in `inventory/hosts.ini` to match
+>
+> The playbook opens the new port in UFW before restarting sshd, verifies sshd is listening on the new port, and only then closes the old port — so recovery is straightforward if anything fails mid-transition. See [`change-ssh-port.yml`](change-ssh-port.yml) for full instructions and recovery procedures.
 
 </details>
