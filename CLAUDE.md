@@ -10,7 +10,7 @@ An open source Ansible playbook to provision a Linux host server with Docker. Go
 2. **Ease of maintenance** — clear variable names, sensible defaults, minimal manual steps after first run
 3. **Education** — every security measure must include inline comments or task descriptions explaining *why* it exists and *what threat* it mitigates, targeting inexperienced Linux admins
 
-This project lives alongside `../host-docker`, which is a more opinionated sibling playbook. This `host` playbook should be more general-purpose and reusable.
+This playbook is designed to be general-purpose and reusable across different server roles and deployments.
 
 ## Supported Target Distributions
 

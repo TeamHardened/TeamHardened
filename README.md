@@ -53,6 +53,288 @@ base → users → ssh → firewall
 Each role documents its threat model, variables, and verification commands:
 [base](roles/base/README.md) · [users](roles/users/README.md) · [ssh](roles/ssh/README.md) · [firewall](roles/firewall/README.md) · [auditd](roles/auditd/README.md) · [docker](roles/docker/README.md) · [crowdsec](roles/crowdsec/README.md) · [ids](roles/ids/README.md) · [falco](roles/falco/README.md) · [security_scanning](roles/security_scanning/README.md) · [wazuh_agent](roles/wazuh_agent/README.md) · [sbom_scan](roles/sbom_scan/README.md) · [nullmailer](roles/nullmailer/README.md) · [logging](roles/logging/README.md) · [webhook](roles/webhook/README.md) · [tailscale](roles/tailscale/README.md) · [wireguard](roles/wireguard/README.md) · [knockd](roles/knockd/README.md) · [bunkerweb](roles/bunkerweb/README.md) · [cloudflared](roles/cloudflared/README.md) · [backup](roles/backup/README.md) · [gui](roles/gui/README.md) · [storage](roles/storage/README.md)
 
+### Scaling: single host to cluster
+
+The same playbook provisions a single Docker Compose server and a multi-node Kubernetes cluster. The `container_mode` variable in `group_vars/all/quickstart.yml` controls which path the [docker](roles/docker/README.md) role takes:
+
+| Mode | What happens |
+|---|---|
+| `compose` | Installs Docker CE, clones `docker_projects[]` repos, creates systemd services, enables auto-update with health-check rollback. Best for single-server or small multi-host deployments. |
+| `kubernetes` | Installs container runtime prerequisites and configures the host as a Kubernetes node. Cluster bootstrap (kubeadm, k3s, RKE2) is handled separately — this playbook hardens the host, not the control plane. |
+| `none` | Installs Docker CE only. No orchestration, no project management. |
+
+Every other role — hardening, firewall, auditd, IDS, scanning, logging — runs identically regardless of container mode. What changes between a single host and a cluster is the infrastructure that connects them:
+
+**Single host (the default).** One entry in `inventory/hosts.ini` . The playbook runs top to bottom and the firewall opens only SSH. No VPN, no cross-host rules, no external management services required. This is the starting point for most deployments.
+
+**Multi-host Compose.** Add hosts to the inventory and declare inter-service dependencies in `docker_projects[].peer_ports` . The [firewall](roles/firewall/README.md) role auto-generates source-IP-restricted UFW rules for each peer, using VPN IPs when [WireGuard](roles/wireguard/README.md) or [Tailscale](roles/tailscale/README.md) is enabled. A syslog collector on one host receives forwarded logs from all others via the [logging](roles/logging/README.md) role. [Wazuh](roles/wazuh_agent/README.md) correlates security events across the fleet from a central manager.
+
+**Kubernetes cluster.** Set `container_mode: kubernetes` and add all nodes to the inventory. The playbook hardens every node identically, then the Kubernetes-specific features activate:
+
+- [auditd](roles/auditd/README.md) watches `containerd.sock`, `/etc/kubernetes/` PKI, and etcd data instead of `docker.sock`
+- [sbom_scan](roles/sbom_scan/README.md) uses `trivy k8s cluster` from a control-plane node to scan every pod across all namespaces in a single pass — worker nodes skip the scan cleanly
+- [security_scanning](roles/security_scanning/README.md) runs [kube-bench](https://github.com/aquasecurity/kube-bench) monthly against the CIS Kubernetes Benchmark
+- [Wazuh](roles/wazuh_agent/README.md) adds realtime FIM for `/etc/kubernetes/`, `/var/lib/kubelet/pki/`, and `/etc/containerd/`
+- [storage](roles/storage/README.md) deploys Longhorn for replicated persistent volumes with auto-generated firewall rules between nodes
+- Egress filtering auto-injects per-peer rules for Kubernetes and Longhorn traffic when enabled
+
+**Management services** run as Compose projects alongside the cluster or on dedicated hosts. The `docker_projects[]` entries in `features.yml` include ready-to-use examples for each:
+
+| Service | Purpose | Compose example |
+|---|---|---|
+| Syslog collector | Receives TLS syslog from all hosts | `docs/syslog-collector/` |
+| MinIO / SFTP backup | S3-compatible or SSH backup target | `docs/minio-backup/`, `docs/sftp-backup/` |
+| Prometheus + Grafana | Metrics collection and dashboards | `docs/monitoring-server/` |
+| Wazuh manager | Cross-host SIEM and event correlation | `docs/wazuh-server/` |
+| Mattermost | Self-hosted webhook alert destination | `docs/mattermost/` |
+| Headscale | Self-hosted Tailscale coordination server | `docs/headscale/` |
+| Infisical | Self-hosted secrets manager (replaces vault for teams) | `docs/infisical/` |
+
+Each management service is optional. A single-host deployment needs none of them. As you add hosts, enable the services that match your operational needs — there is no minimum cluster size and no required external dependency.
+
+### Workload security is your responsibility
+
+This playbook secures the host — the operating system, the firewall, the SSH configuration, the Docker daemon, the audit trail. It does **not** secure the applications you run inside containers. A hardened host running a misconfigured WordPress instance with default admin credentials, outdated plugins, and no WAF is still a compromised WordPress instance waiting to happen.
+
+The boundary is deliberate: host hardening is general-purpose and can be applied uniformly across any deployment, but application security is specific to each workload and must be managed by the administrators and project owners who understand it.
+
+What this playbook provides at the host level for container workloads:
+
+- **Docker daemon hardening** — `no-new-privileges`, disabled inter-container communication, restricted egress per container
+- **Runtime detection** — Falco alerts on shells spawned in containers, sensitive file reads, and escape attempts
+- **CVE scanning** — weekly SBOM scans of every running container image with immediate alerts for critical findings
+- **Network isolation** — default-deny firewall, source-IP-restricted peer ports, optional egress filtering
+
+What remains the responsibility of admins and project owners for each workload:
+
+- **Application-layer security** — authentication, authorization, input validation, session management, CSRF protection, secure headers. A containerized web application has the same OWASP Top 10 vulnerabilities as any other web application.
+- **Dependency management** — keeping application-level packages, frameworks, and libraries up to date. The host's unattended-upgrades patch OS packages; your application's `package.json`, `requirements.txt`, or `composer.lock` are yours to maintain.
+- **Secrets within containers** — database passwords, API keys, and other secrets used by your application must not be baked into images or committed to Compose files. Use Docker secrets, environment variables from a secrets manager, or mounted vault files.
+- **Image provenance** — pulling container images from trusted registries, verifying signatures, and using pinned digests rather than mutable tags like `latest` .
+
+**Web application firewalls** are one example of the gap between host security and application security. The [bunkerweb](roles/bunkerweb/README.md) role deploys an NGINX-based reverse proxy with the OWASP ModSecurity Core Rule Set, automatic TLS, rate limiting, and bot filtering. It protects any web application behind it from common attack patterns — SQL injection, XSS, path traversal, and scanner fingerprinting — without changes to the application itself. But even BunkerWeb requires per-application tuning: a WordPress site with dozens of plugins will need rule exclusions for legitimate plugin behaviour that ModSecurity flags as suspicious, and the admin must decide which plugins are trustworthy enough to whitelist. That tuning is inherently application-specific and cannot be automated by a host-level playbook.
+
+The general principle: this playbook builds a hardened foundation. What you run on that foundation — and how securely you configure it — determines your actual security posture.
+
+---
+
+## Cybersecurity fundamentals
+
+If you are new to server administration or security, this section introduces the core principles behind every measure in this playbook. Understanding *why* these principles matter will help you make informed decisions about which measures to enable, how to respond when something triggers an alert, and how to evaluate security advice you encounter elsewhere. Expand any topic below to learn more.
+
+---
+
+<details>
+<summary><strong>Attack surfaces</strong></summary>
+
+> **Every piece of software listening on the network, every open port, and every running service is a door an attacker can try to open.**
+>
+> An "attack surface" is the sum of all the points where an unauthorized user could try to enter or extract data from your system. A server running ten services has a larger attack surface than one running three — not because the seven extra services are necessarily insecure, but because each one *could* have an undiscovered vulnerability. A zero-day exploit in a service you don't even use is just as dangerous as one in a service you depend on.
+>
+> The most effective way to reduce your attack surface is to remove what you don't need:
+>
+> - **Uninstall unnecessary software.** A package that isn't installed can't be exploited. This playbook removes legacy protocols like telnet and FTP that transmit credentials in cleartext — see [Insecure protocol removal](#insecure-protocol-removal) .
+> - **Disable unused services.** A daemon that isn't running can't be reached. The base role stops services like Bluetooth and CUPS that have no place on a headless server — see [Unused service disabling](#unused-service-disabling) .
+> - **Close unnecessary ports.** A port that isn't open can't be scanned. The firewall starts from a default-deny policy where nothing is reachable unless explicitly allowed — see [Default-deny inbound policy](#default-deny-inbound-policy) .
+> - **Restrict outbound access.** A compromised host that can't call home is limited in what it can do. Optional egress filtering restricts outbound connections to known-good destinations — see [Egress filtering (optional)](#egress-filtering-optional) .
+>
+> Think of attack surface reduction as locking all the doors and windows in your house, then only unlocking the front door. You haven't made the front door impenetrable, but you've ensured an intruder can't just walk in through the garage.
+
+</details>
+
+<details>
+<summary><strong>Threat modeling and threat profiles</strong></summary>
+
+> **Not all attackers are the same — understanding who might target you determines which defenses are worth the operational cost.**
+>
+> A "threat model" answers four questions: What are you protecting? Who might attack it? How would they do it? What is the impact if they succeed? The answers determine which security measures are essential, which are nice-to-have, and which are overkill for your situation.
+>
+> Attackers generally fall into several categories:
+>
+> - **Opportunistic bots** — Automated scanners that probe every IP address on the internet for default passwords, unpatched services, and common misconfigurations. They are not targeting *you* specifically; they are targeting *everyone*. This is the internet's background radiation, and it accounts for the vast majority of attacks any server will see. Basic hardening (strong authentication, patching, firewall rules) stops virtually all of them.
+> - **Targeted criminals** — Human attackers motivated by financial gain. They may target your organization specifically because of the data you hold (customer records, payment information, intellectual property) or because you are a stepping stone to a higher-value target. They use more sophisticated tools and will invest time in reconnaissance. Layered defenses, intrusion detection, and monitoring are necessary to detect and respond to these attacks.
+> - **Nation-state actors** — Government-sponsored groups with significant resources, including zero-day exploits, custom malware, and the patience to maintain persistent access for months or years. Both foreign intelligence services and domestic law enforcement fall into this category. If a nation-state actor is in your threat model, you need defense in depth, assume-breach architecture, and incident response plans — but even then, your goal shifts from "prevent all compromise" to "detect compromise quickly and limit its impact."
+>
+> Most servers running this playbook face the first two categories. The layered approach here — where automated bots are stopped by basic hardening, targeted attackers are detected by IDS tools like [CrowdSec collaborative IDS with firewall bouncer](#crowdsec-collaborative-ids-with-firewall-bouncer) and [Falco eBPF runtime monitoring](#falco-ebpf-runtime-monitoring), and even sophisticated intrusions leave traces in [audit logs](#identity-file-monitoring) and [remote syslog](#remote-syslog-over-tls) — addresses multiple threat levels without requiring you to operate like a government security agency.
+>
+> The key insight is that security has diminishing returns: the first 90% of risk reduction comes from straightforward measures (patching, strong authentication, firewalls). The next 9% requires significant effort (IDS, SIEM, log analysis). The final 1% requires dedicated security staff and a budget to match. Know where you are on that curve.
+
+</details>
+
+<details>
+<summary><strong>Defence in depth</strong></summary>
+
+> **No single security measure is sufficient — layers work together so that when one fails, others still protect you.**
+>
+> Defence in depth is the principle that every security control will eventually fail. Software has bugs. Configurations drift. Zero-day exploits exist. Administrators make mistakes. If your entire security posture depends on one measure — say, a firewall — then a single firewall bypass means total compromise.
+>
+> Layering means placing independent controls at different points so an attacker must defeat multiple defenses in sequence. Consider how this playbook protects SSH access:
+>
+> 1. [Port knocking SSH pre-authorization](#port-knocking-ssh-pre-authorization) hides the SSH port from scanners entirely (optional).
+> 2. [SSH rate limiting](#ssh-rate-limiting) at the UFW level drops connections that arrive too fast, before the SSH daemon even sees them.
+> 3. [MaxAuthTries and MaxStartups rate limiting](#maxauthtries-and-maxstartups-rate-limiting) in the SSH daemon itself limits authentication attempts per connection.
+> 4. [Password authentication disabled](#password-authentication-disabled) eliminates brute-force password attacks entirely.
+> 5. [Public key + TOTP two-factor authentication](#public-key--totp-two-factor-authentication) requires two independent factors to log in.
+> 6. [AllowGroups restriction](#allowgroups-restriction) limits which accounts can even attempt SSH login.
+> 7. [fail2ban SSH brute-force banning](#fail2ban-ssh-brute-force-banning) bans IPs after repeated failures.
+> 8. [CrowdSec collaborative IDS with firewall bouncer](#crowdsec-collaborative-ids-with-firewall-bouncer) pre-bans IPs known to be malicious from community intelligence.
+>
+> If any one of these layers fails — say, a bug in the TOTP implementation — the remaining seven layers still stand. An attacker must defeat *all* of them to gain access. This is why the playbook enables what might seem like redundant controls: redundancy is the point.
+>
+> The same principle applies across the entire system: [Audit rule immutability (-e 2)](#audit-rule-immutability--e-2) ensures logs survive even if an attacker gains root; [Remote syslog over TLS](#remote-syslog-over-tls) ensures logs survive even if the host is wiped; [Core dumps disabled (three layers)](#core-dumps-disabled-three-layers) blocks memory dumps at three independent levels because any single layer can be bypassed.
+
+</details>
+
+<details>
+<summary><strong>Zero trust</strong></summary>
+
+> **Never trust, always verify — no user, device, or network segment gets implicit access to anything.**
+>
+> Traditional security draws a perimeter (the firewall) and treats everything inside it as trusted. Zero trust assumes there is no "inside" — every request must prove its identity and authorization, whether it comes from the public internet or the server next to you in the same rack.
+>
+> This matters because perimeter-only security fails the moment an attacker gets past the firewall. A compromised container, a stolen VPN credential, or a malicious insider is already "inside" — and in a trust-the-network model, they can reach everything. Zero trust limits the damage by requiring proof at every step.
+>
+> This playbook applies zero-trust principles at several levels:
+>
+> - **No implicit network trust.** The [Default-deny inbound policy](#default-deny-inbound-policy) blocks all connections by default, even from other hosts on the same network. Internal service ports are opened only to specific peer IPs via [Peer-to-peer port restriction](#peer-to-peer-port-restriction), not to entire subnets.
+> - **Encrypted inter-host traffic.** The [WireGuard mesh VPN](#wireguard-mesh-vpn) and [Tailscale / Headscale mesh VPN](#tailscale--headscale-mesh-vpn) options encrypt all traffic between hosts. A network-level attacker who can sniff traffic between your servers sees only encrypted WireGuard packets.
+> - **Authentication at every boundary.** SSH requires [two independent factors](#public-key--totp-two-factor-authentication). Only members of the admin group can attempt login ([AllowGroups restriction](#allowgroups-restriction)). sudo requires re-authentication. There is no point at which "being on the network" is sufficient to gain access.
+> - **Container isolation.** Docker's `no-new-privileges` and disabled inter-container communication ([Docker daemon hardening](#docker-daemon-hardening)) mean containers cannot reach each other by default — each must be explicitly networked with its peers.
+>
+> Zero trust is not a product you install; it is a design principle. Every time you add a service, ask: "What happens if the host next to this one is compromised?" If the answer is "they can reach this service without authentication," you have implicit trust to eliminate.
+
+</details>
+
+<details>
+<summary><strong>Strong authentication</strong></summary>
+
+> **A password alone is not authentication — it is a single secret that can be guessed, stolen, phished, or leaked.**
+>
+> Authentication is proof that you are who you claim to be. The strength of that proof depends on how many independent factors are required and how resistant each factor is to theft or forgery. Security professionals categorize factors into three types:
+>
+> - **Something you know** — a password or passphrase
+> - **Something you have** — a private key file, a hardware token, or a phone running a TOTP app
+> - **Something you are** — a fingerprint or other biometric (rarely used for server authentication)
+>
+> Requiring two factors from different categories — "multi-factor authentication" (MFA) — means that compromising one factor is not enough. A stolen password is useless without the phone. A stolen SSH key is useless without the TOTP code.
+>
+> This playbook enforces strong authentication at every level:
+>
+> - **SSH login** requires both an SSH private key (something you have) and a TOTP code from a phone app (something you have, independently) — see [Public key + TOTP two-factor authentication](#public-key--totp-two-factor-authentication). [Password authentication disabled](#password-authentication-disabled) removes the weakest factor entirely.
+> - **Cryptographic algorithms** are restricted to modern, well-audited options. Weak host keys are removed in favor of [Ed25519 and ECDSA-384](#ed25519-and-ecdsa-384-host-keys-only). The [cipher, MAC, and key-exchange suite](#restricted-cipher-mac-and-key-exchange-suite) is limited to AEAD ciphers and Encrypt-Then-MAC, blocking entire classes of cryptographic attacks.
+> - **Local passwords** (for sudo and console access) are enforced by [PAM password quality enforcement](#pam-password-quality-enforcement) — minimum 12 characters, mixed complexity, dictionary checks, and reuse prevention. Weak passwords are rejected at the system level.
+>
+> The inconvenience of multi-factor authentication is real but small. The inconvenience of recovering from a breach caused by a stolen password is enormous.
+
+</details>
+
+<details>
+<summary><strong>Secrets management</strong></summary>
+
+> **Secrets saved in plain text will eventually be read by someone who should not have them.**
+>
+> A "secret" is any value that grants access to something: passwords, API keys, private keys, database connection strings, SMTP credentials. The temptation to store these in a plain-text config file or a `.env` file "just for now" is strong — and it is the single most common cause of serious security breaches.
+>
+> Why plain-text secrets are dangerous:
+>
+> - **Files are readable by more people than you think.** A config file with `0644` permissions is readable by every user on the system. A file in a shared home directory is readable by anyone with access to that directory. A `.env` file on a developer's laptop is readable by any malware running as that user.
+> - **Version history is permanent.** Committing a secret to any version-controlled repository — Git, Mercurial, SVN, container image layers, even cloud storage with versioning enabled — means it exists in every clone, every fork, every backup, and every CI cache forever. In Git, `git rm` removes the file from the current tree but not from history. In Docker, a secret added in one layer and deleted in the next still exists in the image. Anyone who has ever had read access to the repository or registry has the secret. Team membership changes, repositories get migrated, backups get stored on devices with weaker security than the server itself.
+> - **Backups and logs leak.** Secrets in config files end up in backup archives, in error messages, in debug logs, and in stack traces. Each of these is a potential exfiltration point.
+>
+> This playbook uses [Ansible Vault](https://docs.ansible.com/ansible/latest/vault_guide/index.html) to encrypt all secrets at rest. Vault-encrypted values in `vault/secrets.yml` are unreadable without the vault password, can be safely committed to Git, and are decrypted only in memory during playbook execution. The vault password itself should live in a password manager, never on disk unencrypted and never in the repository.
+>
+> See also: [Exclusive authorized_keys management](#exclusive-authorized_keys-management) for SSH key lifecycle, [Nullmailer outbound SMTP relay](#nullmailer-outbound-smtp-relay) for how SMTP credentials are stored, and [Root password locked](#root-password-locked) for why the root account has no password at all.
+
+</details>
+
+<details>
+<summary><strong>Principle of least privilege</strong></summary>
+
+> **Every account, service, and container should have only the minimum access required to do its job — nothing more.**
+>
+> Least privilege limits the blast radius of a compromise. If a web application is breached and it runs as root with access to the entire filesystem, the attacker has everything. If that same application runs as a dedicated user with access only to its own data directory, the attacker has one application's data — serious, but containable.
+>
+> This playbook applies least privilege at every level:
+>
+> - **User accounts:** Each administrator has a [named account](#named-admin-accounts-with-fixed-uids) with their own credentials. No one logs in as root directly. [Root login disabled](#root-login-disabled) via SSH ensures all privilege escalation goes through `sudo`, which is logged.
+> - **SSH access:** [AllowGroups restriction](#allowgroups-restriction) means only members of the admin group can connect — the dozens of system service accounts on a typical Linux host are all excluded.
+> - **Docker containers:** [Docker daemon hardening](#docker-daemon-hardening) enables `no-new-privileges` by default, preventing containers from gaining capabilities beyond what they started with. [Container egress restriction](#container-egress-restriction) limits what network destinations each container can reach.
+> - **System processes:** [ptrace scope restriction](#ptrace-scope-restriction) prevents processes from inspecting each other's memory. [Unprivileged eBPF disabled](#unprivileged-ebpf-disabled) blocks non-root users from loading kernel programs.
+> - **Audit controls:** [sudo I/O session logging](#sudo-io-session-logging) records everything done with elevated privileges, creating accountability for every use of elevated access.
+>
+> The operational cost of least privilege is that you must explicitly grant access rather than implicitly having it. This is an investment: it means more configuration up front, but dramatically less damage when (not if) something is compromised.
+
+</details>
+
+<details>
+<summary><strong>Patching and updates</strong></summary>
+
+> **An unpatched vulnerability is an open invitation — the time between a CVE being published and a working exploit appearing is measured in hours, not weeks.**
+>
+> Software vulnerabilities are discovered constantly. Once a CVE (Common Vulnerabilities and Exposures) is publicly disclosed, exploit code often appears within days — sometimes hours. Every day a system runs an unpatched version of affected software is a day an attacker can use a known, documented, and often automated exploit against it. Patching is not optional maintenance; it is an active security measure.
+>
+> This playbook automates patching at two levels:
+>
+> - **Operating system packages.** [Automatic OS security updates](#automatic-os-security-updates) applies security advisories daily via unattended-upgrades (Debian/Ubuntu), dnf-automatic (RHEL), or a zypper timer (openSUSE). Only security packages are updated automatically — major version changes still require a deliberate decision. Email confirmation of what was patched provides an audit trail without requiring manual intervention.
+> - **Container images.** [Weekly SBOM CVE scan — running Docker containers](#weekly-sbom-cve-scan--running-docker-containers) generates a Software Bill of Materials for every running container and scans it against distribution-specific vulnerability data. [CRITICAL/HIGH CVE immediate alert](#criticalhigh-cve-immediate-alert) sends an email and webhook notification the moment a high-severity vulnerability is found — distinct from the weekly digest, because critical CVEs cannot wait.
+>
+> Patching has a cost: occasionally an update breaks something. But the cost of *not* patching is consistently higher. The WannaCry ransomware attack in 2017 exploited a vulnerability that had been patched two months earlier — every infected system was one that had not applied the update. Automatic security patching with email notifications is the right default for the vast majority of servers.
+
+</details>
+
+<details>
+<summary><strong>Monitoring, audit trails, and accountability</strong></summary>
+
+> **Security without visibility is guesswork — you need to know what is happening on your systems right now, what happened in the past, and who was responsible.**
+>
+> Monitoring and audit trails serve complementary purposes. **Monitoring** detects threats as they happen so you can respond in real time. **Audit trails** record what happened so you can investigate after the fact. **Accountability** ensures every action is attributable to a specific person. All three must be in place *before* an incident — you cannot retroactively create logs for events that were never recorded, and you cannot detect an intrusion you are not watching for.
+>
+> **Real-time monitoring** watches for threats as they occur:
+>
+> - [Falco eBPF runtime monitoring](#falco-ebpf-runtime-monitoring) intercepts every system call and alerts on post-exploitation behaviour — shells spawned in containers, sensitive file reads, [container escape attempts](#container-escape-detection).
+> - [fail2ban SSH brute-force banning](#fail2ban-ssh-brute-force-banning) watches authentication logs and auto-bans IPs after repeated failures.
+> - [CrowdSec collaborative IDS with firewall bouncer](#crowdsec-collaborative-ids-with-firewall-bouncer) detects behavioural attack patterns across multiple log sources and shares threat intelligence with the community.
+> - [PSAD port-scan detection and auto-blocking](#psad-port-scan-detection-and-auto-blocking) reads firewall drop logs to detect and block hosts that are scanning for open ports.
+> - [AIDE cryptographic file integrity monitoring](#aide-cryptographic-file-integrity-monitoring) alerts when system binaries or config files change unexpectedly.
+> - [Wazuh HIDS agent enrollment](#wazuh-hids-agent-enrollment) correlates events across all managed hosts — detecting lateral movement patterns that per-host tools miss.
+> - [Webhook alerts to Slack, Discord, or Mattermost](#webhook-alerts-to-slack-discord-or-mattermost) deliver critical events to team chat in near-real-time, because email alone is too slow to notice.
+>
+> **Audit trails** record everything for post-incident investigation:
+>
+> - This playbook monitors identity files, privilege escalation, root commands, SSH access, cron changes, and kernel module loading at the kernel level — see the full [Audit logging](#audit-logging) section. Because auditd runs in the kernel, its records cannot be suppressed by a compromised application.
+> - [Audit rule immutability (-e 2)](#audit-rule-immutability--e-2) locks the audit configuration so it cannot be modified without a reboot. [One year of local log retention](#one-year-of-local-log-retention) ensures historical data survives for compliance and forensic timelines.
+>
+> **Accountability** ensures actions are traceable to individuals:
+>
+> - Shared accounts destroy accountability. This playbook requires [named admin accounts](#named-admin-accounts-with-fixed-uids) and [disables root login](#root-login-disabled) so that `sudo` logs record which human ran each command. [Verbose SSH logging with key fingerprints](#verbose-ssh-logging-with-key-fingerprints) records which specific SSH key was used for each login.
+>
+> **Off-host log forwarding** protects all of the above from a compromised host:
+>
+> - [Remote syslog over TLS](#remote-syslog-over-tls) forwards events to a separate server in real time. [Centralized authentication and audit log forwarding](#centralized-authentication-and-audit-log-forwarding) via Wazuh provides a second independent copy. Logs that only exist on the compromised host are logs the attacker controls.
+>
+> **Routine review** turns logs into situational awareness:
+>
+> - [Logwatch daily email digest](#logwatch-daily-email-digest) creates a daily habit of reviewing system activity. Anomalies stand out against a familiar baseline rather than being discovered weeks later during a forensic investigation.
+
+</details>
+
+<details>
+<summary><strong>Backup and disaster recovery</strong></summary>
+
+> **Backups are a security measure, not just an operational convenience — they are your last line of defence against ransomware, data destruction, and catastrophic misconfiguration.**
+>
+> A backup that exists only on the same server it protects is not a backup — it is a copy that will be destroyed by the same event that destroys the original. Ransomware encrypts everything it can reach, including local backup directories. A disgruntled insider with root access can delete both production data and its backups. A hardware failure takes both with it.
+>
+> Effective backup and disaster recovery requires three properties:
+>
+> - **Off-site storage.** Backups must exist on a separate system that a compromised host cannot reach with its own credentials. This playbook supports S3-compatible storage (AWS, Backblaze B2, self-hosted MinIO), SFTP to a dedicated backup server, and local paths for environments with attached storage — see [backup](roles/backup/README.md) .
+> - **Encryption before transit.** Restic encrypts all backup data client-side before it leaves the host, using a repository passphrase stored in `vault/secrets.yml` . The backup storage provider — whether a cloud service or a self-hosted server — never sees unencrypted data. Even if the backup storage is compromised, the data is useless without the passphrase.
+> - **Regular, automated schedule.** A backup that depends on someone remembering to run it will eventually be missed. This playbook schedules backups via systemd timers with email confirmation. Missed backups generate alerts — silence is not treated as success.
+>
+> The disaster recovery question is not "will something go wrong?" but "when it does, how quickly can you recover?" A tested, encrypted, off-site backup is the difference between a bad day and a business-ending event. Store the vault passphrase in a password manager accessible to more than one person — a backup you cannot decrypt is not a backup.
+
+</details>
+
 ---
 
 ## Security measures
@@ -96,7 +378,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="unprivileged-ebpf-disabled">
 <summary><strong>Unprivileged eBPF disabled</strong></summary>
 
 > **Prevents non-root users from loading BPF programs, blocking a recurring source of privilege-escalation CVEs.**
@@ -118,7 +400,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="core-dumps-disabled-three-layers">
 <summary><strong>Core dumps disabled (three layers)</strong></summary>
 
 > **Prevents any process from writing a memory snapshot to disk, protecting credentials and keys that live in RAM.**
@@ -151,7 +433,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="ptrace-scope-restriction">
 <summary><strong>ptrace scope restriction</strong></summary>
 
 > **Stops processes from attaching debuggers to unrelated processes, a common credential-theft technique.**
@@ -239,7 +521,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="automatic-os-security-updates">
 <summary><strong>Automatic OS security updates</strong></summary>
 
 > **Applies security patches daily without manual intervention to minimize the window of vulnerability.**
@@ -250,7 +532,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="insecure-protocol-removal">
 <summary><strong>Insecure protocol removal</strong></summary>
 
 > **Removes telnet, FTP, rsh, and NIS packages that transmit credentials in cleartext.**
@@ -259,7 +541,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="unused-service-disabling">
 <summary><strong>Unused service disabling</strong></summary>
 
 > **Stops and disables daemons not required for this server's role to reduce the attack surface.**
@@ -281,7 +563,7 @@ Expand any item to learn what it does and why it matters.
 
 ### SSH hardening
 
-<details>
+<details id="public-key--totp-two-factor-authentication">
 <summary><strong>Public key + TOTP two-factor authentication</strong></summary>
 
 > **Login requires both a private key <em>and</em> a time-based code — a stolen key alone grants nothing.**
@@ -292,7 +574,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="password-authentication-disabled">
 <summary><strong>Password authentication disabled</strong></summary>
 
 > **Eliminates credential-stuffing and brute-force attacks at the SSH layer entirely.**
@@ -303,7 +585,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="root-login-disabled">
 <summary><strong>Root login disabled</strong></summary>
 
 > **Forces privilege escalation through sudo, which is logged, rather than allowing a direct root session.**
@@ -314,7 +596,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="ed25519-and-ecdsa-384-host-keys-only">
 <summary><strong>Ed25519 and ECDSA-384 host keys only</strong></summary>
 
 > **Replaces legacy RSA-2048 and DSA host keys with modern elliptic-curve keys that resist classical attacks.**
@@ -325,7 +607,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="restricted-cipher-mac-and-key-exchange-suite">
 <summary><strong>Restricted cipher, MAC, and key-exchange suite</strong></summary>
 
 > **Allows only AEAD ciphers and Encrypt-Then-MAC to prevent padding oracle and BEAST-class attacks.**
@@ -347,7 +629,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="maxauthtries-and-maxstartups-rate-limiting">
 <summary><strong>MaxAuthTries and MaxStartups rate limiting</strong></summary>
 
 > **Limits authentication attempts per connection and drops excess unauthenticated connections probabilistically.**
@@ -358,7 +640,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="allowgroups-restriction">
 <summary><strong>AllowGroups restriction</strong></summary>
 
 > **Only members of the admin group can connect via SSH — other system accounts are silently blocked.**
@@ -369,7 +651,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="verbose-ssh-logging-with-key-fingerprints">
 <summary><strong>Verbose SSH logging with key fingerprints</strong></summary>
 
 > **Records the public key fingerprint on every login so compromised keys can be identified after an incident.**
@@ -395,7 +677,7 @@ Expand any item to learn what it does and why it matters.
 
 ### User and account management
 
-<details>
+<details id="named-admin-accounts-with-fixed-uids">
 <summary><strong>Named admin accounts with fixed UIDs</strong></summary>
 
 > **Each administrator has their own account so audit logs can attribute every action to a specific person.**
@@ -404,7 +686,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="exclusive-authorized_keys-management">
 <summary><strong>Exclusive authorized_keys management</strong></summary>
 
 > **Removes any SSH keys not listed in the playbook, so key rotation takes effect immediately and completely.**
@@ -413,7 +695,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="root-password-locked">
 <summary><strong>Root password locked</strong></summary>
 
 > **Disables direct root login with a password, requiring all privilege escalation to go through sudo.**
@@ -422,7 +704,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="pam-password-quality-enforcement">
 <summary><strong>PAM password quality enforcement</strong></summary>
 
 > **Requires strong passwords for any local authentication, preventing weak passwords on service or backup accounts.**
@@ -433,7 +715,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="sudo-io-session-logging">
 <summary><strong>sudo I/O session logging</strong></summary>
 
 > **Records the full input and output of every sudo command to a tamper-evident log for post-incident review.**
@@ -457,7 +739,7 @@ Expand any item to learn what it does and why it matters.
 
 ### Firewall
 
-<details>
+<details id="default-deny-inbound-policy">
 <summary><strong>Default-deny inbound policy</strong></summary>
 
 > **Blocks all incoming connections unless a rule explicitly allows them.**
@@ -468,7 +750,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="ssh-rate-limiting">
 <summary><strong>SSH rate limiting</strong></summary>
 
 > **UFW drops connections above a threshold rate before fail2ban fires, slowing brute-force attempts.**
@@ -488,7 +770,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="peer-to-peer-port-restriction">
 <summary><strong>Peer-to-peer port restriction</strong></summary>
 
 > **Internal service ports are reachable only from explicitly listed peer IP addresses.**
@@ -506,7 +788,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="egress-filtering-optional">
 <summary><strong>Egress filtering (optional)</strong></summary>
 
 > **Changes outbound default to deny-all and allows only whitelisted destinations, containing the blast radius of a compromised host.**
@@ -515,7 +797,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="container-egress-restriction">
 <summary><strong>Container egress restriction</strong></summary>
 
 > **Limits what external destinations each Docker container can reach via dedicated iptables rules.**
@@ -539,7 +821,7 @@ Expand any item to learn what it does and why it matters.
 
 ### Audit logging
 
-<details>
+<details id="identity-file-monitoring">
 <summary><strong>Identity file monitoring</strong></summary>
 
 > **Records every write to /etc/passwd, /etc/shadow, /etc/group so unauthorized account changes are captured immediately.**
@@ -638,7 +920,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="audit-rule-immutability--e-2">
 <summary><strong>Audit rule immutability (-e 2)</strong></summary>
 
 > **Locks the audit ruleset after loading so disabling auditing requires a reboot, which itself generates an audit record.**
@@ -653,7 +935,7 @@ Expand any item to learn what it does and why it matters.
 
 ### Intrusion detection
 
-<details>
+<details id="fail2ban-ssh-brute-force-banning">
 <summary><strong>fail2ban SSH brute-force banning</strong></summary>
 
 > **Watches auth logs and inserts firewall rules after repeated failed attempts to stop credential-stuffing attacks.**
@@ -675,7 +957,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="psad-port-scan-detection-and-auto-blocking">
 <summary><strong>PSAD port-scan detection and auto-blocking</strong></summary>
 
 > **Reads UFW drop logs and automatically blocks IPs that are actively scanning for open ports.**
@@ -686,7 +968,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="crowdsec-collaborative-ids-with-firewall-bouncer">
 <summary><strong>CrowdSec collaborative IDS with firewall bouncer</strong></summary>
 
 > **Detects behavioral attack patterns and enforces bans at the firewall level, with optional community threat-intel feed.**
@@ -701,7 +983,7 @@ Expand any item to learn what it does and why it matters.
 
 ### Runtime security
 
-<details>
+<details id="falco-ebpf-runtime-monitoring">
 <summary><strong>Falco eBPF runtime monitoring</strong></summary>
 
 > **Watches every kernel system call in real time and alerts on behavior that indicates post-compromise activity inside containers or on the host.**
@@ -712,7 +994,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="container-escape-detection">
 <summary><strong>Container escape detection</strong></summary>
 
 > **Falco's built-in rules alert when a container process attempts to access host resources it should not be able to reach.**
@@ -727,7 +1009,7 @@ Expand any item to learn what it does and why it matters.
 
 ### File integrity and malware detection
 
-<details>
+<details id="aide-cryptographic-file-integrity-monitoring">
 <summary><strong>AIDE cryptographic file integrity monitoring</strong></summary>
 
 > **Hashes every system binary and config file on first install; daily checks alert if anything changes unexpectedly.**
@@ -786,7 +1068,7 @@ Expand any item to learn what it does and why it matters.
 
 ### Container and workload security
 
-<details>
+<details id="docker-daemon-hardening">
 <summary><strong>Docker daemon hardening</strong></summary>
 
 > **Enables no-new-privileges, disables inter-container communication, and sets resource limits in daemon.json.**
@@ -797,7 +1079,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="weekly-sbom-cve-scan--running-docker-containers">
 <summary><strong>Weekly SBOM CVE scan — running Docker containers</strong></summary>
 
 > **Generates a software bill of materials for each running container and scans for known vulnerabilities weekly.**
@@ -819,7 +1101,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="criticalhigh-cve-immediate-alert">
 <summary><strong>CRITICAL/HIGH CVE immediate alert</strong></summary>
 
 > **Emails and fires a webhook the moment a critical or high-severity CVE is found in any installed package or container image.**
@@ -834,7 +1116,7 @@ Expand any item to learn what it does and why it matters.
 
 ### Host intrusion detection and SIEM agent *(optional)*
 
-<details>
+<details id="wazuh-hids-agent-enrollment">
 <summary><strong>Wazuh HIDS agent enrollment</strong></summary>
 
 > **Connects each host to a central Wazuh manager for cross-host security event correlation and centralized log retention.**
@@ -856,7 +1138,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="centralized-authentication-and-audit-log-forwarding">
 <summary><strong>Centralized authentication and audit log forwarding</strong></summary>
 
 > **Streams SSH, sudo, PAM, and auditd events to the Wazuh manager for long-term retention and compliance reporting.**
@@ -882,7 +1164,7 @@ Expand any item to learn what it does and why it matters.
 
 ### Logging and alerting
 
-<details>
+<details id="remote-syslog-over-tls">
 <summary><strong>Remote syslog over TLS</strong></summary>
 
 > **Forwards security logs to a remote server so an attacker who compromises the host cannot delete the evidence.**
@@ -891,7 +1173,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="logwatch-daily-email-digest">
 <summary><strong>Logwatch daily email digest</strong></summary>
 
 > **Emails a morning summary of auth failures, cron events, and disk usage so administrators maintain daily situational awareness.**
@@ -900,7 +1182,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="one-year-of-local-log-retention">
 <summary><strong>One year of local log retention</strong></summary>
 
 > **Retains 52 weekly log rotations locally to satisfy audit and compliance requirements.**
@@ -909,7 +1191,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="nullmailer-outbound-smtp-relay">
 <summary><strong>Nullmailer outbound SMTP relay</strong></summary>
 
 > **Routes all local alert mail through an external provider so alerts survive a local mail-server compromise or outage.**
@@ -918,7 +1200,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="webhook-alerts-to-slack-discord-or-mattermost">
 <summary><strong>Webhook alerts to Slack, Discord, or Mattermost</strong></summary>
 
 > **Delivers real-time security event notifications to team chat alongside email.**
@@ -931,7 +1213,7 @@ Expand any item to learn what it does and why it matters.
 
 ### Optional: VPN and private access
 
-<details>
+<details id="wireguard-mesh-vpn">
 <summary><strong>WireGuard mesh VPN</strong></summary>
 
 > **Creates encrypted tunnels between all hosts so internal services never need to be exposed to the internet.**
@@ -942,7 +1224,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="tailscale--headscale-mesh-vpn">
 <summary><strong>Tailscale / Headscale mesh VPN</strong></summary>
 
 > **Alternative mesh VPN with automatic NAT traversal; Headscale option keeps the coordination server self-hosted.**
@@ -953,7 +1235,7 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
-<details>
+<details id="port-knocking-ssh-pre-authorization">
 <summary><strong>Port knocking SSH pre-authorization</strong></summary>
 
 > **Keeps the SSH port invisible to internet scanners until an administrator sends the correct knock sequence.**
