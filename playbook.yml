@@ -107,6 +107,38 @@
           Set it in group_vars/all/quickstart.yml or pass -e server_hostname=<fqdn>.
       when: server_hostname_input is defined
 
+    # Derive a suggested subject prefix from the hostname so alert emails are
+    # identifiable in an inbox when managing multiple hosts. "[WEB01]" is
+    # immediately useful; "[SERVER]" is ambiguous.
+    - name: Build suggested alert_email_subject_prefix from hostname
+      ansible.builtin.set_fact:
+        _suggested_prefix: "[{{ server_hostname | regex_replace('\\..*$', '') | upper }}]"
+      when: alert_email_subject_prefix == "[SERVER]"
+
+    - name: Confirm or change alert_email_subject_prefix
+      ansible.builtin.pause:
+        prompt: |
+
+          alert_email_subject_prefix is still set to the default "[SERVER]".
+
+          This prefix appears at the start of every security alert email subject
+          line. A hostname-based prefix makes alerts easy to identify when you
+          manage multiple servers.
+
+          Press Enter to accept the suggested value, or type a custom prefix.
+
+          Subject prefix [{{ _suggested_prefix }}]
+      register: _prefix_input
+      when: alert_email_subject_prefix == "[SERVER]"
+
+    - name: Set alert_email_subject_prefix from prompt input
+      ansible.builtin.set_fact:
+        alert_email_subject_prefix: >-
+          {{ _prefix_input.user_input | trim
+             if _prefix_input.user_input | default('') | trim | length > 0
+             else _suggested_prefix }}
+      when: alert_email_subject_prefix == "[SERVER]"
+
     # UTC is the right default for most servers; this prompt exists so operators
     # who need a specific timezone for compliance reasons are reminded to set it.
     # Press Enter to accept UTC without changing anything.
@@ -155,6 +187,27 @@
     # from_email appears in the SMTP envelope From header. Many providers reject
     # or silently discard mail whose From address does not match the authenticated
     # sender identity. Leaving the placeholder here causes all alerts to bounce.
+    # The default is derived from the first admin's email domain (collected above).
+    - name: Derive suggested from_email from first admin's email domain
+      ansible.builtin.set_fact:
+        _from_email_domain: >-
+          {{ admin_users
+             | rejectattr('suspended', 'string')
+             | selectattr('email', 'defined')
+             | selectattr('email', 'string')
+             | map(attribute='email')
+             | first | default('')
+             | regex_replace('^[^@]*@', '') }}
+      when: from_email == "server@example.com"
+
+    - name: Build suggested from_email
+      ansible.builtin.set_fact:
+        _suggested_from_email: >-
+          {{ (server_hostname | regex_replace('\..*$', '') ~ '@' ~ _from_email_domain)
+             if (_from_email_domain | default('') | length > 0 and _from_email_domain != 'example.com')
+             else '' }}
+      when: from_email == "server@example.com"
+
     - name: Prompt for from_email if still set to placeholder
       ansible.builtin.pause:
         prompt: |
@@ -164,17 +217,30 @@
           This address appears in the From header of every security alert email.
           It must match the sender identity your SMTP provider expects — check
           your provider's "allowed senders" or "verified domains" settings.
+          {% if _suggested_from_email | default('') | length > 0 %}
+
+          Press Enter to accept the suggested address, or edit it in-line.
+
+          From address [{{ _suggested_from_email }}]
+          {% else %}
 
           To suppress this prompt, set from_email in group_vars/all/quickstart.yml .
 
           Enter the SMTP From address
-      register: from_email_input
+          {% endif %}
+      register: _from_email_input
       when: from_email == "server@example.com"
 
     - name: Set from_email from prompt input
       ansible.builtin.set_fact:
-        from_email: "{{ from_email_input.user_input | trim }}"
-      when: from_email == "server@example.com"
+        from_email: >-
+          {{ _from_email_input.user_input | trim
+             if _from_email_input.user_input | default('') | trim | length > 0
+             else (_suggested_from_email | default(''))  }}
+      when:
+        - from_email == "server@example.com"
+        - (_from_email_input.user_input | default('') | trim | length > 0)
+          or (_suggested_from_email | default('') | length > 0)
 
     - name: Validate from_email contains an @ sign
       ansible.builtin.assert:
@@ -182,16 +248,16 @@
         fail_msg: >-
           from_email does not look like an email address: '{{ from_email }}'.
           Set a valid address in group_vars/all/quickstart.yml .
-      when: from_email_input is defined
+      when: _from_email_input is defined
 
     # SMTP provider determines which relay nullmailer uses for all security alerts.
-    # The default "gmail" is a placeholder choice; prompt so the operator makes
-    # an explicit selection rather than discovering misconfigured mail at 3am.
+    # The default is "custom"; prompt so the operator either picks a known provider
+    # or confirms custom and provides relay details.
     - name: Prompt for alert_smtp_provider if still set to default
       ansible.builtin.pause:
         prompt: |
 
-          alert_smtp_provider is set to "gmail". Confirm this or choose another.
+          alert_smtp_provider is set to "custom". Choose your SMTP provider.
 
           Available providers:
             gmail      — Google Gmail (requires App Password in vault/secrets.yml)
@@ -207,18 +273,18 @@
 
           To suppress this prompt, set alert_smtp_provider in group_vars/all/quickstart.yml .
 
-          Enter provider [gmail]
+          Enter provider [custom]
       register: _smtp_provider_input
-      when: alert_smtp_provider == "gmail" and _quickstart_untouched
+      when: alert_smtp_provider == "custom" and _quickstart_untouched
 
     - name: Set alert_smtp_provider from prompt input
       ansible.builtin.set_fact:
         alert_smtp_provider: "{{ _smtp_provider_input.user_input | trim }}"
       when:
         - _quickstart_untouched
-        - alert_smtp_provider == "gmail"
+        - alert_smtp_provider == "custom"
         - _smtp_provider_input.user_input | trim | length > 0
-      # Empty response keeps the default "gmail" — no update needed.
+      # Empty response keeps the default "custom" — no update needed.
 
     - name: Validate alert_smtp_provider value
       ansible.builtin.assert:
@@ -237,21 +303,32 @@
       ansible.builtin.set_fact:
         _custom_smtp_setup: "{{ alert_smtp_provider == 'custom' and alert_smtp_host == '' }}"
 
+    # Derive a suggested SMTP host from the from_email domain. Most providers
+    # use smtp.<domain> as their submission endpoint. The operator can accept
+    # this or type something else.
+    - name: Derive suggested SMTP host from from_email domain
+      ansible.builtin.set_fact:
+        _suggested_smtp_host: "smtp.{{ from_email | regex_replace('^[^@]*@', '') }}"
+      when: _custom_smtp_setup | bool
+
     - name: Prompt for alert_smtp_host (custom provider)
       ansible.builtin.pause:
         prompt: |
 
           alert_smtp_provider is "custom". Enter your SMTP relay hostname.
 
-          Examples: "smtp.your-isp.com", "mail.company.internal", "10.0.0.5"
+          Press Enter to accept the suggested host, or type a different one.
 
-          Enter SMTP host
+          SMTP host [{{ _suggested_smtp_host }}]
       register: _smtp_host_input
       when: _custom_smtp_setup | bool
 
     - name: Set alert_smtp_host from prompt input
       ansible.builtin.set_fact:
-        alert_smtp_host: "{{ _smtp_host_input.user_input | trim }}"
+        alert_smtp_host: >-
+          {{ _smtp_host_input.user_input | trim
+             if _smtp_host_input.user_input | default('') | trim | length > 0
+             else _suggested_smtp_host }}
       when: _custom_smtp_setup | bool
 
     - name: Validate alert_smtp_host is not empty
@@ -483,6 +560,110 @@
       ansible.builtin.set_fact:
         admin_users: "{{ _updated_admin_users }}"
       when: _ssh_placeholder_users | length > 0
+
+    # Alert email addresses still at "example.com" will silently swallow all
+    # security alerts. Prompt for each active admin whose email is a placeholder.
+    # This runs BEFORE from_email so the first admin's domain can be used to
+    # suggest a default SMTP sender address.
+    - name: Find admin_users with placeholder email addresses
+      ansible.builtin.set_fact:
+        _email_placeholder_users: >-
+          {{ admin_users
+             | rejectattr('suspended', 'string')
+             | selectattr('email', 'defined')
+             | selectattr('email', 'search', 'example\.com')
+             | list }}
+
+    - name: "Prompt for alert email — {{ item.name }}"
+      ansible.builtin.pause:
+        prompt: |
+
+          Admin "{{ item.name }}" still has the placeholder email "{{ item.email }}".
+
+          Security alerts (fail2ban bans, CVE findings, file integrity changes)
+          are delivered to this address. Leaving it at a placeholder means alerts
+          are silently lost.
+
+          Enter the real email address for {{ item.name }}, or type "skip"
+          to disable email alerts for this account
+      register: _email_prompts
+      loop: "{{ _email_placeholder_users }}"
+      when: _email_placeholder_users | length > 0
+
+    - name: Build email map from prompt input
+      ansible.builtin.set_fact:
+        _email_map: >-
+          {{ dict(
+               _email_prompts.results | map(attribute='item.name')
+               | zip(_email_prompts.results | map(attribute='user_input') | map('trim'))
+             ) }}
+      when: _email_placeholder_users | length > 0
+
+    - name: Validate collected email addresses
+      ansible.builtin.assert:
+        that: "'@' in _email_map[item.name]"
+        fail_msg: >-
+          The email entered for "{{ item.name }}" does not look valid:
+          "{{ _email_map[item.name] }}". Must contain @.
+      loop: "{{ _email_placeholder_users }}"
+      when:
+        - _email_placeholder_users | length > 0
+        - (_email_map[item.name] | default('') | lower) != 'skip'
+
+    - name: Initialise admin_users email-update accumulator
+      ansible.builtin.set_fact:
+        _updated_admin_users: []
+      when: _email_placeholder_users | length > 0
+
+    # "skip" removes the email key entirely by excluding it from combine.
+    # This is cleaner than combine({'email': omit}) which doesn't work —
+    # omit is a module parameter magic value, not a general dict delete.
+    - name: Rebuild admin_users with collected email addresses
+      ansible.builtin.set_fact:
+        _updated_admin_users: >-
+          {%- set entry = item | combine({'email': _email_map[item.name]})
+              if (item.name in _email_map and _email_map[item.name] | lower != 'skip')
+              else item -%}
+          {%- if item.name in _email_map and _email_map[item.name] | lower == 'skip' -%}
+            {%- set filtered = {} -%}
+            {%- for k, v in item.items() if k != 'email' -%}
+              {%- set _ = filtered.update({k: v}) -%}
+            {%- endfor -%}
+            {{ _updated_admin_users + [filtered] }}
+          {%- else -%}
+            {{ _updated_admin_users + [entry] }}
+          {%- endif -%}
+      loop: "{{ admin_users }}"
+      when: _email_placeholder_users | length > 0
+
+    - name: Apply collected email addresses to admin_users
+      ansible.builtin.set_fact:
+        admin_users: "{{ _updated_admin_users }}"
+      when: _email_placeholder_users | length > 0
+
+    # The added field is an immutable audit record (YYYY-MM-DD). Auto-fill it
+    # with today's date when still at the placeholder — no prompt needed since
+    # the account creation date is unambiguously "right now" on first run.
+    - name: Initialise admin_users added-date accumulator
+      ansible.builtin.set_fact:
+        _updated_admin_users: []
+      when: admin_users | selectattr('added', 'defined') | selectattr('added', 'equalto', 'YYYY-MM-DD') | list | length > 0
+
+    - name: Fill placeholder added dates with today's date
+      ansible.builtin.set_fact:
+        _updated_admin_users: >-
+          {{ _updated_admin_users + [
+               item | combine({'added': ansible_date_time.date})
+               if (item.added | default('') == 'YYYY-MM-DD')
+               else item
+             ] }}
+      loop: "{{ admin_users }}"
+      when: admin_users | selectattr('added', 'defined') | selectattr('added', 'equalto', 'YYYY-MM-DD') | list | length > 0
+
+    - name: Apply filled added dates to admin_users
+      ansible.builtin.set_fact:
+        admin_users: "{{ _updated_admin_users }}"
+      when: _updated_admin_users is defined and _updated_admin_users | length > 0
 
     # Validate that every active admin with an email address also has a
     # recognised alert_level. Catches typos before nullmailer is configured.

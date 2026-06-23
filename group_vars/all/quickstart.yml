@@ -133,7 +133,7 @@ admin_users:                            # ← CHANGE THIS
 from_email: "server@example.com"        # ← CHANGE THIS — must match SMTP provider rules
 alert_email_subject_prefix: "[SERVER]"
 
-alert_smtp_provider: gmail    # gmail | outlook | fastmail | protonmail | custom
+alert_smtp_provider: custom   # gmail | outlook | fastmail | protonmail | custom
 
 # Custom SMTP relay (only used when alert_smtp_provider: custom)
 alert_smtp_host: ""           # e.g. "smtp.your-isp.com"
