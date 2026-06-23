@@ -99,6 +99,8 @@ host/
 
 **Bootstrap safety:** The first 4 roles (base, users, ssh, firewall) are tagged `bootstrap` and are safe to run on a fresh server with default SSH on port 22. The full playbook run (`-k --ask-vault-pass`) is the recommended first-run path — the bootstrap tag remains for targeted re-runs of just those roles.
 
+**User roles:** `admin_users[]` entries have an optional `role` field: `superuser` (default, full sudo + docker group) or `project-admin` (scoped sudo for assigned projects only, no docker group on production hosts). The `project_admins` field on `docker_projects[]` entries assigns project-admins to specific projects. On production hosts, compose files are root-owned read-only to prevent privilege escalation. On dev hosts (`unsafe_dev_server=true` in inventory), project-admins gain docker group membership and writable compose files — an intentional security relaxation that is flagged by Ansible warnings and a login banner.
+
 **Secrets:** Only vault-encrypted values go in `vault/secrets.yml`. Reference them as `{{ vault_<name> }}`. A `vault/secrets.yml.example` with placeholder values must be kept in sync.
 
 **Idempotency:** Every task must be idempotent. Prefer Ansible modules over `shell`/`command`; use `shell` only when no module exists, and add `changed_when` conditions.
@@ -108,7 +110,7 @@ host/
 Roles should be narrow in scope. Each role owns one concern:
 
 - `base` — timezone, essential packages, remove insecure packages, disable unused services, sysctl hardening
-- `users` — admin accounts, SSH public keys, sudo configuration, shell environment
+- `users` — admin accounts (superuser and project-admin roles), SSH public keys, sudo configuration (unrestricted for superusers, scoped per-project for project-admins), shell environment, per-project group management, project-admin notification infrastructure
 - `ssh` — sshd_config hardening, mandatory TOTP/2FA
 - `firewall` — UFW rules (deny by default, allow only SSH initially)
 - `docker` — Docker CE install, hardened daemon.json , log rotation

@@ -92,20 +92,20 @@ Every other role — hardening, firewall, auditd, IDS, scanning, logging — run
 
 Each management service is optional. A single-host deployment needs none of them. As you add hosts, enable the services that match your operational needs — there is no minimum cluster size and no required external dependency.
 
-### Workload security is your responsibility
+### Deployed service security is your responsibility
 
 This playbook secures the host — the operating system, the firewall, the SSH configuration, the Docker daemon, the audit trail. It does **not** secure the applications you run inside containers. A hardened host running a misconfigured WordPress instance with default admin credentials, outdated plugins, and no WAF is still a compromised WordPress instance waiting to happen.
 
-The boundary is deliberate: host hardening is general-purpose and can be applied uniformly across any deployment, but application security is specific to each workload and must be managed by the administrators and project owners who understand it.
+The boundary is deliberate: host hardening is general-purpose and can be applied uniformly across any deployment, but application security is specific to each deployed service and must be managed by the administrators and project owners who understand it.
 
-What this playbook provides at the host level for container workloads:
+What this playbook provides at the host level for deployed services:
 
 - **Docker daemon hardening** — `no-new-privileges`, disabled inter-container communication, restricted egress per container
 - **Runtime detection** — Falco alerts on shells spawned in containers, sensitive file reads, and escape attempts
 - **CVE scanning** — weekly SBOM scans of every running container image with immediate alerts for critical findings
 - **Network isolation** — default-deny firewall, source-IP-restricted peer ports, optional egress filtering
 
-What remains the responsibility of admins and project owners for each workload:
+What remains the responsibility of admins and project owners for each deployed service:
 
 - **Application-layer security** — authentication, authorization, input validation, session management, CSRF protection, secure headers. A containerized web application has the same OWASP Top 10 vulnerabilities as any other web application.
 - **Dependency management** — keeping application-level packages, frameworks, and libraries up to date. The host's unattended-upgrades patch OS packages; your application's `package.json`, `requirements.txt`, or `composer.lock` are yours to maintain.
@@ -113,6 +113,8 @@ What remains the responsibility of admins and project owners for each workload:
 - **Image provenance** — pulling container images from trusted registries, verifying signatures, and using pinned digests rather than mutable tags like `latest` .
 
 **Web application firewalls** are one example of the gap between host security and application security. The [bunkerweb](roles/bunkerweb/README.md) role deploys an NGINX-based reverse proxy with the OWASP ModSecurity Core Rule Set, automatic TLS, rate limiting, and bot filtering. It protects any web application behind it from common attack patterns — SQL injection, XSS, path traversal, and scanner fingerprinting — without changes to the application itself. But even BunkerWeb requires per-application tuning: a WordPress site with dozens of plugins will need rule exclusions for legitimate plugin behaviour that ModSecurity flags as suspicious, and the admin must decide which plugins are trustworthy enough to whitelist. That tuning is inherently application-specific and cannot be automated by a host-level playbook.
+
+**Delegating project management** without granting full host access is where the [project-admin role](#project-admin-least-privilege-access) fits. A superuser can assign a project-admin to a specific Docker project, giving them the ability to restart the service, edit configuration files, and receive project-specific alerts — without granting sudo, Docker socket access, or visibility into other projects. On [dev servers](#dev-server-relaxed-access) (`unsafe_dev_server=true`), project-admins additionally gain Docker group access and writable compose files so they can build and test their applications in a realistic environment. The distinction is host-level, not user-level: the same project-admin account has scoped access on production and relaxed access on dev, controlled entirely by the inventory.
 
 The general principle: this playbook builds a hardened foundation. What you run on that foundation — and how securely you configure it — determines your actual security posture.
 
@@ -257,6 +259,7 @@ If you are new to server administration or security, this section introduces the
 > This playbook applies least privilege at every level:
 >
 > - **User accounts:** Each administrator has a [named account](#named-admin-accounts-with-fixed-uids) with their own credentials. No one logs in as root directly. [Root login disabled](#root-login-disabled) via SSH ensures all privilege escalation goes through `sudo`, which is logged.
+> - **Role-based access:** Administrators are either superusers (full sudo, docker group) or [project-admins](#project-admin-least-privilege-access) (scoped sudo for assigned projects only, no docker group, no access to other projects). The same person who needs to restart a WordPress service does not need root access to the entire host.
 > - **SSH access:** [AllowGroups restriction](#allowgroups-restriction) means only members of the admin group can connect — the dozens of system service accounts on a typical Linux host are all excluded.
 > - **Docker containers:** [Docker daemon hardening](#docker-daemon-hardening) enables `no-new-privileges` by default, preventing containers from gaining capabilities beyond what they started with. [Container egress restriction](#container-egress-restriction) limits what network destinations each container can reach.
 > - **System processes:** [ptrace scope restriction](#ptrace-scope-restriction) prevents processes from inspecting each other's memory. [Unprivileged eBPF disabled](#unprivileged-ebpf-disabled) blocks non-root users from loading kernel programs.
@@ -735,6 +738,45 @@ Expand any item to learn what it does and why it matters.
 
 </details>
 
+<details id="project-admin-least-privilege-access">
+<summary><strong>Project-admin least-privilege access</strong></summary>
+
+> **Non-superuser administrators can manage only their assigned Docker projects — they cannot run arbitrary commands, access the Docker socket, or touch other projects.**
+>
+> Not every person who needs to restart a service or update an environment variable should have full root access to the host. The `project-admin` role in `admin_users` provides a middle ground: each project-admin is assigned to specific `docker_projects[]` entries via the `project_admins` field and receives only the access needed for those projects.
+>
+> On **production hosts**, project-admins get:
+>
+> - SSH login (key + TOTP, same as superusers)
+> - Membership in per-project Unix groups (`docker-project-<name>`) — not the blanket `docker-projects` group
+> - Scoped sudo limited to `systemctl start/stop/restart/status` for their assigned project services
+> - Write access to `.env` and config files in their project directories
+> - Read-only access to `docker-compose.yml` (root-owned `0644` — editable only via git by superusers)
+> - Per-project email alerts for service failures, CVE findings, and auto-update rollbacks
+>
+> Project-admins are **not** in the OS sudo group, **not** in the `docker-projects` group, and **not** in the `docker` group. They cannot run `docker` commands directly, access other projects' directories, or escalate to root. All scoped sudo commands are I/O-logged with the same auditability as superuser sessions.
+>
+> See the [users role README](roles/users/README.md) for the full comparison table and verification commands.
+
+</details>
+
+<details id="dev-server-relaxed-access">
+<summary><strong>Dev server relaxed access (unsafe_dev_server)</strong></summary>
+
+> **On hosts flagged as development servers, project-admins gain Docker group membership and writable compose files so they can build and test containerized applications.**
+>
+> Setting `unsafe_dev_server=true` in the inventory for a host relaxes two production safeguards: project-admins are added to the `docker` group (allowing direct `docker compose` and `docker build` commands without sudo), and compose files remain group-writable instead of being locked to root. All other hardening — firewall, auditd, SSH configuration, IDS, sysctl — runs identically.
+>
+> This is an intentional and documented trade-off. Docker group membership is root-equivalent: any member can run `docker run -v /:/host --privileged` and gain unrestricted access to the host filesystem. The playbook makes this visible at three levels:
+>
+> - A boxed **WARNING** in Ansible output during every playbook run
+> - A yellow **DEVELOPMENT SERVER** banner displayed on every SSH login
+> - The variable name itself — `unsafe_dev_server` — which forces the operator to acknowledge the risk when setting it
+>
+> Do not set `unsafe_dev_server=true` on production hosts. Do not store production secrets or data on dev servers.
+
+</details>
+
 ---
 
 ### Firewall
@@ -1066,7 +1108,7 @@ Expand any item to learn what it does and why it matters.
 
 ---
 
-### Container and workload security
+### Container and deployed service security
 
 <details id="docker-daemon-hardening">
 <summary><strong>Docker daemon hardening</strong></summary>
@@ -1084,14 +1126,14 @@ Expand any item to learn what it does and why it matters.
 
 > **Generates a software bill of materials for each running container and scans for known vulnerabilities weekly.**
 >
-> Trivy generates a CycloneDX SBOM (Software Bill of Materials) from each running container's image layer database and scans it against distro-specific vulnerability data (Debian Security Tracker, RHEL OVAL, Ubuntu Security Notices). Using running containers rather than all pulled images means only actively-exposed workloads are scanned — a stopped container is not a live risk. The scan uses distro OVAL data to avoid false positives from packages where the distribution has backported a fix without changing the version number.
+> Trivy generates a CycloneDX SBOM (Software Bill of Materials) from each running container's image layer database and scans it against distro-specific vulnerability data (Debian Security Tracker, RHEL OVAL, Ubuntu Security Notices). Using running containers rather than all pulled images means only actively-running services are scanned — a stopped container is not a live risk. The scan uses distro OVAL data to avoid false positives from packages where the distribution has backported a fix without changing the version number.
 >
 > [Read more ↗](https://trivy.dev/)
 
 </details>
 
 <details>
-<summary><strong>Weekly SBOM CVE scan — Kubernetes cluster workloads</strong></summary>
+<summary><strong>Weekly SBOM CVE scan — Kubernetes cluster services</strong></summary>
 
 > **Uses trivy k8s to scan every pod across the entire cluster via the Kubernetes API from a single control-plane node.**
 >
