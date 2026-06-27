@@ -7,7 +7,7 @@ An open-source Ansible playbook that provisions a Linux server with Docker and a
 2. **Ease of maintenance** — clear variable names, sensible defaults, minimal manual steps after first run
 3. **Education** — every security measure explains *why* it exists and *what threat* it mitigates
 
-## Supported distributions
+## Target distributions
 
 | Distribution | Family | MAC | Support EOL |
 |---|---|---|---|
@@ -17,6 +17,21 @@ An open-source Ansible playbook that provisions a Linux server with Docker and a
 | openSUSE Leap 16.0 | SUSE | SELinux | 2027 |
 
 ## Quick start
+
+**Install prerequisites** on the workstation you will run the playbook from (not on the target server):
+
+| Workstation OS | Commands |
+|---|---|
+| **Linux** (Debian/Ubuntu) | `sudo apt install ansible python3 sshpass git` |
+| **Linux** (Fedora/RHEL) | `sudo dnf install ansible python3 sshpass git` |
+| **macOS** | `brew install ansible python3 hudochenkov/sshpass/sshpass git` (requires [Homebrew](https://brew.sh/)) |
+| **Windows** | Install [WSL 2](https://learn.microsoft.com/en-us/windows/wsl/install) (Ubuntu), then `sudo apt install ansible python3 sshpass git` inside WSL |
+
+- **Ansible** and **Python 3** — Ansible is written in Python; both are required on your workstation
+- **sshpass** — needed only for the first run (`-k` flag), which uses password authentication before SSH keys are deployed. Not needed for subsequent runs.
+- **git** — to clone this repository and manage changes
+
+Ansible runs over SSH from your workstation — it does not need to be installed on the target server. Python 3 is the only prerequisite on the target (pre-installed on all supported distributions).
 
 ```bash
 # Install required Ansible collections
@@ -50,6 +65,18 @@ base → users → ssh → firewall
 
 Each role documents its threat model, variables, and verification commands:
 [base](roles/base/README.md) · [users](roles/users/README.md) · [ssh](roles/ssh/README.md) · [firewall](roles/firewall/README.md) · [auditd](roles/auditd/README.md) · [docker](roles/docker/README.md) · [crowdsec](roles/crowdsec/README.md) · [ids](roles/ids/README.md) · [falco](roles/falco/README.md) · [security_scanning](roles/security_scanning/README.md) · [wazuh_agent](roles/wazuh_agent/README.md) · [sbom_scan](roles/sbom_scan/README.md) · [nullmailer](roles/nullmailer/README.md) · [logging](roles/logging/README.md) · [webhook](roles/webhook/README.md) · [tailscale](roles/tailscale/README.md) · [wireguard](roles/wireguard/README.md) · [knockd](roles/knockd/README.md) · [bunkerweb](roles/bunkerweb/README.md) · [cloudflared](roles/cloudflared/README.md) · [backup](roles/backup/README.md) · [gui](roles/gui/README.md) · [storage](roles/storage/README.md)
+
+Supporting directories:
+
+| Directory | Purpose |
+|---|---|
+| [packer/](packer/README.md) | Golden image builds — pre-baked bootstrap hardening for Linode, Hetzner, Proxmox, vSphere, VirtualBox, and Hyper-V |
+| [ci/](ci/README.md) | CI pipeline helpers — conflict checker, pip requirements, lint configuration |
+| [molecule/](molecule/README.md) | Molecule test scenarios for the SSH and firewall roles (Debian 12 + Rocky Linux 9) |
+| [sbom/](sbom/README.md) | SBOM (Software Bill of Materials) and VEX (Vulnerability Exploitability eXchange) for CVE scan false-positive suppression |
+
+Companion service guides (Docker Compose stacks for management services referenced in `features.yml`):
+[syslog-collector](docs/syslog-collector/README.md) · [minio-backup](docs/minio-backup/README.md) · [sftp-backup](docs/sftp-backup/README.md) · [monitoring-server](docs/monitoring-server/README.md) · [wazuh-server](docs/wazuh-server/README.md) · [mattermost](docs/mattermost/README.md) · [infisical](docs/infisical/README.md)
 
 ### Scaling: single host to cluster
 
