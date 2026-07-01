@@ -16,6 +16,8 @@ An open-source Ansible playbook that provisions a Linux server with Docker and a
 | Ubuntu Server 26.04 LTS | Debian/Ubuntu | AppArmor | 2031 (2038 Pro) |
 | openSUSE Leap 16.0 | SUSE | SELinux | 2027 |
 
+New to comparing Linux server distributions? **Ubuntu Server 26.04 LTS** is the easiest starting point — it has the largest community, the most third-party documentation, and the longest support window in this table.
+
 ## Quick start
 
 **Install prerequisites** on the workstation you will run the playbook from (not on the target server):
@@ -1394,3 +1396,18 @@ Expand any item to learn what it does and why it matters.
 > The playbook opens the new port in UFW before restarting sshd, verifies sshd is listening on the new port, and only then closes the old port — so recovery is straightforward if anything fails mid-transition. See [`change-ssh-port.yml`](change-ssh-port.yml) for full instructions and recovery procedures.
 
 </details>
+
+---
+
+## License
+
+This project is licensed under the [Apache License 2.0](LICENSE).
+
+Apache 2.0 was chosen over the more common MIT license for two reasons specific to security tooling:
+
+- **Explicit patent grant.** Every contributor automatically grants users a royalty-free license to any patents that cover their contribution. MIT is silent on patents entirely. For a project that touches detection algorithms, network analysis, and cryptographic configuration — areas where patents exist — this closes a gap that MIT leaves open.
+
+- **Patent retaliation clause.** If a user of this project initiates patent litigation against any contributor alleging that the project infringes their patents, their patent license terminates immediately. This discourages companies from simultaneously benefiting from the project and attacking its contributors with patent claims.
+
+Both licenses are equally permissive for end users: you can fork, modify, embed in proprietary infrastructure, and redistribute without obligation to release changes. The difference is only in the patent protections provided to contributors and users.
+
