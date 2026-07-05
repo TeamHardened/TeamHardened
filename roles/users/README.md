@@ -177,3 +177,93 @@ cat /home/alice/.ssh/authorized_keys
 sudo sudoreplay -l            # list sessions
 sudo sudoreplay <session-id>  # replay
 ```
+
+## Security measures in detail
+
+The measures are applied in the order listed. Expand each to read what it does and what threat it mitigates.
+
+<details id="named-admin-accounts-with-fixed-uids">
+<summary><strong>Named admin accounts with fixed UIDs</strong></summary>
+
+> **Each administrator has their own account so audit logs can attribute every action to a specific person.**
+>
+> When multiple people share a "root" or "admin" account, the audit log says "root ran this command" but you cannot determine who. UIDs are assigned from a reserved range (1001–1049) and remain stable even if the account is recreated — meaning file ownership and audit records remain consistent across reinstalls. This is the foundation of any meaningful audit trail.
+
+</details>
+
+<details id="exclusive-authorized_keys-management">
+<summary><strong>Exclusive authorized_keys management</strong></summary>
+
+> **Removes any SSH keys not listed in the playbook, so key rotation takes effect immediately and completely.**
+>
+> Without exclusive key management, manually-added keys accumulate over time — ex-employees, temporary access grants, forgotten emergency keys. Ansible's `exclusive: true` on `authorized_key` tasks removes any key not present in the playbook before adding the current ones. Running the playbook after an employee leaves revokes their access within seconds, with no risk of missing a server they once touched.
+
+</details>
+
+<details id="account-suspension-procedure">
+<summary><strong>Account suspension procedure</strong></summary>
+
+> **Revokes shell, password, SSH keys, and all group memberships in one playbook run when an admin departs.**
+>
+> Access revocation is only complete if it happens on every system simultaneously and covers every access path. The `users` role handles suspension by: locking the password, replacing the shell with `/sbin/nologin`, removing `authorized_keys`, and removing the account from all supplementary groups (including `admin`, `docker`, `sudo`). The account itself is preserved (not deleted) so that UID-based file ownership and audit records remain meaningful.
+
+</details>
+
+<details id="root-password-locked">
+<summary><strong>Root password locked</strong></summary>
+
+> **Disables direct root login with a password, requiring all privilege escalation to go through sudo.**
+>
+> A locked root password (`!` in `/etc/shadow`) means no password — not even a blank one — will authenticate as root via console, PAM, or any other mechanism that checks the password hash. All elevated operations must go through `sudo`, which logs the requesting user's name, the command run, and the timestamp. This creates an attributable audit trail even for root-level operations.
+
+</details>
+
+<details id="sudo-io-session-logging">
+<summary><strong>sudo I/O session logging</strong></summary>
+
+> **Records the full input and output of every sudo command to a tamper-evident log for post-incident review.**
+>
+> `sudo` logs the command run, but not what it outputs or what was typed interactively. `log_input` and `log_output` in sudoers capture everything — including what a malicious insider typed in a privileged editor or shell. Logs go to `/var/log/sudo-io/<username>/` in a format that `sudoreplay` can replay as a terminal session. Combined with remote syslog forwarding, these logs survive even if the local host is compromised.
+>
+> [Read more ↗](https://www.sudo.ws/)
+
+</details>
+
+<details id="project-admin-least-privilege-access">
+<summary><strong>Project-admin least-privilege access</strong></summary>
+
+> **Non-superuser administrators can manage only their assigned Docker projects — they cannot run arbitrary commands, access the Docker socket, or touch other projects.**
+>
+> Not every person who needs to restart a service or update an environment variable should have full root access to the host. The `project-admin` role in `admin_users` provides a middle ground: each project-admin is assigned to specific `docker_projects[]` entries via the `project_admins` field and receives only the access needed for those projects.
+>
+> On **production hosts**, project-admins get:
+>
+> - SSH login (key + TOTP, same as superusers)
+> - Membership in per-project Unix groups (`docker-project-<name>`) — not the blanket `docker-projects` group
+> - Scoped sudo limited to `systemctl start/stop/restart/status` for their assigned project services
+> - Write access to `.env` and config files in their project directories
+> - Read-only access to `docker-compose.yml` (root-owned `0644` — editable only via git by superusers)
+> - Per-project email alerts for service failures, CVE findings, and auto-update rollbacks
+>
+> Project-admins are **not** in the OS sudo group, **not** in the `docker-projects` group, and **not** in the `docker` group. They cannot run `docker` commands directly, access other projects' directories, or escalate to root. All scoped sudo commands are I/O-logged with the same auditability as superuser sessions.
+>
+> The full comparison table and verification commands appear earlier in this README.
+
+</details>
+
+<details id="dev-server-relaxed-access">
+<summary><strong>Dev server relaxed access (unsafe_dev_server)</strong></summary>
+
+> **On hosts flagged as development servers, project-admins gain Docker group membership and writable compose files so they can build and test containerized applications.**
+>
+> Setting `unsafe_dev_server=true` in the inventory for a host relaxes two production safeguards: project-admins are added to the `docker` group (allowing direct `docker compose` and `docker build` commands without sudo), and compose files remain group-writable instead of being locked to root. All other hardening (firewall, auditd, SSH configuration, IDS, sysctl) runs identically.
+>
+> This is an intentional and documented trade-off. Docker group membership is root-equivalent: any member can run `docker run -v /:/host --privileged` and gain unrestricted access to the host filesystem. The playbook makes this visible at three levels:
+>
+> - A boxed **WARNING** in Ansible output during every playbook run
+> - A yellow **DEVELOPMENT SERVER** banner displayed on every SSH login
+> - The variable name itself — `unsafe_dev_server` — which forces the operator to acknowledge the risk when setting it
+>
+> Do not set `unsafe_dev_server=true` on production hosts. Do not store production secrets or data on dev servers.
+
+</details>

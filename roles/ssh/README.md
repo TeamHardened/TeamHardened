@@ -120,3 +120,117 @@ All algorithms deployed by this role are best-in-class for classical security bu
 | MACs | HMAC-SHA2-512-etm, HMAC-SHA2-256-etm | Safe at current key sizes | No change needed |
 
 **Migration path:** OpenSSH does not yet ship stable post-quantum key exchange or host-key signing in mainline releases. Comments in `templates/sshd_config.j2` mark the exact lines to update and the hybrid algorithm names to use. See `PQC_ROADMAP.md` at the repository root for the full phased plan and links to track upstream OpenSSH progress.
+
+## Security measures in detail
+
+The measures are applied in the order listed. Expand each to read what it does and what threat it mitigates.
+
+<details id="public-key--totp-two-factor-authentication">
+<summary><strong>Public key + TOTP two-factor authentication</strong></summary>
+
+> **Login requires both a private key <em>and</em> a time-based code — a stolen key alone grants nothing.**
+>
+> A single authentication factor is a single point of failure. SSH private keys can be stolen from developer laptops, exfiltrated from CI systems, or exposed in leaked backups. TOTP (time-based one-time passwords, compatible with Google Authenticator and Authy) adds a second factor that requires physical access to the admin's phone. With `AuthenticationMethods publickey,keyboard-interactive`, an attacker needs both the key file *and* the phone to log in — a realistic protection even against sophisticated adversaries.
+>
+> [Read more ↗](https://github.com/google/google-authenticator-libpam)
+
+</details>
+
+<details id="password-authentication-disabled">
+<summary><strong>Password authentication disabled</strong></summary>
+
+> **Eliminates credential-stuffing and brute-force attacks at the SSH layer entirely.**
+>
+> The internet's background radiation of SSH scanners runs 24/7, trying millions of username/password combinations against any open port 22. With `PasswordAuthentication no`, these attempts fail instantly regardless of what password is tried — there is no password-based login path to attack. This makes fail2ban's job easier (it still catches persistent key-based probers) and eliminates the entire class of credential-guessing attacks.
+>
+> [Read more ↗](https://infosec.mozilla.org/guidelines/openssh)
+
+</details>
+
+<details id="root-login-disabled">
+<summary><strong>Root login disabled</strong></summary>
+
+> **Forces privilege escalation through sudo, which is logged, rather than allowing a direct root session.**
+>
+> A direct root SSH login leaves no record of which human performed which action — the audit trail says "root did X" but not "Alice, who had root access, did X." Disabling root login (`PermitRootLogin no`) forces every admin to log in as their named account and use `sudo` to elevate. Every sudo invocation is logged with the original username, creating an attributable audit trail even after escalation.
+>
+> [Read more ↗](https://infosec.mozilla.org/guidelines/openssh)
+
+</details>
+
+<details id="ed25519-and-ecdsa-384-host-keys-only">
+<summary><strong>Ed25519 and ECDSA-384 host keys only</strong></summary>
+
+> **Replaces legacy RSA-2048 and DSA host keys with modern elliptic-curve keys that resist classical attacks.**
+>
+> RSA-2048 is considered safe today but requires much larger keys than elliptic-curve alternatives for equivalent security. DSA is limited to 1024 bits by its standard and is vulnerable to catastrophic key recovery if the random nonce is ever reused — a problem that has bitten real implementations. Ed25519 provides ~128-bit security with a 32-byte key and constant-time operations that resist timing attacks. The old key files are removed to prevent clients from accidentally negotiating the weaker algorithms.
+>
+> [Read more ↗](https://infosec.mozilla.org/guidelines/openssh)
+
+</details>
+
+<details id="restricted-cipher-mac-and-key-exchange-suite">
+<summary><strong>Restricted cipher, MAC, and key-exchange suite</strong></summary>
+
+> **Allows only AEAD ciphers and Encrypt-Then-MAC to prevent padding oracle and BEAST-class attacks.**
+>
+> CBC-mode ciphers like AES-128-CBC are vulnerable to padding oracle attacks (BEAST, Lucky13, POODLE) because the server's error response when decryption fails leaks information about the plaintext. AEAD ciphers (ChaCha20-Poly1305, AES-256-GCM) encrypt and authenticate in a single step with no padding to oracle. Similarly, MAC-then-Encrypt MACs (hmac-sha2-256 without -etm) authenticate plaintext, which leaks timing information; Encrypt-then-MAC (-etm variants) authenticate ciphertext, eliminating this leak entirely.
+>
+> [Read more ↗](https://infosec.mozilla.org/guidelines/openssh)
+
+</details>
+
+<details id="ssh-agent-forwarding-disabled">
+<summary><strong>SSH agent forwarding disabled</strong></summary>
+
+> **Prevents a compromised server from using your forwarded agent to authenticate to other machines.**
+>
+> SSH agent forwarding lets a remote server ask your local SSH agent to sign authentication requests — useful for pivoting through bastion hosts. But if the server you connect to is compromised, its root user can use the forwarded agent socket to authenticate to any other server your key grants access to, for the duration of your connection. With `AllowAgentForwarding no`, the agent socket is never created on the remote side, eliminating this lateral movement path even on a fully-compromised host.
+>
+> [Read more ↗](https://man.openbsd.org/sshd_config)
+
+</details>
+
+<details id="maxauthtries-and-maxstartups-rate-limiting">
+<summary><strong>MaxAuthTries and MaxStartups rate limiting</strong></summary>
+
+> **Limits authentication attempts per connection and drops excess unauthenticated connections probabilistically.**
+>
+> `MaxAuthTries 3` forces an attacker to disconnect and reconnect after 3 failed attempts, generating a new audit event each time and giving fail2ban more observable events to trigger on. `MaxStartups 10:30:60` probabilistically drops new unauthenticated connections once 10 are already open (30% chance, rising to 100% at 60), preventing resource exhaustion from parallel connection floods. Together they make both sequential and parallel brute-force attacks slower and louder.
+>
+> [Read more ↗](https://man.openbsd.org/sshd_config)
+
+</details>
+
+<details id="allowgroups-restriction">
+<summary><strong>AllowGroups restriction</strong></summary>
+
+> **Only members of the admin group can connect via SSH — other system accounts are silently blocked.**
+>
+> Linux systems accumulate service accounts (www-data, postgres, nobody) that should never have SSH access. `AllowGroups admin` means that even if an attacker discovers a valid username for one of these accounts (via LDAP enumeration, a web app error, etc.) and somehow gets a key installed, the SSH daemon refuses the connection before authentication begins. Only accounts explicitly added to the `admin` group are reachable.
+>
+> [Read more ↗](https://man.openbsd.org/sshd_config)
+
+</details>
+
+<details id="verbose-ssh-logging-with-key-fingerprints">
+<summary><strong>Verbose SSH logging with key fingerprints</strong></summary>
+
+> **Records the public key fingerprint on every login so compromised keys can be identified after an incident.**
+>
+> Default SSH logging records that someone logged in but not *which key* they used. If you later discover that a developer's laptop was stolen and their key was used to access your server, you need to know which key it was to correlate the timeline. `LogLevel VERBOSE` adds the key fingerprint to every authentication event. Combined with `authorized_keys` management in this playbook, you can match the fingerprint to a named person.
+>
+> [Read more ↗](https://man.openbsd.org/sshd_config)
+
+</details>
+
+<details id="pre-login-warning-banner">
+<summary><strong>Pre-login warning banner</strong></summary>
+
+> **Displays a legal warning before the login prompt, establishing that the system is private.**
+>
+> In many jurisdictions, prosecuting unauthorized access requires demonstrating that the system was not publicly accessible and that the intruder was warned. A pre-login banner (displayed via `/etc/issue.net` before any credentials are entered) establishes both facts in the server's own log and in any session recording. It is a low-effort legal prerequisite for the cases where you need to involve law enforcement.
+>
+> [Read more ↗](https://man.openbsd.org/sshd_config)
+
+</details>

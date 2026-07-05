@@ -143,3 +143,13 @@ sudo semodule -i crowdsec-local.pp
 ```
 
 The LAPI binds to `127.0.0.1:8080` (loopback only). Port 8080 is included in SELinux's `http_port_t` set by default, so no `semanage port` command is needed.
+
+## Security measures in detail
+
+### CrowdSec collaborative IDS with firewall bouncer
+
+**Detects behavioral attack patterns and enforces bans at the firewall level, with optional community threat-intel feed.**
+
+CrowdSec is a modern successor to fail2ban that watches multiple log sources simultaneously (SSH auth, web access, iptables drops) and uses behavioral heuristics rather than simple threshold counting — it can detect a distributed brute-force attack that stays below per-IP thresholds by correlating patterns across sources. The firewall bouncer enforces detected-attacker IPs as iptables DROP rules. Optional enrollment in the CrowdSec Console pre-bans IPs already known to the community before they probe your server.
+
+[Read more ↗](https://docs.crowdsec.net/)

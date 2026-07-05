@@ -162,3 +162,13 @@ It is not appropriate for:
 - Hosts where you do not want to act as a network gateway.
 
 Exit nodes must be enabled in the Tailscale admin console as well — advertising the route from the host is not sufficient on its own.
+
+## Security measures in detail
+
+### Tailscale / Headscale mesh VPN
+
+**Alternative mesh VPN with automatic NAT traversal; Headscale option keeps the coordination server self-hosted.**
+
+WireGuard requires static IPs or DDNS because peers need to know each other's addresses. Tailscale's coordination layer handles dynamic addressing and NAT traversal automatically, making it practical for servers without fixed IPs or behind firewalls. The `headscale_control_url` option routes coordination through a self-hosted Headscale server instead of Tailscale's proprietary SaaS, eliminating the external cloud dependency while keeping the convenience of automatic NAT traversal.
+
+[Read more ↗](https://tailscale.com/)

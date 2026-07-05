@@ -204,3 +204,11 @@ cat /etc/nullmailer/remotes
 | `alert_smtp_tls` | `starttls` | TLS mode for custom provider: `starttls`, `ssl`, `none` |
 | `protonmail_bridge_version` | `3.12.0` | Bridge package version to install — check [releases](https://github.com/ProtonMail/proton-bridge/releases) |
 | `protonmail_bridge_port` | `1025` | Localhost port the bridge listens on |
+
+## Security measures in detail
+
+### Nullmailer outbound SMTP relay
+
+**Routes all local alert mail through an external provider so alerts survive a local mail-server compromise or outage.**
+
+Many security tools (auditd, AIDE, fail2ban, cron) deliver alerts by sending local email to root. Without an outbound SMTP relay, this mail never leaves the server. Nullmailer forwards all local mail to a configured SMTP provider (Gmail, Mailgun, Proton Mail Bridge, or any SMTP server), with disk queuing for retry when the provider is temporarily unreachable. Alerts route through an external channel that the compromised host cannot intercept.

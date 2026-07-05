@@ -114,3 +114,13 @@ ping 10.100.0.2
 # Check the wg-quick service
 sudo systemctl status wg-quick@wg0
 ```
+
+## Security measures in detail
+
+### WireGuard mesh VPN
+
+**Creates encrypted tunnels between all hosts so internal services never need to be exposed to the internet.**
+
+Services that only need to communicate with sibling servers (databases, internal APIs, replication ports) should never be reachable from the public internet, even with authentication. WireGuard creates a private encrypted network between all hosts in the inventory, using Curve25519 for key exchange and ChaCha20-Poly1305 for data encryption. Peer public keys are exchanged automatically via Ansible hostvars — no manual key distribution. Internal services bind to WireGuard addresses and are unreachable from outside the mesh.
+
+[Read more ↗](https://www.wireguard.com/)

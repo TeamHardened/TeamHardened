@@ -98,3 +98,13 @@ This role configures the Docker daemon to communicate **via Unix socket only** (
 **If Docker TCP TLS is enabled in future:** Docker's TCP TLS mode uses RSA or ECDSA certificates by default (passed via `tlscert`, `tlskey`, `tlscacert` in `daemon.json`). If you enable TCP TLS, generate those certificates with **ML-DSA (NIST FIPS 204)** or a hybrid scheme when your OpenSSL version supports it, and use short validity periods (≤ 1 year).
 
 See `PQC_ROADMAP.md` at the repository root.
+
+## Security measures in detail
+
+### Docker daemon hardening
+
+**Enables no-new-privileges, disables inter-container communication, and sets resource limits in daemon.json.**
+
+Docker's default configuration is permissive for developer convenience. This playbook configures `daemon.json` to enable `no-new-privileges` (containers cannot gain capabilities beyond what they start with), disable `icc` (inter-container communication requires explicit network configuration, preventing containers from reaching each other by default), disable the userland proxy (uses iptables directly, smaller attack surface), and set a file-descriptor ulimit. These are host-level defaults that apply to every container even if the Compose file doesn't specify them.
+
+[Read more ↗](https://docs.docker.com/engine/security/)

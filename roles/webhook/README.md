@@ -52,3 +52,11 @@ For background on RHEL 9 custom SELinux policy modules, see the [Red Hat documen
 - Webhook URLs often contain authentication tokens (Slack, Discord). Store them in `vault/secrets.yml` and reference them via `{{ vault_webhook_url_slack }}` rather than embedding them plaintext in `group_vars/all.yml`.
 - syslog-ng validates the remote server's TLS certificate by default. Do not disable certificate verification (`tls(peer-verify(no))`) in the syslog-ng configuration templates.
 - The `webhook_min_severity` filter prevents audit noise from reaching webhook channels. Setting it to `debug` or `info` on a busy server will generate high message volume and may trigger API rate limits on Slack/Discord.
+
+## Security measures in detail
+
+### Webhook alerts to Slack, Discord, or Mattermost
+
+**Delivers real-time security event notifications to team chat alongside email.**
+
+Email is reliable but often slow to notice. Webhook alerts to a dedicated `#security-alerts` channel provide near-instant visibility into critical events — fail2ban bans, CrowdSec detections, Falco runtime alerts, and CVE scan findings. syslog-ng routes `daemon.crit` and `daemon.warn` events from security tools to webhook endpoints. Alert grouping batches rapid-fire events (such as a bot surge triggering dozens of bans in seconds) into 2-minute windows to prevent notification fatigue.

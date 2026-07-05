@@ -82,3 +82,23 @@ When `syslog_remote_host` is set, TLS certificates are used for server verificat
 - Use **ECDSA-384 at minimum** today; migrate to **ML-DSA (NIST FIPS 204)** or hybrid RSA+Dilithium certificates when your CA software and syslog-ng's TLS library support them.
 
 **Migration path:** Syslog-ng inherits its TLS algorithm support from the system's TLS library (GnuTLS or OpenSSL). Post-quantum cipher suites will become available once those libraries ship stable NIST PQC support. See `PQC_ROADMAP.md` at the repository root.
+
+## Security measures in detail
+
+### Remote syslog over TLS
+
+**Forwards security logs to a remote server so an attacker who compromises the host cannot delete the evidence.**
+
+The most common post-compromise cleanup step is deleting or truncating log files on the compromised host. Remote syslog defeats this: events are forwarded to a separate server in real time, before any local cleanup can occur. TLS encryption prevents interception in transit. The syslog-ng client queues up to 256 MB of logs to disk when the remote server is unreachable, ensuring no events are lost during network outages or server restarts.
+
+### Logwatch daily email digest
+
+**Emails a morning summary of auth failures, cron events, and disk usage so administrators maintain daily situational awareness.**
+
+Security is as much about routine visibility as incident response. Logwatch parses the previous day's logs and emails a structured summary: SSH login failures and successes, cron job outcomes, disk utilization, package updates, and service start/stop events. Arriving before business hours, it creates a daily habit of reviewing system health even when nothing is actively wrong — making anomalies stand out against the established baseline.
+
+### One year of local log retention
+
+**Retains 52 weekly log rotations locally to satisfy audit and compliance requirements.**
+
+Many security frameworks (PCI-DSS 10.7, HIPAA) require 12 months of log retention. Logrotate is configured for weekly rotation with 52 historical copies, compressed to minimize disk use. Combined with remote syslog forwarding, logs exist in at least two independent locations for the full retention period — satisfying both the retention requirement and the integrity requirement.

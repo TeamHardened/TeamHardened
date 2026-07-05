@@ -112,3 +112,21 @@ sudo semodule -i falco-local.pp
 ```
 
 Falco does not ship a pre-built SELinux policy module. No AppArmor profile is shipped for Debian/Ubuntu either — Falco itself runs unconfined, consistent with how other daemon tools in this playbook operate.
+
+## Security measures in detail
+
+### Falco eBPF runtime monitoring
+
+**Watches every kernel system call in real time and alerts on behavior that indicates post-compromise activity inside containers or on the host.**
+
+Falco attaches a CO-RE (Compile Once - Run Everywhere) eBPF probe to the kernel that intercepts every system call made by every process on the host. The built-in ruleset includes hundreds of behavioral patterns that indicate post-exploitation: a shell spawned inside a container, a process reading `/etc/shadow`, a container mounting the host filesystem, `kubectl exec` into a production pod, or a process establishing an outbound connection to an unexpected IP. Unlike signature-based tools that look at file content, Falco sees what processes *do* — making it effective against novel malware.
+
+[Read more ↗](https://falco.org/docs/)
+
+### Container escape detection
+
+**Falco's built-in rules alert when a container process attempts to access host resources it should not be able to reach.**
+
+Container escapes — where code running inside a container gains access to the host OS — are among the most severe vulnerabilities in containerized environments. Falco detects the syscall patterns that container escape techniques use: mounting host paths, accessing `/proc/self/exe` to overwrite the host binary, using `nsenter` or `unshare`, creating device files, or writing to host-owned directories. The detection fires in real time, before the escape is complete in many cases.
+
+[Read more ↗](https://falco.org/docs/rules/)

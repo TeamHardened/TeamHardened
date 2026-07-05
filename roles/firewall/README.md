@@ -85,3 +85,85 @@ sudo tail -f /var/log/kern.log | grep 'UFW BLOCK'
 # Tail egress block events (egress filtering only)
 sudo tail -f /var/log/ufw-egress-block.log
 ```
+
+## Security measures in detail
+
+The measures are applied in the order listed. Expand each to read what it does and what threat it mitigates.
+
+<details id="default-deny-inbound-policy">
+<summary><strong>Default-deny inbound policy</strong></summary>
+
+> **Blocks all incoming connections unless a rule explicitly allows them.**
+>
+> A default-allow firewall requires you to enumerate every bad thing to block — an impossible task. A default-deny firewall requires you to enumerate every good thing to allow — a finite and auditable list. UFW is configured with `default deny incoming` before any rules are added. Any service not explicitly opened is unreachable from the network, regardless of what it binds to on the host.
+>
+> [Read more ↗](https://ubuntu.com/server/docs/security-firewall)
+
+</details>
+
+<details id="ssh-rate-limiting">
+<summary><strong>SSH rate limiting</strong></summary>
+
+> **UFW drops connections above a threshold rate before fail2ban fires, slowing brute-force attempts.**
+>
+> `ufw limit <port>/tcp` uses netfilter's `hashlimit` module to drop connections from a single source IP that exceed 6 connections in 30 seconds. This is applied to the SSH port before any application-layer rate limiting (fail2ban). It is a kernel-level defense that requires no daemon and survives a fail2ban crash. It also reduces the log noise that fail2ban must process during large-scale connection floods.
+>
+> [Read more ↗](https://ubuntu.com/server/docs/security-firewall)
+
+</details>
+
+<details id="public-port-whitelist">
+<summary><strong>Public port whitelist</strong></summary>
+
+> **Only ports listed in public_ports are opened to the internet — everything else stays closed regardless of what applications bind to.**
+>
+> Docker and other services can bind to `0.0.0.0` and accidentally become internet-accessible if the firewall doesn't have explicit rules. This playbook derives UFW allow rules from the `public_ports` list in `docker_projects[]` — the firewall configuration is the single source of truth for internet exposure, not the application's bind address. A service that binds to a public port not in this list stays unreachable.
+
+</details>
+
+<details id="peer-to-peer-port-restriction">
+<summary><strong>Peer-to-peer port restriction</strong></summary>
+
+> **Internal service ports are reachable only from explicitly listed peer IP addresses.**
+>
+> Some inter-service ports (replication, cluster communication, admin APIs) should be accessible from sibling servers but not from the open internet. The `peer_ports` field in `docker_projects[]` generates UFW rules that allow a given port from specific source IPs only. A database replication port open to a known peer is a very different risk profile from the same port open to `0.0.0.0`.
+
+</details>
+
+<details id="explicit-port-blocking">
+<summary><strong>Explicit port blocking</strong></summary>
+
+> **Ports in ufw_blocked_ports receive explicit DENY rules so Docker can never accidentally publish them.**
+>
+> Docker manipulates iptables directly to publish container ports, bypassing UFW's rules. A port in `ufw_blocked_ports` gets an explicit `DENY` rule in the UFW `before` chain — evaluated before Docker's NAT rules. This is the correct way to prevent Docker from accidentally opening a port you intend to keep closed, because Docker's iptables rules cannot override rules in the `ufw-before-forward` chain.
+
+</details>
+
+<details id="egress-filtering">
+<summary><strong>Egress filtering</strong></summary>
+
+> **Changes outbound default to deny-all and allows only whitelisted destinations, containing the blast radius of a compromised host.**
+>
+> With default-allow outbound, a compromised host can immediately call back to an attacker's command-and-control server, exfiltrate data to any destination, or scan the internal network. With `egress_filtering_enabled: true`, the playbook generates explicit allow rules for known-good destinations (DNS resolvers, NTP servers, package repositories, SMTP relay, and any enabled service's endpoints). A compromised host cannot initiate arbitrary outbound connections.
+
+</details>
+
+<details id="container-egress-restriction">
+<summary><strong>Container egress restriction</strong></summary>
+
+> **Limits what external destinations each Docker container can reach via dedicated iptables rules.**
+>
+> Docker containers run with outbound network access by default. The `egress_ports` field on each `docker_projects[]` entry generates rules in the `DOCKER-USER` iptables chain (evaluated before Docker's own NAT rules) that restrict what ports and protocols each project's containers can use. A web application container that only needs to reach a database and an SMTP relay should not be able to initiate connections to arbitrary internet addresses.
+
+</details>
+
+<details id="ufw-logging-enabled">
+<summary><strong>UFW logging enabled</strong></summary>
+
+> **Records blocked packets to the kernel log so port-scan detection can analyze them.**
+>
+> UFW logging writes a `[UFW BLOCK]` line to the kernel log for every dropped packet. By itself this is just visibility. In combination with PSAD (which reads these lines and scores them for scan patterns), it becomes active port-scan detection. Without UFW logging, PSAD has no data to work with. Logging is set to "low" (only blocked traffic, not allowed traffic) to avoid filling disks during normal operation.
+>
+> [Read more ↗](https://ubuntu.com/server/docs/security-firewall)
+
+</details>

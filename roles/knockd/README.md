@@ -144,3 +144,13 @@ ansible-playbook playbook.yml --ask-vault-pass
 ```
 
 The firewall role re-adds the public SSH rate-limit rule, and the knockd role stops the `knockd` service. No manual UFW cleanup is required.
+
+## Security measures in detail
+
+### Port knocking SSH pre-authorization
+
+**Keeps the SSH port invisible to internet scanners until an administrator sends the correct knock sequence.**
+
+Port scanners continuously probe the internet for open SSH ports to target for brute-force attacks. Port knocking keeps the SSH port closed in UFW by default — it only opens for a specific source IP for 30 seconds after that IP sends TCP connections to three secret ports in the correct sequence within a 15-second window. Automated scanners never see an open port. Port knocking is not a replacement for SSH key authentication and 2FA — it is an additional obscurity layer that reduces scanner noise.
+
+[Read more ↗](https://github.com/jvinet/knock/)
