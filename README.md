@@ -1,26 +1,32 @@
 # host
 
-An open-source Ansible playbook that provisions a Linux server with Docker and a comprehensive, layered security posture. Written for administrators who want to understand every measure they deploy, not just run a script.
+An open-source Ansible playbook that provisions a Linux server with Docker and a comprehensive, layered security posture. Written for administrators working to understand every measure they deploy more than just run a script.
 
 **Design goals, in priority order:**
 1. **Security hardening** — defense-in-depth using well-understood Linux primitives
 2. **Ease of maintenance** — clear variable names, sensible defaults, minimal manual steps after first run
 3. **Education** — every security measure explains *why* it exists and *what threat* it mitigates
 
-## Target distributions
+---
+Expand (▶) sections below to read what each does and why it matters.
+
+
+## Target server distributions
 
 | Distribution | Family | MAC | Support EOL |
 |---|---|---|---|
 | Rocky Linux 9.5 / AlmaLinux 9.5 | RHEL | SELinux | 2032 |
 | Debian 12 "Bookworm" | Debian | AppArmor | 2028 (2030 ELTS) |
-| Ubuntu Server 26.04 LTS | Debian/Ubuntu | AppArmor | 2031 (2038 Pro) |
+| Ubuntu 26.04 LTS | Debian/Ubuntu | AppArmor | 2031 (2038 Pro) |
 | openSUSE Leap 16.0 | SUSE | SELinux | 2027 |
 
-New to comparing Linux server distributions? **Ubuntu Server 26.04 LTS** is the easiest starting point — it has the largest community, the most third-party documentation, and the longest support window in this table.
+**Ubuntu** is the easiest starting point — it has the largest community, and the most third-party documentation.
 
 ## Quick start
 
-**Install prerequisites** on the workstation you will run the playbook from (not on the target server):
+<details>
+<summary><strong>Install prerequisites on Windows (within WSL), Mac, or Linux</strong></summary>
+Prepare the workstation you will run the playbook from (not the target server):
 
 | Workstation OS | Commands |
 |---|---|
@@ -34,8 +40,27 @@ New to comparing Linux server distributions? **Ubuntu Server 26.04 LTS** is the 
 - **git** — to clone this repository and manage changes
 
 Ansible runs over SSH from your workstation — it does not need to be installed on the target server. Python 3 is the only prerequisite on the target (pre-installed on all supported distributions).
+</details>
+<br>
+
+This entire playbook is open-source and auditable. Any closed-source, proprietary tooling that its designed to integrate with is clearly denoted along with open-source alternatives. 
+
+**Configuration:** Once you've cloned a copy onto your workstation, this playbook can be run as-is for a sensible hardened baseline — interactive prompts will collect any required values on first run. However it's always better to review and pre-configure specific preferences for your situation. Ultimately, the goal is to deploy and understand each security option, customizing them for your specific threat model. The configuration files to edit are:
+
+| File | What it controls |
+|---|---|
+| `inventory/hosts.ini` | Target server IP address(es) and SSH port |
+| `vault/secrets.yml` | Encrypted secrets: SMTP password, API tokens, VPN keys |
+| `group_vars/all/quickstart.yml` | Server hostname, admin accounts, SSH keys, SMTP alerts |
+| `group_vars/all/features.yml` | Optional features: VPN, backups, WAF, monitoring, webhooks |
+| `group_vars/all/advanced.yml` | Tuning parameters with safe defaults — rarely needs editing |
+
 
 ```bash
+# Create `vault/secrets.yml` from the included example before your first run
+cp vault/secrets.yml.example vault/secrets.yml 
+ansible-vault encrypt vault/secrets.yml
+
 # Install required Ansible collections
 ansible-galaxy collection install -r requirements.yml
 
@@ -52,21 +77,15 @@ ansible-playbook playbook.yml -i inventory/hosts.ini --check --diff --ask-vault-
 ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role_name> --ask-vault-pass
 ```
 
-**Configuration:** edit `group_vars/all/quickstart.yml` before your first run. Optional features are toggled in `group_vars/all/features.yml`. Secrets go in `vault/secrets.yml` (encrypted with `ansible-vault`).
-
 ## Architecture
 
-Roles run in sequence. Order matters — later roles depend on earlier ones being in place.
+Roles run in sequence. Order matters. Later roles depend on earlier ones being in place.
 
-```
-base → users → ssh → firewall 
-     → auditd → docker → crowdsec → ids → falco → security_scanning
-     → wazuh_agent → sbom_scan → nullmailer → logging → webhook
-     → tailscale, wireguard, knockd, bunkerweb, backup, gui, storage
-```
+[base](roles/base/README.md) → [users](roles/users/README.md) → [ssh](roles/ssh/README.md) → [firewall](roles/firewall/README.md) <br>
+    → [auditd](roles/auditd/README.md) → [docker](roles/docker/README.md) → [crowdsec](roles/crowdsec/README.md) → [ids](roles/ids/README.md) → [falco](roles/falco/README.md) → [security_scanning](roles/security_scanning/README.md) <br>
+    →  [wazuh_agent](roles/wazuh_agent/README.md) → [sbom_scan](roles/sbom_scan/README.md) → [logging](roles/logging/README.md) → [nullmailer](roles/nullmailer/README.md) → [webhook](roles/webhook/README.md)
 
-Each role documents its threat model, variables, and verification commands:
-[base](roles/base/README.md) · [users](roles/users/README.md) · [ssh](roles/ssh/README.md) · [firewall](roles/firewall/README.md) · [auditd](roles/auditd/README.md) · [docker](roles/docker/README.md) · [crowdsec](roles/crowdsec/README.md) · [ids](roles/ids/README.md) · [falco](roles/falco/README.md) · [security_scanning](roles/security_scanning/README.md) · [wazuh_agent](roles/wazuh_agent/README.md) · [sbom_scan](roles/sbom_scan/README.md) · [nullmailer](roles/nullmailer/README.md) · [logging](roles/logging/README.md) · [webhook](roles/webhook/README.md) · [tailscale](roles/tailscale/README.md) · [wireguard](roles/wireguard/README.md) · [knockd](roles/knockd/README.md) · [bunkerweb](roles/bunkerweb/README.md) · [cloudflared](roles/cloudflared/README.md) · [backup](roles/backup/README.md) · [gui](roles/gui/README.md) · [storage](roles/storage/README.md)
+**Integrations:** [tailscale](roles/tailscale/README.md) · [wireguard](roles/wireguard/README.md) · [knockd](roles/knockd/README.md) · [bunkerweb](roles/bunkerweb/README.md) · [cloudflared](roles/cloudflared/README.md) · [backup](roles/backup/README.md) · [gui](roles/gui/README.md) · [storage](roles/storage/README.md)
 
 Supporting directories:
 
@@ -80,46 +99,8 @@ Supporting directories:
 Companion service guides (Docker Compose stacks for management services referenced in `features.yml`):
 [syslog-collector](docs/syslog-collector/README.md) · [minio-backup](docs/minio-backup/README.md) · [sftp-backup](docs/sftp-backup/README.md) · [monitoring-server](docs/monitoring-server/README.md) · [wazuh-server](docs/wazuh-server/README.md) · [mattermost](docs/mattermost/README.md) · [infisical](docs/infisical/README.md)
 
-### Scaling: single host to cluster
-
-The same playbook provisions a single Docker Compose server and a multi-node Kubernetes cluster. The `container_mode` variable in `group_vars/all/quickstart.yml` controls which path the [docker](roles/docker/README.md) role takes:
-
-| Mode | What happens |
-|---|---|
-| `compose` | Installs Docker CE, clones `docker_projects[]` repos, creates systemd services, enables auto-update with health-check rollback. Best for single-server or small multi-host deployments. |
-| `kubernetes` | Installs container runtime prerequisites and configures the host as a Kubernetes node. Cluster bootstrap (kubeadm, k3s, RKE2) is handled separately — this playbook hardens the host, not the control plane. |
-| `none` | Installs Docker CE only. No orchestration, no project management. |
-
-Every other role — hardening, firewall, auditd, IDS, scanning, logging — runs identically regardless of container mode. What changes between a single host and a cluster is the infrastructure that connects them:
-
-**Single host (the default).** One entry in `inventory/hosts.ini` . The playbook runs top to bottom and the firewall opens only SSH. No VPN, no cross-host rules, no external management services required. This is the starting point for most deployments.
-
-**Multi-host Compose.** Add hosts to the inventory and declare inter-service dependencies in `docker_projects[].peer_ports` . The [firewall](roles/firewall/README.md) role auto-generates source-IP-restricted UFW (Uncomplicated Firewall) rules for each peer, using VPN IPs when [WireGuard](roles/wireguard/README.md) or [Tailscale](roles/tailscale/README.md) is enabled. A syslog collector on one host receives forwarded logs from all others via the [logging](roles/logging/README.md) role. [Wazuh](roles/wazuh_agent/README.md) correlates security events across the fleet from a central manager.
-
-**Kubernetes cluster.** Set `container_mode: kubernetes` and add all nodes to the inventory. The playbook hardens every node identically, then the Kubernetes-specific features activate:
-
-- [auditd](roles/auditd/README.md) watches `containerd.sock`, `/etc/kubernetes/` PKI, and etcd data instead of `docker.sock`
-- [sbom_scan](roles/sbom_scan/README.md) uses `trivy k8s cluster` from a control-plane node to scan every pod across all namespaces in a single pass — worker nodes skip the scan cleanly
-- [security_scanning](roles/security_scanning/README.md) runs [kube-bench](https://github.com/aquasecurity/kube-bench) monthly against the CIS (Center for Internet Security) Kubernetes Benchmark
-- [Wazuh](roles/wazuh_agent/README.md) adds realtime FIM for `/etc/kubernetes/`, `/var/lib/kubelet/pki/`, and `/etc/containerd/`
-- [storage](roles/storage/README.md) deploys Longhorn for replicated persistent volumes with auto-generated firewall rules between nodes
-- Egress filtering auto-injects per-peer rules for Kubernetes and Longhorn traffic when enabled
-
-**Management services** run as Compose projects alongside the cluster or on dedicated hosts. The `docker_projects[]` entries in `features.yml` include ready-to-use examples for each:
-
-| Service | Purpose | Compose example |
-|---|---|---|
-| Syslog collector | Receives TLS syslog from all hosts | `docs/syslog-collector/` |
-| MinIO / SFTP backup | S3-compatible or SSH backup target | `docs/minio-backup/`, `docs/sftp-backup/` |
-| Prometheus + Grafana | Metrics collection and dashboards | `docs/monitoring-server/` |
-| Wazuh manager | Cross-host SIEM and event correlation | `docs/wazuh-server/` |
-| Mattermost | Self-hosted webhook alert destination | `docs/mattermost/` |
-| Headscale | Self-hosted Tailscale coordination server | `docs/headscale/` |
-| Infisical | Self-hosted secrets manager (replaces vault for teams) | `docs/infisical/` |
-
-Each management service is optional. A single-host deployment needs none of them. As you add hosts, enable the services that match your operational needs — there is no minimum cluster size and no required external dependency.
-
-### Deployed service security is your responsibility
+<details>
+<summary><strong>Deployed service security is your responsibility</strong></summary>
 
 This playbook secures the host — the operating system, the firewall, the SSH configuration, the Docker daemon, the audit trail. It does **not** secure the applications you run inside containers. A hardened host running a misconfigured WordPress instance with default admin credentials, outdated plugins, and no WAF is still a compromised WordPress instance waiting to happen.
 
@@ -139,59 +120,13 @@ What remains the responsibility of admins and project owners for each deployed s
 - **Secrets within containers** — database passwords, API keys, and other secrets used by your application must not be baked into images or committed to Compose files. Use Docker secrets, environment variables from a secrets manager, or mounted vault files.
 - **Image provenance** — pulling container images from trusted registries, verifying signatures, and using pinned digests rather than mutable tags like `latest` .
 
-**Web application firewalls** are one example of the gap between host security and application security. The [bunkerweb](roles/bunkerweb/README.md) role deploys an NGINX-based reverse proxy with the OWASP ModSecurity Core Rule Set, automatic TLS, rate limiting, and bot filtering. It protects any web application behind it from common attack patterns — SQL injection, XSS (cross-site scripting), path traversal, and scanner fingerprinting — without changes to the application itself. But even BunkerWeb requires per-application tuning: a WordPress site with dozens of plugins will need rule exclusions for legitimate plugin behaviour that ModSecurity flags as suspicious, and the admin must decide which plugins are trustworthy enough to whitelist. That tuning is inherently application-specific and cannot be automated by a host-level playbook.
+**Web application firewalls** are one example of the gap between host security and application security. The [bunkerweb](roles/bunkerweb/README.md) role deploys an NGINX-based reverse proxy with the OWASP ModSecurity Core Rule Set, automatic TLS, rate limiting, and bot filtering. It protects any web application behind it from common attack patterns (SQL injection, XSS (cross-site scripting), path traversal, and scanner fingerprinting) without changes to the application itself. But even BunkerWeb requires per-application tuning: a WordPress site with dozens of plugins will need rule exclusions for legitimate plugin behaviour that ModSecurity flags as suspicious, and the admin must decide which plugins are trustworthy enough to whitelist. That tuning is inherently application-specific and cannot be automated by a host-level playbook.
 
 **Delegating project management** without granting full host access is where the [project-admin role](#project-admin-least-privilege-access) fits. A superuser can assign a project-admin to a specific Docker project, giving them the ability to restart the service, edit configuration files, and receive project-specific alerts — without granting sudo, Docker socket access, or visibility into other projects. On [dev servers](#dev-server-relaxed-access) (`unsafe_dev_server=true`), project-admins additionally gain Docker group access and writable compose files so they can build and test their applications in a realistic environment. The distinction is host-level, not user-level: the same project-admin account has scoped access on production and relaxed access on dev, controlled entirely by the inventory.
 
 The general principle: this playbook builds a hardened foundation. What you run on that foundation — and how securely you configure it — determines your actual security posture.
 
-### Continuous integration and deployment (CI/CD)
-
-CI/CD (Continuous Integration / Continuous Deployment) is the practice of automatically testing and validating every change to your infrastructure code before it reaches a live server. Instead of editing a config file, running the playbook, and hoping nothing breaks, CI/CD catches problems — broken YAML, leaked secrets, insecure patterns, configuration conflicts — in an automated pipeline that runs on every commit or pull request.
-
-**Why CI/CD matters for infrastructure code.** A single misplaced character in `sshd_config` can lock every admin out of a server. A secret accidentally committed to git history is exposed to everyone who has ever cloned the repository. An Ansible task missing `changed_when` will report false changes on every run, masking real drift. These are the exact kinds of errors that humans miss on manual review but automated checks catch reliably.
-
-**What this playbook's CI pipeline checks:**
-
-| Check | What it catches | When it runs |
-|---|---|---|
-| **ansible-lint** | Risky patterns (world-readable file permissions, missing `changed_when`, deprecated modules) | Every pull request |
-| **yamllint** | Broken YAML structure (bad indentation, missing document start markers) | Every pull request |
-| **shellcheck** | Shell scripting errors in Packer provisioning scripts (unquoted variables, missing exit checks) | Every pull request |
-| **gitleaks** | Passwords, API tokens, and private keys accidentally committed to git history | Every pull request (full history scan) |
-| **Configuration conflict check** | Conflicting feature flag combinations (e.g. Cloudflare Tunnel without BunkerWeb, empty admin_users) | Every pull request |
-| **Packer validate** | HCL syntax errors in golden image build files for all six platforms | Every pull request |
-| **Molecule role tests** | Functional tests for the SSH and firewall roles against Debian 12 and Rocky Linux 9 in Docker containers | Every pull request |
-| **Trivy CVE scan** | Known vulnerabilities in container images used by this playbook | Weekly (Monday 06:00 UTC) |
-| **Ansible collections audit** | Outdated Galaxy collection versions that may have security fixes | Weekly |
-| **Packer golden image build** | Automated image builds for Linode and Hetzner Cloud when bootstrap roles change | Push to main |
-
-**Supported CI platforms.** The pipeline is provided in native syntax for five platforms:
-
-| Platform | Configuration file | Notes |
-|---|---|---|
-| GitHub Actions | `.github/workflows/` | Native; marketplace actions for gitleaks, Trivy, Packer |
-| GitLab CI | `.gitlab-ci.yml` | Single file; pipeline schedules configured in the UI |
-| Bitbucket Pipelines | `bitbucket-pipelines.yml` | Single file; scheduled pipelines configured in the UI |
-| Forgejo Actions | `.forgejo/workflows/` | GitHub Actions-compatible via act_runner; marketplace actions replaced with direct CLI |
-| Gitea Actions | `.gitea/workflows/` | Same as Forgejo; identical files in `.gitea/workflows/` |
-
-Each platform's configuration translates the same five workflows. Choose the one that matches your git hosting — the checks are equivalent regardless of platform.
-
-**How it fits into your workflow:**
-
-1. **Make a change** — edit a role, add a variable, enable a feature
-2. **Push a branch and open a pull request** — the CI pipeline runs automatically
-3. **Review the results** — if any check fails, the PR shows exactly what broke and why
-4. **Merge when green** — all checks pass, the change is safe to deploy
-5. **Run the playbook** — `ansible-playbook playbook.yml` applies the merged change to live hosts
-
-CI does not replace running the playbook — it validates the code *before* you run it against a real server. A green CI pipeline means "this change is syntactically correct, follows security best practices, contains no leaked secrets, and passes functional tests." It does not mean "this change will do what you intended" — that still requires reviewing the diff and understanding the change.
-
-**Setting up CI.** The pipeline files are included in this repository and activate automatically when you push to a supported platform. The only manual setup required is:
-
-- **Secrets** — add cloud API tokens (Linode, Hetzner) as CI/CD secrets/variables for Packer builds. The lint, test, and scan jobs need no secrets.
-- **Scheduled pipelines** — GitHub Actions and Forgejo/Gitea handle schedules in the workflow file. GitLab and Bitbucket require creating a pipeline schedule in the web UI (weekly, Monday 06:00 UTC) for CVE scanning.
+</details>
 
 ---
 
@@ -260,7 +195,7 @@ If you are new to server administration or security, this section introduces the
 
 > **No single security measure is sufficient — layers work together so that when one fails, others still protect you.**
 >
-> Defence in depth is the principle that every security control will eventually fail. Software has bugs. Configurations drift. Zero-day exploits exist. Administrators make mistakes. If your entire security posture depends on one measure — say, a firewall — then a single firewall bypass means total compromise.
+> Defence in depth is the principle that every security control will eventually fail. Software has bugs. Configurations drift. Zero-day exploits exist. Administrators make mistakes. If your entire security posture depends on one measure (say, a firewall) then a single firewall bypass means total compromise.
 >
 > Layering means placing independent controls at different points so an attacker must defeat multiple defenses in sequence. Consider how this playbook protects SSH access:
 >
@@ -273,7 +208,7 @@ If you are new to server administration or security, this section introduces the
 > 7. [fail2ban SSH brute-force banning](#fail2ban-ssh-brute-force-banning) bans IPs after repeated failures.
 > 8. [CrowdSec collaborative IDS with firewall bouncer](#crowdsec-collaborative-ids-with-firewall-bouncer) pre-bans IPs known to be malicious from community intelligence.
 >
-> If any one of these layers fails — say, a bug in the TOTP implementation — the remaining seven layers still stand. An attacker must defeat *all* of them to gain access. This is why the playbook enables what might seem like redundant controls: redundancy is the point.
+> If any one of these layers fails (say, a bug in the TOTP implementation) the remaining seven layers still stand. An attacker must defeat *all* of them to gain access. This is why the playbook enables what might seem like redundant controls: redundancy is the point.
 >
 > The same principle applies across the entire system: [Audit rule immutability (-e 2)](#audit-rule-immutability--e-2) ensures logs survive even if an attacker gains root; [Remote syslog over TLS](#remote-syslog-over-tls) ensures logs survive even if the host is wiped; [Core dumps disabled (three layers)](#core-dumps-disabled-three-layers) blocks memory dumps at three independent levels because any single layer can be bypassed.
 
@@ -332,7 +267,7 @@ If you are new to server administration or security, this section introduces the
 > Why plain-text secrets are dangerous:
 >
 > - **Files are readable by more people than you think.** A config file with `0644` permissions is readable by every user on the system. A file in a shared home directory is readable by anyone with access to that directory. A `.env` file on a developer's laptop is readable by any malware running as that user.
-> - **Version history is permanent.** Committing a secret to any version-controlled repository — Git, Mercurial, SVN, container image layers, even cloud storage with versioning enabled — means it exists in every clone, every fork, every backup, and every CI cache forever. In Git, `git rm` removes the file from the current tree but not from history. In Docker, a secret added in one layer and deleted in the next still exists in the image. Anyone who has ever had read access to the repository or registry has the secret. Team membership changes, repositories get migrated, backups get stored on devices with weaker security than the server itself.
+> - **Version history is permanent.** Committing a secret to any version-controlled repository (Git, Mercurial, SVN, container image layers, even cloud storage with versioning enabled) means it exists in every clone, every fork, every backup, and every CI cache forever. In Git, `git rm` removes the file from the current tree but not from history. In Docker, a secret added in one layer and deleted in the next still exists in the image. Anyone who has ever had read access to the repository or registry has the secret. Team membership changes, repositories get migrated, backups get stored on devices with weaker security than the server itself.
 > - **Backups and logs leak.** Secrets in config files end up in backup archives, in error messages, in debug logs, and in stack traces. Each of these is a potential exfiltration point.
 >
 > This playbook uses [Ansible Vault](https://docs.ansible.com/ansible/latest/vault_guide/index.html) to encrypt all secrets at rest. Vault-encrypted values in `vault/secrets.yml` are unreadable without the vault password, can be safely committed to Git, and are decrypted only in memory during playbook execution. The vault password itself should live in a password manager, never on disk unencrypted and never in the repository.
@@ -433,10 +368,6 @@ If you are new to server administration or security, this section introduces the
 ---
 
 ## Security measures
-
-Expand any item to learn what it does and why it matters.
-
----
 
 ### Kernel & system hardening
 
@@ -857,7 +788,7 @@ Expand any item to learn what it does and why it matters.
 
 > **On hosts flagged as development servers, project-admins gain Docker group membership and writable compose files so they can build and test containerized applications.**
 >
-> Setting `unsafe_dev_server=true` in the inventory for a host relaxes two production safeguards: project-admins are added to the `docker` group (allowing direct `docker compose` and `docker build` commands without sudo), and compose files remain group-writable instead of being locked to root. All other hardening — firewall, auditd, SSH configuration, IDS, sysctl — runs identically.
+> Setting `unsafe_dev_server=true` in the inventory for a host relaxes two production safeguards: project-admins are added to the `docker` group (allowing direct `docker compose` and `docker build` commands without sudo), and compose files remain group-writable instead of being locked to root. All other hardening (firewall, auditd, SSH configuration, IDS, sysctl) runs identically.
 >
 > This is an intentional and documented trade-off. Docker group membership is root-equivalent: any member can run `docker run -v /:/host --privileged` and gain unrestricted access to the host filesystem. The playbook makes this visible at three levels:
 >
@@ -1148,7 +1079,7 @@ Expand any item to learn what it does and why it matters.
 
 > **Hashes every system binary and config file on first install; daily checks alert if anything changes unexpectedly.**
 >
-> An attacker who gains root access will often modify system binaries (`/bin/ls`, `/usr/sbin/sshd`) or config files to maintain access or hide their presence. AIDE (Advanced Intrusion Detection Environment) builds a database of cryptographic hashes for monitored paths on first run, then compares actual file state against that baseline daily. Any change — including permission changes, file size changes, or content changes — is reported. The database itself is stored with restricted permissions so it cannot be updated without root access.
+> An attacker who gains root access will often modify system binaries (`/bin/ls`, `/usr/sbin/sshd`) or config files to maintain access or hide their presence. AIDE (Advanced Intrusion Detection Environment) builds a database of cryptographic hashes for monitored paths on first run, then compares actual file state against that baseline daily. Any change (including permission changes, file size changes, or content changes) is reported. The database itself is stored with restricted permissions so it cannot be updated without root access.
 >
 > [Read more ↗](https://aide.github.io/)
 
@@ -1399,10 +1330,105 @@ Expand any item to learn what it does and why it matters.
 
 ---
 
-## License
+<details>
+<summary><strong>Scaling: single host to cluster</strong></summary>
 
-This project is licensed under the [Apache License 2.0](LICENSE).
+The same playbook provisions a single Docker Compose server and a multi-node Kubernetes cluster. The `container_mode` variable in `group_vars/all/quickstart.yml` controls which path the [docker](roles/docker/README.md) role takes:
 
+| Mode | What happens |
+|---|---|
+| `compose` | Installs Docker CE, clones `docker_projects[]` repos, creates systemd services, enables auto-update with health-check rollback. Best for single-server or small multi-host deployments. |
+| `kubernetes` | Installs container runtime prerequisites and configures the host as a Kubernetes node. Cluster bootstrap (kubeadm, k3s, RKE2) is handled separately — this playbook hardens the host, not the control plane. |
+| `none` | Installs Docker CE only. No orchestration, no project management. |
+
+Every other role (hardening, firewall, auditd, IDS, scanning, logging) runs identically regardless of container mode. What changes between a single host and a cluster is the infrastructure that connects them:
+
+**Single host (the default).** One entry in `inventory/hosts.ini` . The playbook runs top to bottom and the firewall opens only SSH. No VPN, no cross-host rules, no external management services required. This is the starting point for most deployments.
+
+**Multi-host Compose.** Add hosts to the inventory and declare inter-service dependencies in `docker_projects[].peer_ports` . The [firewall](roles/firewall/README.md) role auto-generates source-IP-restricted UFW (Uncomplicated Firewall) rules for each peer, using VPN IPs when [WireGuard](roles/wireguard/README.md) or [Tailscale](roles/tailscale/README.md) is enabled. A syslog collector on one host receives forwarded logs from all others via the [logging](roles/logging/README.md) role. [Wazuh](roles/wazuh_agent/README.md) correlates security events across the fleet from a central manager.
+
+**Kubernetes cluster.** Set `container_mode: kubernetes` and add all nodes to the inventory. The playbook hardens every node identically, then the Kubernetes-specific features activate:
+
+- [auditd](roles/auditd/README.md) watches `containerd.sock`, `/etc/kubernetes/` PKI, and etcd data instead of `docker.sock`
+- [sbom_scan](roles/sbom_scan/README.md) uses `trivy k8s cluster` from a control-plane node to scan every pod across all namespaces in a single pass — worker nodes skip the scan cleanly
+- [security_scanning](roles/security_scanning/README.md) runs [kube-bench](https://github.com/aquasecurity/kube-bench) monthly against the CIS (Center for Internet Security) Kubernetes Benchmark
+- [Wazuh](roles/wazuh_agent/README.md) adds realtime FIM for `/etc/kubernetes/`, `/var/lib/kubelet/pki/`, and `/etc/containerd/`
+- [storage](roles/storage/README.md) deploys Longhorn for replicated persistent volumes with auto-generated firewall rules between nodes
+- Egress filtering auto-injects per-peer rules for Kubernetes and Longhorn traffic when enabled
+
+**Management services** run as Compose projects alongside the cluster or on dedicated hosts. The `docker_projects[]` entries in `features.yml` include ready-to-use examples for each:
+
+| Service | Purpose | Compose example |
+|---|---|---|
+| Syslog collector | Receives TLS syslog from all hosts | `docs/syslog-collector/` |
+| MinIO / SFTP backup | S3-compatible or SSH backup target | `docs/minio-backup/`, `docs/sftp-backup/` |
+| Prometheus + Grafana | Metrics collection and dashboards | `docs/monitoring-server/` |
+| Wazuh manager | Cross-host SIEM and event correlation | `docs/wazuh-server/` |
+| Mattermost | Self-hosted webhook alert destination | `docs/mattermost/` |
+| Headscale | Self-hosted Tailscale coordination server | `docs/headscale/` |
+| Infisical | Self-hosted secrets manager (replaces vault for teams) | `docs/infisical/` |
+
+Each management service is optional. A single-host deployment needs none of them. As you add hosts, enable the services that match your operational needs — there is no minimum cluster size and no required external dependency.
+
+</details>
+
+<details>
+<summary><strong>Continuous integration and deployment (CI/CD)</strong></summary>
+
+CI/CD (Continuous Integration / Continuous Deployment) is the practice of automatically testing and validating every change to your infrastructure code before it reaches a live server. Instead of editing a config file, running the playbook, and hoping nothing breaks, CI/CD catches problems (broken YAML, leaked secrets, insecure patterns, configuration conflicts) in an automated pipeline that runs on every commit or pull request.
+
+**Why CI/CD matters for infrastructure code.** A single misplaced character in `sshd_config` can lock every admin out of a server. A secret accidentally committed to git history is exposed to everyone who has ever cloned the repository. An Ansible task missing `changed_when` will report false changes on every run, masking real drift. These are the exact kinds of errors that humans miss on manual review but automated checks catch reliably.
+
+**What this playbook's CI pipeline checks:**
+
+| Check | What it catches | When it runs |
+|---|---|---|
+| **ansible-lint** | Risky patterns (world-readable file permissions, missing `changed_when`, deprecated modules) | Every pull request |
+| **yamllint** | Broken YAML structure (bad indentation, missing document start markers) | Every pull request |
+| **shellcheck** | Shell scripting errors in Packer provisioning scripts (unquoted variables, missing exit checks) | Every pull request |
+| **gitleaks** | Passwords, API tokens, and private keys accidentally committed to git history | Every pull request (full history scan) |
+| **Configuration conflict check** | Conflicting feature flag combinations (e.g. Cloudflare Tunnel without BunkerWeb, empty admin_users) | Every pull request |
+| **Packer validate** | HCL syntax errors in golden image build files for all six platforms | Every pull request |
+| **Molecule role tests** | Functional tests for the SSH and firewall roles against Debian 12 and Rocky Linux 9 in Docker containers | Every pull request |
+| **Trivy CVE scan** | Known vulnerabilities in container images used by this playbook | Weekly (Monday 06:00 UTC) |
+| **Ansible collections audit** | Outdated Galaxy collection versions that may have security fixes | Weekly |
+| **Packer golden image build** | Automated image builds for Linode and Hetzner Cloud when bootstrap roles change | Push to main |
+
+**Supported CI platforms.** The pipeline is provided in native syntax for five platforms:
+
+| Platform | Configuration file | Notes |
+|---|---|---|
+| GitHub Actions | `.github/workflows/` | Native; marketplace actions for gitleaks, Trivy, Packer |
+| GitLab CI | `.gitlab-ci.yml` | Single file; pipeline schedules configured in the UI |
+| Bitbucket Pipelines | `bitbucket-pipelines.yml` | Single file; scheduled pipelines configured in the UI |
+| Forgejo Actions | `.forgejo/workflows/` | GitHub Actions-compatible via act_runner; marketplace actions replaced with direct CLI |
+| Gitea Actions | `.gitea/workflows/` | Same as Forgejo; identical files in `.gitea/workflows/` |
+
+Each platform's configuration translates the same five workflows. Choose the one that matches your git hosting — the checks are equivalent regardless of platform.
+
+**How it fits into your workflow:**
+
+1. **Make a change** — edit a role, add a variable, enable a feature
+2. **Push a branch and open a pull request** — the CI pipeline runs automatically
+3. **Review the results** — if any check fails, the PR shows exactly what broke and why
+4. **Merge when green** — all checks pass, the change is safe to deploy
+5. **Run the playbook** — `ansible-playbook playbook.yml` applies the merged change to live hosts
+
+CI does not replace running the playbook — it validates the code *before* you run it against a real server. A green CI pipeline means "this change is syntactically correct, follows security best practices, contains no leaked secrets, and passes functional tests." It does not mean "this change will do what you intended" — that still requires reviewing the diff and understanding the change.
+
+**Setting up CI.** The pipeline files are included in this repository and activate automatically when you push to a supported platform. The only manual setup required is:
+
+- **Secrets** — add cloud API tokens (Linode, Hetzner) as CI/CD secrets/variables for Packer builds. The lint, test, and scan jobs need no secrets.
+- **Scheduled pipelines** — GitHub Actions and Forgejo/Gitea handle schedules in the workflow file. GitLab and Bitbucket require creating a pipeline schedule in the web UI (weekly, Monday 06:00 UTC) for CVE scanning.
+
+</details>
+
+---
+
+### License
+
+<details>
+<summary><strong>Apache-2.0 vs MIT licensing for security tools</strong></summary>
 Apache 2.0 was chosen over the more common MIT license for two reasons specific to security tooling:
 
 - **Explicit patent grant.** Every contributor automatically grants users a royalty-free license to any patents that cover their contribution. MIT is silent on patents entirely. For a project that touches detection algorithms, network analysis, and cryptographic configuration — areas where patents exist — this closes a gap that MIT leaves open.
@@ -1410,4 +1436,17 @@ Apache 2.0 was chosen over the more common MIT license for two reasons specific 
 - **Patent retaliation clause.** If a user of this project initiates patent litigation against any contributor alleging that the project infringes their patents, their patent license terminates immediately. This discourages companies from simultaneously benefiting from the project and attacking its contributors with patent claims.
 
 Both licenses are equally permissive for end users: you can fork, modify, embed in proprietary infrastructure, and redistribute without obligation to release changes. The difference is only in the patent protections provided to contributors and users.
+</details>
+<br>
 
+Licensed under the [Apache License, Version 2.0](LICENSE) (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+- [http://www.apache.org/licenses/LICENSE-2.0](http://www.apache.org/licenses/LICENSE-2.0)
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
