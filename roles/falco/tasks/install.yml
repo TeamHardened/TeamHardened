@@ -25,7 +25,7 @@
   when: ansible_os_family == 'Debian'
 
 - name: Dearmor Falco GPG key into keyring (Debian/Ubuntu)
-  ansible.builtin.shell:
+  ansible.builtin.command:
     cmd: gpg --dearmor -o "{{ falco_gpg_path }}" /tmp/falco-packages.asc
     creates: "{{ falco_gpg_path }}"
   when: ansible_os_family == 'Debian'

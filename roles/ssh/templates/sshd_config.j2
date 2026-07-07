@@ -34,6 +34,7 @@ ListenAddress ::
 # clear signal of intent.
 Protocol 2
 
+{% if ssh_modern_host_keys_only | default(true) | bool %}
 # Host keys presented to clients during the initial handshake. We offer only
 # Ed25519 and ECDSA — both provide 128-bit or better equivalent security with
 # short keys. RSA keys below 3072 bits and all DSA keys have been removed by
@@ -44,9 +45,27 @@ Protocol 2
 # warning — a deliberate mechanism to detect MITM attacks.
 HostKey /etc/ssh/ssh_host_ed25519_key
 HostKey /etc/ssh/ssh_host_ecdsa_key
+{% else %}
+# 🚨 ssh_modern_host_keys_only is false — the legacy RSA host key is ALSO
+# offered alongside Ed25519/ECDSA (DSA remains removed and unofferable — modern
+# OpenSSH disables ssh-dss entirely regardless of this setting). Only use this
+# escape hatch to support a legacy client/appliance that cannot negotiate
+# Ed25519 or ECDSA, and only for as long as that client is in use. The RSA host
+# key is regenerated at 3072 bits (see roles/ssh/tasks/main.yml) — still
+# adequate security, but a larger, slower, and less modern algorithm than
+# Ed25519.
+#
+# Clients cache the host key fingerprint on first connection. If the key
+# changes (e.g. server re-image), clients will see a "host key changed"
+# warning — a deliberate mechanism to detect MITM attacks.
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_ecdsa_key
+HostKey /etc/ssh/ssh_host_rsa_key
+{% endif %}
 
 # --- Authentication -----------------------------------------------------------
 
+{% if ssh_totp_enabled | default(true) | bool %}
 # Require BOTH a valid SSH private key AND a TOTP code (Google Authenticator).
 #
 # How this works:
@@ -60,18 +79,36 @@ HostKey /etc/ssh/ssh_host_ecdsa_key
 # access to the admin's TOTP device (something you have independently). Stealing
 # the SSH key alone is not sufficient.
 AuthenticationMethods publickey,keyboard-interactive
+{% else %}
+# 🚨 ssh_totp_enabled is false — TOTP second-factor is disabled. A single
+# stolen or copied SSH private key is now sufficient to authenticate; there is
+# no second, independent factor. See the DANGER warning printed by this role's
+# tasks when this escape hatch is used.
+AuthenticationMethods publickey
+{% endif %}
 
 # Accept public key authentication. sshd checks the key submitted by the client
 # against ~/.ssh/authorized_keys for the target user.
 PubkeyAuthentication yes
 AuthorizedKeysFile .ssh/authorized_keys
 
+{% if ssh_disable_password_authentication | default(true) | bool %}
 # Disable all forms of password authentication. Without this, an attacker who
 # somehow bypasses the key requirement could attempt password guessing. With
 # this set to "no", there is no password to guess — the attack vector does not
 # exist.
 PasswordAuthentication no
+{% else %}
+# 🚨 ssh_disable_password_authentication is false — password authentication is
+# ENABLED. SSH is now exposed to online password brute-forcing and credential-
+# stuffing attacks against every valid username on the system. Only use this
+# escape hatch for a short, deliberate window (e.g. an air-gapped lab network,
+# or onboarding an admin who has not yet installed a key) and re-disable it as
+# soon as that window closes.
+PasswordAuthentication yes
+{% endif %}
 
+{% if ssh_totp_enabled | default(true) | bool %}
 # Required for keyboard-interactive (the second factor, TOTP). Without this,
 # sshd would never invoke the PAM challenge-response stack, and the TOTP code
 # would never be requested even though AuthenticationMethods requires it.
@@ -85,21 +122,49 @@ ChallengeResponseAuthentication yes
 #   - Ubuntu 26.04:     OpenSSH 9.x
 #   - openSUSE Leap 16: OpenSSH 9.x
 KbdInteractiveAuthentication yes
+{% else %}
+# ssh_totp_enabled is false — the keyboard-interactive step is never requested
+# (see AuthenticationMethods above), so it is explicitly turned off here too
+# rather than left enabled with nothing to invoke it.
+ChallengeResponseAuthentication no
+KbdInteractiveAuthentication no
+{% endif %}
 
-# Route keyboard-interactive through PAM. pam_google_authenticator provides
-# the TOTP challenge via the PAM auth stack configured in /etc/pam.d/sshd.
+# Route PAM regardless of TOTP status: PAM also handles account expiry checks
+# (pam_nologin), resource limits (pam_limits), and environment setup
+# (pam_env) — see templates/pam_sshd.j2. When ssh_totp_enabled is true, PAM
+# additionally supplies the TOTP challenge for the keyboard-interactive step
+# above via pam_google_authenticator.
 UsePAM yes
 
+{% if ssh_disable_root_login | default(true) | bool %}
 # Reject all direct root login attempts. Root is the highest-privilege account
 # and a constant brute-force target. Requiring a named admin account (with a
 # fixed UID visible in audit logs) + sudo creates an auditable trail of who
 # performed privileged actions, and limits blast radius if a key is compromised.
 PermitRootLogin no
+{% else %}
+# 🚨 ssh_disable_root_login is false — direct root login over SSH is ALLOWED.
+# Root is the highest-privilege account on the system and a constant brute-
+# force/credential-stuffing target; a compromised root login gives an attacker
+# full control immediately, with no sudo audit trail showing which human
+# performed which action. Only use this escape hatch for a short, deliberate
+# migration window and re-disable it as soon as possible.
+PermitRootLogin yes
+{% endif %}
 
+{% if ssh_rate_limiting_enabled | default(true) | bool %}
 # Maximum authentication attempts per connection. After 3 failures sshd closes
 # the connection, forcing the attacker to reconnect. Each reconnect is logged
 # and visible to fail2ban, which bans IPs after repeated failures.
 MaxAuthTries 3
+{% else %}
+# ⚠️  ssh_rate_limiting_enabled is false — falling back to OpenSSH's built-in
+# default of MaxAuthTries 6. Brute-force attempts take longer to trigger a
+# reconnect (and therefore a new fail2ban-visible log line), but the key/TOTP
+# requirements above are unaffected.
+MaxAuthTries 6
+{% endif %}
 
 # Maximum concurrent login sessions per connection. 10 is generous for normal
 # use (terminal multiplexers, port forwards) without being infinite.
@@ -110,12 +175,19 @@ MaxSessions 10
 # limit the resource impact of half-open connections from scanners.
 LoginGraceTime 30
 
+{% if ssh_rate_limiting_enabled | default(true) | bool %}
 # Rate-limit unauthenticated connections. "10:30:60" means:
 #   - Up to 10 unauthenticated connections are handled normally
 #   - Between 10 and 60, each new connection has a 30% chance of being dropped
 #   - Above 60, all new unauthenticated connections are dropped
 # This prevents resource exhaustion from floods of parallel connection attempts.
 MaxStartups 10:30:60
+{% else %}
+# ⚠️  ssh_rate_limiting_enabled is false — falling back to OpenSSH's built-in
+# default of MaxStartups 10:30:100. Connection floods are dropped less
+# aggressively, making resource-exhaustion attempts somewhat more effective.
+MaxStartups 10:30:100
+{% endif %}
 
 # Reject empty passwords. If a system account somehow has an empty password,
 # this prevents it from being used as an SSH login vector.
@@ -128,6 +200,7 @@ PermitUserEnvironment no
 
 # --- Access control -----------------------------------------------------------
 
+{% if ssh_allowgroups_enabled | default(true) | bool %}
 # Restrict SSH access to members of the admin group. Users not in this group
 # are rejected at the protocol level before any authentication step is
 # attempted — this prevents even the key exchange from completing for
@@ -138,6 +211,13 @@ PermitUserEnvironment no
 # connection user (admin1) is in {{ admin_group }}, so Ansible will continue
 # to be able to connect after sshd reloads with this config.
 AllowGroups {{ admin_group }}
+{% else %}
+# ⚠️  ssh_allowgroups_enabled is false — SSH access is NOT restricted by group
+# membership. Any local account (including service accounts) that somehow
+# obtains a valid key — and TOTP enrollment, if ssh_totp_enabled is true — can
+# authenticate. Omitting AllowGroups is OpenSSH's default (unrestricted)
+# behaviour, so this is a complete, valid config either way.
+{% endif %}
 
 # --- Forwarding and tunnelling ------------------------------------------------
 
@@ -185,12 +265,22 @@ X11UseLocalhost yes
 X11Forwarding no
 {% endif %}
 
+{% if ssh_disable_agent_forwarding | default(true) | bool %}
 # Disable SSH agent forwarding. When agent forwarding is enabled, an attacker
 # who gains access to the server (e.g. through a compromised service running
 # as an admin user) can use the forwarded agent socket to authenticate AS the
 # admin to other SSH servers — enabling lateral movement across the
 # infrastructure without ever seeing the private key.
 AllowAgentForwarding no
+{% else %}
+# ⚠️  ssh_disable_agent_forwarding is false — agent forwarding is ALLOWED. An
+# attacker who compromises this server can use an admin's forwarded agent
+# socket (while their session is active) to authenticate as them to other SSH
+# servers, without ever obtaining the private key itself — a lateral movement
+# path. Prefer enabling this only for specific users/hosts via a `Match`
+# block instead of globally, if you need it at all.
+AllowAgentForwarding yes
+{% endif %}
 
 # Disable layer-2/3 tunnel device creation (tun/tap). This feature is rarely
 # needed and allows a user to create virtual network interfaces inside the SSH
@@ -218,6 +308,7 @@ TCPKeepAlive no
 
 # --- Cryptographic hardening --------------------------------------------------
 
+{% if ssh_restrict_algorithms | default(true) | bool %}
 # Key exchange algorithms. These determine how the symmetric session key is
 # negotiated between client and server at connection setup.
 #
@@ -297,6 +388,17 @@ MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@op
 # this list reduces the quantum-vulnerable surface to just Ed25519.
 # See PQC_ROADMAP.md for the full migration plan.
 HostKeyAlgorithms ssh-ed25519,ecdsa-sha2-nistp384,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256
+{% else %}
+# 🚨 ssh_restrict_algorithms is false — KexAlgorithms, Ciphers, MACs, and
+# HostKeyAlgorithms are NOT restricted here; sshd falls back to its compiled-in
+# default lists for this OpenSSH version. Those defaults are reasonable but
+# broader than this role's curated set — they may include CBC-mode ciphers,
+# non-ETM MACs, and smaller DH groups on older OpenSSH builds, reopening the
+# padding-oracle and downgrade-attack surface this role otherwise closes. Only
+# use this escape hatch to interoperate with a legacy client/appliance that
+# cannot negotiate the restricted suite, and re-enable restriction as soon as
+# that client is retired.
+{% endif %}
 
 # Disable SSH protocol compression. While useful on slow links, compression
 # before encryption enables CRIME-style oracle attacks (similar to the HTTPS
@@ -317,12 +419,20 @@ UseDNS no
 # monitor. AUTHPRIV is an alternative that limits log visibility to root only.
 SyslogFacility AUTH
 
+{% if ssh_verbose_logging_enabled | default(true) | bool %}
 # VERBOSE logs the public key fingerprint used for each successful
 # authentication attempt. This is essential for forensic analysis: if an
 # admin's key is compromised and used maliciously, VERBOSE logging lets you
 # identify exactly which key was used and when, even if the attacker's session
 # appears otherwise legitimate.
 LogLevel VERBOSE
+{% else %}
+# ⚠️  ssh_verbose_logging_enabled is false — falling back to LogLevel INFO.
+# Successful logins are still logged, but without the public key fingerprint,
+# so a compromised-key investigation cannot identify which specific key was
+# used from the SSH log alone.
+LogLevel INFO
+{% endif %}
 
 # --- Miscellaneous hardening --------------------------------------------------
 
@@ -352,11 +462,20 @@ IgnoreUserKnownHosts yes
 # you haven't logged in for a week is an indicator of compromise.
 PrintLastLog yes
 
+{% if ssh_login_banner_enabled | default(true) | bool %}
 # Display a legal warning banner before the SSH login prompt. The banner text
 # is in /etc/issue.net, deployed by the base role. Banners establish that this
 # is a private system, which in some jurisdictions is a prerequisite for
 # criminal prosecution of unauthorized access.
 Banner /etc/issue.net
+{% else %}
+# ⚠️  ssh_login_banner_enabled is false — no pre-login banner is displayed.
+# In some jurisdictions, a warning banner is a prerequisite for prosecuting
+# unauthorized access; without it, that legal argument is weaker. /etc/issue.net
+# is still deployed by the base role (for local console logins) — this only
+# stops sshd from displaying it before the SSH login prompt.
+Banner none
+{% endif %}
 
 # Let PAM (or the base role's /etc/motd) display the message of the day.
 # Setting PrintMotd no here prevents a double display when PAM also reads motd.

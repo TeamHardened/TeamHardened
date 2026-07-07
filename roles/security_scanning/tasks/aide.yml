@@ -13,7 +13,7 @@
 
 - name: Install AIDE
   ansible.builtin.package:
-    name: "{{ aide_package }}"
+    name: "{{ security_scanning_aide_package }}"
     state: present
 
 - name: Create AIDE database directory
@@ -28,26 +28,26 @@
 # Initialising on an existing database would overwrite the security baseline.
 - name: Check whether AIDE baseline database exists
   ansible.builtin.stat:
-    path: "{{ aide_db_path }}"
-  register: aide_db
+    path: "{{ security_scanning_aide_db_path }}"
+  register: security_scanning_aide_db
 
 - name: Initialise AIDE baseline database (first run only — may take several minutes)
-  ansible.builtin.command: "{{ aide_init_command }}"
-  when: not aide_db.stat.exists
+  ansible.builtin.command: "{{ security_scanning_aide_init_command }}"
+  when: not security_scanning_aide_db.stat.exists
   changed_when: true
   # async allows the playbook to continue while the long-running init finishes
   async: 1800
   poll: 30
 
-# On non-Debian systems, aide --init writes to aide_db_new_path and the
+# On non-Debian systems, aide --init writes to security_scanning_aide_db_new_path and the
 # operator must move it. On Debian, aideinit handles this automatically.
 - name: Move new AIDE database to active path (non-Debian)
-  ansible.builtin.command: "mv {{ aide_db_new_path }} {{ aide_db_path }}"
+  ansible.builtin.command: "mv {{ security_scanning_aide_db_new_path }} {{ security_scanning_aide_db_path }}"
   when:
-    - not aide_db.stat.exists
+    - not security_scanning_aide_db.stat.exists
     - ansible_os_family != 'Debian'
   changed_when: true
-  failed_when: false    # safe: the file may already be in place on some distros
+  failed_when: false # safe: the file may already be in place on some distros
 
 - name: Deploy AIDE check script
   ansible.builtin.template:

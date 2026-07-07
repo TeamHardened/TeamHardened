@@ -85,7 +85,7 @@ action      = %(action_)s
 enabled     = true
 port        = {{ ssh_port }}
 filter      = sshd
-logpath     = {{ fail2ban_auth_log }}
+logpath     = {{ ids_fail2ban_auth_log }}
 
 # SSH gets a stricter threshold than the global default.
 # 3 failures is enough to distinguish legitimate mistypes from automated attacks.
@@ -116,7 +116,7 @@ findtime    = 300
 enabled     = true
 port        = {{ ssh_port }}
 filter      = sshd-ddos
-logpath     = {{ fail2ban_auth_log }}
+logpath     = {{ ids_fail2ban_auth_log }}
 
 # More failures allowed than [sshd] because ddos patterns spread across more
 # connection attempts before triggering. The longer bantime reflects the
@@ -137,7 +137,7 @@ bantime     = 86400    # 24 hours for confirmed DDoS-style attacks
 [pam-generic]
 enabled     = true
 filter      = pam-generic
-logpath     = {{ fail2ban_auth_log }}
+logpath     = {{ ids_fail2ban_auth_log }}
 
 # =============================================================================
 # [portscan] — port scan detection (disabled — PSAD handles this)

@@ -3,10 +3,10 @@
 # Removed pre-emptively even if not currently installed — prevents them from
 # being pulled in later as a dependency of other software.
 base_remove_packages:
-  - telnet       # plaintext credential transmission; replaced by SSH
-  - rsh-client   # rsh/rlogin/rcp: trust-based auth with no encryption
-  - ftp          # plaintext FTP client; use sftp or rsync over SSH instead
-  - nis          # Network Information Service: centralised auth via NIS/YP,
+  - telnet # plaintext credential transmission; replaced by SSH
+  - rsh-client # rsh/rlogin/rcp: trust-based auth with no encryption
+  - ftp # plaintext FTP client; use sftp or rsync over SSH instead
+  - nis # Network Information Service: centralised auth via NIS/YP,
                  # no encryption, no authentication integrity
 
 base_essential_packages:
@@ -14,24 +14,24 @@ base_essential_packages:
   - wget
   - vim
   - nano
-  - net-tools         # ifconfig, netstat, route — standard network diagnostics
-  - lsof              # list open files and network sockets
+  - net-tools # ifconfig, netstat, route — standard network diagnostics
+  - lsof # list open files and network sockets
   - unzip
-  - gnupg             # GPG for package signature verification
-  - ca-certificates   # trusted TLS root CAs
-  - rsync             # incremental file transfer
-  - jq                # JSON processing (used in scripts and ad-hoc queries)
+  - gnupg # GPG for package signature verification
+  - ca-certificates # trusted TLS root CAs
+  - rsync # incremental file transfer
+  - jq # JSON processing (used in scripts and ad-hoc queries)
   - bash-completion
-  - libpam-pwquality  # PAM password quality enforcement module
-  - acl               # setfacl / getfacl for filesystem ACLs
+  - libpam-pwquality # PAM password quality enforcement module
+  - acl # setfacl / getfacl for filesystem ACLs
   - apt-transport-https
 
 base_disable_services:
-  - avahi-daemon     # mDNS/DNS-SD discovery: unnecessary on a server, leaks
-                     # hostname and service info on the local network
-  - cups             # print spooler: servers don't print
-  - isc-dhcp-server  # DHCP server: not needed unless this host is a router
-  - rpcbind          # RPC portmapper: only needed for NFS/NIS
+  - avahi-daemon # mDNS/DNS-SD discovery: unnecessary on a server, leaks
+  # hostname and service info on the local network
+  - cups # print spooler: servers don't print
+  - isc-dhcp-server # DHCP server: not needed unless this host is a router
+  - rpcbind # RPC portmapper: only needed for NFS/NIS
   - nfs-kernel-server # NFS server: high-privilege network filesystem exposure
 
 # Unattended-upgrades (apt)

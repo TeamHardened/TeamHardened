@@ -51,7 +51,7 @@
   ansible.builtin.command: docker info --format '{{ "{{" }}.RuncVersion{{ "}}" }}'
   register: _docker_info
   changed_when: false
-  failed_when: false  # Non-fatal — just informational; kubelet uses containerd, not dockerd
+  failed_when: false # Non-fatal — just informational; kubelet uses containerd, not dockerd
 
 - name: Confirm Kubernetes host prerequisites are in place
   ansible.builtin.debug:

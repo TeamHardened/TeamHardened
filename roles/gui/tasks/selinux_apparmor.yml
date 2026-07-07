@@ -14,14 +14,15 @@
     - ansible_os_family in ['RedHat', 'Suse']
     - gui_remote_access == 'xrdp'
   block:
-
     # xrdp's EPEL package on RHEL ships its own SELinux policy module. Check
     # that it loaded correctly — if the install step failed silently, xrdp will
     # be blocked by SELinux when it tries to bind its port or fork sessions.
     - name: Check that xrdp SELinux module is loaded
+      # pipefail so a semodule failure is not masked by grep's exit code.
       ansible.builtin.shell:
-        cmd: semodule -l | grep -i xrdp
-      register: xrdp_selinux_module
+        cmd: set -o pipefail && semodule -l | grep -i xrdp
+        executable: /bin/bash
+      register: gui_xrdp_selinux_module
       changed_when: false
       failed_when: false
 
@@ -33,15 +34,17 @@
             ausearch -m avc -ts recent | audit2allow
           The xrdp EPEL package should have installed its policy module
           automatically. Re-install xrdp or apply its policy module manually.
-      when: xrdp_selinux_module.rc != 0
+      when: gui_xrdp_selinux_module.rc != 0
 
     # Allow xrdp to bind to the configured RDP port. On RHEL 9, the default
     # xrdp SELinux policy may only permit port 3389. If gui_rdp_port is
     # non-standard, add a port label for it.
     - name: Check whether the RDP port is labelled for xrdp in SELinux
+      # pipefail so a semanage failure is not masked by grep's exit code.
       ansible.builtin.shell:
-        cmd: semanage port -l | grep -E "xrdp_port_t|rdp_port_t"
-      register: xrdp_port_label
+        cmd: set -o pipefail && semanage port -l | grep -E "xrdp_port_t|rdp_port_t"
+        executable: /bin/bash
+      register: gui_xrdp_port_label
       changed_when: false
       failed_when: false
       when: gui_rdp_port != 3389
@@ -51,7 +54,7 @@
         cmd: semanage port -a -t xrdp_port_t -p tcp {{ gui_rdp_port }}
       when:
         - gui_rdp_port != 3389
-        - "'xrdp_port_t' not in xrdp_port_label.stdout"
+        - "'xrdp_port_t' not in gui_xrdp_port_label.stdout"
       changed_when: true
 
     # SELinux boolean: allow xrdp to create user sessions and bind to
@@ -73,7 +76,6 @@
     - ansible_os_family == 'Debian'
     - gui_remote_access == 'xrdp'
   block:
-
     # Debian 12 and Ubuntu ship AppArmor profiles for xrdp and xrdp-sesman
     # in the xrdp package. Enforce mode prevents xrdp from making any access
     # not explicitly permitted by the profile. Complain mode would only log
@@ -82,13 +84,13 @@
       ansible.builtin.command:
         cmd: "aa-enforce {{ item }}"
       loop: "{{ gui_apparmor_profiles }}"
-      register: aa_enforce_result
+      register: gui_aa_enforce_result
       # aa-enforce exits 0 if the profile is already enforced or was just enforced.
       # It exits non-zero if the profile file does not exist (some distros package
       # xrdp without AppArmor profiles). Treat missing profile as a warning, not
       # an error — xrdp still functions, just without MAC confinement.
       failed_when: false
-      changed_when: "'Setting' in aa_enforce_result.stdout"
+      changed_when: "'Setting' in gui_aa_enforce_result.stdout"
       notify: Reload AppArmor
 
     - name: Warn if xrdp AppArmor profiles are missing
@@ -99,4 +101,4 @@
           Install the xrdp package's AppArmor profiles if available for
           your distribution, or create a custom profile.
       loop: "{{ gui_apparmor_profiles }}"
-      when: aa_enforce_result.results[loop.index0].rc != 0
+      when: gui_aa_enforce_result.results[loop.index0].rc != 0

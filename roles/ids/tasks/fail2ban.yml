@@ -16,7 +16,7 @@
 
 - name: Install fail2ban
   ansible.builtin.package:
-    name: "{{ fail2ban_package }}"
+    name: "{{ ids_fail2ban_package }}"
     state: present
 
 # Create the action directory in case it doesn't already exist. The package
@@ -51,13 +51,13 @@
     dest: /etc/fail2ban/jail.local
     owner: root
     group: root
-    mode: "0640"    # 0640 — readable by root:root only; jails may reference
-                    # log paths that are not world-readable
+    mode: "0640" # 0640 — readable by root:root only; jails may reference
+  # log paths that are not world-readable
   notify: Restart fail2ban
 
 - name: Enable and start fail2ban
   ansible.builtin.service:
-    name: "{{ fail2ban_service }}"
+    name: "{{ ids_fail2ban_service }}"
     state: started
     enabled: true
 

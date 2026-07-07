@@ -23,7 +23,7 @@
 # Path differs by OS family: /var/log/auth.log (Debian/Ubuntu) or
 # /var/log/secure (RHEL/SUSE). Resolved at deploy time from vars/.
 # -------------------------------------------------------------------------
-{{ auth_log_path }} {
+{{ logging_auth_log_path }} {
     {{ log_rotate_frequency }}
     rotate {{ log_rotate_keep }}
     compress

@@ -21,9 +21,9 @@
 - name: Verify xauth is installed
   ansible.builtin.command:
     cmd: which xauth
-  register: xauth_check
+  register: gui_xauth_check
   changed_when: false
-  failed_when: xauth_check.rc != 0
+  failed_when: gui_xauth_check.rc != 0
 
 - name: Display X11 forwarding usage instructions
   ansible.builtin.debug:

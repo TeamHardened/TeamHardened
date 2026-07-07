@@ -34,7 +34,7 @@
 - name: Check whether syslogd_can_network_connect SELinux boolean exists
   ansible.builtin.command:
     cmd: getsebool syslogd_can_network_connect
-  register: selinux_bool_check
+  register: webhook_selinux_bool_check
   changed_when: false
   # getsebool exits 1 when the boolean name is unknown; that is expected on
   # older policy versions and must not abort the play.
@@ -55,7 +55,7 @@
     state: true
     persistent: true
   # Only set the boolean when it exists. rc == 0 means getsebool succeeded.
-  when: selinux_bool_check.rc == 0
+  when: webhook_selinux_bool_check.rc == 0
 
 # -----------------------------------------------------------------------------
 # Step 3: Probe whether port 443 is already labelled for syslogd
@@ -71,14 +71,16 @@
 # -----------------------------------------------------------------------------
 
 - name: Check whether port 443 is already labelled syslogd_port_t
+  # pipefail so a semanage failure is not masked by grep's exit code.
   ansible.builtin.shell:
-    cmd: semanage port -l | grep syslogd_port_t
-  register: selinux_port_check
+    cmd: set -o pipefail && semanage port -l | grep syslogd_port_t
+    executable: /bin/bash
+  register: webhook_selinux_port_check
   changed_when: false
   # grep exits 1 when no lines match (port not yet labelled). That is the
   # normal state on a freshly provisioned host and must not abort the play.
   failed_when: false
-  when: selinux_bool_check.rc == 0
+  when: webhook_selinux_bool_check.rc == 0
 
 # -----------------------------------------------------------------------------
 # Step 4: Add port 443 to syslogd_port_t when the boolean exists but 443 is
@@ -96,8 +98,8 @@
   # Only run when the boolean exists (confirming this policy path is valid) and
   # 443 is not already under syslogd_port_t (avoiding a duplicate-mapping error).
   when:
-    - selinux_bool_check.rc == 0
-    - "'443' not in selinux_port_check.stdout"
+    - webhook_selinux_bool_check.rc == 0
+    - "'443' not in webhook_selinux_port_check.stdout"
   # semanage always makes a persistent change — if this task runs, it changed.
   changed_when: true
 
@@ -118,11 +120,11 @@
 - name: Install SELinux policy build tools for custom module compile
   ansible.builtin.package:
     name:
-      - policycoreutils            # provides checkmodule
-      - policycoreutils-python-utils  # provides semodule_package and semanage
+      - policycoreutils # provides checkmodule
+      - policycoreutils-python-utils # provides semodule_package and semanage
     state: present
   # Build tools are only needed on hosts where the boolean is absent entirely.
-  when: selinux_bool_check.rc != 0
+  when: webhook_selinux_bool_check.rc != 0
 
 - name: Copy syslog-ng-http type enforcement source to the host
   ansible.builtin.copy:
@@ -133,7 +135,7 @@
     mode: "0644"
   # Ship the .te source alongside the compiled module so operators can inspect
   # exactly what permissions are being granted without running semodule -X 400 -l.
-  when: selinux_bool_check.rc != 0
+  when: webhook_selinux_bool_check.rc != 0
 
 - name: Compile syslog-ng-http type enforcement source into an intermediate module
   ansible.builtin.command:
@@ -145,7 +147,7 @@
   # runs because the source file is the authoritative copy and recompiling is
   # cheap. Every execution of this task produces a change (new binary written).
   changed_when: true
-  when: selinux_bool_check.rc != 0
+  when: webhook_selinux_bool_check.rc != 0
 
 - name: Package the compiled module into an installable .pp binary
   ansible.builtin.command:
@@ -156,16 +158,18 @@
   # Like the checkmodule step above, this is an intermediate build artefact that
   # is always regenerated rather than cached. If this task runs, it changed.
   changed_when: true
-  when: selinux_bool_check.rc != 0
+  when: webhook_selinux_bool_check.rc != 0
 
 - name: Check whether syslog-ng-http SELinux module is already loaded
+  # pipefail so a semodule failure is not masked by grep's exit code.
   ansible.builtin.shell:
-    cmd: semodule -l | grep syslog-ng-http
-  register: selinux_module_check
+    cmd: set -o pipefail && semodule -l | grep syslog-ng-http
+    executable: /bin/bash
+  register: webhook_selinux_module_check
   changed_when: false
   # grep exits 1 when the module is not yet loaded — expected on first run.
   failed_when: false
-  when: selinux_bool_check.rc != 0
+  when: webhook_selinux_bool_check.rc != 0
 
 - name: Install syslog-ng-http SELinux policy module
   ansible.builtin.command:
@@ -174,8 +178,8 @@
   # Re-loading an identical module is a no-op in terms of policy effect but
   # triggers a full policy rebuild, which can take several seconds unnecessarily.
   when:
-    - selinux_bool_check.rc != 0
-    - selinux_module_check.rc != 0
+    - webhook_selinux_bool_check.rc != 0
+    - webhook_selinux_module_check.rc != 0
   changed_when: true
 
 # -----------------------------------------------------------------------------
@@ -192,12 +196,15 @@
 # it is safe because curl is read-only and changes nothing on the host.
 # -----------------------------------------------------------------------------
 
-- name: Test outbound HTTPS connectivity (smoke test for SELinux fix)
+# curl (not the uri module) is deliberate: the warn-only task below keys off
+# curl's --write-out %{http_code} stdout, and an empty stdout distinguishes
+# "connection blocked by SELinux" from "endpoint returned an odd status".
+- name: Test outbound HTTPS connectivity (smoke test for SELinux fix) # noqa: command-instead-of-module
   ansible.builtin.command:
     cmd: >-
       curl --silent --max-time 5 --output /dev/null
       --write-out "%{http_code}" https://example.com
-  register: selinux_curl_check
+  register: webhook_selinux_curl_check
   changed_when: false
   check_mode: false
   # failed_when: false so a temporary network blip does not abort provisioning.
@@ -206,9 +213,9 @@
 - name: Warn if HTTPS smoke test returned an unexpected response
   ansible.builtin.debug:
     msg: >-
-      WARNING: HTTPS smoke test returned '{{ selinux_curl_check.stdout | trim }}'
+      WARNING: HTTPS smoke test returned '{{ webhook_selinux_curl_check.stdout | trim }}'
       (expected 200 or 301). If syslog-ng webhook delivery fails, check SELinux
       AVC denials with: ausearch -m avc -ts recent | audit2allow
   # Warn only when the response code is neither 200 nor 301. An empty stdout
   # (curl failed entirely, e.g. an AVC denial) also triggers this warning.
-  when: selinux_curl_check.stdout | trim not in ['200', '301']
+  when: webhook_selinux_curl_check.stdout | trim not in ['200', '301']

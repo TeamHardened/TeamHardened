@@ -1,10 +1,10 @@
 # Managed by Ansible — do not edit manually. Changes will be overwritten.
 # Role: ids | Template: snort.conf.j2
-# Deployed to: {{ snort_conf_path }}
+# Deployed to: {{ ids_snort_conf_path }}
 #
 # Snort IDS configuration for {{ server_hostname }}.
 # Mode: passive detection only (not inline blocking).
-# Interface: {{ _snort_iface }}
+# Interface: {{ ids_snort_iface }}
 
 # =============================================================================
 # Network variable definitions
@@ -42,16 +42,16 @@ var FTP_PORTS [21,2100,3535]
 # =============================================================================
 # Rule file paths
 # =============================================================================
-var RULE_PATH {{ snort_rules_dir }}
-var SO_RULE_PATH {{ snort_conf_dir }}/so_rules
-var PREPROC_RULE_PATH {{ snort_conf_dir }}/preproc_rules
+var RULE_PATH {{ ids_snort_rules_dir }}
+var SO_RULE_PATH {{ ids_snort_conf_dir }}/so_rules
+var PREPROC_RULE_PATH {{ ids_snort_conf_dir }}/preproc_rules
 
 # =============================================================================
 # Global Snort settings
 # =============================================================================
 
 # Log directory — Snort writes alert files here. Rotated by logrotate.
-config logdir:        {{ snort_log_dir }}
+config logdir:        {{ ids_snort_log_dir }}
 
 # Include the interface name in alert output. Makes it easier to correlate
 # alerts with network captures if multiple interfaces are present.
@@ -132,7 +132,7 @@ preprocessor stream5_tcp:    log_asymmetric_traffic no, policy windows, detect_a
 #   Decodes URL encoding, chunked transfer encoding, and other HTTP obfuscation
 #   techniques before rule matching. Web attacks routinely use double-encoding
 #   and non-standard character representations to evade signature detection.
-preprocessor http_inspect:        global iis_unicode_map {{ snort_conf_dir }}/unicode.map 1252 compress_depth 65535 decompress_depth 65535
+preprocessor http_inspect:        global iis_unicode_map {{ ids_snort_conf_dir }}/unicode.map 1252 compress_depth 65535 decompress_depth 65535
 preprocessor http_inspect_server: server default max_spaces 200 server_flow_depth 0 client_flow_depth 0 post_depth 65495 oversize_dir_length 500 max_header_length 750 max_headers 100 chunk_length 500000 ports { 80 443 8080 8443 } non_rfc_char { 0x00 0x01 0x02 0x03 0x04 0x05 0x06 0x07 } enable_cookie inspect_uri_only no_alerts
 
 # =============================================================================
@@ -140,13 +140,13 @@ preprocessor http_inspect_server: server default max_spaces 200 server_flow_dept
 #
 # alert_fast — writes one-line alerts to a file. Fast format is human-readable
 #   and is the format expected by PSAD for Snort signature correlation.
-#   Alerts go to {{ snort_log_dir }}/alert.
+#   Alerts go to {{ ids_snort_log_dir }}/alert.
 #
 # log_unified2 — writes binary unified2 format logs suitable for barnyard2 or
 #   other external processors. The 128 MiB limit triggers rotation before the
 #   file grows large enough to cause disk pressure.
 # =============================================================================
-output alert_fast:   {{ snort_log_dir }}/alert
+output alert_fast:   {{ ids_snort_log_dir }}/alert
 output log_unified2: filename merged.log, limit 128
 
 {% if syslog_remote_host | length > 0 %}

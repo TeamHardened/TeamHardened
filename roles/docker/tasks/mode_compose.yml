@@ -63,7 +63,7 @@
     docker compose
     -f {{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }}
     config --format json
-  register: _compose_configs
+  register: docker_compose_configs
   loop: "{{ docker_projects }}"
   loop_control:
     label: "{{ item.name }}"
@@ -80,7 +80,7 @@
       Could not normalise compose file for project '{{ item.item.name }}'
       (exit {{ item.rc }}). Its ports will not be opened in UFW.
       Fix any missing environment variables, then re-run --tags docker.
-  loop: "{{ _compose_configs.results | default([]) }}"
+  loop: "{{ docker_compose_configs.results | default([]) }}"
   loop_control:
     label: "{{ item.item.name }}"
   when:
@@ -95,10 +95,10 @@
 # explicitly bound to the loopback address (intentionally not public).
 - name: Extract published ports from normalised compose configs
   ansible.builtin.set_fact:
-    _compose_published_ports: >-
+    docker_compose_published_ports: >-
       {%- set _blocked = ufw_blocked_ports | default([]) -%}
       {%- set ns = namespace(ports=[]) -%}
-      {%- for result in _compose_configs.results | default([]) -%}
+      {%- for result in docker_compose_configs.results | default([]) -%}
         {%- if result.rc | default(1) == 0 and result.stdout | default('') | length > 0 -%}
           {%- set config = result.stdout | from_json -%}
           {%- for svc_name, svc in (config.services | default({})).items() -%}
@@ -140,7 +140,7 @@
     proto: "{{ item.proto }}"
     comment: "Compose: {{ item.comment }}"
     state: enabled
-  loop: "{{ _compose_published_ports | default([]) }}"
+  loop: "{{ docker_compose_published_ports | default([]) }}"
   loop_control:
     label: "{{ item.comment }}:{{ item.port }}"
-  when: _compose_published_ports | default([]) | length > 0
+  when: docker_compose_published_ports | default([]) | length > 0

@@ -7,12 +7,19 @@
 #   2. Installs OpenSSH server and the Google Authenticator PAM module
 #   3. Ensures the sshd_config.d drop-in directory exists
 #   4. Removes cloud-image snippets in sshd_config.d that re-enable weak settings
-#   5. Deploys a hardened sshd_config (with validation before deployment)
-#   6. Deploys a PAM config that enforces TOTP as the second factor
-#   7. Regenerates host keys — removes DSA (broken) and weak RSA (<3072-bit),
-#      generates Ed25519 and ECDSA-384 if not present
+#   5. Regenerates host keys — removes DSA (broken) and weak RSA (<3072-bit),
+#      generates Ed25519 and ECDSA-384 if not present (runs BEFORE sshd_config
+#      deployment so every HostKey line the template can render already points
+#      at a file that exists — see the note in "Host key hardening" below)
+#   6. Deploys a hardened sshd_config (with validation before deployment)
+#   7. Deploys a PAM config that enforces TOTP as the second factor
 #   8. Enables and starts the sshd service
 #   9. Deploys the TOTP enrollment script and displays an enrollment reminder
+#
+# Every measure below defaults to the hardened posture and can be individually
+# relaxed via a per-measure ssh_* boolean variable (see README.md's Variables
+# table). Disabling any of them prints a debug warning on every subsequent run
+# so a relaxed posture is never silently forgotten.
 #
 # Safety guarantees:
 #   - The users role (position 2) creates admin accounts and adds them to
@@ -29,8 +36,8 @@
 #      bootstrap (runs as part of the first-run bootstrap sequence)
 # =============================================================================
 
-# Load OS-family-specific variables (ssh_package, totp_package, sshd_service,
-# sshd_config_path, sshd_config_dir, pam_sshd_path). The vars/ directory
+# Load OS-family-specific variables (ssh_package, ssh_totp_package, ssh_sshd_service,
+# ssh_sshd_config_path, ssh_sshd_config_dir, ssh_pam_sshd_path). The vars/ directory
 # contains Debian.yml , RedHat.yml , and Suse.yml — Ansible maps ansible_os_family
 # directly to the file name.
 - name: Load OS-family-specific variables
@@ -45,11 +52,16 @@
 # repositories — it lives in EPEL (Extra Packages for Enterprise Linux).
 # The epel-release package installs the EPEL repo configuration; once enabled,
 # subsequent dnf install calls can find google-authenticator-libpam.
+#
+# Gated on ssh_totp_enabled: if TOTP is disabled there is no need for EPEL
+# (nothing else in this role currently requires it).
 - name: Enable EPEL repository (RHEL family, required for TOTP package)
   ansible.builtin.dnf:
     name: epel-release
     state: present
-  when: ansible_os_family == 'RedHat'
+  when:
+    - ansible_os_family == 'RedHat'
+    - ssh_totp_enabled | default(true) | bool
 
 - name: Install OpenSSH server
   ansible.builtin.package:
@@ -61,27 +73,48 @@
 # package may not be available in standard repos; we install it gracefully
 # and warn rather than failing the entire role — TOTP can be completed once
 # the package is sourced.
+#
+# Gated on ssh_totp_enabled — see the DANGER warning below for what disabling
+# TOTP means for the authentication model.
 - name: Install Google Authenticator PAM module (TOTP second factor)
   ansible.builtin.package:
-    name: "{{ totp_package }}"
+    name: "{{ ssh_totp_package }}"
     state: present
   # On openSUSE the package may need to be enabled from the OBS security
   # repository first. The task is allowed to fail so the rest of the role
   # (sshd hardening) still completes. The TOTP reminder at the end of this
   # role will notify the operator.
   ignore_errors: "{{ ansible_os_family == 'Suse' }}"
-  register: _totp_install
+  register: ssh_totp_install
+  when: ssh_totp_enabled | default(true) | bool
 
 - name: Warn if TOTP package could not be installed
   ansible.builtin.debug:
     msg:
-      - "WARNING: {{ totp_package }} could not be installed on {{ ansible_distribution }}."
+      - "WARNING: {{ ssh_totp_package }} could not be installed on {{ ansible_distribution }}."
       - "TOTP second-factor authentication will NOT be active until this package"
       - "is installed. On openSUSE, enable the OBS security repository:"
       - "  zypper addrepo https://download.opensuse.org/repositories/security/openSUSE_Leap_16.0/ security"
-      - "  zypper install {{ totp_package }}"
+      - "  zypper install {{ ssh_totp_package }}"
       - "Then re-run: ansible-playbook playbook.yml --tags ssh"
-  when: _totp_install is failed
+  when:
+    - ssh_totp_enabled | default(true) | bool
+    - ssh_totp_install is failed
+
+# 🚨 DANGER: printed when an operator has deliberately turned off the second
+# authentication factor. See sshd_config.j2 (AuthenticationMethods) and
+# pam_sshd.j2 for the corresponding config changes.
+- name: Warn that TOTP two-factor authentication is disabled
+  ansible.builtin.debug:
+    msg: >-
+      🚨 DANGER: ssh_totp_enabled is false — SSH now requires only a private
+      key, not a private key AND a TOTP code. Anyone who steals, copies, or
+      finds an admin's SSH private key (e.g. from a stolen laptop, a leaked
+      backup, or a misconfigured CI secret) can log in immediately with no
+      second factor to stop them. Only disable this for a short, deliberate
+      window (e.g. an air-gapped lab network) and re-enable it as soon as
+      possible.
+  when: not (ssh_totp_enabled | default(true) | bool)
 
 # =============================================================================
 # sshd_config.d directory and conflicting drop-ins
@@ -92,7 +125,7 @@
 # directory may not be present on minimal installs.
 - name: Ensure sshd_config.d drop-in directory exists
   ansible.builtin.file:
-    path: "{{ sshd_config_dir }}"
+    path: "{{ ssh_sshd_config_dir }}"
     state: directory
     owner: root
     group: root
@@ -106,71 +139,37 @@
 # Using state: absent with a missing file is a no-op (idempotent).
 - name: Remove cloud-init sshd drop-in (re-enables PasswordAuthentication)
   ansible.builtin.file:
-    path: "{{ sshd_config_dir }}/50-cloud-init.conf"
+    path: "{{ ssh_sshd_config_dir }}/50-cloud-init.conf"
     state: absent
   notify: Reload sshd
 
 - name: Remove cloud image settings drop-in (permissive defaults)
   ansible.builtin.file:
-    path: "{{ sshd_config_dir }}/60-cloudimg-settings.conf"
+    path: "{{ ssh_sshd_config_dir }}/60-cloudimg-settings.conf"
     state: absent
   notify: Reload sshd
 
 # =============================================================================
-# sshd_config deployment
-# =============================================================================
-
-# Deploy the hardened sshd_config. The validate clause runs sshd -t against
-# the file BEFORE Ansible places it at the destination — if the config has a
-# syntax error or an unsupported directive for this OpenSSH version, the task
-# fails with the sshd error message and the existing (presumably working)
-# config is left untouched. This is the primary lockout prevention mechanism.
-#
-# mode 0600: sshd_config contains no secrets but the restricted permission is
-# conventional and prevents untrusted users from reading the exact server
-# configuration (which could aid in crafting targeted attacks).
-- name: Deploy hardened sshd_config
-  ansible.builtin.template:
-    src: sshd_config.j2
-    dest: "{{ sshd_config_path }}"
-    owner: root
-    group: root
-    mode: "0600"
-    # sshd -t validates syntax and checks that all referenced files (host keys,
-    # authorized_keys paths) are accessible. The %s placeholder is replaced by
-    # Ansible with the path to the temporary file before it is moved into place.
-    validate: /usr/sbin/sshd -t -f %s
-  notify: Reload sshd
-
-# =============================================================================
-# PAM configuration
-# =============================================================================
-
-# Deploy the PAM stack for sshd. PAM changes require a full restart (not just
-# a reload) because PAM modules are loaded by sshd at session start — an
-# existing process keeps the old PAM stack. A restart forks a new sshd master
-# that uses the new PAM config for all subsequent connections.
-#
-# mode 0644: PAM config files are world-readable by convention; they contain
-# no secrets (the google_authenticator secret lives in ~/.google_authenticator).
-- name: Deploy PAM configuration for sshd (keyboard-interactive TOTP step)
-  ansible.builtin.template:
-    src: pam_sshd.j2
-    dest: "{{ pam_sshd_path }}"
-    owner: root
-    group: root
-    mode: "0644"
-  notify: Restart sshd
-
-# =============================================================================
 # Host key hardening
 # =============================================================================
+#
+# NOTE: this section runs BEFORE sshd_config deployment (below) deliberately.
+# sshd_config.j2's HostKey directives (and, when ssh_modern_host_keys_only is
+# false, the RSA HostKey line specifically) must point at files that already
+# exist by the time "Deploy hardened sshd_config" runs its `sshd -t` validate
+# step — generating keys afterward would risk validating a config against
+# host key files that don't exist yet.
 
 # Remove the DSA host key. DSA uses a 512-bit key (fixed by the DSA standard),
 # which provides approximately 80-bit equivalent security — well below the
 # 112-bit minimum recommended by NIST SP 800-57 after 2011. The DSA signature
 # algorithm is also vulnerable to nonce reuse (if the random k parameter is
 # ever reused across two signatures, the private key is recoverable).
+#
+# Gated on ssh_modern_host_keys_only. Note DSA support cannot actually be
+# re-enabled by disabling this — modern OpenSSH disables the ssh-dss host key
+# algorithm at compile time regardless of this file's presence — this only
+# controls whether Ansible tidies up the unused key files.
 - name: Remove DSA host key (cryptographically broken — 512-bit key, ~80-bit security)
   ansible.builtin.file:
     path: "{{ item }}"
@@ -179,6 +178,7 @@
     - /etc/ssh/ssh_host_dsa_key
     - /etc/ssh/ssh_host_dsa_key.pub
   notify: Restart sshd
+  when: ssh_modern_host_keys_only | default(true) | bool
 
 # Remove the RSA host key. RSA keys < 3072 bits provide less than 128-bit
 # equivalent security per NIST SP 800-57 Table 2, and the default RSA key
@@ -186,6 +186,9 @@
 # We remove RSA entirely and rely on Ed25519 and ECDSA — which provide
 # equivalent or better security with much shorter keys — rather than trying
 # to check the RSA key size and conditionally regenerate it.
+#
+# Gated on ssh_modern_host_keys_only — when disabled, RSA is left in place (or
+# regenerated at a strong bit length below) as a legacy-compatibility option.
 - name: Remove RSA host key (replaced by Ed25519 and ECDSA with equivalent security)
   ansible.builtin.file:
     path: "{{ item }}"
@@ -194,6 +197,33 @@
     - /etc/ssh/ssh_host_rsa_key
     - /etc/ssh/ssh_host_rsa_key.pub
   notify: Restart sshd
+  when: ssh_modern_host_keys_only | default(true) | bool
+
+# Generate a 3072-bit RSA host key when the modern-keys-only restriction is
+# disabled. sshd_config.j2 adds "HostKey /etc/ssh/ssh_host_rsa_key" to the
+# config in this mode, so the file must exist or sshd's config validation
+# (sshd -t) fails. 3072 bits meets the ~128-bit security floor from NIST SP
+# 800-57 — this is not the same as the weaker (often 2048-bit) RSA key that
+# ships by default and that the task above removes.
+- name: Generate RSA host key (only when ssh_modern_host_keys_only is disabled)
+  ansible.builtin.command:
+    cmd: ssh-keygen -t rsa -b 3072 -f /etc/ssh/ssh_host_rsa_key -N ""
+    creates: /etc/ssh/ssh_host_rsa_key
+  changed_when: true
+  notify: Restart sshd
+  when: not (ssh_modern_host_keys_only | default(true) | bool)
+
+# 🚨 DANGER: printed when the "modern host keys only" restriction is disabled.
+- name: Warn that legacy RSA host key is permitted alongside Ed25519/ECDSA
+  ansible.builtin.debug:
+    msg: >-
+      🚨 DANGER: ssh_modern_host_keys_only is false — a legacy RSA host key
+      (3072-bit) is generated and offered alongside Ed25519/ECDSA-384. This
+      widens the set of algorithms an on-path attacker could try to downgrade
+      a connection to. Only disable this to support a client/appliance that
+      cannot negotiate Ed25519 or ECDSA, and re-enable restriction once that
+      client is retired. DSA remains unsupported regardless of this setting.
+  when: not (ssh_modern_host_keys_only | default(true) | bool)
 
 # Generate an Ed25519 host key if one does not already exist. Ed25519 uses
 # Curve25519, which provides ~128-bit equivalent security with a 256-bit key.
@@ -230,6 +260,153 @@
   notify: Restart sshd
 
 # =============================================================================
+# sshd_config deployment
+# =============================================================================
+
+# Deploy the hardened sshd_config. The validate clause runs sshd -t against
+# the file BEFORE Ansible places it at the destination — if the config has a
+# syntax error or an unsupported directive for this OpenSSH version, the task
+# fails with the sshd error message and the existing (presumably working)
+# config is left untouched. This is the primary lockout prevention mechanism.
+#
+# mode 0600: sshd_config contains no secrets but the restricted permission is
+# conventional and prevents untrusted users from reading the exact server
+# configuration (which could aid in crafting targeted attacks).
+- name: Deploy hardened sshd_config
+  ansible.builtin.template:
+    src: sshd_config.j2
+    dest: "{{ ssh_sshd_config_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+    # sshd -t validates syntax and checks that all referenced files (host keys,
+    # authorized_keys paths) are accessible. The %s placeholder is replaced by
+    # Ansible with the path to the temporary file before it is moved into place.
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload sshd
+
+# =============================================================================
+# Escape-hatch warnings — sshd_config toggles
+#
+# Each of the checks below corresponds to one {% if %} block in sshd_config.j2.
+# All default to true (hardened). An operator who deliberately flips one to
+# false sees a warning here on every subsequent run, so the relaxed posture
+# is never silently forgotten.
+# =============================================================================
+
+# 🚨 DANGER: printed when password authentication has been re-enabled.
+- name: Warn that password authentication is enabled
+  ansible.builtin.debug:
+    msg: >-
+      🚨 DANGER: ssh_disable_password_authentication is false — password
+      authentication is ENABLED. Password brute-forcing and credential-
+      stuffing over SSH is now possible against any valid username. Only use
+      this escape hatch for a short, deliberate window (e.g. an air-gapped
+      lab network, or onboarding an admin who has not yet installed a key)
+      and re-disable it as soon as that window closes.
+  when: not (ssh_disable_password_authentication | default(true) | bool)
+
+# 🚨 DANGER: printed when direct root login has been re-enabled.
+- name: Warn that direct root login is enabled
+  ansible.builtin.debug:
+    msg: >-
+      🚨 DANGER: ssh_disable_root_login is false — direct root login over SSH
+      is ALLOWED. A compromised root login grants an attacker full control
+      immediately, with no sudo audit trail showing which human performed
+      which action. Only use this escape hatch for a short, deliberate
+      migration window and re-disable it as soon as possible.
+  when: not (ssh_disable_root_login | default(true) | bool)
+
+# 🚨 DANGER: printed when the restricted cipher/MAC/KEX suite is disabled.
+- name: Warn that the restricted crypto algorithm suite is disabled
+  ansible.builtin.debug:
+    msg: >-
+      🚨 DANGER: ssh_restrict_algorithms is false — sshd is using its
+      compiled-in default KexAlgorithms, Ciphers, MACs, and HostKeyAlgorithms
+      instead of this role's curated list. Depending on the OpenSSH version,
+      those defaults may include CBC-mode ciphers, non-ETM MACs, or smaller
+      Diffie-Hellman groups — reopening the padding-oracle and downgrade-
+      attack surface this role otherwise closes. Only use this escape hatch to
+      interoperate with a legacy client/appliance, and re-enable restriction
+      once that client is retired.
+  when: not (ssh_restrict_algorithms | default(true) | bool)
+
+# ⚠️  WARNING: printed when agent forwarding has been re-enabled.
+- name: Warn that SSH agent forwarding is enabled
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: ssh_disable_agent_forwarding is false — agent forwarding is
+      ALLOWED. An attacker who compromises this server can use an admin's
+      forwarded agent socket (while their session is active) to authenticate
+      as them to other SSH servers, without ever obtaining the private key
+      itself. Prefer scoping this to specific users/hosts with a `Match` block
+      instead of enabling it globally.
+  when: not (ssh_disable_agent_forwarding | default(true) | bool)
+
+# ⚠️  NOTE: printed when MaxAuthTries/MaxStartups rate limiting is disabled.
+- name: Warn that SSH rate limiting is disabled
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  NOTE: ssh_rate_limiting_enabled is false — MaxAuthTries and
+      MaxStartups fall back to OpenSSH's built-in defaults (6 and 10:30:100
+      respectively). Brute-force and connection-flood attempts are slower to
+      trigger a disconnect/log event, but the key/TOTP/password requirements
+      above are unaffected.
+  when: not (ssh_rate_limiting_enabled | default(true) | bool)
+
+# ⚠️  WARNING: printed when the AllowGroups restriction is disabled.
+- name: Warn that AllowGroups restriction is disabled
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: ssh_allowgroups_enabled is false — SSH access is NOT
+      restricted to members of {{ admin_group }}. Any local account
+      (including service accounts) that somehow obtains a valid key — and
+      TOTP enrollment, if ssh_totp_enabled is true — can authenticate.
+  when: not (ssh_allowgroups_enabled | default(true) | bool)
+
+# ⚠️  NOTE: printed when verbose (key-fingerprint) logging is disabled.
+- name: Warn that verbose SSH logging is disabled
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  NOTE: ssh_verbose_logging_enabled is false — sshd logs at LogLevel
+      INFO instead of VERBOSE. Successful logins are still logged, but without
+      the public key fingerprint, so a compromised-key investigation cannot
+      identify which specific key was used from the SSH log alone.
+  when: not (ssh_verbose_logging_enabled | default(true) | bool)
+
+# ⚠️  NOTE: printed when the pre-login warning banner is disabled.
+- name: Warn that the pre-login SSH banner is disabled
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  NOTE: ssh_login_banner_enabled is false — no pre-login banner is
+      displayed before the SSH login prompt. In some jurisdictions, a warning
+      banner is a prerequisite for prosecuting unauthorized access; without
+      it, that legal argument is weaker. /etc/issue.net is still deployed by
+      the base role for local console logins — this only affects what sshd
+      shows before the SSH prompt.
+  when: not (ssh_login_banner_enabled | default(true) | bool)
+
+# =============================================================================
+# PAM configuration
+# =============================================================================
+
+# Deploy the PAM stack for sshd. PAM changes require a full restart (not just
+# a reload) because PAM modules are loaded by sshd at session start — an
+# existing process keeps the old PAM stack. A restart forks a new sshd master
+# that uses the new PAM config for all subsequent connections.
+#
+# mode 0644: PAM config files are world-readable by convention; they contain
+# no secrets (the google_authenticator secret lives in ~/.google_authenticator).
+- name: Deploy PAM configuration for sshd (keyboard-interactive TOTP step)
+  ansible.builtin.template:
+    src: pam_sshd.j2
+    dest: "{{ ssh_pam_sshd_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart sshd
+
+# =============================================================================
 # Service management
 # =============================================================================
 
@@ -239,7 +416,7 @@
 # the package was just installed and the service was not yet started.
 - name: Enable and start sshd service
   ansible.builtin.systemd:
-    name: "{{ sshd_service }}"
+    name: "{{ ssh_sshd_service }}"
     state: started
     enabled: true
 

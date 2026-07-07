@@ -1,3 +1,4 @@
+---
 # MinIO — S3-compatible object storage as a Restic backup backend (AGPL-3.0)
 #
 # Runs on a SEPARATE machine from the host being backed up, or on a NAS/spare
@@ -32,8 +33,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
     ports:
-      - "127.0.0.1:9000:9000"    # S3 API — localhost only; access via Tailscale/tunnel
-      - "127.0.0.1:9001:9001"    # Web console — localhost only
+      - "127.0.0.1:9000:9000" # S3 API — localhost only; access via Tailscale/tunnel
+      - "127.0.0.1:9001:9001" # Web console — localhost only
     healthcheck:
       test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/minio/health/live"]
       interval: 30s

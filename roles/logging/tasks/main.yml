@@ -19,7 +19,7 @@
   ansible.builtin.meta: end_host
   when: not logging_enabled | bool
 
-# Load per-distro variables (auth_log_path, syslog_messages_path, syslog_ng_package).
+# Load per-distro variables (logging_auth_log_path, logging_syslog_messages_path, logging_syslog_ng_package).
 - name: Load OS-family-specific variables
   ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
 

@@ -44,12 +44,20 @@ All modes receive these settings:
 | `log-opts.max-size` | configurable | Caps each container's log file size |
 | `log-opts.max-file` | configurable | Number of rotated log files to retain |
 | `live-restore` | `true` | Keeps containers running when the daemon restarts; prevents accidental downtime during Docker updates |
-| `userland-proxy` | `false` | Disables the docker-proxy process (runs as root) for port forwarding; uses kernel NAT instead. Reduces root-process attack surface |
-| `no-new-privileges` | `true` | Prevents setuid/setgid binaries and file capabilities inside containers from granting the process additional Linux capabilities. Mitigates container escape via privilege escalation |
-| `icc` | `false` | Disables inter-container communication on the default bridge network. Containers that need to communicate must use named networks, which forces explicit network design and limits lateral movement |
+| `userland-proxy` | `false` (default) | Disables the docker-proxy process (runs as root) for port forwarding; uses kernel NAT instead. Reduces root-process attack surface. Controlled by the `docker_daemon_hardening_enabled` umbrella toggle — see below |
+| `no-new-privileges` | `true` (default) | Prevents setuid/setgid binaries and file capabilities inside containers from granting the process additional Linux capabilities. Mitigates container escape via privilege escalation. Controlled by `docker_no_new_privileges_enabled` — see below |
+| `icc` | `false` (default) | Disables inter-container communication on the default bridge network. Containers that need to communicate must use named networks, which forces explicit network design and limits lateral movement. Controlled by `docker_disable_icc` — see below |
 | `default-ulimits.nofile` | `65536` | Raises the open-file descriptor limit for containers. Databases and web servers routinely exhaust the kernel default of 1024 |
 | `storage-driver` | `overlay2` | Recommended driver for all modern kernels; efficient copy-on-write layering |
 | `iptables` | `true` | Allows Docker to manage its own iptables rules for NAT and port forwarding |
+
+The three settings marked "(default)" above are individually toggle-able (see
+[Daemon hardening toggles](#daemon-hardening-toggles-all-modes) below) because
+they are the ones operators most commonly need to relax for compatibility
+with legacy images or network setups. When a toggle is set to `false`, its
+key is simply omitted from `daemon.json` — the file is always deployed and
+always valid JSON, only that one setting falls back to Docker's own
+upstream default (which is the pre-hardening, less restrictive behavior).
 
 ## Variables
 
@@ -87,6 +95,23 @@ docker_projects:
 | `docker_log_max_size` | `50m` | Max size of each container log file |
 | `docker_log_max_file` | `5` | Number of rotated log files to retain |
 
+#### Daemon hardening toggles (all modes)
+
+The daemon hardening bundle is mandatory, but three individual settings within
+it can be relaxed for compatibility. Each defaults to `true` (fully hardened);
+setting one to `false` omits that key from `daemon.json` so Docker falls back
+to its own upstream default for it. Disabling any of these does **not** skip
+`daemon.json` deployment — the rest of the bundle still applies.
+
+| Variable | Default | Description |
+|---|---|---|
+| `docker_no_new_privileges_enabled` | `true` | Sets `no-new-privileges: true`. Disable only if a legacy image relies on setuid/setgid tooling (e.g. `ping`, `sudo`, `mount`) inside the container — 🚨 disabling this widens the container-breakout / privilege-escalation attack surface |
+| `docker_disable_icc` | `true` | Sets `icc: false`, disabling inter-container communication on the default bridge network. Disable only if legacy containers rely on unrestricted communication over the default bridge instead of an explicit named network — ⚠️ disabling this allows easier lateral movement between containers |
+| `docker_daemon_hardening_enabled` | `true` | Umbrella toggle for the remaining hardening settings not covered above — currently `userland-proxy: false`. Disable only if you need the userland proxy for hairpin NAT (a container reaching its own published port via the host's external IP) — ⚠️ disabling this increases the root-process attack surface |
+
+Disabling any of these logs an Ansible warning (🚨 for `no-new-privileges`,
+⚠️ for the other two) on every run so the relaxed setting isn't forgotten.
+
 ## ACL note
 
 The `compose` mode uses `ansible.posix.acl` to set default ACLs on project directories. This requires the `acl` package on the target host (`apt install acl` / `dnf install acl`). Add this to the `base` role's package list.
@@ -106,5 +131,17 @@ See `PQC_ROADMAP.md` at the repository root.
 **Enables no-new-privileges, disables inter-container communication, and sets resource limits in daemon.json.**
 
 Docker's default configuration is permissive for developer convenience. This playbook configures `daemon.json` to enable `no-new-privileges` (containers cannot gain capabilities beyond what they start with), disable `icc` (inter-container communication requires explicit network configuration, preventing containers from reaching each other by default), disable the userland proxy (uses iptables directly, smaller attack surface), and set a file-descriptor ulimit. These are host-level defaults that apply to every container even if the Compose file doesn't specify them.
+
+`daemon.json` is always deployed — this bundle as a whole cannot be turned
+off. However, three settings within it are the ones most likely to cause
+real compatibility friction (legacy images relying on setuid tooling,
+legacy containers relying on unrestricted default-bridge networking, or
+network setups relying on the userland proxy for hairpin NAT), so each has
+its own toggle: `docker_no_new_privileges_enabled`, `docker_disable_icc`,
+and the umbrella `docker_daemon_hardening_enabled` (covering the remaining,
+less commonly contested settings). All three default to `true`. Disabling
+any of them omits just that key from `daemon.json`, falling back to
+Docker's own upstream default, and logs a warning on every playbook run —
+see [Daemon hardening toggles](#daemon-hardening-toggles-all-modes).
 
 [Read more 🡽](https://docs.docker.com/engine/security/)

@@ -1,6 +1,6 @@
 # Managed by Ansible — do not edit manually. Changes will be overwritten.
 # Role: ids | Template: psad.conf.j2
-# Deployed to: {{ psad_conf_path }}
+# Deployed to: {{ ids_psad_conf_path }}
 #
 # PSAD configuration for {{ server_hostname }}.
 #
@@ -122,9 +122,9 @@ ENABLE_IPTABLES_BLOCKED_PACKETS Y;
 # Snort rules the attacker's traffic matched — giving much richer context.
 # Only active when Snort is installed and the snort.conf path is correct.
 # =============================================================================
-{% if snort_enabled | bool and snort_available | bool %}
+{% if snort_enabled | bool and ids_snort_available | bool %}
 ENABLE_SNORT_SID_ALERTS     Y;
-SNORT_CONF                  {{ snort_conf_path }};
+SNORT_CONF                  {{ ids_snort_conf_path }};
 {% else %}
 # Snort is not enabled or not available on this host — SID correlation disabled.
 ENABLE_SNORT_SID_ALERTS     N;
@@ -140,7 +140,7 @@ SYSLOG_DAEMON               rsyslog;
 # PSAD internal data directory and log file.
 PSAD_FIFO                   /var/lib/psad/psad.fifo;
 PSAD_DIR                    /var/lib/psad;
-PSAD_LOGFILE                {{ psad_log_path }};
+PSAD_LOGFILE                {{ ids_psad_log_path }};
 
 # ALERTING_METHODS — "nosyslog" means alerts go only to email, not to syslog.
 # PSAD's own operational messages (startup, sig updates) still go to syslog

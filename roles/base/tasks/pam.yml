@@ -21,6 +21,10 @@
 #      requires a local password.
 # =============================================================================
 
+# pam_password_quality_enabled is an escape hatch for operators whose local
+# password policy is already enforced elsewhere (e.g. a central identity
+# provider fronting PAM, or a config management tool that owns
+# pwquality.conf) and would otherwise conflict with this template.
 - name: Configure PAM password quality policy
   ansible.builtin.template:
     src: pwquality.conf.j2
@@ -30,3 +34,16 @@
     mode: "0644"
   # No service restart required — pam_pwquality reads this file at runtime
   # for every password-change operation. Changes take effect immediately.
+  when: pam_password_quality_enabled | bool
+
+- name: Warn that PAM password quality enforcement is disabled
+  ansible.builtin.debug:
+    msg: >-
+      🚨 DANGER: pam_password_quality_enabled is false — no minimum
+      strength policy is enforced on local passwords (sudo prompt, console
+      login, service accounts). Weak or trivially-guessable passwords can
+      be set on any account with local password authentication, which is a
+      direct path to compromise for anyone who reaches a password prompt.
+      Only disable this if password quality is already enforced by another
+      mechanism on this host.
+  when: not (pam_password_quality_enabled | bool)

@@ -50,6 +50,9 @@ All variables are defined in `group_vars/all/quickstart.yml`.
 | `admin_users` | List of administrator account definitions. Each entry requires `name`, `uid`, and `ssh_public_key`. Optional: `role`, `comment`, `added`, `suspended`, `email`, `alert_level`. |
 | `admin_group` | Name of the Unix group that SSH access is restricted to. Default: `admins`. |
 | `docker_projects_group` | Group for Compose project directory access. Default: `docker-projects`. |
+| `users_exclusive_authorized_keys` | 🚨 Whether `authorized_keys` installation removes any key not listed in `admin_users`. Default: `true`. Set `false` only if another tool also manages keys on this host — manually-added and stale keys will then persist across runs instead of being revoked. |
+| `users_lock_root_password` | 🚨 Whether the root account's password is locked, forcing all privilege escalation through logged `sudo`. Default: `true`. Set `false` only if something outside this playbook depends on direct root password authentication. |
+| `users_sudo_session_logging_enabled` | ⚠️ Whether sudo sessions are fully recorded (`log_input`/`log_output`/`iolog_dir`) for replay with `sudoreplay`. Default: `true`. Does not affect sudo access itself — only the I/O transcript. Set `false` to reduce disk usage under `/var/log/sudo-io/` if session replay isn't needed. |
 
 ### admin_users entry fields
 
@@ -188,6 +191,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Each administrator has their own account so audit logs can attribute every action to a specific person.**
 >
 > When multiple people share a "root" or "admin" account, the audit log says "root ran this command" but you cannot determine who. UIDs are assigned from a reserved range (1001–1049) and remain stable even if the account is recreated — meaning file ownership and audit records remain consistent across reinstalls. This is the foundation of any meaningful audit trail.
+>
+> This measure has no toggle. Every other control in this role builds on named accounts existing at all — there is no "relaxed" version of it that isn't equivalent to a server with no working admin logins.
 
 </details>
 
@@ -197,6 +202,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Removes any SSH keys not listed in the playbook, so key rotation takes effect immediately and completely.**
 >
 > Without exclusive key management, manually-added keys accumulate over time — ex-employees, temporary access grants, forgotten emergency keys. Ansible's `exclusive: true` on `authorized_key` tasks removes any key not present in the playbook before adding the current ones. Running the playbook after an employee leaves revokes their access within seconds, with no risk of missing a server they once touched.
+>
+> Controlled by `users_exclusive_authorized_keys` (default: `true`). 🚨 **Disabling this is dangerous**: stale, manually-added, or former-employee keys will persist across runs instead of being revoked, and a playbook run after someone leaves will no longer be sufficient to cut off their SSH access on its own. A boxed 🚨 DANGER warning prints during every run where this is disabled. The key is still installed for every active admin either way — only the removal of *other* keys is affected.
 
 </details>
 
@@ -206,6 +213,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Revokes shell, password, SSH keys, and all group memberships in one playbook run when an admin departs.**
 >
 > Access revocation is only complete if it happens on every system simultaneously and covers every access path. The `users` role handles suspension by: locking the password, replacing the shell with `/sbin/nologin`, removing `authorized_keys`, and removing the account from all supplementary groups (including `admin`, `docker`, `sudo`). The account itself is preserved (not deleted) so that UID-based file ownership and audit records remain meaningful.
+>
+> This measure has no global toggle. It is already opt-in per admin — nothing happens to anyone unless their own `admin_users` entry sets `suspended: true`. A global switch to disable it would either silently no-op an explicit `suspended: true` an operator has already set (the operator would believe a departed admin is locked out when they are not — precisely the kind of footgun this procedure exists to prevent), or require a second loud safeguard that adds complexity without giving the operator anything beyond what leaving `suspended` unset already provides.
 
 </details>
 
@@ -215,6 +224,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Disables direct root login with a password, requiring all privilege escalation to go through sudo.**
 >
 > A locked root password (`!` in `/etc/shadow`) means no password — not even a blank one — will authenticate as root via console, PAM, or any other mechanism that checks the password hash. All elevated operations must go through `sudo`, which logs the requesting user's name, the command run, and the timestamp. This creates an attributable audit trail even for root-level operations.
+>
+> Controlled by `users_lock_root_password` (default: `true`). 🚨 **Disabling this is dangerous**: whatever root password was set outside this playbook (image default, blank, or reused across hosts) remains valid for direct authentication — a path that completely bypasses sudo's command logging and I/O session capture, with no attribution to a named admin. A boxed 🚨 DANGER warning prints during every run where this is disabled.
 
 </details>
 
@@ -224,6 +235,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Records the full input and output of every sudo command to a tamper-evident log for post-incident review.**
 >
 > `sudo` logs the command run, but not what it outputs or what was typed interactively. `log_input` and `log_output` in sudoers capture everything — including what a malicious insider typed in a privileged editor or shell. Logs go to `/var/log/sudo-io/<username>/` in a format that `sudoreplay` can replay as a terminal session. Combined with remote syslog forwarding, these logs survive even if the local host is compromised.
+>
+> Controlled by `users_sudo_session_logging_enabled` (default: `true`). This only affects the `log_input`/`log_output`/`iolog_dir` directives in the sudoers fragment — the sudo grants themselves (`ALL=(ALL:ALL) ALL` for superusers, the scoped `systemctl` rules for project-admins) are never conditional on it, so disabling logging can never accidentally lock an admin out of sudo. ⚠️ **Disabling it does reduce auditability**: command names are still logged, but there is no session transcript for `sudoreplay` to replay. A ⚠️ WARNING prints during every run where this is disabled.
 >
 > [Read more 🡽](https://www.sudo.ws/)
 

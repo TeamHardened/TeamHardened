@@ -1,27 +1,30 @@
 # /etc/sudoers.d/admins
 # Managed by Ansible — do not edit manually. Changes will be overwritten.
 #
-# Superusers (members of the OS {{ _sudo_group }} group) get full sudo.
+# Superusers (members of the OS {{ users_sudo_group }} group) get full sudo.
 # Project-admins get scoped sudo for their assigned project services only.
 #
 # PASSWD is required for superusers — the password prompt is a speed bump
 # that slows an attacker who has a stolen SSH key but not the password.
 #
-# All sudo sessions are logged with full I/O capture (commands in, output out).
+# All sudo sessions are logged with full I/O capture (commands in, output out)
+# unless users_sudo_session_logging_enabled has been set to false.
 # Logs are in /var/log/sudo-io/<username>/ and /var/log/sudo.log.
 
 # =========================================================================
 # Superusers — full sudo via OS sudo group
 # =========================================================================
+{% if users_sudo_session_logging_enabled | default(true) | bool %}
 
-Defaults:%{{ _sudo_group }}    log_input
-Defaults:%{{ _sudo_group }}    log_output
-Defaults:%{{ _sudo_group }}    logfile=/var/log/sudo.log
-Defaults:%{{ _sudo_group }}    iolog_dir=/var/log/sudo-io/%{user}
-Defaults:%{{ _sudo_group }}    log_host
+Defaults:%{{ users_sudo_group }}    log_input
+Defaults:%{{ users_sudo_group }}    log_output
+Defaults:%{{ users_sudo_group }}    logfile=/var/log/sudo.log
+Defaults:%{{ users_sudo_group }}    iolog_dir=/var/log/sudo-io/%{user}
+Defaults:%{{ users_sudo_group }}    log_host
+{% endif %}
 
-%{{ _sudo_group }}    ALL=(ALL:ALL) ALL
-{% set _pa_names = _project_admins | default([]) | map(attribute='name') | list -%}
+%{{ users_sudo_group }}    ALL=(ALL:ALL) ALL
+{% set _pa_names = users_project_admins | default([]) | map(attribute='name') | list -%}
 {% set _pa_seen = [] -%}
 {% for project in docker_projects | default([]) -%}
 {%   for username in project.project_admins | default([]) -%}
@@ -42,6 +45,7 @@ Defaults:%{{ _sudo_group }}    log_host
 # NOPASSWD is used because project-admins are not in the OS sudo group and
 # may not have a local password set (SSH key is their authentication).
 # =========================================================================
+{% if users_sudo_session_logging_enabled | default(true) | bool %}
 {% for username in _pa_seen %}
 
 Defaults:{{ username }}    log_input
@@ -50,6 +54,7 @@ Defaults:{{ username }}    logfile=/var/log/sudo.log
 Defaults:{{ username }}    iolog_dir=/var/log/sudo-io/%{user}
 Defaults:{{ username }}    log_host
 {% endfor %}
+{% endif %}
 {% for project in docker_projects | default([]) -%}
 {%   for username in project.project_admins | default([]) -%}
 {%     if username in _pa_names %}

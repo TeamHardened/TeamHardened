@@ -16,7 +16,7 @@
 
 - name: Restart fail2ban
   ansible.builtin.service:
-    name: "{{ fail2ban_service | default('fail2ban') }}"
+    name: "{{ ids_fail2ban_service | default('fail2ban') }}"
     state: restarted
 
 - name: Reload AppArmor

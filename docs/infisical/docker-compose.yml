@@ -1,3 +1,4 @@
+---
 # Infisical — self-hosted secrets manager (MIT)
 #
 # Runs on THIS server or a dedicated secrets server. The web UI binds to
@@ -80,7 +81,7 @@ services:
       # SMTP_PASSWORD: ${SMTP_PASSWORD}
       # SMTP_SECURE: "true"
     ports:
-      - "127.0.0.1:8080:8080"    # localhost only; access via SSH tunnel or Tailscale
+      - "127.0.0.1:8080:8080" # localhost only; access via SSH tunnel or Tailscale
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:8080/api/status"]
       interval: 30s

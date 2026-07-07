@@ -30,7 +30,7 @@ if [[ $AIDE_EXIT -ne 0 ]]; then
 -----
 To investigate: aide --check 2>&1 | less
 To update the baseline after intentional changes: aide --update
-  then: mv {{ aide_db_new_path }} {{ aide_db_path }}
+  then: mv {{ security_scanning_aide_db_new_path }} {{ security_scanning_aide_db_path }}
 FOOTER
 
     # Emit a one-line syslog notification so the webhook pipeline (syslog-ng)

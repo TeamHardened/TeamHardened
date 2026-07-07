@@ -1,3 +1,4 @@
+---
 # CrowdSec package repository configuration for RHEL, Rocky Linux, and AlmaLinux.
 #
 # CrowdSec provides an RPM repository on packagecloud.io. The baseurl uses

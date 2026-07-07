@@ -35,8 +35,8 @@
 # enforcing mode does not deny access.
 - name: Restore SELinux file contexts on /etc/wireguard (RHEL family)
   ansible.builtin.command: restorecon -Rv /etc/wireguard
-  register: _wg_restorecon
-  changed_when: _wg_restorecon.stdout | length > 0
+  register: wireguard_wg_restorecon
+  changed_when: wireguard_wg_restorecon.stdout | length > 0
   when: ansible_os_family == 'RedHat'
   # Run after package install so the policy ships before we touch the directory.
   # The task is repeated in keys.yml after key generation for the same reason.

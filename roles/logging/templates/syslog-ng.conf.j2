@@ -98,7 +98,7 @@ filter f_not_auth { not facility(auth, authpriv); };
 # =============================================================================
 
 destination d_auth {
-    file("{{ auth_log_path }}"
+    file("{{ logging_auth_log_path }}"
         # Flush auth events immediately — these are time-critical for
         # fail2ban, AIDE alerting, and real-time incident response.
         flush_lines(1)
@@ -106,7 +106,7 @@ destination d_auth {
 };
 
 destination d_messages {
-    file("{{ syslog_messages_path }}");
+    file("{{ logging_syslog_messages_path }}");
 };
 
 # =============================================================================

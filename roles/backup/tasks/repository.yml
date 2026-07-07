@@ -18,9 +18,9 @@
     RESTIC_PASSWORD_FILE: /etc/restic/password
     AWS_ACCESS_KEY_ID: "{{ vault_backup_aws_access_key_id | default('') }}"
     AWS_SECRET_ACCESS_KEY: "{{ vault_backup_aws_secret_access_key | default('') }}"
-  register: restic_check
+  register: backup_restic_check
   changed_when: false
-  failed_when: false    # non-zero means "not initialised" — handled below
+  failed_when: false # non-zero means "not initialised" — handled below
 
 - name: Initialise Restic repository (first run only)
   ansible.builtin.command: restic init
@@ -29,5 +29,5 @@
     RESTIC_PASSWORD_FILE: /etc/restic/password
     AWS_ACCESS_KEY_ID: "{{ vault_backup_aws_access_key_id | default('') }}"
     AWS_SECRET_ACCESS_KEY: "{{ vault_backup_aws_secret_access_key | default('') }}"
-  when: restic_check.rc != 0
+  when: backup_restic_check.rc != 0
   changed_when: true

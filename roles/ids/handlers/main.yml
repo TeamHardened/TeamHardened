@@ -10,25 +10,25 @@
 
 - name: Restart fail2ban
   ansible.builtin.service:
-    name: "{{ fail2ban_service }}"
+    name: "{{ ids_fail2ban_service }}"
     state: restarted
   listen: Restart fail2ban
 
 - name: Restart snort
   ansible.builtin.service:
-    name: "{{ snort_service }}"
+    name: "{{ ids_snort_service }}"
     state: restarted
   listen: Restart snort
 
 - name: Restart psad
   ansible.builtin.service:
-    name: "{{ psad_service }}"
+    name: "{{ ids_psad_service }}"
     state: restarted
   listen: Restart psad
 
 - name: Restart samhain
   ansible.builtin.service:
-    name: "{{ samhain_service }}"
+    name: "{{ ids_samhain_service }}"
     state: restarted
   listen: Restart samhain
 

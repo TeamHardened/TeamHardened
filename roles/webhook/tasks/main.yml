@@ -43,7 +43,7 @@
     dest: /etc/syslog-ng/conf.d/90-webhook.conf
     owner: root
     group: root
-    mode: "0640"    # 0640 — webhook URLs are authentication tokens; not world-readable
+    mode: "0640" # 0640 — webhook URLs are authentication tokens; not world-readable
   notify: Reload syslog-ng
 
 # =============================================================================

@@ -18,6 +18,17 @@ protonmail_bridge_version: "3.12.0"
 protonmail_bridge_port: 1025
 
 # =============================================================================
+# Nullmailer — escape hatch
+# =============================================================================
+
+# Master switch for the nullmailer role. Disabling this does not reduce attack
+# surface — it silences the delivery mechanism for every other role's security
+# alerts (auditd, fail2ban, ClamAV/AIDE/Lynis scans, sbom_scan CVE alerts,
+# etc). Only turn this off if you have already verified an alternative
+# alerting path (e.g. webhook_enabled: true) is in place.
+nullmailer_enabled: true
+
+# =============================================================================
 # Docker daemon and project tuning
 # =============================================================================
 
@@ -29,6 +40,17 @@ docker_update_interval_minutes: 60
 # max-file copies. At 50m × 5 files = 250 MB maximum per container.
 docker_log_max_size: "50m"
 docker_log_max_file: "5"
+
+# Docker daemon hardening — escape hatches (default true = hardened).
+# no-new-privileges blocks setuid/setgid-based privilege escalation inside
+# containers; legacy images relying on setuid tooling (ping, sudo, mount) may
+# break. icc: false disables inter-container communication on the default
+# bridge, forcing explicit named networks; legacy flat-network containers may
+# lose connectivity. The umbrella flag covers the remaining hardened setting
+# not broken out individually (currently userland-proxy: false).
+docker_no_new_privileges_enabled: true
+docker_disable_icc: true
+docker_daemon_hardening_enabled: true
 
 # =============================================================================
 # Storage replication
@@ -48,10 +70,10 @@ k8s_storage_mode: longhorn
 # Volumes to create. Each entry becomes a Longhorn PersistentVolumeClaim
 # managed by the Longhorn Helm chart.
 k8s_storage_volumes: []
-  # - name: myapp-data
-  #   mode: "0750"
-  #   owner: root
-  #   group: docker-projects
+# - name: myapp-data
+#   mode: "0750"
+#   owner: root
+#   group: docker-projects
 
 # --- Longhorn ----------------------------------------------------------------
 
@@ -71,15 +93,15 @@ longhorn_iscsi_port: 3260
 
 # Glob patterns excluded from all backup sources.
 backup_excludes:
-  - /var/log/journal        # Systemd journal: binary, large, low restore value
+  - /var/log/journal # Systemd journal: binary, large, low restore value
   - "*.tmp"
   - "*.swp"
 
 # Snapshot retention policy. restic forget --prune applies these after each run.
-backup_keep_last: 7         # Always keep the 7 most recent snapshots
-backup_keep_daily: 14       # One per day for 2 weeks
-backup_keep_weekly: 8       # One per week for 2 months
-backup_keep_monthly: 6      # One per month for 6 months
+backup_keep_last: 7 # Always keep the 7 most recent snapshots
+backup_keep_daily: 14 # One per day for 2 weeks
+backup_keep_weekly: 8 # One per week for 2 months
+backup_keep_monthly: 6 # One per month for 6 months
 
 # Systemd OnCalendar format. A random delay is added to avoid thundering-herd
 # when multiple hosts share a backup destination.
@@ -102,7 +124,7 @@ backup_stop_compose: false
 # UFW blocked ports — explicit DENY rules. Also suppresses Docker auto-discovery
 # for these ports even if they appear in a compose file.
 ufw_blocked_ports: []
-  # - { port: "9000", proto: tcp, comment: "Internal API — loopback only" }
+# - { port: "9000", proto: tcp, comment: "Internal API — loopback only" }
 
 # When egress_filtering_enabled: true, the UFW outbound default changes from
 # allow-all to deny-all. The firewall role then auto-injects allow rules for:
@@ -138,11 +160,21 @@ ufw_blocked_ports: []
 egress_filtering_enabled: false
 
 firewall_egress_allow: []
-  # Add entries here only to override auto-injection or allow a custom outbound
-  # service not covered by any feature flag. Using the same process name as an
-  # auto-injected rule suppresses that rule entirely in favour of this entry.
-  # - { process: my_service, proto: tcp, port: 8443, dest: api.example.com, comment: "Custom API" }
+# Add entries here only to override auto-injection or allow a custom outbound
+# service not covered by any feature flag. Using the same process name as an
+# auto-injected rule suppresses that rule entirely in favour of this entry.
+# - { process: my_service, proto: tcp, port: 8443, dest: api.example.com, comment: "Custom API" }
 
+# Firewall — escape hatches for otherwise-mandatory inbound controls
+# (default true = hardened). Note: the default-deny inbound policy itself has
+# NO toggle — it is the foundational control of this role and of the whole
+# playbook's priority-one goal (defense-in-depth); disabling it is equivalent
+# to "allow all inbound" with no fallback, so it is intentionally not
+# configurable. These four control specific, narrower protections instead.
+firewall_port_whitelist_enabled: true # ufw_allowed_ports; disabling fails closed (nothing extra opens)
+firewall_peer_restrictions_enabled: true # cross-host peer_ports rules; disabling removes granted peer access, nothing more exposed
+firewall_port_blocking_enabled: true # ufw_blocked_ports explicit DENY safety net against Docker DNAT publishing a port
+firewall_logging_enabled: true # UFW logging at 'low' level; visibility only, never changes what's allowed/blocked
 
 # =============================================================================
 # Security scanning
@@ -152,26 +184,26 @@ firewall_egress_allow: []
 # tools below rather than this flag when only one tool is problematic.
 scanning_enabled: true
 
-aide_enabled: true       # Cryptographic file integrity baseline
-lynis_enabled: true      # CIS-benchmark system audit
-rkhunter_enabled: true   # Rootkit and backdoor scanner
+aide_enabled: true # Cryptographic file integrity baseline
+lynis_enabled: true # CIS-benchmark system audit
+rkhunter_enabled: true # Rootkit and backdoor scanner
 chkrootkit_enabled: true # Independent rootkit scanner
-clamav_enabled: true     # Malware scanner (broad coverage)
-logwatch_enabled: true   # Daily log digest
+clamav_enabled: true # Malware scanner (broad coverage)
+logwatch_enabled: true # Daily log digest
 
 # Scan schedules. All times are in server_timezone. Spread across off-peak
 # hours to avoid concurrent disk I/O.
-aide_check_hour: 3        # AIDE: daily
+aide_check_hour: 3 # AIDE: daily
 aide_check_minute: 0
-logwatch_hour: 6          # Logwatch: daily morning digest
+logwatch_hour: 6 # Logwatch: daily morning digest
 logwatch_minute: 0
-rootkit_scan_dow: 0       # rkhunter + chkrootkit: weekly (0 = Sunday)
+rootkit_scan_dow: 0 # rkhunter + chkrootkit: weekly (0 = Sunday)
 rootkit_scan_hour: 2
 rootkit_scan_minute: 30
-malware_scan_dow: 0       # ClamAV + maldet: weekly (same day, different hour)
+malware_scan_dow: 0 # ClamAV + maldet: weekly (same day, different hour)
 malware_scan_hour: 4
 malware_scan_minute: 0
-lynis_scan_dom: 1         # Lynis: monthly on the 1st
+lynis_scan_dom: 1 # Lynis: monthly on the 1st
 lynis_scan_hour: 5
 lynis_scan_minute: 0
 
@@ -193,7 +225,7 @@ kube_bench_version: "0.15.6"
 kube_bench_checksum_amd64: "783882d23a13837ffd9d2a3dc713d86bed121802f51c93465f47add4dae9eb23"
 kube_bench_checksum_arm64: "69a3870f5ce3578429de8d5d771b7703a062eec64b8d7e6d014b15350fcb4a35"
 
-kube_bench_scan_dom: 15       # kube-bench: monthly on the 15th
+kube_bench_scan_dom: 15 # kube-bench: monthly on the 15th
 kube_bench_scan_hour: 5
 kube_bench_scan_minute: 30
 
@@ -235,14 +267,14 @@ sbom_scan_schedule: "Mon *-*-* 07:00:00"
 ids_enabled: true
 
 fail2ban_enabled: true
-snort_enabled: true      # Skipped automatically on RHEL/SUSE (not in standard repos)
-psad_enabled: true       # Skipped automatically on RHEL/SUSE
-samhain_enabled: true    # Skipped automatically on RHEL/SUSE
+snort_enabled: true # Skipped automatically on RHEL/SUSE (not in standard repos)
+psad_enabled: true # Skipped automatically on RHEL/SUSE
+samhain_enabled: true # Skipped automatically on RHEL/SUSE
 
 # --- fail2ban ----------------------------------------------------------------
-fail2ban_bantime: 86400          # Ban duration in seconds (24 hours)
-fail2ban_maxretry: 5             # Failed attempts within findtime before ban
-fail2ban_findtime: 600           # Sliding window in seconds (10 minutes)
+fail2ban_bantime: 86400 # Ban duration in seconds (24 hours)
+fail2ban_maxretry: 5 # Failed attempts within findtime before ban
+fail2ban_findtime: 600 # Sliding window in seconds (10 minutes)
 
 # Digest email interval. Ban events are batched and flushed every N minutes
 # rather than sending one email per ban event during bot surges.
@@ -267,7 +299,7 @@ psad_block_timeout: 86400
 
 # --- Samhain -----------------------------------------------------------------
 samhain_email_alerts: true
-samhain_email_severity: 4    # 0–9; 4 catches violations without flooding inboxes
+samhain_email_severity: 4 # 0–9; 4 catches violations without flooding inboxes
 
 # =============================================================================
 # CrowdSec — collaborative intrusion prevention
@@ -285,7 +317,6 @@ crowdsec_digest_interval_minutes: 60
 # Find collections at: https://hub.crowdsec.net/
 # Example: ["crowdsecurity/postfix", "crowdsecurity/vsftpd"]
 crowdsec_extra_collections: []
-
 # =============================================================================
 # Falco — container and host runtime security monitoring
 # (only active when falco_enabled: true in features.yml)
@@ -306,13 +337,12 @@ falco_min_priority: warning
 # These files are NOT managed by this playbook — create them manually.
 # Example: ["/etc/falco/falco_rules.local.yaml"]
 falco_custom_rules: []
-
 # =============================================================================
 # auditd
 # =============================================================================
 
-auditd_max_log_file_mb: 50       # Max size per log file before rotation
-auditd_num_logs: 5               # Rotated log files to retain (50 MB × 5 = 250 MB)
+auditd_max_log_file_mb: 50 # Max size per log file before rotation
+auditd_num_logs: 5 # Rotated log files to retain (50 MB × 5 = 250 MB)
 
 # Action when disk is completely full.
 # ROTATE = overwrite oldest (keeps auditing running)
@@ -324,6 +354,28 @@ auditd_disk_full_action: ROTATE
 # Set above total audit log size to allow time to react.
 auditd_space_left_mb: 75
 
+# auditd rule groups — escape hatches (default true = fully audited).
+# These are visibility/forensics toggles, not access controls: disabling one
+# does not grant new access, it only removes the forensic trail for that
+# category of activity. See roles/auditd/README.md for full threat models.
+auditd_identity_file_monitoring_enabled: true
+auditd_privilege_escalation_logging_enabled: true
+auditd_root_command_logging_enabled: true
+auditd_ssh_sudoers_monitoring_enabled: true # also covers authorized-key injection detection
+auditd_cron_monitoring_enabled: true
+auditd_kernel_module_monitoring_enabled: true
+auditd_file_deletion_monitoring_enabled: true
+auditd_container_runtime_monitoring_enabled: true
+
+# Audit rule immutability (-e 2). This is qualitatively different from the
+# toggles above: it's what makes the other rules tamper-resistant (not even
+# root can clear them without a reboot). Kept as a real, git-diffable variable
+# rather than the previous undocumented "hand-comment this line during
+# rollout" escape hatch — anyone with access to flip it already has repo/vault
+# write access, a far more direct compromise path than fighting -e 2. Treat
+# any change to this as short-lived and confirm it is re-enabled afterward.
+auditd_immutable_enabled: true
+
 # =============================================================================
 # Kernel / sysctl hardening
 # =============================================================================
@@ -334,12 +386,72 @@ auditd_space_left_mb: 75
 sysctl_hardening: true
 
 # =============================================================================
+# Base role — escape hatches (default true = current hardened behavior)
+# =============================================================================
+
+# Whether Ansible sets/enforces the configured server timezone. Escape hatch
+# for hosts where cloud-init or another tool already owns this setting.
+# Cosmetic only — affects log-timestamp correlation across hosts, not attack
+# surface.
+base_timezone_enforcement_enabled: true
+
+# Whether to remove legacy cleartext-credential packages (telnet, ftp, rsh,
+# NIS). Disabling leaves plaintext-credential tools installed and exploitable
+# — only disable if you have a specific legacy dependency on one of them.
+base_remove_insecure_packages: true
+
+# Master switch for stopping/disabling the services listed in
+# base_disable_services (avahi, cups, rpcbind, nfs-server, etc). Disabling
+# leaves those listening network daemons running, expanding remote attack
+# surface.
+base_disable_unused_services: true
+
+# Whether to enforce the local password-quality policy (pwquality.conf) for
+# sudo/console/service-account passwords. Disabling allows trivially weak
+# local passwords — a direct compromise path for anyone reaching a password
+# prompt.
+pam_password_quality_enabled: true
+
+# =============================================================================
 # Unattended upgrades
 # =============================================================================
 
+# Whether to configure and run the distro's automatic security-patch
+# mechanism (unattended-upgrades / dnf-automatic / zypper timer). Disabling
+# leaves known CVEs unpatched until manual intervention.
+unattended_upgrades_enabled: true
 unattended_upgrades_email: "{{ alert_email_ops }}"
-unattended_upgrades_reboot: false              # Enable only during maintenance windows
+unattended_upgrades_reboot: false # Enable only during maintenance windows
 unattended_upgrades_reboot_time: "04:00"
+
+# =============================================================================
+# SSH hardening — escape hatches (default true = fully hardened)
+# All 10 default to true; only disable one if you have a specific,
+# understood reason. See roles/ssh/README.md for full threat models.
+# =============================================================================
+
+ssh_totp_enabled: true # mandatory key+TOTP two-factor auth
+ssh_disable_password_authentication: true # blocks SSH password/credential-stuffing attacks
+ssh_disable_root_login: true # blocks direct root SSH login
+ssh_modern_host_keys_only: true # Ed25519/ECDSA-384 host keys only (no legacy RSA/DSA)
+ssh_restrict_algorithms: true # restricted cipher/MAC/key-exchange suite
+ssh_disable_agent_forwarding: true # blocks credential relay via forwarded agent sockets
+ssh_rate_limiting_enabled: true # MaxAuthTries / MaxStartups brute-force throttling
+ssh_allowgroups_enabled: true # restricts SSH login to the admin group
+ssh_verbose_logging_enabled: true # key-fingerprint logging for forensics
+ssh_login_banner_enabled: true # pre-login legal warning banner
+
+# =============================================================================
+# Users role — escape hatches (default true = current hardened behavior)
+# Note: fixed-UID account creation and the account-suspension mechanism have
+# NO toggle here — see roles/users/README.md for why (disabling either would
+# delete the admin-access model or silently defeat an operator's explicit
+# per-user suspended: true setting).
+# =============================================================================
+
+users_exclusive_authorized_keys: true # prevents keys added outside Ansible's control from persisting
+users_lock_root_password: true # prevents root password brute-force/reuse
+users_sudo_session_logging_enabled: true # sudo I/O session recording for forensics
 
 # =============================================================================
 # Port knocking — advanced options
@@ -420,7 +532,7 @@ tailscale_ssh: true
 logging_enabled: true
 
 log_rotate_frequency: weekly
-log_rotate_keep: 52    # 52 weekly rotations = 1 year (satisfies PCI-DSS 10.7)
+log_rotate_keep: 52 # 52 weekly rotations = 1 year (satisfies PCI-DSS 10.7)
 
 # --- Remote syslog — advanced options ----------------------------------------
 # (syslog_remote_host and syslog_remote_port are in features.yml)
@@ -439,14 +551,14 @@ syslog_mtls_enabled: false
 # Disk queue for syslog-ng when the remote server is unreachable.
 # Messages are replayed when connectivity is restored.
 syslog_queue_dir: /var/spool/syslog-ng
-syslog_queue_max_mb: 256    # Max queue size; oldest dropped when full
+syslog_queue_max_mb: 256 # Max queue size; oldest dropped when full
 
 # =============================================================================
 # Webhook — advanced options
 # (only active when webhook_enabled: true in features.yml)
 # =============================================================================
 
-webhook_timeout_seconds: 10    # Per-attempt HTTP POST timeout
+webhook_timeout_seconds: 10 # Per-attempt HTTP POST timeout
 
 # Aggregation window for high-volume sources (fail2ban bans, UFW blocks).
 # Events within this window are consolidated into one notification.
@@ -457,20 +569,20 @@ webhook_grouping_window_seconds: 120
 # (only active when gui_enabled: true in features.yml)
 # =============================================================================
 
-gui_desktop: xfce    # Only xfce is currently supported
+gui_desktop: xfce # Only xfce is currently supported
 gui_rdp_port: 3389
-gui_vnc_port: 5901   # Only used when gui_remote_access: tigervnc
-gui_x11_forwarding: false    # Enable only when gui_remote_access: x11
+gui_vnc_port: 5901 # Only used when gui_remote_access: tigervnc
+gui_x11_forwarding: false # Enable only when gui_remote_access: x11
 
 # Add a fail2ban jail for RDP/VNC login failures (strongly recommended if
 # gui_open_remote_port: true).
 gui_fail2ban_jail: true
 
 # RDP virtual channel controls. Each adds capability but also attack surface.
-gui_rdp_channel_clipboard: true    # Copy/paste between remote and local machine
-gui_rdp_channel_drives: false      # Mount local drives in the remote session
-gui_rdp_channel_printer: false     # Print from remote session to local printers
-gui_rdp_channel_audio: false       # Play server audio through local speakers
+gui_rdp_channel_clipboard: true # Copy/paste between remote and local machine
+gui_rdp_channel_drives: false # Mount local drives in the remote session
+gui_rdp_channel_printer: false # Print from remote session to local printers
+gui_rdp_channel_audio: false # Play server audio through local speakers
 
 # =============================================================================
 # BunkerWeb WAF — advanced options
@@ -505,7 +617,7 @@ bunkerweb_use_antibot: true
 
 # Per-IP rate limiting.
 bunkerweb_use_limit_req: true
-bunkerweb_limit_req_rate: "2r/s"    # Raise for high-traffic APIs
+bunkerweb_limit_req_rate: "2r/s" # Raise for high-traffic APIs
 
 # HTTP verb allowlist. Add verbs only if your API genuinely requires them.
 bunkerweb_allowed_methods: "GET POST HEAD"
@@ -519,8 +631,8 @@ bunkerweb_use_gzip: true
 # Country blocklist (ISO 3166-1 alpha-2 codes). Use with caution — CDN edges
 # and corporate proxies may appear to come from blocked countries.
 bunkerweb_blacklist_countries: []
-  # - "CN"
-  # - "RU"
+# - "CN"
+# - "RU"
 
 # CrowdSec community threat feed integration. Requires a free CrowdSec account
 # and API key in vault/secrets.yml . Register at: https://app.crowdsec.net/
@@ -530,7 +642,7 @@ bunkerweb_use_crowdsec: false
 # Credentials go in vault/secrets.yml .
 bunkerweb_ui_enabled: false
 bunkerweb_ui_port: 7000
-bunkerweb_ui_open_on_tailscale: true    # Reachable at http://100.x.x.x:7000 on tailnet
+bunkerweb_ui_open_on_tailscale: true # Reachable at http://100.x.x.x:7000 on tailnet
 
 # NGINX access/error logs written to bw-data volume (in addition to Docker logs).
 bunkerweb_log_to_volume: false
@@ -551,29 +663,29 @@ bunkerweb_cloudflared_real_ip_from: "127.0.0.1 172.16.0.0/12"
 # (only active when monitoring_enabled: true in features.yml)
 # =============================================================================
 
-monitoring_bind_address: "127.0.0.1"    # Never 0.0.0.0 — SSH tunnel only
+monitoring_bind_address: "127.0.0.1" # Never 0.0.0.0 — SSH tunnel only
 monitoring_port: 19999
 
 # Each 1-second sample costs ~1 byte/metric. ~2000 metrics × 86400 s ≈ 175 MB.
-monitoring_retention_seconds: 86400    # 1 day
+monitoring_retention_seconds: 86400 # 1 day
 
 # Alert thresholds
-monitoring_alert_cpu_warn_pct:    75    # 10-min average
-monitoring_alert_cpu_crit_pct:    90
-monitoring_alert_mem_warn_pct:    80
-monitoring_alert_mem_crit_pct:    95
-monitoring_alert_disk_warn_pct:   80    # per mount point
-monitoring_alert_disk_crit_pct:   90
-monitoring_alert_load_warn_ratio: 0.7   # load avg ÷ CPU count
+monitoring_alert_cpu_warn_pct: 75 # 10-min average
+monitoring_alert_cpu_crit_pct: 90
+monitoring_alert_mem_warn_pct: 80
+monitoring_alert_mem_crit_pct: 95
+monitoring_alert_disk_warn_pct: 80 # per mount point
+monitoring_alert_disk_crit_pct: 90
+monitoring_alert_load_warn_ratio: 0.7 # load avg ÷ CPU count
 monitoring_alert_load_crit_ratio: 1.0
 
 # Systemd units excluded from health monitoring. Glob patterns supported.
 # Everything not listed is monitored automatically — no watchlist needed.
 monitoring_excluded_services:
-  - "session-*.scope"    # PAM login sessions — created and destroyed per login
-  - "user@*.service"     # Per-user systemd manager — starts/stops per session
+  - "session-*.scope" # PAM login sessions — created and destroyed per login
+  - "user@*.service" # Per-user systemd manager — starts/stops per session
 
-monitoring_smart_enabled: true    # S.M.A.R.T. disk health (requires smartmontools)
+monitoring_smart_enabled: true # S.M.A.R.T. disk health (requires smartmontools)
 
 # Netdata Cloud sync (disabled — sends hostname and metric metadata to
 # app.netdata.cloud). Metric values do not leave the host unless streaming
@@ -600,7 +712,6 @@ wazuh_manager_enrollment_port: 1515
 # use the default group (which applies the manager's global agent.conf).
 # Example: ["linux", "web-server"]
 wazuh_agent_groups: []
-
 # Additional filesystem paths to include in File Integrity Monitoring (FIM).
 # Paths listed here are monitored in addition to the defaults (/etc, /usr/bin,
 # /usr/sbin, /bin, /sbin, /boot). Added as <directories check_all="yes"> entries.

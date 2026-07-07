@@ -5,5 +5,5 @@
 # handshake existing TLS sessions.
 - name: Restart syslog-ng
   ansible.builtin.systemd:
-    name: "{{ syslog_ng_service }}"
+    name: "{{ logging_syslog_ng_service }}"
     state: restarted

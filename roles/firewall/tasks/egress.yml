@@ -35,7 +35,7 @@
 # (the only supported backend; requires container_mode: kubernetes).
 - name: Resolve effective storage mode
   ansible.builtin.set_fact:
-    _effective_k8s_storage_mode: "{{ k8s_storage_mode | default('longhorn') }}"
+    firewall_effective_k8s_storage_mode: "{{ k8s_storage_mode | default('longhorn') }}"
 
 # Allow loopback unconditionally. Blocking lo output breaks unix-socket
 # communication, systemd notification paths, and any service that connects
@@ -126,26 +126,29 @@
   block:
     - name: Resolve SMTP relay port and destination from alert_smtp_provider
       ansible.builtin.set_fact:
-        _smtp_egress_port: >-
-          {%- if alert_smtp_provider == 'fastmail' -%}465
-          {%- elif alert_smtp_provider == 'custom' -%}{{ alert_smtp_port | int }}
-          {%- else -%}587{%- endif -%}
-        _smtp_egress_dest: >-
-          {%- if alert_smtp_provider == 'gmail' -%}smtp.gmail.com
-          {%- elif alert_smtp_provider == 'outlook' -%}smtp-mail.outlook.com
-          {%- elif alert_smtp_provider == 'fastmail' -%}smtp.fastmail.com
-          {%- elif alert_smtp_provider == 'custom' -%}{{ alert_smtp_host }}
-          {%- else -%}{%- endif -%}
+        # Chained inline-if keeps evaluation lazy: alert_smtp_port and
+        # alert_smtp_host are only defined when alert_smtp_provider is custom,
+        # so they must not be evaluated on any other branch.
+        firewall_smtp_egress_port: >-
+          {{ 465 if alert_smtp_provider == 'fastmail'
+             else (alert_smtp_port | int) if alert_smtp_provider == 'custom'
+             else 587 }}
+        firewall_smtp_egress_dest: >-
+          {{ 'smtp.gmail.com' if alert_smtp_provider == 'gmail'
+             else 'smtp-mail.outlook.com' if alert_smtp_provider == 'outlook'
+             else 'smtp.fastmail.com' if alert_smtp_provider == 'fastmail'
+             else alert_smtp_host if alert_smtp_provider == 'custom'
+             else '' }}
 
     - name: Add SMTP relay egress UFW rule
       community.general.ufw:
         rule: allow
         direction: out
-        port: "{{ _smtp_egress_port | string }}"
+        port: "{{ firewall_smtp_egress_port | string }}"
         proto: tcp
-        to_ip: "{{ _smtp_egress_dest if _smtp_egress_dest | length > 0 else omit }}"
+        to_ip: "{{ firewall_smtp_egress_dest if firewall_smtp_egress_dest | length > 0 else omit }}"
         comment: "Egress: nullmailer SMTP ({{ alert_smtp_provider }}) [auto:smtp_relay]"
-      when: _smtp_egress_dest | length > 0
+      when: firewall_smtp_egress_dest | length > 0
 
 # Proton Mail Bridge is a native host process (systemd service, not a container)
 # that connects to Proton's API servers over HTTPS to relay mail. Its outbound
@@ -193,7 +196,7 @@
   block:
     - name: Derive webhook egress destinations from webhook_targets types
       ansible.builtin.set_fact:
-        _webhook_egress_dests: >-
+        firewall_webhook_egress_dests: >-
           {{ (webhook_targets | selectattr('type', 'equalto', 'generic') | list | length > 0)
              | ternary(
                  ['any'],
@@ -209,7 +212,7 @@
         proto: tcp
         to_ip: "{{ item if item != 'any' else omit }}"
         comment: "Egress: webhook HTTPS → {{ item }} [auto:webhook]"
-      loop: "{{ _webhook_egress_dests }}"
+      loop: "{{ firewall_webhook_egress_dests }}"
 
 # freshclam fetches ClamAV virus database updates from database.clamav.net
 # via HTTPS. Without this rule, signatures go stale and clamdscan silently
@@ -270,7 +273,7 @@
     comment: "Egress: {{ item.comment }} [auto:tailscale]"
   loop:
     - { proto: udp, port: 41641, comment: "Tailscale WireGuard peers" }
-    - { proto: tcp, port: 443,   comment: "Tailscale coordination server" }
+    - { proto: tcp, port: 443, comment: "Tailscale coordination server" }
   when:
     - tailscale_enabled | bool
     - (firewall_egress_allow | selectattr('process', 'equalto', 'tailscale') | list | length) == 0
@@ -293,9 +296,9 @@
   when:
     - cloudflared_enabled | bool
     - (firewall_egress_allow | selectattr('process', 'equalto', 'cloudflared') | list | length) == 0
-  # The selectattr guard prevents duplicate rules when the operator has manually
-  # added a cloudflared entry to firewall_egress_allow (e.g. with a scoped
-  # to_ip). When a manual entry exists, auto-injection is skipped entirely.
+# The selectattr guard prevents duplicate rules when the operator has manually
+# added a cloudflared entry to firewall_egress_allow (e.g. with a scoped
+# to_ip). When a manual entry exists, auto-injection is skipped entirely.
 
 # Kubernetes requires inter-node reachability on:
 #   TCP 6443  — kube-apiserver (control plane nodes only, but workers egress to it)
@@ -352,5 +355,5 @@
     label: "{{ item.1.comment }} → {{ item.0 }}"
   when:
     - k8s_storage_enabled | bool
-    - _effective_k8s_storage_mode == 'longhorn'
+    - firewall_effective_k8s_storage_mode == 'longhorn'
     - (firewall_egress_allow | selectattr('process', 'equalto', 'longhorn') | list | length) == 0

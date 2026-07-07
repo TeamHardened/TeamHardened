@@ -50,16 +50,17 @@
 - name: Check whether Proton Mail Bridge binary is already installed
   ansible.builtin.stat:
     path: /usr/bin/proton-bridge
-  register: bridge_binary
+  register: nullmailer_bridge_binary
 
 - name: Download Proton Mail Bridge .deb (Debian/Ubuntu)
   ansible.builtin.get_url:
-    url: "https://github.com/ProtonMail/proton-bridge/releases/download/v{{ protonmail_bridge_version }}/protonmail-bridge_{{ protonmail_bridge_version }}-1_amd64.deb"
+    url: "https://github.com/ProtonMail/proton-bridge/releases/download/\
+v{{ protonmail_bridge_version }}/protonmail-bridge_{{ protonmail_bridge_version }}-1_amd64.deb"
     dest: "/tmp/protonmail-bridge_{{ protonmail_bridge_version }}_amd64.deb"
     mode: "0644"
   when:
     - ansible_os_family == 'Debian'
-    - not bridge_binary.stat.exists
+    - not nullmailer_bridge_binary.stat.exists
 
 - name: Install Proton Mail Bridge .deb (Debian/Ubuntu)
   ansible.builtin.apt:
@@ -67,16 +68,17 @@
     state: present
   when:
     - ansible_os_family == 'Debian'
-    - not bridge_binary.stat.exists
+    - not nullmailer_bridge_binary.stat.exists
 
 - name: Download Proton Mail Bridge .rpm (RHEL/Rocky/AlmaLinux/openSUSE)
   ansible.builtin.get_url:
-    url: "https://github.com/ProtonMail/proton-bridge/releases/download/v{{ protonmail_bridge_version }}/protonmail-bridge-{{ protonmail_bridge_version }}-1.x86_64.rpm"
+    url: "https://github.com/ProtonMail/proton-bridge/releases/download/\
+v{{ protonmail_bridge_version }}/protonmail-bridge-{{ protonmail_bridge_version }}-1.x86_64.rpm"
     dest: "/tmp/protonmail-bridge-{{ protonmail_bridge_version }}.x86_64.rpm"
     mode: "0644"
   when:
     - ansible_os_family in ['RedHat', 'Suse']
-    - not bridge_binary.stat.exists
+    - not nullmailer_bridge_binary.stat.exists
 
 - name: Install Proton Mail Bridge .rpm (RHEL/Rocky/AlmaLinux)
   ansible.builtin.dnf:
@@ -85,7 +87,7 @@
     disable_gpg_check: true
   when:
     - ansible_os_family == 'RedHat'
-    - not bridge_binary.stat.exists
+    - not nullmailer_bridge_binary.stat.exists
 
 - name: Install Proton Mail Bridge .rpm (openSUSE)
   community.general.zypper:
@@ -94,7 +96,7 @@
     disable_gpg_checks: true
   when:
     - ansible_os_family == 'Suse'
-    - not bridge_binary.stat.exists
+    - not nullmailer_bridge_binary.stat.exists
 
 # =============================================================================
 # Systemd service
@@ -109,7 +111,7 @@
     name: proton-bridge.service
     masked: true
     daemon_reload: true
-  failed_when: false    # unit may not exist — that is fine
+  failed_when: false # unit may not exist — that is fine
 
 - name: Deploy headless Proton Mail Bridge systemd service
   ansible.builtin.template:

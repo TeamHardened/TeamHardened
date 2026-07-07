@@ -151,13 +151,13 @@
   <!-- Authentication events: SSH logins, sudo, su, PAM failures -->
   <localfile>
     <log_format>syslog</log_format>
-    <location>{{ wazuh_auth_log }}</location>
+    <location>{{ wazuh_agent_wazuh_auth_log }}</location>
   </localfile>
 
   <!-- Package manager log: installs, upgrades, removals -->
   <localfile>
     <log_format>syslog</log_format>
-    <location>{{ wazuh_package_log }}</location>
+    <location>{{ wazuh_agent_wazuh_package_log }}</location>
   </localfile>
 
   <!-- Kernel log: hardware errors, iptables drops, OOM events -->

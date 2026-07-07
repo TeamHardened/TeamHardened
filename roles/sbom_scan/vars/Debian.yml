@@ -1,3 +1,4 @@
+---
 # Package repository configuration for Debian and Ubuntu.
 #
 # Trivy uses a single "generic" suite that covers all Debian/Ubuntu releases,
@@ -6,18 +7,18 @@
 
 # Trivy's public key in PEM/ASCII-armored format.
 # apt's signed-by= requires binary (.gpg) format — the install task dearmors
-# this key with `gpg --dearmor` before writing to trivy_gpg_path.
-trivy_gpg_url: https://aquasecurity.github.io/trivy-repo/deb/public.key
+# this key with `gpg --dearmor` before writing to sbom_scan_trivy_gpg_path.
+sbom_scan_trivy_gpg_url: https://aquasecurity.github.io/trivy-repo/deb/public.key
 
 # Where to write the dearmored binary keyring.
 # /usr/share/keyrings/ is the Debian-standard location for third-party keys.
-trivy_gpg_path: /usr/share/keyrings/trivy-archive-keyring.gpg
+sbom_scan_trivy_gpg_path: /usr/share/keyrings/trivy-archive-keyring.gpg
 
 # APT repository line written to /etc/apt/sources.list.d/trivy.list.
 # The signed-by= clause binds this repository to the key above; apt rejects
 # packages not signed by Trivy's key.
-trivy_repo_line: >-
+sbom_scan_trivy_repo_line: >-
   deb [signed-by=/usr/share/keyrings/trivy-archive-keyring.gpg]
   https://aquasecurity.github.io/trivy-repo/deb generic main
 
-trivy_package: trivy
+sbom_scan_trivy_package: trivy

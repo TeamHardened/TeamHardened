@@ -1,3 +1,4 @@
+---
 # Monitoring server stack — Prometheus + Grafana
 #
 # Runs on a SEPARATE machine from the host being monitored.
@@ -30,7 +31,7 @@ services:
     image: prom/prometheus:v3.4.0
     container_name: prometheus
     restart: unless-stopped
-    user: "65534:65534"          # nobody:nobody — Prometheus runs unprivileged
+    user: "65534:65534" # nobody:nobody — Prometheus runs unprivileged
     read_only: true
     tmpfs:
       - /tmp
@@ -41,8 +42,8 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=90d
-      - --web.listen-address=127.0.0.1:9090   # localhost only — use SSH tunnel
-      - --web.enable-lifecycle                 # allows config reload via POST /-/reload
+      - --web.listen-address=127.0.0.1:9090 # localhost only — use SSH tunnel
+      - --web.enable-lifecycle # allows config reload via POST /-/reload
       - --log.level=warn
     ports:
       - "127.0.0.1:9090:9090"
@@ -61,7 +62,7 @@ services:
     image: grafana/grafana:12.0.1
     container_name: grafana
     restart: unless-stopped
-    user: "472:472"              # grafana:grafana — Grafana's built-in UID
+    user: "472:472" # grafana:grafana — Grafana's built-in UID
     read_only: true
     tmpfs:
       - /tmp

@@ -21,7 +21,7 @@
       bunkerweb_server_names must contain at least one domain name.
       Set it in group_vars/all.yml, e.g.: bunkerweb_server_names: ["example.com"]
 
-- name: Assert Let's Encrypt email is set (required when auto_lets_encrypt: true)
+- name: "Assert Let's Encrypt email is set (required when auto_lets_encrypt: true)"
   ansible.builtin.assert:
     that:
       - vault_bunkerweb_le_email is defined
@@ -31,7 +31,7 @@
       set in vault/secrets.yml . Add: vault_bunkerweb_le_email: "you@example.com"
   when: bunkerweb_auto_lets_encrypt | bool
 
-- name: Assert UI credentials are set (required when bunkerweb_ui_enabled: true)
+- name: "Assert UI credentials are set (required when bunkerweb_ui_enabled: true)"
   ansible.builtin.assert:
     that:
       - vault_bunkerweb_ui_user is defined
@@ -43,7 +43,7 @@
       vault_bunkerweb_ui_password to be set in vault/secrets.yml .
   when: bunkerweb_ui_enabled | bool
 
-- name: Assert CrowdSec API key is set (required when bunkerweb_use_crowdsec: true)
+- name: "Assert CrowdSec API key is set (required when bunkerweb_use_crowdsec: true)"
   ansible.builtin.assert:
     that:
       - vault_bunkerweb_crowdsec_api_key is defined
@@ -60,4 +60,3 @@
       Levels above 1 are significantly more strict and will produce false positives
       for most applications. Test thoroughly before deploying to production.
   when: bunkerweb_crs_paranoia_level | int > 1
-

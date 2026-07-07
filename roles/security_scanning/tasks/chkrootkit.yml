@@ -10,17 +10,17 @@
 
 - name: Install chkrootkit (Debian/Ubuntu)
   ansible.builtin.apt:
-    name: "{{ chkrootkit_package }}"
+    name: "{{ security_scanning_chkrootkit_package }}"
     state: present
   when: ansible_os_family == 'Debian'
 
 - name: Install chkrootkit (RHEL/Rocky/AlmaLinux)
   ansible.builtin.dnf:
-    name: "{{ chkrootkit_package }}"
+    name: "{{ security_scanning_chkrootkit_package }}"
     state: present
   # chkrootkit may not be in EPEL for all RHEL 9 versions — fail gracefully
   failed_when: false
-  register: chkrootkit_rhel_install
+  register: security_scanning_chkrootkit_rhel_install
   when: ansible_os_family == 'RedHat'
 
 - name: Warn if chkrootkit unavailable (RHEL)
@@ -31,11 +31,11 @@
       from source if required: https://www.chkrootkit.org/
   when:
     - ansible_os_family == 'RedHat'
-    - chkrootkit_rhel_install is failed or chkrootkit_rhel_install.rc | default(0) != 0
+    - security_scanning_chkrootkit_rhel_install is failed or security_scanning_chkrootkit_rhel_install.rc | default(0) != 0
 
 - name: Install chkrootkit (SUSE/openSUSE)
   community.general.zypper:
-    name: "{{ chkrootkit_package }}"
+    name: "{{ security_scanning_chkrootkit_package }}"
     state: present
   failed_when: false
   when: ansible_os_family == 'Suse'

@@ -51,7 +51,7 @@
     state: present
   when: ansible_os_family == 'Suse'
   register: auditd_plugins_install
-  ignore_errors: true    # package name may differ on some Leap versions
+  ignore_errors: true # package name may differ on some Leap versions
 
 - name: Warn when audisp plugins package not found (SUSE/openSUSE)
   ansible.builtin.debug:

@@ -33,15 +33,15 @@ name: Security scan (weekly CVE scan)
 on:
   schedule:
     # Every Monday at 06:00 UTC — after the weekend, before business hours.
-    - cron: '0 6 * * 1'
+    - cron: "0 6 * * 1"
 
   push:
     branches: [main, master]
     paths:
       # Re-scan when collection requirements change (new version pinned)
-      - 'requirements.yml'
+      - "requirements.yml"
       # Re-scan when BunkerWeb role changes (new image version may be referenced)
-      - 'roles/bunkerweb/**'
+      - "roles/bunkerweb/**"
 
 jobs:
 

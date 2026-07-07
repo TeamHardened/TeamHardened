@@ -1,14 +1,14 @@
 ---
 # OS-specific variables for the logging role on Debian and Ubuntu.
 
-auth_log_path: /var/log/auth.log
-syslog_messages_path: /var/log/syslog
+logging_auth_log_path: /var/log/auth.log
+logging_syslog_messages_path: /var/log/syslog
 
 # syslog-ng package. TLS support is built into the core package on Debian —
 # no separate TLS module is needed (unlike rsyslog, which required rsyslog-gnutls).
-syslog_ng_package: syslog-ng
-syslog_ng_service: syslog-ng
+logging_syslog_ng_package: syslog-ng
+logging_syslog_ng_service: syslog-ng
 
 # Group that owns syslog-ng TLS files (CA cert, client key).
 # syslog-ng runs as root on Debian, so root group ownership is appropriate.
-syslog_group: root
+logging_syslog_group: root

@@ -1,3 +1,4 @@
+---
 # Certificate generator node definitions
 #
 # Read by the wazuh-certs-generator container (generate-certs.yml) to create

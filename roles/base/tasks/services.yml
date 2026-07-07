@@ -8,6 +8,13 @@
 # deployment target). Failing on a missing service would abort the bootstrap
 # run unnecessarily. Genuine failures (a running service that refuses to stop)
 # are still surfaced because systemd returns a non-zero exit code in that case.
+#
+# base_disable_unused_services is an escape hatch for operators whose host
+# actually needs one of the listed services (e.g. this server legitimately
+# doubles as a print server and needs cups, or another configuration
+# management tool manages service state and fights with Ansible over it).
+# The list of services affected is base_disable_services; this variable is
+# the master on/off switch for the disabling mechanism itself.
 - name: Stop and disable unused network services
   ansible.builtin.service:
     name: "{{ item }}"
@@ -15,3 +22,16 @@
     enabled: false
   loop: "{{ base_disable_services }}"
   ignore_errors: true
+  when: base_disable_unused_services | bool
+
+- name: Warn that unused service disabling is disabled
+  ansible.builtin.debug:
+    msg: >-
+      🚨 DANGER: base_disable_unused_services is false — services in
+      base_disable_services (e.g. avahi, cups, rpcbind, nfs-server) are
+      being left running and enabled if present on this host. Each running
+      network daemon is additional attack surface: an unpatched
+      vulnerability in one of them is exploitable exactly as if you had
+      deliberately installed it. Only disable this if this host has a
+      genuine operational need for one of these services.
+  when: not (base_disable_unused_services | bool)

@@ -24,6 +24,7 @@ profile: safety
 
 exclude_paths:
   - .git/
+  - .claude/ # local agent scratch worktrees — never part of the playbook
   - ci/
   - packer/
   - molecule/

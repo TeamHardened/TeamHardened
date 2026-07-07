@@ -24,6 +24,7 @@
 # with only their SSH key. This is intentional for the bootstrap period but
 # should be treated as a temporary posture, not a permanent configuration.
 
+{% if ssh_totp_enabled | default(true) | bool %}
 # --- Keyboard-interactive auth: TOTP only ------------------------------------
 # pam_deny.so is appended after pam_google_authenticator to ensure the PAM
 # auth stack always terminates with a definitive result. If google-authenticator
@@ -46,6 +47,16 @@ auth    required    pam_google_authenticator.so \
 # that accepted a password, pam_deny.so would block it. Belt-and-suspenders
 # with PasswordAuthentication no in sshd_config.
 auth    required    pam_deny.so
+{% else %}
+# --- Keyboard-interactive auth: disabled (ssh_totp_enabled: false) ----------
+# 🚨 TOTP second-factor is disabled. sshd_config's AuthenticationMethods is
+# "publickey" only in this mode, so the keyboard-interactive step is never
+# invoked in practice — but pam_deny.so is kept here as a defence-in-depth
+# backstop: if keyboard-interactive were ever reached (e.g. a future config
+# change re-adds it without updating this file), it fails closed instead of
+# falling through to no auth check at all.
+auth    required    pam_deny.so
+{% endif %}
 
 # --- Account checks -----------------------------------------------------------
 

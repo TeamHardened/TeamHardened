@@ -10,7 +10,7 @@
 
 - name: Install Logwatch
   ansible.builtin.package:
-    name: "{{ logwatch_package }}"
+    name: "{{ security_scanning_logwatch_package }}"
     state: present
 
 - name: Create Logwatch config directory

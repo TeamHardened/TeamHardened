@@ -34,11 +34,11 @@ on:
   pull_request:
     branches: [main, master]
     paths:
-      - 'group_vars/**'
-      - 'roles/**'
-      - 'playbook.yml'
-      - 'packer/**'
-      - 'ci/**'
+      - "group_vars/**"
+      - "roles/**"
+      - "playbook.yml"
+      - "packer/**"
+      - "ci/**"
 
 jobs:
 

@@ -1,3 +1,4 @@
+---
 # Falco package repository configuration for RHEL, Rocky Linux, and AlmaLinux.
 #
 # Falco provides a .repo file at a canonical URL that includes baseurl, gpgkey,

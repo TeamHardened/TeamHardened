@@ -12,7 +12,7 @@ Ban events are batched into a digest email every `fail2ban_digest_interval_minut
 
 ### Snort — network intrusion detection
 
-Deep-packet inspection against a signature database of known attack patterns: malware C2 callbacks, specific CVE exploit byte sequences, reconnaissance tool fingerprints. Detects malicious traffic by content, not just by authentication outcome. **Note:** Snort is only available on Debian/Ubuntu from standard repositories. On RHEL and openSUSE, `snort_available` is set to `false` in `vars/` and the task is skipped with a warning.
+Deep-packet inspection against a signature database of known attack patterns: malware C2 callbacks, specific CVE exploit byte sequences, reconnaissance tool fingerprints. Detects malicious traffic by content, not just by authentication outcome. **Note:** Snort is only available on Debian/Ubuntu from standard repositories. On RHEL and openSUSE, `ids_snort_available` is set to `false` in `vars/` and the task is skipped with a warning.
 
 ### PSAD — port-scan detection
 

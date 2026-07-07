@@ -19,7 +19,7 @@ docker_old_packages:
   - docker-latest-logrotate
   - docker-logrotate
   - docker-engine
-  - podman               # Often pre-installed on RHEL; conflicts with Docker CE
+  - podman # Often pre-installed on RHEL; conflicts with Docker CE
   - runc
 
 # URL for Docker's GPG key. The CentOS key is compatible with RHEL 9 derivatives.

@@ -18,6 +18,14 @@
 #   Avoids false positives in Jinja2 template strings embedded in YAML. Jinja2
 #   expressions inside >- or | blocks often look like incorrect indentation to
 #   a strict YAML linter but are syntactically correct after template rendering.
+#
+# comments-indentation / braces / octal-values:
+#   Set to the exact values ansible-lint requires from a custom yamllint
+#   config (see https://docs.ansible.com/projects/lint/rules/yaml/). Without
+#   these, ansible-lint rejects the config and its --fix mode is disabled.
+#   comments-indentation in particular is disabled upstream because freely
+#   indented explanatory comments (which this project uses heavily) are not
+#   an error.
 # =============================================================================
 
 extends: default
@@ -27,10 +35,16 @@ rules:
     max: 160
     level: warning
   truthy:
-    allowed-values: ['true', 'false', 'yes', 'no']
+    allowed-values: ["true", "false", "yes", "no"]
     check-keys: false
   comments:
     min-spaces-from-content: 1
+  comments-indentation: false
+  braces:
+    max-spaces-inside: 1
+  octal-values:
+    forbid-implicit-octal: true
+    forbid-explicit-octal: true
   document-start:
     present: true
   indentation:

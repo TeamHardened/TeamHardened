@@ -50,6 +50,10 @@ UFW rules are derived from four sources, merged at runtime:
 | `firewall_egress_allow` | `advanced.yml` | Outbound allow rules when egress filtering is on |
 | `port_knocking_enabled` | `features.yml` | Skip public SSH rule (knockd role manages SSH access) |
 | `docker_projects` | `features.yml` | Compose projects; `public_ports` and `peer_ports` drive UFW rules |
+| `firewall_port_whitelist_enabled` | `advanced.yml` | Default `true`. Opens ports listed in `ufw_allowed_ports`. Disabling withholds public access but never widens it (fails closed) |
+| `firewall_peer_restrictions_enabled` | `advanced.yml` | Default `true`. Applies cross-host rules from `docker_projects[].peer_ports` and `ufw_cross_host_rules`. Disabling removes peer access, not exposure |
+| `firewall_port_blocking_enabled` | `advanced.yml` | Default `true`. Applies explicit DENY rules from `ufw_blocked_ports`. Disabling removes the safety net against Docker publishing a blocked port |
+| `firewall_logging_enabled` | `advanced.yml` | Default `true`. Enables UFW logging at `low` level. Disabling removes PSAD/forensic visibility only — does not change what traffic is allowed |
 
 ## Egress filtering
 
@@ -118,6 +122,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Only ports listed in public_ports are opened to the internet — everything else stays closed regardless of what applications bind to.**
 >
 > Docker and other services can bind to `0.0.0.0` and accidentally become internet-accessible if the firewall doesn't have explicit rules. This playbook derives UFW allow rules from the `public_ports` list in `docker_projects[]` — the firewall configuration is the single source of truth for internet exposure, not the application's bind address. A service that binds to a public port not in this list stays unreachable.
+>
+> Controlled by `firewall_port_whitelist_enabled` (default `true`). This only governs the `ufw_allowed_ports` mechanism — disabling it fails closed: no ports beyond the SSH rate-limit rule get opened, so intentionally-public services become unreachable rather than newly exposed.
 
 </details>
 
@@ -127,6 +133,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Internal service ports are reachable only from explicitly listed peer IP addresses.**
 >
 > Some inter-service ports (replication, cluster communication, admin APIs) should be accessible from sibling servers but not from the open internet. The `peer_ports` field in `docker_projects[]` generates UFW rules that allow a given port from specific source IPs only. A database replication port open to a known peer is a very different risk profile from the same port open to `0.0.0.0`.
+>
+> Controlled by `firewall_peer_restrictions_enabled` (default `true`). Disabling it stops all cross-host rule generation (both auto-generated `peer_ports` rules and manual `ufw_cross_host_rules`) — sibling hosts lose the access they were granted, but nothing becomes more exposed than before.
 
 </details>
 
@@ -136,6 +144,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Ports in ufw_blocked_ports receive explicit DENY rules so Docker can never accidentally publish them.**
 >
 > Docker manipulates iptables directly to publish container ports, bypassing UFW's rules. A port in `ufw_blocked_ports` gets an explicit `DENY` rule in the UFW `before` chain — evaluated before Docker's NAT rules. This is the correct way to prevent Docker from accidentally opening a port you intend to keep closed, because Docker's iptables rules cannot override rules in the `ufw-before-forward` chain.
+>
+> Controlled by `firewall_port_blocking_enabled` (default `true`). Disabling it removes this safety net: a port listed in `ufw_blocked_ports` will no longer get an explicit DENY, so Docker (or a future role) could still publish it with nothing at the UFW level to stop it.
 
 </details>
 
@@ -163,6 +173,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Records blocked packets to the kernel log so port-scan detection can analyze them.**
 >
 > UFW logging writes a `[UFW BLOCK]` line to the kernel log for every dropped packet. By itself this is just visibility. In combination with PSAD (which reads these lines and scores them for scan patterns), it becomes active port-scan detection. Without UFW logging, PSAD has no data to work with. Logging is set to "low" (only blocked traffic, not allowed traffic) to avoid filling disks during normal operation.
+>
+> Controlled by `firewall_logging_enabled` (default `true`). Disabling it does not change what traffic is allowed or blocked — it only removes the log lines PSAD and incident response depend on for visibility into blocked traffic.
 >
 > [Read more 🡽](https://ubuntu.com/server/docs/security-firewall)
 

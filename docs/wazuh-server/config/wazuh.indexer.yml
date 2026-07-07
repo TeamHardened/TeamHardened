@@ -1,3 +1,4 @@
+---
 # Wazuh Indexer (OpenSearch) node configuration
 # Mounted read-only at /usr/share/wazuh-indexer/opensearch.yml in the container.
 

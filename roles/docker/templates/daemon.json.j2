@@ -1,6 +1,12 @@
 {# daemon.json — Docker daemon hardening configuration.                         #}
 {# Jinja2 comments (this style) disappear in the rendered file; the output     #}
 {# is pure JSON. Each setting's threat model is documented in roles/docker/README.md . #}
+{#                                                                              #}
+{# Three settings below are individually toggle-able because operators most    #}
+{# commonly need to disable them for compatibility reasons. When a toggle is   #}
+{# false, its key is simply omitted so the daemon falls back to Docker's own   #}
+{# upstream default for that key — the file is always deployed and always     #}
+{# valid JSON, only the hardening for that one key is relaxed.                 #}
 {
   "log-driver": "json-file",
   "log-opts": {
@@ -8,9 +14,34 @@
     "max-file": "{{ docker_log_max_file }}"
   },
   "live-restore": true,
+{% if docker_daemon_hardening_enabled | bool %}
+  {# userland-proxy: false — disables the docker-proxy userspace process       #}
+  {# (which runs as root) for published-port forwarding, using kernel NAT      #}
+  {# instead. Reduces the root-process attack surface. Known compatibility    #}
+  {# friction: some kernels/network setups rely on the userland proxy for     #}
+  {# hairpin NAT (a container reaching its own published port via the host's  #}
+  {# external IP) — set docker_daemon_hardening_enabled: false if you hit    #}
+  {# that.                                                                     #}
   "userland-proxy": false,
+{% endif %}
+{% if docker_no_new_privileges_enabled | bool %}
+  {# no-new-privileges: true — prevents setuid/setgid binaries and file        #}
+  {# capabilities inside containers from granting the process additional      #}
+  {# Linux capabilities. Mitigates container-breakout via privilege           #}
+  {# escalation. Known compatibility friction: legacy images that rely on     #}
+  {# setuid tooling (e.g. ping, sudo, mount) inside the container may break.   #}
   "no-new-privileges": true,
+{% endif %}
+{% if docker_disable_icc | bool %}
+  {# icc: false — disables inter-container communication on the default      #}
+  {# bridge network. Containers that need to talk to each other must use     #}
+  {# explicitly declared named networks, which forces intentional network    #}
+  {# design and limits lateral movement between compromised containers.      #}
+  {# Known compatibility friction: legacy containers that rely on unrestricted #}
+  {# communication over the default bridge (no explicit Docker network)      #}
+  {# will lose connectivity to each other.                                    #}
   "icc": false,
+{% endif %}
   "default-ulimits": {
     "nofile": { "Name": "nofile", "Hard": 65536, "Soft": 65536 }
   },

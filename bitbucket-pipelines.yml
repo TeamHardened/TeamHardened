@@ -67,7 +67,6 @@ pipelines:
   # In Bitbucket, the default pipeline runs for every push (including PRs).
   # ===========================================================================
   default:
-
     # =========================================================================
     # LINT AND SECRET SCAN (from lint.yml)
     #
@@ -151,53 +150,37 @@ pipelines:
             image: hashicorp/packer:1.11
             script:
               - packer init packer/builds/linode.pkr.hcl
-              - packer validate
-                  -var "linode_token=ci-placeholder"
-                  -var "os_family=debian"
-                  packer/builds/linode.pkr.hcl
+              - packer validate -var "linode_token=ci-placeholder" -var "os_family=debian" packer/builds/linode.pkr.hcl
         - step:
             name: packer validate — Hetzner
             image: hashicorp/packer:1.11
             script:
               - packer init packer/builds/hetzner.pkr.hcl
-              - packer validate
-                  -var "hcloud_token=ci-placeholder"
-                  -var "os_family=debian"
-                  packer/builds/hetzner.pkr.hcl
+              - packer validate -var "hcloud_token=ci-placeholder" -var "os_family=debian" packer/builds/hetzner.pkr.hcl
         - step:
             name: packer validate — Proxmox
             image: hashicorp/packer:1.11
             script:
               - packer init packer/builds/proxmox.pkr.hcl
-              - packer validate
-                  -var "proxmox_password=ci-placeholder"
-                  -var "os_family=debian"
-                  packer/builds/proxmox.pkr.hcl
+              - packer validate -var "proxmox_password=ci-placeholder" -var "os_family=debian" packer/builds/proxmox.pkr.hcl
         - step:
             name: packer validate — vSphere
             image: hashicorp/packer:1.11
             script:
               - packer init packer/builds/vsphere.pkr.hcl
-              - packer validate
-                  -var "vsphere_password=ci-placeholder"
-                  -var "os_family=debian"
-                  packer/builds/vsphere.pkr.hcl
+              - packer validate -var "vsphere_password=ci-placeholder" -var "os_family=debian" packer/builds/vsphere.pkr.hcl
         - step:
             name: packer validate — VirtualBox
             image: hashicorp/packer:1.11
             script:
               - packer init packer/builds/virtualbox.pkr.hcl
-              - packer validate
-                  -var "os_family=debian"
-                  packer/builds/virtualbox.pkr.hcl
+              - packer validate -var "os_family=debian" packer/builds/virtualbox.pkr.hcl
         - step:
             name: packer validate — Hyper-V
             image: hashicorp/packer:1.11
             script:
               - packer init packer/builds/hyperv.pkr.hcl
-              - packer validate
-                  -var "os_family=debian"
-                  packer/builds/hyperv.pkr.hcl
+              - packer validate -var "os_family=debian" packer/builds/hyperv.pkr.hcl
 
     # -----------------------------------------------------------------------
     # gitleaks secret scan
@@ -352,7 +335,6 @@ pipelines:
   # ===========================================================================
   branches:
     main:
-
       # =====================================================================
       # SECURITY SCAN — Trivy CVE scan + Ansible collections audit
       # (from security-scan.yml)
@@ -397,12 +379,7 @@ pipelines:
             # NOTE: GitHub Actions uploads SARIF to the Security tab for
             # centralised visibility. Bitbucket does not have a SARIF
             # equivalent, so results are saved as a plain text table artifact.
-            - trivy image
-                --severity CRITICAL,HIGH
-                --exit-code 0
-                --format table
-                --output trivy-results.txt
-                bunkerity/bunkerweb:1.6
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-results.txt bunkerity/bunkerweb:1.6
             - cat trivy-results.txt
           artifacts:
             - trivy-results.txt
@@ -516,12 +493,7 @@ pipelines:
           name: "Trivy CVE scan: bunkerity/bunkerweb:1.6"
           image: aquasec/trivy:latest
           script:
-            - trivy image
-                --severity CRITICAL,HIGH
-                --exit-code 0
-                --format table
-                --output trivy-results.txt
-                bunkerity/bunkerweb:1.6
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-results.txt bunkerity/bunkerweb:1.6
             - cat trivy-results.txt
           artifacts:
             - trivy-results.txt
@@ -624,19 +596,11 @@ pipelines:
 
             # Validate before building — catches HCL errors before spending
             # cloud resources
-            - packer validate
-                -var "linode_token=${LINODE_TOKEN}"
-                -var "os_family=debian"
-                packer/builds/linode.pkr.hcl
+            - packer validate -var "linode_token=${LINODE_TOKEN}" -var "os_family=debian" packer/builds/linode.pkr.hcl
 
             # Build the golden image
-            - packer build
-                -var "linode_token=${LINODE_TOKEN}"
-                -var "image_tag=${BITBUCKET_COMMIT}"
-                -var "os_family=debian"
-                -var "linode_image=linode/debian12"
-                -var "linode_region=us-east"
-                packer/builds/linode.pkr.hcl
+            - packer build -var "linode_token=${LINODE_TOKEN}" -var "image_tag=${BITBUCKET_COMMIT}" -var "os_family=debian" -var "linode_image=linode/debian12"
+              -var "linode_region=us-east" packer/builds/linode.pkr.hcl
 
     packer-build-hetzner:
       - step:
@@ -660,19 +624,11 @@ pipelines:
             - packer init packer/builds/hetzner.pkr.hcl
 
             # Validate before building
-            - packer validate
-                -var "hcloud_token=${HCLOUD_TOKEN}"
-                -var "os_family=debian"
-                packer/builds/hetzner.pkr.hcl
+            - packer validate -var "hcloud_token=${HCLOUD_TOKEN}" -var "os_family=debian" packer/builds/hetzner.pkr.hcl
 
             # Build the golden image
-            - packer build
-                -var "hcloud_token=${HCLOUD_TOKEN}"
-                -var "image_tag=${BITBUCKET_COMMIT}"
-                -var "os_family=debian"
-                -var "hcloud_base_image=debian-12"
-                -var "hcloud_location=nbg1"
-                packer/builds/hetzner.pkr.hcl
+            - packer build -var "hcloud_token=${HCLOUD_TOKEN}" -var "image_tag=${BITBUCKET_COMMIT}" -var "os_family=debian" -var "hcloud_base_image=debian-12"
+              -var "hcloud_location=nbg1" packer/builds/hetzner.pkr.hcl
 
     packer-build-all:
       - parallel:
@@ -690,17 +646,9 @@ pipelines:
                 - pip install ansible
                 - ansible-galaxy collection install -r requirements.yml
                 - packer init packer/builds/linode.pkr.hcl
-                - packer validate
-                    -var "linode_token=${LINODE_TOKEN}"
-                    -var "os_family=debian"
-                    packer/builds/linode.pkr.hcl
-                - packer build
-                    -var "linode_token=${LINODE_TOKEN}"
-                    -var "image_tag=${BITBUCKET_COMMIT}"
-                    -var "os_family=debian"
-                    -var "linode_image=linode/debian12"
-                    -var "linode_region=us-east"
-                    packer/builds/linode.pkr.hcl
+                - packer validate -var "linode_token=${LINODE_TOKEN}" -var "os_family=debian" packer/builds/linode.pkr.hcl
+                - packer build -var "linode_token=${LINODE_TOKEN}" -var "image_tag=${BITBUCKET_COMMIT}" -var "os_family=debian" -var
+                  "linode_image=linode/debian12" -var "linode_region=us-east" packer/builds/linode.pkr.hcl
 
           - step:
               name: Build Hetzner snapshot
@@ -716,14 +664,6 @@ pipelines:
                 - pip install ansible
                 - ansible-galaxy collection install -r requirements.yml
                 - packer init packer/builds/hetzner.pkr.hcl
-                - packer validate
-                    -var "hcloud_token=${HCLOUD_TOKEN}"
-                    -var "os_family=debian"
-                    packer/builds/hetzner.pkr.hcl
-                - packer build
-                    -var "hcloud_token=${HCLOUD_TOKEN}"
-                    -var "image_tag=${BITBUCKET_COMMIT}"
-                    -var "os_family=debian"
-                    -var "hcloud_base_image=debian-12"
-                    -var "hcloud_location=nbg1"
-                    packer/builds/hetzner.pkr.hcl
+                - packer validate -var "hcloud_token=${HCLOUD_TOKEN}" -var "os_family=debian" packer/builds/hetzner.pkr.hcl
+                - packer build -var "hcloud_token=${HCLOUD_TOKEN}" -var "image_tag=${BITBUCKET_COMMIT}" -var "os_family=debian" -var
+                  "hcloud_base_image=debian-12" -var "hcloud_location=nbg1" packer/builds/hetzner.pkr.hcl

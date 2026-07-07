@@ -146,7 +146,7 @@ A healthy agent shows `Status: Active` in the manager's agent list.
 ausearch -m avc -ts recent | grep wazuh
 ```
 
-The most common cause is a non-standard audit log path. File a note in `host_vars/<hostname>.yml` and override `wazuh_auth_log` / `wazuh_package_log` if needed.
+The most common cause is a non-standard audit log path. File a note in `host_vars/<hostname>.yml` and override `wazuh_agent_wazuh_auth_log` / `wazuh_agent_wazuh_package_log` if needed.
 
 **AppArmor (Debian/Ubuntu):** No AppArmor profile is shipped by the Wazuh agent package — it runs unconfined by default. This is consistent with the posture of other tools in this playbook (fail2ban, CrowdSec) that require broad read access to system logs and `/proc`.
 

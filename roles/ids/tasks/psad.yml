@@ -18,20 +18,20 @@
 # Prerequisite: iptables must LOG dropped packets with a recognisable prefix.
 # This task installs the LOG rules for the INPUT and FORWARD chains.
 #
-# Note: psad_available is set per-distribution in vars/*.yml. This task file
-# is only included when psad_available is true (Debian/Ubuntu).
+# Note: ids_psad_available is set per-distribution in vars/*.yml. This task file
+# is only included when ids_psad_available is true (Debian/Ubuntu).
 # =============================================================================
 
 - name: Install PSAD
   ansible.builtin.package:
-    name: "{{ psad_package }}"
+    name: "{{ ids_psad_package }}"
     state: present
 
 # Ensure the directory for persisted iptables rules exists. iptables-persistent
 # (Debian) or iptables-services (RHEL) restores these rules at boot.
 - name: Ensure iptables rules directory exists
   ansible.builtin.file:
-    path: "{{ iptables_rules_v4_path | dirname }}"
+    path: "{{ ids_iptables_rules_v4_path | dirname }}"
     state: directory
     owner: root
     group: root
@@ -42,7 +42,7 @@
 # PSAD would stop receiving iptables drop events.
 - name: Install iptables persistence package
   ansible.builtin.package:
-    name: "{{ iptables_persist_package }}"
+    name: "{{ ids_iptables_persist_package }}"
     state: present
   environment:
     # Suppress debconf prompts — iptables-persistent asks whether to save
@@ -86,7 +86,7 @@
 # because saving is always safe and should not register as a "change".
 - name: Persist iptables rules for PSAD logging
   ansible.builtin.shell: >
-    iptables-save > {{ iptables_rules_v4_path }}
+    iptables-save > {{ ids_iptables_rules_v4_path }}
   changed_when: false
 
 # Deploy the PSAD configuration file. Key settings:
@@ -97,11 +97,11 @@
 - name: Deploy PSAD configuration
   ansible.builtin.template:
     src: psad.conf.j2
-    dest: "{{ psad_conf_path }}"
+    dest: "{{ ids_psad_conf_path }}"
     owner: root
     group: root
-    mode: "0640"    # 0640 — psad.conf may reference sensitive paths; only
-                    # root should read it
+    mode: "0640" # 0640 — psad.conf may reference sensitive paths; only
+  # root should read it
   notify: Restart psad
 
 # Update PSAD's internal signature database. psad --sig-update downloads
@@ -110,11 +110,11 @@
 - name: Update PSAD signatures
   ansible.builtin.command: psad --sig-update
   changed_when: false
-  failed_when: false    # Non-fatal — the bundled signatures work without update;
+  failed_when: false # Non-fatal — the bundled signatures work without update;
                         # failure here typically means no internet access
 
 - name: Enable and start PSAD
   ansible.builtin.service:
-    name: "{{ psad_service }}"
+    name: "{{ ids_psad_service }}"
     state: started
     enabled: true

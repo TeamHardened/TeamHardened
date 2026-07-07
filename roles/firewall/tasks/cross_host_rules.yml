@@ -14,7 +14,7 @@
 
 - name: Auto-generate cross-host inbound rules from docker_projects[].peer_ports
   ansible.builtin.set_fact:
-    _auto_cross_host_rules: >-
+    firewall_auto_cross_host_rules: >-
       {%- set rules = [] -%}
       {%- for project in docker_projects | default([]) -%}
         {%- if project.peer_ports is defined and project.peer_ports | length > 0 -%}
@@ -43,7 +43,7 @@
 
 - name: Merge auto-generated and manual cross-host rules
   ansible.builtin.set_fact:
-    _merged_cross_host_rules: "{{ _auto_cross_host_rules + ufw_cross_host_rules }}"
+    firewall_merged_cross_host_rules: "{{ firewall_auto_cross_host_rules + ufw_cross_host_rules }}"
 
 - name: Apply merged cross-host firewall rules
   community.general.ufw:
@@ -53,7 +53,7 @@
     proto: "{{ item.proto | default('tcp') }}"
     comment: "{{ item.comment | default(item.port | string) }}"
     state: enabled
-  loop: "{{ _merged_cross_host_rules }}"
+  loop: "{{ firewall_merged_cross_host_rules }}"
   loop_control:
     label: "{{ item.src }} → {{ item.port }}/{{ item.proto | default('tcp') }}"
-  when: _merged_cross_host_rules | length > 0
+  when: firewall_merged_cross_host_rules | length > 0

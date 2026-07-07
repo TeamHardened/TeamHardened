@@ -24,7 +24,7 @@
 
 - name: Auto-generate DOCKER-USER egress rules from docker_projects[].egress_ports
   ansible.builtin.set_fact:
-    _auto_docker_egress_rules: >-
+    docker_auto_docker_egress_rules: >-
       {%- set rules = [] -%}
       {%- for project in docker_projects | default([]) -%}
         {%- for ep in project.egress_ports | default([]) -%}
@@ -41,7 +41,7 @@
 - name: Merge docker_projects egress rules with manual docker_user entries from firewall_egress_allow
   ansible.builtin.set_fact:
     _docker_user_rules: >-
-      {{ _auto_docker_egress_rules
+      {{ docker_auto_docker_egress_rules
          + (firewall_egress_allow | selectattr('process', 'equalto', 'docker_user') | list) }}
 
 # Determine mode: if any entry has port: "any", the operator wants allow-all
@@ -65,7 +65,7 @@
     flush: true
   when: _docker_user_allow_all | bool
 
-- name: DOCKER-USER — add catch-all RETURN (Mode A: allow all container egress)
+- name: "DOCKER-USER — add catch-all RETURN (Mode A: allow all container egress)"
   ansible.builtin.iptables:
     chain: DOCKER-USER
     jump: RETURN
@@ -88,7 +88,7 @@
     flush: true
   when: not (_docker_user_allow_all | bool)
 
-- name: DOCKER-USER — add per-port RETURN rules (Mode B: restricted egress)
+- name: "DOCKER-USER — add per-port RETURN rules (Mode B: restricted egress)"
   ansible.builtin.iptables:
     chain: DOCKER-USER
     protocol: "{{ item.proto }}"
@@ -102,7 +102,7 @@
     label: "{{ item.proto }}/{{ item.port }}"
   when: not (_docker_user_allow_all | bool)
 
-- name: DOCKER-USER — append default DROP (Mode B: deny all other container egress)
+- name: "DOCKER-USER — append default DROP (Mode B: deny all other container egress)"
   ansible.builtin.iptables:
     chain: DOCKER-USER
     jump: DROP
@@ -148,7 +148,10 @@
   changed_when: true
   when: ansible_os_family == 'Debian'
 
-- name: Save iptables rules for persistence (RHEL)
+# `service iptables save` is a legacy initscript ACTION (persists the live
+# ruleset to /etc/sysconfig/iptables); the ansible service module manages
+# start/stop/enable states only and cannot invoke it.
+- name: Save iptables rules for persistence (RHEL) # noqa: command-instead-of-module
   ansible.builtin.command: service iptables save
   changed_when: true
   when: ansible_os_family == 'RedHat'

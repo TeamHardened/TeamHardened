@@ -1,10 +1,10 @@
 ---
 base_remove_packages:
-  - telnet    # plaintext credential transmission; replaced by SSH
-  - rsh       # rsh/rlogin/rcp: trust-based auth with no encryption
-  - ftp       # plaintext FTP client; use sftp or rsync over SSH instead
-  - ypbind    # NIS/YP client: no encryption, no authentication integrity
-  - tftp      # trivial FTP: unauthenticated; used for PXE booting, not servers
+  - telnet # plaintext credential transmission; replaced by SSH
+  - rsh # rsh/rlogin/rcp: trust-based auth with no encryption
+  - ftp # plaintext FTP client; use sftp or rsync over SSH instead
+  - ypbind # NIS/YP client: no encryption, no authentication integrity
+  - tftp # trivial FTP: unauthenticated; used for PXE booting, not servers
 
 base_essential_packages:
   - curl
@@ -19,15 +19,15 @@ base_essential_packages:
   - rsync
   - jq
   - bash-completion
-  - libpwquality    # PAM password quality library (pam_pwquality is built-in on RHEL 9)
+  - libpwquality # PAM password quality library (pam_pwquality is built-in on RHEL 9)
   - acl
 
 base_disable_services:
-  - avahi-daemon  # mDNS/DNS-SD: unnecessary on a server
-  - cups          # print spooler: servers don't print
-  - dhcpd         # DHCP server: not needed unless this host is a router
-  - rpcbind       # RPC portmapper: only needed for NFS/NIS
-  - nfs-server    # NFS server
+  - avahi-daemon # mDNS/DNS-SD: unnecessary on a server
+  - cups # print spooler: servers don't print
+  - dhcpd # DHCP server: not needed unless this host is a router
+  - rpcbind # RPC portmapper: only needed for NFS/NIS
+  - nfs-server # NFS server
 
 # dnf-automatic for RHEL/Rocky/AlmaLinux
 base_auto_upgrade_package: dnf-automatic

@@ -14,7 +14,7 @@
 Description=Snort NIDS — Network Intrusion Detection System
 Documentation=https://www.snort.org/documents
 
-# Start after the network is fully online so that the interface {{ _snort_iface }}
+# Start after the network is fully online so that the interface {{ ids_snort_iface }}
 # is available. Without this, Snort may fail to bind the interface if it starts
 # before the interface is up (e.g., during boot with slow DHCP).
 After=network-online.target
@@ -28,8 +28,8 @@ Type=simple
 # will not start the main process — preventing a silent failure where Snort
 # appears to start but does not actually detect anything.
 ExecStartPre=/usr/sbin/snort -T \
-    -c {{ snort_conf_path }} \
-    -i {{ _snort_iface }}
+    -c {{ ids_snort_conf_path }} \
+    -i {{ ids_snort_iface }}
 
 # Main command: run Snort in daemon mode on the detected interface.
 #   -D            — run in daemon mode (background process, systemd controls it)
@@ -46,9 +46,9 @@ ExecStartPre=/usr/sbin/snort -T \
 # the ability to capture traffic without running as root continuously.
 ExecStart=/usr/sbin/snort \
     -D \
-    -i {{ _snort_iface }} \
-    -c {{ snort_conf_path }} \
-    -l {{ snort_log_dir }} \
+    -i {{ ids_snort_iface }} \
+    -c {{ ids_snort_conf_path }} \
+    -l {{ ids_snort_log_dir }} \
     -u snort \
     -g snort \
     -A fast

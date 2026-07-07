@@ -99,20 +99,32 @@
 # =============================================================================
 
 - name: Categorise active and suspended admin users
+  # rejectattr/selectattr('suspended', 'equalto', true) errors on any entry
+  # that omits the 'suspended' key entirely (Jinja raises "no attribute"
+  # rather than treating it as falsy), which contradicts the comment above.
+  # Splitting on 'defined' first avoids ever evaluating 'equalto' against a
+  # missing key.
   ansible.builtin.set_fact:
-    _active_users: "{{ admin_users | rejectattr('suspended', 'equalto', true) | list }}"
-    _suspended_users: "{{ admin_users | selectattr('suspended', 'equalto', true) | list }}"
+    users_active_users: >-
+      {{ (admin_users | rejectattr('suspended', 'defined') | list)
+         + (admin_users | selectattr('suspended', 'defined') | rejectattr('suspended', 'equalto', true) | list) }}
+    users_suspended_users: "{{ admin_users | selectattr('suspended', 'defined') | selectattr('suspended', 'equalto', true) | list }}"
 
 # Sub-categorise active users by role. Users with role omitted or set to
 # "superuser" get full access; "project-admin" users get scoped access.
 - name: Categorise active users by role (superuser / project-admin)
+  # Same 'defined'-first pattern as the suspended-user split above — an entry
+  # with no 'role' key must be treated as "superuser" (the default), not
+  # crash on 'equalto' against a missing attribute.
   ansible.builtin.set_fact:
-    _superusers: "{{ _active_users | rejectattr('role', 'equalto', 'project-admin') | list }}"
-    _project_admins: "{{ _active_users | selectattr('role', 'equalto', 'project-admin') | list }}"
+    users_superusers: >-
+      {{ (users_active_users | rejectattr('role', 'defined') | list)
+         + (users_active_users | selectattr('role', 'defined') | rejectattr('role', 'equalto', 'project-admin') | list) }}
+    users_project_admins: "{{ users_active_users | selectattr('role', 'defined') | selectattr('role', 'equalto', 'project-admin') | list }}"
 
 - name: Build list of projects with project_admins
   ansible.builtin.set_fact:
-    _projects_with_admins: >-
+    users_projects_with_admins: >-
       {{ docker_projects | default([])
          | selectattr('project_admins', 'defined')
          | rejectattr('project_admins', 'equalto', [])
@@ -126,7 +138,7 @@
 
 - name: Set sudo group name for this OS family
   ansible.builtin.set_fact:
-    _sudo_group: "{{ 'sudo' if ansible_os_family == 'Debian' else 'wheel' }}"
+    users_sudo_group: "{{ 'sudo' if ansible_os_family == 'Debian' else 'wheel' }}"
 
 # =============================================================================
 # Dev server warning
@@ -159,10 +171,10 @@
   ansible.builtin.group:
     name: "docker-project-{{ item.name }}"
     state: present
-  loop: "{{ _projects_with_admins }}"
+  loop: "{{ users_projects_with_admins }}"
   loop_control:
     label: "{{ item.name }}"
-  when: _projects_with_admins | length > 0
+  when: users_projects_with_admins | length > 0
 
 # =============================================================================
 # Active accounts — superusers
@@ -170,6 +182,14 @@
 # append: true preserves docker group membership added by the docker role.
 # =============================================================================
 
+# Named admin accounts with fixed UIDs are the foundation of every other
+# control in this role (suspension, sudo attribution, per-project access) —
+# there is no "relaxed" state for this measure that isn't equivalent to
+# having no admin accounts at all. Making account creation itself
+# conditional would risk an operator flipping one switch and silently
+# ending up with zero working admin logins once the ssh/firewall roles
+# restrict access to admin_group members. This is intentionally NOT exposed
+# as a toggle.
 - name: Create active superuser accounts
   ansible.builtin.user:
     name: "{{ item.name }}"
@@ -178,12 +198,12 @@
     groups:
       - "{{ admin_group }}"
       - "{{ docker_projects_group }}"
-      - "{{ _sudo_group }}"
+      - "{{ users_sudo_group }}"
     append: true
     shell: /bin/bash
     state: present
     create_home: true
-  loop: "{{ _superusers }}"
+  loop: "{{ users_superusers }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -213,7 +233,7 @@
     shell: /bin/bash
     state: present
     create_home: true
-  loop: "{{ _project_admins }}"
+  loop: "{{ users_project_admins }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -221,20 +241,60 @@
 # list. This ensures a key rotation (removing an old key from admin_users)
 # takes effect immediately on the next playbook run without requiring the
 # operator to manually edit the remote authorized_keys file.
+#
+# users_exclusive_authorized_keys (default: true) gates only the exclusive
+# flag, split across two mutually-exclusive tasks so the key is always
+# installed either way — disabling this can never accidentally leave an
+# admin with no key at all, it only stops the removal of stale/foreign keys.
 - name: Install SSH authorized keys for active admins (exclusive)
   ansible.posix.authorized_key:
     user: "{{ item.name }}"
     key: "{{ item.ssh_public_key }}"
     exclusive: true
     state: present
-  loop: "{{ _active_users }}"
+  loop: "{{ users_active_users }}"
   loop_control:
     label: "{{ item.name }}"
+  when: users_exclusive_authorized_keys | default(true) | bool
+
+- name: Install SSH authorized keys for active admins (non-exclusive)
+  ansible.posix.authorized_key:
+    user: "{{ item.name }}"
+    key: "{{ item.ssh_public_key }}"
+    exclusive: false
+    state: present
+  loop: "{{ users_active_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: not (users_exclusive_authorized_keys | default(true) | bool)
+
+- name: "🚨 DANGER: exclusive authorized_keys management is disabled"
+  ansible.builtin.debug:
+    msg:
+      - "🚨 DANGER: users_exclusive_authorized_keys is FALSE on {{ inventory_hostname }}."
+      - "SSH keys added manually, by other tooling, or left over from a"
+      - "former admin will NOT be removed by this playbook anymore."
+      - "Offboarding an admin or rotating a compromised key will no longer"
+      - "fully revoke SSH access — any out-of-band key left in an admin's"
+      - "authorized_keys file keeps working indefinitely."
+  when: not (users_exclusive_authorized_keys | default(true) | bool)
 
 # =============================================================================
 # Suspended accounts
 # Three separate tasks because each revokes a different access vector.
 # All three must succeed for an account to be fully suspended.
+#
+# This mechanism is intentionally NOT gated behind a global toggle. It is
+# already opt-in per admin — nothing happens to anyone unless their own
+# admin_users entry has suspended: true. A global "disable suspension"
+# variable would either (a) silently no-op every explicit suspended: true
+# an operator has set — the exact footgun this role exists to prevent, where
+# someone believes a departed admin is locked out but they are not — or
+# (b) require a second loud failure path (e.g. an assert that blocks the
+# whole run whenever any suspended: true entry exists while the toggle is
+# off) that adds complexity without giving the operator anything they don't
+# already get by simply not setting suspended: true. For that reason this
+# measure has no companion boolean; the per-user field is the only switch.
 # =============================================================================
 
 # /sbin/nologin prints a message and exits immediately, blocking interactive
@@ -246,8 +306,8 @@
     name: "{{ item.name }}"
     shell: /sbin/nologin
     password_lock: true
-    state: present    # keep the account — do not delete (preserves UID)
-  loop: "{{ _suspended_users }}"
+    state: present # keep the account — do not delete (preserves UID)
+  loop: "{{ users_suspended_users }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -260,7 +320,7 @@
     groups: ""
     append: false
     state: present
-  loop: "{{ _suspended_users }}"
+  loop: "{{ users_suspended_users }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -271,7 +331,7 @@
   ansible.builtin.file:
     path: "/home/{{ item.name }}/.ssh/authorized_keys"
     state: absent
-  loop: "{{ _suspended_users }}"
+  loop: "{{ users_suspended_users }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -280,20 +340,44 @@
 # Locking the root password forces all privilege escalation through sudo,
 # which is logged. Direct root login via password is then impossible even if
 # PermitRootLogin were accidentally re-enabled in sshd_config.
+#
+# users_lock_root_password (default: true) — disabling this leaves whatever
+# root password was set outside this playbook (image default, blank, or
+# reused across hosts) valid for direct authentication.
 # =============================================================================
 
 - name: Lock root password (force all privilege escalation through sudo)
   ansible.builtin.user:
     name: root
     password_lock: true
+  when: users_lock_root_password | default(true) | bool
+
+- name: "🚨 DANGER: root password lock is disabled"
+  ansible.builtin.debug:
+    msg:
+      - "🚨 DANGER: users_lock_root_password is FALSE on {{ inventory_hostname }}."
+      - "root's password (set outside this playbook) remains valid for"
+      - "direct authentication. Anyone who obtains or guesses it can gain"
+      - "full root access through a path that completely bypasses sudo —"
+      - "no command logging, no I/O session capture, no attribution to a"
+      - "named admin."
+  when: not (users_lock_root_password | default(true) | bool)
 
 # =============================================================================
 # Sudo configuration
 # Deploy a sudoers fragment for the admin group with full I/O logging.
 # validate: runs visudo -cf against the file before placing it — a syntax
 # error in the template would otherwise lock all admins out of sudo.
+#
+# users_sudo_session_logging_enabled (default: true) controls only the
+# log_input/log_output/iolog_dir directives inside sudoers_admins.j2. The
+# actual sudo grants (ALL=(ALL:ALL) ALL for superusers, the scoped systemctl
+# rules for project-admins) are never conditional on this variable — the
+# template deploy task always runs, so disabling logging can never
+# accidentally lock an admin out of sudo itself.
 # =============================================================================
 
+# No point keeping an I/O log directory around when logging is disabled.
 - name: Create sudo I/O log directory
   ansible.builtin.file:
     path: /var/log/sudo-io
@@ -303,6 +387,7 @@
     # 0700: only root can read sudo I/O logs. Admins can see their own
     # session logs via sudo itself, but cannot access other admins' logs.
     mode: "0700"
+  when: users_sudo_session_logging_enabled | default(true) | bool
 
 - name: Deploy sudoers fragment for admin group
   ansible.builtin.template:
@@ -310,8 +395,20 @@
     dest: /etc/sudoers.d/admins
     owner: root
     group: root
-    mode: "0440"    # sudoers files must be read-only, no world access
+    mode: "0440" # sudoers files must be read-only, no world access
     validate: "visudo -cf %s"
+
+- name: "⚠️  WARNING: sudo I/O session logging is disabled"
+  ansible.builtin.debug:
+    msg:
+      - "⚠️  WARNING: users_sudo_session_logging_enabled is FALSE on {{ inventory_hostname }}."
+      - "sudo access itself is unaffected — grants and command-name logging"
+      - "continue as normal. But full session input/output will NOT be"
+      - "captured, so there is nothing for sudoreplay to replay. A"
+      - "malicious insider's interactive commands (e.g. inside a privileged"
+      - "editor or shell) will leave no recoverable transcript for"
+      - "post-incident review."
+  when: not (users_sudo_session_logging_enabled | default(true) | bool)
 
 # =============================================================================
 # Project-admin notification infrastructure
@@ -349,4 +446,4 @@
     dest: /etc/profile.d/admin-env.sh
     owner: root
     group: root
-    mode: "0644"    # world-readable is correct for profile.d scripts
+    mode: "0644" # world-readable is correct for profile.d scripts

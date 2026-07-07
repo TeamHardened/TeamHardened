@@ -41,20 +41,22 @@
     label: "{{ item.name }}"
   when: docker_projects | length > 0
 
-# Defensively compute _projects_with_admins if not already set by the users
-# role (e.g. when running --tags docker without --tags users).
-- name: Compute projects with project_admins (if not already set)
+# Defensively compute users_projects_with_admins if not already set by the users
+# role (e.g. when running --tags docker without --tags users). The users_ prefix
+# is deliberate: this is the users role's shared fact, recomputed identically
+# here as a fallback — a docker_-prefixed duplicate would break the handoff.
+- name: Compute projects with project_admins (if not already set) # noqa: var-naming[no-role-prefix]
   ansible.builtin.set_fact:
-    _projects_with_admins: >-
+    users_projects_with_admins: >-
       {{ docker_projects | default([])
          | selectattr('project_admins', 'defined')
          | rejectattr('project_admins', 'equalto', [])
          | list }}
-  when: _projects_with_admins is not defined
+  when: users_projects_with_admins is not defined
 
 - name: Build list of project names with project_admins
   ansible.builtin.set_fact:
-    _scoped_project_names: "{{ _projects_with_admins | map(attribute='name') | list }}"
+    docker_scoped_project_names: "{{ users_projects_with_admins | map(attribute='name') | list }}"
 
 # =============================================================================
 # Directory ownership — standard projects (no project_admins)
@@ -69,7 +71,7 @@
     group: docker-projects
     mode: "02775"
     recurse: true
-  loop: "{{ docker_projects | rejectattr('name', 'in', _scoped_project_names) | list }}"
+  loop: "{{ docker_projects | rejectattr('name', 'in', docker_scoped_project_names) | list }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -82,7 +84,7 @@
     recursive: true
     default: true
     state: present
-  loop: "{{ docker_projects | rejectattr('name', 'in', _scoped_project_names) | list }}"
+  loop: "{{ docker_projects | rejectattr('name', 'in', docker_scoped_project_names) | list }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -101,10 +103,10 @@
     group: "docker-project-{{ item.name }}"
     mode: "02775"
     recurse: true
-  loop: "{{ _projects_with_admins }}"
+  loop: "{{ users_projects_with_admins }}"
   loop_control:
     label: "{{ item.name }}"
-  when: _projects_with_admins | length > 0
+  when: users_projects_with_admins | length > 0
 
 - name: Set default ACL for per-project group on scoped project directories
   ansible.posix.acl:
@@ -115,10 +117,10 @@
     recursive: true
     default: true
     state: present
-  loop: "{{ _projects_with_admins }}"
+  loop: "{{ users_projects_with_admins }}"
   loop_control:
     label: "{{ item.name }}"
-  when: _projects_with_admins | length > 0
+  when: users_projects_with_admins | length > 0
 
 # Superusers retain access via docker-projects group ACL.
 - name: Preserve docker-projects group ACL on scoped project directories
@@ -130,10 +132,10 @@
     recursive: true
     default: true
     state: present
-  loop: "{{ _projects_with_admins }}"
+  loop: "{{ users_projects_with_admins }}"
   loop_control:
     label: "{{ item.name }}"
-  when: _projects_with_admins | length > 0
+  when: users_projects_with_admins | length > 0
 
 # On production hosts, compose files are root-owned and read-only to group
 # members. A project-admin who can edit a compose file can mount the host
@@ -150,9 +152,9 @@
     owner: root
     group: root
     mode: "0644"
-  loop: "{{ _projects_with_admins }}"
+  loop: "{{ users_projects_with_admins }}"
   loop_control:
     label: "{{ item.name }}"
   when:
-    - _projects_with_admins | length > 0
+    - users_projects_with_admins | length > 0
     - not (unsafe_dev_server | default(false) | bool)

@@ -10,16 +10,16 @@ ssh_package: openssh
 # security repository. The install task uses ignore_errors: true and logs a
 # warning if the package is not found so that the rest of the role proceeds —
 # TOTP enrollment can be completed later once the package is available.
-totp_package: google-authenticator-libpam
+ssh_totp_package: google-authenticator-libpam
 
 # Path to the main sshd configuration file.
-sshd_config_path: /etc/ssh/sshd_config
+ssh_sshd_config_path: /etc/ssh/sshd_config
 
 # Directory for sshd config drop-in snippets.
-sshd_config_dir: /etc/ssh/sshd_config.d
+ssh_sshd_config_dir: /etc/ssh/sshd_config.d
 
 # PAM configuration file for the sshd service.
-pam_sshd_path: /etc/pam.d/sshd
+ssh_pam_sshd_path: /etc/pam.d/sshd
 
 # Systemd service unit name. openSUSE names the service "sshd".
-sshd_service: sshd
+ssh_sshd_service: sshd

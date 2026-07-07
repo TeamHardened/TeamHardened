@@ -27,7 +27,7 @@
 
 - name: Download Trivy GPG signing key (Debian/Ubuntu)
   ansible.builtin.get_url:
-    url: "{{ trivy_gpg_url }}"
+    url: "{{ sbom_scan_trivy_gpg_url }}"
     dest: /tmp/trivy-public.key
     mode: "0644"
     owner: root
@@ -37,9 +37,9 @@
   # file has not changed since the last run.
 
 - name: Dearmor Trivy GPG key into keyring (Debian/Ubuntu)
-  ansible.builtin.shell:
-    cmd: gpg --dearmor -o "{{ trivy_gpg_path }}" /tmp/trivy-public.key
-    creates: "{{ trivy_gpg_path }}"
+  ansible.builtin.command:
+    cmd: gpg --dearmor -o "{{ sbom_scan_trivy_gpg_path }}" /tmp/trivy-public.key
+    creates: "{{ sbom_scan_trivy_gpg_path }}"
   when: ansible_os_family == 'Debian'
   # Trivy's public.key is PEM-armored (ASCII). apt's signed-by= requires the
   # binary .gpg format. `gpg --dearmor` converts between the two formats.
@@ -47,7 +47,7 @@
 
 - name: Set keyring permissions (Debian/Ubuntu)
   ansible.builtin.file:
-    path: "{{ trivy_gpg_path }}"
+    path: "{{ sbom_scan_trivy_gpg_path }}"
     owner: root
     group: root
     mode: "0644"
@@ -55,7 +55,7 @@
 
 - name: Add Trivy apt repository (Debian/Ubuntu)
   ansible.builtin.apt_repository:
-    repo: "{{ trivy_repo_line }}"
+    repo: "{{ sbom_scan_trivy_repo_line }}"
     filename: trivy
     state: present
     update_cache: true
@@ -69,7 +69,7 @@
 
 - name: Add Trivy YUM/DNF repository (RHEL/Rocky/AlmaLinux)
   ansible.builtin.get_url:
-    url: "{{ trivy_rhel_repo_url }}"
+    url: "{{ sbom_scan_trivy_rhel_repo_url }}"
     dest: /etc/yum.repos.d/trivy.repo
     mode: "0644"
     owner: root
@@ -86,7 +86,7 @@
 - name: Add Trivy zypper repository (openSUSE Leap)
   community.general.zypper_repository:
     name: trivy
-    repo: "{{ trivy_suse_repo_url }}"
+    repo: "{{ sbom_scan_trivy_suse_repo_url }}"
     state: present
     auto_import_keys: true
     runrefresh: true
@@ -100,7 +100,7 @@
 
 - name: Install trivy package
   ansible.builtin.package:
-    name: "{{ trivy_package }}"
+    name: "{{ sbom_scan_trivy_package }}"
     state: present
   # ansible.builtin.package delegates to apt/dnf/zypper based on ansible_pkg_mgr.
 

@@ -173,38 +173,22 @@ packer-validate:
   script:
     # Linode
     - packer init packer/builds/linode.pkr.hcl
-    - packer validate
-        -var "linode_token=ci-placeholder"
-        -var "os_family=debian"
-        packer/builds/linode.pkr.hcl
+    - packer validate -var "linode_token=ci-placeholder" -var "os_family=debian" packer/builds/linode.pkr.hcl
     # Hetzner
     - packer init packer/builds/hetzner.pkr.hcl
-    - packer validate
-        -var "hcloud_token=ci-placeholder"
-        -var "os_family=debian"
-        packer/builds/hetzner.pkr.hcl
+    - packer validate -var "hcloud_token=ci-placeholder" -var "os_family=debian" packer/builds/hetzner.pkr.hcl
     # Proxmox
     - packer init packer/builds/proxmox.pkr.hcl
-    - packer validate
-        -var "proxmox_password=ci-placeholder"
-        -var "os_family=debian"
-        packer/builds/proxmox.pkr.hcl
+    - packer validate -var "proxmox_password=ci-placeholder" -var "os_family=debian" packer/builds/proxmox.pkr.hcl
     # vSphere
     - packer init packer/builds/vsphere.pkr.hcl
-    - packer validate
-        -var "vsphere_password=ci-placeholder"
-        -var "os_family=debian"
-        packer/builds/vsphere.pkr.hcl
+    - packer validate -var "vsphere_password=ci-placeholder" -var "os_family=debian" packer/builds/vsphere.pkr.hcl
     # VirtualBox
     - packer init packer/builds/virtualbox.pkr.hcl
-    - packer validate
-        -var "os_family=debian"
-        packer/builds/virtualbox.pkr.hcl
+    - packer validate -var "os_family=debian" packer/builds/virtualbox.pkr.hcl
     # Hyper-V
     - packer init packer/builds/hyperv.pkr.hcl
-    - packer validate
-        -var "os_family=debian"
-        packer/builds/hyperv.pkr.hcl
+    - packer validate -var "os_family=debian" packer/builds/hyperv.pkr.hcl
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
@@ -364,8 +348,8 @@ molecule:
       ANSIBLE_ROLES_PATH=${CI_PROJECT_DIR}/roles
       ANSIBLE_COLLECTIONS_PATH=~/.ansible/collections
       molecule test
-    # molecule test runs: dependency -> create -> converge -> verify -> destroy
-    # If converge or verify fails, destroy still runs to clean up containers.
+  # molecule test runs: dependency -> create -> converge -> verify -> destroy
+  # If converge or verify fails, destroy still runs to clean up containers.
   allow_failure: false
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -419,11 +403,7 @@ trivy-scan:
   script:
     # Only alert on CRITICAL and HIGH — MEDIUM/LOW are reported in a
     # separate weekly digest to avoid alert fatigue in the Security tab.
-    - trivy image
-        --severity CRITICAL,HIGH
-        --format json
-        --output trivy-results.json
-        "${IMAGE}"
+    - trivy image --severity CRITICAL,HIGH --format json --output trivy-results.json "${IMAGE}"
     # exit-code 0 (default) — do not fail the job on findings; upload them
     # as artifacts instead. Findings appear in the pipeline Security tab
     # where they can be triaged.
@@ -576,17 +556,9 @@ build-linode:
     - packer init packer/builds/linode.pkr.hcl
     # validate checks HCL syntax and variable bindings but does not
     # create any cloud resources
-    - packer validate
-        -var "linode_token=${LINODE_TOKEN}"
-        -var "os_family=debian"
-        packer/builds/linode.pkr.hcl
-    - packer build
-        -var "linode_token=${LINODE_TOKEN}"
-        -var "image_tag=${CI_COMMIT_SHA}"
-        -var "os_family=debian"
-        -var "linode_image=linode/debian12"
-        -var "linode_region=us-east"
-        packer/builds/linode.pkr.hcl
+    - packer validate -var "linode_token=${LINODE_TOKEN}" -var "os_family=debian" packer/builds/linode.pkr.hcl
+    - packer build -var "linode_token=${LINODE_TOKEN}" -var "image_tag=${CI_COMMIT_SHA}" -var "os_family=debian" -var "linode_image=linode/debian12" -var
+      "linode_region=us-east" packer/builds/linode.pkr.hcl
   rules:
     # Only build on push to main when bootstrap-related files change
     - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
@@ -624,17 +596,9 @@ build-hetzner:
     - ansible-galaxy collection install -r requirements.yml
   script:
     - packer init packer/builds/hetzner.pkr.hcl
-    - packer validate
-        -var "hcloud_token=${HCLOUD_TOKEN}"
-        -var "os_family=debian"
-        packer/builds/hetzner.pkr.hcl
-    - packer build
-        -var "hcloud_token=${HCLOUD_TOKEN}"
-        -var "image_tag=${CI_COMMIT_SHA}"
-        -var "os_family=debian"
-        -var "hcloud_base_image=debian-12"
-        -var "hcloud_location=nbg1"
-        packer/builds/hetzner.pkr.hcl
+    - packer validate -var "hcloud_token=${HCLOUD_TOKEN}" -var "os_family=debian" packer/builds/hetzner.pkr.hcl
+    - packer build -var "hcloud_token=${HCLOUD_TOKEN}" -var "image_tag=${CI_COMMIT_SHA}" -var "os_family=debian" -var "hcloud_base_image=debian-12" -var
+      "hcloud_location=nbg1" packer/builds/hetzner.pkr.hcl
   rules:
     # Only build on push to main when bootstrap-related files change
     - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'

@@ -1,3 +1,4 @@
+---
 # SFTP backup server — SSH file transfer as a Restic backend
 #
 # Runs on a SEPARATE machine (backup server, NAS, or spare host). Uses the
@@ -26,11 +27,11 @@ services:
       - sftp_data:/home/backupuser/backups
       - ./authorized_keys:/home/backupuser/.ssh/authorized_keys:ro
     ports:
-      - "2222:22"    # Non-standard port reduces automated scan noise.
-                     # Add to ufw_allowed_ports in quickstart.yml if this host
-                     # is also managed by this playbook:
-                     #   - { port: 2222, proto: tcp, comment: "SFTP backup" }
-    command: "backupuser::1001::backups"    # user::uid::home-subdirs
+      - "2222:22" # Non-standard port reduces automated scan noise.
+    # Add to ufw_allowed_ports in quickstart.yml if this host
+    # is also managed by this playbook:
+    #   - { port: 2222, proto: tcp, comment: "SFTP backup" }
+    command: "backupuser::1001::backups" # user::uid::home-subdirs
 
 volumes:
   sftp_data:

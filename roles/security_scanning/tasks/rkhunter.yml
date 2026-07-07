@@ -14,7 +14,7 @@
 
 - name: Install rkhunter
   ansible.builtin.package:
-    name: "{{ rkhunter_package }}"
+    name: "{{ security_scanning_rkhunter_package }}"
     state: present
 
 # We manage email alerting through our scan script (which calls mail directly)
@@ -23,22 +23,22 @@
 - name: Disable rkhunter's built-in email (alerts routed through scan script)
   ansible.builtin.lineinfile:
     path: /etc/rkhunter.conf
-    regexp: '^MAIL-ON-WARNING='
+    regexp: "^MAIL-ON-WARNING="
     line: 'MAIL-ON-WARNING=""'
     state: present
 
 - name: Enable rkhunter mirror auto-update
   ansible.builtin.lineinfile:
     path: /etc/rkhunter.conf
-    regexp: '^UPDATE_MIRRORS='
-    line: 'UPDATE_MIRRORS=1'
+    regexp: "^UPDATE_MIRRORS="
+    line: "UPDATE_MIRRORS=1"
     state: present
 
 - name: Set rkhunter mirror mode to any available mirror
   ansible.builtin.lineinfile:
     path: /etc/rkhunter.conf
-    regexp: '^MIRRORS_MODE='
-    line: 'MIRRORS_MODE=0'
+    regexp: "^MIRRORS_MODE="
+    line: "MIRRORS_MODE=0"
     state: present
 
 # Update the rkhunter data files (known-good hashes, rootkit signatures).
@@ -47,7 +47,7 @@
 - name: Update rkhunter data files
   ansible.builtin.command: rkhunter --update
   changed_when: false
-  failed_when: false    # non-zero can mean "already up to date"
+  failed_when: false # non-zero can mean "already up to date"
 
 # Build the file properties database. This snapshots current binary hashes
 # so rkhunter has a baseline to compare against. Must be run after install
@@ -58,8 +58,8 @@
   # Only run on first install — re-running unnecessarily would update the
   # baseline with potentially compromised binaries if the host were already
   # infected. The stat check prevents this.
-  when: not (rkhunter_propupd_done | default(false))
+  when: not (security_scanning_rkhunter_propupd_done | default(false))
 
 - name: Mark rkhunter propupd as done
   ansible.builtin.set_fact:
-    rkhunter_propupd_done: true
+    security_scanning_rkhunter_propupd_done: true

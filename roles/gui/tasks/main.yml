@@ -95,14 +95,11 @@
           (use the Tailscale IP — run `tailscale ip` on the server)
         - Via SSH tunnel: ssh -L {{ gui_rdp_port }}:localhost:{{ gui_rdp_port }} <user>@<server>, then rdp://localhost:{{ gui_rdp_port }}
         REMINDER: Re-initialise the AIDE baseline after enabling the GUI role:
-          sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db
-      {%- elif gui_remote_access == 'x11' -%}
+          sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db{%- elif gui_remote_access == 'x11' -%}
         GUI installed. Connect with X11 forwarding:
           ssh -X <user>@<server> startxfce4
         Use -X (untrusted) not -Y (trusted). Requires an X server on your workstation.
-        REMINDER: Re-initialise the AIDE baseline: sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db
-      {%- else -%}
+        REMINDER: Re-initialise the AIDE baseline: sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db{%- else -%}
         GUI installed (TigerVNC). Connect via VNC client at <server>:{{ gui_vnc_port }}.
         Use VeNCrypt for encrypted auth. SSH tunnel recommended: ssh -L {{ gui_vnc_port }}:localhost:{{ gui_vnc_port }} <user>@<server>
-        REMINDER: Re-initialise the AIDE baseline: sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db
-      {%- endif -%}
+        REMINDER: Re-initialise the AIDE baseline: sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db{%- endif -%}

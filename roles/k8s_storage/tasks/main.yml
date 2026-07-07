@@ -23,7 +23,7 @@
 # both files stay in sync without duplicating defaults in multiple places.
 - name: Resolve effective storage mode
   ansible.builtin.set_fact:
-    _effective_k8s_storage_mode: "{{ k8s_storage_mode | default('longhorn') }}"
+    k8s_storage_effective_mode: "{{ k8s_storage_mode | default('longhorn') }}"
 
 # =============================================================================
 # Longhorn path — host prerequisites only
@@ -34,11 +34,11 @@
 - name: Install Longhorn node prerequisites (Debian/Ubuntu)
   ansible.builtin.apt:
     name:
-      - open-iscsi     # iSCSI initiator — Longhorn uses iSCSI as its default volume frontend
-      - nfs-common     # NFS client — required for Longhorn RWX volumes via NFS provisioner
+      - open-iscsi # iSCSI initiator — Longhorn uses iSCSI as its default volume frontend
+      - nfs-common # NFS client — required for Longhorn RWX volumes via NFS provisioner
     state: present
   when:
-    - _effective_k8s_storage_mode == 'longhorn'
+    - k8s_storage_effective_mode == 'longhorn'
     - ansible_os_family == 'Debian'
 
 - name: Install Longhorn node prerequisites (RHEL/Rocky/AlmaLinux)
@@ -48,7 +48,7 @@
       - nfs-utils
     state: present
   when:
-    - _effective_k8s_storage_mode == 'longhorn'
+    - k8s_storage_effective_mode == 'longhorn'
     - ansible_os_family == 'RedHat'
 
 - name: Install Longhorn node prerequisites (SUSE/openSUSE)
@@ -58,7 +58,7 @@
       - nfs-client
     state: present
   when:
-    - _effective_k8s_storage_mode == 'longhorn'
+    - k8s_storage_effective_mode == 'longhorn'
     - ansible_os_family == 'Suse'
 
 # iscsid must be running so Longhorn Engine can attach volumes. Without it,
@@ -68,7 +68,7 @@
     name: iscsid
     state: started
     enabled: true
-  when: _effective_k8s_storage_mode == 'longhorn'
+  when: k8s_storage_effective_mode == 'longhorn'
 
 - name: Confirm Longhorn prerequisites installed
   ansible.builtin.debug:
@@ -78,4 +78,4 @@
       - "  helm repo add longhorn https://charts.longhorn.io"
       - "  helm repo update"
       - "  helm install longhorn longhorn/longhorn --namespace longhorn-system --create-namespace"
-  when: _effective_k8s_storage_mode == 'longhorn'
+  when: k8s_storage_effective_mode == 'longhorn'

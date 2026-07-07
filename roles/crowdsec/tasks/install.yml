@@ -35,7 +35,7 @@
   when: ansible_os_family == 'Debian'
 
 - name: Dearmor CrowdSec GPG key into keyring (Debian/Ubuntu)
-  ansible.builtin.shell:
+  ansible.builtin.command:
     cmd: gpg --dearmor -o "{{ crowdsec_gpg_path }}" /tmp/crowdsec-public.key
     creates: "{{ crowdsec_gpg_path }}"
   when: ansible_os_family == 'Debian'

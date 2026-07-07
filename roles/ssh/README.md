@@ -51,6 +51,23 @@ All variables are defined in `group_vars/all.yml`. No defaults are set in this r
 | `admin_group` | Group whose members are allowed to connect via SSH. Default: `admins`. The `users` role creates this group and adds all active admins to it before this role runs. |
 | `tailscale_ssh` | When `true`, adds a comment to `sshd_config` noting that Tailscale SSH handles authentication for connections via the Tailscale interface. No functional change to the sshd config itself. |
 
+### Escape-hatch variables (all default `true` — hardened)
+
+Every measure below is on by default. Flipping any of these to `false` relaxes exactly that one measure and prints a warning on every subsequent Ansible run so the relaxed posture is never silently forgotten — see "Security measures in detail" below for the full threat-model explanation of each. Most are static lines in `sshd_config.j2`; toggling them off never leaves a half-written config — sshd either falls back to its own compiled-in default for that directive, or (for `AllowGroups`) simply omits the line, which is itself the OpenSSH default (unrestricted) behaviour.
+
+| Variable | Description |
+|---|---|
+| `ssh_totp_enabled` | Require a TOTP code in addition to the SSH key. Disabling reduces authentication to key-only. 🚨 Critical — see warning below. |
+| `ssh_disable_password_authentication` | Reject password-based logins. Disabling re-enables `PasswordAuthentication yes`, exposing SSH to online brute-force/credential-stuffing. 🚨 Critical. |
+| `ssh_disable_root_login` | Reject direct root logins. Disabling re-enables `PermitRootLogin yes`, removing the forced sudo audit trail. 🚨 Critical. |
+| `ssh_modern_host_keys_only` | Restrict host keys to Ed25519/ECDSA-384 only. Disabling also generates and offers a 3072-bit RSA host key for legacy client compatibility (DSA remains unsupported regardless — modern OpenSSH disables it at compile time). 🚨 Critical. |
+| `ssh_restrict_algorithms` | Restrict `KexAlgorithms`/`Ciphers`/`MACs`/`HostKeyAlgorithms` to the curated modern suite. Disabling falls back to OpenSSH's compiled-in defaults for this version, which may be broader (e.g. non-ETM MACs, smaller DH groups). 🚨 Critical. |
+| `ssh_disable_agent_forwarding` | Disable `AllowAgentForwarding`. Disabling this variable re-enables agent forwarding, opening a lateral-movement path if the server is compromised. ⚠️ Moderate. |
+| `ssh_rate_limiting_enabled` | Apply `MaxAuthTries 3` / `MaxStartups 10:30:60`. Disabling falls back to OpenSSH defaults (`MaxAuthTries 6` / `MaxStartups 10:30:100`). ⚠️ Low stakes. |
+| `ssh_allowgroups_enabled` | Restrict SSH to `{{ admin_group }}` members via `AllowGroups`. Disabling allows any local account with a valid key (+ TOTP, if enabled) to authenticate. ⚠️ Moderate. |
+| `ssh_verbose_logging_enabled` | Log at `LogLevel VERBOSE` (includes key fingerprints). Disabling falls back to `LogLevel INFO`, losing the fingerprint needed to identify a compromised key after the fact. ⚠️ Low stakes. |
+| `ssh_login_banner_enabled` | Display `/etc/issue.net` before the SSH login prompt. Disabling sets `Banner none`; weakens the "warned before entry" legal argument in some jurisdictions. ⚠️ Low stakes. |
+
 ## Per-distro variables (vars/)
 
 Each `vars/<Family>.yml` file provides:
@@ -58,11 +75,11 @@ Each `vars/<Family>.yml` file provides:
 | Variable | Purpose |
 |---|---|
 | `ssh_package` | Package name for the OpenSSH server |
-| `totp_package` | Package name for the Google Authenticator PAM module |
-| `sshd_config_path` | Path to `sshd_config` |
-| `sshd_config_dir` | Path to `sshd_config.d/` drop-in directory |
-| `pam_sshd_path` | Path to `/etc/pam.d/sshd` |
-| `sshd_service` | Systemd service name (`ssh` on Debian/Ubuntu, `sshd` elsewhere) |
+| `ssh_totp_package` | Package name for the Google Authenticator PAM module |
+| `ssh_sshd_config_path` | Path to `sshd_config` |
+| `ssh_sshd_config_dir` | Path to `sshd_config.d/` drop-in directory |
+| `ssh_pam_sshd_path` | Path to `/etc/pam.d/sshd` |
+| `ssh_sshd_service` | Systemd service name (`ssh` on Debian/Ubuntu, `sshd` elsewhere) |
 
 ## TOTP enrollment
 
@@ -103,7 +120,7 @@ AllowTcpForwarding no
 
 Note that this breaks `ssh -L` tunnels used to access internal services like Prometheus, Grafana, or Portainer.
 
-**AgentForwarding** is disabled because a compromised server could use a forwarded agent to authenticate to other servers. If you need agent forwarding for a specific workflow, consider using `Match` blocks to enable it only for specific users or source IPs rather than globally.
+**AgentForwarding** is disabled (`ssh_disable_agent_forwarding: true`) because a compromised server could use a forwarded agent to authenticate to other servers. If you need agent forwarding for a specific workflow, prefer a `Match` block scoped to specific users or source IPs over flipping `ssh_disable_agent_forwarding` to `false` globally.
 
 **nullok in PAM** — Allows login without TOTP for users who have not enrolled. Intentional during the bootstrap period. Remove it once all admins have enrolled TOTP.
 
@@ -132,6 +149,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A single authentication factor is a single point of failure. SSH private keys can be stolen from developer laptops, exfiltrated from CI systems, or exposed in leaked backups. TOTP (time-based one-time passwords, compatible with Google Authenticator and Authy) adds a second factor that requires physical access to the admin's phone. With `AuthenticationMethods publickey,keyboard-interactive`, an attacker needs both the key file *and* the phone to log in — a realistic protection even against sophisticated adversaries.
 >
+> **Configurable:** `ssh_totp_enabled` (default `true`). Disabling drops SSH to key-only authentication — a 🚨 DANGER-level escape hatch; use only for a short, deliberate window.
+>
 > [Read more 🡽](https://github.com/google/google-authenticator-libpam)
 
 </details>
@@ -142,6 +161,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Eliminates credential-stuffing and brute-force attacks at the SSH layer entirely.**
 >
 > The internet's background radiation of SSH scanners runs 24/7, trying millions of username/password combinations against any open port 22. With `PasswordAuthentication no`, these attempts fail instantly regardless of what password is tried — there is no password-based login path to attack. This makes fail2ban's job easier (it still catches persistent key-based probers) and eliminates the entire class of credential-guessing attacks.
+>
+> **Configurable:** `ssh_disable_password_authentication` (default `true`). Disabling re-enables password logins — a 🚨 DANGER-level escape hatch; use only for a short, deliberate window.
 >
 > [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
@@ -154,6 +175,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A direct root SSH login leaves no record of which human performed which action — the audit trail says "root did X" but not "Alice, who had root access, did X." Disabling root login (`PermitRootLogin no`) forces every admin to log in as their named account and use `sudo` to elevate. Every sudo invocation is logged with the original username, creating an attributable audit trail even after escalation.
 >
+> **Configurable:** `ssh_disable_root_login` (default `true`). Disabling re-enables direct root login — a 🚨 DANGER-level escape hatch; use only for a short, deliberate window.
+>
 > [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
 </details>
@@ -164,6 +187,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Replaces legacy RSA-2048 and DSA host keys with modern elliptic-curve keys that resist classical attacks.**
 >
 > RSA-2048 is considered safe today but requires much larger keys than elliptic-curve alternatives for equivalent security. DSA is limited to 1024 bits by its standard and is vulnerable to catastrophic key recovery if the random nonce is ever reused — a problem that has bitten real implementations. Ed25519 provides ~128-bit security with a 32-byte key and constant-time operations that resist timing attacks. The old key files are removed to prevent clients from accidentally negotiating the weaker algorithms.
+>
+> **Configurable:** `ssh_modern_host_keys_only` (default `true`). Disabling generates and offers a 3072-bit RSA host key alongside Ed25519/ECDSA for legacy client compatibility (DSA remains unsupported by modern OpenSSH regardless) — a 🚨 DANGER-level escape hatch; use only to interoperate with a client that cannot negotiate Ed25519/ECDSA.
 >
 > [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
@@ -176,6 +201,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > CBC-mode ciphers like AES-128-CBC are vulnerable to padding oracle attacks (BEAST, Lucky13, POODLE) because the server's error response when decryption fails leaks information about the plaintext. AEAD ciphers (ChaCha20-Poly1305, AES-256-GCM) encrypt and authenticate in a single step with no padding to oracle. Similarly, MAC-then-Encrypt MACs (hmac-sha2-256 without -etm) authenticate plaintext, which leaks timing information; Encrypt-then-MAC (-etm variants) authenticate ciphertext, eliminating this leak entirely.
 >
+> **Configurable:** `ssh_restrict_algorithms` (default `true`). Disabling falls back to OpenSSH's compiled-in default algorithm lists for the installed version — a 🚨 DANGER-level escape hatch; use only to interoperate with a legacy client/appliance.
+>
 > [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
 </details>
@@ -186,6 +213,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Prevents a compromised server from using your forwarded agent to authenticate to other machines.**
 >
 > SSH agent forwarding lets a remote server ask your local SSH agent to sign authentication requests — useful for pivoting through bastion hosts. But if the server you connect to is compromised, its root user can use the forwarded agent socket to authenticate to any other server your key grants access to, for the duration of your connection. With `AllowAgentForwarding no`, the agent socket is never created on the remote side, eliminating this lateral movement path even on a fully-compromised host.
+>
+> **Configurable:** `ssh_disable_agent_forwarding` (default `true`). Disabling re-enables agent forwarding globally — an ⚠️ WARNING-level escape hatch; prefer scoping it to specific users/hosts via a `Match` block instead.
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
@@ -198,6 +227,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > `MaxAuthTries 3` forces an attacker to disconnect and reconnect after 3 failed attempts, generating a new audit event each time and giving fail2ban more observable events to trigger on. `MaxStartups 10:30:60` probabilistically drops new unauthenticated connections once 10 are already open (30% chance, rising to 100% at 60), preventing resource exhaustion from parallel connection floods. Together they make both sequential and parallel brute-force attacks slower and louder.
 >
+> **Configurable:** `ssh_rate_limiting_enabled` (default `true`). Disabling falls back to OpenSSH's defaults (`MaxAuthTries 6`, `MaxStartups 10:30:100`) — a low-stakes ⚠️ NOTE-level escape hatch.
+>
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
 </details>
@@ -208,6 +239,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Only members of the admin group can connect via SSH — other system accounts are silently blocked.**
 >
 > Linux systems accumulate service accounts (www-data, postgres, nobody) that should never have SSH access. `AllowGroups admin` means that even if an attacker discovers a valid username for one of these accounts (via LDAP enumeration, a web app error, etc.) and somehow gets a key installed, the SSH daemon refuses the connection before authentication begins. Only accounts explicitly added to the `admin` group are reachable.
+>
+> **Configurable:** `ssh_allowgroups_enabled` (default `true`). Disabling removes the group restriction entirely (OpenSSH's unrestricted default) — an ⚠️ WARNING-level escape hatch.
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
@@ -220,6 +253,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Default SSH logging records that someone logged in but not *which key* they used. If you later discover that a developer's laptop was stolen and their key was used to access your server, you need to know which key it was to correlate the timeline. `LogLevel VERBOSE` adds the key fingerprint to every authentication event. Combined with `authorized_keys` management in this playbook, you can match the fingerprint to a named person.
 >
+> **Configurable:** `ssh_verbose_logging_enabled` (default `true`). Disabling falls back to `LogLevel INFO` (fingerprints no longer logged) — a low-stakes ⚠️ NOTE-level escape hatch.
+>
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
 </details>
@@ -230,6 +265,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Displays a legal warning before the login prompt, establishing that the system is private.**
 >
 > In many jurisdictions, prosecuting unauthorized access requires demonstrating that the system was not publicly accessible and that the intruder was warned. A pre-login banner (displayed via `/etc/issue.net` before any credentials are entered) establishes both facts in the server's own log and in any session recording. It is a low-effort legal prerequisite for the cases where you need to involve law enforcement.
+>
+> **Configurable:** `ssh_login_banner_enabled` (default `true`). Disabling sets `Banner none`, so sshd no longer displays the warning before the login prompt — a low-stakes ⚠️ NOTE-level escape hatch.
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 

@@ -4,4 +4,4 @@
 # SLES 15 packages may install on openSUSE Leap 15.x but are untested by
 # upstream on Leap 16.0. Enable the RHEL-style repo manually if you want to
 # attempt it; see https://documentation.wazuh.com/current/installation-guide/
-wazuh_available: false
+wazuh_agent_wazuh_available: false

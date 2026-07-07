@@ -19,7 +19,7 @@
 # any change that does not require new host key material or a PAM stack reload.
 - name: Reload sshd
   ansible.builtin.systemd:
-    name: "{{ sshd_service }}"
+    name: "{{ ssh_sshd_service }}"
     state: reloaded
   listen: Reload sshd
 
@@ -34,6 +34,6 @@
 # all authenticated sessions on it close.
 - name: Restart sshd
   ansible.builtin.systemd:
-    name: "{{ sshd_service }}"
+    name: "{{ ssh_sshd_service }}"
     state: restarted
   listen: Restart sshd

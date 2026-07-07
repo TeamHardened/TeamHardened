@@ -26,7 +26,6 @@
 - name: Configure TLS remote syslog forwarding
   when: syslog_remote_host | default('') | length > 0
   block:
-
     # -------------------------------------------------------------------------
     # Create the disk queue directory.
     # syslog-ng writes queued messages here when the remote server is
@@ -44,7 +43,7 @@
     # -------------------------------------------------------------------------
     # Deploy the CA certificate.
     # syslog-ng uses this cert to verify the remote server's TLS identity.
-    # Mode 0640 + syslog_group allows the syslog-ng daemon to read it without
+    # Mode 0640 + logging_syslog_group allows the syslog-ng daemon to read it without
     # exposing it to unprivileged users.
     # -------------------------------------------------------------------------
     - name: Deploy CA certificate for remote syslog TLS verification
@@ -52,7 +51,7 @@
         content: "{{ vault_syslog_ca_cert }}"
         dest: /etc/syslog-ng/syslog-ca.pem
         owner: root
-        group: "{{ syslog_group }}"
+        group: "{{ logging_syslog_group }}"
         mode: "0640"
       notify: Restart syslog-ng
       no_log: true
@@ -65,7 +64,7 @@
         content: "{{ vault_syslog_client_cert }}"
         dest: /etc/syslog-ng/syslog-client.pem
         owner: root
-        group: "{{ syslog_group }}"
+        group: "{{ logging_syslog_group }}"
         mode: "0640"
       notify: Restart syslog-ng
       no_log: true
@@ -76,7 +75,7 @@
         content: "{{ vault_syslog_client_key }}"
         dest: /etc/syslog-ng/syslog-client-key.pem
         owner: root
-        group: "{{ syslog_group }}"
+        group: "{{ logging_syslog_group }}"
         mode: "0600"
       notify: Restart syslog-ng
       no_log: true

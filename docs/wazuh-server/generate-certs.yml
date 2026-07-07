@@ -1,3 +1,4 @@
+---
 # Certificate generator — run this ONCE before starting the main compose stack.
 #
 # Creates TLS certificates for all three Wazuh components (Indexer, Manager,

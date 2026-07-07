@@ -1,5 +1,5 @@
 ---
 # restic is in the main repository on Debian 12 and Ubuntu 26.04.
 # No additional repository setup is required.
-restic_packages:
+backup_restic_packages:
   - restic

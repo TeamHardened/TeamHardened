@@ -54,13 +54,12 @@
           - new_port | int <= 65535
         fail_msg: "ssh_port must be between 1 and 65535. Got: {{ new_port }}"
 
-    # Load OS-family variables from the ssh role (sshd_service, sshd_config_path)
+    # Load OS-family variables from the ssh role (ssh_sshd_service, ssh_sshd_config_path)
     # so this playbook stays in sync with the role without duplicating the values.
     - name: Load OS-family variables from ssh role
       ansible.builtin.include_vars: "roles/ssh/vars/{{ ansible_os_family }}.yml"
 
   tasks:
-
     # Open the new port BEFORE modifying sshd_config. If sshd is restarted on
     # the new port before UFW permits it, the host becomes unreachable on both
     # old and new ports simultaneously. Opening first eliminates that window.
@@ -77,8 +76,8 @@
     # aborts here and leaves the original file unchanged.
     - name: Update Port directive in sshd_config
       ansible.builtin.lineinfile:
-        path: "{{ sshd_config_path }}"
-        regexp: '^Port '
+        path: "{{ ssh_sshd_config_path }}"
+        regexp: "^Port "
         line: "Port {{ new_port }}"
         validate: /usr/sbin/sshd -t -f %s
         backup: true
@@ -89,7 +88,7 @@
     # tasks continue uninterrupted.
     - name: Restart sshd to apply new port
       ansible.builtin.systemd:
-        name: "{{ sshd_service }}"
+        name: "{{ ssh_sshd_service }}"
         state: restarted
 
     # Confirm sshd is accepting connections on the new port from the Ansible

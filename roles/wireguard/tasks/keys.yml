@@ -20,12 +20,12 @@
 - name: Check whether WireGuard private key already exists
   ansible.builtin.stat:
     path: /etc/wireguard/wg0.key
-  register: _wg_key_stat
+  register: wireguard_wg_key_stat
 
 - name: Generate WireGuard private key (first run only)
   ansible.builtin.shell:
     cmd: wg genkey > /etc/wireguard/wg0.key
-  when: not _wg_key_stat.stat.exists
+  when: not wireguard_wg_key_stat.stat.exists
   changed_when: true
   # wg genkey outputs a Base64-encoded 32-byte Curve25519 private key.
   # Redirecting to the file keeps the key out of Ansible's task output.
@@ -45,26 +45,26 @@
 - name: Derive public key from private key
   ansible.builtin.shell:
     cmd: wg pubkey < /etc/wireguard/wg0.key
-  register: _wg_pubkey_cmd
+  register: wireguard_wg_pubkey_cmd
   changed_when: false
   # wg pubkey is a pure mathematical derivation — deterministic, no side effects.
   # changed_when: false because the command never modifies state.
 
 - name: Write public key to /etc/wireguard/wg0.pub
   ansible.builtin.copy:
-    content: "{{ _wg_pubkey_cmd.stdout }}\n"
+    content: "{{ wireguard_wg_pubkey_cmd.stdout }}\n"
     dest: /etc/wireguard/wg0.pub
     owner: root
     group: root
     mode: "0644"
-  # Public keys are not secret but root ownership prevents accidental modification.
+# Public keys are not secret but root ownership prevents accidental modification.
 
 # Restore SELinux file contexts after key creation so wg-quick can read the
 # key files under enforcing mode on RHEL-family systems.
 - name: Restore SELinux file contexts on /etc/wireguard after key generation (RHEL family)
   ansible.builtin.command: restorecon -Rv /etc/wireguard
-  register: _wg_restorecon_keys
-  changed_when: _wg_restorecon_keys.stdout | length > 0
+  register: wireguard_wg_restorecon_keys
+  changed_when: wireguard_wg_restorecon_keys.stdout | length > 0
   when: ansible_os_family == 'RedHat'
 
 # Slurp the private key into an in-memory fact for use by the wg0.conf template.
@@ -72,12 +72,12 @@
 - name: Read private key into memory for template rendering
   ansible.builtin.slurp:
     src: /etc/wireguard/wg0.key
-  register: _wg_privkey_raw
+  register: wireguard_wg_privkey_raw
   no_log: true
 
 - name: Set wireguard_private_key fact (ephemeral — in-memory only)
   ansible.builtin.set_fact:
-    wireguard_private_key: "{{ _wg_privkey_raw.content | b64decode | trim }}"
+    wireguard_private_key: "{{ wireguard_wg_privkey_raw.content | b64decode | trim }}"
   no_log: true
   # This fact is consumed only by configure.yml's template task.
   # It is not written to disk on the controller and is discarded when the
@@ -87,5 +87,5 @@
 # template can reference it as hostvars[hostname].wireguard_public_key.
 - name: Set wireguard_public_key fact (shared across hostvars)
   ansible.builtin.set_fact:
-    wireguard_public_key: "{{ _wg_pubkey_cmd.stdout | trim }}"
+    wireguard_public_key: "{{ wireguard_wg_pubkey_cmd.stdout | trim }}"
   # No no_log needed — public keys are not secret.

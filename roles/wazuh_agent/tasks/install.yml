@@ -24,7 +24,7 @@
 
 - name: Download Wazuh GPG signing key (Debian/Ubuntu)
   ansible.builtin.get_url:
-    url: "{{ wazuh_gpg_url }}"
+    url: "{{ wazuh_agent_wazuh_gpg_url }}"
     dest: /tmp/wazuh-public.key
     mode: "0644"
     owner: root
@@ -32,15 +32,15 @@
   when: ansible_os_family == 'Debian'
 
 - name: Dearmor Wazuh GPG key into keyring (Debian/Ubuntu)
-  ansible.builtin.shell:
-    cmd: gpg --dearmor -o "{{ wazuh_gpg_path }}" /tmp/wazuh-public.key
-    creates: "{{ wazuh_gpg_path }}"
+  ansible.builtin.command:
+    cmd: gpg --dearmor -o "{{ wazuh_agent_wazuh_gpg_path }}" /tmp/wazuh-public.key
+    creates: "{{ wazuh_agent_wazuh_gpg_path }}"
   when: ansible_os_family == 'Debian'
   # creates: makes this idempotent — skipped when the keyring file already exists.
 
 - name: Set Wazuh keyring permissions (Debian/Ubuntu)
   ansible.builtin.file:
-    path: "{{ wazuh_gpg_path }}"
+    path: "{{ wazuh_agent_wazuh_gpg_path }}"
     owner: root
     group: root
     mode: "0644"
@@ -48,7 +48,7 @@
 
 - name: Add Wazuh apt repository (Debian/Ubuntu)
   ansible.builtin.apt_repository:
-    repo: "{{ wazuh_repo_line }}"
+    repo: "{{ wazuh_agent_wazuh_repo_line }}"
     filename: wazuh
     state: present
     update_cache: true
@@ -60,7 +60,7 @@
 
 - name: Import Wazuh GPG key (RHEL/Rocky/AlmaLinux)
   ansible.builtin.rpm_key:
-    key: "{{ wazuh_gpg_url }}"
+    key: "{{ wazuh_agent_wazuh_gpg_url }}"
     state: present
   when: ansible_os_family == 'RedHat'
 
@@ -68,9 +68,9 @@
   ansible.builtin.yum_repository:
     name: wazuh
     description: Wazuh repository
-    baseurl: "{{ wazuh_rhel_baseurl }}"
+    baseurl: "{{ wazuh_agent_wazuh_rhel_baseurl }}"
     gpgcheck: true
-    gpgkey: "{{ wazuh_gpg_url }}"
+    gpgkey: "{{ wazuh_agent_wazuh_gpg_url }}"
     repo_gpgcheck: false
     enabled: true
   when: ansible_os_family == 'RedHat'
@@ -81,7 +81,7 @@
 
 - name: Install Wazuh agent package
   ansible.builtin.package:
-    name: "{{ wazuh_package }}"
+    name: "{{ wazuh_agent_wazuh_package }}"
     state: present
   # The package creates /var/ossec/ and all required directories. The agent
   # starts disabled — the configure step deploys ossec.conf and authd.pass,

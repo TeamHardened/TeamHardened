@@ -84,8 +84,8 @@
 - name: Enable knockd daemon in /etc/default/knockd (Debian/Ubuntu)
   ansible.builtin.lineinfile:
     path: /etc/default/knockd
-    regexp: '^START_KNOCKD='
-    line: 'START_KNOCKD=1'
+    regexp: "^START_KNOCKD="
+    line: "START_KNOCKD=1"
     create: false
   notify: Restart knockd
   when:

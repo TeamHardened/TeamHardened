@@ -1,6 +1,6 @@
 # Managed by Ansible — do not edit manually. Changes will be overwritten.
 # Role: ids | Template: samhain.rc.j2
-# Deployed to: {{ samhain_conf_path }}
+# Deployed to: {{ ids_samhain_conf_path }}
 #
 # Samhain HIDS configuration for {{ server_hostname }}.
 #
@@ -90,7 +90,7 @@ MailTrailer=---END SAMHAIN REPORT---
 # IMPORTANT: if the database file is compromised (attacker modifies it to match
 # their changes), Samhain will not detect the intrusion. Keep this path on a
 # read-only mount or verify its hash manually after any suspicious event.
-SetFilename={{ samhain_db_path }}
+SetFilename={{ ids_samhain_db_path }}
 
 # =============================================================================
 # [Misc] — operational settings
@@ -206,7 +206,7 @@ dir=-1/usr/local/bin
 [GrowingLogFiles]
 
 # Authentication log — SSH logins, sudo, PAM events.
-file={{ fail2ban_auth_log }}
+file={{ ids_fail2ban_auth_log }}
 
 # Audit log — kernel audit records from auditd.
 file=/var/log/audit/audit.log
@@ -247,4 +247,4 @@ dir=/var/lib/docker
 
 # Samhain's own data directory — contains the baseline database. Samhain
 # updates this file itself; self-monitoring would create spurious alerts.
-dir={{ samhain_db_dir }}
+dir={{ ids_samhain_db_dir }}

@@ -40,7 +40,7 @@
 - name: Ensure /etc/hosts has a loopback entry for this hostname
   ansible.builtin.lineinfile:
     path: /etc/hosts
-    regexp: '^127\.0\.1\.1'
+    regexp: "^127\\.0\\.1\\.1"
     line: "127.0.1.1   {{ server_hostname }}"
     state: present
 
@@ -49,9 +49,26 @@
 # correlation across hosts and complicates forensic timeline reconstruction.
 # If compliance requires local time, set server_timezone to a tz database
 # name (e.g. "America/New_York") in group_vars/all.yml .
+#
+# base_timezone_enforcement_enabled is an escape hatch for operators whose
+# provisioning pipeline (cloud-init, a golden image, another config
+# management tool) already manages /etc/localtime and would otherwise fight
+# with Ansible over ownership of this setting.
 - name: Set system timezone to {{ server_timezone }}
   community.general.timezone:
     name: "{{ server_timezone }}"
+  when: base_timezone_enforcement_enabled | bool
+
+- name: Warn that timezone enforcement is disabled
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  NOTE: base_timezone_enforcement_enabled is false — Ansible will not
+      set or verify the system timezone. Whatever timezone the host already
+      has (or ends up with via another tool) is left alone. This only
+      affects log timestamp consistency across hosts, not attack surface;
+      if you correlate logs from multiple servers, mismatched timezones can
+      make incident timelines harder to reconstruct.
+  when: not (base_timezone_enforcement_enabled | bool)
 
 - name: Manage packages
   ansible.builtin.include_tasks: packages.yml
@@ -78,6 +95,23 @@
   ansible.builtin.include_tasks: banner.yml
   tags: banner
 
+# Automatic security patching closes the window between a CVE being
+# published and it being fixed on this host. Disabling it is an escape
+# hatch for operators who run their own patch management process (e.g. a
+# staged/tested patch cadence via WSUS-equivalent tooling or a change
+# window) and don't want packages updated outside of that process.
 - name: Configure automatic security updates
   ansible.builtin.include_tasks: unattended_upgrades.yml
+  when: unattended_upgrades_enabled | bool
+  tags: unattended_upgrades
+
+- name: Warn that automatic security updates are disabled
+  ansible.builtin.debug:
+    msg: >-
+      🚨 DANGER: unattended_upgrades_enabled is false — this host will NOT
+      automatically apply security patches. Known vulnerabilities in
+      installed packages will remain exploitable until someone manually
+      runs updates. Only disable this if you have another patch management
+      process actively keeping this host current.
+  when: not (unattended_upgrades_enabled | bool)
   tags: unattended_upgrades

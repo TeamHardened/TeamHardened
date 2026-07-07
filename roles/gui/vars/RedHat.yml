@@ -13,7 +13,7 @@ gui_xfce_packages:
   - xfwm4
   - xfdesktop
   - Thunar
-  - xorg-x11-server-Xorg   # X.Org server for xrdp's Xorg backend
+  - xorg-x11-server-Xorg # X.Org server for xrdp's Xorg backend
   - dbus-x11
 
 gui_xrdp_packages:

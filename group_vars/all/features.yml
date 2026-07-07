@@ -39,176 +39,174 @@
 docker_projects_dir: /opt/docker-projects
 
 docker_projects: []
-  # - name: my-app
-  #   repo: "https://github.com/your-org/my-app.git"
-  #   branch: main
-  #   compose_file: docker-compose.yml   # relative to project dir; default: docker-compose.yml
-  #   update_enabled: true               # include in periodic auto-update cycle
-  #   rollback_wait_seconds: 30          # seconds to wait before health check
-  #   project_admins: []                 # usernames from admin_users with role: project-admin
-  #                                      # who can manage this project (restart service, edit
-  #                                      # .env and config files). Superusers have access to
-  #                                      # all projects automatically — do not list them here.
-  #                                      # e.g. [webdev, contractor1]
-  #   public_ports: []                   # e.g. [{port: 443, proto: tcp, comment: "HTTPS"}]
-  #   peer_ports: []                     # e.g. [{port: 9000, proto: tcp, comment: "Restic S3 API"}]
-  #   egress_ports: []                   # e.g. [{port: 443, proto: tcp, dest: any, comment: "HTTPS"}]
-  #
-  # Companion service examples — complete Docker Compose files, .env templates,
-  # and setup guides are in docs/ for each service listed below.
-  #
-  # ---------------------------------------------------------------------------
-  # Mattermost — self-hosted Slack alternative for webhook alerts (AGPL-3.0)
-  # See docs/mattermost/ for the full compose file and setup guide.
-  # ---------------------------------------------------------------------------
-  # - name: mattermost
-  #   repo: "https://github.com/YOUR-ORG/mattermost-compose.git"
-  #   branch: main
-  #   compose_file: docker-compose.yml
-  #   update_enabled: true
-  #   rollback_wait_seconds: 60        # DB migrations can be slow on first start
-  #   public_ports:
-  #     - { port: 80,  proto: tcp, comment: "HTTP"  }
-  #     - { port: 443, proto: tcp, comment: "HTTPS" }
-  #   peer_ports: []             # users connect via public ports above
-  #   egress_ports:
-  #     - { port: 443, proto: tcp, dest: any, comment: "HTTPS — push notifications, OAuth, link previews" }
-  #     - { port: 587, proto: tcp, dest: any, comment: "SMTP submission — email integration"               }
-  #
-  # → In webhook_targets above:
-  #     - name: "Mattermost #security-alerts"
-  #       url: "{{ vault_webhook_url_mattermost }}"
-  #       type: mattermost
-  #       alert_level: security
-  #
-  # ---------------------------------------------------------------------------
-  # MinIO — S3-compatible object storage as a Restic backup backend (AGPL-3.0)
-  # See docs/minio-backup/ for the full compose file and setup guide.
-  # ---------------------------------------------------------------------------
-  # - name: minio-backup
-  #   repo: "https://github.com/YOUR-ORG/minio-backup-compose.git"
-  #   branch: main
-  #   compose_file: docker-compose.yml
-  #   update_enabled: true
-  #   rollback_wait_seconds: 30
-  #   public_ports: []                 # never expose S3 API to the internet
-  #   peer_ports:
-  #     - { port: 9000, proto: tcp, comment: "Restic S3 API from backup clients" }
-  #   egress_ports: []                 # storage server — receives connections, needs no external egress
-  #
-  # → backup_enabled: true
-  # → backup_restic_repo: "s3:http://100.x.x.x:9000/restic-bucket"
-  #
-  # ---------------------------------------------------------------------------
-  # SFTP server — SSH file transfer as a Restic backup backend
-  # See docs/sftp-backup/ for the full compose file and setup guide.
-  # ---------------------------------------------------------------------------
-  # - name: sftp-backup
-  #   repo: "https://github.com/YOUR-ORG/sftp-backup-compose.git"
-  #   branch: main
-  #   compose_file: docker-compose.yml
-  #   update_enabled: true
-  #   rollback_wait_seconds: 15
-  #   public_ports: []
-  #   peer_ports:
-  #     - { port: 2222, proto: tcp, comment: "SFTP from backup clients" }
-  #   egress_ports: []                 # SSH server — receives connections, needs no external egress
-  #
-  # → backup_enabled: true
-  # → backup_restic_repo: "sftp:backupuser@100.x.x.x:/backups/{{ inventory_hostname }}"
-  #
-  # ---------------------------------------------------------------------------
-  # Remote syslog collector — receives TLS syslog (RFC 5425) from this host
-  # See docs/syslog-collector/ for the full compose file and setup guide.
-  # ---------------------------------------------------------------------------
-  # - name: syslog-collector
-  #   repo: "https://github.com/YOUR-ORG/syslog-collector-compose.git"
-  #   branch: main
-  #   compose_file: docker-compose.yml
-  #   update_enabled: true
-  #   rollback_wait_seconds: 15
-  #   public_ports: []
-  #   peer_ports:
-  #     - { port: 6514, proto: tcp, comment: "TLS syslog (RFC 5425) from forwarding hosts" }
-  #   egress_ports: []                 # log receiver — no outbound connections
-  #
-  # → syslog_remote_host: "100.x.x.x"   # Tailscale IP of the collector
-  # → syslog_remote_port: 6514
-  #
-  # ---------------------------------------------------------------------------
-  # Prometheus + Grafana — long-term metrics storage and multi-host dashboards
-  # See docs/monitoring-server/ for the full compose file and setup guide.
-  # ---------------------------------------------------------------------------
-  # - name: monitoring
-  #   repo: "https://github.com/YOUR-ORG/monitoring-compose.git"
-  #   branch: main
-  #   compose_file: docker-compose.yml
-  #   update_enabled: true
-  #   rollback_wait_seconds: 30
-  #   public_ports: []                 # Grafana (3000) and Prometheus (9090) via SSH tunnel
-  #   peer_ports: []             # this host scrapes others — nothing connects inbound.
-  #                                    # On monitored hosts, monitoring_prometheus_allowed_ips
-  #                                    # opens Netdata (port 19999) to this server.
-  #   egress_ports:
-  #     - { port: 19999, proto: tcp, dest: any, comment: "Netdata scrape — narrow dest to each monitored host's VPN IP in group_vars/monitoring_server/" }
-  #     - { port: 443,   proto: tcp, dest: any, comment: "Grafana plugin downloads"                                                                       }
-  #
-  # → monitoring_enabled: true
-  #
-  # ---------------------------------------------------------------------------
-  # Infisical — self-hosted secrets manager; replaces ansible-vault for teams
-  # and CI pipelines. MIT licence. See docs/infisical/ for the full compose
-  # file, Ansible integration guide, and migration steps from ansible-vault .
-  # Teams with more complex requirements (dynamic credentials, HSM backends)
-  # should evaluate HashiCorp Vault instead — see docs/infisical/README.md .
-  # ---------------------------------------------------------------------------
-  # - name: infisical
-  #   repo: "https://github.com/YOUR-ORG/infisical-compose.git"
-  #   branch: main
-  #   compose_file: docker-compose.yml
-  #   update_enabled: true
-  #   rollback_wait_seconds: 45        # PostgreSQL init takes a moment on first start
-  #   public_ports: []                 # never expose to the internet — VPN-only access
-  #   peer_ports:
-  #     - { port: 8080, proto: tcp, comment: "secrets API from app servers" }
-  #   # accepted_from_groups: [all_hosts]   # optional: restrict to e.g. [app_servers]
-  #   egress_ports:
-  #     - { port: 443, proto: tcp, dest: infisical.com, comment: "HTTPS — licence check and telemetry" }
-  #     - { port: 587, proto: tcp, dest: any,           comment: "SMTP — user invitation emails"       }
-  #
-  # → Browser access from your workstation (not a play peer): SSH tunnel
-  #   ssh -L 8080:localhost:8080 admin1@your-server.example.com
-  # → Run playbooks on any host using Infisical for secrets:
-  #   infisical run --projectId <id> --env prod -- ansible-playbook playbook.yml
-  #
-  # ---------------------------------------------------------------------------
-  # Headscale — self-hosted Tailscale coordination server (Apache 2.0)
-  # Replaces Tailscale's hosted control plane with your own instance. All
-  # Tailscale clients are unchanged; only the coordination server differs.
-  # After deploying, set tailscale_login_server below to your Headscale URL
-  # and generate a pre-auth key with: docker exec headscale headscale preauthkeys create --user <user>
-  # See docs/headscale/ for the full compose file and setup guide.
-  # ---------------------------------------------------------------------------
-  # - name: headscale
-  #   repo: "https://github.com/YOUR-ORG/headscale-compose.git"
-  #   branch: main
-  #   compose_file: docker-compose.yml
-  #   update_enabled: true
-  #   rollback_wait_seconds: 15
-  #   public_ports:
-  #     - { port: 80,  proto: tcp, comment: "HTTP (ACME challenge / redirect to HTTPS)" }
-  #     - { port: 443, proto: tcp, comment: "HTTPS — Tailscale client control plane"    }
-  #   peer_ports: []             # Tailscale clients connect via the public ports above
-  #   egress_ports:
-  #     - { port: 443, proto: tcp, dest: any, comment: "HTTPS — ACME certificate renewal (Let's Encrypt)" }
-  #
-  # → Set in features.yml after deploying:
-  #     tailscale_login_server: "https://headscale.example.com"
-  # → Manage nodes via the headscale CLI:
-  #     docker exec headscale headscale users create myuser
-  #     docker exec headscale headscale preauthkeys create --user myuser --expiration 1h
-
-
+# - name: my-app
+#   repo: "https://github.com/your-org/my-app.git"
+#   branch: main
+#   compose_file: docker-compose.yml   # relative to project dir; default: docker-compose.yml
+#   update_enabled: true               # include in periodic auto-update cycle
+#   rollback_wait_seconds: 30          # seconds to wait before health check
+#   project_admins: []                 # usernames from admin_users with role: project-admin
+#                                      # who can manage this project (restart service, edit
+#                                      # .env and config files). Superusers have access to
+#                                      # all projects automatically — do not list them here.
+#                                      # e.g. [webdev, contractor1]
+#   public_ports: []                   # e.g. [{port: 443, proto: tcp, comment: "HTTPS"}]
+#   peer_ports: []                     # e.g. [{port: 9000, proto: tcp, comment: "Restic S3 API"}]
+#   egress_ports: []                   # e.g. [{port: 443, proto: tcp, dest: any, comment: "HTTPS"}]
+#
+# Companion service examples — complete Docker Compose files, .env templates,
+# and setup guides are in docs/ for each service listed below.
+#
+# ---------------------------------------------------------------------------
+# Mattermost — self-hosted Slack alternative for webhook alerts (AGPL-3.0)
+# See docs/mattermost/ for the full compose file and setup guide.
+# ---------------------------------------------------------------------------
+# - name: mattermost
+#   repo: "https://github.com/YOUR-ORG/mattermost-compose.git"
+#   branch: main
+#   compose_file: docker-compose.yml
+#   update_enabled: true
+#   rollback_wait_seconds: 60        # DB migrations can be slow on first start
+#   public_ports:
+#     - { port: 80,  proto: tcp, comment: "HTTP"  }
+#     - { port: 443, proto: tcp, comment: "HTTPS" }
+#   peer_ports: []             # users connect via public ports above
+#   egress_ports:
+#     - { port: 443, proto: tcp, dest: any, comment: "HTTPS — push notifications, OAuth, link previews" }
+#     - { port: 587, proto: tcp, dest: any, comment: "SMTP submission — email integration"               }
+#
+# → In webhook_targets above:
+#     - name: "Mattermost #security-alerts"
+#       url: "{{ vault_webhook_url_mattermost }}"
+#       type: mattermost
+#       alert_level: security
+#
+# ---------------------------------------------------------------------------
+# MinIO — S3-compatible object storage as a Restic backup backend (AGPL-3.0)
+# See docs/minio-backup/ for the full compose file and setup guide.
+# ---------------------------------------------------------------------------
+# - name: minio-backup
+#   repo: "https://github.com/YOUR-ORG/minio-backup-compose.git"
+#   branch: main
+#   compose_file: docker-compose.yml
+#   update_enabled: true
+#   rollback_wait_seconds: 30
+#   public_ports: []                 # never expose S3 API to the internet
+#   peer_ports:
+#     - { port: 9000, proto: tcp, comment: "Restic S3 API from backup clients" }
+#   egress_ports: []                 # storage server — receives connections, needs no external egress
+#
+# → backup_enabled: true
+# → backup_restic_repo: "s3:http://100.x.x.x:9000/restic-bucket"
+#
+# ---------------------------------------------------------------------------
+# SFTP server — SSH file transfer as a Restic backup backend
+# See docs/sftp-backup/ for the full compose file and setup guide.
+# ---------------------------------------------------------------------------
+# - name: sftp-backup
+#   repo: "https://github.com/YOUR-ORG/sftp-backup-compose.git"
+#   branch: main
+#   compose_file: docker-compose.yml
+#   update_enabled: true
+#   rollback_wait_seconds: 15
+#   public_ports: []
+#   peer_ports:
+#     - { port: 2222, proto: tcp, comment: "SFTP from backup clients" }
+#   egress_ports: []                 # SSH server — receives connections, needs no external egress
+#
+# → backup_enabled: true
+# → backup_restic_repo: "sftp:backupuser@100.x.x.x:/backups/{{ inventory_hostname }}"
+#
+# ---------------------------------------------------------------------------
+# Remote syslog collector — receives TLS syslog (RFC 5425) from this host
+# See docs/syslog-collector/ for the full compose file and setup guide.
+# ---------------------------------------------------------------------------
+# - name: syslog-collector
+#   repo: "https://github.com/YOUR-ORG/syslog-collector-compose.git"
+#   branch: main
+#   compose_file: docker-compose.yml
+#   update_enabled: true
+#   rollback_wait_seconds: 15
+#   public_ports: []
+#   peer_ports:
+#     - { port: 6514, proto: tcp, comment: "TLS syslog (RFC 5425) from forwarding hosts" }
+#   egress_ports: []                 # log receiver — no outbound connections
+#
+# → syslog_remote_host: "100.x.x.x"   # Tailscale IP of the collector
+# → syslog_remote_port: 6514
+#
+# ---------------------------------------------------------------------------
+# Prometheus + Grafana — long-term metrics storage and multi-host dashboards
+# See docs/monitoring-server/ for the full compose file and setup guide.
+# ---------------------------------------------------------------------------
+# - name: monitoring
+#   repo: "https://github.com/YOUR-ORG/monitoring-compose.git"
+#   branch: main
+#   compose_file: docker-compose.yml
+#   update_enabled: true
+#   rollback_wait_seconds: 30
+#   public_ports: []                 # Grafana (3000) and Prometheus (9090) via SSH tunnel
+#   peer_ports: []             # this host scrapes others — nothing connects inbound.
+#                                    # On monitored hosts, monitoring_prometheus_allowed_ips
+#                                    # opens Netdata (port 19999) to this server.
+#   egress_ports:
+#     - { port: 19999, proto: tcp, dest: any, comment: "Netdata scrape — narrow dest to each monitored host's VPN IP in group_vars/monitoring_server/" }
+#     - { port: 443,   proto: tcp, dest: any, comment: "Grafana plugin downloads"                                                                       }
+#
+# → monitoring_enabled: true
+#
+# ---------------------------------------------------------------------------
+# Infisical — self-hosted secrets manager; replaces ansible-vault for teams
+# and CI pipelines. MIT licence. See docs/infisical/ for the full compose
+# file, Ansible integration guide, and migration steps from ansible-vault .
+# Teams with more complex requirements (dynamic credentials, HSM backends)
+# should evaluate HashiCorp Vault instead — see docs/infisical/README.md .
+# ---------------------------------------------------------------------------
+# - name: infisical
+#   repo: "https://github.com/YOUR-ORG/infisical-compose.git"
+#   branch: main
+#   compose_file: docker-compose.yml
+#   update_enabled: true
+#   rollback_wait_seconds: 45        # PostgreSQL init takes a moment on first start
+#   public_ports: []                 # never expose to the internet — VPN-only access
+#   peer_ports:
+#     - { port: 8080, proto: tcp, comment: "secrets API from app servers" }
+#   # accepted_from_groups: [all_hosts]   # optional: restrict to e.g. [app_servers]
+#   egress_ports:
+#     - { port: 443, proto: tcp, dest: infisical.com, comment: "HTTPS — licence check and telemetry" }
+#     - { port: 587, proto: tcp, dest: any,           comment: "SMTP — user invitation emails"       }
+#
+# → Browser access from your workstation (not a play peer): SSH tunnel
+#   ssh -L 8080:localhost:8080 admin1@your-server.example.com
+# → Run playbooks on any host using Infisical for secrets:
+#   infisical run --projectId <id> --env prod -- ansible-playbook playbook.yml
+#
+# ---------------------------------------------------------------------------
+# Headscale — self-hosted Tailscale coordination server (Apache 2.0)
+# Replaces Tailscale's hosted control plane with your own instance. All
+# Tailscale clients are unchanged; only the coordination server differs.
+# After deploying, set tailscale_login_server below to your Headscale URL
+# and generate a pre-auth key with: docker exec headscale headscale preauthkeys create --user <user>
+# See docs/headscale/ for the full compose file and setup guide.
+# ---------------------------------------------------------------------------
+# - name: headscale
+#   repo: "https://github.com/YOUR-ORG/headscale-compose.git"
+#   branch: main
+#   compose_file: docker-compose.yml
+#   update_enabled: true
+#   rollback_wait_seconds: 15
+#   public_ports:
+#     - { port: 80,  proto: tcp, comment: "HTTP (ACME challenge / redirect to HTTPS)" }
+#     - { port: 443, proto: tcp, comment: "HTTPS — Tailscale client control plane"    }
+#   peer_ports: []             # Tailscale clients connect via the public ports above
+#   egress_ports:
+#     - { port: 443, proto: tcp, dest: any, comment: "HTTPS — ACME certificate renewal (Let's Encrypt)" }
+#
+# → Set in features.yml after deploying:
+#     tailscale_login_server: "https://headscale.example.com"
+# → Manage nodes via the headscale CLI:
+#     docker exec headscale headscale users create myuser
+#     docker exec headscale headscale preauthkeys create --user myuser --expiration 1h
 # -----------------------------------------------------------------------------
 # Kubernetes storage replication (k8s_storage role) is an advanced feature —
 # see advanced.yml .
@@ -258,9 +256,9 @@ backup_restic_repo: ""
   #   "s3:s3.amazonaws.com/my-bucket/{{ inventory_hostname }}"
 
 backup_sources:
-  - /opt/docker-projects    # Compose project files and git repos
-  - /etc                    # System configuration
-  - /var/log                # Audit and security logs
+  - /opt/docker-projects # Compose project files and git repos
+  - /etc # System configuration
+  - /var/log # Audit and security logs
 
 # -----------------------------------------------------------------------------
 # Tailscale VPN
@@ -285,7 +283,7 @@ backup_sources:
 tailscale_enabled: false
 
 tailscale_hostname: "{{ server_hostname }}"
-tailscale_tags: []    # e.g. ["tag:server"] — must be defined in Tailscale/Headscale admin console
+tailscale_tags: [] # e.g. ["tag:server"] — must be defined in Tailscale/Headscale admin console
 
 # Coordination server URL. Leave empty to use Tailscale's default hosted server.
 # Set to your Headscale URL to use the self-hosted FOSS alternative:
@@ -336,12 +334,12 @@ wireguard_enabled: false
 #   5. Import wireguard-clients/<name>.conf on the workstation and insert the
 #      private key where indicated.
 wireguard_admin_peers: []
-  # - name: "alice-laptop"
-  #   wireguard_ip: "10.100.0.200"
-  #   public_key: "base64pubkeyhere=="
-  # - name: "bob-workstation"
-  #   wireguard_ip: "10.100.0.201"
-  #   public_key: "base64pubkeyhere=="
+# - name: "alice-laptop"
+#   wireguard_ip: "10.100.0.200"
+#   public_key: "base64pubkeyhere=="
+# - name: "bob-workstation"
+#   wireguard_ip: "10.100.0.201"
+#   public_key: "base64pubkeyhere=="
 
 # -----------------------------------------------------------------------------
 # Remote syslog forwarding (TLS)
@@ -353,8 +351,8 @@ wireguard_admin_peers: []
 # CA certificate (and optionally client cert/key for mTLS) go in
 # vault/secrets.yml . See advanced.yml for mTLS and queue options.
 # -----------------------------------------------------------------------------
-syslog_remote_host: ""    # e.g. "syslog.example.com" — leave blank to disable
-syslog_remote_port: 6514  # RFC 5425 syslog-over-TLS port
+syslog_remote_host: "" # e.g. "syslog.example.com" — leave blank to disable
+syslog_remote_port: 6514 # RFC 5425 syslog-over-TLS port
 
 # -----------------------------------------------------------------------------
 # Webhook alerts (Slack / Discord / generic HTTPS)
@@ -372,27 +370,27 @@ syslog_remote_port: 6514  # RFC 5425 syslog-over-TLS port
 webhook_enabled: false
 
 webhook_targets: []
-  # Proprietary SaaS options:
-  # - name: "Slack #security-alerts"
-  #   url: "{{ vault_webhook_url_slack }}"
-  #   type: slack
-  #   alert_level: security
-  # - name: "Discord #security"
-  #   url: "{{ vault_webhook_url_discord }}"
-  #   type: discord
-  #   alert_level: all
-  #
-  # FOSS self-hosted alternatives:
-  # - name: "Mattermost #security-alerts"   # Mattermost (AGPL) — self-hosted Slack alternative
-  #   url: "{{ vault_webhook_url_mattermost }}"
-  #   type: mattermost                       # uses Slack-compatible incoming webhook format
-  #   alert_level: security
-  #
-  # Generic HTTP endpoint (any self-hosted receiver):
-  # - name: "Internal SIEM"
-  #   url: "{{ vault_webhook_url_siem }}"
-  #   type: generic
-  #   alert_level: all
+# Proprietary SaaS options:
+# - name: "Slack #security-alerts"
+#   url: "{{ vault_webhook_url_slack }}"
+#   type: slack
+#   alert_level: security
+# - name: "Discord #security"
+#   url: "{{ vault_webhook_url_discord }}"
+#   type: discord
+#   alert_level: all
+#
+# FOSS self-hosted alternatives:
+# - name: "Mattermost #security-alerts"   # Mattermost (AGPL) — self-hosted Slack alternative
+#   url: "{{ vault_webhook_url_mattermost }}"
+#   type: mattermost                       # uses Slack-compatible incoming webhook format
+#   alert_level: security
+#
+# Generic HTTP endpoint (any self-hosted receiver):
+# - name: "Internal SIEM"
+#   url: "{{ vault_webhook_url_siem }}"
+#   type: generic
+#   alert_level: all
 
 # -----------------------------------------------------------------------------
 # SBOM scanning and CVE alerting
@@ -414,10 +412,10 @@ sbom_scan_enabled: false
 # -----------------------------------------------------------------------------
 bunkerweb_enabled: false
 
-bunkerweb_server_names: []    # ← Required when enabled. All names must resolve
-                               # to this host's public IP before first deploy.
-  # - "example.com"
-  # - "www.example.com"
+bunkerweb_server_names: [] # ← Required when enabled. All names must resolve
+# to this host's public IP before first deploy.
+# - "example.com"
+# - "www.example.com"
 
 # -----------------------------------------------------------------------------
 # Monitoring (Netdata)
@@ -435,8 +433,8 @@ monitoring_enabled: false
 # Allow an external Prometheus server to scrape this host's metrics.
 monitoring_prometheus_enabled: false
 monitoring_prometheus_allowed_ips: []
-  # - "10.0.0.5"      # monitoring server IP
-  # - "100.x.x.x"     # Tailscale IP of monitoring server (preferred)
+# - "10.0.0.5"      # monitoring server IP
+# - "100.x.x.x"     # Tailscale IP of monitoring server (preferred)
 
 # -----------------------------------------------------------------------------
 # Desktop GUI (XFCE + remote access)
@@ -448,9 +446,9 @@ monitoring_prometheus_allowed_ips: []
 # -----------------------------------------------------------------------------
 gui_enabled: false
 
-gui_remote_access: xrdp        # xrdp (recommended) | x11 | tigervnc
-gui_open_remote_port: false    # Keep false — access via SSH tunnel or Tailscale
-gui_display_manager: false     # Only for physical workstations with a local monitor
+gui_remote_access: xrdp # xrdp (recommended) | x11 | tigervnc
+gui_open_remote_port: false # Keep false — access via SSH tunnel or Tailscale
+gui_display_manager: false # Only for physical workstations with a local monitor
 
 # -----------------------------------------------------------------------------
 # Port knocking — pre-authentication barrier for SSH
@@ -477,7 +475,7 @@ gui_display_manager: false     # Only for physical workstations with a local mon
 # -----------------------------------------------------------------------------
 port_knocking_enabled: false
 
-port_knocking_sequence:    # ← CHANGE THESE before enabling
+port_knocking_sequence: # ← CHANGE THESE before enabling
   - 7000
   - 8000
   - 9000

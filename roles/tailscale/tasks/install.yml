@@ -103,9 +103,9 @@
   ansible.builtin.package:
     name: "{{ tailscale_package }}"
     state: present
-  # ansible.builtin.package is a generic module that delegates to the correct
-  # package manager (apt, dnf, zypper) based on ansible_pkg_mgr. This works
-  # because all three repos provide a package named "tailscale".
+# ansible.builtin.package is a generic module that delegates to the correct
+# package manager (apt, dnf, zypper) based on ansible_pkg_mgr. This works
+# because all three repos provide a package named "tailscale".
 
 # -----------------------------------------------------------------------------
 # Enable and start the tailscaled daemon

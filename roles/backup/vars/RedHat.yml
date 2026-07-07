@@ -5,5 +5,5 @@
 # instead — it is GPG-signed and ships as a single file, avoiding the EPEL
 # dependency entirely. Set restic_use_binary: true in group_vars/all.yml
 # (not yet implemented) to switch to that path.
-restic_packages:
+backup_restic_packages:
   - restic

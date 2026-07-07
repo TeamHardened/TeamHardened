@@ -27,10 +27,10 @@
     owner: root
     group: root
     mode: "0750"
-  # mode 0750: the config directory is readable by root and the cloudflared
-  # service account only. The config file contains the ingress rules (which
-  # enumerate internal service endpoints); restricting read access limits
-  # exposure if the system is compromised by a low-privilege user.
+# mode 0750: the config directory is readable by root and the cloudflared
+# service account only. The config file contains the ingress rules (which
+# enumerate internal service endpoints); restricting read access limits
+# exposure if the system is compromised by a low-privilege user.
 
 # -----------------------------------------------------------------------------
 # Write the ingress config

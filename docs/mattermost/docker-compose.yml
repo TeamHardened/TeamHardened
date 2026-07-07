@@ -1,3 +1,4 @@
+---
 # Mattermost Team Edition — self-hosted Slack-alternative (AGPL-3.0)
 #
 # Runs on THIS server alongside other Docker Compose projects managed by the
@@ -64,9 +65,9 @@ services:
       MM_SERVICESETTINGS_SITEURL: ${MATTERMOST_SITE_URL}
       MM_SERVICESETTINGS_LISTENADDRESS: ":8065"
       MM_BLEVESETTINGS_INDEXDIR: /mattermost/bleve-indexes
-      MM_LOGSETTINGS_ENABLEFILE: "false"    # log to stdout → docker logs
+      MM_LOGSETTINGS_ENABLEFILE: "false" # log to stdout → docker logs
     ports:
-      - "127.0.0.1:8065:8065"              # localhost only; access via SSH tunnel
+      - "127.0.0.1:8065:8065" # localhost only; access via SSH tunnel
     healthcheck:
       test: ["CMD", "curl", "-f", "http://127.0.0.1:8065/api/v4/system/ping"]
       interval: 30s

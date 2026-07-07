@@ -48,8 +48,8 @@
          + gui_tigervnc_packages
          + [gui_display_manager_package] }}
     state: absent
-    purge: true       # remove package config files from /etc alongside binaries
-    autoremove: true  # remove dependencies no longer needed by any other package
+    purge: true # remove package config files from /etc alongside binaries
+    autoremove: true # remove dependencies no longer needed by any other package
   when: ansible_os_family == 'Debian'
 
 - name: Remove GUI packages (RHEL/Rocky/AlmaLinux)
@@ -71,7 +71,7 @@
          + gui_tigervnc_packages
          + [gui_display_manager_package] }}
     state: absent
-    clean_deps: true  # remove dependencies no longer needed by any other package
+    clean_deps: true # remove dependencies no longer needed by any other package
   when: ansible_os_family == 'Suse'
 
 # Remove configuration files deployed by this role's templates.
@@ -154,7 +154,7 @@
 - name: Activate new AIDE database (non-Debian)
   ansible.builtin.command: "mv {{ _aide_db_new_path }} {{ _aide_db_path }}"
   vars:
-    _aide_db_path:     "{{ '/var/lib/aide/aide.db.gz'     if ansible_os_family == 'RedHat' else '/var/lib/aide/aide.db' }}"
+    _aide_db_path: "{{ '/var/lib/aide/aide.db.gz' if ansible_os_family == 'RedHat' else '/var/lib/aide/aide.db' }}"
     _aide_db_new_path: "{{ '/var/lib/aide/aide.db.new.gz' if ansible_os_family == 'RedHat' else '/var/lib/aide/aide.db.new' }}"
   when:
     - aide_enabled | bool

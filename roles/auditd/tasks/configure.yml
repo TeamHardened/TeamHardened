@@ -65,3 +65,129 @@
     auditctl -R {{ auditd_rules_file }}
   changed_when: false
   when: not auditd_has_augenrules | bool
+
+# =============================================================================
+# Warnings for disabled audit measures
+#
+# Every rule below is a visibility/forensic-trail toggle, not an access
+# control. Disabling one does not grant an attacker or insider any new
+# capability on the host — it removes the kernel-level record of that
+# category of activity, which is this role's entire value proposition.
+#
+# Severity convention used here:
+#   🚨 DANGER  — covers account, privilege-escalation, or SSH-key tampering,
+#                the categories most directly tied to establishing a
+#                persistent backdoor or hiding an active intrusion, plus the
+#                ruleset immutability guarantee itself.
+#   ⚠️  WARNING — more operational categories (cron, kernel modules, file
+#                deletion, container runtime) that are still important but
+#                more commonly need to be silenced for a legitimate,
+#                time-boxed operational reason (e.g. noisy CI containers).
+# =============================================================================
+
+- name: Warn that identity file monitoring is disabled
+  ansible.builtin.debug:
+    msg: >-
+      🚨 DANGER: auditd_identity_file_monitoring_enabled is false — writes to
+      /etc/passwd, /etc/shadow, /etc/group, and /etc/gshadow will NOT be
+      recorded. Account creation, password hash changes, and privileged group
+      membership edits — the standard first steps of establishing persistence
+      after a compromise — will leave no audit trail. This does not stop
+      those changes from happening, it only removes the forensic record of
+      them. Only disable this for a specific, understood reason.
+  when: not (auditd_identity_file_monitoring_enabled | default(true) | bool)
+
+- name: Warn that privilege escalation logging is disabled
+  ansible.builtin.debug:
+    msg: >-
+      🚨 DANGER: auditd_privilege_escalation_logging_enabled is false —
+      commands executed via sudo (auid>=1000 escalating to euid=0) will NOT
+      be recorded at the kernel level. Sudo itself still enforces who may
+      escalate; this only removes the record of what was run after
+      escalating. Only disable this for a specific, understood reason.
+  when: not (auditd_privilege_escalation_logging_enabled | default(true) | bool)
+
+- name: Warn that root command timeline logging is disabled
+  ansible.builtin.debug:
+    msg: >-
+      🚨 DANGER: auditd_root_command_logging_enabled is false — execve()
+      calls made as euid=0 will NOT be recorded at the kernel level. Root can
+      already run any command regardless of this setting; disabling it only
+      means that after a root-level compromise there is no forensic timeline
+      of what the attacker ran, even after shell history is cleared. Only
+      disable this for a specific, understood reason.
+  when: not (auditd_root_command_logging_enabled | default(true) | bool)
+
+- name: Warn that SSH and sudoers file monitoring is disabled
+  ansible.builtin.debug:
+    msg: >-
+      🚨 DANGER: auditd_ssh_sudoers_monitoring_enabled is false — writes to
+      /etc/ssh/sshd_config, /etc/ssh/sshd_config.d/, /etc/ssh/, /etc/sudoers,
+      and /etc/sudoers.d/ will NOT be recorded. These are the primary files
+      attackers modify to install a persistent SSH or sudo backdoor. Nothing
+      about who can edit these files changes — only the forensic record of
+      edits disappears. Only disable this for a specific, understood reason.
+  when: not (auditd_ssh_sudoers_monitoring_enabled | default(true) | bool)
+
+- name: Warn that cron and systemd timer monitoring is disabled
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: auditd_cron_monitoring_enabled is false — changes to
+      cron directories, crontab, /var/spool/cron/, and
+      /etc/systemd/system/ timer units will NOT be recorded. Cron/timer jobs
+      are one of the most common attacker persistence mechanisms; disabling
+      this removes the record of such a job being installed (it does not
+      stop the job from being installed). Only disable this for a specific,
+      understood reason.
+  when: not (auditd_cron_monitoring_enabled | default(true) | bool)
+
+- name: Warn that kernel module loading monitoring is disabled
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: auditd_kernel_module_monitoring_enabled is false —
+      insmod/modprobe execution and init_module/finit_module/delete_module
+      syscalls will NOT be recorded. A rootkit loaded as a kernel module can
+      hide itself from userspace tools soon after loading; this record is
+      often the only signal captured before that happens. This does not
+      control whether modules can be loaded (that's the MAC policy and
+      kernel lockdown mode's job), only whether the load is recorded. Only
+      disable this for a specific, understood reason.
+  when: not (auditd_kernel_module_monitoring_enabled | default(true) | bool)
+
+- name: Warn that file deletion monitoring by privileged users is disabled
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: auditd_file_deletion_monitoring_enabled is false —
+      unlink/unlinkat/rename/renameat syscalls by interactive users
+      (auid>=1000) and root (auid=0) will NOT be recorded. Post-attack
+      cleanup — deleting tools, logs, and modified files — is one of the
+      most useful signals in forensic investigations; disabling this removes
+      that record. It does not stop anyone who could already delete a file
+      from deleting it. Only disable this for a specific, understood reason.
+  when: not (auditd_file_deletion_monitoring_enabled | default(true) | bool)
+
+- name: Warn that container runtime monitoring is disabled
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: auditd_container_runtime_monitoring_enabled is false — the
+      docker.sock/containerd.sock, runtime data directory, config, and
+      management binary watches for this host's container_mode will NOT be
+      recorded. Access to that socket is root-equivalent over every
+      container on the host; disabling this only removes the record of who
+      used it, it does not change who has access to it. Only disable this
+      for a specific, understood reason.
+  when: not (auditd_container_runtime_monitoring_enabled | default(true) | bool)
+
+- name: Warn that audit rule immutability is disabled
+  ansible.builtin.debug:
+    msg: >-
+      🚨 DANGER: auditd_immutable_enabled is false — the rendered ruleset
+      requests "-e 1" instead of "-e 2" on the next rule load/reboot, so
+      root will be able to modify or clear the audit rules without rebooting
+      first. This removes this role's headline guarantee: that an attacker
+      who achieves root cannot silence the audit trail without a visible
+      reboot. This is intended ONLY as a short-lived escape hatch for
+      interactively iterating on rules; if it is still false the next time
+      you read this message, confirm that was intentional and time-boxed,
+      then re-enable it.
+  when: not (auditd_immutable_enabled | default(true) | bool)

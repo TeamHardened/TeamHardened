@@ -5,45 +5,45 @@
 
 # --- fail2ban ----------------------------------------------------------------
 # fail2ban is available in the standard openSUSE repos.
-fail2ban_package: fail2ban
-fail2ban_service: fail2ban
+ids_fail2ban_package: fail2ban
+ids_fail2ban_service: fail2ban
 # On SUSE, PAM/SSH events are written to /var/log/secure, consistent with
 # RHEL-family behaviour. On Debian/Ubuntu the equivalent is /var/log/auth.log.
-fail2ban_auth_log: /var/log/secure
+ids_fail2ban_auth_log: /var/log/secure
 
 # --- Snort -------------------------------------------------------------------
 # Snort availability on openSUSE Leap 16.0 is uncertain — it may be in
 # the Security OBS repo but is not in the standard distribution repos.
 # Skipping avoids a hard failure. Enable by adding the OBS security repo
-# and setting snort_available: true in host_vars/ or group_vars/.
-snort_package: snort
-snort_service: snort
-snort_conf_dir: /etc/snort
-snort_conf_path: /etc/snort/snort.conf
-snort_rules_dir: /etc/snort/rules
-snort_log_dir: /var/log/snort
-snort_available: false    # Check OBS security repo for availability
+# and setting ids_snort_available: true in host_vars/ or group_vars/.
+ids_snort_package: snort
+ids_snort_service: snort
+ids_snort_conf_dir: /etc/snort
+ids_snort_conf_path: /etc/snort/snort.conf
+ids_snort_rules_dir: /etc/snort/rules
+ids_snort_log_dir: /var/log/snort
+ids_snort_available: false # Check OBS security repo for availability
 
 # --- PSAD --------------------------------------------------------------------
 # PSAD is not in the standard openSUSE repos. It may be available via OBS.
-# Check https://build.opensuse.org and set psad_available: true if you add
+# Check https://build.opensuse.org and set ids_psad_available: true if you add
 # the OBS repo manually.
-psad_package: psad
-psad_service: psad
-psad_conf_path: /etc/psad/psad.conf
-psad_log_path: /var/log/psad.log
-psad_available: false     # Not in standard openSUSE Leap repos
+ids_psad_package: psad
+ids_psad_service: psad
+ids_psad_conf_path: /etc/psad/psad.conf
+ids_psad_log_path: /var/log/psad.log
+ids_psad_available: false # Not in standard openSUSE Leap repos
 # On SUSE, iptables rules are typically managed via /etc/sysconfig/iptables.
-iptables_rules_v4_path: /etc/sysconfig/iptables
-iptables_persist_package: iptables
+ids_iptables_rules_v4_path: /etc/sysconfig/iptables
+ids_iptables_persist_package: iptables
 
 # --- Samhain -----------------------------------------------------------------
 # Samhain may be available via OBS (https://build.opensuse.org) under the
 # security repository. Check availability for your specific Leap version.
-# Set samhain_available: true if you add the OBS security repo.
-samhain_package: samhain
-samhain_service: samhain
-samhain_conf_path: /etc/samhain/samhainrc
-samhain_db_dir: /var/lib/samhain
-samhain_db_path: /var/lib/samhain/samhain_file
-samhain_available: false  # Check OBS security repo for availability
+# Set ids_samhain_available: true if you add the OBS security repo.
+ids_samhain_package: samhain
+ids_samhain_service: samhain
+ids_samhain_conf_path: /etc/samhain/samhainrc
+ids_samhain_db_dir: /var/lib/samhain
+ids_samhain_db_path: /var/lib/samhain/samhain_file
+ids_samhain_available: false # Check OBS security repo for availability

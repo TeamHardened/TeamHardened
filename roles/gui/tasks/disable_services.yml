@@ -30,11 +30,14 @@
 # on the system. Servers do not generate meaningful audio; the PulseAudio
 # daemon and socket consume resources and present an unnecessary D-Bus surface.
 - name: Disable PulseAudio globally (servers do not need audio)
-  ansible.builtin.command:
-    cmd: systemctl --global disable pulseaudio.service pulseaudio.socket
-  register: pulse_disable
-  # changed_when: command ran without a "not found" result
-  changed_when: pulse_disable.rc == 0
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: false
+    scope: global
+  loop:
+    - pulseaudio.service
+    - pulseaudio.socket
+  # A missing unit is not an error — it just means PulseAudio isn't installed.
   failed_when: false
 
 # gvfs (GNOME Virtual File System) auto-mounts removable media, SMB shares,
@@ -43,15 +46,16 @@
 # risk: a malicious filesystem image could be crafted to exploit gvfs or any
 # library it uses during mount. The user-session gvfs daemons are disabled here.
 - name: Disable gvfs user-session daemons globally
-  ansible.builtin.command:
-    cmd: >-
-      systemctl --global disable
-      gvfs-daemon.service
-      gvfs-metadata.service
-      gvfs-udisks2-volume-monitor.service
-      gvfs-mtp-volume-monitor.service
-  register: gvfs_disable
-  changed_when: gvfs_disable.rc == 0
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: false
+    scope: global
+  loop:
+    - gvfs-daemon.service
+    - gvfs-metadata.service
+    - gvfs-udisks2-volume-monitor.service
+    - gvfs-mtp-volume-monitor.service
+  # A missing unit is not an error — it just means gvfs isn't installed.
   failed_when: false
 
 # NetworkManager: installing a DE on some distros (especially RHEL-family via

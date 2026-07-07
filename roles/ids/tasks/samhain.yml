@@ -20,20 +20,20 @@
 #   - Login events (new logins are correlated against expected accounts)
 #   - Running processes (unexpected daemons may be rootkits or malware)
 #
-# Note: samhain_available is set per-distribution in vars/*.yml. This task file
-# is only included when samhain_available is true (Debian/Ubuntu).
+# Note: ids_samhain_available is set per-distribution in vars/*.yml. This task file
+# is only included when ids_samhain_available is true (Debian/Ubuntu).
 # =============================================================================
 
 - name: Install Samhain
   ansible.builtin.package:
-    name: "{{ samhain_package }}"
+    name: "{{ ids_samhain_package }}"
     state: present
 
 # Ensure the Samhain configuration directory exists. On some distros the
 # package creates /etc/samhain/; on others it uses /etc/samhainrc directly.
 - name: Ensure Samhain configuration directory exists
   ansible.builtin.file:
-    path: "{{ samhain_conf_path | dirname }}"
+    path: "{{ ids_samhain_conf_path | dirname }}"
     state: directory
     owner: root
     group: root
@@ -45,7 +45,7 @@
 # changes will evade detection.
 - name: Ensure Samhain database directory exists
   ansible.builtin.file:
-    path: "{{ samhain_db_dir }}"
+    path: "{{ ids_samhain_db_dir }}"
     state: directory
     owner: root
     group: root
@@ -59,11 +59,11 @@
 - name: Deploy Samhain configuration
   ansible.builtin.template:
     src: samhain.rc.j2
-    dest: "{{ samhain_conf_path }}"
+    dest: "{{ ids_samhain_conf_path }}"
     owner: root
     group: root
-    mode: "0640"    # 0640 — config references database path and mail address;
-                    # restrict to root only
+    mode: "0640" # 0640 — config references database path and mail address;
+  # restrict to root only
   notify: Restart samhain
 
 # Check whether the Samhain baseline database already exists before attempting
@@ -72,8 +72,8 @@
 # This is an idempotency-critical check.
 - name: Check whether Samhain baseline database exists
   ansible.builtin.stat:
-    path: "{{ samhain_db_path }}"
-  register: samhain_db
+    path: "{{ ids_samhain_db_path }}"
+  register: ids_samhain_db
 
 # Initialise the Samhain database on first install. This can take several
 # minutes on a fully populated filesystem. The `creates:` argument makes the
@@ -84,15 +84,15 @@
 # Initialising after a compromise would baseline the attacker's files as legitimate.
 - name: Initialise Samhain baseline database (first run only)
   ansible.builtin.command: samhain -t init
-  when: not samhain_db.stat.exists
-  changed_when: true    # Database creation is a meaningful state change
+  when: not ids_samhain_db.stat.exists
+  changed_when: true # Database creation is a meaningful state change
   # failed_when: false — initialisation may emit warnings on some distros
   # (e.g., unreadable kernel files) but still produce a usable database.
   failed_when: false
 
 - name: Enable and start Samhain
   ansible.builtin.service:
-    name: "{{ samhain_service }}"
+    name: "{{ ids_samhain_service }}"
     state: started
     enabled: true
   # Samhain may not ship a fully functional systemd unit on all distributions.

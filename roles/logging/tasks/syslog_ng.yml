@@ -17,7 +17,7 @@
 
 - name: Install syslog-ng
   ansible.builtin.package:
-    name: "{{ syslog_ng_package }}"
+    name: "{{ logging_syslog_ng_package }}"
     state: present
 
 # Stop rsyslog before removing it to avoid a brief window where both daemons
@@ -80,12 +80,12 @@
     dest: /etc/syslog-ng/syslog-ng.conf
     owner: root
     group: root
-    mode: "0640"    # 0640 — cert path references are in here; not world-readable
+    mode: "0640" # 0640 — cert path references are in here; not world-readable
   notify: Restart syslog-ng
 
 - name: Enable and start syslog-ng
   ansible.builtin.systemd:
-    name: "{{ syslog_ng_service }}"
+    name: "{{ logging_syslog_ng_service }}"
     state: started
     enabled: true
     daemon_reload: true

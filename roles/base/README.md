@@ -141,7 +141,12 @@ All variables are set in `group_vars/all.yml`:
 |----------|---------|-------------|
 | `server_hostname` | `server.example.com` | FQDN to set on the system |
 | `server_timezone` | `UTC` | tz database timezone name |
+| `base_timezone_enforcement_enabled` | `true` | Whether Ansible sets/enforces `server_timezone`. Disable only if another tool (cloud-init, golden image) already owns this setting |
 | `sysctl_hardening` | `true` | Enable/disable kernel sysctl hardening |
+| `base_remove_insecure_packages` | `true` | Whether to remove legacy cleartext-credential packages (telnet, ftp, rsh, NIS). Disable only for a specific, understood legacy dependency |
+| `base_disable_unused_services` | `true` | Master switch for stopping/disabling the services listed in `base_disable_services`. Disable only if this host genuinely needs one of them |
+| `pam_password_quality_enabled` | `true` | Whether to enforce the local password quality policy via `pwquality.conf`. Disable only if password quality is already enforced elsewhere |
+| `unattended_upgrades_enabled` | `true` | Whether to configure and run automatic security updates. Disable only if another patch management process handles this host |
 | `unattended_upgrades_email` | `{{ alert_email }}` | Where to send update notifications |
 | `unattended_upgrades_reboot` | `false` | Auto-reboot after kernel updates |
 | `unattended_upgrades_reboot_time` | `04:00` | Time to reboot if enabled |
@@ -165,6 +170,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Keeps all log timestamps in UTC so events correlate correctly across hosts and DST transitions never create log gaps.**
 >
 > Daylight saving time transitions create a 1-hour window where log timestamps repeat (fall-back) or skip (spring-forward). If you are correlating logs from multiple servers during a security incident and they use different timezones, events appear out of order or missing. Keeping all servers in UTC eliminates these gaps and makes cross-host forensic timelines unambiguous.
+>
+> Configurable via `base_timezone_enforcement_enabled` (default `true`).
 
 </details>
 
@@ -174,6 +181,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Removes telnet, FTP, rsh, and NIS packages that transmit credentials in cleartext.**
 >
 > Legacy protocols like telnet, FTP, and rsh were designed before encryption was standard — they send your username, password, and all data in plaintext that anyone on the same network can read with a packet sniffer. There is no situation on a modern server where these should be installed. Removing the packages prevents them from being accidentally started or exploited via a vulnerability in a daemon you didn't know was there.
+>
+> Configurable via `base_remove_insecure_packages` (default `true`).
 
 </details>
 
@@ -359,6 +368,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Stops and disables daemons not required for this server's role to reduce the attack surface.**
 >
 > Every running service is a potential attack surface — an unpatched vulnerability in a daemon you don't need is just as dangerous as one you do. The `base` role stops and disables services like Bluetooth, CUPS (printing), and avahi (mDNS discovery) that have no place on a headless server. Fewer running processes means fewer things that can be exploited.
+>
+> Configurable via `base_disable_unused_services` (default `true`); the list of affected services is `base_disable_services`.
 
 </details>
 
@@ -368,6 +379,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Requires strong passwords for any local authentication, preventing weak passwords on service or backup accounts.**
 >
 > While SSH password authentication is disabled, local passwords still matter — for sudo prompts, console access, and service accounts. The `pam_pwquality` module enforces a minimum of 12 characters with mixed case, digits, and symbols; rejects passwords containing the username; checks against a dictionary of common words; and requires 8 different characters from any previous password. This prevents trivially-guessable passwords on accounts that have local shell access.
+>
+> Configurable via `pam_password_quality_enabled` (default `true`).
 >
 > [Read more 🡽](https://github.com/libpwquality/libpwquality)
 
@@ -379,6 +392,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Applies security patches daily without manual intervention to minimize the window of vulnerability.**
 >
 > The time between a CVE being published and an attacker having a working exploit is shrinking — sometimes measured in hours. Waiting for a weekly patch window leaves systems exposed. This playbook enables unattended-upgrades (Debian/Ubuntu), dnf-automatic (RHEL), or a zypper-based systemd timer (openSUSE) to apply security advisories daily, with email confirmation of what was patched. Only security packages are updated automatically; major version changes require a manual run.
+>
+> Configurable via `unattended_upgrades_enabled` (default `true`).
 >
 > [Read more 🡽](https://wiki.debian.org/UnattendedUpgrades)
 

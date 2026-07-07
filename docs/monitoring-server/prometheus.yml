@@ -1,3 +1,4 @@
+---
 # Prometheus configuration for scraping Netdata agents.
 #
 # Edit NETDATA_TARGETS below to list the hostname or IP of each host running
@@ -11,7 +12,7 @@ global:
   # 10-second scrape interval matches Netdata's default chart update frequency
   # well while keeping Prometheus storage manageable. Netdata itself samples
   # at 1-second resolution internally; going below 10s here rarely adds value.
-  scrape_interval:     10s
+  scrape_interval: 10s
   evaluation_interval: 10s
 
   # Attach these labels to every time series scraped by this Prometheus instance.
@@ -35,7 +36,6 @@ global:
 # Scrape targets
 # ---------------------------------------------------------------------------
 scrape_configs:
-
   # Netdata — one entry per monitored host.
   # Netdata exposes a Prometheus-compatible endpoint at /api/v1/allmetrics.
   # The `source` param controls which metrics are included:
@@ -44,12 +44,12 @@ scrape_configs:
   # "as collected" is recommended: Grafana dashboards designed for Netdata
   # expect the native metric names and units.
   - job_name: netdata
-    honor_labels: true    # preserve Netdata's own chart/dimension label names
+    honor_labels: true # preserve Netdata's own chart/dimension label names
     metrics_path: /api/v1/allmetrics
     params:
-      format:  [prometheus]
-      source:  [as collected]
-      help:    [yes]        # include HELP and TYPE comments in the exposition
+      format: [prometheus]
+      source: [as collected]
+      help: [yes] # include HELP and TYPE comments in the exposition
 
     # Scrape timeout shorter than the interval to avoid overlapping scrapes
     # when a host is slow to respond.
@@ -62,15 +62,15 @@ scrape_configs:
     # -------------------------------------------------------------------------
     static_configs:
       - targets:
-          - "YOUR_HOST_IP_OR_HOSTNAME:19999"   # <-- replace this
+          - "YOUR_HOST_IP_OR_HOSTNAME:19999" # <-- replace this
         labels:
-          instance: my-server                  # <-- human-readable name for Grafana
+          instance: my-server # <-- human-readable name for Grafana
 
-      # Additional hosts (uncomment and repeat as needed):
-      # - targets:
-      #     - "192.168.1.20:19999"
-      #   labels:
-      #     instance: second-server
+    # Additional hosts (uncomment and repeat as needed):
+    # - targets:
+    #     - "192.168.1.20:19999"
+    #   labels:
+    #     instance: second-server
 
     # Relabel rules clean up Netdata-specific label noise before storage.
     # These preserve the chart and family labels that Netdata Grafana dashboards
@@ -78,4 +78,4 @@ scrape_configs:
     metric_relabel_configs:
       - source_labels: [__name__]
         regex: "netdata_.*"
-        action: keep        # only keep netdata_* metrics from this job
+        action: keep # only keep netdata_* metrics from this job

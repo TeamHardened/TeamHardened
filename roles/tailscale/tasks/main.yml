@@ -95,11 +95,11 @@
     interface: tailscale0
     direction: in
     comment: "Tailscale VPN — WireGuard-encrypted, identity-verified by Tailscale"
-  # Only devices enrolled in your tailnet can send traffic on tailscale0.
-  # Tailscale's coordination server issues node keys; packets from unknown keys
-  # are silently dropped by the WireGuard kernel module before they even reach
-  # UFW. This UFW rule exists to let that already-authenticated traffic through,
-  # not to perform its own access control.
+# Only devices enrolled in your tailnet can send traffic on tailscale0.
+# Tailscale's coordination server issues node keys; packets from unknown keys
+# are silently dropped by the WireGuard kernel module before they even reach
+# UFW. This UFW rule exists to let that already-authenticated traffic through,
+# not to perform its own access control.
 
 # -----------------------------------------------------------------------------
 # Firewall: allow the WireGuard UDP port
@@ -118,9 +118,9 @@
     port: "41641"
     proto: udp
     comment: "Tailscale WireGuard tunnel — enables direct peer connections (avoids DERP relay)"
-  # WireGuard ignores packets from unknown peers (those lacking a valid node key)
-  # at the protocol level. This rule does not expose any service — it only allows
-  # Tailscale's WireGuard handshakes to reach the kernel module.
+# WireGuard ignores packets from unknown peers (those lacking a valid node key)
+# at the protocol level. This rule does not expose any service — it only allows
+# Tailscale's WireGuard handshakes to reach the kernel module.
 
 # -----------------------------------------------------------------------------
 # Informational: remind the operator about Tailscale SSH setup

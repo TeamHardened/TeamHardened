@@ -16,7 +16,7 @@
 # -----------------------------------------------------------------------------
 # Server identity
 # -----------------------------------------------------------------------------
-server_hostname: "server.example.com"   # ← CHANGE THIS
+server_hostname: "server.example.com" # ← CHANGE THIS
 
 # UTC is strongly recommended for servers — DST transitions create 1-hour log
 # gaps that break cross-host forensic timelines. Only change for compliance
@@ -85,40 +85,40 @@ admin_group: admins
 docker_projects_group: docker-projects
 
 # Next available UID: 1002
-admin_users:                            # ← CHANGE THIS
+admin_users: # ← CHANGE THIS
   - name: admin1
     uid: 1001
     comment: "Primary Administrator"
     added: "YYYY-MM-DD"
     suspended:
-    email: "admin1@example.com"         # ← CHANGE THIS
+    email: "admin1@example.com" # ← CHANGE THIS
     alert_level: all
     ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... admin1@workstation"
-  # - name: admin2
-  #   uid: 1002
-  #   role: superuser                      # optional — superuser is the default
-  #   comment: "Secondary Administrator"
-  #   added: "YYYY-MM-DD"
-  #   suspended:
-  #   email: "admin2@example.com"
-  #   alert_level: security
-  #   ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... admin2@workstation"
-  # - name: webdev
-  #   uid: 1004
-  #   role: project-admin                  # scoped — can only manage assigned projects
-  #   comment: "Web Developer"
-  #   added: "YYYY-MM-DD"
-  #   suspended:
-  #   email: "webdev@example.com"
-  #   alert_level: security
-  #   ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... webdev@workstation"
-  # - name: former-admin
-  #   uid: 1003
-  #   comment: "Former Administrator"
-  #   added: "YYYY-MM-DD"
-  #   suspended: "2026-04-01"
-  #   email: "former-admin@example.com"
-  #   ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... former@workstation"
+# - name: admin2
+#   uid: 1002
+#   role: superuser                      # optional — superuser is the default
+#   comment: "Secondary Administrator"
+#   added: "YYYY-MM-DD"
+#   suspended:
+#   email: "admin2@example.com"
+#   alert_level: security
+#   ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... admin2@workstation"
+# - name: webdev
+#   uid: 1004
+#   role: project-admin                  # scoped — can only manage assigned projects
+#   comment: "Web Developer"
+#   added: "YYYY-MM-DD"
+#   suspended:
+#   email: "webdev@example.com"
+#   alert_level: security
+#   ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... webdev@workstation"
+# - name: former-admin
+#   uid: 1003
+#   comment: "Former Administrator"
+#   added: "YYYY-MM-DD"
+#   suspended: "2026-04-01"
+#   email: "former-admin@example.com"
+#   ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... former@workstation"
 
 # -----------------------------------------------------------------------------
 # Security alert email
@@ -130,15 +130,15 @@ admin_users:                            # ← CHANGE THIS
 #
 # Providers: gmail | outlook | fastmail | protonmail | custom
 # -----------------------------------------------------------------------------
-from_email: "server@example.com"        # ← CHANGE THIS — must match SMTP provider rules
+from_email: "server@example.com" # ← CHANGE THIS — must match SMTP provider rules
 alert_email_subject_prefix: "[SERVER]"
 
-alert_smtp_provider: custom   # gmail | outlook | fastmail | protonmail | custom
+alert_smtp_provider: custom # gmail | outlook | fastmail | protonmail | custom
 
 # Custom SMTP relay (only used when alert_smtp_provider: custom)
-alert_smtp_host: ""           # e.g. "smtp.your-isp.com"
+alert_smtp_host: "" # e.g. "smtp.your-isp.com"
 alert_smtp_port: 587
-alert_smtp_tls: starttls      # starttls | ssl | none
+alert_smtp_tls: starttls # starttls | ssl | none
 
 # -----------------------------------------------------------------------------
 # Container mode
@@ -150,7 +150,7 @@ alert_smtp_tls: starttls      # starttls | ssl | none
 #
 # For CI/CD: ansible-playbook playbook.yml -e container_mode=compose
 # -----------------------------------------------------------------------------
-container_mode: compose    # compose | kubernetes | none
+container_mode: compose # compose | kubernetes | none
 
 # -----------------------------------------------------------------------------
 # fail2ban — workstation IP allowlist
@@ -159,8 +159,8 @@ container_mode: compose    # compose | kubernetes | none
 # SSH attempts from your own machine (wrong key, typo) can trigger a ban and
 # lock you out — especially dangerous right after hardening is first applied.
 # -----------------------------------------------------------------------------
-fail2ban_ignoreip: "127.0.0.1/8 ::1"   # ← ADD YOUR WORKSTATION IP
-                                         # e.g. "127.0.0.1/8 ::1 203.0.113.5"
+fail2ban_ignoreip: "127.0.0.1/8 ::1" # ← ADD YOUR WORKSTATION IP
+# e.g. "127.0.0.1/8 ::1 203.0.113.5"
 
 # -----------------------------------------------------------------------------
 # Inbound firewall ports — publicly reachable services

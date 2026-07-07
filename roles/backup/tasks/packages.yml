@@ -14,7 +14,7 @@
 
 - name: Install restic (Debian/Ubuntu)
   ansible.builtin.apt:
-    name: "{{ restic_packages }}"
+    name: "{{ backup_restic_packages }}"
     state: present
   when: ansible_os_family == 'Debian'
 
@@ -29,7 +29,7 @@
 
 - name: Install restic (RHEL/Rocky/AlmaLinux)
   ansible.builtin.dnf:
-    name: "{{ restic_packages }}"
+    name: "{{ backup_restic_packages }}"
     state: present
   when: ansible_os_family == 'RedHat'
 
@@ -37,7 +37,7 @@
 
 - name: Install restic (SUSE/openSUSE)
   community.general.zypper:
-    name: "{{ restic_packages }}"
+    name: "{{ backup_restic_packages }}"
     state: present
   when: ansible_os_family == 'Suse'
 

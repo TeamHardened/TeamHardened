@@ -8,7 +8,7 @@ docker_packages:
   - docker-ce-cli
   - containerd.io
   - docker-buildx-plugin
-  - docker-compose-plugin    # Installed for all modes; compose plugin is ~15 MB
+  - docker-compose-plugin # Installed for all modes; compose plugin is ~15 MB
                               # and avoids a re-run if container_mode changes later
 
 docker_old_packages:
@@ -17,7 +17,7 @@ docker_old_packages:
   - docker.io
   - containerd
   - runc
-  - docker-compose            # Old standalone binary replaced by the plugin
+  - docker-compose # Old standalone binary replaced by the plugin
 
 # URL of Docker's APT repository for this distribution.
 # ansible_distribution_release (e.g. "noble", "bookworm") selects the

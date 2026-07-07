@@ -1,5 +1,5 @@
 ---
 # restic is in the main OSS repository on openSUSE Leap.
 # No additional repository setup is required.
-restic_packages:
+backup_restic_packages:
   - restic

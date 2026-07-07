@@ -88,12 +88,17 @@
 # The shell task is idempotent via `creates:`. It dearmors the ASCII-armored
 # GPG key into binary format that apt's signed-by= directive expects.
 - name: Add Docker GPG key (Debian/Ubuntu)
+  # set -o pipefail: without it, a failed curl (network error, bad URL) would
+  # be masked by gpg succeeding on empty input, leaving a corrupt keyring.
+  # Requires bash — dash (Debian's /bin/sh) does not support pipefail.
   ansible.builtin.shell: |
+    set -o pipefail
     install -m 0755 -d /etc/apt/keyrings
     curl -fsSL {{ docker_gpg_url }} | gpg --dearmor -o {{ docker_gpg_path }}
     chmod a+r {{ docker_gpg_path }}
   args:
     creates: "{{ docker_gpg_path }}"
+    executable: /bin/bash
   when: ansible_os_family == 'Debian'
 
 # The repo entry pins downloads to Docker's signed repository for this
@@ -181,6 +186,49 @@
     validate: "python3 -c \"import json; json.load(open('%s'))\""
   notify: Restart Docker
 
+# The daemon.json template bundles several independent hardening settings.
+# Each of the three below can be relaxed individually for compatibility —
+# the file is still deployed and still valid JSON either way; only the
+# affected key is omitted, letting Docker fall back to its own default.
+
+- name: Warn that no-new-privileges is disabled
+  ansible.builtin.debug:
+    msg: >-
+      🚨 DANGER: docker_no_new_privileges_enabled is false — containers on
+      this host can use setuid/setgid binaries and file capabilities to
+      gain additional Linux capabilities beyond what they started with.
+      This significantly widens the container-breakout / host privilege-
+      escalation attack surface. Only disable this if a legacy image
+      genuinely requires setuid tooling (e.g. ping, sudo, mount) inside
+      the container.
+  when: not (docker_no_new_privileges_enabled | bool)
+
+- name: Warn that inter-container communication (ICC) is enabled
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: docker_disable_icc is false — containers on the default
+      bridge network can reach each other without an explicit named
+      network. A compromised container can more easily move laterally to
+      other containers on the same host. This is a lower-severity risk
+      than host-level privilege escalation, but still worth avoiding —
+      prefer defining explicit Docker networks for containers that need to
+      talk to each other instead of leaving ICC enabled host-wide.
+  when: not (docker_disable_icc | bool)
+
+- name: Warn that Docker daemon hardening (umbrella) is disabled
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: docker_daemon_hardening_enabled is false — the
+      userland-proxy setting is left at Docker's default (enabled), so
+      port-forwarding for published container ports is handled by a
+      root-owned docker-proxy userspace process instead of kernel NAT
+      rules. This increases the root-process attack surface slightly.
+      Only disable this if you need the userland proxy for hairpin NAT
+      (a container reaching its own published port via the host's
+      external IP) on kernels/network setups where kernel NAT alone
+      doesn't support that.
+  when: not (docker_daemon_hardening_enabled | bool)
+
 # =============================================================================
 # Enable Docker and set up groups
 # =============================================================================
@@ -208,7 +256,7 @@
     name: "{{ item.name }}"
     groups: docker
     append: true
-  loop: "{{ _superusers | default(admin_users) }}"
+  loop: "{{ users_superusers | default(admin_users) }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -221,12 +269,12 @@
     name: "{{ item.name }}"
     groups: docker
     append: true
-  loop: "{{ _project_admins | default([]) }}"
+  loop: "{{ users_project_admins | default([]) }}"
   loop_control:
     label: "{{ item.name }}"
   when:
     - unsafe_dev_server | default(false) | bool
-    - _project_admins | default([]) | length > 0
+    - users_project_admins | default([]) | length > 0
 
 # =============================================================================
 # Mode-specific configuration

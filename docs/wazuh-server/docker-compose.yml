@@ -1,3 +1,4 @@
+---
 # Wazuh SIEM — single-node stack: Manager + Indexer + Dashboard
 #
 # Runs on a SEPARATE dedicated machine (monitoring_server or log_server group).
@@ -136,9 +137,9 @@ services:
       # These two ports must be reachable from all managed hosts.
       # If using Tailscale/WireGuard, open them only to VPN peers (more secure).
       # If not using a VPN, restrict these to your server IPs in the host firewall.
-      - "1514:1514"                 # Agent event channel
-      - "1515:1515"                 # Agent enrollment (authd)
-      - "127.0.0.1:55000:55000"    # API — localhost only; SSH tunnel to use
+      - "1514:1514" # Agent event channel
+      - "1515:1515" # Agent enrollment (authd)
+      - "127.0.0.1:55000:55000" # API — localhost only; SSH tunnel to use
     networks:
       - wazuh-net
     depends_on:

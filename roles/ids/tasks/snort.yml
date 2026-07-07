@@ -14,13 +14,13 @@
 # Snort runs in passive detection mode (not inline blocking). It observes
 # traffic and alerts; blocking is handled by fail2ban and PSAD.
 #
-# Note: snort_available is set per-distribution in vars/*.yml. This task file
-# is only included when snort_available is true (Debian/Ubuntu).
+# Note: ids_snort_available is set per-distribution in vars/*.yml. This task file
+# is only included when ids_snort_available is true (Debian/Ubuntu).
 # =============================================================================
 
 - name: Install Snort
   ansible.builtin.package:
-    name: "{{ snort_package }}"
+    name: "{{ ids_snort_package }}"
     state: present
   environment:
     # DEBIAN_FRONTEND=noninteractive suppresses debconf prompts during
@@ -37,13 +37,13 @@
     # ansible_default_ipv4.interface is populated by the gather_facts step.
     # It is the interface associated with the default route — the one that
     # handles internet-bound traffic and is therefore the right one to inspect.
-    _snort_iface: >-
+    ids_snort_iface: >-
       {{ snort_interface if snort_interface | length > 0
          else ansible_default_ipv4.interface }}
 
 - name: Create Snort log directory
   ansible.builtin.file:
-    path: "{{ snort_log_dir }}"
+    path: "{{ ids_snort_log_dir }}"
     state: directory
     # snort drops privileges to the 'snort' user after startup. The log
     # directory must be writable by that user so alerts are recorded.
@@ -53,7 +53,7 @@
 
 - name: Create Snort rules directory
   ansible.builtin.file:
-    path: "{{ snort_rules_dir }}"
+    path: "{{ ids_snort_rules_dir }}"
     state: directory
     owner: root
     group: root
@@ -63,7 +63,7 @@
 # failing on a missing file. Operators add site-specific rules here.
 - name: Create Snort local rules file (placeholder)
   ansible.builtin.copy:
-    dest: "{{ snort_rules_dir }}/local.rules"
+    dest: "{{ ids_snort_rules_dir }}/local.rules"
     content: |
       # Snort local rules — add site-specific detection rules here.
       # Format: action protocol src src_port direction dst dst_port (options)
@@ -72,8 +72,8 @@
     owner: root
     group: root
     mode: "0644"
-    force: false    # Do not overwrite if the file already exists — the operator
-                    # may have added custom rules
+    force: false # Do not overwrite if the file already exists — the operator
+# may have added custom rules
 
 # Deploy the Snort configuration template. snort.conf is the master
 # configuration file: it sets HOME_NET, loads preprocessors and rules,
@@ -81,7 +81,7 @@
 - name: Deploy Snort configuration
   ansible.builtin.template:
     src: snort.conf.j2
-    dest: "{{ snort_conf_path }}"
+    dest: "{{ ids_snort_conf_path }}"
     owner: root
     group: root
     mode: "0640"
@@ -109,7 +109,7 @@
 
 - name: Enable and start Snort
   ansible.builtin.systemd:
-    name: "{{ snort_service }}"
+    name: "{{ ids_snort_service }}"
     state: started
     enabled: true
     daemon_reload: true

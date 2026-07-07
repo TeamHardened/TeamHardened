@@ -36,7 +36,7 @@
 
 - name: Enable and start Wazuh agent service
   ansible.builtin.systemd:
-    name: "{{ wazuh_service }}"
+    name: "{{ wazuh_agent_wazuh_service }}"
     state: started
     enabled: true
     daemon_reload: true

@@ -5,9 +5,9 @@
 # Update this file with exact pins (e.g. "==9.5.1") once you know what
 # ansible-galaxy resolves to on your control machine.
 collections:
-  - name: community.general   # zypper, ufw, acl modules
+  - name: community.general # zypper, ufw, acl modules
     version: ">=8.0.0"
-  - name: community.docker    # docker_compose and docker_container modules
+  - name: community.docker # docker_compose and docker_container modules
     version: ">=3.0.0"
-  - name: ansible.posix       # acl, sysctl modules
+  - name: ansible.posix # acl, sysctl modules
     version: ">=1.5.0"

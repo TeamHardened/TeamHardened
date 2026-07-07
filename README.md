@@ -322,8 +322,8 @@ Every hardening measure is documented next to the role that implements it: each 
 
 The [base](roles/base/README.md) role reduces the attack surface before any service is deployed: kernel sysctl hardening that randomizes memory layout and hides kernel internals, network-stack protections against spoofing and floods, removal of insecure protocols and unused services, strong local password rules, and daily automatic security updates. 
 
-✓ [UTC timezone enforcement](roles/base/README.md#utc-timezone-enforcement)<br>
-✓ [Insecure protocol removal](roles/base/README.md#insecure-protocol-removal)<br>
+☑ [UTC timezone enforcement](roles/base/README.md#utc-timezone-enforcement)<br>
+☑ [Insecure protocol removal](roles/base/README.md#insecure-protocol-removal)<br>
 ☑ [ASLR — full address space randomization](roles/base/README.md#aslr--full-address-space-randomization)<br>
 ☑ [Kernel pointer hiding](roles/base/README.md#kernel-pointer-hiding)<br>
 ☑ [dmesg restriction](roles/base/README.md#dmesg-restriction)<br>
@@ -340,24 +340,24 @@ The [base](roles/base/README.md) role reduces the attack surface before any serv
 ☑ [Source route rejection](roles/base/README.md#source-route-rejection)<br>
 ☑ [Martian packet logging](roles/base/README.md#martian-packet-logging)<br>
 ☑ [Smurf amplification prevention](roles/base/README.md#smurf-amplification-prevention)<br>
-✓ [Unused service disabling](roles/base/README.md#unused-service-disabling)<br>
-✓ [PAM password quality enforcement](roles/base/README.md#pam-password-quality-enforcement)<br>
-✓ [Automatic OS security updates](roles/base/README.md#automatic-os-security-updates)
+☑ [Unused service disabling](roles/base/README.md#unused-service-disabling)<br>
+☑ [PAM password quality enforcement](roles/base/README.md#pam-password-quality-enforcement)<br>
+☑ [Automatic OS security updates](roles/base/README.md#automatic-os-security-updates)
 
 ### SSH hardening
 
 The [ssh](roles/ssh/README.md) role locks down the one service that must face the network: mandatory two-factor authentication, modern cryptography only, and strict connection and login restrictions. 
 
-✓ [Public key + TOTP two-factor authentication](roles/ssh/README.md#public-key--totp-two-factor-authentication)<br>
-✓ [Password authentication disabled](roles/ssh/README.md#password-authentication-disabled)<br>
-✓ [Root login disabled](roles/ssh/README.md#root-login-disabled)<br>
-✓ [Ed25519 and ECDSA-384 host keys only](roles/ssh/README.md#ed25519-and-ecdsa-384-host-keys-only)<br>
-✓ [Restricted cipher, MAC, and key-exchange suite](roles/ssh/README.md#restricted-cipher-mac-and-key-exchange-suite)<br>
-✓ [SSH agent forwarding disabled](roles/ssh/README.md#ssh-agent-forwarding-disabled)<br>
-✓ [MaxAuthTries and MaxStartups rate limiting](roles/ssh/README.md#maxauthtries-and-maxstartups-rate-limiting)<br>
-✓ [AllowGroups restriction](roles/ssh/README.md#allowgroups-restriction)<br>
-✓ [Verbose SSH logging with key fingerprints](roles/ssh/README.md#verbose-ssh-logging-with-key-fingerprints)<br>
-✓ [Pre-login warning banner](roles/ssh/README.md#pre-login-warning-banner)
+☑ [Public key + TOTP two-factor authentication](roles/ssh/README.md#public-key--totp-two-factor-authentication)<br>
+☑ [Password authentication disabled](roles/ssh/README.md#password-authentication-disabled)<br>
+☑ [Root login disabled](roles/ssh/README.md#root-login-disabled)<br>
+☑ [Ed25519 and ECDSA-384 host keys only](roles/ssh/README.md#ed25519-and-ecdsa-384-host-keys-only)<br>
+☑ [Restricted cipher, MAC, and key-exchange suite](roles/ssh/README.md#restricted-cipher-mac-and-key-exchange-suite)<br>
+☑ [SSH agent forwarding disabled](roles/ssh/README.md#ssh-agent-forwarding-disabled)<br>
+☑ [MaxAuthTries and MaxStartups rate limiting](roles/ssh/README.md#maxauthtries-and-maxstartups-rate-limiting)<br>
+☑ [AllowGroups restriction](roles/ssh/README.md#allowgroups-restriction)<br>
+☑ [Verbose SSH logging with key fingerprints](roles/ssh/README.md#verbose-ssh-logging-with-key-fingerprints)<br>
+☑ [Pre-login warning banner](roles/ssh/README.md#pre-login-warning-banner)
 
 ### User and account management
 
@@ -366,10 +366,10 @@ The [users](roles/users/README.md) role makes every action attributable to a nam
 Users can be assigned the project-admin role to delegate the limited restart, configuration, and alert access needed for specific projects they oversee without granting system-wide sudo or Docker socket access. To develop projects within security contexts, non-production machines can be designated as [dev servers](roles/users/README.md#dev-server-relaxed-access) (`unsafe_dev_server=true`) allowing these limitations to be deliberately relaxed for build-and-test work.
 
 ✓ [Named admin accounts with fixed UIDs](roles/users/README.md#named-admin-accounts-with-fixed-uids)<br>
-✓ [Exclusive authorized_keys management](roles/users/README.md#exclusive-authorized_keys-management)<br>
+☑ [Exclusive authorized_keys management](roles/users/README.md#exclusive-authorized_keys-management)<br>
 ✓ [Account suspension procedure](roles/users/README.md#account-suspension-procedure)<br>
-✓ [Root password locked](roles/users/README.md#root-password-locked)<br>
-✓ [sudo I/O session logging](roles/users/README.md#sudo-io-session-logging)<br>
+☑ [Root password locked](roles/users/README.md#root-password-locked)<br>
+☑ [sudo I/O session logging](roles/users/README.md#sudo-io-session-logging)<br>
 ☐ [Project-admin least-privilege access](roles/users/README.md#project-admin-least-privilege-access)<br>
 ☐ [Dev server relaxed access (unsafe_dev_server)](roles/users/README.md#dev-server-relaxed-access)
 
@@ -381,27 +381,27 @@ The [firewall](roles/firewall/README.md) role builds a default-deny UFW ruleset 
 
 ✓ [Default-deny inbound policy](roles/firewall/README.md#default-deny-inbound-policy)<br>
 ☑ [SSH rate limiting](roles/firewall/README.md#ssh-rate-limiting)<br>
-✓ [Public port whitelist](roles/firewall/README.md#public-port-whitelist)<br>
-✓ [Peer-to-peer port restriction](roles/firewall/README.md#peer-to-peer-port-restriction)<br>
-✓ [Explicit port blocking](roles/firewall/README.md#explicit-port-blocking)<br>
+☑ [Public port whitelist](roles/firewall/README.md#public-port-whitelist)<br>
+☑ [Peer-to-peer port restriction](roles/firewall/README.md#peer-to-peer-port-restriction)<br>
+☑ [Explicit port blocking](roles/firewall/README.md#explicit-port-blocking)<br>
 ☐ [Egress filtering](roles/firewall/README.md#egress-filtering)<br>
 ☐ [Container egress restriction](roles/firewall/README.md#container-egress-restriction)<br>
-✓ [UFW logging enabled](roles/firewall/README.md#ufw-logging-enabled)
+☑ [UFW logging enabled](roles/firewall/README.md#ufw-logging-enabled)
 
 ### Audit logging
 
 The [auditd](roles/auditd/README.md) role records security-relevant events at the kernel level, where a compromised application cannot suppress them: identity file changes, privilege escalation, root commands, persistence attempts, and container runtime access — with the ruleset locked immutable so even root cannot silence the trail without a reboot. 
 
-✓ [Identity file monitoring](roles/auditd/README.md#identity-file-monitoring)<br>
-✓ [Privilege escalation logging](roles/auditd/README.md#privilege-escalation-logging)<br>
-✓ [Root command timeline](roles/auditd/README.md#root-command-timeline)<br>
-✓ [SSH and sudoers file monitoring](roles/auditd/README.md#ssh-and-sudoers-file-monitoring)<br>
-✓ [Authorized key injection detection](roles/auditd/README.md#authorized-key-injection-detection)<br>
-✓ [Cron and systemd timer monitoring](roles/auditd/README.md#cron-and-systemd-timer-monitoring)<br>
-✓ [Kernel module loading monitoring](roles/auditd/README.md#kernel-module-loading-monitoring)<br>
-✓ [File deletion monitoring by privileged users](roles/auditd/README.md#file-deletion-monitoring-by-privileged-users)<br>
-✓ [Container runtime monitoring (mode-aware)](roles/auditd/README.md#container-runtime-monitoring-mode-aware)<br>
-✓ [Audit rule immutability (-e 2)](roles/auditd/README.md#audit-rule-immutability--e-2)
+☑ [Identity file monitoring](roles/auditd/README.md#identity-file-monitoring)<br>
+☑ [Privilege escalation logging](roles/auditd/README.md#privilege-escalation-logging)<br>
+☑ [Root command timeline](roles/auditd/README.md#root-command-timeline)<br>
+☑ [SSH and sudoers file monitoring](roles/auditd/README.md#ssh-and-sudoers-file-monitoring)<br>
+☑ [Authorized key injection detection](roles/auditd/README.md#authorized-key-injection-detection)<br>
+☑ [Cron and systemd timer monitoring](roles/auditd/README.md#cron-and-systemd-timer-monitoring)<br>
+☑ [Kernel module loading monitoring](roles/auditd/README.md#kernel-module-loading-monitoring)<br>
+☑ [File deletion monitoring by privileged users](roles/auditd/README.md#file-deletion-monitoring-by-privileged-users)<br>
+☑ [Container runtime monitoring (mode-aware)](roles/auditd/README.md#container-runtime-monitoring-mode-aware)<br>
+☑ [Audit rule immutability (-e 2)](roles/auditd/README.md#audit-rule-immutability--e-2)
 
 ### Intrusion detection
 
@@ -433,7 +433,7 @@ The [security_scanning](roles/security_scanning/README.md) role schedules five i
 
 The [docker](roles/docker/README.md) role hardens the Docker daemon itself (no-new-privileges, disabled inter-container communication), and the [sbom_scan](roles/sbom_scan/README.md) role generates a weekly Software Bill of Materials for every running container with immediate alerts for CRITICAL/HIGH CVEs.
 
-✓ [Docker daemon hardening](roles/docker/README.md#docker-daemon-hardening)<br>
+☑ [Docker daemon hardening](roles/docker/README.md#docker-daemon-hardening)<br>
 ☐ [Weekly SBOM CVE scan — running Docker containers](roles/sbom_scan/README.md#weekly-sbom-cve-scan--running-docker-containers)<br>
 ☐ [Weekly SBOM CVE scan — Kubernetes cluster services](roles/sbom_scan/README.md#weekly-sbom-cve-scan--kubernetes-cluster-services)<br>
 ☐ [CRITICAL/HIGH CVE immediate alert](roles/sbom_scan/README.md#criticalhigh-cve-immediate-alert)
@@ -454,7 +454,7 @@ The [logging](roles/logging/README.md) role forwards logs off-host over TLS, ret
 ☐ [Remote syslog over TLS](roles/logging/README.md#remote-syslog-over-tls)<br>
 ☑ [Logwatch daily email digest](roles/logging/README.md#logwatch-daily-email-digest)<br>
 ☑ [One year of local log retention](roles/logging/README.md#one-year-of-local-log-retention)<br>
-✓ [Nullmailer outbound SMTP relay](roles/nullmailer/README.md#nullmailer-outbound-smtp-relay)<br>
+☑ [Nullmailer outbound SMTP relay](roles/nullmailer/README.md#nullmailer-outbound-smtp-relay)<br>
 ☐ [Webhook alerts to Slack, Discord, or Mattermost](roles/webhook/README.md#webhook-alerts-to-slack-discord-or-mattermost)
 
 ### VPN and private access

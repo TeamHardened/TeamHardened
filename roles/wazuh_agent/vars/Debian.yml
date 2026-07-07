@@ -1,17 +1,17 @@
 ---
-wazuh_available: true
+wazuh_agent_wazuh_available: true
 
-wazuh_gpg_url: "https://packages.wazuh.com/key/GPG-KEY-WAZUH"
-wazuh_gpg_path: "/usr/share/keyrings/wazuh-archive-keyring.gpg"
-wazuh_repo_line: >-
-  deb [signed-by={{ wazuh_gpg_path }}]
+wazuh_agent_wazuh_gpg_url: "https://packages.wazuh.com/key/GPG-KEY-WAZUH"
+wazuh_agent_wazuh_gpg_path: "/usr/share/keyrings/wazuh-archive-keyring.gpg"
+wazuh_agent_wazuh_repo_line: >-
+  deb [signed-by={{ wazuh_agent_wazuh_gpg_path }}]
   https://packages.wazuh.com/4.x/apt
   stable main
 
-wazuh_package: wazuh-agent
-wazuh_service: wazuh-agent
+wazuh_agent_wazuh_package: wazuh-agent
+wazuh_agent_wazuh_service: wazuh-agent
 
 # Auth log path differs between distros; Wazuh collects this for authentication
 # events (SSH logins, sudo, PAM) and feeds them into its detection rules.
-wazuh_auth_log: /var/log/auth.log
-wazuh_package_log: /var/log/dpkg.log
+wazuh_agent_wazuh_auth_log: /var/log/auth.log
+wazuh_agent_wazuh_package_log: /var/log/dpkg.log

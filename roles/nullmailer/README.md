@@ -195,6 +195,7 @@ cat /etc/nullmailer/remotes
 
 | Variable | Default | Description |
 |---|---|---|
+| `nullmailer_enabled` | `true` | Master switch for this role. When `false`, nullmailer is not installed/configured and every other role's alert email (auditd, fail2ban, ClamAV/AIDE/Lynis, sbom_scan, etc.) silently has nowhere to go — see [Security measures in detail](#security-measures-in-detail) below before disabling. |
 | `alert_smtp_provider` | `gmail` | SMTP provider: `gmail`, `outlook`, `fastmail`, `protonmail`, `custom` |
 | `alert_email` | — | Destination address for all alerts |
 | `from_email` | — | Sender address in outgoing mail headers |
@@ -212,3 +213,5 @@ cat /etc/nullmailer/remotes
 **Routes all local alert mail through an external provider so alerts survive a local mail-server compromise or outage.**
 
 Many security tools (auditd, AIDE, fail2ban, cron) deliver alerts by sending local email to root. Without an outbound SMTP relay, this mail never leaves the server. Nullmailer forwards all local mail to a configured SMTP provider (Gmail, Mailgun, Proton Mail Bridge, or any SMTP server), with disk queuing for retry when the provider is temporarily unreachable. Alerts route through an external channel that the compromised host cannot intercept.
+
+**`nullmailer_enabled` (default `true`) — optional, enabled by default.** Unlike most other mandatory measures in this playbook, turning this off is not a direct security *weakening* in the "attacker gains access" sense — nullmailer doesn't close or open any attack surface by itself, it only carries mail off the box. The real cost is operational: it is the delivery mechanism that every other role's alerting depends on. Concretely, `auditd` (audit rule triggers), `ids` (fail2ban ban notifications and digests), `security_scanning` (ClamAV, AIDE integrity violations, Lynis findings, logwatch digests), and `sbom_scan` (CVE findings from `cve-scan.sh`) all pipe their output to the local `mail` command with the expectation that nullmailer relays it out. Set `nullmailer_enabled: false` only if you already have an alternative alerting path in place, such as the `webhook` role (`webhook_enabled: true`) forwarding syslog events to Slack/Discord/HTTP, or your own log-shipping pipeline — otherwise every one of those tools keeps firing but you lose all visibility into it, which delays detection of real incidents.

@@ -26,7 +26,7 @@
   hosts: all
   become: true
   vars_files:
-    - vault/secrets.yml    # ansible-vault encrypted — run with --ask-vault-pass
+    - vault/secrets.yml # ansible-vault encrypted — run with --ask-vault-pass
 
   pre_tasks:
     # Verify the target is a supported distribution before doing anything.
@@ -34,8 +34,7 @@
     - name: Verify supported distribution
       ansible.builtin.assert:
         that:
-          - ansible_distribution in ['Rocky', 'AlmaLinux', 'Debian', 'Ubuntu']
-            or ansible_os_family == 'Suse'
+          - ansible_distribution in ['Rocky', 'AlmaLinux', 'Debian', 'Ubuntu'] or ansible_os_family == 'Suse'
         fail_msg: >-
           Unsupported distribution: {{ ansible_distribution }}.
           Supported: Rocky Linux, AlmaLinux (RHEL family),
@@ -77,7 +76,7 @@
     # itself as "server.example.com" in SMTP headers and audit logs.
     - name: Prompt for server_hostname if still set to placeholder
       ansible.builtin.pause:
-        prompt: |
+        prompt: |2
 
           server_hostname is still set to "server.example.com".
 
@@ -117,7 +116,7 @@
 
     - name: Confirm or change alert_email_subject_prefix
       ansible.builtin.pause:
-        prompt: |
+        prompt: |2
 
           alert_email_subject_prefix is still set to the default "[SERVER]".
 
@@ -144,7 +143,7 @@
     # Press Enter to accept UTC without changing anything.
     - name: Confirm or change server_timezone
       ansible.builtin.pause:
-        prompt: |
+        prompt: |2
 
           server_timezone is set to "UTC".
 
@@ -181,8 +180,8 @@
         - _quickstart_untouched
         - _timezone_input is defined
         - _timezone_input.user_input | trim | length > 0
-      # Only validate when the operator entered a non-empty value. UTC itself
-      # always satisfies the pattern — this assert only fires on typed input.
+    # Only validate when the operator entered a non-empty value. UTC itself
+    # always satisfies the pattern — this assert only fires on typed input.
 
     # from_email appears in the SMTP envelope From header. Many providers reject
     # or silently discard mail whose From address does not match the authenticated
@@ -210,7 +209,7 @@
 
     - name: Prompt for from_email if still set to placeholder
       ansible.builtin.pause:
-        prompt: |
+        prompt: |2
 
           from_email is still set to "server@example.com".
 
@@ -239,8 +238,7 @@
              else (_suggested_from_email | default(''))  }}
       when:
         - from_email == "server@example.com"
-        - (_from_email_input.user_input | default('') | trim | length > 0)
-          or (_suggested_from_email | default('') | length > 0)
+        - (_from_email_input.user_input | default('') | trim | length > 0) or (_suggested_from_email | default('') | length > 0)
 
     - name: Validate from_email contains an @ sign
       ansible.builtin.assert:
@@ -255,7 +253,7 @@
     # or confirms custom and provides relay details.
     - name: Prompt for alert_smtp_provider if still set to default
       ansible.builtin.pause:
-        prompt: |
+        prompt: |2
 
           alert_smtp_provider is set to "custom". Choose your SMTP provider.
 
@@ -313,7 +311,7 @@
 
     - name: Prompt for alert_smtp_host (custom provider)
       ansible.builtin.pause:
-        prompt: |
+        prompt: |2
 
           alert_smtp_provider is "custom". Enter your SMTP relay hostname.
 
@@ -341,7 +339,7 @@
 
     - name: Prompt for alert_smtp_port (custom provider)
       ansible.builtin.pause:
-        prompt: |
+        prompt: |2
 
           Enter SMTP port for {{ alert_smtp_host }}.
 
@@ -372,7 +370,7 @@
 
     - name: Prompt for alert_smtp_tls (custom provider)
       ansible.builtin.pause:
-        prompt: |
+        prompt: |2
 
           Enter TLS mode for {{ alert_smtp_host }}:{{ alert_smtp_port }}.
 
@@ -413,7 +411,7 @@
 
     - name: "Prompt for Unix username — admin1 (uid {{ item.uid }})"
       ansible.builtin.pause:
-        prompt: |
+        prompt: |2
 
           Admin user uid={{ item.uid }} still has the placeholder name "admin1".
 
@@ -488,7 +486,7 @@
     # account is worse than a slightly awkward setup step.
     - name: "Prompt for SSH public key — {{ item.name }}"
       ansible.builtin.pause:
-        prompt: |
+        prompt: |2
 
           No valid SSH public key is set for admin user "{{ item.name }}".
 
@@ -576,7 +574,7 @@
 
     - name: "Prompt for alert email — {{ item.name }}"
       ansible.builtin.pause:
-        prompt: |
+        prompt: |2
 
           Admin "{{ item.name }}" still has the placeholder email "{{ item.email }}".
 
@@ -747,7 +745,7 @@
     # explicit choice. Press Enter to accept compose, or type another mode.
     - name: Prompt for container_mode if still set to default
       ansible.builtin.pause:
-        prompt: |
+        prompt: |2
 
           container_mode is set to "compose". Confirm this or choose another.
 
@@ -836,7 +834,7 @@
 
     - name: Prompt to add controller IP to fail2ban_ignoreip
       ansible.builtin.pause:
-        prompt: |
+        prompt: |2
 
           Your workstation IP ({{ _controller_ip }}) is not in fail2ban_ignoreip.
 

@@ -93,6 +93,14 @@
 ## auditing reads would generate enormous noise.
 ## =============================================================================
 
+## auditd_identity_file_monitoring_enabled gates VISIBILITY only — it does not
+## change who can write to these files (that's filesystem permissions' job).
+## Disabling it means account creation, password hash changes, and group
+## membership edits happen with no forensic trail, but nothing new becomes
+## possible on the host that wasn't already possible. Default true: a
+## compromised or insider-modified account database is one of the highest-
+## value persistence mechanisms an attacker can plant.
+{% if auditd_identity_file_monitoring_enabled | default(true) %}
 ## User account database — any write here could add or modify an account
 -w /etc/passwd    -p wa -k identity
 
@@ -104,13 +112,22 @@
 
 ## Shadow group file — group passwords and restricted group membership
 -w /etc/gshadow   -p wa -k identity
+{% endif %}
 
+## auditd_ssh_sudoers_monitoring_enabled also gates the sudoers watch below
+## (it is the same flag used for the SSH config watches in Section 3, since
+## both cover "primary backdoor/persistence targets" as one measure). This is
+## a visibility toggle: disabling it does not stop anyone authorized to edit
+## sudoers from doing so, it only removes the record of who did and when.
+{% if auditd_ssh_sudoers_monitoring_enabled | default(true) %}
 ## Sudo configuration — granting sudo access is a common persistence mechanism
 -w /etc/sudoers     -p wa -k sudoers
 -w /etc/sudoers.d/  -p wa -k sudoers
+{% endif %}
 
 ## PAM security configuration — PAM controls authentication policy; changes
 ## here can bypass password requirements or enable backdoor authentication
+## (not independently toggleable — not one of the role's documented measures)
 -w /etc/pam.d/    -p wa -k pam
 -w /etc/security/ -p wa -k pam
 
@@ -128,9 +145,17 @@
 ## from normal file operations.
 ## =============================================================================
 
+## Same flag as the sudoers watch in Section 2 — this is a visibility toggle
+## covering both "SSH and sudoers file monitoring" and "authorized key
+## injection detection" (the latter has no separate rule; it is detected by
+## the -w /etc/ssh/ watch below plus per-user authorized_keys watches added
+## by the users role). Disabling this does not weaken SSH or sudo access
+## control in any way — it only removes the audit trail of who changed them.
+{% if auditd_ssh_sudoers_monitoring_enabled | default(true) %}
 -w /etc/ssh/sshd_config     -p wa -k sshd-config
 -w /etc/ssh/sshd_config.d/  -p wa -k sshd-config
 -w /etc/ssh/                -p wa -k sshd-config
+{% endif %}
 
 ## =============================================================================
 ## Section 4: Sudo and su execution
@@ -167,13 +192,26 @@
 ## This combination specifically identifies commands run via sudo by admins.
 ## =============================================================================
 
+## Root command timeline. Visibility only — root can already run any command
+## whether or not this rule is active; disabling it just means those commands
+## leave no kernel-level record once shell history is cleared. Default true:
+## without this, a root-level compromise reconstructs to guesswork.
+{% if auditd_root_command_logging_enabled | default(true) %}
 ## Every execve() (program execution) made as root
 -a always,exit -F arch=b64 -F euid=0 -S execve -k root-commands
 -a always,exit -F arch=b32 -F euid=0 -S execve -k root-commands
+{% endif %}
 
+## Privilege escalation logging. Visibility only — sudo already governs who
+## can escalate (see the sudoers watches in Section 2); this rule does not
+## grant or restrict escalation, it records commands run after escalating.
+## Default true: sudo-mediated escalation is the most common privileged
+## action on a hardened server and the one most valuable to have a record of.
+{% if auditd_privilege_escalation_logging_enabled | default(true) %}
 ## Every execve() made via sudo (normal user → root escalation)
 -a always,exit -F arch=b64 -F auid>=1000 -F euid=0 -S execve -k privileged-commands
 -a always,exit -F arch=b32 -F auid>=1000 -F euid=0 -S execve -k privileged-commands
+{% endif %}
 
 ## =============================================================================
 ## Section 6: Privileged binary access
@@ -257,6 +295,11 @@
 ##     (e.g., from a compiled exploit that calls init_module() directly)
 ## =============================================================================
 
+## Visibility only — this does not stop a module from loading (that's the MAC
+## policy and kernel lockdown mode's job), it only stops the load from going
+## unrecorded. Default true: post-boot module loads are a strong rootkit
+## indicator and this is often the only signal before the module hides itself.
+{% if auditd_kernel_module_monitoring_enabled | default(true) %}
 -w /sbin/insmod    -p x -k kernel-module
 -w /sbin/rmmod     -p x -k kernel-module
 -w /sbin/modprobe  -p x -k kernel-module
@@ -268,6 +311,7 @@
 ## delete_module: unload a kernel module
 -a always,exit -F arch=b64 -S init_module -S finit_module -S delete_module -k kernel-module
 -a always,exit -F arch=b32 -S init_module -S finit_module -S delete_module -k kernel-module
+{% endif %}
 
 ## =============================================================================
 ## Section 9: System time changes
@@ -321,6 +365,11 @@
 ## such persistence visible.
 ## =============================================================================
 
+## Visibility only — disabling this does not stop anyone who already has
+## write access to cron/timer paths from installing a persistence job, it
+## only removes the record of them doing so. Default true: this is one of
+## the most common post-exploitation persistence techniques.
+{% if auditd_cron_monitoring_enabled | default(true) %}
 -w /etc/cron.allow    -p wa -k cron
 -w /etc/cron.deny     -p wa -k cron
 -w /etc/cron.d/       -p wa -k cron
@@ -334,6 +383,7 @@
 
 ## systemd timer units are an increasingly popular alternative to cron
 -w /etc/systemd/system/ -p wa -k systemd-timers
+{% endif %}
 
 ## =============================================================================
 ## Section 12: Container runtime activity
@@ -349,6 +399,13 @@
 ##   • Management binaries (execution by non-privileged users is a red flag)
 ## =============================================================================
 
+## Visibility only — disabling this does not change who has access to
+## docker.sock/containerd.sock (that's determined by group membership and
+## filesystem permissions elsewhere), it only removes the record of who used
+## that access. Default true: this socket is the single most valuable
+## privileged interface on a container host. The container_mode branch below
+## (which rule set is rendered) is independent of whether monitoring is on.
+{% if auditd_container_runtime_monitoring_enabled | default(true) %}
 {% if container_mode | default('compose') == 'kubernetes' %}
 ## --- Kubernetes node (container_mode: kubernetes) ----------------------------
 ##
@@ -435,6 +492,7 @@
 ## Docker daemon and client configuration
 -w /etc/docker/          -p wa   -k docker-config
 {% endif %}
+{% endif %}
 
 ## =============================================================================
 ## Section 13: File deletion and renaming by privileged users
@@ -449,12 +507,18 @@
 ##   without leaving a "write" trail on the destination)
 ## =============================================================================
 
+## Visibility only — this does not stop a privileged user or root from
+## deleting or renaming files (they already can), it only removes the record
+## of them doing so. Default true: cleanup of tools and evidence is the
+## single most common post-attack behavior these rules are meant to catch.
+{% if auditd_file_deletion_monitoring_enabled | default(true) %}
 -a always,exit -F arch=b64 -F auid>=1000 -S unlink -S unlinkat -S rename -S renameat -k delete
 -a always,exit -F arch=b32 -F auid>=1000 -S unlink -S unlinkat -S rename -S renameat -k delete
 
 ## Root-initiated deletions (auid=0 covers direct root sessions and su to root)
 -a always,exit -F arch=b64 -F auid=0 -S unlink -S unlinkat -S rename -S renameat -k delete-by-root
 -a always,exit -F arch=b32 -F auid=0 -S unlink -S unlinkat -S rename -S renameat -k delete-by-root
+{% endif %}
 
 ## =============================================================================
 ## Section 14: Unauthorized file access attempts
@@ -557,6 +621,29 @@
 ## To check current immutability status: auditctl -s | grep enabled
 ##   enabled 1 = rules loaded, not immutable
 ##   enabled 2 = rules loaded and immutable (reboot required to change)
-## =============================================================================
-
+##
+## auditd_immutable_enabled (default true) exists ONLY as a deliberate,
+## clearly-flagged escape hatch for the operational pain described above —
+## teams that need to interactively iterate on rules without rebooting each
+## time. It is NOT a security control toggle in the usual sense:
+##   - It does not grant any new access. Disabling it means "-e 1" is set
+##     instead of "-e 2" — rules stay loaded and events are still recorded,
+##     the only change is that root can subsequently edit/reload rules
+##     without a reboot.
+##   - It is not a meaningful new attacker capability. Anyone able to flip
+##     this Ansible variable already has write access to this repository (or
+##     the vault) and the ability to re-run the playbook against the host —
+##     which means they already have a far more direct path to compromising
+##     the host than fighting with -e 2.
+##   - It does not retroactively unlock an already-immutable running kernel.
+##     If -e 2 was set on a previous run, the kernel stays locked until
+##     reboot regardless of what this variable is set to on a later run;
+##     the variable only controls what gets requested the NEXT time rules
+##     are loaded (typically after the next reboot).
+## The real risk this toggle carries is misuse: leaving it off in production
+## quietly removes the "attacker needs a visible reboot to silence audit"
+## guarantee that is this role's headline promise. Default is true and it
+## should stay true outside of an active, time-boxed rule-debugging session.
+{% if auditd_immutable_enabled | default(true) %}
 -e 2
+{% endif %}

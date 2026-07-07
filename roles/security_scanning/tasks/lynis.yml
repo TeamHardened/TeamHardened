@@ -13,7 +13,7 @@
 
 - name: Install Lynis (Debian/Ubuntu)
   ansible.builtin.apt:
-    name: "{{ lynis_package }}"
+    name: "{{ security_scanning_lynis_package }}"
     state: present
   when: ansible_os_family == 'Debian'
 
@@ -25,13 +25,13 @@
 
 - name: Install Lynis (RHEL/Rocky/AlmaLinux)
   ansible.builtin.dnf:
-    name: "{{ lynis_package }}"
+    name: "{{ security_scanning_lynis_package }}"
     state: present
   when: ansible_os_family == 'RedHat'
 
 - name: Install Lynis (SUSE/openSUSE)
   community.general.zypper:
-    name: "{{ lynis_package }}"
+    name: "{{ security_scanning_lynis_package }}"
     state: present
   when: ansible_os_family == 'Suse'
 

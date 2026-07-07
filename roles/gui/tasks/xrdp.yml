@@ -42,7 +42,7 @@
     mode: "{{ item.mode }}"
   loop:
     - { path: /etc/xrdp/cert.pem, mode: "0644" }
-    - { path: /etc/xrdp/key.pem,  mode: "0640" }
+    - { path: /etc/xrdp/key.pem, mode: "0640" }
 
 - name: Deploy xrdp main configuration
   ansible.builtin.template:
@@ -68,7 +68,7 @@
     dest: /etc/xrdp/startwm.sh
     owner: root
     group: root
-    mode: "0755"    # executable — xrdp-sesman runs this as the connecting user
+    mode: "0755" # executable — xrdp-sesman runs this as the connecting user
   notify: Restart xrdp-sesman
 
 - name: Enable and start xrdp

@@ -1,9 +1,10 @@
+---
 # Package repository configuration for openSUSE Leap.
 #
 # Trivy packages for openSUSE are distributed via the same RPM repository used
 # by RHEL/Rocky. The zypper_repository module handles GPG key import via
 # auto_import_keys: true in the install task.
 
-trivy_suse_repo_url: https://aquasecurity.github.io/trivy-repo/rpm/releases/
+sbom_scan_trivy_suse_repo_url: https://aquasecurity.github.io/trivy-repo/rpm/releases/
 
-trivy_package: trivy
+sbom_scan_trivy_package: trivy

@@ -9,12 +9,12 @@ gui_xfce_packages:
   - xfce4-session
   - xfce4-panel
   - xfce4-terminal
-  - xfce4-screensaver      # screen locker; replaces xscreensaver (active CVE history)
-  - xfwm4                  # window manager
-  - xfdesktop4             # desktop background and icons
-  - thunar                 # file manager
-  - xorg                   # X.Org server (xrdp's Xorg backend needs it)
-  - dbus-x11               # X11-specific D-Bus session bus launcher
+  - xfce4-screensaver # screen locker; replaces xscreensaver (active CVE history)
+  - xfwm4 # window manager
+  - xfdesktop4 # desktop background and icons
+  - thunar # file manager
+  - xorg # X.Org server (xrdp's Xorg backend needs it)
+  - dbus-x11 # X11-specific D-Bus session bus launcher
 
 gui_xrdp_packages:
   - xrdp

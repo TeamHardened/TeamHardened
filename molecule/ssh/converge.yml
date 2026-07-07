@@ -25,6 +25,12 @@
     # --- Admin accounts ---
     admin_group: admins
     docker_projects_group: docker-projects
+
+    # Required unconditionally by the users role's project-admin notification
+    # helper script, even when no project-admins are configured. Normally
+    # always set via quickstart.yml's mandatory prompts in a real deployment.
+    from_email: molecule-test@example.com
+    alert_email_subject_prefix: "[molecule-test]"
     admin_users:
       - name: testadmin
         uid: 1001
