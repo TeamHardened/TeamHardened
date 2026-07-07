@@ -210,7 +210,8 @@ docker_projects: []
 
 
 # -----------------------------------------------------------------------------
-# Storage replication between hosts is an advanced feature — see advanced.yml .
+# Kubernetes storage replication (k8s_storage role) is an advanced feature —
+# see advanced.yml .
 # -----------------------------------------------------------------------------
 
 # -----------------------------------------------------------------------------

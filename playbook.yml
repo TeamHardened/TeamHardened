@@ -984,11 +984,11 @@
     # -------------------------------------------------------------------------
     # 12. Storage — replicated block storage for Kubernetes workloads.
     #    Installs Longhorn node prerequisites. Skipped when
-    #    storage_enabled: false (default). See roles/storage/README.md .
+    #    k8s_storage_enabled: false (default). See roles/k8s_storage/README.md .
     # -------------------------------------------------------------------------
-    - role: storage
-      tags: [storage]
-      when: storage_enabled | bool
+    - role: k8s_storage
+      tags: [k8s_storage]
+      when: k8s_storage_enabled | bool
 
     # -------------------------------------------------------------------------
     # 13. nullmailer — outbound-only SMTP relay. Security alerts from auditd,

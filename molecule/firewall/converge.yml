@@ -38,7 +38,7 @@
     bunkerweb_enabled: false
     webhook_enabled: false
     ids_enabled: false
-    storage_enabled: false
+    k8s_storage_enabled: false
 
     # Remote syslog: empty string means no egress rule is auto-injected
     syslog_remote_host: ""

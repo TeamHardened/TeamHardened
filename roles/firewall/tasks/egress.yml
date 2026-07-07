@@ -20,7 +20,7 @@
 #   wireguard       — wireguard_enabled: true
 #   tailscale       — tailscale_enabled: true
 #   kubernetes      — container_mode: kubernetes (per inventory peer)
-#   longhorn        — storage_mode: longhorn (per inventory peer)
+#   longhorn        — k8s_storage_mode: longhorn (per inventory peer)
 #
 # docker_user entries in firewall_egress_allow are intentionally skipped here —
 # they are written to the DOCKER-USER iptables chain by roles/docker/tasks/
@@ -30,12 +30,12 @@
 # Called from main.yml when egress_filtering_enabled: true.
 # =============================================================================
 
-# Resolve the effective storage mode. When storage_mode is explicitly set in
+# Resolve the effective storage mode. When k8s_storage_mode is explicitly set in
 # group_vars/all.yml it is used as-is. When unset, we default to 'longhorn'
 # (the only supported backend; requires container_mode: kubernetes).
 - name: Resolve effective storage mode
   ansible.builtin.set_fact:
-    _effective_storage_mode: "{{ storage_mode | default('longhorn') }}"
+    _effective_k8s_storage_mode: "{{ k8s_storage_mode | default('longhorn') }}"
 
 # Allow loopback unconditionally. Blocking lo output breaks unix-socket
 # communication, systemd notification paths, and any service that connects
@@ -332,7 +332,7 @@
 # Rules are scoped to inventory peer IPs.
 # The Longhorn UI (also port 9500) is typically accessed via a NodePort or
 # kubectl port-forward — no separate public UFW rule is needed.
-- name: Auto-add Longhorn egress rules per inventory peer (storage_mode=longhorn)
+- name: Auto-add Longhorn egress rules per inventory peer (k8s_storage_mode=longhorn)
   community.general.ufw:
     rule: allow
     direction: out
@@ -351,6 +351,6 @@
   loop_control:
     label: "{{ item.1.comment }} → {{ item.0 }}"
   when:
-    - storage_enabled | bool
-    - _effective_storage_mode == 'longhorn'
+    - k8s_storage_enabled | bool
+    - _effective_k8s_storage_mode == 'longhorn'
     - (firewall_egress_allow | selectattr('process', 'equalto', 'longhorn') | list | length) == 0

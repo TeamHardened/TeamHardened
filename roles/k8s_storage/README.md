@@ -1,4 +1,4 @@
-# Role: storage
+# Role: k8s_storage
 
 Installs Longhorn node prerequisites on each Kubernetes cluster node so that
 [Longhorn 🡽](https://longhorn.io/) (a CNCF project) can be deployed via its Helm chart
@@ -30,21 +30,21 @@ helm install longhorn longhorn/longhorn \
 ## Prerequisites
 
 - `container_mode: kubernetes` — this role is designed for Kubernetes workloads only
-- `storage_enabled: true` — the role skips itself entirely unless this is set
+- `k8s_storage_enabled: true` — the role skips itself entirely unless this is set
 - At least 2 inventory hosts — Longhorn replicates data across nodes
 
 ## Enabling the role
 
-The role is **disabled by default** (`storage_enabled: false`) so that single-node
+The role is **disabled by default** (`k8s_storage_enabled: false`) so that single-node
 or compose deployments are unaffected. Set it in `group_vars/all.yml`:
 
 ```yaml
-storage_enabled: true
-storage_mode: longhorn    # only valid value
+k8s_storage_enabled: true
+k8s_storage_mode: longhorn    # only valid value
 ```
 
 Then define volumes as PersistentVolumeClaims in your Kubernetes manifests or Helm
-values after the Longhorn chart is installed. The `storage_volumes` variable in
+values after the Longhorn chart is installed. The `k8s_storage_volumes` variable in
 `advanced.yml` is reserved for future Ansible-managed PVC creation; it is not used
 by this role today.
 
@@ -54,8 +54,8 @@ All variables are defined in `group_vars/all.yml`.
 
 | Variable | Default | Description |
 |---|---|---|
-| `storage_enabled` | `false` | Master switch. Must be explicitly set to `true`. |
-| `storage_mode` | `longhorn` | Storage backend. Only `longhorn` is supported. |
+| `k8s_storage_enabled` | `false` | Master switch. Must be explicitly set to `true`. |
+| `k8s_storage_mode` | `longhorn` | Storage backend. Only `longhorn` is supported. |
 | `longhorn_manager_port_start` | `9500` | Longhorn Manager API and gRPC port range start. UFW-restricted to inventory peer IPs only. |
 | `longhorn_manager_port_end` | `9503` | Longhorn Manager API and gRPC port range end. |
 | `longhorn_iscsi_port` | `3260` | iSCSI data replication port. UFW-restricted to inventory peer IPs only. |
@@ -65,7 +65,7 @@ All variables are defined in `group_vars/all.yml`.
 Longhorn cluster traffic must not be reachable from the public internet. When
 `egress_filtering_enabled: true`, the firewall role automatically adds egress rules
 to allow outbound Longhorn ports to inventory peer IPs only. Inbound rules are managed
-by the `storage/tasks/firewall.yml` sub-task, which restricts the Longhorn Manager
+by the `k8s_storage/tasks/firewall.yml` sub-task, which restricts the Longhorn Manager
 port range and iSCSI port to inventory host IPs.
 
 ## Post-quantum cryptography status

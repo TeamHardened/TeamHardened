@@ -27,8 +27,8 @@ cloudflared_enabled: false
 # Disable BunkerWeb WAF — requires Docker and external image pulls
 bunkerweb_enabled: false
 
-# Disable Longhorn storage — requires dedicated block devices and Kubernetes
-storage_enabled: false
+# Disable Longhorn storage (k8s_storage role) — requires dedicated block devices and Kubernetes
+k8s_storage_enabled: false
 
 # Disable Restic backups — requires a real repository and passphrase
 backup_enabled: false

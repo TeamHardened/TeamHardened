@@ -26,20 +26,22 @@ Expand (▶) sections below to read what each does and why it matters.
 
 <details>
 <summary><strong>Install prerequisites on Windows (within WSL), Mac, or Linux</strong></summary>
-Prepare the workstation you will run the playbook from (not the target server):
 
-| Workstation OS | Commands |
-|---|---|
-| **Linux** (Debian/Ubuntu) | `sudo apt install ansible python3 sshpass git` |
-| **Linux** (Fedora/RHEL) | `sudo dnf install ansible python3 sshpass git` |
-| **macOS** | `brew install ansible python3 hudochenkov/sshpass/sshpass git` (requires [Homebrew 🡽](https://brew.sh/)) |
-| **Windows** | Install [WSL 2 🡽](https://learn.microsoft.com/en-us/windows/wsl/install) (Ubuntu), then `sudo apt install ansible python3 sshpass git` inside WSL |
+> Prepare the workstation you will run the playbook from (not the target server):
+>
+> | Workstation OS | Commands |
+> |---|---|
+> | **Linux** (Debian/Ubuntu) | `sudo apt install ansible python3 sshpass git` |
+> | **Linux** (Fedora/RHEL) | `sudo dnf install ansible python3 sshpass git` |
+> | **macOS** | `brew install ansible python3 hudochenkov/sshpass/sshpass git` (requires [Homebrew 🡽](https://brew.sh/)) |
+> | **Windows** | Install [WSL 2 🡽](https://learn.microsoft.com/en-us/windows/wsl/install) (Ubuntu), then `sudo apt install ansible python3 sshpass git` inside WSL |
+>
+> - **Ansible** and **Python 3** — Ansible is written in Python; both are required on your workstation
+> - **sshpass** — needed only for the first run (`-k` flag), which uses password authentication before SSH keys are deployed. Not needed for subsequent runs.
+> - **git** — to clone this repository and manage changes
+>
+> Ansible runs over SSH from your workstation — it does not need to be installed on the target server. Python 3 is the only prerequisite on the target (pre-installed on all supported distributions).
 
-- **Ansible** and **Python 3** — Ansible is written in Python; both are required on your workstation
-- **sshpass** — needed only for the first run (`-k` flag), which uses password authentication before SSH keys are deployed. Not needed for subsequent runs.
-- **git** — to clone this repository and manage changes
-
-Ansible runs over SSH from your workstation — it does not need to be installed on the target server. Python 3 is the only prerequisite on the target (pre-installed on all supported distributions).
 </details>
 <br>
 
@@ -79,7 +81,7 @@ ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role_name> --ask-va
 
 | Directory | Purpose |
 |---|---|
-| roles/ | Playbook roles (in order run) — [base](#kernel--system-hardening), [users](#user-and-account-management), [ssh](#ssh-hardening), [firewall](#firewall), [knockd](#vpn-and-private-access), [tailscale](#vpn-and-private-access), [cloudflared](#vpn-and-private-access), [wireguard](#vpn-and-private-access), [auditd](#audit-logging), [logging](#logging-and-alerting), [docker](#container-and-deployed-service-security), [storage](#kubernetes-storage), [nullmailer](#logging-and-alerting), [webhook](#logging-and-alerting), [crowdsec](#intrusion-detection), [ids](#intrusion-detection), [falco](#runtime-security), [wazuh_agent](#host-intrusion-detection-and-siem-agent), [security_scanning](#file-integrity-and-malware-detection), [gui](#remote-graphical-access), [backup](#backups), [bunkerweb](#web-application-firewall), [sbom_scan](#container-and-deployed-service-security) |
+| roles/ | Playbook roles (in order run) — [base](#kernel--system-hardening), [users](#user-and-account-management), [ssh](#ssh-hardening), [firewall](#firewall), [knockd](#vpn-and-private-access), [tailscale](#vpn-and-private-access), [cloudflared](#vpn-and-private-access), [wireguard](#vpn-and-private-access), [auditd](#audit-logging), [logging](#logging-and-alerting), [docker](#container-and-deployed-service-security), [k8s_storage](#kubernetes-storage), [nullmailer](#logging-and-alerting), [webhook](#logging-and-alerting), [crowdsec](#intrusion-detection), [ids](#intrusion-detection), [falco](#runtime-security), [wazuh_agent](#host-intrusion-detection-and-siem-agent), [security_scanning](#file-integrity-and-malware-detection), [gui](#remote-graphical-access), [backup](#backups), [bunkerweb](#web-application-firewall), [sbom_scan](#container-and-deployed-service-security) |
 | [packer/](packer/README.md) | Golden image builds — pre-baked bootstrap hardening for Linode, Hetzner, Proxmox, vSphere, VirtualBox, and Hyper-V |
 | [ci/](ci/README.md) | CI pipeline helpers — conflict checker, pip requirements, lint configuration |
 | [molecule/](molecule/README.md) | Molecule test scenarios for the SSH and firewall roles (Debian 12 + Rocky Linux 9) |
@@ -465,12 +467,30 @@ The [wireguard](roles/wireguard/README.md) and [tailscale](roles/tailscale/READM
 ☐ [Tunnel token security and Zero Trust access policies](roles/cloudflared/README.md#security-considerations)<br>
 ☐ [Port knocking SSH pre-authorization](roles/knockd/README.md#port-knocking-ssh-pre-authorization)
 
+<details id="moving-ssh-to-a-non-standard-port-optional-post-provisioning">
+<summary><strong>Move SSH to a non-standard port (after provisioning)</strong></summary>
+
+> **Changing the SSH listening port reduces automated credential-stuffing noise without stopping a targeted attacker who will port-scan anyway.**
+>
+> Most SSH brute-force bots scan only port 22. Moving SSH to a different port eliminates this background noise from your logs and reduces the volume of events that fail2ban and CrowdSec must process. It is not a security boundary — a determined attacker will find the new port in seconds — but it is a low-cost noise reduction measure that makes real threats easier to spot.
+>
+> This is a post-provisioning step handled by a separate playbook to avoid mid-run connection issues:
+>
+> 1. Set `ssh_port` in `group_vars/all/quickstart.yml` to the desired port
+> 2. Run: `ansible-playbook change-ssh-port.yml -i inventory/hosts.ini --ask-vault-pass`
+> 3. Update `ansible_port` in `inventory/hosts.ini` to match
+>
+> The playbook opens the new port in UFW before restarting sshd, verifies sshd is listening on the new port, and only then closes the old port — so recovery is straightforward if anything fails mid-transition. See [`change-ssh-port.yml`](change-ssh-port.yml) for full instructions and recovery procedures.
+
+</details>
+
+
 ### Kubernetes storage
 
-The [storage](roles/storage/README.md) role installs Longhorn node prerequisites so replicated block storage across a cluster stays off the public internet and encrypted at rest.
+The [k8s_storage](roles/k8s_storage/README.md) role installs Longhorn node prerequisites so replicated block storage across a cluster stays off the public internet and encrypted at rest.
 
-☐ [Longhorn traffic restricted to inventory peer IPs](roles/storage/README.md#firewall)<br>
-☐ [Post-quantum cryptography status — encryption at rest via LUKS](roles/storage/README.md#post-quantum-cryptography-status)
+☐ [Longhorn traffic restricted to inventory peer IPs](roles/k8s_storage/README.md#firewall)<br>
+☐ [Post-quantum cryptography status — encryption at rest via LUKS](roles/k8s_storage/README.md#post-quantum-cryptography-status)
 
 ### Remote graphical access
 
@@ -494,67 +514,51 @@ The [bunkerweb](roles/bunkerweb/README.md) role deploys an NGINX-based Web Appli
 ☐ [Security threats addressed — OWASP Top 10, DDoS, bot scraping, and more](roles/bunkerweb/README.md#security-threats-addressed)<br>
 ☐ [Security tradeoffs — Docker socket mount, env exposure, paranoia level](roles/bunkerweb/README.md#security-tradeoffs)
 
-<details id="moving-ssh-to-a-non-standard-port-optional-post-provisioning">
-<summary><strong>Moving SSH to a non-standard port (optional, post-provisioning)</strong></summary>
-
-> **Changing the SSH listening port reduces automated credential-stuffing noise without stopping a targeted attacker who will port-scan anyway.**
->
-> Most SSH brute-force bots scan only port 22. Moving SSH to a different port eliminates this background noise from your logs and reduces the volume of events that fail2ban and CrowdSec must process. It is not a security boundary — a determined attacker will find the new port in seconds — but it is a low-cost noise reduction measure that makes real threats easier to spot.
->
-> This is a post-provisioning step handled by a separate playbook to avoid mid-run connection issues:
->
-> 1. Set `ssh_port` in `group_vars/all/quickstart.yml` to the desired port
-> 2. Run: `ansible-playbook change-ssh-port.yml -i inventory/hosts.ini --ask-vault-pass`
-> 3. Update `ansible_port` in `inventory/hosts.ini` to match
->
-> The playbook opens the new port in UFW before restarting sshd, verifies sshd is listening on the new port, and only then closes the old port — so recovery is straightforward if anything fails mid-transition. See [`change-ssh-port.yml`](change-ssh-port.yml) for full instructions and recovery procedures.
-
-</details>
 
 ---
 
 <details>
 <summary><strong>Scaling: single host to cluster</strong></summary>
 
-The same playbook provisions a single Docker Compose server and a multi-node Kubernetes cluster. The `container_mode` variable in `group_vars/all/quickstart.yml` controls which path the [docker](roles/docker/README.md) role takes:
-
-| Mode | What happens |
-|---|---|
-| `compose` | Installs Docker CE, clones `docker_projects[]` repos, creates systemd services, enables auto-update with health-check rollback. Best for single-server or small multi-host deployments. |
-| `kubernetes` | Installs container runtime prerequisites and configures the host as a Kubernetes node. Cluster bootstrap (kubeadm, k3s, RKE2) is handled separately — this playbook hardens the host, not the control plane. |
-| `none` | Installs Docker CE only. No orchestration, no project management. |
-
-Every other role (hardening, firewall, auditd, IDS, scanning, logging) runs identically regardless of container mode. What changes is the infrastructure that connects the hosts:
-
-**Single host (the default).** One entry in `inventory/hosts.ini` . The firewall opens only SSH; no VPN, cross-host rules, or external management services are required.
-
-**Multi-host Compose.** Add hosts to the inventory and declare inter-service dependencies in `docker_projects[].peer_ports` . The [firewall](roles/firewall/README.md) role auto-generates source-IP-restricted rules for each peer, using VPN IPs when [WireGuard](roles/wireguard/README.md) or [Tailscale](roles/tailscale/README.md) is enabled; the [logging](roles/logging/README.md) role forwards logs to a central collector; and [Wazuh](roles/wazuh_agent/README.md) correlates security events across the fleet.
-
-**Kubernetes cluster.** Set `container_mode: kubernetes` and add all nodes to the inventory. Every node is hardened identically, and the Kubernetes-aware roles adapt automatically: [auditd](roles/auditd/README.md) watches `containerd.sock` and cluster PKI paths instead of `docker.sock`, [sbom_scan](roles/sbom_scan/README.md) scans every pod cluster-wide from a control-plane node, [security_scanning](roles/security_scanning/README.md) adds a monthly [kube-bench 🡽](https://github.com/aquasecurity/kube-bench) CIS audit, [Wazuh](roles/wazuh_agent/README.md) adds realtime integrity monitoring for cluster credentials, and [storage](roles/storage/README.md) deploys Longhorn replicated volumes with auto-generated firewall rules between nodes.
-
-**Management services** (syslog collector, MinIO/SFTP backup targets, Prometheus + Grafana, Wazuh manager, Mattermost, Infisical) run as Compose projects alongside the cluster or on dedicated hosts — each has a ready-to-use guide linked under [Architecture](#architecture). All are optional: a single-host deployment needs none of them, and there is no minimum cluster size.
+> The same playbook provisions a single Docker Compose server and a multi-node Kubernetes cluster. The `container_mode` variable in `group_vars/all/quickstart.yml` controls which path the [docker](roles/docker/README.md) role takes:
+>
+> | Mode | What happens |
+> |---|---|
+> | `compose` | Installs Docker CE, clones `docker_projects[]` repos, creates systemd services, enables auto-update with health-check rollback. Best for single-server or small multi-host deployments. |
+> | `kubernetes` | Installs container runtime prerequisites and configures the host as a Kubernetes node. Cluster bootstrap (kubeadm, k3s, RKE2) is handled separately — this playbook hardens the host, not the control plane. |
+> | `none` | Installs Docker CE only. No orchestration, no project management. |
+>
+> Every other role (hardening, firewall, auditd, IDS, scanning, logging) runs identically regardless of container mode. What changes is the infrastructure that connects the hosts:
+>
+> **Single host (the default).** One entry in `inventory/hosts.ini` . The firewall opens only SSH; no VPN, cross-host rules, or external management services are required.
+>
+> **Multi-host Compose.** Add hosts to the inventory and declare inter-service dependencies in `docker_projects[].peer_ports` . The [firewall](roles/firewall/README.md) role auto-generates source-IP-restricted rules for each peer, using VPN IPs when [WireGuard](roles/wireguard/README.md) or [Tailscale](roles/tailscale/README.md) is enabled; the [logging](roles/logging/README.md) role forwards logs to a central collector; and [Wazuh](roles/wazuh_agent/README.md) correlates security events across the fleet.
+>
+> **Kubernetes cluster.** Set `container_mode: kubernetes` and add all nodes to the inventory. Every node is hardened identically, and the Kubernetes-aware roles adapt automatically: [auditd](roles/auditd/README.md) watches `containerd.sock` and cluster PKI paths instead of `docker.sock`, [sbom_scan](roles/sbom_scan/README.md) scans every pod cluster-wide from a control-plane node, [security_scanning](roles/security_scanning/README.md) adds a monthly [kube-bench 🡽](https://github.com/aquasecurity/kube-bench) CIS audit, [Wazuh](roles/wazuh_agent/README.md) adds realtime integrity monitoring for cluster credentials, and [k8s_storage](roles/k8s_storage/README.md) deploys Longhorn replicated volumes with auto-generated firewall rules between nodes.
+>
+> **Management services** (syslog collector, MinIO/SFTP backup targets, Prometheus + Grafana, Wazuh manager, Mattermost, Infisical) run as Compose projects alongside the cluster or on dedicated hosts — each has a ready-to-use guide linked under [Architecture](#architecture). All are optional: a single-host deployment needs none of them, and there is no minimum cluster size.
 
 </details>
 
 <details>
 <summary><strong>Continuous integration and deployment (CI/CD)</strong></summary>
 
-CI/CD (Continuous Integration / Continuous Deployment) is the practice of automatically testing every change to your infrastructure code before it reaches a live server. A single misplaced character in `sshd_config` can lock every admin out; a secret committed to git history is exposed to everyone who has ever cloned the repository. These are exactly the errors humans miss on manual review but automated checks catch reliably.
-
-Every pull request runs **ansible-lint**, **yamllint**, **shellcheck**, **gitleaks** (full-history secret scan), a **configuration conflict check**, **Packer validation**, and **Molecule role tests**; weekly scheduled jobs add a **Trivy CVE scan** and an **Ansible collections audit**. See [ci/README.md](ci/README.md) for what each tool catches and how to run every check locally.
-
-The same pipeline is provided in native syntax for five platforms and activates automatically when you push to one:
-
-| Platform | Configuration |
-|---|---|
-| GitHub Actions | `.github/workflows/` |
-| GitLab CI | `.gitlab-ci.yml` |
-| Bitbucket Pipelines | `bitbucket-pipelines.yml` |
-| Forgejo / Gitea Actions | `.forgejo/workflows/` and `.gitea/workflows/` |
-
-The only manual setup: add cloud API tokens (Linode, Hetzner) as CI secrets if you want Packer image builds, and create the weekly schedule in the web UI on GitLab and Bitbucket (GitHub and Forgejo/Gitea schedule it in the workflow file itself).
-
-The workflow this enables: push a branch, open a pull request, let the pipeline run, and merge only when green. A green pipeline means the change is syntactically correct, follows best practices, and leaks no secrets — it does not mean the change does what you intended. That still requires reviewing the diff. CI validates the code; `ansible-playbook playbook.yml` still applies it to live hosts.
+> CI/CD (Continuous Integration / Continuous Deployment) is the practice of automatically testing every change to your infrastructure code before it reaches a live server. A single misplaced character in `sshd_config` can lock every admin out; a secret committed to git history is exposed to everyone who has ever cloned the repository. These are exactly the errors humans miss on manual review but automated checks catch reliably.
+>
+> Every pull request runs **ansible-lint**, **yamllint**, **shellcheck**, **gitleaks** (full-history secret scan), a **configuration conflict check**, **Packer validation**, and **Molecule role tests**; weekly scheduled jobs add a **Trivy CVE scan** and an **Ansible collections audit**. See [ci/README.md](ci/README.md) for what each tool catches and how to run every check locally.
+>
+> The same pipeline is provided in native syntax for five platforms and activates automatically when you push to one:
+>
+> | Platform | Configuration |
+> |---|---|
+> | GitHub Actions | `.github/workflows/` |
+> | GitLab CI | `.gitlab-ci.yml` |
+> | Bitbucket Pipelines | `bitbucket-pipelines.yml` |
+> | Forgejo / Gitea Actions | `.forgejo/workflows/` and `.gitea/workflows/` |
+>
+> The only manual setup: add cloud API tokens (Linode, Hetzner) as CI secrets if you want Packer image builds, and create the weekly schedule in the web UI on GitLab and Bitbucket (GitHub and Forgejo/Gitea schedule it in the workflow file itself).
+>
+> The workflow this enables: push a branch, open a pull request, let the pipeline run, and merge only when green. A green pipeline means the change is syntactically correct, follows best practices, and leaks no secrets — it does not mean the change does what you intended. That still requires reviewing the diff. CI validates the code; `ansible-playbook playbook.yml` still applies it to live hosts.
 
 </details>
 
@@ -563,14 +567,16 @@ The workflow this enables: push a branch, open a pull request, let the pipeline 
 ### License
 
 <details>
-<summary><strong>Apache-2.0 vs MIT licensing for security tools</strong></summary>
-Apache 2.0 was chosen over the more common MIT license for two reasons specific to security tooling:
+<summary><strong>Selecting Apache-2.0 vs MIT licensing for security tools</strong></summary>
 
-- **Explicit patent grant.** Every contributor automatically grants users a royalty-free license to any patents that cover their contribution. MIT is silent on patents entirely. For a project that touches detection algorithms, network analysis, and cryptographic configuration — areas where patents exist — this closes a gap that MIT leaves open.
+> Apache 2.0 was chosen over the more common MIT license for two reasons specific to security tooling:
+>
+> - **Explicit patent grant.** Every contributor automatically grants users a royalty-free license to any patents that cover their contribution. MIT is silent on patents entirely. For a project that touches detection algorithms, network analysis, and cryptographic configuration — areas where patents exist — this closes a gap that MIT leaves open.
+>
+> - **Patent retaliation clause.** If a user of this project initiates patent litigation against any contributor alleging that the project infringes their patents, their patent license terminates immediately. This discourages companies from simultaneously benefiting from the project and attacking its contributors with patent claims.
+>
+> Both licenses are equally permissive for end users: you can fork, modify, embed in proprietary infrastructure, and redistribute without obligation to release changes. The difference is only in the patent protections provided to contributors and users.
 
-- **Patent retaliation clause.** If a user of this project initiates patent litigation against any contributor alleging that the project infringes their patents, their patent license terminates immediately. This discourages companies from simultaneously benefiting from the project and attacking its contributors with patent claims.
-
-Both licenses are equally permissive for end users: you can fork, modify, embed in proprietary infrastructure, and redistribute without obligation to release changes. The difference is only in the patent protections provided to contributors and users.
 </details>
 <br>
 
