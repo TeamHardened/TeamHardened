@@ -57,7 +57,7 @@
 - name: Set system timezone to {{ server_timezone }}
   community.general.timezone:
     name: "{{ server_timezone }}"
-  when: base_timezone_enforcement_enabled | bool
+  when: base_timezone_enforcement_enabled | default(true) | bool
 
 - name: Warn that timezone enforcement is disabled
   ansible.builtin.debug:
@@ -68,7 +68,7 @@
       affects log timestamp consistency across hosts, not attack surface;
       if you correlate logs from multiple servers, mismatched timezones can
       make incident timelines harder to reconstruct.
-  when: not (base_timezone_enforcement_enabled | bool)
+  when: not (base_timezone_enforcement_enabled | default(true) | bool)
 
 - name: Manage packages
   ansible.builtin.include_tasks: packages.yml
@@ -102,7 +102,7 @@
 # window) and don't want packages updated outside of that process.
 - name: Configure automatic security updates
   ansible.builtin.include_tasks: unattended_upgrades.yml
-  when: unattended_upgrades_enabled | bool
+  when: unattended_upgrades_enabled | default(true) | bool
   tags: unattended_upgrades
 
 - name: Warn that automatic security updates are disabled
@@ -113,5 +113,5 @@
       installed packages will remain exploitable until someone manually
       runs updates. Only disable this if you have another patch management
       process actively keeping this host current.
-  when: not (unattended_upgrades_enabled | bool)
+  when: not (unattended_upgrades_enabled | default(true) | bool)
   tags: unattended_upgrades

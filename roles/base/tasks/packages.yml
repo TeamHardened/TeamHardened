@@ -25,7 +25,7 @@
   ansible.builtin.package:
     name: "{{ base_remove_packages }}"
     state: absent
-  when: base_remove_insecure_packages | bool
+  when: base_remove_insecure_packages | default(true) | bool
 
 - name: Warn that insecure legacy package removal is disabled
   ansible.builtin.debug:
@@ -37,7 +37,7 @@
       intermediate host) can capture passwords sent through them. Only
       disable this if a specific legacy tool on this host genuinely
       requires one of these packages.
-  when: not (base_remove_insecure_packages | bool)
+  when: not (base_remove_insecure_packages | default(true) | bool)
 
 # Install tools that enable effective system diagnosis and administration.
 # Operational tools (lsof, net-tools, jq) are installed via the playbook

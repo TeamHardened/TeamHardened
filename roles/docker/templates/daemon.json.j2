@@ -14,7 +14,7 @@
     "max-file": "{{ docker_log_max_file }}"
   },
   "live-restore": true,
-{% if docker_daemon_hardening_enabled | bool %}
+{% if docker_daemon_hardening_enabled | default(true) | bool %}
   {# userland-proxy: false — disables the docker-proxy userspace process       #}
   {# (which runs as root) for published-port forwarding, using kernel NAT      #}
   {# instead. Reduces the root-process attack surface. Known compatibility    #}
@@ -24,7 +24,7 @@
   {# that.                                                                     #}
   "userland-proxy": false,
 {% endif %}
-{% if docker_no_new_privileges_enabled | bool %}
+{% if docker_no_new_privileges_enabled | default(true) | bool %}
   {# no-new-privileges: true — prevents setuid/setgid binaries and file        #}
   {# capabilities inside containers from granting the process additional      #}
   {# Linux capabilities. Mitigates container-breakout via privilege           #}
@@ -32,7 +32,7 @@
   {# setuid tooling (e.g. ping, sudo, mount) inside the container may break.   #}
   "no-new-privileges": true,
 {% endif %}
-{% if docker_disable_icc | bool %}
+{% if docker_disable_icc | default(true) | bool %}
   {# icc: false — disables inter-container communication on the default      #}
   {# bridge network. Containers that need to talk to each other must use     #}
   {# explicitly declared named networks, which forces intentional network    #}

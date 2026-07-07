@@ -1,0 +1,37 @@
+---
+# =============================================================================
+# molecule/ssh/prepare.yml — refresh package caches before converge
+#
+# The real playbook.yml refreshes package metadata in pre_tasks; molecule runs
+# roles directly, so a fresh test container starts with an empty/stale package
+# cache. Without this, apt fails with "No package matching 'openssh-server'".
+# =============================================================================
+
+- name: Prepare — refresh package caches
+  hosts: all
+  become: true
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_os_family == 'Debian'
+
+    - name: Refresh dnf metadata (RHEL family)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_os_family == 'RedHat'
+
+    # ufw initialises both iptables and ip6tables filter tables. The test
+    # containers share the host kernel, so the ip6table_filter module must be
+    # loaded on the host. This in-container modprobe works on standard CI
+    # runners (module files available); on hosts where it cannot (e.g. WSL2,
+    # whose module tree is not mounted into containers), run
+    # `sudo modprobe ip6table_filter` on the host once before testing.
+    - name: Load iptables/ip6tables filter modules (required by ufw)
+      community.general.modprobe:
+        name: "{{ item }}"
+      loop:
+        - iptable_filter
+        - ip6table_filter
+      failed_when: false

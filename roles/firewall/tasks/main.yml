@@ -209,12 +209,16 @@
   loop_control:
     label: "{{ item.comment | default(item.port | string) }}"
   when:
-    - firewall_port_whitelist_enabled | bool
-    - not (port_knocking_enabled | default(false) | bool and item.port | string == ssh_port | string)
-  # Skip the SSH entry from ufw_allowed_ports when port_knocking_enabled: true.
-  # The SSH port in ufw_allowed_ports defaults to the ssh_port value; letting it
-  # through here would open SSH publicly and defeat port knocking.
-  # Non-SSH ports (80, 443, etc.) in ufw_allowed_ports are always processed.
+    - firewall_port_whitelist_enabled | default(true) | bool
+    - item.port | string != ssh_port | string
+  # The SSH port is ALWAYS skipped here, not just under port knocking. UFW
+  # identifies rules by port/proto/source — the action (limit vs allow) is not
+  # part of the rule identity — so a plain `allow` for the SSH port would
+  # silently REPLACE the rate-limit rule added above, disabling brute-force
+  # rate limiting entirely. SSH access is owned by the rate-limit task (or by
+  # knockd when port_knocking_enabled: true); this whitelist handles every
+  # other public port (80, 443, etc.).
+  # Non-SSH ports in ufw_allowed_ports are always processed.
   #
   # community.general.ufw is idempotent: re-running with the same rule is a
   # no-op. Adding a duplicate rule does not create duplicate iptables entries.
@@ -229,7 +233,7 @@
       withholds intentional access — but it likely breaks functionality.
       Re-enable unless you have deliberately routed all public access another
       way (e.g. port knocking or a reverse proxy role).
-  when: not (firewall_port_whitelist_enabled | bool)
+  when: not (firewall_port_whitelist_enabled | default(true) | bool)
 
 # -----------------------------------------------------------------------------
 # Step 5b: Open public ports declared in docker_projects[].public_ports
@@ -276,7 +280,7 @@
 # access they were granted, but nothing becomes MORE exposed than before.
 - name: Apply cross-host firewall rules (auto-generated + manual)
   ansible.builtin.include_tasks: cross_host_rules.yml
-  when: firewall_peer_restrictions_enabled | bool
+  when: firewall_peer_restrictions_enabled | default(true) | bool
 
 - name: Warn that peer-to-peer port restrictions are disabled
   ansible.builtin.debug:
@@ -288,7 +292,7 @@
       granted. Multi-host deployments that depend on peer_ports will break.
       Re-enable unless peer connectivity is being provided by another
       mechanism (e.g. a WireGuard/Tailscale mesh with its own ACLs).
-  when: not (firewall_peer_restrictions_enabled | bool)
+  when: not (firewall_peer_restrictions_enabled | default(true) | bool)
 
 # -----------------------------------------------------------------------------
 # Step 8: Block ports listed in ufw_blocked_ports
@@ -329,7 +333,7 @@
   loop: "{{ ufw_blocked_ports }}"
   loop_control:
     label: "{{ item.comment | default(item.port | string) }}"
-  when: firewall_port_blocking_enabled | bool
+  when: firewall_port_blocking_enabled | default(true) | bool
   # community.general.ufw is idempotent — re-running with the same DENY rule is
   # a no-op and does not create duplicate iptables entries.
 
@@ -343,7 +347,7 @@
       DNAT rules bypass UFW's INPUT chain entirely. Re-enable unless you have
       no ports listed in ufw_blocked_ports or are enforcing that closure by
       another means.
-  when: not (firewall_port_blocking_enabled | bool)
+  when: not (firewall_port_blocking_enabled | default(true) | bool)
 
 # -----------------------------------------------------------------------------
 # Step 9: Enable UFW and ensure it starts at boot
@@ -400,7 +404,7 @@
 - name: Enable UFW logging at 'low' level
   community.general.ufw:
     logging: "low"
-  when: firewall_logging_enabled | bool
+  when: firewall_logging_enabled | default(true) | bool
   # "low" logs blocked packets (DROP/REJECT) and rate-limited events.
   # "medium" additionally logs allowed packets — too verbose for most hosts.
   # PSAD requires at minimum "low" to receive DROP log entries.
@@ -414,7 +418,7 @@
       Incident response will also lack a record of which IPs probed the host
       and when. This does not change what traffic is allowed or blocked — it
       only removes visibility into blocked traffic.
-  when: not (firewall_logging_enabled | bool)
+  when: not (firewall_logging_enabled | default(true) | bool)
 
 # -----------------------------------------------------------------------------
 # Step 11: Display resulting ruleset (informational — not a security control)

@@ -22,7 +22,7 @@
     enabled: false
   loop: "{{ base_disable_services }}"
   ignore_errors: true
-  when: base_disable_unused_services | bool
+  when: base_disable_unused_services | default(true) | bool
 
 - name: Warn that unused service disabling is disabled
   ansible.builtin.debug:
@@ -34,4 +34,4 @@
       vulnerability in one of them is exploitable exactly as if you had
       deliberately installed it. Only disable this if this host has a
       genuine operational need for one of these services.
-  when: not (base_disable_unused_services | bool)
+  when: not (base_disable_unused_services | default(true) | bool)

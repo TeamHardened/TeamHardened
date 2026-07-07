@@ -113,6 +113,51 @@ Companion service guides (Docker Compose stacks for management services referenc
 >
 > The general principle: this playbook builds a hardened foundation. What you run on it — and how securely you configure it — determines your actual security posture.
 
+<details>
+<summary><strong>Scaling: single host to cluster</strong></summary>
+
+> The same playbook provisions a single Docker Compose server and a multi-node Kubernetes cluster. The `container_mode` variable in `group_vars/all/quickstart.yml` controls which path the [docker](roles/docker/README.md) role takes:
+>
+> | Mode | What happens |
+> |---|---|
+> | `compose` | Installs Docker CE, clones `docker_projects[]` repos, creates systemd services, enables auto-update with health-check rollback. Best for single-server or small multi-host deployments. |
+> | `kubernetes` | Installs container runtime prerequisites and configures the host as a Kubernetes node. Cluster bootstrap (kubeadm, k3s, RKE2) is handled separately — this playbook hardens the host, not the control plane. |
+> | `none` | Installs Docker CE only. No orchestration, no project management. |
+>
+> Every other role (hardening, firewall, auditd, IDS, scanning, logging) runs identically regardless of container mode. What changes is the infrastructure that connects the hosts:
+>
+> **Single host (the default).** One entry in `inventory/hosts.ini` . The firewall opens only SSH; no VPN, cross-host rules, or external management services are required.
+>
+> **Multi-host Compose.** Add hosts to the inventory and declare inter-service dependencies in `docker_projects[].peer_ports` . The [firewall](roles/firewall/README.md) role auto-generates source-IP-restricted rules for each peer, using VPN IPs when [WireGuard](roles/wireguard/README.md) or [Tailscale](roles/tailscale/README.md) is enabled; the [logging](roles/logging/README.md) role forwards logs to a central collector; and [Wazuh](roles/wazuh_agent/README.md) correlates security events across the fleet.
+>
+> **Kubernetes cluster.** Set `container_mode: kubernetes` and add all nodes to the inventory. Every node is hardened identically, and the Kubernetes-aware roles adapt automatically: [auditd](roles/auditd/README.md) watches `containerd.sock` and cluster PKI paths instead of `docker.sock`, [sbom_scan](roles/sbom_scan/README.md) scans every pod cluster-wide from a control-plane node, [security_scanning](roles/security_scanning/README.md) adds a monthly [kube-bench 🡽](https://github.com/aquasecurity/kube-bench) CIS audit, [Wazuh](roles/wazuh_agent/README.md) adds realtime integrity monitoring for cluster credentials, and [k8s_storage](roles/k8s_storage/README.md) deploys Longhorn replicated volumes with auto-generated firewall rules between nodes.
+>
+> **Management services** (syslog collector, MinIO/SFTP backup targets, Prometheus + Grafana, Wazuh manager, Mattermost, Infisical) run as Compose projects alongside the cluster or on dedicated hosts — each has a ready-to-use guide linked under [Architecture](#architecture). All are optional: a single-host deployment needs none of them, and there is no minimum cluster size.
+
+</details>
+
+<details>
+<summary><strong>Continuous integration and deployment (CI/CD)</strong></summary>
+
+> CI/CD (Continuous Integration / Continuous Deployment) is the practice of automatically testing every change to your infrastructure code before it reaches a live server. A single misplaced character in `sshd_config` can lock every admin out; a secret committed to git history is exposed to everyone who has ever cloned the repository. These are exactly the errors humans miss on manual review but automated checks catch reliably.
+>
+> Every pull request runs **ansible-lint**, **yamllint**, **shellcheck**, **gitleaks** (full-history secret scan), a **configuration conflict check**, **Packer validation**, and **Molecule role tests**; weekly scheduled jobs add a **Trivy CVE scan** and an **Ansible collections audit**. See [ci/README.md](ci/README.md) for what each tool catches and how to run every check locally.
+>
+> The same pipeline is provided in native syntax for five platforms and activates automatically when you push to one:
+>
+> | Platform | Configuration |
+> |---|---|
+> | GitHub Actions | `.github/workflows/` |
+> | GitLab CI | `.gitlab-ci.yml` |
+> | Bitbucket Pipelines | `bitbucket-pipelines.yml` |
+> | Forgejo / Gitea Actions | `.forgejo/workflows/` and `.gitea/workflows/` |
+>
+> The only manual setup: add cloud API tokens (Linode, Hetzner) as CI secrets if you want Packer image builds, and create the weekly schedule in the web UI on GitLab and Bitbucket (GitHub and Forgejo/Gitea schedule it in the workflow file itself).
+>
+> The workflow this enables: push a branch, open a pull request, let the pipeline run, and merge only when green. A green pipeline means the change is syntactically correct, follows best practices, and leaks no secrets — it does not mean the change does what you intended. That still requires reviewing the diff. CI validates the code; `ansible-playbook playbook.yml` still applies it to live hosts.
+
+</details>
+
 ---
 
 ## Cybersecurity fundamentals
@@ -514,54 +559,6 @@ The [bunkerweb](roles/bunkerweb/README.md) role deploys an NGINX-based Web Appli
 ☐ [Security threats addressed — OWASP Top 10, DDoS, bot scraping, and more](roles/bunkerweb/README.md#security-threats-addressed)<br>
 ☐ [Security tradeoffs — Docker socket mount, env exposure, paranoia level](roles/bunkerweb/README.md#security-tradeoffs)
 
-
----
-
-<details>
-<summary><strong>Scaling: single host to cluster</strong></summary>
-
-> The same playbook provisions a single Docker Compose server and a multi-node Kubernetes cluster. The `container_mode` variable in `group_vars/all/quickstart.yml` controls which path the [docker](roles/docker/README.md) role takes:
->
-> | Mode | What happens |
-> |---|---|
-> | `compose` | Installs Docker CE, clones `docker_projects[]` repos, creates systemd services, enables auto-update with health-check rollback. Best for single-server or small multi-host deployments. |
-> | `kubernetes` | Installs container runtime prerequisites and configures the host as a Kubernetes node. Cluster bootstrap (kubeadm, k3s, RKE2) is handled separately — this playbook hardens the host, not the control plane. |
-> | `none` | Installs Docker CE only. No orchestration, no project management. |
->
-> Every other role (hardening, firewall, auditd, IDS, scanning, logging) runs identically regardless of container mode. What changes is the infrastructure that connects the hosts:
->
-> **Single host (the default).** One entry in `inventory/hosts.ini` . The firewall opens only SSH; no VPN, cross-host rules, or external management services are required.
->
-> **Multi-host Compose.** Add hosts to the inventory and declare inter-service dependencies in `docker_projects[].peer_ports` . The [firewall](roles/firewall/README.md) role auto-generates source-IP-restricted rules for each peer, using VPN IPs when [WireGuard](roles/wireguard/README.md) or [Tailscale](roles/tailscale/README.md) is enabled; the [logging](roles/logging/README.md) role forwards logs to a central collector; and [Wazuh](roles/wazuh_agent/README.md) correlates security events across the fleet.
->
-> **Kubernetes cluster.** Set `container_mode: kubernetes` and add all nodes to the inventory. Every node is hardened identically, and the Kubernetes-aware roles adapt automatically: [auditd](roles/auditd/README.md) watches `containerd.sock` and cluster PKI paths instead of `docker.sock`, [sbom_scan](roles/sbom_scan/README.md) scans every pod cluster-wide from a control-plane node, [security_scanning](roles/security_scanning/README.md) adds a monthly [kube-bench 🡽](https://github.com/aquasecurity/kube-bench) CIS audit, [Wazuh](roles/wazuh_agent/README.md) adds realtime integrity monitoring for cluster credentials, and [k8s_storage](roles/k8s_storage/README.md) deploys Longhorn replicated volumes with auto-generated firewall rules between nodes.
->
-> **Management services** (syslog collector, MinIO/SFTP backup targets, Prometheus + Grafana, Wazuh manager, Mattermost, Infisical) run as Compose projects alongside the cluster or on dedicated hosts — each has a ready-to-use guide linked under [Architecture](#architecture). All are optional: a single-host deployment needs none of them, and there is no minimum cluster size.
-
-</details>
-
-<details>
-<summary><strong>Continuous integration and deployment (CI/CD)</strong></summary>
-
-> CI/CD (Continuous Integration / Continuous Deployment) is the practice of automatically testing every change to your infrastructure code before it reaches a live server. A single misplaced character in `sshd_config` can lock every admin out; a secret committed to git history is exposed to everyone who has ever cloned the repository. These are exactly the errors humans miss on manual review but automated checks catch reliably.
->
-> Every pull request runs **ansible-lint**, **yamllint**, **shellcheck**, **gitleaks** (full-history secret scan), a **configuration conflict check**, **Packer validation**, and **Molecule role tests**; weekly scheduled jobs add a **Trivy CVE scan** and an **Ansible collections audit**. See [ci/README.md](ci/README.md) for what each tool catches and how to run every check locally.
->
-> The same pipeline is provided in native syntax for five platforms and activates automatically when you push to one:
->
-> | Platform | Configuration |
-> |---|---|
-> | GitHub Actions | `.github/workflows/` |
-> | GitLab CI | `.gitlab-ci.yml` |
-> | Bitbucket Pipelines | `bitbucket-pipelines.yml` |
-> | Forgejo / Gitea Actions | `.forgejo/workflows/` and `.gitea/workflows/` |
->
-> The only manual setup: add cloud API tokens (Linode, Hetzner) as CI secrets if you want Packer image builds, and create the weekly schedule in the web UI on GitLab and Bitbucket (GitHub and Forgejo/Gitea schedule it in the workflow file itself).
->
-> The workflow this enables: push a branch, open a pull request, let the pipeline run, and merge only when green. A green pipeline means the change is syntactically correct, follows best practices, and leaks no secrets — it does not mean the change does what you intended. That still requires reviewing the diff. CI validates the code; `ansible-playbook playbook.yml` still applies it to live hosts.
-
-</details>
-
 ---
 
 ### License
@@ -578,7 +575,6 @@ The [bunkerweb](roles/bunkerweb/README.md) role deploys an NGINX-based Web Appli
 > Both licenses are equally permissive for end users: you can fork, modify, embed in proprietary infrastructure, and redistribute without obligation to release changes. The difference is only in the patent protections provided to contributors and users.
 
 </details>
-<br>
 
 Licensed under the [Apache License, Version 2.0](LICENSE) (the "License");
 you may not use this file except in compliance with the License.

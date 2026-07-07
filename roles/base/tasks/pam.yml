@@ -34,7 +34,7 @@
     mode: "0644"
   # No service restart required — pam_pwquality reads this file at runtime
   # for every password-change operation. Changes take effect immediately.
-  when: pam_password_quality_enabled | bool
+  when: pam_password_quality_enabled | default(true) | bool
 
 - name: Warn that PAM password quality enforcement is disabled
   ansible.builtin.debug:
@@ -46,4 +46,4 @@
       direct path to compromise for anyone who reaches a password prompt.
       Only disable this if password quality is already enforced by another
       mechanism on this host.
-  when: not (pam_password_quality_enabled | bool)
+  when: not (pam_password_quality_enabled | default(true) | bool)

@@ -201,7 +201,7 @@
       escalation attack surface. Only disable this if a legacy image
       genuinely requires setuid tooling (e.g. ping, sudo, mount) inside
       the container.
-  when: not (docker_no_new_privileges_enabled | bool)
+  when: not (docker_no_new_privileges_enabled | default(true) | bool)
 
 - name: Warn that inter-container communication (ICC) is enabled
   ansible.builtin.debug:
@@ -213,7 +213,7 @@
       than host-level privilege escalation, but still worth avoiding —
       prefer defining explicit Docker networks for containers that need to
       talk to each other instead of leaving ICC enabled host-wide.
-  when: not (docker_disable_icc | bool)
+  when: not (docker_disable_icc | default(true) | bool)
 
 - name: Warn that Docker daemon hardening (umbrella) is disabled
   ansible.builtin.debug:
@@ -227,7 +227,7 @@
       (a container reaching its own published port via the host's
       external IP) on kernels/network setups where kernel NAT alone
       doesn't support that.
-  when: not (docker_daemon_hardening_enabled | bool)
+  when: not (docker_daemon_hardening_enabled | default(true) | bool)
 
 # =============================================================================
 # Enable Docker and set up groups

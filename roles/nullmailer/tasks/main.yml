@@ -38,7 +38,7 @@
 # events to Slack/Discord/HTTP, or an external log-shipping pipeline.
 # -----------------------------------------------------------------------------
 - name: Configure nullmailer outbound SMTP relay (nullmailer_enabled)
-  when: nullmailer_enabled | bool
+  when: nullmailer_enabled | default(true) | bool
   block:
     - name: Validate alert_smtp_provider value
       ansible.builtin.assert:
@@ -207,4 +207,4 @@
       webhook role (webhook_enabled: true) forwarding syslog events to a
       Slack/Discord/HTTP endpoint — or you will have no visibility into
       security events at all.
-  when: not (nullmailer_enabled | bool)
+  when: not (nullmailer_enabled | default(true) | bool)

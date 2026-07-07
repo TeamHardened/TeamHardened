@@ -20,6 +20,10 @@
 - name: Verify — ssh role security assertions
   hosts: all
   become: true
+  vars:
+    # Must match converge.yml — verify runs as a separate play and does not
+    # inherit converge's vars.
+    ssh_port: 22
   tasks:
 
     # -------------------------------------------------------------------------
