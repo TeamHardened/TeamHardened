@@ -79,11 +79,36 @@ ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role_name> --ask-va
 
 Roles run in sequence. Order matters. Later roles depend on earlier ones being in place.
 
-[base](roles/base/README.md) → [users](roles/users/README.md) → [ssh](roles/ssh/README.md) → [firewall](roles/firewall/README.md) <br>
-    → [auditd](roles/auditd/README.md) → [docker](roles/docker/README.md) → [crowdsec](roles/crowdsec/README.md) → [ids](roles/ids/README.md) → [falco](roles/falco/README.md) → [security_scanning](roles/security_scanning/README.md) <br>
-    →  [wazuh_agent](roles/wazuh_agent/README.md) → [sbom_scan](roles/sbom_scan/README.md) → [logging](roles/logging/README.md) → [nullmailer](roles/nullmailer/README.md) → [webhook](roles/webhook/README.md)
+- **Bootstrap** — tagged `bootstrap`; safe to run on a fresh server still on default SSH port 22, before SSH and the firewall are locked down:
+  1. [base](roles/base/README.md) — reduces attack surface: kernel/network hardening, removes insecure protocols and unused services, enforces strong local passwords
+  2. [users](roles/users/README.md) — named admin accounts, exclusive SSH key management, locked root password, recorded sudo sessions
+  3. [ssh](roles/ssh/README.md) — mandatory two-factor authentication, modern cryptography only, strict connection and login limits
+  4. [firewall](roles/firewall/README.md) — default-deny UFW ruleset; only declared ports reach the internet
 
-**Integrations:** [tailscale](roles/tailscale/README.md) · [wireguard](roles/wireguard/README.md) · [knockd](roles/knockd/README.md) · [bunkerweb](roles/bunkerweb/README.md) · [cloudflared](roles/cloudflared/README.md) · [backup](roles/backup/README.md) · [gui](roles/gui/README.md) · [storage](roles/storage/README.md)
+- **Defense-in-depth hardening** — builds on the bootstrap baseline once SSH and the firewall are locked down:
+
+  5. [auditd](roles/auditd/README.md) — kernel-level audit trail of privilege escalation, identity file changes, and persistence attempts
+  6. [docker](roles/docker/README.md) — hardens the Docker daemon (no-new-privileges, disabled inter-container communication)
+  7. [crowdsec](roles/crowdsec/README.md) — behavioural attack detection backed by community threat intelligence
+  8. [ids](roles/ids/README.md) — fail2ban brute-force banning, Snort deep-packet inspection, PSAD port-scan blocking
+  9. [falco](roles/falco/README.md) — eBPF syscall monitoring with real-time alerts on post-exploitation behaviour
+  10. [security_scanning](roles/security_scanning/README.md) — scheduled AIDE, rkhunter/chkrootkit, ClamAV, and Lynis CIS compliance scans
+  11. [wazuh_agent](roles/wazuh_agent/README.md) — enrolls the host with a central Wazuh manager for cross-host correlation and off-host log retention
+  12. [sbom_scan](roles/sbom_scan/README.md) — weekly Software Bill of Materials for running containers, with immediate CRITICAL/HIGH CVE alerts
+  13. [logging](roles/logging/README.md) — forwards logs off-host over TLS, retains a year locally, emails a daily digest
+  14. [nullmailer](roles/nullmailer/README.md) — relays all alert mail through an external SMTP provider
+  15. [webhook](roles/webhook/README.md) — delivers critical events to team chat (Slack, Discord, Mattermost)
+
+**Integrations:**
+
+- [tailscale](roles/tailscale/README.md) — WireGuard-based mesh VPN; reach admin tools (Grafana, internal APIs) on a stable private IP without opening public ports
+- [wireguard](roles/wireguard/README.md) — self-hosted mesh VPN between your own hosts, with no third-party coordination server or account
+- [knockd](roles/knockd/README.md) — hides SSH behind a secret port-knock sequence so it appears closed to internet scanners
+- [bunkerweb](roles/bunkerweb/README.md) — NGINX-based Web Application Firewall (OWASP ModSecurity CRS, auto TLS, bot/DDoS filtering) in front of web services
+- [cloudflared](roles/cloudflared/README.md) — outbound-only Cloudflare Tunnel; exposes container services publicly with zero inbound firewall ports
+- [backup](roles/backup/README.md) — encrypted, deduplicated off-host backups via Restic, so a compromised or lost host isn't a data-loss event
+- [gui](roles/gui/README.md) — optional XFCE desktop (xrdp/VNC/X11 forwarding) for admins who need a graphical session, disabled by default
+- [storage](roles/storage/README.md) — Longhorn prerequisites for Kubernetes nodes, enabling replicated persistent volumes across a cluster
 
 Supporting directories:
 
@@ -95,7 +120,14 @@ Supporting directories:
 | [sbom/](sbom/README.md) | SBOM (Software Bill of Materials) and VEX (Vulnerability Exploitability eXchange) for CVE scan false-positive suppression |
 
 Companion service guides (Docker Compose stacks for management services referenced in `features.yml`):
-[syslog-collector](docs/syslog-collector/README.md) · [minio-backup](docs/minio-backup/README.md) · [sftp-backup](docs/sftp-backup/README.md) · [monitoring-server](docs/monitoring-server/README.md) · [wazuh-server](docs/wazuh-server/README.md) · [mattermost](docs/mattermost/README.md) · [infisical](docs/infisical/README.md)
+
+- [syslog-collector](docs/syslog-collector/README.md) — receives TLS-encrypted syslog from provisioned hosts on a separate log server, so logs survive a host compromise
+- [minio-backup](docs/minio-backup/README.md) — S3-compatible MinIO backend on a separate machine for Restic-encrypted backups
+- [sftp-backup](docs/sftp-backup/README.md) — SFTP backend on a separate machine as an alternative Restic backup destination
+- [monitoring-server](docs/monitoring-server/README.md) — Prometheus + Grafana stack that scrapes the Netdata agent for centralized metrics and dashboards
+- [wazuh-server](docs/wazuh-server/README.md) — Wazuh manager, indexer, and dashboard that receives telemetry from the `wazuh_agent` role for cross-host SIEM correlation
+- [mattermost](docs/mattermost/README.md) — self-hosted Slack alternative wired into the webhook alert pipeline, for teams that don't want alerts in a third-party chat service
+- [infisical](docs/infisical/README.md) — self-hosted secrets manager, an alternative to sharing the ansible-vault password directly among admins
 
 > [!IMPORTANT]
 > **Deployed service security is your responsibility**
