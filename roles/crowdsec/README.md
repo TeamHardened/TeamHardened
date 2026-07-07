@@ -53,7 +53,7 @@ That's all for local-only operation. The local agent bans IPs that attack *this*
 
 To also pre-ban IPs reported by the global CrowdSec network (proprietary SaaS — see [NON_FOSS.md](../../NON_FOSS.md)):
 
-1. Register free at <https://app.crowdsec.net/>
+1. Register free at <https://app.crowdsec.net/> 🡽
 2. Go to Security Engines → Add Security Engine → copy the enrollment key
 3. Add to `vault/secrets.yml` (see [vault/secrets.yml.example](../../vault/secrets.yml.example)):
    ```yaml
@@ -152,4 +152,4 @@ The LAPI binds to `127.0.0.1:8080` (loopback only). Port 8080 is included in SEL
 
 CrowdSec is a modern successor to fail2ban that watches multiple log sources simultaneously (SSH auth, web access, iptables drops) and uses behavioral heuristics rather than simple threshold counting — it can detect a distributed brute-force attack that stays below per-IP thresholds by correlating patterns across sources. The firewall bouncer enforces detected-attacker IPs as iptables DROP rules. Optional enrollment in the CrowdSec Console pre-bans IPs already known to the community before they probe your server.
 
-[Read more ↗](https://docs.crowdsec.net/)
+[Read more 🡽](https://docs.crowdsec.net/)

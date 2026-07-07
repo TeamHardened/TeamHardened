@@ -88,7 +88,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Adding a new user, changing a password, or modifying group membership are all standard steps in establishing persistence after a system compromise. The audit subsystem watches these files with `-p wa` (write and attribute-change) rules. Any modification generates an audit event with the PID, UID, timestamp, and syscall that caused the change — even if the attacker tries to cover their tracks by deleting shell history afterward.
 >
-> [Read more ↗](https://github.com/linux-audit/audit-documentation/wiki)
+> [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
 </details>
 
@@ -99,7 +99,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Failed sudo attempts are as forensically useful as successes — they indicate someone tested their access or tried an unauthorized elevation. The audit rules watch the `sudo` and `su` binaries for execution (`-p x`) so every invocation is recorded at the kernel level, independent of syslog. Because auditd runs in the kernel and writes directly to `/var/log/audit/`, it cannot be silenced by a compromised syslog daemon.
 >
-> [Read more ↗](https://github.com/linux-audit/audit-documentation/wiki)
+> [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
 </details>
 
@@ -110,7 +110,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Shell history can be cleared with `history -c` or by setting `HISTSIZE=0`. Audit rules that log every `execve()` by `euid=0` cannot be cleared without a reboot (and then only if `auditd` was running). After a compromise, investigators can reconstruct exactly which commands the attacker ran as root, in what order, and with what arguments — even if every log file on disk was wiped.
 >
-> [Read more ↗](https://github.com/linux-audit/audit-documentation/wiki)
+> [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
 </details>
 
@@ -121,7 +121,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Attackers who gain temporary root access commonly add a backdoor by modifying `/etc/ssh/sshd_config` (enabling password auth or adding `AuthorizedKeysFile`), dropping a file in `/etc/sudoers.d/` (granting a service account sudo), or modifying `/etc/ssh/authorized_keys` globally. Audit watches on these paths mean any such modification is recorded with a kernel timestamp that cannot be altered after the fact.
 >
-> [Read more ↗](https://github.com/linux-audit/audit-documentation/wiki)
+> [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
 </details>
 
@@ -132,7 +132,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > After gaining initial access, attackers almost universally add their own SSH public key to `~/.ssh/authorized_keys` to ensure they can return even if the initial exploit is patched. Audit watches on all users' `.ssh/` directories record any write to `authorized_keys`, including the process that performed the write and the UID it ran as. This often reveals the persistence attempt within seconds of it occurring.
 >
-> [Read more ↗](https://github.com/linux-audit/audit-documentation/wiki)
+> [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
 </details>
 
@@ -143,7 +143,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A cron job or systemd timer that runs every minute can maintain attacker access even through reboots and user-level remediation. This is such a common persistence technique that it appears in virtually every post-exploitation framework. Audit rules watch `/etc/cron*`, `/var/spool/cron/`, `/etc/systemd/system/`, and related paths. A new file in any of these locations generates an audit event with the full path and creating process.
 >
-> [Read more ↗](https://github.com/linux-audit/audit-documentation/wiki)
+> [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
 </details>
 
@@ -154,7 +154,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A rootkit that loads as a kernel module can hide itself from all userspace tools — ps, ls, netstat, and even auditd itself. But the module loading syscalls (`init_module`, `finit_module`) happen before the rootkit can hide, and they are logged by auditd before any module code runs. These records, forwarded to a remote log server, capture rootkit installation even if the attacker subsequently hides the module from local inspection.
 >
-> [Read more ↗](https://github.com/linux-audit/audit-documentation/wiki)
+> [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
 </details>
 
@@ -165,7 +165,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > After completing an attack, adversaries try to erase evidence by deleting downloaded tools, clearing logs, and removing modified files. Audit rules logging `unlink`, `unlinkat`, `rename`, and `renameat` syscalls by users with `auid>=1000` (interactive users) and `auid=0` (root) capture this cleanup activity. The record shows what was deleted and when — often the most useful signal in forensic investigations.
 >
-> [Read more ↗](https://github.com/linux-audit/audit-documentation/wiki)
+> [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
 </details>
 
@@ -176,7 +176,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The privileged interface for each container mode is different. On a Compose host, `docker.sock` grants root-equivalent access to every container. On a Kubernetes node, `containerd.sock` is the equivalent, and `/etc/kubernetes/` holds the cluster's TLS certificates and kubeconfigs — modification of which is equivalent to full cluster takeover. The audit rules are rendered at deploy time to match the actual container mode, watching the right paths without generating noise from paths that don't exist.
 >
-> [Read more ↗](https://github.com/linux-audit/audit-documentation/wiki)
+> [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
 </details>
 
@@ -187,6 +187,6 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > `auditctl -e 2` puts the audit system in immutable mode: the rules cannot be modified while the kernel is running, not even by root. An attacker who gains root cannot silence the audit trail without rebooting — and a reboot is itself a highly visible event. The immutability flag is the last line in the rules file so it only takes effect after all rules are loaded successfully.
 >
-> [Read more ↗](https://github.com/linux-audit/audit-documentation/wiki)
+> [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
 </details>

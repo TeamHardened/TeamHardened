@@ -32,8 +32,8 @@ Prepare the workstation you will run the playbook from (not the target server):
 |---|---|
 | **Linux** (Debian/Ubuntu) | `sudo apt install ansible python3 sshpass git` |
 | **Linux** (Fedora/RHEL) | `sudo dnf install ansible python3 sshpass git` |
-| **macOS** | `brew install ansible python3 hudochenkov/sshpass/sshpass git` (requires [Homebrew](https://brew.sh/)) |
-| **Windows** | Install [WSL 2](https://learn.microsoft.com/en-us/windows/wsl/install) (Ubuntu), then `sudo apt install ansible python3 sshpass git` inside WSL |
+| **macOS** | `brew install ansible python3 hudochenkov/sshpass/sshpass git` (requires [Homebrew 🡽](https://brew.sh/)) |
+| **Windows** | Install [WSL 2 🡽](https://learn.microsoft.com/en-us/windows/wsl/install) (Ubuntu), then `sudo apt install ansible python3 sshpass git` inside WSL |
 
 - **Ansible** and **Python 3** — Ansible is written in Python; both are required on your workstation
 - **sshpass** — needed only for the first run (`-k` flag), which uses password authentication before SSH keys are deployed. Not needed for subsequent runs.
@@ -77,43 +77,9 @@ ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role_name> --ask-va
 
 ## Architecture
 
-Roles run in sequence. Order matters. Later roles depend on earlier ones being in place.
-
-- **Bootstrap** — tagged `bootstrap`; safe to run on a fresh server still on default SSH port 22, before SSH and the firewall are locked down:
-  1. [base](roles/base/README.md) — reduces attack surface: kernel/network hardening, removes insecure protocols and unused services, enforces strong local passwords
-  2. [users](roles/users/README.md) — named admin accounts, exclusive SSH key management, locked root password, recorded sudo sessions
-  3. [ssh](roles/ssh/README.md) — mandatory two-factor authentication, modern cryptography only, strict connection and login limits
-  4. [firewall](roles/firewall/README.md) — default-deny UFW ruleset; only declared ports reach the internet
-
-- **Defense-in-depth hardening** — builds on the bootstrap baseline once SSH and the firewall are locked down:
-
-  5. [auditd](roles/auditd/README.md) — kernel-level audit trail of privilege escalation, identity file changes, and persistence attempts
-  6. [docker](roles/docker/README.md) — hardens the Docker daemon (no-new-privileges, disabled inter-container communication)
-  7. [crowdsec](roles/crowdsec/README.md) — behavioural attack detection backed by community threat intelligence
-  8. [ids](roles/ids/README.md) — fail2ban brute-force banning, Snort deep-packet inspection, PSAD port-scan blocking
-  9. [falco](roles/falco/README.md) — eBPF syscall monitoring with real-time alerts on post-exploitation behaviour
-  10. [security_scanning](roles/security_scanning/README.md) — scheduled AIDE, rkhunter/chkrootkit, ClamAV, and Lynis CIS compliance scans
-  11. [wazuh_agent](roles/wazuh_agent/README.md) — enrolls the host with a central Wazuh manager for cross-host correlation and off-host log retention
-  12. [sbom_scan](roles/sbom_scan/README.md) — weekly Software Bill of Materials for running containers, with immediate CRITICAL/HIGH CVE alerts
-  13. [logging](roles/logging/README.md) — forwards logs off-host over TLS, retains a year locally, emails a daily digest
-  14. [nullmailer](roles/nullmailer/README.md) — relays all alert mail through an external SMTP provider
-  15. [webhook](roles/webhook/README.md) — delivers critical events to team chat (Slack, Discord, Mattermost)
-
-**Integrations:**
-
-- [tailscale](roles/tailscale/README.md) — WireGuard-based mesh VPN; reach admin tools (Grafana, internal APIs) on a stable private IP without opening public ports
-- [wireguard](roles/wireguard/README.md) — self-hosted mesh VPN between your own hosts, with no third-party coordination server or account
-- [knockd](roles/knockd/README.md) — hides SSH behind a secret port-knock sequence so it appears closed to internet scanners
-- [bunkerweb](roles/bunkerweb/README.md) — NGINX-based Web Application Firewall (OWASP ModSecurity CRS, auto TLS, bot/DDoS filtering) in front of web services
-- [cloudflared](roles/cloudflared/README.md) — outbound-only Cloudflare Tunnel; exposes container services publicly with zero inbound firewall ports
-- [backup](roles/backup/README.md) — encrypted, deduplicated off-host backups via Restic, so a compromised or lost host isn't a data-loss event
-- [gui](roles/gui/README.md) — optional XFCE desktop (xrdp/VNC/X11 forwarding) for admins who need a graphical session, disabled by default
-- [storage](roles/storage/README.md) — Longhorn prerequisites for Kubernetes nodes, enabling replicated persistent volumes across a cluster
-
-Supporting directories:
-
 | Directory | Purpose |
 |---|---|
+| roles/ | Playbook roles (in order run): [base](#kernel--system-hardening), [users](#user-and-account-management), [ssh](#ssh-hardening), [firewall](#firewall), [knockd](#vpn-and-private-access), [tailscale](#vpn-and-private-access), [cloudflared](#vpn-and-private-access), [wireguard](#vpn-and-private-access), [auditd](#audit-logging), [logging](#logging-and-alerting), [docker](#container-and-deployed-service-security), [storage](#kubernetes-storage), [nullmailer](#logging-and-alerting), [webhook](#logging-and-alerting), [crowdsec](#intrusion-detection), [ids](#intrusion-detection), [falco](#runtime-security), [wazuh_agent](#host-intrusion-detection-and-siem-agent), [security_scanning](#file-integrity-and-malware-detection), [gui](#remote-graphical-access), [backup](#backups), [bunkerweb](#web-application-firewall), [sbom_scan](#container-and-deployed-service-security) |
 | [packer/](packer/README.md) | Golden image builds — pre-baked bootstrap hardening for Linode, Hetzner, Proxmox, vSphere, VirtualBox, and Hyper-V |
 | [ci/](ci/README.md) | CI pipeline helpers — conflict checker, pip requirements, lint configuration |
 | [molecule/](molecule/README.md) | Molecule test scenarios for the SSH and firewall roles (Debian 12 + Rocky Linux 9) |
@@ -136,7 +102,7 @@ Companion service guides (Docker Compose stacks for management services referenc
 >
 > At the host level, deployed services benefit from [Docker daemon hardening](roles/docker/README.md#docker-daemon-hardening), [Falco runtime detection](roles/falco/README.md#falco-ebpf-runtime-monitoring), [weekly CVE scanning](roles/sbom_scan/README.md#weekly-sbom-cve-scan--running-docker-containers), and [network isolation](roles/firewall/README.md#default-deny-inbound-policy). What remains your responsibility per service:
 >
-> - **Application-layer security** — authentication, input validation, session management, secure headers. A containerized web application has the same [OWASP Top 10](https://owasp.org/www-project-top-ten/) vulnerabilities as any other.
+> - **Application-layer security** — authentication, input validation, session management, secure headers. A containerized web application has the same [OWASP Top 10 🡽](https://owasp.org/www-project-top-ten/) vulnerabilities as any other.
 > - **Dependency management** — the host patches OS packages; your application's `package.json`, `requirements.txt`, or `composer.lock` are yours to maintain.
 > - **Secrets within containers** — never baked into images or saved to repos. Use Docker secrets or environment variables from a vaulted secrets manager.
 > - **Image provenance** — trusted registries, verified signatures, and pinned digests rather than mutable tags like `latest` .
@@ -267,7 +233,7 @@ If you are new to server administration or security, this section introduces the
 > - **Version history is permanent.** A secret committed to any versioned repository (Git, container image layers, cloud storage with versioning) survives deletion — `git rm` removes it from the current tree but not from history, and it lives on in every clone, fork, backup, and CI cache, readable by anyone who has ever had access.
 > - **Backups and logs leak.** Secrets in config files surface in backup archives, error messages, debug logs, and stack traces.
 >
-> This playbook uses [Ansible Vault](https://docs.ansible.com/ansible/latest/vault_guide/index.html) to encrypt all secrets at rest. Vault-encrypted values in `vault/secrets.yml` are unreadable without the vault password, can be safely committed to Git, and are decrypted only in memory during playbook execution. The vault password itself belongs in a password manager — never on disk unencrypted, never in the repository.
+> This playbook uses [Ansible Vault 🡽](https://docs.ansible.com/ansible/latest/vault_guide/index.html) to encrypt all secrets at rest. Vault-encrypted values in `vault/secrets.yml` are unreadable without the vault password, can be safely committed to Git, and are decrypted only in memory during playbook execution. The vault password itself belongs in a password manager — never on disk unencrypted, never in the repository.
 >
 > See also: [Exclusive authorized_keys management](roles/users/README.md#exclusive-authorized_keys-management) for SSH key lifecycle, [Nullmailer outbound SMTP relay](roles/nullmailer/README.md#nullmailer-outbound-smtp-relay) for how SMTP credentials are stored, and [Root password locked](roles/users/README.md#root-password-locked) for why the root account has no password at all.
 
@@ -485,11 +451,42 @@ The [logging](roles/logging/README.md) role forwards logs off-host over TLS, ret
 
 ### VPN and private access
 
-The [wireguard](roles/wireguard/README.md) and [tailscale](roles/tailscale/README.md) roles build an encrypted mesh between hosts so internal services never face the internet, and the [knockd](roles/knockd/README.md) role hides the SSH port from scanners behind a secret knock sequence.
+The [wireguard](roles/wireguard/README.md) and [tailscale](roles/tailscale/README.md) roles build an encrypted mesh between hosts so internal services never face the internet; the [cloudflared](roles/cloudflared/README.md) role exposes container services through an outbound-only Cloudflare Tunnel with no inbound firewall ports opened at all; and the [knockd](roles/knockd/README.md) role hides the SSH port from scanners behind a secret knock sequence.
 
 - [WireGuard mesh VPN](roles/wireguard/README.md#wireguard-mesh-vpn)
 - [Tailscale / Headscale mesh VPN](roles/tailscale/README.md#tailscale--headscale-mesh-vpn)
+- [Cloudflare Tunnel opens zero inbound firewall ports](roles/cloudflared/README.md#firewall-integration)
+- [Tunnel token security and Zero Trust access policies](roles/cloudflared/README.md#security-considerations)
 - [Port knocking SSH pre-authorization](roles/knockd/README.md#port-knocking-ssh-pre-authorization)
+
+### Kubernetes storage
+
+The [storage](roles/storage/README.md) role installs Longhorn node prerequisites so replicated block storage across a cluster stays off the public internet and encrypted at rest.
+
+- [Longhorn traffic restricted to inventory peer IPs](roles/storage/README.md#firewall)
+- [Post-quantum cryptography status — encryption at rest via LUKS](roles/storage/README.md#post-quantum-cryptography-status)
+
+### Remote graphical access
+
+The [gui](roles/gui/README.md) role installs an optional XFCE desktop for admins who need a graphical session — disabled by default — with compensating controls for the extra attack surface it introduces.
+
+- [Security model — attack surface and compensating controls](roles/gui/README.md#security-model)
+- [RDP virtual channels — clipboard, drive, printer, and audio risk per channel](roles/gui/README.md#rdp-virtual-channels)
+- [X11 forwarding security (untrusted mode only)](roles/gui/README.md#x11-security)
+
+### Backups
+
+The [backup](roles/backup/README.md) role configures encrypted, deduplicated Restic backups so a compromised or lost host isn't a data-loss event; all data is encrypted client-side before it ever leaves the host.
+
+- [How encryption works — AES-256-CTR with a vault-stored passphrase](roles/backup/README.md#how-encryption-works)
+- [Post-quantum cryptography status — passphrase strength is the practical risk](roles/backup/README.md#post-quantum-cryptography-status)
+
+### Web application firewall
+
+The [bunkerweb](roles/bunkerweb/README.md) role deploys an NGINX-based Web Application Firewall (OWASP ModSecurity Core Rule Set) in front of web services, with automatic TLS and optional CrowdSec-fed IP blocking.
+
+- [Security threats addressed — OWASP Top 10, DDoS, bot scraping, and more](roles/bunkerweb/README.md#security-threats-addressed)
+- [Security tradeoffs — Docker socket mount, env exposure, paranoia level](roles/bunkerweb/README.md#security-tradeoffs)
 
 <details id="moving-ssh-to-a-non-standard-port-optional-post-provisioning">
 <summary><strong>Moving SSH to a non-standard port (optional, post-provisioning)</strong></summary>
@@ -527,7 +524,7 @@ Every other role (hardening, firewall, auditd, IDS, scanning, logging) runs iden
 
 **Multi-host Compose.** Add hosts to the inventory and declare inter-service dependencies in `docker_projects[].peer_ports` . The [firewall](roles/firewall/README.md) role auto-generates source-IP-restricted rules for each peer, using VPN IPs when [WireGuard](roles/wireguard/README.md) or [Tailscale](roles/tailscale/README.md) is enabled; the [logging](roles/logging/README.md) role forwards logs to a central collector; and [Wazuh](roles/wazuh_agent/README.md) correlates security events across the fleet.
 
-**Kubernetes cluster.** Set `container_mode: kubernetes` and add all nodes to the inventory. Every node is hardened identically, and the Kubernetes-aware roles adapt automatically: [auditd](roles/auditd/README.md) watches `containerd.sock` and cluster PKI paths instead of `docker.sock`, [sbom_scan](roles/sbom_scan/README.md) scans every pod cluster-wide from a control-plane node, [security_scanning](roles/security_scanning/README.md) adds a monthly [kube-bench](https://github.com/aquasecurity/kube-bench) CIS audit, [Wazuh](roles/wazuh_agent/README.md) adds realtime integrity monitoring for cluster credentials, and [storage](roles/storage/README.md) deploys Longhorn replicated volumes with auto-generated firewall rules between nodes.
+**Kubernetes cluster.** Set `container_mode: kubernetes` and add all nodes to the inventory. Every node is hardened identically, and the Kubernetes-aware roles adapt automatically: [auditd](roles/auditd/README.md) watches `containerd.sock` and cluster PKI paths instead of `docker.sock`, [sbom_scan](roles/sbom_scan/README.md) scans every pod cluster-wide from a control-plane node, [security_scanning](roles/security_scanning/README.md) adds a monthly [kube-bench 🡽](https://github.com/aquasecurity/kube-bench) CIS audit, [Wazuh](roles/wazuh_agent/README.md) adds realtime integrity monitoring for cluster credentials, and [storage](roles/storage/README.md) deploys Longhorn replicated volumes with auto-generated firewall rules between nodes.
 
 **Management services** (syslog collector, MinIO/SFTP backup targets, Prometheus + Grafana, Wazuh manager, Mattermost, Infisical) run as Compose projects alongside the cluster or on dedicated hosts — each has a ready-to-use guide linked under [Architecture](#architecture). All are optional: a single-host deployment needs none of them, and there is no minimum cluster size.
 
@@ -575,7 +572,7 @@ Licensed under the [Apache License, Version 2.0](LICENSE) (the "License");
 you may not use this file except in compliance with the License.
 You may obtain a copy of the License at
 
-- [http://www.apache.org/licenses/LICENSE-2.0](http://www.apache.org/licenses/LICENSE-2.0)
+- [http://www.apache.org/licenses/LICENSE-2.0 🡽](http://www.apache.org/licenses/LICENSE-2.0)
 
 Unless required by applicable law or agreed to in writing, software
 distributed under the License is distributed on an "AS IS" BASIS,

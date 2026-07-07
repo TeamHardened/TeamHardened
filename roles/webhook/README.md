@@ -45,7 +45,7 @@ The type enforcement source (`files/syslog-ng-http.te`) grants `syslogd_t` the `
 
 The `files/syslog-ng-http.pp` file in this role is a placeholder and is not used. The `.pp` is compiled on the target host so it is built against the specific kernel policy version installed there.
 
-For background on RHEL 9 custom SELinux policy modules, see the [Red Hat documentation](https://access.redhat.com/documentation/en-us/red_hat_enterprise_linux/9/html/using_selinux/creating-selinux-policies-for-applications_using-selinux).
+For background on RHEL 9 custom SELinux policy modules, see the [Red Hat documentation 🡽](https://access.redhat.com/documentation/en-us/red_hat_enterprise_linux/9/html/using_selinux/creating-selinux-policies-for-applications_using-selinux).
 
 ## Security notes
 

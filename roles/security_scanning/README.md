@@ -105,7 +105,7 @@ sudo /usr/local/sbin/aide-post-update.sh
 
 An attacker who gains root access will often modify system binaries (`/bin/ls`, `/usr/sbin/sshd`) or config files to maintain access or hide their presence. AIDE (Advanced Intrusion Detection Environment) builds a database of cryptographic hashes for monitored paths on first run, then compares actual file state against that baseline daily. Any change (including permission changes, file size changes, or content changes) is reported. The database itself is stored with restricted permissions so it cannot be updated without root access.
 
-[Read more ↗](https://aide.github.io/)
+[Read more 🡽](https://aide.github.io/)
 
 ### rkhunter and chkrootkit rootkit scanning
 
@@ -113,7 +113,7 @@ An attacker who gains root access will often modify system binaries (`/bin/ls`, 
 
 Rootkits are attacker tools that modify the OS to hide their presence — replacing `ps` with a version that omits attacker processes, loading kernel modules that intercept syscalls, creating hidden network listeners. Both rkhunter and chkrootkit maintain signature databases of known rootkits and check for behavioral indicators like SUID root binaries in unusual locations, discrepancies between `/proc` and the `ps` binary's view of running processes, and suspicious strings in the kernel module list. Using two independent tools with different codebases reduces the chance of a rootkit defeating both.
 
-[Read more ↗](https://rkhunter.sourceforge.net/)
+[Read more 🡽](https://rkhunter.sourceforge.net/)
 
 ### ClamAV malware scanning
 
@@ -121,7 +121,7 @@ Rootkits are attacker tools that modify the OS to hide their presence — replac
 
 While primarily known as an email gateway scanner, ClamAV maintains signatures for a broad range of malware including Linux ELF binaries, web shells, and malicious scripts that are commonly dropped after a server compromise. Weekly scans cover user home directories, web roots, and temporary directories — the locations where attackers most commonly drop tools. The database is updated daily via `freshclam` to stay current with newly-discovered malware.
 
-[Read more ↗](https://www.clamav.net/)
+[Read more 🡽](https://www.clamav.net/)
 
 ### Lynis CIS benchmark compliance audit
 
@@ -129,7 +129,7 @@ While primarily known as an email gateway scanner, ClamAV maintains signatures f
 
 Lynis tests several hundred configuration checks derived from the CIS (Center for Internet Security) Benchmark for Linux — checking sysctl settings, file permissions, service configurations, package states, and more. It produces a scored report highlighting findings and recommendations. Running it monthly catches configuration drift (a package update that re-enables a disabled service, a manual change that introduced a permission weakness) before an attacker does.
 
-[Read more ↗](https://cisofy.com/lynis/)
+[Read more 🡽](https://cisofy.com/lynis/)
 
 ### kube-bench Kubernetes CIS benchmark audit
 
@@ -137,4 +137,4 @@ Lynis tests several hundred configuration checks derived from the CIS (Center fo
 
 kube-bench is to Kubernetes what Lynis is to Linux: it checks the configuration of kubelet, the API server, etcd, the controller manager, and the scheduler against the CIS Kubernetes Benchmark. It verifies that insecure defaults have been overridden — anonymous authentication disabled, audit logging enabled, etcd peer TLS enforced, pod security admission configured, and more. Runs monthly on the 15th, separate from the Lynis schedule to spread I/O load.
 
-[Read more ↗](https://github.com/aquasecurity/kube-bench)
+[Read more 🡽](https://github.com/aquasecurity/kube-bench)

@@ -202,7 +202,7 @@ cat /etc/nullmailer/remotes
 | `alert_smtp_host` | `""` | Custom relay hostname (custom provider only) |
 | `alert_smtp_port` | `587` | Custom relay port (custom provider only) |
 | `alert_smtp_tls` | `starttls` | TLS mode for custom provider: `starttls`, `ssl`, `none` |
-| `protonmail_bridge_version` | `3.12.0` | Bridge package version to install — check [releases](https://github.com/ProtonMail/proton-bridge/releases) |
+| `protonmail_bridge_version` | `3.12.0` | Bridge package version to install — check [releases 🡽](https://github.com/ProtonMail/proton-bridge/releases) |
 | `protonmail_bridge_port` | `1025` | Localhost port the bridge listens on |
 
 ## Security measures in detail

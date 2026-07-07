@@ -133,3 +133,4 @@ This playbook targets users who may not have deep Linux experience. Follow these
 - Every role must have a `README.md` explaining what it does, what security threats it addresses, and what the configurable variables mean
 - Non-obvious settings require an inline comment citing the threat model (e.g., `# Disable IP source routing — prevents network packet spoofing`)
 - Security tradeoffs (e.g., disabling a service that some users need) must be noted with instructions on how to re-enable safely
+- Links to pages outside this repository (vendor docs, third-party tools, standards bodies) end with a trailing 🡽 (U+1F87D WIDE-HEADED NORTH EAST HEAVY BARB ARROW) inside the link text, e.g. `[Restic 🡽](https://restic.net/)`, so readers can tell at a glance whether following a link keeps them in-repo or takes them offsite. Internal links (other files in this repo, anchors) never get the marker.

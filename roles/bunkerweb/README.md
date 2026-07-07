@@ -1,6 +1,6 @@
 # Role: bunkerweb
 
-Deploys [BunkerWeb](https://www.bunkerweb.io/) — an NGINX-based Web Application Firewall — as a Docker Compose stack. Provides OWASP ModSecurity Core Rule Set protection, automatic Let's Encrypt TLS, DDoS mitigation, bot filtering, and an optional CrowdSec integration.
+Deploys [BunkerWeb 🡽](https://www.bunkerweb.io/) — an NGINX-based Web Application Firewall — as a Docker Compose stack. Provides OWASP ModSecurity Core Rule Set protection, automatic Let's Encrypt TLS, DDoS mitigation, bot filtering, and an optional CrowdSec integration.
 
 ## Security threats addressed
 

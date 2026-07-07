@@ -225,7 +225,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > `sudo` logs the command run, but not what it outputs or what was typed interactively. `log_input` and `log_output` in sudoers capture everything — including what a malicious insider typed in a privileged editor or shell. Logs go to `/var/log/sudo-io/<username>/` in a format that `sudoreplay` can replay as a terminal session. Combined with remote syslog forwarding, these logs survive even if the local host is compromised.
 >
-> [Read more ↗](https://www.sudo.ws/)
+> [Read more 🡽](https://www.sudo.ws/)
 
 </details>
 

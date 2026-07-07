@@ -1,6 +1,6 @@
 # Role: backup
 
-Configures encrypted, deduplicated backups using [Restic](https://restic.net/). All data is encrypted client-side with AES-256 before leaving the host — the backup destination never sees plaintext.
+Configures encrypted, deduplicated backups using [Restic 🡽](https://restic.net/). All data is encrypted client-side with AES-256 before leaving the host — the backup destination never sees plaintext.
 
 ## How encryption works
 

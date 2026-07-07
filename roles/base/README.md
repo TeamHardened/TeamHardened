@@ -184,7 +184,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Every running program uses memory addresses to find its own code and data. Without ASLR, these addresses are the same every time the program starts — an attacker who discovers a memory corruption bug can hard-code the target address into an exploit. With full ASLR (`kernel.randomize_va_space=2`), the heap, stack, and shared libraries land at random locations on each boot. This turns a reliable one-shot exploit into a probabilistic guess, and most exploit frameworks require reliability to be practical.
 >
-> [Read more ↗](https://docs.kernel.org/admin-guide/sysctl/kernel.html)
+> [Read more 🡽](https://docs.kernel.org/admin-guide/sysctl/kernel.html)
 
 </details>
 
@@ -195,7 +195,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The kernel's symbol table (`/proc/kallsyms`) maps every function and data structure to its virtual memory address. Kernel exploits often need to know these addresses to overwrite function pointers or ROP-chain (return-oriented programming) their way to root. This playbook sets `kernel.kptr_restrict=2`, which hides these addresses from all non-root users. Combined with ASLR, an attacker must both guess the base address *and* find the offset — making blind kernel exploits impractical.
 >
-> [Read more ↗](https://docs.kernel.org/admin-guide/sysctl/kernel.html)
+> [Read more 🡽](https://docs.kernel.org/admin-guide/sysctl/kernel.html)
 
 </details>
 
@@ -206,7 +206,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > `dmesg` output contains kernel version details, hardware addresses, driver information, and occasionally pointer values. Attackers use this to fingerprint the exact kernel build and select matching exploits. Setting `kernel.dmesg_restrict=1` makes `dmesg` readable only by root. This is a low-cost information-reduction measure that raises the bar for targeted exploitation.
 >
-> [Read more ↗](https://docs.kernel.org/admin-guide/sysctl/kernel.html)
+> [Read more 🡽](https://docs.kernel.org/admin-guide/sysctl/kernel.html)
 
 </details>
 
@@ -217,7 +217,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > eBPF is a powerful in-kernel virtual machine used for tracing, networking, and security. That power is also an attack surface — numerous CVEs have used BPF programs to escape sandboxes or escalate privileges. Setting `kernel.unprivileged_bpf_disabled=1` means only root can load BPF programs. Note that Falco (if enabled) still works because it runs as root and uses the `modern_ebpf` probe.
 >
-> [Read more ↗](https://docs.kernel.org/admin-guide/sysctl/kernel.html)
+> [Read more 🡽](https://docs.kernel.org/admin-guide/sysctl/kernel.html)
 
 </details>
 
@@ -228,7 +228,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The kernel's BPF JIT compiler translates BPF programs into native machine code at known kernel addresses. JIT-spraying attacks exploit this predictability by crafting BPF programs whose compiled machine code, when misinterpreted, contains useful attack gadgets at guessable locations. Setting `net.core.bpf_jit_harden=2` enables constant blinding and address randomization in the JIT output, destroying the attacker's ability to predict gadget locations.
 >
-> [Read more ↗](https://docs.kernel.org/admin-guide/sysctl/net.html)
+> [Read more 🡽](https://docs.kernel.org/admin-guide/sysctl/net.html)
 
 </details>
 
@@ -239,7 +239,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > When a program crashes, the OS can write its entire memory contents to disk as a "core dump" for debugging. That memory may contain database passwords, private keys, session tokens, or any other secret the process was holding. This playbook disables core dumps at three independent levels: via sysctl (`fs.suid_dumpable=0`), via PAM limits (`/etc/security/limits.d/`), and via systemd's `DefaultLimitCORE=0`. Disabling at only one layer leaves the others as a bypass path.
 >
-> [Read more ↗](https://docs.kernel.org/admin-guide/sysctl/fs.html)
+> [Read more 🡽](https://docs.kernel.org/admin-guide/sysctl/fs.html)
 
 </details>
 
@@ -250,7 +250,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > TOCTOU (time-of-check/time-of-use) attacks exploit the gap between when a program checks a file's safety and when it actually opens it. In that gap, an attacker in the same directory can swap the file for a symlink pointing somewhere sensitive. `fs.protected_hardlinks=1` and `fs.protected_symlinks=1` add kernel-level checks that make most symlink-swap attacks in world-writable directories like `/tmp` impossible without elevated privileges.
 >
-> [Read more ↗](https://docs.kernel.org/admin-guide/sysctl/fs.html)
+> [Read more 🡽](https://docs.kernel.org/admin-guide/sysctl/fs.html)
 
 </details>
 
@@ -261,7 +261,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > CPU performance counters measure cache hits, branch predictions, and instruction timing with nanosecond precision. This timing data is the raw material for Spectre-class speculative-execution attacks, which can read arbitrary kernel memory from unprivileged user space by measuring how long memory accesses take. Setting `kernel.perf_event_paranoid=2` restricts hardware counter access to root, significantly raising the practical bar for timing-based side-channel attacks.
 >
-> [Read more ↗](https://docs.kernel.org/admin-guide/sysctl/kernel.html)
+> [Read more 🡽](https://docs.kernel.org/admin-guide/sysctl/kernel.html)
 
 </details>
 
@@ -272,7 +272,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > `ptrace()` is the system call that debuggers use to inspect and control another process's memory and execution. Without restrictions, any process running as the same user can ptrace any other — meaning a malicious process can read the memory of your SSH agent, GPG agent, or browser and steal their keys and sessions. Setting `kernel.yama.ptrace_scope=1` limits ptrace to parent-child relationships only, eliminating this lateral credential theft within a user session.
 >
-> [Read more ↗](https://docs.kernel.org/admin-guide/LSM/Yama.html)
+> [Read more 🡽](https://docs.kernel.org/admin-guide/LSM/Yama.html)
 
 </details>
 
@@ -283,7 +283,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Linux's SysRq facility allows sending low-level commands directly to the kernel via `/proc/sysrq-trigger` — including immediate reboot, sync, and OOM-kill. Any process that can write to that file (or any user at a physical keyboard) can abuse it to crash the server, wipe RAM state before forensics, or force a reboot that clears IDS rules. Setting `kernel.sysrq=0` disables it entirely on a headless server where no legitimate use exists.
 >
-> [Read more ↗](https://docs.kernel.org/admin-guide/sysrq.html)
+> [Read more 🡽](https://docs.kernel.org/admin-guide/sysrq.html)
 
 </details>
 
@@ -294,7 +294,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > IP spoofing means sending packets with a forged source address — the recipient's response goes to the real owner of that address, not the attacker. It's used in DDoS amplification attacks and to bypass IP-based access controls. `net.ipv4.conf.all.rp_filter=1` tells the kernel to drop any packet whose source address is not reachable via the interface it arrived on. Legitimate traffic always passes this check; spoofed traffic almost never does.
 >
-> [Read more ↗](https://docs.kernel.org/admin-guide/sysctl/net.html)
+> [Read more 🡽](https://docs.kernel.org/admin-guide/sysctl/net.html)
 
 </details>
 
@@ -305,7 +305,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A SYN flood attack sends millions of half-open TCP connection requests to fill the server's backlog queue, preventing legitimate clients from connecting. SYN cookies (`net.ipv4.tcp_syncookies=1`) encode the connection state in the SYN-ACK reply itself so no backlog entry is needed until the client completes the handshake. A real client completing the handshake is able to connect; a spoofed SYN flood never completes and never consumes resources.
 >
-> [Read more ↗](https://docs.kernel.org/admin-guide/sysctl/net.html)
+> [Read more 🡽](https://docs.kernel.org/admin-guide/sysctl/net.html)
 
 </details>
 
@@ -316,7 +316,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > ICMP redirect messages tell a host "there's a better route — use this gateway instead." Attackers on the same network segment can forge these messages to silently redirect all your traffic through a machine they control, enabling man-in-the-middle attacks even for TLS traffic (by intercepting the handshake). Disabling `accept_redirects` and `secure_redirects` on all interfaces means no ICMP message can alter this server's routing table.
 >
-> [Read more ↗](https://docs.kernel.org/admin-guide/sysctl/net.html)
+> [Read more 🡽](https://docs.kernel.org/admin-guide/sysctl/net.html)
 
 </details>
 
@@ -327,7 +327,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > IP source routing allows the sender of a packet to specify every router it should pass through, overriding normal routing decisions. This can be used to bypass firewall rules and security zones by routing traffic through trusted networks that forward it to otherwise-blocked destinations. No legitimate modern application uses IP source routing; disabling `accept_source_route` on all interfaces has no operational cost and eliminates this bypass technique.
 >
-> [Read more ↗](https://docs.kernel.org/admin-guide/sysctl/net.html)
+> [Read more 🡽](https://docs.kernel.org/admin-guide/sysctl/net.html)
 
 </details>
 
@@ -338,7 +338,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > "Martian" packets have source addresses that cannot legitimately exist on the network — private addresses arriving from the public internet, broadcast addresses as source IPs, loopback addresses from external interfaces. They indicate either misconfigured equipment or active IP spoofing. `log_martians=1` records these in the kernel log, where they appear in UFW logs and can be picked up by PSAD and syslog forwarding.
 >
-> [Read more ↗](https://docs.kernel.org/admin-guide/sysctl/net.html)
+> [Read more 🡽](https://docs.kernel.org/admin-guide/sysctl/net.html)
 
 </details>
 
@@ -349,7 +349,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A Smurf attack sends ICMP echo requests (pings) to a broadcast address with a spoofed source IP equal to the target's IP. Every host on the network replies to the target simultaneously, amplifying the traffic flood. Setting `icmp_echo_ignore_broadcasts=1` means this host never replies to broadcast pings, preventing it from being used as an amplifier against others.
 >
-> [Read more ↗](https://docs.kernel.org/admin-guide/sysctl/net.html)
+> [Read more 🡽](https://docs.kernel.org/admin-guide/sysctl/net.html)
 
 </details>
 
@@ -369,7 +369,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > While SSH password authentication is disabled, local passwords still matter — for sudo prompts, console access, and service accounts. The `pam_pwquality` module enforces a minimum of 12 characters with mixed case, digits, and symbols; rejects passwords containing the username; checks against a dictionary of common words; and requires 8 different characters from any previous password. This prevents trivially-guessable passwords on accounts that have local shell access.
 >
-> [Read more ↗](https://github.com/libpwquality/libpwquality)
+> [Read more 🡽](https://github.com/libpwquality/libpwquality)
 
 </details>
 
@@ -380,6 +380,6 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The time between a CVE being published and an attacker having a working exploit is shrinking — sometimes measured in hours. Waiting for a weekly patch window leaves systems exposed. This playbook enables unattended-upgrades (Debian/Ubuntu), dnf-automatic (RHEL), or a zypper-based systemd timer (openSUSE) to apply security advisories daily, with email confirmation of what was patched. Only security packages are updated automatically; major version changes require a manual run.
 >
-> [Read more ↗](https://wiki.debian.org/UnattendedUpgrades)
+> [Read more 🡽](https://wiki.debian.org/UnattendedUpgrades)
 
 </details>

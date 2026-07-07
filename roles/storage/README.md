@@ -1,7 +1,7 @@
 # Role: storage
 
 Installs Longhorn node prerequisites on each Kubernetes cluster node so that
-[Longhorn](https://longhorn.io/) (a CNCF project) can be deployed via its Helm chart
+[Longhorn 🡽](https://longhorn.io/) (a CNCF project) can be deployed via its Helm chart
 after cluster bootstrap.
 
 ## What this role does

@@ -200,7 +200,7 @@ packer/scripts/bootstrap-user.sh:66:7: warning: Double quote to prevent globbing
 and word splitting. [SC2086]
 ```
 
-The number in brackets (e.g. `SC2086`) is the rule ID. You can look up any rule at [shellcheck.net/wiki](https://www.shellcheck.net/wiki/).
+The number in brackets (e.g. `SC2086`) is the rule ID. You can look up any rule at [shellcheck.net/wiki 🡽](https://www.shellcheck.net/wiki/).
 
 **Suppressing a false positive:** If shellcheck flags something that is intentional, add a comment on the line above:
 

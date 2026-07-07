@@ -87,7 +87,7 @@ ssh -X admin1@your-server startxfce4
 
 Requires an X server on your workstation:
 - Linux: built-in (`DISPLAY` is already set)
-- macOS: install [XQuartz](https://www.xquartz.org/)
+- macOS: install [XQuartz 🡽](https://www.xquartz.org/)
 - Windows: install VcXsrv or Xming
 
 ### TigerVNC

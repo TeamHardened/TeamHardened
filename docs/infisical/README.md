@@ -1,7 +1,7 @@
 # Infisical — Self-Hosted Secrets Manager
 
 This directory contains a Docker Compose stack that runs
-[Infisical](https://infisical.com) (MIT licence) as a self-hosted alternative
+[Infisical 🡽](https://infisical.com) (MIT licence) as a self-hosted alternative
 to distributing the ansible-vault password as a shared credential.
 
 ---
@@ -20,7 +20,7 @@ one-line wrapper around your existing playbook invocation.
 
 > **Teams with more complex requirements** — multi-environment promotion,
 > dynamic database credentials, hardware security module backends — should
-> evaluate [HashiCorp Vault](https://www.vaultproject.io) instead. Vault is
+> evaluate [HashiCorp Vault 🡽](https://www.vaultproject.io) instead. Vault is
 > the industry standard and has a first-class `community.hashi_vault` Ansible
 > collection. The trade-off is operational complexity: Vault requires an
 > "unseal" procedure every time its process restarts, and operating it reliably

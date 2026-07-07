@@ -132,7 +132,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A single authentication factor is a single point of failure. SSH private keys can be stolen from developer laptops, exfiltrated from CI systems, or exposed in leaked backups. TOTP (time-based one-time passwords, compatible with Google Authenticator and Authy) adds a second factor that requires physical access to the admin's phone. With `AuthenticationMethods publickey,keyboard-interactive`, an attacker needs both the key file *and* the phone to log in — a realistic protection even against sophisticated adversaries.
 >
-> [Read more ↗](https://github.com/google/google-authenticator-libpam)
+> [Read more 🡽](https://github.com/google/google-authenticator-libpam)
 
 </details>
 
@@ -143,7 +143,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The internet's background radiation of SSH scanners runs 24/7, trying millions of username/password combinations against any open port 22. With `PasswordAuthentication no`, these attempts fail instantly regardless of what password is tried — there is no password-based login path to attack. This makes fail2ban's job easier (it still catches persistent key-based probers) and eliminates the entire class of credential-guessing attacks.
 >
-> [Read more ↗](https://infosec.mozilla.org/guidelines/openssh)
+> [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
 </details>
 
@@ -154,7 +154,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A direct root SSH login leaves no record of which human performed which action — the audit trail says "root did X" but not "Alice, who had root access, did X." Disabling root login (`PermitRootLogin no`) forces every admin to log in as their named account and use `sudo` to elevate. Every sudo invocation is logged with the original username, creating an attributable audit trail even after escalation.
 >
-> [Read more ↗](https://infosec.mozilla.org/guidelines/openssh)
+> [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
 </details>
 
@@ -165,7 +165,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > RSA-2048 is considered safe today but requires much larger keys than elliptic-curve alternatives for equivalent security. DSA is limited to 1024 bits by its standard and is vulnerable to catastrophic key recovery if the random nonce is ever reused — a problem that has bitten real implementations. Ed25519 provides ~128-bit security with a 32-byte key and constant-time operations that resist timing attacks. The old key files are removed to prevent clients from accidentally negotiating the weaker algorithms.
 >
-> [Read more ↗](https://infosec.mozilla.org/guidelines/openssh)
+> [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
 </details>
 
@@ -176,7 +176,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > CBC-mode ciphers like AES-128-CBC are vulnerable to padding oracle attacks (BEAST, Lucky13, POODLE) because the server's error response when decryption fails leaks information about the plaintext. AEAD ciphers (ChaCha20-Poly1305, AES-256-GCM) encrypt and authenticate in a single step with no padding to oracle. Similarly, MAC-then-Encrypt MACs (hmac-sha2-256 without -etm) authenticate plaintext, which leaks timing information; Encrypt-then-MAC (-etm variants) authenticate ciphertext, eliminating this leak entirely.
 >
-> [Read more ↗](https://infosec.mozilla.org/guidelines/openssh)
+> [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
 </details>
 
@@ -187,7 +187,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > SSH agent forwarding lets a remote server ask your local SSH agent to sign authentication requests — useful for pivoting through bastion hosts. But if the server you connect to is compromised, its root user can use the forwarded agent socket to authenticate to any other server your key grants access to, for the duration of your connection. With `AllowAgentForwarding no`, the agent socket is never created on the remote side, eliminating this lateral movement path even on a fully-compromised host.
 >
-> [Read more ↗](https://man.openbsd.org/sshd_config)
+> [Read more 🡽](https://man.openbsd.org/sshd_config)
 
 </details>
 
@@ -198,7 +198,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > `MaxAuthTries 3` forces an attacker to disconnect and reconnect after 3 failed attempts, generating a new audit event each time and giving fail2ban more observable events to trigger on. `MaxStartups 10:30:60` probabilistically drops new unauthenticated connections once 10 are already open (30% chance, rising to 100% at 60), preventing resource exhaustion from parallel connection floods. Together they make both sequential and parallel brute-force attacks slower and louder.
 >
-> [Read more ↗](https://man.openbsd.org/sshd_config)
+> [Read more 🡽](https://man.openbsd.org/sshd_config)
 
 </details>
 
@@ -209,7 +209,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Linux systems accumulate service accounts (www-data, postgres, nobody) that should never have SSH access. `AllowGroups admin` means that even if an attacker discovers a valid username for one of these accounts (via LDAP enumeration, a web app error, etc.) and somehow gets a key installed, the SSH daemon refuses the connection before authentication begins. Only accounts explicitly added to the `admin` group are reachable.
 >
-> [Read more ↗](https://man.openbsd.org/sshd_config)
+> [Read more 🡽](https://man.openbsd.org/sshd_config)
 
 </details>
 
@@ -220,7 +220,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Default SSH logging records that someone logged in but not *which key* they used. If you later discover that a developer's laptop was stolen and their key was used to access your server, you need to know which key it was to correlate the timeline. `LogLevel VERBOSE` adds the key fingerprint to every authentication event. Combined with `authorized_keys` management in this playbook, you can match the fingerprint to a named person.
 >
-> [Read more ↗](https://man.openbsd.org/sshd_config)
+> [Read more 🡽](https://man.openbsd.org/sshd_config)
 
 </details>
 
@@ -231,6 +231,6 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > In many jurisdictions, prosecuting unauthorized access requires demonstrating that the system was not publicly accessible and that the intruder was warned. A pre-login banner (displayed via `/etc/issue.net` before any credentials are entered) establishes both facts in the server's own log and in any session recording. It is a low-effort legal prerequisite for the cases where you need to involve law enforcement.
 >
-> [Read more ↗](https://man.openbsd.org/sshd_config)
+> [Read more 🡽](https://man.openbsd.org/sshd_config)
 
 </details>

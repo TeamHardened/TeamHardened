@@ -1,6 +1,6 @@
 # Role: tailscale
 
-Installs and configures [Tailscale](https://tailscale.com/), a WireGuard-based mesh VPN. When enrolled, every host in your tailnet gets a stable `100.x.x.x` IP address that all other tailnet members can reach securely, without opening any ports on the public internet.
+Installs and configures [Tailscale 🡽](https://tailscale.com/), a WireGuard-based mesh VPN. When enrolled, every host in your tailnet gets a stable `100.x.x.x` IP address that all other tailnet members can reach securely, without opening any ports on the public internet.
 
 ## What problem does this solve?
 
@@ -40,7 +40,7 @@ Tailscale's answer: every enrolled host gets a private IP on a WireGuard mesh th
 
 Auth keys are how Tailscale proves that a device is allowed to join your tailnet. Get one at:
 
-**<https://login.tailscale.com/admin/settings/keys>**
+**<https://login.tailscale.com/admin/settings/keys> 🡽**
 
 ### One-time vs. reusable keys
 
@@ -126,7 +126,7 @@ Benefits:
 
 **You must configure SSH ACLs in the Tailscale admin console BEFORE enabling this option.** Without an SSH ACL entry, Tailscale will reject all SSH connections — even from the admin console owner.
 
-1. Go to <https://login.tailscale.com/admin/acls> and add an SSH rule:
+1. Go to <https://login.tailscale.com/admin/acls> 🡽 and add an SSH rule:
 
    ```json
    "ssh": [
@@ -171,4 +171,4 @@ Exit nodes must be enabled in the Tailscale admin console as well — advertisin
 
 WireGuard requires static IPs or DDNS because peers need to know each other's addresses. Tailscale's coordination layer handles dynamic addressing and NAT traversal automatically, making it practical for servers without fixed IPs or behind firewalls. The `headscale_control_url` option routes coordination through a self-hosted Headscale server instead of Tailscale's proprietary SaaS, eliminating the external cloud dependency while keeping the convenience of automatic NAT traversal.
 
-[Read more ↗](https://tailscale.com/)
+[Read more 🡽](https://tailscale.com/)

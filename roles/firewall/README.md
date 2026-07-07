@@ -97,7 +97,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A default-allow firewall requires you to enumerate every bad thing to block — an impossible task. A default-deny firewall requires you to enumerate every good thing to allow — a finite and auditable list. UFW is configured with `default deny incoming` before any rules are added. Any service not explicitly opened is unreachable from the network, regardless of what it binds to on the host.
 >
-> [Read more ↗](https://ubuntu.com/server/docs/security-firewall)
+> [Read more 🡽](https://ubuntu.com/server/docs/security-firewall)
 
 </details>
 
@@ -108,7 +108,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > `ufw limit <port>/tcp` uses netfilter's `hashlimit` module to drop connections from a single source IP that exceed 6 connections in 30 seconds. This is applied to the SSH port before any application-layer rate limiting (fail2ban). It is a kernel-level defense that requires no daemon and survives a fail2ban crash. It also reduces the log noise that fail2ban must process during large-scale connection floods.
 >
-> [Read more ↗](https://ubuntu.com/server/docs/security-firewall)
+> [Read more 🡽](https://ubuntu.com/server/docs/security-firewall)
 
 </details>
 
@@ -164,6 +164,6 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > UFW logging writes a `[UFW BLOCK]` line to the kernel log for every dropped packet. By itself this is just visibility. In combination with PSAD (which reads these lines and scores them for scan patterns), it becomes active port-scan detection. Without UFW logging, PSAD has no data to work with. Logging is set to "low" (only blocked traffic, not allowed traffic) to avoid filling disks during normal operation.
 >
-> [Read more ↗](https://ubuntu.com/server/docs/security-firewall)
+> [Read more 🡽](https://ubuntu.com/server/docs/security-firewall)
 
 </details>

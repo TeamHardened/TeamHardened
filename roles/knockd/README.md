@@ -153,4 +153,4 @@ The firewall role re-adds the public SSH rate-limit rule, and the knockd role st
 
 Port scanners continuously probe the internet for open SSH ports to target for brute-force attacks. Port knocking keeps the SSH port closed in UFW by default — it only opens for a specific source IP for 30 seconds after that IP sends TCP connections to three secret ports in the correct sequence within a 15-second window. Automated scanners never see an open port. Port knocking is not a replacement for SSH key authentication and 2FA — it is an additional obscurity layer that reduces scanner noise.
 
-[Read more ↗](https://github.com/jvinet/knock/)
+[Read more 🡽](https://github.com/jvinet/knock/)

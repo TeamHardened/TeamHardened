@@ -83,7 +83,7 @@ Not needed for normal playbook runs.
 
 | Requirement | Version | Notes |
 |---|---|---|
-| Packer | 1.11+ | Download from [developer.hashicorp.com/packer/install](https://developer.hashicorp.com/packer/install) |
+| Packer | 1.11+ | Download from [developer.hashicorp.com/packer/install 🡽](https://developer.hashicorp.com/packer/install) |
 | Platform API access | — | Cloud builds (Linode, Hetzner) need an API token; local builds (Proxmox, VirtualBox, Hyper-V) need network access to the hypervisor |
 | Ansible | same as above | Packer's Ansible provisioner invokes `ansible-playbook` on the control machine |
 
@@ -118,9 +118,9 @@ That installs: `ansible`, `ansible-lint`, `yamllint`, `molecule`,
 | `yamllint` | Validates YAML structure across all config files | via `ci/requirements.txt` |
 | `molecule` | Unit-tests individual Ansible roles in Docker containers | via `ci/requirements.txt` |
 | `shellcheck` | Static analysis for `packer/scripts/*.sh` | `apt install shellcheck` / `brew install shellcheck` |
-| `gitleaks` | Scans git history for accidentally committed secrets | [github.com/gitleaks/gitleaks/releases](https://github.com/gitleaks/gitleaks/releases) |
+| `gitleaks` | Scans git history for accidentally committed secrets | [github.com/gitleaks/gitleaks/releases 🡽](https://github.com/gitleaks/gitleaks/releases) |
 | `packer` | HCL syntax validation (`packer validate`) | same as above |
-| Docker | Required by Molecule to run test containers | [docs.docker.com/get-docker](https://docs.docker.com/get-docker/) |
+| Docker | Required by Molecule to run test containers | [docs.docker.com/get-docker 🡽](https://docs.docker.com/get-docker/) |
 
 Molecule tests spin up Docker containers with systemd (`geerlingguy/docker-*-ansible`
 images). Each container requires ~200–400 MB RAM. The `ssh` and `firewall`

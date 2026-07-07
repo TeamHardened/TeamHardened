@@ -114,7 +114,7 @@ Trivy communicates with its CVE database mirrors over HTTPS using the system TLS
 
 Trivy generates a CycloneDX SBOM (Software Bill of Materials) from each running container's image layer database and scans it against distro-specific vulnerability data (Debian Security Tracker, RHEL OVAL (Open Vulnerability and Assessment Language), Ubuntu Security Notices). Using running containers rather than all pulled images means only actively-running services are scanned — a stopped container is not a live risk. The scan uses distro OVAL data to avoid false positives from packages where the distribution has backported a fix without changing the version number.
 
-[Read more ↗](https://trivy.dev/)
+[Read more 🡽](https://trivy.dev/)
 
 ### Weekly SBOM CVE scan — Kubernetes cluster services
 
@@ -122,7 +122,7 @@ Trivy generates a CycloneDX SBOM (Software Bill of Materials) from each running 
 
 On Kubernetes nodes, `docker ps` returns nothing because Docker is not the container runtime — containerd is. `trivy k8s cluster` uses the Kubernetes API to enumerate all running pods across all namespaces, identifies the unique images in use, scans each against the CVE database, and reports findings grouped by namespace/deployment/pod. A single invocation covers the whole cluster. Worker nodes without a kubeconfig skip the scan cleanly; control-plane nodes run it for the entire cluster.
 
-[Read more ↗](https://trivy.dev/)
+[Read more 🡽](https://trivy.dev/)
 
 ### CRITICAL/HIGH CVE immediate alert
 
@@ -130,4 +130,4 @@ On Kubernetes nodes, `docker ps` returns nothing because Docker is not the conta
 
 Not all CVEs require the same urgency, ranked with the Common Vulnerability Scoring System. CRITICAL (CVSS 9.0–10.0) and HIGH (CVSS 7.0–8.9) vulnerabilities in production software typically have exploits available within days of disclosure. The scan script sends an immediate email and (if configured) a webhook notification to Slack/Discord the moment any of these are found, distinct from the weekly digest. A deduplication hash prevents the same finding from firing an alert every week — you hear about new findings, not repeated ones.
 
-[Read more ↗](https://trivy.dev/)
+[Read more 🡽](https://trivy.dev/)

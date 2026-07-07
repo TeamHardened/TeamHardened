@@ -101,7 +101,7 @@ sudo samhain -t check 2>&1 | tail -20
 
 Brute-force and credential-stuffing attacks rely on being able to make thousands of attempts without consequences. fail2ban watches `/var/log/auth.log` (or `/var/log/secure` on RHEL) and inserts an iptables `DROP` rule for any source IP that triggers more than `fail2ban_maxretry` failures within `fail2ban_findtime` seconds. The default ban lasts 24 hours. Digest emails batch ban events to avoid notification flood during large bot surges.
 
-[Read more ↗](https://www.fail2ban.org/)
+[Read more 🡽](https://www.fail2ban.org/)
 
 ### Snort network intrusion detection
 
@@ -109,7 +109,7 @@ Brute-force and credential-stuffing attacks rely on being able to make thousands
 
 fail2ban and CrowdSec detect attacks by looking at auth logs — they see the result of a network connection but not the content. Snort intercepts raw network packets and matches them against a signature database of known attack patterns: specific byte sequences used by malware command-and-control protocols, exploitation attempts against specific CVEs, reconnaissance tool fingerprints, and more. It alerts on traffic that looks malicious regardless of whether authentication was attempted.
 
-[Read more ↗](https://www.snort.org/)
+[Read more 🡽](https://www.snort.org/)
 
 ### PSAD port-scan detection and auto-blocking
 
@@ -117,4 +117,4 @@ fail2ban and CrowdSec detect attacks by looking at auth logs — they see the re
 
 Port scanning is typically the first step in a targeted attack — the attacker probes which services are running before choosing an exploit. PSAD reads the `[UFW BLOCK]` entries that the firewall writes for every dropped packet, scores them by pattern and volume (distributed scans, specific dangerous port combinations), and automatically inserts iptables `DROP` rules for confirmed scanners. This works entirely from existing firewall logs — no additional packet capture overhead.
 
-[Read more ↗](https://www.cipherdyne.org/psad/)
+[Read more 🡽](https://www.cipherdyne.org/psad/)

@@ -107,4 +107,4 @@ See `PQC_ROADMAP.md` at the repository root.
 
 Docker's default configuration is permissive for developer convenience. This playbook configures `daemon.json` to enable `no-new-privileges` (containers cannot gain capabilities beyond what they start with), disable `icc` (inter-container communication requires explicit network configuration, preventing containers from reaching each other by default), disable the userland proxy (uses iptables directly, smaller attack surface), and set a file-descriptor ulimit. These are host-level defaults that apply to every container even if the Compose file doesn't specify them.
 
-[Read more ↗](https://docs.docker.com/engine/security/)
+[Read more 🡽](https://docs.docker.com/engine/security/)

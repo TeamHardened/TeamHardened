@@ -1,6 +1,6 @@
 # Role: wazuh_agent
 
-Installs and enrolls the [Wazuh](https://wazuh.com/) HIDS/SIEM agent on every provisioned host. The agent streams security events to a central Wazuh manager, which correlates events across all hosts, runs detection rules, and stores findings in an OpenSearch-based indexer.
+Installs and enrolls the [Wazuh 🡽](https://wazuh.com/) HIDS/SIEM agent on every provisioned host. The agent streams security events to a central Wazuh manager, which correlates events across all hosts, runs detection rules, and stores findings in an OpenSearch-based indexer.
 
 For the Wazuh server itself (Manager + Indexer + Dashboard), see [docs/wazuh-server/](../../docs/wazuh-server/).
 
@@ -174,7 +174,7 @@ docker exec -it wazuh-manager /var/ossec/bin/manage_agents -r <agent-id>
 
 Wazuh is an open-source host-based intrusion detection system (HIDS) and SIEM agent. Each managed host runs a lightweight agent that enrolls with the manager automatically on first start using a pre-shared enrollment password. The manager correlates events across all connected hosts — detecting lateral movement patterns (a brute-force attempt against host A followed by a successful login to host B from the same IP) that per-host tools miss.
 
-[Read more ↗](https://documentation.wazuh.com/)
+[Read more 🡽](https://documentation.wazuh.com/)
 
 ### Wazuh realtime file integrity monitoring
 
@@ -182,7 +182,7 @@ Wazuh is an open-source host-based intrusion detection system (HIDS) and SIEM ag
 
 The Wazuh agent's FIM module watches `/etc/ssh`, `/etc/sudoers.d`, `/etc/pam.d`, and `/etc/sudoers` with realtime inotify monitoring — any write to these paths fires an alert to the manager within seconds, independent of the 12-hour full scan cycle. On Kubernetes nodes, `/etc/kubernetes/`, `/var/lib/kubelet/pki/`, and `/etc/containerd/` are added as realtime targets because certificate or kubeconfig changes are cluster-level security events that demand immediate attention.
 
-[Read more ↗](https://documentation.wazuh.com/)
+[Read more 🡽](https://documentation.wazuh.com/)
 
 ### Centralized authentication and audit log forwarding
 
@@ -190,7 +190,7 @@ The Wazuh agent's FIM module watches `/etc/ssh`, `/etc/sudoers.d`, `/etc/pam.d`,
 
 Local logs can be deleted by an attacker with root access. Wazuh forwards authentication events, sudo logs, PAM events, and auditd records to the central manager in real time. The manager stores them independently of the source host — even a fully-compromised and wiped host leaves its security events in the manager's database. This satisfies the "log integrity" requirement of PCI-DSS 10.5 and similar frameworks.
 
-[Read more ↗](https://documentation.wazuh.com/)
+[Read more 🡽](https://documentation.wazuh.com/)
 
 ### Active response disabled by default
 
@@ -198,4 +198,4 @@ Local logs can be deleted by an attacker with root access. Wazuh forwards authen
 
 Wazuh's active response feature can automatically block IPs, kill processes, or run scripts in response to detected threats. This is disabled by default because a misconfigured rule or a false positive during a legitimate maintenance window can lock administrators out of their own servers. CrowdSec and fail2ban (always-on roles) handle automated blocking. Active response can be enabled selectively once you have tuned the Wazuh ruleset for your environment.
 
-[Read more ↗](https://documentation.wazuh.com/)
+[Read more 🡽](https://documentation.wazuh.com/)

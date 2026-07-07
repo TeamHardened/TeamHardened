@@ -123,4 +123,4 @@ sudo systemctl status wg-quick@wg0
 
 Services that only need to communicate with sibling servers (databases, internal APIs, replication ports) should never be reachable from the public internet, even with authentication. WireGuard creates a private encrypted network between all hosts in the inventory, using Curve25519 for key exchange and ChaCha20-Poly1305 for data encryption. Peer public keys are exchanged automatically via Ansible hostvars — no manual key distribution. Internal services bind to WireGuard addresses and are unreachable from outside the mesh.
 
-[Read more ↗](https://www.wireguard.com/)
+[Read more 🡽](https://www.wireguard.com/)
