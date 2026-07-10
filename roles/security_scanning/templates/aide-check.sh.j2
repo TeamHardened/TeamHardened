@@ -18,8 +18,17 @@ echo "" >> "$REPORT"
 
 # aide --check exits 0 (no changes), 1 (changes found), or 2+ (error).
 # We treat both exit 1 and exit 2 as conditions that warrant an alert.
-aide --check 2>&1 >> "$REPORT"
-AIDE_EXIT=$?
+#
+# Two subtle bugs are avoided here:
+#   1. `set -e` would abort the script the instant `aide --check` returns 1
+#      (violations found) — BEFORE `$?` is captured — so the alert would never
+#      be sent. `|| AIDE_EXIT=$?` catches the non-zero exit so the script
+#      continues to the alert block.
+#   2. `2>&1 >> "$REPORT"` sends stderr to the *current* stdout (the cron
+#      mail/log), not the file. Redirect stdout to the file FIRST, then point
+#      stderr at the same place with `2>&1`, so the full AIDE output is captured.
+AIDE_EXIT=0
+aide --check >> "$REPORT" 2>&1 || AIDE_EXIT=$?
 
 if [[ $AIDE_EXIT -ne 0 ]]; then
     SEVERITY="INTEGRITY VIOLATION"

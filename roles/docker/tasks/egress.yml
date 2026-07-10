@@ -75,17 +75,37 @@
 
 # =============================================================================
 # Mode B — restricted container egress
-# Per-port RETURN rules are inserted first; the final DROP blocks all traffic
-# that does not match. The chain is flushed and rebuilt on every playbook run
-# so that removed entries are actually removed (not silently retained).
+# A conntrack RETURN comes first, then per-port RETURN rules; the final DROP
+# blocks all traffic that does not match. The chain is flushed and rebuilt on
+# every playbook run so that removed entries are actually removed (not silently
+# retained).
 # Trade-off: the flush creates a sub-second window where all container outbound
 # traffic is denied. This is acceptable for security-hardened deployments.
+#
+# WHY the conntrack RETURN is mandatory:
+#   DOCKER-USER sits in the FORWARD path and sees packets in BOTH directions.
+#   The per-port rules below match on destination_port, which only identifies
+#   the *outbound* leg of a flow — a reply packet carries the allowed port as
+#   its SOURCE and an ephemeral DESTINATION, so it would fall through to the
+#   final DROP. That would blackhole (a) replies to allowed container egress and
+#   (b) replies to inbound published-port connections. Returning ESTABLISHED and
+#   RELATED packets first lets both reply legs through; only NEW outbound flows
+#   are then gated by the per-port allow-list.
 # =============================================================================
 
 - name: DOCKER-USER — flush chain before rebuilding restricted rules (Mode B)
   ansible.builtin.iptables:
     chain: DOCKER-USER
     flush: true
+  when: not (_docker_user_allow_all | bool)
+
+- name: "DOCKER-USER — return established/related traffic (Mode B: allow reply packets)"
+  ansible.builtin.iptables:
+    chain: DOCKER-USER
+    ctstate: [ESTABLISHED, RELATED]
+    jump: RETURN
+    action: append
+    comment: "docker_user: allow established/related replies"
   when: not (_docker_user_allow_all | bool)
 
 - name: "DOCKER-USER — add per-port RETURN rules (Mode B: restricted egress)"

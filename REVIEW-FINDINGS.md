@@ -1,0 +1,210 @@
+# Security & Quality Review — Findings (2026-07-08)
+
+Working document from a full role-by-role review of the playbook by five parallel
+subagents (bootstrap, container/workload, detection/monitoring, network/access,
+support + repo-wide). Each finding was re-verified against the code before being
+recorded here. **This is a triage document — relocate or delete it once worked through.**
+
+Legend for status:
+- ✅ **FIXED** — applied and lint-clean this session (see [Applied fixes](#applied-fixes)).
+- 🔧 **Recommended** — clear fix, not yet applied (usually because it needs a judgment call or touches many files).
+- 🧪 **Verify-on-target** — logic confirmed by reading code, but the concrete behavior depends on a distro/package I could not execute here (RHEL/openSUSE, live auditd, trivy version). Confirm on a real host before/after applying.
+
+---
+
+## Applied fixes
+
+All verified against code, logic-tested where it was access-control-sensitive, and
+`ansible-lint` passes the **production** profile afterward.
+
+| Sev | Role | Finding | File |
+|---|---|---|---|
+| 🔴 Critical | ssh | TOTP PAM stack used `auth required pam_google_authenticator` + `required pam_deny` → `required` does not short-circuit, so `pam_deny` failed **every** login even with a correct code (total lockout when TOTP enabled). Changed to `sufficient`. | [pam_sshd.j2](roles/ssh/templates/pam_sshd.j2) |
+| 🔴 Critical | docker | Egress **Mode B** had no `ESTABLISHED,RELATED` return rule before the catch-all `DROP`; DOCKER-USER is bidirectional, so reply packets were blackholed — breaking published-port inbound *and* allowed egress. Added a conntrack RETURN. | [egress.yml](roles/docker/tasks/egress.yml) |
+| 🟠 High | docker | `users_superusers \| default(admin_users)` added project-admins **and** suspended users to the root-equivalent `docker` group on `--tags docker` runs. Replaced with a defensive recompute of active superusers only. | [main.yml](roles/docker/tasks/main.yml) |
+| 🟠 High | users | Documented `suspended: "<date>"` did **not** suspend (code matched only boolean `true`) — a departing admin stayed a full superuser. Switched to truthiness-based categorization. | [main.yml](roles/users/tasks/main.yml) |
+| 🟠 High | users | `systemctl status` in the project-admin sudoers is a pager→root-shell escape (`!sh` in `less`). Removed `status` (it needs no root). | [sudoers_admins.j2](roles/users/templates/sudoers_admins.j2) |
+| 🟠 High | nullmailer | Root-mail redirect used `/etc/aliases` + `newaliases`, which nullmailer ignores (and `newaliases` may not exist) → root alerts bounced at the relay. Switched to `/etc/nullmailer/adminaddr`. | [main.yml](roles/nullmailer/tasks/main.yml) |
+| 🟠 High | knockd | Public SSH UFW rules were deleted **before** knockd was confirmed running → lockout window if knockd failed to start. Reordered: start + assert active, then delete. Also removed a duplicate `when:` key. | [main.yml](roles/knockd/tasks/main.yml) |
+| 🟠 High | security_scanning | `set -euo pipefail` + `aide --check` (exit 1 on violations) aborted the script **before** the exit code was captured → AIDE alerts never fired. Also `2>&1 >>` misordered stderr. Fixed capture + redirect (also in `security-scan.sh.j2`). | [aide-check.sh.j2](roles/security_scanning/templates/aide-check.sh.j2) |
+| 🟠 High | logging | `meta: end_host` on `logging_enabled: false` ended the **whole play**, silently skipping docker, nullmailer, ids, backup, etc. Moved the gate to a play-level `when:`. | [main.yml](roles/logging/tasks/main.yml), [playbook.yml](playbook.yml) |
+| 🟠 High | ids | `[sshd-ddos]` jail referenced the `sshd-ddos` filter removed in fail2ban ≥0.10 → jail fails to load. Changed to `filter = sshd[mode=ddos]`. | [fail2ban-jail.local.j2](roles/ids/templates/fail2ban-jail.local.j2) |
+| 🧪 High | auditd | `augenrules --load` ran unconditionally; after `-e 2` + reboot the kernel is immutable and the load errors, breaking **every** later run. Added an immutable-mode check that skips the load with a "reboot required" note. | [configure.yml](roles/auditd/tasks/configure.yml) |
+| 🧪 High | auditd | `Restart auditd` used systemd, but RHEL `auditd.service` sets `RefuseManualStop=yes` → restart refused. Split handler: legacy `service auditd restart` on RHEL, systemd elsewhere. | [handlers/main.yml](roles/auditd/handlers/main.yml) |
+
+**Tests added** (deterministic regression guards):
+- `molecule/ssh/verify.yml` — `sshd -T` effective-config block + a PAM control-flag assertion that fails if `pam_google_authenticator` ever regresses from `sufficient` to `required` (directly guards the lockout bug).
+- `molecule/firewall/verify.yml` — asserts the SSH port carries a `LIMIT` rule (guards the LIMIT-vs-ALLOW collision fix).
+
+**Diagrams added:** SSH auth decision flow ([ssh README](roles/ssh/README.md#two-factor-authentication-flow)); UFW rule-ownership model ([firewall README](roles/firewall/README.md#port-rule-sources)).
+
+---
+
+## Remaining — High
+
+1. 🔧 **docker — compose-file lockdown is bypassable (privilege escalation).** Scoped
+   project dirs are `02775` group-writable with **no sticky bit**; POSIX unlink permission
+   comes from the *directory*, so a project-admin can `rm docker-compose.yml && cp own one`
+   and replace the root-owned file, which the per-project systemd unit then runs **as root**
+   (`volumes: [/:/host]`, `privileged: true`, …). *Fix:* run compose from a root-only copy
+   (e.g. `/etc/docker-projects/<name>/docker-compose.yml`) instead of the admin-writable git
+   checkout, or set the sticky bit + a root-owned non-writable parent for the compose file.
+   [project_repos.yml:98-160](roles/docker/tasks/project_repos.yml)
+2. 🔧 **docker — root `git pull` in an admin-writable repo → git-hook RCE as root.** The
+   auto-update service (root) runs `git pull` in the group-writable tree; a planted
+   `.git/hooks/post-merge` executes as root. Same fix as #1 (run as a per-project non-root
+   user, or `core.hooksPath=/dev/null` + root-owned `.git`).
+   [docker-update-rollback.sh.j2:290](roles/docker/templates/docker-update-rollback.sh.j2)
+3. 🔧 **docker — `.env` interpolation bypasses the compose lockdown.** `.env` stays
+   admin-writable and Compose interpolates it into `image:`/`volumes:` — a project-admin can
+   point `IMAGE=` or a `${DATA}` host path anywhere even with a locked compose file. Document
+   the constraint and/or lock `.env` with a separate non-interpolating overrides mechanism.
+4. 🧪 **webhook — `semanage port -a … 443` aborts the play on stock RHEL 9** (443 is already
+   owned by `http_port_t` → "Port already defined", no `failed_when: false`). The boolean tier
+   already permits the connect; drop the port-add tier or make it `failed_when: false`.
+   [selinux.yml:95-104](roles/webhook/tasks/selinux.yml)
+5. 🔧 **bunkerweb — `:ro` docker-socket comment is false.** Read-only on the socket *inode*
+   does not restrict Docker API verbs; bw-scheduler socket access is root-equivalent. Correct
+   the comment and recommend a socket-proxy (restrict to needed verbs).
+   [docker-compose.yml.j2:156-163](roles/bunkerweb/templates/docker-compose.yml.j2)
+6. 🔧 **cross-cutting — `--tags <role>` / `--tags bootstrap` break: `pre_tasks` derive
+   `alert_email`/`alert_email_ops` but carry no `tags: always`,** so targeted runs hit
+   undefined-var failures (dnf-automatic, unattended-upgrades). *Fix:* `tags: always` on the
+   fact-derivation pre_tasks (leave the interactive prompts guarded by their `when:`s).
+   Two reviewers found this independently. [playbook.yml:31](playbook.yml)
+7. 🔧 **repo-wide — `meta: end_host` misuse in crowdsec/falco/wazuh_agent.** On openSUSE
+   (`*_available: false`) with the feature enabled, `end_host` ends the play mid-run, silently
+   dropping fail2ban, AIDE, ClamAV, backups, SBOM. *Fix:* wrap each role body in a
+   `when: *_available` block instead of `end_host`. (logging's instance is already fixed.)
+8. 🔧 **gui — `gui_remote_access: tigervnc` is broken:** `tigervnc.yml` templates
+   `vncserver.users.j2` and `vnc-xstartup.j2`, **neither exists** → runtime failure; and
+   removal stops `tigervncserver@` while start uses `vncserver@` (disable silently fails to
+   stop the running unit). Add the templates (or drop tigervnc) and unify the unit name per family.
+9. 🔧 **tailscale — `tailscale_ssh: true` by default bypasses mandatory TOTP 2FA** over the
+   tailnet, and the README documents the default as `false`. For a hardening baseline this
+   should be opt-in. *Fix:* default `false` in `advanced.yml` (also fixes the doc). *(Judgment
+   call — flagging rather than changing a default silently.)*
+10. 🔧 **cloudflared — token-run tunnels are remotely managed**, so the local `config.yml`
+    ingress (incl. BunkerWeb routing) is likely ignored; also the tunnel **token lands in a
+    world-readable systemd unit** (comment claims root-only). Verify on a live tunnel; either
+    switch to credentials-file + `--config` run mode or document dashboard-managed routing, and
+    `chmod 0600` the unit.
+11. 🧪 **detection — kern-facility consumers read a file that is never written.** syslog-ng
+    routes non-auth to `/var/log/syslog`|`messages`; nothing writes `/var/log/kern.log`, yet
+    crowdsec `acquis.yaml` and wazuh `ossec.conf` read it → crowdsec's iptables/port-scan
+    collection is blind on all distros. *Fix:* template those paths from
+    `logging_syslog_messages_path`, or add a kern destination to syslog-ng.
+12. 🔧 **detection — fail2ban `banaction = iptables-multiport` likely no-ops on RHEL/openSUSE**
+    (iptables ensured only by the psad path, which is skipped there). Install the iptables compat
+    package on all families or set `banaction` per-family.
+13. 🧪 **detection — AIDE post-update hook on openSUSE targets `yast2-trans.service`** (a
+    translations package, not an updater) → SUSE AIDE baseline never refreshes after patches.
+    Hook the actual updater or document manual `aide --update`.
+
+## Remaining — Medium (condensed)
+
+- 🔧 **users — group membership never revoked** for non-suspended users (`append: true`);
+  demoting a superuser leaves stale sudo/docker groups. Document or compute exact `groups:`.
+- 🔧 **users — `/etc/project-admins.json` is world-readable 0644** (leaks admin/project map); 0640 suffices.
+- 🧪 **ssh — SUSE PAM breakage:** `account/session include system-auth` doesn't exist on openSUSE
+  (uses `common-account`/`common-session`); and `pam_loginuid.so` was dropped from the session
+  stack → breaks auditd per-admin attribution. Add a Suse branch + restore `pam_loginuid`.
+- 🧪 **users — openSUSE `Defaults targetpw` + locked root password** can make sudo unusable;
+  add `Defaults:%<sudo_group> !targetpw`.
+- 🔧 **firewall — no rule reconciliation:** removing a port from config leaves the old ALLOW live
+  (rules only ever added). Document the `ufw delete` procedure or add an opt-in prune.
+- 🧪 **firewall — egress alerting on first run:** templates into `/etc/syslog-ng/conf.d/` before
+  the logging role installs syslog-ng → fails on a fresh host if `egress_filtering_enabled: true`.
+- 🔧 **firewall — webhook egress derivation misses `mattermost`/other types** → those targets get
+  no egress rule and are silently blocked under egress filtering.
+- 🧪 **auditd — `open`-only unauthorized-access rules are dead** (modern libc uses `openat`); and
+  `privileged-commands` key is shadowed by an earlier `root-commands` rule. Update to CIS-style
+  `creat,open,openat,truncate` and reorder.
+- 🧪 **auditd — `disp_qos`/`dispatcher` keywords** may be rejected by auditd ≥3.0 (all targets);
+  verify and likely delete; add a pre-restart config check.
+- 🔧 **logging — no `validate:` before syslog-ng restart** (a bad template kills all logging);
+  add `validate: 'syslog-ng -s -f %s'`. Duplicate logrotate stanzas cause logrotate to *skip*
+  files (it errors on duplicates, contrary to the "last wins" comment) — drop the role-local stubs.
+- 🔧 **security_scanning — rkhunter `--propupd` re-baselines every run** (the "stat check" it
+  claims doesn't exist) → would whitewash a compromise. Guard on the db file timestamp/marker.
+- 🔧 **security_scanning — maldet installed via unpinned `curl|bash` as root** — the exact
+  supply-chain pattern the repo avoids elsewhere. Pin version + sha256.
+- 🧪 **sbom_scan — `trivy db update` is not a valid subcommand** (use `trivy image
+  --download-db-only`) → first run fails. Verify against the pinned trivy version.
+- 🔧 **nullmailer — `remotes` group `mail`** is Debian-specific; on RHEL/openSUSE nullmailer runs
+  as `nullmail` and can't read `root:mail 0640` → delivery silently queues forever. Per-family group var.
+- 🔧 **tailscale/wireguard — no disable path:** `*_enabled: false` skips the role entirely, leaving
+  the daemon running and UFW rules in place. Mirror cloudflared's removal block.
+- 🔧 **wireguard — umask race on key gen** (`wg genkey >` before the 0600 chmod; mitigated by the
+  0700 dir). One-liner: `umask 077 && wg genkey …`.
+- 🔧 **backup — no failure alerting** despite the README claim; add `OnFailure=` + notify unit
+  (docker role has the reusable pattern). And restic secret prints under `--check --diff` (add `no_log`).
+- 🔧 **repo-wide — phantom `monitoring` role:** 16 `monitoring_*` vars + `vault_netdata_claim_token`
+  defined and documented, but no role/playbook entry exists. Add the role or strip the vars.
+- 🔧 **repo-wide — dead `vault_swarm_*` block** in `secrets.yml.example` (swarm mode is rejected by
+  the validator); and `community.docker` in requirements.yml is never used. Remove both.
+
+## Remaining — Low (condensed)
+
+Stale `group_vars/all.yml` path references repo-wide (post-split); Ubuntu version drift
+("24.04" in `docker/main.yml:6`, `playbook.yml:41` fail_msg vs 26.04); README/variable-table
+mismatches (webhook dict-schema, wireguard `persistent_keepalive`, bunkerweb version,
+tailscale `headscale_control_url`); `MaxAuthTries 3` self-lockout footgun note; several dead
+handlers (`Reload sysctl`, `Restart tailscaled`) and misleading `ignore_errors` comments;
+`disp_qos` comment/rsyslog references in auditd/logging though syslog-ng is used; TOTP `-w 3`
+comment says ±90s (actually ±30s). Full per-role detail in the saved subagent reports (below).
+
+---
+
+## Suggested diagrams (not yet added)
+
+GitHub renders ```mermaid``` blocks natively. Highest-value ones by role:
+
+- **Role pipeline + bootstrap boundary** (main README, "Architecture") — the four bootstrap roles
+  boxed, everything after gated on firewall+mail being live, `*` marking off-by-default roles.
+- **Defense-in-depth funnel for one SSH connection** (main README) — knockd → UFW limit →
+  MaxAuthTries → key+TOTP → AllowGroups → fail2ban/CrowdSec → auditd trail.
+- **DOCKER-USER Mode A vs Mode B packet flow** (docker README) — makes the bidirectional-chain
+  bug (now fixed) visually obvious.
+- **project-admin vs superuser access matrix** over project dirs (docker README).
+- **Remote-access decision tree** (shared, linked from knockd/tailscale/wireguard/cloudflared) —
+  the biggest cross-role doc gap: when to pick knockd vs tailscale vs wireguard vs cloudflared.
+- **Alert path** host→nullmailer→SMTP→inbox, with the disk-queue and Proton-Bridge lanes (nullmailer/logging README).
+- **auditd event lifecycle**, **fail2ban ban pipeline**, **agent→manager flow** (wazuh) — per detection-role READMEs.
+
+Mermaid source for each is in the saved subagent reports.
+
+## Test & CI expansion plan
+
+- **Own molecule scenario next (highest value):** `users` (lockout-critical; suspension/sudoers/
+  project-admin logic; fully container-testable), `backup` (end-to-end with a local restic repo),
+  `knockd` (same UFW machinery as the passing firewall scenario).
+- **Combined `hardening` scenario:** auditd (`augenrules --check`) + logging + ids (fail2ban) +
+  nullmailer + webhook converged together — exercises the inter-role alert plumbing and would have
+  caught the `logging_enabled: false` end_host bug.
+- **Smoke-test only in containers** (render + config-validate; no live service): falco, wazuh_agent,
+  tailscale/cloudflared/wireguard, docker/bunkerweb (DinD), gui.
+- **Cheap repo-level CI checks** (add alongside the existing conflict-check):
+  - `template-exists`: every `src:` of a template/copy task resolves to a file — would have caught the tigervnc bug.
+  - `vault-example-sync`: every `vault_*` reference exists in `secrets.yml.example` and vice-versa — would have caught the dead swarm block.
+  - `vars-consumed`: every `group_vars/all/*` key is used somewhere — catches the 16 monitoring orphans.
+  - `role-parity`: every `roles/*` has a README and a playbook entry.
+  - lint ban on `meta: end_host` inside `roles/`.
+- **A real SSH login round-trip** in `molecule/ssh` (generate a keypair in prepare, install for
+  testadmin, `ssh -o BatchMode=yes … true`) is the gold-standard guard for the PAM lockout — it
+  needs a real keypair in the harness (the current converge uses a synthetic key), so it's left as
+  a follow-up; the PAM control-flag assertion added this session is the deterministic stand-in.
+
+## Notes / environment
+
+- The two auditd fixes and the RHEL/openSUSE-specific items are marked 🧪 — I could not execute
+  those distros here; confirm on a real RHEL 9 / Leap 16 host.
+- Five leftover `.claude/worktrees/` agent worktrees still exist (some with unmerged commits like
+  "fix Cloudflare egress firewall rules") — untouched, flagged for your triage.
+- WSL2: the host `modprobe ip6table_filter` used for the firewall molecule scenario does not
+  survive a WSL restart (noted in `molecule/firewall/prepare.yml`).
+- The claude.ai Gmail/Calendar/Drive MCP connectors reported as needing authorization this session
+  (irrelevant to this work; authorize via claude.ai connector settings if you want them).
+
+Full per-role subagent reports are saved under
+`scratchpad/reviews/{bootstrap,container-workload,detection,network-access,repo-wide}.md`.

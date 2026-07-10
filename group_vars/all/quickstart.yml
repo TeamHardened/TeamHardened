@@ -170,6 +170,9 @@ fail2ban_ignoreip: "127.0.0.1/8 ::1" # ← ADD YOUR WORKSTATION IP
 #   ssh -L 8080:localhost:8080 admin1@server.example.com
 # -----------------------------------------------------------------------------
 ufw_allowed_ports:
+  # The SSH entry is informational: the firewall role always skips it here and
+  # installs a rate-limited LIMIT rule for ssh_port instead (a plain ALLOW
+  # would replace the LIMIT rule — UFW rule identity ignores the action).
   - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
   # - { port: 80,  proto: tcp, comment: "HTTP  — add only if running a web server" }
   # - { port: 443, proto: tcp, comment: "HTTPS — add only if running a web server" }

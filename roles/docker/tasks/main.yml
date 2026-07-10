@@ -246,17 +246,41 @@
     name: docker-projects
     state: present
 
+# Defensively recompute the superuser list if the users role has not run in
+# this play (e.g. --tags docker without --tags users). Falling back to the raw
+# admin_users list would be a privilege-escalation bug: it would add
+# project-admins AND suspended users to the docker group (= host root). We
+# reproduce the users role's filtering here — active, superuser-role entries
+# only — so the fallback is safe. The users_ prefix is deliberate: this is the
+# users role's shared fact, recomputed identically as a fallback.
+# Four disjoint buckets, unioned: {suspended key absent, suspended key falsy}
+# × {role key absent, role present but not 'project-admin'}. This is exactly
+# "active AND superuser", matching the users role's two-step categorisation.
+- name: Compute superusers (if not already set by the users role) # noqa: var-naming[no-role-prefix]
+  ansible.builtin.set_fact:
+    users_superusers: >-
+      {{ (admin_users | rejectattr('suspended', 'defined')
+            | rejectattr('role', 'defined') | list)
+         + (admin_users | rejectattr('suspended', 'defined')
+            | selectattr('role', 'defined')
+            | rejectattr('role', 'equalto', 'project-admin') | list)
+         + (admin_users | selectattr('suspended', 'defined') | rejectattr('suspended')
+            | rejectattr('role', 'defined') | list)
+         + (admin_users | selectattr('suspended', 'defined') | rejectattr('suspended')
+            | selectattr('role', 'defined')
+            | rejectattr('role', 'equalto', 'project-admin') | list) }}
+  when: users_superusers is not defined
+
 # Superusers need docker group membership to run Docker commands without
 # sudo. Membership in the docker group is equivalent to root access on the
 # host — on production hosts, project-admins are excluded and manage their
 # projects exclusively through scoped systemctl sudo rules.
-# Falls back to admin_users if the users role has not run (e.g. --tags docker).
 - name: Add superusers to docker group
   ansible.builtin.user:
     name: "{{ item.name }}"
     groups: docker
     append: true
-  loop: "{{ users_superusers | default(admin_users) }}"
+  loop: "{{ users_superusers | default([]) }}"
   loop_control:
     label: "{{ item.name }}"
 

@@ -138,27 +138,27 @@
       no_log: true # template contains vault_alert_smtp_password in rendered form
 
     # =========================================================================
-    # Mail aliases — redirect root mail to the configured alert address.
-    # Security tools that send alerts to root (cron, auditd, AIDE) will have
-    # their mail delivered to alert_email without any per-tool configuration.
+    # Root-mail redirection — send mail addressed to local users to alert_email.
+    # Security tools that alert root (cron, auditd, AIDE, unattended-upgrades)
+    # are delivered to alert_email without any per-tool configuration.
+    #
+    # WHY adminaddr, not /etc/aliases: nullmailer is a relay-only MTA and does
+    # NOT read /etc/aliases (that is a sendmail/postfix mechanism), nor does it
+    # ship `newaliases`. Its own remap file is /etc/nullmailer/adminaddr: when
+    # present, every recipient given as a bare local address (no @) is rewritten
+    # to this address. Without it, mail to `root` is relayed as
+    # root@{{ server_hostname }} and rejected/bounced at the provider — silently
+    # severing the alert backbone every other role depends on.
     # =========================================================================
 
-    - name: Set root mail alias to alert_email
-      ansible.builtin.lineinfile:
-        path: /etc/aliases
-        regexp: "^root:"
-        line: "root: {{ alert_email }}"
-        state: present
-        create: true
+    - name: Redirect local/root mail to alert_email (nullmailer adminaddr)
+      ansible.builtin.copy:
+        content: "{{ alert_email }}\n"
+        dest: /etc/nullmailer/adminaddr
         owner: root
         group: root
         mode: "0644"
-      register: nullmailer_aliases_changed
-
-    - name: Rebuild aliases database (newaliases)
-      ansible.builtin.command: newaliases
-      when: nullmailer_aliases_changed is changed
-      changed_when: true
+      notify: Restart nullmailer
 
     # =========================================================================
     # Enable nullmailer

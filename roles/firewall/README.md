@@ -33,10 +33,23 @@ UFW rules are derived from four sources, merged at runtime:
 
 | Source | Purpose |
 |---|---|
-| `ufw_allowed_ports` | Manual allow rules — SSH and any internet-facing host services |
+| `ufw_allowed_ports` | Manual allow rules — internet-facing host services (the SSH port is **always skipped** here; see below) |
 | `docker_projects[].public_ports` | Per-project internet-facing ports (HTTP, HTTPS) |
 | `docker_projects[].peer_ports` | Per-project source-IP-restricted ports (replication, admin APIs) |
 | `ufw_cross_host_rules` | Manual source-IP rules for services not auto-generated |
+
+```mermaid
+flowchart TD
+    L["ssh_port: LIMIT rule<br/>(sole owner - rate-limited)"] --> INPUT
+    W["ufw_allowed_ports<br/>(ssh_port always skipped)"] --> INPUT
+    P["docker_projects public_ports"] --> INPUT
+    X["peer_ports + ufw_cross_host_rules<br/>(source-IP restricted)"] --> INPUT
+    D["ufw_blocked_ports: DENY"] --> INPUT
+    INPUT["iptables INPUT (via UFW)"] --> POL["default: deny in / allow out / deny routed"]
+    C["Docker published ports"] -. "DNAT bypasses INPUT/UFW" .-> FWD["FORWARD / DOCKER chain"]
+```
+
+> **Why the SSH port is special.** UFW identifies a rule by its `(port/proto/source)` tuple — **not** by its action. A plain `allow` and a `limit` for the same tuple are the *same rule*; the last one written wins. If `ufw_allowed_ports` emitted an `allow` for the SSH port, it would silently replace the rate-limit (`limit`) rule, disabling brute-force throttling. The whitelist therefore always skips `ssh_port`, leaving the rate-limit task (or knockd, when port knocking is enabled) as the rule's sole owner. To grant an unthrottled trusted client, add a **source-scoped** rule via `ufw_cross_host_rules` — a different tuple that coexists with the LIMIT rule.
 
 ## Variables
 

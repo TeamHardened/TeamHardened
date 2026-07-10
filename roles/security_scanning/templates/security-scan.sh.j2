@@ -33,7 +33,7 @@ case "$MODE" in
     # settings (open ports, hidden files, SUID/SGID binaries). --sk skips
     # the keypress requirement; --nocolors keeps output log-friendly.
     echo "=== rkhunter ===" >> "$REPORT"
-    rkhunter --check --sk --nocolors --quiet 2>&1 >> "$REPORT" || {
+    rkhunter --check --sk --nocolors --quiet >> "$REPORT" 2>&1 || {
         echo "[WARN] rkhunter reported issues (exit $?)" >> "$REPORT"
         FOUND_ISSUES=1
     }
@@ -75,7 +75,7 @@ FOOTER
     # server-side malware that general-purpose AV tools often miss.
     if command -v maldet &>/dev/null; then
         echo "=== Linux Malware Detect ===" >> "$REPORT"
-        maldet --scan-all /home /opt /var/www /tmp /var/tmp 2>&1 >> "$REPORT" || \
+        maldet --scan-all /home /opt /var/www /tmp /var/tmp >> "$REPORT" 2>&1 || \
             FOUND_ISSUES=1
         echo "" >> "$REPORT"
     fi

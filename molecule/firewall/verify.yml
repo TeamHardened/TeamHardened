@@ -83,6 +83,23 @@
           all future playbook runs would be locked out. Check that the firewall
           role applies the SSH limit/allow rule before `ufw enable`.
 
+    # Regression guard for the LIMIT-vs-ALLOW collision. UFW identifies a rule by
+    # its (port/proto/source) tuple, NOT its action, so a plain ALLOW for the SSH
+    # port from `ufw_allowed_ports` would silently REPLACE the rate-limit rule —
+    # leaving SSH with no brute-force throttle. The whitelist must skip ssh_port
+    # so the LIMIT rule remains the sole owner of the public SSH rule.
+    - name: Assert the SSH port uses a LIMIT rule (rate-limiting active, not a plain ALLOW)
+      ansible.builtin.assert:
+        that:
+          - "'22/tcp' in ufw_status.stdout"
+          - "ufw_status.stdout is regex('22/tcp\\s+LIMIT')"
+        fail_msg: >-
+          The SSH port is present but NOT as a LIMIT rule. UFW brute-force
+          rate-limiting is inactive — a plain ALLOW has replaced the LIMIT rule
+          (they share the same port/proto/source tuple, so the last one written
+          wins). The firewall whitelist must skip ssh_port so the rate-limit task
+          stays the sole owner of the public SSH rule. See roles/firewall/tasks/main.yml.
+
     - name: Assert port 80 is NOT open (BunkerWeb not enabled)
       ansible.builtin.assert:
         that: >-

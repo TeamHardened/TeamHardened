@@ -24,14 +24,22 @@
   changed_when: false
   listen: Reload audit rules
 
-# Triggered when auditd.conf changes or when a full service restart is
-# required (e.g., after a package upgrade). Uses systemd directly rather
-# than ansible.builtin.service because the auditd service has restrictions
-# on how it can be signaled — on RHEL-family systems, sending SIGHUP is
-# the preferred reload mechanism, but a full restart is always safe and
-# ensures the new config is read cleanly.
-- name: Restart auditd
+# Triggered when auditd.conf changes or when a full service restart is required.
+#
+# RHEL-family auditd sets RefuseManualStop=yes in its unit, so `systemctl
+# restart auditd` (and ansible.builtin.systemd/service) is REFUSED — the play
+# would fail on any auditd.conf change. The supported way to restart it on RHEL
+# is the legacy initscript action `service auditd restart`, which bypasses the
+# systemd refusal. On Debian/SUSE the systemd path works normally.
+- name: Restart auditd (RHEL — via legacy service action, systemd refuses manual stop) # noqa: command-instead-of-module
+  ansible.builtin.command: service {{ auditd_service }} restart
+  changed_when: true
+  listen: Restart auditd
+  when: ansible_os_family == 'RedHat'
+
+- name: Restart auditd (Debian/SUSE)
   ansible.builtin.systemd:
     name: "{{ auditd_service }}"
     state: restarted
   listen: Restart auditd
+  when: ansible_os_family != 'RedHat'

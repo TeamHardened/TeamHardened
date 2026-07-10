@@ -112,10 +112,14 @@ findtime    = 300
 # (e.g., key agents probing multiple keys) while still catching floods quickly.
 # The 24-hour bantime removes persistent attackers from the allowed set for a day.
 # =============================================================================
+# filter = sshd[mode=ddos] — the standalone `sshd-ddos` filter was removed in
+# fail2ban 0.10; its patterns are now a mode of the main sshd filter. Referencing
+# the old filter name makes the jail fail to load on every supported target
+# (Debian 12 ships fail2ban 1.0.2).
 [sshd-ddos]
 enabled     = true
 port        = {{ ssh_port }}
-filter      = sshd-ddos
+filter      = sshd[mode=ddos]
 logpath     = {{ ids_fail2ban_auth_log }}
 
 # More failures allowed than [sshd] because ddos patterns spread across more

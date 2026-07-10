@@ -28,18 +28,24 @@ Hardens the OpenSSH server configuration, enforces two-factor authentication (SS
 
 ## Two-factor authentication flow
 
-```
-Client connects
-    │
-    ├─ Step 1: Public key (handled by sshd)
-    │   └── Rejected if key not in ~/.ssh/authorized_keys → connection closed
-    │
-    └─ Step 2: Keyboard-interactive (handled by PAM → pam_google_authenticator)
-        └── Prompted for 6-digit TOTP code from phone app
-            └── Rejected if code is wrong or expired → connection closed
+```mermaid
+flowchart TD
+    A[Client connects] --> B{In AllowGroups admins?}
+    B -- no --> X[Rejected pre-auth]
+    B -- yes --> C{Public key in authorized_keys?}
+    C -- no --> X
+    C -- yes --> D{ssh_totp_enabled?}
+    D -- no --> OK[Session opens]
+    D -- yes --> E{~/.google_authenticator exists?}
+    E -- "no: nullok bootstrap path" --> OK
+    E -- yes --> F{6-digit TOTP code valid?}
+    F -- no --> X
+    F -- yes --> OK
 ```
 
 An attacker needs **both** the admin's private key file **and** physical access to their TOTP device.
+
+> **PAM control flow.** The keyboard-interactive step is evaluated by `/etc/pam.d/sshd`, where `pam_google_authenticator` is declared `sufficient` (not `required`), followed by `required pam_deny.so`. This matters: PAM `required` modules do not short-circuit on success, so `required` + a trailing `pam_deny` would fail *every* login even with a correct code. `sufficient` returns success before `pam_deny` is reached; a wrong code falls through to `pam_deny` and fails closed. The `nullok` option lets an admin who has not yet enrolled TOTP through on key alone during the bootstrap window (see [TOTP enrollment](#totp-enrollment)).
 
 ## Variables
 

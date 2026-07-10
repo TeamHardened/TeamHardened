@@ -168,3 +168,63 @@
           instead of 0600. OpenSSH's StrictModes rejects authorized_keys files that
           are writable by anyone other than the owner. A group-writable authorized_keys
           allows group members to add their own public keys and gain unauthorized access.
+
+    # -------------------------------------------------------------------------
+    # Effective config via `sshd -T` (the running daemon's resolved settings,
+    # not raw file text). This catches drop-in overrides, Match-block scoping,
+    # and directive typos that a grep of sshd_config cannot. `sshd -T` prints
+    # every effective keyword in lowercase.
+    # -------------------------------------------------------------------------
+
+    - name: Dump effective sshd configuration
+      ansible.builtin.command: sshd -T
+      register: sshd_effective
+      changed_when: false
+
+    - name: Assert effective sshd hardening (sshd -T)
+      ansible.builtin.assert:
+        that:
+          - "'passwordauthentication no' in sshd_effective.stdout_lines"
+          - "'permitrootlogin no' in sshd_effective.stdout_lines"
+          - "'kbdinteractiveauthentication yes' in sshd_effective.stdout_lines"
+          - "'authenticationmethods publickey,keyboard-interactive' in sshd_effective.stdout_lines"
+          - "'maxauthtries 3' in sshd_effective.stdout_lines"
+        fail_msg: >-
+          The running sshd's effective configuration does not match the hardened
+          policy. `sshd -T` reflects what the daemon will actually enforce
+          (including any /etc/ssh/sshd_config.d/ drop-ins), so a mismatch here
+          means a drop-in or Match block is overriding the role's template.
+
+    # -------------------------------------------------------------------------
+    # PAM stack — regression guard for the TOTP lockout bug.
+    #
+    # The keyboard-interactive step (AuthenticationMethods above) is validated
+    # by /etc/pam.d/sshd. pam_google_authenticator MUST be "sufficient": with
+    # "required", the PAM auth stack does not short-circuit on success, so the
+    # trailing "required pam_deny.so" would fail EVERY login even with a correct
+    # TOTP code — locking out all key+TOTP access. This assert fails loudly if
+    # the control flag ever regresses to "required".
+    # -------------------------------------------------------------------------
+
+    - name: Read deployed PAM sshd stack
+      ansible.builtin.slurp:
+        src: /etc/pam.d/sshd
+      register: pam_sshd_b64
+
+    - name: Decode PAM sshd content
+      ansible.builtin.set_fact:
+        pam_sshd: "{{ pam_sshd_b64.content | b64decode }}"
+
+    - name: Assert TOTP PAM module is present and 'sufficient' (not 'required')
+      ansible.builtin.assert:
+        that:
+          - "'pam_google_authenticator.so' in pam_sshd"
+          - >-
+            pam_sshd | regex_search('auth\\s+sufficient\\s+pam_google_authenticator\\.so') is not none
+          - >-
+            pam_sshd | regex_search('auth\\s+required\\s+pam_google_authenticator\\.so') is none
+        fail_msg: >-
+          /etc/pam.d/sshd does not use 'auth sufficient pam_google_authenticator.so'.
+          If the control flag is 'required', the trailing 'required pam_deny.so'
+          makes the keyboard-interactive stack ALWAYS fail — no admin can log in
+          with key+TOTP. See roles/ssh/templates/pam_sshd.j2.

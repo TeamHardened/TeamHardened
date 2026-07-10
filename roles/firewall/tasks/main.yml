@@ -158,10 +158,10 @@
 # Rate limiting (the "limit" rule) adds automatic temporary bans for IPs that
 # make more than 6 new connections within 30 seconds. This is UFW's built-in
 # brute-force mitigation: it does not require fail2ban for basic SSH protection
-# and takes effect immediately. The explicit "allow" rule below is superseded
-# by the "limit" rule (limit implies allow + throttle), but both are applied
-# so that ufw_allowed_ports (which includes the SSH entry) and the rate-limit
-# rule are both registered clearly in `ufw status` output.
+# and takes effect immediately. This task is the sole owner of the public SSH
+# rule: UFW identifies rules by port/proto/source — NOT by action — so a plain
+# "allow" for the same port would silently REPLACE this limit rule. The
+# whitelist task below therefore always skips the SSH entry (see its comment).
 # -----------------------------------------------------------------------------
 
 - name: Rate-limit SSH to stop automated brute-force login attempts

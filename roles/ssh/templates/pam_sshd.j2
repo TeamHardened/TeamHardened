@@ -26,25 +26,32 @@
 
 {% if ssh_totp_enabled | default(true) | bool %}
 # --- Keyboard-interactive auth: TOTP only ------------------------------------
-# pam_deny.so is appended after pam_google_authenticator to ensure the PAM
-# auth stack always terminates with a definitive result. If google-authenticator
-# returns success (TOTP code correct), pam_deny is not reached. If it returns
-# failure (wrong code), the stack fails at pam_google_authenticator before
-# pam_deny is even evaluated.
+# CONTROL FLAG — why "sufficient" and not "required":
+# In a PAM auth stack, "required" modules do NOT short-circuit — every module
+# in the stack is evaluated and the final result is failure if ANY required
+# module failed. So "required pam_google_authenticator" followed by
+# "required pam_deny" would ALWAYS fail (pam_deny always denies), locking out
+# every login even when the TOTP code is correct. "sufficient" is the correct
+# flag: on success it short-circuits and returns PAM_SUCCESS *before* pam_deny
+# is reached; on failure (wrong code) it is ignored and control falls through
+# to pam_deny, which fails the stack closed.
+#
+# nullok (see header): a user with no ~/.google_authenticator yet still gets a
+# PAM_SUCCESS from this module, so "sufficient" lets them in during bootstrap.
 #
 # user=root: the PAM module runs as root so it can read any user's
 # ~/.google_authenticator file without requiring that file to be world-readable.
 #
 # forward_pass is NOT used here — we do not want to pass any typed characters
 # to subsequent modules as a password, since password auth is disabled.
-auth    required    pam_google_authenticator.so \
+auth    sufficient  pam_google_authenticator.so \
                     nullok \
                     secret=/home/${USER}/.google_authenticator \
                     user=root
 
-# Deny all other auth attempts (e.g. pam_unix password auth). This is a hard
-# stop: if somehow an auth module below pam_google_authenticator were added
-# that accepted a password, pam_deny.so would block it. Belt-and-suspenders
+# Deny anything that did not satisfy the sufficient TOTP check above. Reached
+# only when pam_google_authenticator failed (wrong/expired code); it also
+# blocks any password-auth module that might be added below. Belt-and-suspenders
 # with PasswordAuthentication no in sshd_config.
 auth    required    pam_deny.so
 {% else %}

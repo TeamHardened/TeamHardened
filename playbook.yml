@@ -971,6 +971,11 @@
     # -------------------------------------------------------------------------
     - role: logging
       tags: [logging]
+      # Gate at the play level, not inside the role. The role previously used
+      # `meta: end_host` to self-skip, but end_host ends the ENTIRE play for the
+      # host — silently skipping docker, nullmailer, ids, backup and every later
+      # role. A play-level `when:` skips only this role.
+      when: logging_enabled | bool
 
     # -------------------------------------------------------------------------
     # 11. Docker CE + daemon hardening + orchestration mode configuration.

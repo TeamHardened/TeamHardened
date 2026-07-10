@@ -99,16 +99,22 @@
 # =============================================================================
 
 - name: Categorise active and suspended admin users
-  # rejectattr/selectattr('suspended', 'equalto', true) errors on any entry
-  # that omits the 'suspended' key entirely (Jinja raises "no attribute"
-  # rather than treating it as falsy), which contradicts the comment above.
-  # Splitting on 'defined' first avoids ever evaluating 'equalto' against a
-  # missing key.
+  # Suspension is TRUTHINESS-based, not equality with the literal `true`. The
+  # README and quickstart document `suspended: "2026-04-01"` (a departure date),
+  # so any non-empty value must suspend — matching `equalto true` only would
+  # leave a departing admin fully active (docker + sudo + keys), the exact
+  # footgun this feature exists to prevent. `suspended: false` (or an omitted
+  # key) means active; any truthy value (true, or a date string) means suspended
+  # now, with the date serving as an audit record of when.
+  #
+  # 'defined'-first split: rejectattr/selectattr('suspended') with no test
+  # errors on any entry that omits the key, so filter on 'defined' first, then
+  # on truthiness.
   ansible.builtin.set_fact:
     users_active_users: >-
       {{ (admin_users | rejectattr('suspended', 'defined') | list)
-         + (admin_users | selectattr('suspended', 'defined') | rejectattr('suspended', 'equalto', true) | list) }}
-    users_suspended_users: "{{ admin_users | selectattr('suspended', 'defined') | selectattr('suspended', 'equalto', true) | list }}"
+         + (admin_users | selectattr('suspended', 'defined') | rejectattr('suspended') | list) }}
+    users_suspended_users: "{{ admin_users | selectattr('suspended', 'defined') | selectattr('suspended') | list }}"
 
 # Sub-categorise active users by role. Users with role omitted or set to
 # "superuser" get full access; "project-admin" users get scoped access.

@@ -51,6 +51,25 @@
 # changed_when: false because the change that matters was the template deploy
 # above; this step is just the activation mechanism.
 #
+# Detect immutable mode. Once the rules set `-e 2` and the host has rebooted,
+# the kernel audit config is locked: any attempt to load rules returns an error
+# ("The audit system is in immutable mode, no rules loaded"). Loading rules
+# unconditionally would then fail EVERY subsequent playbook run. We read the
+# current state and skip the load when locked (a reboot is required to apply
+# rule changes, which the debug task below makes explicit).
+- name: Read current audit enabled state (detect immutable mode)
+  ansible.builtin.command: auditctl -s
+  changed_when: false
+  failed_when: false
+  register: auditd_enabled_state
+
+- name: Note that rule changes require a reboot (audit is in immutable mode)
+  ansible.builtin.debug:
+    msg: >-
+      auditd is in immutable mode (enabled 2). Rule changes have been written to
+      {{ auditd_rules_file }} but will NOT take effect until the host is rebooted.
+  when: "'enabled 2' in auditd_enabled_state.stdout"
+
 # Falls back to auditctl -R on the rare case augenrules is absent (some
 # minimal SUSE images). The || operator makes the task succeed as long as
 # either command exits 0.
@@ -58,13 +77,17 @@
   ansible.builtin.command: >
     augenrules --load
   changed_when: false
-  when: auditd_has_augenrules | bool
+  when:
+    - auditd_has_augenrules | bool
+    - "'enabled 2' not in auditd_enabled_state.stdout"
 
 - name: Load audit rules via auditctl fallback (when augenrules absent)
   ansible.builtin.command: >
     auditctl -R {{ auditd_rules_file }}
   changed_when: false
-  when: not auditd_has_augenrules | bool
+  when:
+    - not auditd_has_augenrules | bool
+    - "'enabled 2' not in auditd_enabled_state.stdout"
 
 # =============================================================================
 # Warnings for disabled audit measures
