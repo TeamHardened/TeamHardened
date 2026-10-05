@@ -10,8 +10,26 @@
 # Official packages are downloaded from Proton's GitHub releases page:
 #   https://github.com/ProtonMail/proton-bridge/releases
 #
-# Pin the version with protonmail_bridge_version in group_vars/all.yml and
-# verify the filename format matches the release assets for that version.
+# UPDATES — standalone_tools_update_policy (group_vars/all/advanced.yml)
+#   auto   (default) — each playbook run asks the GitHub API for the newest
+#          release and installs it when it differs from the installed one.
+#   pinned — install exactly protonmail_bridge_version; a newer release only
+#          prints a ⚠️ notice.
+#
+# VERIFICATION — the Bridge holds your Proton account keys and relays every
+# security alert this host sends, so a tampered package would be a
+# credential thief with root-installed persistence. Before installing:
+#   1. Proton's signing key is downloaded and its fingerprint checked against
+#      nullmailer_bridge_gpg_fingerprints (vars/main.yml).
+#   2. The package's detached signature (<package>.sig, published by Proton
+#      next to each package) is verified with gpgv against a keyring that
+#      contains ONLY that key. Both modes.
+#   3. pinned mode also checks the SHA256 committed in advanced.yml
+#      (protonmail_bridge_checksum_deb/_rpm) — a release you have not
+#      reviewed can never be installed, even if correctly signed.
+#   4. RPMs: the embedded RPM signature is verified by rpm/dnf/zypper too
+#      (the verified key is imported into the RPM database), so GPG checking
+#      stays ON for the package manager.
 #
 # ONE-TIME INTERACTIVE SETUP IS REQUIRED after first install. See README.md .
 # =============================================================================
@@ -42,61 +60,276 @@
 
 # =============================================================================
 # Install the bridge package
-# The binary is expected at /usr/bin/proton-bridge after installation.
-# If a newer version changes this path, update the stat check and the
-# systemd ExecStart in templates/protonmail-bridge.service.j2 .
+# The package installs /usr/bin/protonmail-bridge (a symlink to Proton's
+# launcher in /usr/lib/protonmail/bridge/). Proton publishes amd64 packages
+# only.
 # =============================================================================
 
-- name: Check whether Proton Mail Bridge binary is already installed
-  ansible.builtin.stat:
-    path: /usr/bin/proton-bridge
-  register: nullmailer_bridge_binary
+- name: Fail on an unsupported architecture for Proton Mail Bridge
+  ansible.builtin.assert:
+    that: ansible_architecture == 'x86_64'
+    fail_msg: >-
+      Proton publishes Proton Mail Bridge packages for x86_64 only (this host:
+      {{ ansible_architecture }}). Choose another alert_smtp_provider.
+    quiet: true
 
-- name: Download Proton Mail Bridge .deb (Debian/Ubuntu)
+- name: Install gpg prerequisites for Proton Mail Bridge verification
+  ansible.builtin.package:
+    name: "{{ {'Debian': ['gpg', 'gpgv'], 'Suse': ['gpg2']}[ansible_os_family] | default(['gnupg2']) }}"
+    state: present
+  # gpg reads the key fingerprint; gpgv verifies the detached signatures.
+
+- name: Read installed packages (Proton Mail Bridge version)
+  ansible.builtin.package_facts:
+    manager: auto
+
+# package_facts reports Debian versions as "3.27.0-1" (upstream-revision) and
+# RPM versions without the release, so both reduce to the upstream "3.27.0".
+- name: Read installed Proton Mail Bridge version
+  ansible.builtin.set_fact:
+    nullmailer_bridge_installed: >-
+      {{ ((ansible_facts.packages[nullmailer_bridge_package] | default([{}]) | first).version | default(''))
+         | regex_replace('^[0-9]+:', '') | regex_replace('-[^-]*$', '') }}
+
+# noqa var-naming[no-role-prefix]: base_gh_* are the shared task file's own
+# parameters (roles/base/tasks/github_release.yml), not this role's variables.
+- name: Choose the Proton Mail Bridge version to install # noqa: var-naming[no-role-prefix]
+  ansible.builtin.import_role:
+    name: base
+    tasks_from: github_release.yml
+  vars:
+    base_gh_tool: Proton Mail Bridge
+    base_gh_repo: ProtonMail/proton-bridge
+    base_gh_pinned_version: "{{ protonmail_bridge_version }}"
+    base_gh_pinned_var: protonmail_bridge_version
+    base_gh_installed_version: "{{ nullmailer_bridge_installed }}"
+
+# Asset name: in auto mode it is looked up in the release's asset list (so a
+# package revision other than "-1" still works); in pinned mode it is built
+# from the version, matching Proton's naming for every 3.x release.
+- name: Determine the Proton Mail Bridge package to download
+  ansible.builtin.set_fact:
+    nullmailer_bridge_asset: >-
+      {%- set pat = ('^protonmail-bridge_' ~ (base_gh_version | regex_escape) ~ '-[0-9]+_amd64\\.deb$')
+                    if ansible_os_family == 'Debian'
+                    else ('^protonmail-bridge-' ~ (base_gh_version | regex_escape) ~ '-[0-9]+\\.x86_64\\.rpm$') -%}
+      {%- if base_gh_source == 'latest' -%}
+        {{ base_gh_release.assets | default([]) | map(attribute='name') | select('match', pat) | first | default('') }}
+      {%- elif ansible_os_family == 'Debian' -%}
+        protonmail-bridge_{{ base_gh_version }}-1_amd64.deb
+      {%- else -%}
+        protonmail-bridge-{{ base_gh_version }}-1.x86_64.rpm
+      {%- endif -%}
+    nullmailer_bridge_pinned_sha256: >-
+      {{ protonmail_bridge_checksum_deb if ansible_os_family == 'Debian' else protonmail_bridge_checksum_rpm }}
+  when: base_gh_needs_install | bool
+
+- name: Fail when the Proton Mail Bridge release has no package for this distribution
+  ansible.builtin.assert:
+    that: nullmailer_bridge_asset | length > 0
+    fail_msg: >-
+      Proton Mail Bridge {{ base_gh_version }} has no
+      {{ 'amd64 .deb' if ansible_os_family == 'Debian' else 'x86_64 .rpm' }} asset
+      (https://github.com/ProtonMail/proton-bridge/releases/tag/v{{ base_gh_version }}).
+      Nothing was installed. Pin a release that has one with
+      standalone_tools_update_policy: pinned and protonmail_bridge_version.
+    quiet: true
+  when: base_gh_needs_install | bool
+
+# --- Signing key: download, verify fingerprint ---------------------------------
+# Same pattern as the vendor repository keys (roles/docker/tasks/main.yml):
+# trusting "whatever key the URL serves" would let anyone able to tamper with
+# that download substitute their own key and sign a malicious package.
+
+- name: Create staging directories for Proton Mail Bridge verification
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ '0755' if item.startswith('/var/cache/repo') else '0700' }}"
+  loop:
+    - "{{ nullmailer_bridge_gpg_download_path | dirname }}"
+    - /var/cache/standalone-tools
+  when: base_gh_needs_install | bool
+  # Root-owned (not world-writable /tmp) so no local user can swap a staged
+  # file between download and verification.
+
+- name: Download Proton Mail Bridge signing key to staging area
   ansible.builtin.get_url:
-    url: "https://github.com/ProtonMail/proton-bridge/releases/download/\
-v{{ protonmail_bridge_version }}/protonmail-bridge_{{ protonmail_bridge_version }}-1_amd64.deb"
-    dest: "/tmp/protonmail-bridge_{{ protonmail_bridge_version }}_amd64.deb"
+    url: "{{ nullmailer_bridge_gpg_url }}"
+    dest: "{{ nullmailer_bridge_gpg_download_path }}"
+    force: true
+    owner: root
+    group: root
     mode: "0644"
+  when: base_gh_needs_install | bool
+
+- name: Read primary key fingerprints of the downloaded Proton signing key
+  ansible.builtin.shell: |
+    set -o pipefail
+    gpg --batch --show-keys --with-colons --fixed-list-mode {{ nullmailer_bridge_gpg_download_path }} \
+      | awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }'
+  args:
+    executable: /bin/bash
+  register: nullmailer_bridge_gpg_primary_fprs
+  changed_when: false
+  when: base_gh_needs_install | bool
+  # `gpg --show-keys` parses the file without importing it anywhere; the
+  # "fpr" line after each "pub" line is that primary key's fingerprint.
+
+- name: Verify Proton signing key matches the pinned fingerprint
+  ansible.builtin.assert:
+    that:
+      - (nullmailer_bridge_gpg_primary_fprs.stdout_lines | map('upper') | sort) == (nullmailer_bridge_gpg_fingerprints | map('upper') | sort)
+    fail_msg: >-
+      SECURITY CHECK FAILED: the key downloaded from {{ nullmailer_bridge_gpg_url }}
+      has primary key fingerprint(s) {{ nullmailer_bridge_gpg_primary_fprs.stdout_lines }},
+      but roles/nullmailer/vars/main.yml pins {{ nullmailer_bridge_gpg_fingerprints }}.
+      Nothing has been installed. Either Proton rotated its Bridge signing key
+      or the download was tampered with. Compare with
+      https://proton.me/support/verifying-bridge-package before updating
+      nullmailer_bridge_gpg_fingerprints.
+    success_msg: "Proton Mail Bridge signing key fingerprint verified"
   when:
-    - ansible_os_family == 'Debian'
-    - not nullmailer_bridge_binary.stat.exists
+    - base_gh_needs_install | bool
+    - nullmailer_bridge_gpg_primary_fprs is not skipped
+
+- name: Build a keyring containing only the verified Proton key
+  ansible.builtin.command:
+    cmd: gpg --batch --yes --dearmor --output {{ nullmailer_bridge_gpg_keyring }} {{ nullmailer_bridge_gpg_download_path }}
+  changed_when: false
+  when:
+    - base_gh_needs_install | bool
+    - nullmailer_bridge_gpg_primary_fprs is not skipped
+  # gpgv needs a binary keyring. A dedicated keyring means no other key on
+  # this system can satisfy the signature check below.
+
+# --- Package: download, verify, install ----------------------------------------
+
+- name: Download Proton Mail Bridge package and its signature
+  ansible.builtin.get_url:
+    url: "https://github.com/ProtonMail/proton-bridge/releases/download/v{{ base_gh_version }}/{{ item.name }}"
+    dest: "/var/cache/standalone-tools/{{ item.name }}"
+    checksum: "{{ item.checksum }}"
+    force: true
+    owner: root
+    group: root
+    mode: "0600"
+  loop:
+    - name: "{{ nullmailer_bridge_asset }}"
+      # pinned: get_url refuses the file unless it matches the committed SHA256.
+      checksum: "{{ ('sha256:' ~ nullmailer_bridge_pinned_sha256) if base_gh_source != 'latest' else '' }}"
+    - name: "{{ nullmailer_bridge_asset }}.sig"
+      checksum: ""
+  loop_control:
+    label: "{{ item.name }}"
+  when: base_gh_needs_install | bool
+
+- name: Verify Proton Mail Bridge package signature
+  ansible.builtin.command:
+    argv:
+      - gpgv
+      - --status-fd
+      - "1"
+      - --keyring
+      - "{{ nullmailer_bridge_gpg_keyring }}"
+      - "/var/cache/standalone-tools/{{ nullmailer_bridge_asset }}.sig"
+      - "/var/cache/standalone-tools/{{ nullmailer_bridge_asset }}"
+  register: nullmailer_bridge_gpgv
+  changed_when: false
+  failed_when: false
+  when:
+    - base_gh_needs_install | bool
+    - nullmailer_bridge_gpg_primary_fprs is not skipped
+
+# VALIDSIG's last field is the fingerprint of the PRIMARY key that made the
+# signature — it must be the pinned Proton key.
+- name: Fail unless the package is signed by Proton's pinned key
+  ansible.builtin.assert:
+    that:
+      - nullmailer_bridge_gpgv.rc == 0
+      - nullmailer_bridge_gpgv.stdout is search('(?m)^\\[GNUPG:\\] VALIDSIG .* (' ~ (nullmailer_bridge_gpg_fingerprints | join('|')) ~ ')$')
+    fail_msg: |
+      SECURITY CHECK FAILED: {{ nullmailer_bridge_asset }} is not validly signed
+      by Proton's Bridge key. Nothing has been installed — the download may have
+      been tampered with or corrupted.
+      gpgv output:
+      {{ nullmailer_bridge_gpgv.stdout }}{{ nullmailer_bridge_gpgv.stderr }}
+    success_msg: "{{ nullmailer_bridge_asset }}: signature by Proton's Bridge key verified"
+  when:
+    - base_gh_needs_install | bool
+    - nullmailer_bridge_gpgv is not skipped
 
 - name: Install Proton Mail Bridge .deb (Debian/Ubuntu)
   ansible.builtin.apt:
-    deb: "/tmp/protonmail-bridge_{{ protonmail_bridge_version }}_amd64.deb"
+    deb: "/var/cache/standalone-tools/{{ nullmailer_bridge_asset }}"
     state: present
+  notify: Restart Proton Mail Bridge
   when:
     - ansible_os_family == 'Debian'
-    - not nullmailer_bridge_binary.stat.exists
+    - base_gh_needs_install | bool
+    - nullmailer_bridge_gpgv is not skipped
 
-- name: Download Proton Mail Bridge .rpm (RHEL/Rocky/AlmaLinux/openSUSE)
-  ansible.builtin.get_url:
-    url: "https://github.com/ProtonMail/proton-bridge/releases/download/\
-v{{ protonmail_bridge_version }}/protonmail-bridge-{{ protonmail_bridge_version }}-1.x86_64.rpm"
-    dest: "/tmp/protonmail-bridge-{{ protonmail_bridge_version }}.x86_64.rpm"
-    mode: "0644"
+# dnf and zypper check an RPM's embedded signature against keys in the RPM
+# database. Importing the fingerprint-verified Proton key lets them do so,
+# which is why GPG checking is NOT disabled for the install below.
+- name: Import verified Proton key into the RPM database (RHEL/SUSE)
+  ansible.builtin.rpm_key:
+    key: "{{ nullmailer_bridge_gpg_download_path }}"
+    fingerprint: "{{ nullmailer_bridge_gpg_fingerprints }}"
+    state: present
   when:
     - ansible_os_family in ['RedHat', 'Suse']
-    - not nullmailer_bridge_binary.stat.exists
+    - base_gh_needs_install | bool
+    - nullmailer_bridge_gpg_primary_fprs is not skipped
+
+# Belt and braces: rpm itself must report the embedded signature as valid
+# before the package manager is invoked ("digests signatures OK").
+# noqa command-instead-of-module: no module verifies a local RPM's signature
+# (rpm_key only manages keys); this is a read-only check.
+- name: Verify embedded RPM signature of Proton Mail Bridge (RHEL/SUSE) # noqa: command-instead-of-module
+  ansible.builtin.command:
+    cmd: rpm --checksig /var/cache/standalone-tools/{{ nullmailer_bridge_asset }}
+  register: nullmailer_bridge_rpm_checksig
+  changed_when: false
+  failed_when: >-
+    nullmailer_bridge_rpm_checksig.rc != 0
+    or nullmailer_bridge_rpm_checksig.stdout is not search('signatures OK', ignorecase=true)
+  when:
+    - ansible_os_family in ['RedHat', 'Suse']
+    - base_gh_needs_install | bool
+    - nullmailer_bridge_gpgv is not skipped
 
 - name: Install Proton Mail Bridge .rpm (RHEL/Rocky/AlmaLinux)
   ansible.builtin.dnf:
-    name: "/tmp/protonmail-bridge-{{ protonmail_bridge_version }}.x86_64.rpm"
+    name: "/var/cache/standalone-tools/{{ nullmailer_bridge_asset }}"
     state: present
-    disable_gpg_check: true
+  notify: Restart Proton Mail Bridge
   when:
     - ansible_os_family == 'RedHat'
-    - not nullmailer_bridge_binary.stat.exists
+    - base_gh_needs_install | bool
+    - nullmailer_bridge_gpgv is not skipped
 
 - name: Install Proton Mail Bridge .rpm (openSUSE)
   community.general.zypper:
-    name: "/tmp/protonmail-bridge-{{ protonmail_bridge_version }}.x86_64.rpm"
+    name: "/var/cache/standalone-tools/{{ nullmailer_bridge_asset }}"
     state: present
-    disable_gpg_checks: true
+  notify: Restart Proton Mail Bridge
   when:
     - ansible_os_family == 'Suse'
-    - not nullmailer_bridge_binary.stat.exists
+    - base_gh_needs_install | bool
+    - nullmailer_bridge_gpgv is not skipped
+
+- name: Clean up Proton Mail Bridge download artifacts
+  ansible.builtin.file:
+    path: "/var/cache/standalone-tools/{{ item }}"
+    state: absent
+  loop:
+    - "{{ nullmailer_bridge_asset }}"
+    - "{{ nullmailer_bridge_asset }}.sig"
+  when: base_gh_needs_install | bool
+  # ~85 MB package; nothing needs it after installation.
 
 # =============================================================================
 # Systemd service
@@ -146,7 +379,7 @@ v{{ protonmail_bridge_version }}/protonmail-bridge-{{ protonmail_bridge_version 
       - ""
       - "Step 1 — SSH to the server and enter the bridge CLI:"
       - "  ssh -p {{ ssh_port }} {{ admin_users[0].name }}@{{ server_hostname }}"
-      - "  sudo -u protonbridge /usr/bin/proton-bridge --cli"
+      - "  sudo -u protonbridge /usr/bin/protonmail-bridge --cli"
       - ""
       - "  Inside the CLI, log in:"
       - "  >>> login"

@@ -15,31 +15,118 @@
     state: present
   when: ansible_os_family == 'Debian'
 
-- name: Download Falco GPG signing key (Debian/Ubuntu)
+- name: Install gpg prerequisite (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: gnupg2
+    state: present
+  when: ansible_os_family == 'RedHat'
+  # gpg reads the downloaded key's fingerprint below. It ships with the base
+  # system on RHEL; listed explicitly for reproducibility.
+
+# -----------------------------------------------------------------------------
+# Repository signing key verification
+#
+# THREAT: every package from the Falco repository is trusted because it is
+# signed by The Falco Project's GPG key. Downloading "whatever key is at the URL" and
+# trusting it means an attacker who can tamper with that download
+# (compromised web host, DNS hijack, TLS interception) can substitute their
+# own key and serve a malicious "falco" package that runs as root.
+#
+# DEFENCE: the expected fingerprint is pinned in vars/<Family>.yml
+# (falco_gpg_fingerprints). The key is downloaded to a root-owned staging area,
+# its primary-key fingerprints are read with gpg, and the play fails unless
+# they match the pinned list exactly. Only then is the key installed where
+# the package manager trusts it, and only then is the repository added.
+# Same pattern as roles/docker/tasks/main.yml .
+# -----------------------------------------------------------------------------
+
+- name: Create staging directory for repository signing keys
+  ansible.builtin.file:
+    path: "{{ falco_gpg_download_path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  check_mode: false
+  # Root-owned (not world-writable /tmp) so no local user can swap the staged
+  # file between download and verification.
+  # check_mode: false — creating this empty cache directory is harmless, and
+  # without it get_url below fails in --check mode on a fresh host because
+  # its destination directory does not exist yet.
+
+- name: Download Falco repository signing key to staging area
   ansible.builtin.get_url:
     url: "{{ falco_gpg_url }}"
-    dest: /tmp/falco-packages.asc
-    mode: "0644"
+    dest: "{{ falco_gpg_download_path }}"
+    force: true
     owner: root
     group: root
-  when: ansible_os_family == 'Debian'
+    mode: "0644"
+  # force: true re-checks the vendor key on every run (reports "changed" only
+  # when its content differs), so a key swapped after first provisioning or a
+  # legitimate rotation is noticed. Nothing trusts the staging file.
 
-- name: Dearmor Falco GPG key into keyring (Debian/Ubuntu)
+- name: Read primary key fingerprints of the downloaded Falco signing key
+  ansible.builtin.shell: |
+    set -o pipefail
+    gpg --batch --show-keys --with-colons --fixed-list-mode {{ falco_gpg_download_path }} \
+      | awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }'
+  args:
+    executable: /bin/bash
+  register: _falco_gpg_primary_fprs
+  changed_when: false
+  # `gpg --show-keys` parses the file without importing it anywhere. Each
+  # "pub" (primary key) line is followed by an "fpr" line whose 10th field is
+  # the full fingerprint. Subkeys are only trusted if the primary key signed
+  # them, so pinning the primary key covers them. pipefail turns a gpg error
+  # (corrupt or HTML file) into a task failure.
+
+# In --check mode the shell task above is skipped, so everything that depends
+# on its result is skipped too — nothing unverified is installed.
+- name: Verify Falco signing key matches the pinned fingerprint
+  ansible.builtin.assert:
+    that:
+      - (_falco_gpg_primary_fprs.stdout_lines | map('upper') | sort) == (falco_gpg_fingerprints | map('upper') | sort)
+    fail_msg: >-
+      SECURITY CHECK FAILED: the key downloaded from {{ falco_gpg_url }}
+      has primary key fingerprint(s) {{ _falco_gpg_primary_fprs.stdout_lines }},
+      but roles/falco/vars/{{ ansible_os_family }}.yml pins
+      {{ falco_gpg_fingerprints }}. Nothing has been installed from this
+      repository. Either The Falco Project rotated its signing key, or the download was
+      tampered with — trusting a substituted key would let an attacker
+      install malicious packages as root. Run
+      `gpg --show-keys {{ falco_gpg_download_path }}` on this host and compare
+      with the fingerprint The Falco Project publishes officially. Update
+      falco_gpg_fingerprints only after confirming the new fingerprint (see
+      roles/falco/README.md, "Repository signing key verification").
+    success_msg: "Falco signing key fingerprint verified: {{ falco_gpg_fingerprints | join(', ') }}"
+  when: _falco_gpg_primary_fprs is not skipped
+
+- name: Convert verified Falco key to binary keyring format (Debian/Ubuntu)
   ansible.builtin.command:
-    cmd: gpg --dearmor -o "{{ falco_gpg_path }}" /tmp/falco-packages.asc
-    creates: "{{ falco_gpg_path }}"
-  when: ansible_os_family == 'Debian'
-  # Falco's key is PEM/ASCII-armored. apt's signed-by= requires the binary
-  # .gpg format. gpg --dearmor converts between the two.
-  # creates: makes this idempotent — skipped when the keyring already exists.
+    cmd: gpg --batch --yes --dearmor --output {{ falco_gpg_staging_path }} {{ falco_gpg_download_path }}
+  changed_when: false
+  when:
+    - ansible_os_family == 'Debian'
+    - _falco_gpg_primary_fprs is not skipped
+  # The key is served ASCII-armored; apt's signed-by= expects binary (.gpg)
+  # format. --dearmor only converts the format of the verified file. The
+  # output is an intermediate staging file (changed_when: false); the copy
+  # below reports a change only when the installed keyring differs.
 
-- name: Set Falco keyring permissions (Debian/Ubuntu)
-  ansible.builtin.file:
-    path: "{{ falco_gpg_path }}"
+- name: Install verified Falco key into apt keyring (Debian/Ubuntu)
+  ansible.builtin.copy:
+    src: "{{ falco_gpg_staging_path }}"
+    dest: "{{ falco_gpg_path }}"
+    remote_src: true
     owner: root
     group: root
     mode: "0644"
-  when: ansible_os_family == 'Debian'
+  when:
+    - ansible_os_family == 'Debian'
+    - _falco_gpg_primary_fprs is not skipped
+  # Copying (rather than `creates:`) replaces a keyring left by an older,
+  # unverified run if it differs from the verified key.
 
 - name: Add Falco apt repository (Debian/Ubuntu)
   ansible.builtin.apt_repository:
@@ -53,39 +140,80 @@
 # RHEL / Rocky Linux / AlmaLinux
 # -----------------------------------------------------------------------------
 
-- name: Import Falco GPG key (RHEL/Rocky/AlmaLinux)
-  ansible.builtin.rpm_key:
-    key: "{{ falco_gpg_url }}"
-    state: present
-  when: ansible_os_family == 'RedHat'
-  # Pre-import the signing key so dnf install verifies package signatures
-  # without an interactive confirmation prompt.
-
-- name: Add Falco YUM/DNF repository (RHEL/Rocky/AlmaLinux)
-  ansible.builtin.get_url:
-    url: "{{ falco_rhel_repo_url }}"
-    dest: /etc/yum.repos.d/falcosecurity.repo
-    mode: "0644"
+- name: Install verified Falco key for dnf (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.copy:
+    src: "{{ falco_gpg_download_path }}"
+    dest: "{{ falco_gpg_path }}"
+    remote_src: true
     owner: root
     group: root
+    mode: "0644"
+  when:
+    - ansible_os_family == 'RedHat'
+    - _falco_gpg_primary_fprs is not skipped
+  # The repository's gpgkey= points at this LOCAL verified file. A gpgkey= URL
+  # would let dnf fetch and auto-import whatever key the URL serves the first
+  # time it meets a package signed by an unknown key.
+
+- name: Import verified Falco key into the RPM database (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.rpm_key:
+    key: "{{ falco_gpg_download_path }}"
+    fingerprint: "{{ falco_gpg_fingerprints }}"
+    state: present
+  when:
+    - ansible_os_family == 'RedHat'
+    - _falco_gpg_primary_fprs is not skipped
+  # dnf and zypper trust keys in the RPM database. rpm_key's fingerprint:
+  # parameter re-checks the key natively before importing (defence in depth)
+  # and pre-importing avoids an interactive key-import prompt.
+
+- name: Add Falco YUM/DNF repository (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.yum_repository:
+    name: falcosecurity-rpm
+    file: falcosecurity
+    description: falcosecurity-rpm - packages by falcosecurity
+    baseurl: "{{ falco_rhel_baseurl }}"
+    gpgcheck: true
+    gpgkey: "file://{{ falco_gpg_path }}"
+    repo_gpgcheck: false
+    enabled: true
   when: ansible_os_family == 'RedHat'
-  # Falco's .repo file includes baseurl, gpgcheck=1, and the key reference.
-  # Placing it directly avoids duplicating those fields in a yum_repository
-  # task — same pattern used for roles/sbom_scan (Trivy).
+  # Written with yum_repository rather than downloading Falco's .repo file: a
+  # downloaded .repo file is itself unverified and could point baseurl/gpgkey
+  # anywhere. The section/file names match the upstream falcosecurity-rpm.repo
+  # (installed as falcosecurity.repo by earlier versions of this role), so
+  # this replaces it in place. gpgcheck: true — dnf refuses packages not
+  # signed by the verified key. repo_gpgcheck: false matches upstream: Falco
+  # signs individual packages, not the repository metadata.
 
 # -----------------------------------------------------------------------------
 # Install falco package (all distributions)
 # -----------------------------------------------------------------------------
 
+# Installed via the base role's shared vendor_package.yml, which applies
+# vendor_packages_update_policy (latest + daily auto-upgrade, or an exact
+# pinned version that is held) and registers the package in
+# /etc/vendor-packages.d/falco.list — see "Vendor package updates" in
+# roles/base/README.md .
+# The Falco installer may present an interactive dialog asking which driver
+# to use — this is bypassed by the FALCO_DRIVER_LOADER_OPTIONS override
+# set in the configure task (modern_ebpf needs no loader dialog).
 - name: Install falco package
-  ansible.builtin.package:
-    name: "{{ falco_package }}"
-    state: present
+  ansible.builtin.import_role:
+    name: base
+    tasks_from: vendor_package.yml
+  vars:
+    base_vendor_list_name: falco
+    base_vendor_packages: ["{{ falco_package }}"]
+
+# The shared task file cannot notify this role's handlers itself, so it
+# reports base_vendor_packages_changed and this task passes it on.
+- name: Restart Falco after a package change
+  ansible.builtin.debug:
+    msg: The falco package was installed or changed — restarting Falco.
+  changed_when: base_vendor_packages_changed | bool
+  when: base_vendor_packages_changed | bool
   notify: Restart falco
-  # ansible.builtin.package delegates to apt/dnf based on ansible_pkg_mgr.
-  # The Falco installer may present an interactive dialog asking which driver
-  # to use — this is bypassed by the FALCO_DRIVER_LOADER_OPTIONS override
-  # set in the configure task (modern_ebpf needs no loader dialog).
 
 - name: Enable and start Falco (modern eBPF driver)
   ansible.builtin.systemd:

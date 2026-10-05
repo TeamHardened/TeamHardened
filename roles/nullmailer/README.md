@@ -83,12 +83,14 @@ vault_alert_smtp_password: "REPLACE_WITH_APP_PASSWORD"
 
 Proton Mail uses end-to-end encryption and does not allow direct SMTP access with a password. The **Proton Mail Bridge** is installed natively on the host as a systemd service — it acts as a local SMTP proxy on `localhost:1025` and handles Proton Mail's encryption transparently. Because it runs independently of Docker, it remains functional even when Docker is stopped or disabled.
 
-### Before you begin — find the right package version
+Proton publishes Bridge packages for **x86_64 only**; the play stops on other architectures.
 
-Check the releases page for the current version and verify the filename format:
-> https://github.com/ProtonMail/proton-bridge/releases
+### Before you begin — choose how the Bridge is updated
 
-Update `protonmail_bridge_version` in `group_vars/all.yml` to the version you want to install. The role constructs the download URL from this value, so the version must match an actual release tag exactly.
+The Bridge comes from Proton's [GitHub releases 🡽](https://github.com/ProtonMail/proton-bridge/releases) as a `.deb` or `.rpm` . Which version is installed is set by `standalone_tools_update_policy` in `group_vars/all/advanced.yml` (see [Bridge updates and package verification](#bridge-updates-and-package-verification)):
+
+- `auto` (default): nothing to do. Each playbook run installs the newest release, after verifying Proton's signature.
+- `pinned`: the role installs exactly `protonmail_bridge_version` (default `3.27.0`), checked against `protonmail_bridge_checksum_deb` / `protonmail_bridge_checksum_rpm` as well as Proton's signature.
 
 ### Step 1 — Run the playbook to install the bridge
 
@@ -104,7 +106,7 @@ SSH to the server and enter the bridge CLI running as the `protonbridge` user:
 
 ```bash
 ssh admin1@server.example.com
-sudo -u protonbridge /usr/bin/proton-bridge --cli
+sudo -u protonbridge /usr/bin/protonmail-bridge --cli
 ```
 
 Inside the CLI:
@@ -115,6 +117,8 @@ Password: (your Proton Mail account password)
 ```
 
 After login, the bridge displays a **bridge-generated SMTP password**. This is not your Proton Mail password — the bridge creates a separate credential for local SMTP authentication.
+
+If you use `standalone_tools_update_policy: pinned` , also run `updates autoupdates disable` in the CLI, so the Bridge's own updater cannot move it past your pin (see [Bridge updates and package verification](#bridge-updates-and-package-verification)).
 
 ### Step 3 — Save the bridge password to vault
 
@@ -147,7 +151,7 @@ journalctl -u protonmail-bridge -n 50
 The bridge password is stable across restarts. It changes only if you explicitly reset it inside the CLI. If mail stops delivering:
 
 ```bash
-sudo -u protonbridge /usr/bin/proton-bridge --cli
+sudo -u protonbridge /usr/bin/protonmail-bridge --cli
 >>> info    # shows current SMTP password
 ```
 
@@ -203,10 +207,49 @@ cat /etc/nullmailer/remotes
 | `alert_smtp_host` | `""` | Custom relay hostname (custom provider only) |
 | `alert_smtp_port` | `587` | Custom relay port (custom provider only) |
 | `alert_smtp_tls` | `starttls` | TLS mode for custom provider: `starttls`, `ssl`, `none` |
-| `protonmail_bridge_version` | `3.12.0` | Bridge package version to install — check [releases 🡽](https://github.com/ProtonMail/proton-bridge/releases) |
+| `standalone_tools_update_policy` | `auto` | `auto`: install the newest Bridge release on each playbook run (signature-verified). `pinned`: install exactly `protonmail_bridge_version` . Shared with Trivy, kube-bench and cloudflared (openSUSE). |
+| `protonmail_bridge_version` | `3.27.0` | Bridge version for pinned mode (and the fallback when GitHub is unreachable on a first install) |
+| `protonmail_bridge_checksum_deb` / `protonmail_bridge_checksum_rpm` | (v3.27.0 values) | SHA256 of `protonmail-bridge_<version>-1_amd64.deb` / `protonmail-bridge-<version>-1.x86_64.rpm` for pinned mode |
 | `protonmail_bridge_port` | `1025` | Localhost port the bridge listens on |
 
 ## Security measures in detail
+
+### Bridge updates and package verification
+
+**Every Bridge package is verified against Proton's signing key, whose fingerprint is pinned, before it is installed.**
+
+The Bridge holds your Proton account session and sees every alert this host sends, so a tampered package would be a credential thief installed by root. Before installing, the role:
+
+1. downloads Proton's key from `https://proton.me/download/bridge/bridge_pubkey.gpg` and stops unless its primary fingerprint is exactly `D51E 64D3 E63E DC3E EF78 64CE E2C7 5D68 E623 4B07` (`nullmailer_bridge_gpg_fingerprints` in `vars/main.yml`; key ID `E2C75D68E6234B07` as listed on [Proton's verification page 🡽](https://proton.me/support/verifying-bridge-package));
+2. verifies the package's detached signature (`<package>.sig` , which Proton publishes next to each package) with `gpgv` , using a keyring that contains **only** that key;
+3. on RHEL/openSUSE, imports the verified key into the RPM database and checks the RPM's embedded signature with `rpm --checksig` . GPG checking stays **on** for `dnf` and `zypper` (earlier versions of this role installed the RPM with GPG checks disabled).
+
+| | `auto` (default) | `pinned` |
+|---|---|---|
+| Version | Newest release, looked up through the GitHub API on **each playbook run** | Exactly `protonmail_bridge_version` |
+| Verified against | Proton's signature (steps 1 to 3) | Proton's signature **and** the SHA256 committed in `protonmail_bridge_checksum_deb` / `_rpm` |
+| Newer release | Installed on the next run; the bridge is restarted (nullmailer queues mail meanwhile) | Not installed; each run prints a ⚠️ notice |
+| GitHub unreachable | Keeps the installed version (or installs the pinned one, verified, on a fresh host) | Unaffected |
+
+A signature proves a package came from Proton, not that Proton's release process was uncompromised (the [March 2026 Trivy incident](../sbom_scan/README.md#why-pinned-mode-exists-the-march-2026-trivy-compromise) was correctly signed). Pinned mode adds "only what you reviewed" on top. Versions newer than the pin are never downgraded automatically, since the Bridge migrates its stored data on upgrade.
+
+**The Bridge's built-in updater.** The Bridge can also download updates by itself (signed by the same Proton key). In pinned mode, turn it off during the [one-time login](#step-2--complete-the-one-time-interactive-login) so the pin stays authoritative: in the Bridge CLI run `updates autoupdates disable` .
+
+**Bumping the pin:** read the release notes, then verify and hash both packages yourself (Proton publishes signatures, not checksum files):
+
+```bash
+V=3.27.0
+B=https://github.com/ProtonMail/proton-bridge/releases/download/v$V
+curl -sLO https://proton.me/download/bridge/bridge_pubkey.gpg
+gpg --show-keys bridge_pubkey.gpg              # fingerprint must be D51E64D3E63EDC3EEF7864CEE2C75D68E6234B07
+gpg --dearmor < bridge_pubkey.gpg > bridge.kbx
+for f in protonmail-bridge_${V}-1_amd64.deb protonmail-bridge-${V}-1.x86_64.rpm; do
+  curl -sLO "$B/$f"; curl -sLO "$B/$f.sig"
+  gpgv --keyring ./bridge.kbx "$f.sig" "$f" && sha256sum "$f"   # "Good signature" first
+done
+```
+
+Put the two hashes in `protonmail_bridge_checksum_deb` / `protonmail_bridge_checksum_rpm` , set `protonmail_bridge_version` , and re-run with `--tags nullmailer` .
 
 ### Nullmailer outbound SMTP relay
 

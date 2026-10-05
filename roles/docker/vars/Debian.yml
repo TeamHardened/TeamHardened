@@ -27,6 +27,30 @@ docker_repo_url: "https://download.docker.com/linux/{{ ansible_distribution | lo
 # URL for Docker's GPG signing key (ASCII-armored format).
 docker_gpg_url: "https://download.docker.com/linux/{{ ansible_distribution | lower }}/gpg"
 
-# Where to store the dearmored GPG key. apt requires the key to be in
-# /etc/apt/keyrings/ and referenced via signed-by= in the repo entry.
+# Expected fingerprint of the PRIMARY key in the file at docker_gpg_url.
+# The play fails before the repository is added if the downloaded key does
+# not match exactly (see "Repository signing key verification" in the role
+# README). This is a vendor fact, not a setting — only change it after
+# confirming a new fingerprint from an official Docker source.
+# Docker uses the same key for its Debian and Ubuntu repositories.
+#   uid:     Docker Release (CE deb) <docker@docker.com>, no expiry
+#   source:  fingerprint historically published in Docker's Debian/Ubuntu
+#            install docs ("Verify that you now have the key with the
+#            fingerprint 9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88");
+#            the current page https://docs.docker.com/engine/install/debian/
+#            no longer prints it. Matches the downloaded key; apt InRelease is
+#            signed by its subkey 7EA0A9C3F273FCD8.
+#   checked: 2026-10-04
+docker_gpg_fingerprints:
+  - 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+
+# Root-owned staging files. The key is downloaded and verified here; nothing
+# trusts these files. /var/cache/repo-signing-keys/ is shared by every role
+# that adds a vendor repository.
+docker_gpg_download_path: /var/cache/repo-signing-keys/docker.asc
+docker_gpg_staging_path: /var/cache/repo-signing-keys/docker.gpg
+
+# Where the verified, dearmored key is installed. /etc/apt/keyrings/ is the
+# Debian-recommended location for locally managed keys; apt trusts it only
+# for repositories whose entry names it via signed-by=.
 docker_gpg_path: "/etc/apt/keyrings/docker.gpg"

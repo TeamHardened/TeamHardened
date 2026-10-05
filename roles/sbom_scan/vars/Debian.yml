@@ -10,7 +10,25 @@
 # this key with `gpg --dearmor` before writing to sbom_scan_trivy_gpg_path.
 sbom_scan_trivy_gpg_url: https://aquasecurity.github.io/trivy-repo/deb/public.key
 
-# Where to write the dearmored binary keyring.
+# Expected fingerprint of the PRIMARY key in the file at sbom_scan_trivy_gpg_url.
+# The play fails before the repository is added if the downloaded key does
+# not match exactly (see "Repository signing key verification" in the role
+# README). Vendor fact, not a setting — only change it after confirming a new
+# fingerprint from an official Aqua Security source.
+#   uid:     trivy-repo <oss@aquasec.com>, expires 2029-04-15
+#   source:  https://github.com/aquasecurity/trivy/discussions/10549
+#            (Aqua Security maintainer announcement of the April 2026 key
+#            rotation; old key 2E2D3567461632C84BB6CD6FE9D0A3616276FA6C)
+#   checked: 2026-10-04
+sbom_scan_trivy_gpg_fingerprints:
+  - 825AD9036F7C850E6A6FED4935B8ACA44FD9CA9F
+
+# Root-owned staging files. The key is downloaded and verified here; nothing
+# trusts these files.
+sbom_scan_trivy_gpg_download_path: /var/cache/repo-signing-keys/trivy.asc
+sbom_scan_trivy_gpg_staging_path: /var/cache/repo-signing-keys/trivy.gpg
+
+# Where to write the verified, dearmored binary keyring.
 # /usr/share/keyrings/ is the Debian-standard location for third-party keys.
 sbom_scan_trivy_gpg_path: /usr/share/keyrings/trivy-archive-keyring.gpg
 

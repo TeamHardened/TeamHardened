@@ -1,13 +1,18 @@
 ---
-# Pin minimum versions to enable meaningful CVE tracking against Galaxy
-# collections. After installing, record exact versions with:
+# Galaxy collections, pinned to exact versions so every control node and CI run
+# uses identical module code, and a compromised upstream release cannot arrive
+# until a pin is deliberately bumped and reviewed. Installed project-locally
+# into ./collections (see collections_path in ansible.cfg):
+#   ansible-galaxy collection install -r requirements.yml
+# Record the resolved versions for CVE tracking with:
 #   ansible-galaxy collection list > sbom/galaxy-versions.txt
-# Update this file with exact pins (e.g. "==9.5.1") once you know what
-# ansible-galaxy resolves to on your control machine.
+#
+# Compatibility: these versions require ansible-core >= 2.18 (community.general
+# 13.x); ci/requirements.txt pins ansible-core 2.21.
 collections:
-  - name: community.general # zypper, ufw, acl modules
-    version: ">=8.0.0"
-  - name: community.docker # docker_compose and docker_container modules
-    version: ">=3.0.0"
-  - name: ansible.posix # acl, sysctl modules
-    version: ">=1.5.0"
+  - name: community.general # ufw, zypper, zypper_repository, modprobe, timezone
+    version: "13.4.0"
+  - name: ansible.posix # acl, authorized_key, iptables, mount, seboolean, timer/profile_tasks callbacks
+    version: "2.2.2"
+  - name: community.docker # not used by the roles; required by molecule's docker driver (molecule/)
+    version: "5.4.0"

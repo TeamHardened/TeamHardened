@@ -2,6 +2,26 @@
 wazuh_agent_wazuh_available: true
 
 wazuh_agent_wazuh_gpg_url: "https://packages.wazuh.com/key/GPG-KEY-WAZUH"
+# Expected fingerprint of the PRIMARY key in the file at
+# wazuh_agent_wazuh_gpg_url. The play fails before the repository is added if
+# the downloaded key does not match exactly (see "Repository signing key
+# verification" in the role README). Vendor fact, not a setting.
+#   uid:     Wazuh.com (Wazuh Signing Key) <support@wazuh.com>,
+#            expires 2027-05-15 (an expiry extension keeps the same
+#            fingerprint; only a brand-new key needs this value changed)
+#   source:  NOT corroborated by an official Wazuh page — Wazuh's install docs
+#            (https://documentation.wazuh.com/current/installation-guide/wazuh-agent/wazuh-agent-package-linux.html)
+#            give the key URL but no fingerprint. Computed from the download
+#            on 2026-10-04; matches the key that signs the live apt InRelease.
+#   checked: 2026-10-04 (corroborated: no)
+wazuh_agent_wazuh_gpg_fingerprints:
+  - 0DCFCA5547B19D2A6099506096B3EE5F29111145
+
+# Root-owned staging file the key is downloaded to and verified in.
+wazuh_agent_wazuh_gpg_download_path: /var/cache/repo-signing-keys/wazuh.asc
+wazuh_agent_wazuh_gpg_staging_path: /var/cache/repo-signing-keys/wazuh.gpg
+
+# Where the verified, dearmored keyring is installed.
 wazuh_agent_wazuh_gpg_path: "/usr/share/keyrings/wazuh-archive-keyring.gpg"
 wazuh_agent_wazuh_repo_line: >-
   deb [signed-by={{ wazuh_agent_wazuh_gpg_path }}]

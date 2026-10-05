@@ -1,17 +1,39 @@
 ---
 # Falco package repository configuration for RHEL, Rocky Linux, and AlmaLinux.
 #
-# Falco provides a .repo file at a canonical URL that includes baseurl, gpgkey,
-# and gpgcheck. The install task places it directly in /etc/yum.repos.d/ via
-# get_url — same approach used by roles/sbom_scan for the Trivy RHEL repo.
+# The repository is written by ansible.builtin.yum_repository with the same
+# values as Falco's published falcosecurity-rpm.repo file. Its gpgkey= points
+# at a locally installed key verified against the pinned fingerprint below,
+# never at a URL.
 
 falco_available: true
 
 falco_gpg_url: "https://falco.org/repo/falcosecurity-packages.asc"
 
-# Canonical .repo file URL provided by Falco Security.
-# Contains baseurl for x86_64 and aarch64, GPG key reference, and gpgcheck=1.
-falco_rhel_repo_url: "https://falco.org/repo/falcosecurity-rpm.repo"
+# Expected fingerprint of the PRIMARY key in the file at falco_gpg_url.
+# The play fails before the repository is added if the downloaded key does
+# not match exactly (see "Repository signing key verification" in the role
+# README). Vendor fact, not a setting — only change it after confirming a new
+# fingerprint from an official Falco source.
+#   uid:     Falcosecurity Package Signing <cncf-falco-dev@lists.cncf.io>,
+#            expires 2028-12-10
+#   source:  https://falco.org/docs/setup/packages/ (lists this key as the
+#            current trusted key after the December 2025 rotation; keys
+#            2005399002D5E8FF59F28CE64021833E14CB7A8D and
+#            15ED05F191E40D74BA47109F9F76B25B3672BA8F are revoked)
+#   checked: 2026-10-04
+falco_gpg_fingerprints:
+  - 478B2FBBC75F4237B731DA4365106822B35B1B1F
+
+# Root-owned staging file the key is downloaded to and verified in.
+falco_gpg_download_path: /var/cache/repo-signing-keys/falco.asc
+
+# Where the verified key is installed for the repository's gpgkey=.
+falco_gpg_path: /etc/pki/rpm-gpg/RPM-GPG-KEY-falcosecurity
+
+# Base URL from https://falco.org/repo/falcosecurity-rpm.repo (one repository
+# serves both x86_64 and aarch64).
+falco_rhel_baseurl: "https://download.falco.org/packages/rpm"
 
 falco_package: falco
 falco_service: falco-modern-bpf

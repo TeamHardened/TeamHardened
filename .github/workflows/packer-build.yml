@@ -18,6 +18,14 @@
 #
 # To use Proxmox or vSphere in CI, add a self-hosted runner on a machine
 # inside the target network and change `runs-on` to the runner's label.
+#
+# SUPPLY-CHAIN PINNING:
+#   Every `uses:` is pinned to a full 40-character commit SHA, never a tag
+#   (@v4) or branch (@main). Tags and branches are mutable: in March 2026
+#   attackers repointed trivy-action's tags to credential-stealing code
+#   (CVE-2026-33634). A commit SHA cannot be repointed. The trailing comment
+#   names the release. To bump: merge the Dependabot PR (.github/dependabot.yml),
+#   or resolve the new release tag's commit SHA through the GitHub API.
 # =============================================================================
 
 name: Packer golden image build
@@ -89,17 +97,17 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Packer
-        uses: hashicorp/setup-packer@main
+        uses: hashicorp/setup-packer@ce93c3c08a6c2ff2275bf4b54ff0d9a75f6c9789 # v3.4.0
         with:
-          version: "1.11.x"
+          version: "1.16.1"
 
       - name: Set up Python and install Ansible
         run: |
           python3 -m pip install --upgrade pip
-          pip install ansible
+          pip install -r ci/requirements.txt
 
       - name: Install Ansible collections
         run: ansible-galaxy collection install -r requirements.yml
@@ -146,17 +154,17 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Packer
-        uses: hashicorp/setup-packer@main
+        uses: hashicorp/setup-packer@ce93c3c08a6c2ff2275bf4b54ff0d9a75f6c9789 # v3.4.0
         with:
-          version: "1.11.x"
+          version: "1.16.1"
 
       - name: Set up Python and install Ansible
         run: |
           python3 -m pip install --upgrade pip
-          pip install ansible
+          pip install -r ci/requirements.txt
 
       - name: Install Ansible collections
         run: ansible-galaxy collection install -r requirements.yml

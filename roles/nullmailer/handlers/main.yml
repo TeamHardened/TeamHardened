@@ -7,3 +7,12 @@
 - name: Reload systemd
   ansible.builtin.systemd:
     daemon_reload: true
+
+# Run after a Proton Mail Bridge package upgrade so the new version is the
+# one listening on localhost. nullmailer queues mail on disk meanwhile, so no
+# alert is lost during the few seconds the bridge is down.
+- name: Restart Proton Mail Bridge
+  ansible.builtin.systemd:
+    name: protonmail-bridge.service
+    state: restarted
+    daemon_reload: true

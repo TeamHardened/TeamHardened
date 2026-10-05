@@ -20,7 +20,7 @@
 
 services:
   certs-generator:
-    image: wazuh/wazuh-certs-generator:${WAZUH_VERSION}
+    image: wazuh/wazuh-certs-generator:${WAZUH_CERTS_GENERATOR_VERSION}
     volumes:
       - ./config/certs.yml:/config/certs.yml:ro
       - ./config/certs:/certificates

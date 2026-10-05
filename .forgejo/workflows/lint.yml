@@ -3,6 +3,23 @@
 # Forgejo Actions equivalent of .github/workflows/lint.yml
 # Forgejo/Gitea use act_runner which supports GitHub Actions syntax.
 # Third-party marketplace actions are replaced with direct CLI commands.
+#
+# SUPPLY-CHAIN PINNING:
+#   Every `uses:` is pinned to a full 40-character commit SHA with the release
+#   in a trailing comment, never a tag (@v4) or branch (@main). Tags and
+#   branches are mutable: in March 2026 attackers repointed trivy-action's tags
+#   to credential-stealing code (CVE-2026-33634); a commit SHA can't be
+#   repointed. Each action uses its FULL GitHub URL because a bare
+#   `actions/checkout` resolves against the runner's default action host
+#   (code.forgejo.org for Forgejo), which serves its own forks where a GitHub
+#   SHA may not exist. These copies stay on the v4-era majors: the GitHub
+#   workflows moved to newer Node 24 majors only because GitHub removed
+#   Node 20 from its hosted runners, and act_runner may not run Node 24 yet.
+#   Tool downloads (Packer, Trivy, gitleaks) use exact versions; never use
+#   Trivy 0.69.4-0.69.6. There is no Dependabot here: bump by hand (resolve
+#   the release tag's commit SHA through the GitHub API) or with Renovate.
+#   Image tags in matrices are also recorded in ci/image-digests.lock and
+#   checked by ci/check-image-digests.sh (see ci/README.md).
 # =============================================================================
 #
 # lint.yml — static analysis and secret scanning for every PR and main push
@@ -46,17 +63,17 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Cache pip packages
-        uses: actions/cache@v4
+        uses: https://github.com/actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ hashFiles('ci/requirements.txt') }}
           restore-keys: ${{ runner.os }}-pip-
 
       - name: Install Ansible and ansible-lint
-        run: pip install ansible ansible-lint
+        run: pip install -r ci/requirements.txt
 
       - name: Install Ansible Galaxy collections
         run: ansible-galaxy collection install -r requirements.yml
@@ -77,17 +94,17 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Cache pip packages
-        uses: actions/cache@v4
+        uses: https://github.com/actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ hashFiles('ci/requirements.txt') }}
           restore-keys: ${{ runner.os }}-pip-
 
       - name: Install yamllint
-        run: pip install yamllint
+        run: pip install -r ci/requirements.txt
 
       - name: Run yamllint
         run: yamllint .
@@ -106,7 +123,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install shellcheck
         run: sudo apt-get install -y shellcheck
@@ -138,13 +155,13 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Packer
         # Manual Packer install replaces hashicorp/setup-packer@main which may
         # not be available on self-hosted Forgejo/Gitea act_runner instances.
         run: |
-          curl -fsSL https://releases.hashicorp.com/packer/1.11.2/packer_1.11.2_linux_amd64.zip \
+          curl -fsSL https://releases.hashicorp.com/packer/1.16.1/packer_1.16.1_linux_amd64.zip \
             -o /tmp/packer.zip
           sudo unzip -o /tmp/packer.zip -d /usr/local/bin/
           rm /tmp/packer.zip
@@ -225,7 +242,7 @@ jobs:
 
     steps:
       - name: Check out repository (full history)
-        uses: actions/checkout@v4
+        uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # Full history required: gitleaks scans all commits, not just HEAD.
           # A shallow clone (the default) would miss secrets in older commits.
@@ -235,7 +252,7 @@ jobs:
         # Manual gitleaks install replaces gitleaks/gitleaks-action@v2 which may
         # not be available on self-hosted Forgejo/Gitea act_runner instances.
         run: |
-          GITLEAKS_VERSION="8.21.2"
+          GITLEAKS_VERSION="8.30.1"
           curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
             -o /tmp/gitleaks.tar.gz
           tar -xzf /tmp/gitleaks.tar.gz -C /tmp/

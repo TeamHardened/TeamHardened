@@ -3,6 +3,23 @@
 # Forgejo Actions equivalent of .github/workflows/packer-build.yml
 # Forgejo/Gitea use act_runner which supports GitHub Actions syntax.
 # Third-party marketplace actions are replaced with direct CLI commands.
+#
+# SUPPLY-CHAIN PINNING:
+#   Every `uses:` is pinned to a full 40-character commit SHA with the release
+#   in a trailing comment, never a tag (@v4) or branch (@main). Tags and
+#   branches are mutable: in March 2026 attackers repointed trivy-action's tags
+#   to credential-stealing code (CVE-2026-33634); a commit SHA can't be
+#   repointed. Each action uses its FULL GitHub URL because a bare
+#   `actions/checkout` resolves against the runner's default action host
+#   (code.forgejo.org for Forgejo), which serves its own forks where a GitHub
+#   SHA may not exist. These copies stay on the v4-era majors: the GitHub
+#   workflows moved to newer Node 24 majors only because GitHub removed
+#   Node 20 from its hosted runners, and act_runner may not run Node 24 yet.
+#   Tool downloads (Packer, Trivy, gitleaks) use exact versions; never use
+#   Trivy 0.69.4-0.69.6. There is no Dependabot here: bump by hand (resolve
+#   the release tag's commit SHA through the GitHub API) or with Renovate.
+#   Image tags in matrices are also recorded in ci/image-digests.lock and
+#   checked by ci/check-image-digests.sh (see ci/README.md).
 # =============================================================================
 #
 # packer-build.yml — Automated golden image builds via Forgejo Actions
@@ -94,13 +111,13 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Packer
         # Manual Packer install replaces hashicorp/setup-packer@main which may
         # not be available on self-hosted Forgejo/Gitea act_runner instances.
         run: |
-          curl -fsSL https://releases.hashicorp.com/packer/1.11.2/packer_1.11.2_linux_amd64.zip \
+          curl -fsSL https://releases.hashicorp.com/packer/1.16.1/packer_1.16.1_linux_amd64.zip \
             -o /tmp/packer.zip
           sudo unzip -o /tmp/packer.zip -d /usr/local/bin/
           rm /tmp/packer.zip
@@ -109,7 +126,7 @@ jobs:
       - name: Set up Python and install Ansible
         run: |
           python3 -m pip install --upgrade pip
-          pip install ansible
+          pip install -r ci/requirements.txt
 
       - name: Install Ansible collections
         run: ansible-galaxy collection install -r requirements.yml
@@ -156,13 +173,13 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Packer
         # Manual Packer install replaces hashicorp/setup-packer@main which may
         # not be available on self-hosted Forgejo/Gitea act_runner instances.
         run: |
-          curl -fsSL https://releases.hashicorp.com/packer/1.11.2/packer_1.11.2_linux_amd64.zip \
+          curl -fsSL https://releases.hashicorp.com/packer/1.16.1/packer_1.16.1_linux_amd64.zip \
             -o /tmp/packer.zip
           sudo unzip -o /tmp/packer.zip -d /usr/local/bin/
           rm /tmp/packer.zip
@@ -171,7 +188,7 @@ jobs:
       - name: Set up Python and install Ansible
         run: |
           python3 -m pip install --upgrade pip
-          pip install ansible
+          pip install -r ci/requirements.txt
 
       - name: Install Ansible collections
         run: ansible-galaxy collection install -r requirements.yml

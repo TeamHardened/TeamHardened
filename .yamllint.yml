@@ -30,6 +30,13 @@
 
 extends: default
 
+# Not this project's code: agent scratch worktrees, the control-node toolchain,
+# and third-party Galaxy collections installed from requirements.yml.
+ignore: |
+  .claude/
+  .venv/
+  collections/
+
 rules:
   line-length:
     max: 160

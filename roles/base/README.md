@@ -133,6 +133,173 @@ when patches are applied.
 Controlled by `unattended_upgrades_reboot` and `unattended_upgrades_email`
 in `group_vars/all.yml`.
 
+These mechanisms only see **distro** packages. Software from vendor
+repositories is handled by the next section.
+
+### 10. Vendor package updates
+
+**The gap.** Docker, Tailscale, CrowdSec, Falco, cloudflared and the Wazuh
+agent come from their vendors' own repositories (download.docker.com,
+pkgs.tailscale.com, and so on). None of the distro updaters above touch them:
+unattended-upgrades only allows the distro's `-security` origins,
+dnf-automatic only applies packages that carry a security advisory (vendor
+repositories publish none), and `zypper patch` only applies distro patches.
+The roles install with `state: present`, so re-running the playbook does not
+upgrade them either. Without this section, each of those daemons (most run
+as root, most face the network) would stay at its provisioning-day version
+forever while CVEs pile up.
+
+**The mechanism.** This role deploys:
+
+| Piece | Purpose |
+|---|---|
+| `/etc/vendor-packages.d/<role>.list` | One file per enabled vendor role, written by that role, one package name per line. Only listed packages are ever touched |
+| `/etc/vendor-packages.d/pinned-always/` | Lists that are never upgraded automatically (the Wazuh agent; Trivy when `standalone_tools_update_policy: pinned`) |
+| `/etc/vendor-packages.d/auto/` | Lists upgraded daily whatever `vendor_packages_update_policy` says (Trivy when `standalone_tools_update_policy: auto`) |
+| `/usr/local/sbin/vendor-package-update.sh` | The worker, with three modes (`update`, `check`, `report`) |
+| `vendor-package-update.timer` | Daily `update` run (`vendor_packages_update_schedule`, plus up to 1 h random delay). Enabled when `vendor_packages_update_policy` or `standalone_tools_update_policy` is `auto` |
+| `vendor-package-check.timer` | Weekly `check` run (`vendor_packages_check_schedule`). Always enabled; silent unless something is out of date |
+| `/var/log/vendor-package-update.log` | Full package-manager output, rotated by `/etc/logrotate.d/vendor-package-update` |
+
+Each vendor role installs its packages through the shared task file
+`tasks/vendor_package.yml` , so the version and hold logic lives in one place.
+The script reads only root-owned list files and rejects any line that is not a
+plain package name, so a damaged file cannot smuggle an option into the
+package manager. With no list files at all (no vendor role enabled) every mode
+is a no-op.
+
+**Two policies,** chosen with `vendor_packages_update_policy` in
+`group_vars/all/advanced.yml` :
+
+| | `auto` (default) | `pinned` |
+|---|---|---|
+| What gets installed | The latest release | Exactly the version in `vendor_package_versions` |
+| Later upgrades | Daily, automatic, listed packages only | Never by themselves; packages are held (`apt-mark hold` / `dnf versionlock` / `zypper addlock`) |
+| New hosts | Get the newest release | Get the same version as existing hosts |
+| Email | After each upgrade, listing `package: old → new`; on any failure | Weekly, when newer versions exist |
+| Protects against | Known CVEs in old versions (the patch window closes within a day) | A malicious or broken release reaching your fleet before you have reviewed it |
+| Risk | A bad release arrives automatically | Security fixes arrive only when you bump the pin |
+
+`auto` is the default because, for most operators, unpatched known
+vulnerabilities are the larger and more common risk. Auto-upgrading Docker is
+safe for running workloads because the docker role's `daemon.json` sets
+`"live-restore": true` : containers keep running while `dockerd` restarts. The
+upgrade uses `apt-get install --only-upgrade --no-remove` (Debian/Ubuntu),
+`dnf upgrade` (RHEL) or `zypper update` (openSUSE) with only the listed
+package names, keeps existing configuration files, and never removes a
+package to satisfy dependencies. Choose `pinned` if you run a change-window
+process and someone reliably reads the weekly email.
+
+**The Wazuh agent is always pinned** to `wazuh_agent_version`, whatever the
+policy. Wazuh supports agents at the same version as the manager or older,
+never newer, so an agent that upgraded itself ahead of the manager could stop
+reporting and silently blind your SIEM. Upgrades therefore go manager-first:
+
+1. Upgrade the Wazuh manager.
+2. Set `wazuh_agent_version` in `group_vars/all/advanced.yml` to the manager's version.
+3. Run `ansible-playbook playbook.yml --tags wazuh_agent --ask-vault-pass` .
+
+The weekly check still lists the agent when a newer one exists, as a reminder
+to do exactly that.
+
+**Reading the alerts.** Every email subject starts with
+`alert_email_subject_prefix` and goes to `unattended_upgrades_email` (the
+`alert_level: all` admins; when nobody has that level, mail goes to `root`,
+which nullmailer forwards to the security recipients):
+
+- *Vendor packages upgraded on &lt;host&gt;* — informational. Lists each
+  upgrade as `package: old → new`. If a service misbehaves afterwards, this
+  tells you exactly what changed and when.
+- *Vendor package updates available on &lt;host&gt;* — action needed under
+  `pinned` (or for the Wazuh agent). Read the vendor's release notes, then
+  bump the pin.
+- *Vendor package update FAILED on &lt;host&gt;* — the run stopped (for
+  example a vendor repository was unreachable or its signing key expired).
+  The email quotes the last lines of package-manager output; your vendor
+  packages may be out of date until it is fixed. Repository errors are
+  deliberately treated as failures (`apt-get update --error-on=any`), because
+  a silently dead repository would mean no more updates, ever.
+
+Each event is also written to syslog with tag `vendor-package-update`, so the
+[webhook](../webhook/README.md) role and remote syslog see it even if email
+is down.
+
+**Pinning a fleet (switching auto → pinned):**
+
+1. On a host that already runs the packages, print the installed versions as YAML:
+   `sudo /usr/local/sbin/vendor-package-update.sh report`
+2. Paste the output into `group_vars/all/advanced.yml` and set
+   `vendor_packages_update_policy: pinned` .
+3. Run the playbook. Each vendor role installs the exact version and holds it;
+   the daily upgrade timer is disabled.
+
+If a pinned package has no entry, the play stops and names it. To see what a
+repository offers: `apt-cache policy <pkg>` (Debian/Ubuntu),
+`dnf list --showduplicates <pkg>` (RHEL) or `zypper search -s <pkg>`
+(openSUSE). Versions are the vendor's own number (`29.8.1`), without the
+epoch or distro suffix that apt shows (`5:29.8.1-1~debian.12~bookworm`), and
+must be quoted so YAML does not turn `1.10` into `1.1`.
+
+**Bumping a pin:**
+
+1. Change the version in `vendor_package_versions` (or `wazuh_agent_version`).
+2. Run the playbook, or just the role: `ansible-playbook playbook.yml --tags docker --ask-vault-pass` .
+3. The role releases the old hold, installs the new version, and holds it again.
+
+Downgrades are refused: if a host already has a newer version than the pin,
+the play stops instead of silently rolling back a security daemon (which
+could reintroduce fixed CVEs). Usually the pin is just stale and should be
+raised; to roll back deliberately, downgrade by hand and re-run.
+
+**Switching pinned → auto:** set `vendor_packages_update_policy: auto` and run
+the playbook. The holds are released (a held package would otherwise be
+skipped by every daily run, and the daily run warns in syslog if it finds one)
+and the daily timer is enabled again.
+
+**Run it by hand:**
+
+```bash
+sudo /usr/local/sbin/vendor-package-update.sh update   # upgrade now (auto policy)
+sudo /usr/local/sbin/vendor-package-update.sh check    # report newer pinned versions now
+sudo /usr/local/sbin/vendor-package-update.sh report   # print installed versions as YAML
+systemctl list-timers 'vendor-package-*'                # next scheduled runs
+journalctl -u vendor-package-update.service             # past runs
+```
+
+**Adding a package source later.** The list files are a plain drop-in
+directory: a future role only has to write `/etc/vendor-packages.d/<role>.list` ,
+most simply by importing `tasks/vendor_package.yml` like the existing roles do.
+
+**A package with its own policy (Trivy).** The sbom_scan role installs Trivy
+through the same `tasks/vendor_package.yml` , but under
+`standalone_tools_update_policy` instead of `vendor_packages_update_policy`
+(see the [sbom_scan README](../sbom_scan/README.md#trivy-updates-auto-or-pinned)).
+It passes the optional parameters `base_vendor_policy` (the policy to
+follow), `base_vendor_versions` (its pins), and `base_vendor_policy_var` /
+`base_vendor_versions_var` (variable names for error messages). Such a list is
+written to `auto/` or `pinned-always/` rather than the top-level directory, so
+the daily and weekly jobs honour that policy; switching modes moves the file.
+Callers that do not pass `base_vendor_policy` behave exactly as before.
+
+### 11. Standalone tools from GitHub releases
+
+kube-bench, Proton Mail Bridge and cloudflared on openSUSE have no package
+repository; they are downloaded from the vendors' GitHub releases. The shared
+task file `tasks/github_release.yml` decides which version each of those roles
+installs under `standalone_tools_update_policy` (`group_vars/all/advanced.yml`):
+
+- `auto` (default): asks the GitHub API for the newest release on each
+  playbook run. If GitHub cannot be reached, the installed version is kept
+  (or, on a fresh host, the pinned version is installed and verified against
+  its pinned checksum), with a ⚠️ warning instead of a failure.
+- `pinned`: always the pinned version; a newer release only prints a ⚠️
+  notice. A version newer than the pin is never downgraded automatically.
+
+It only picks the version. Each role then verifies the download with what that
+vendor publishes (a checksums file, checksums in the release notes, or a
+detached GPG signature) or with the pinned SHA256, and installs nothing if the
+check fails. See the security_scanning, nullmailer and cloudflared READMEs.
+
 ## Variables
 
 All variables are set in `group_vars/all.yml`:
@@ -150,6 +317,12 @@ All variables are set in `group_vars/all.yml`:
 | `unattended_upgrades_email` | `{{ alert_email }}` | Where to send update notifications |
 | `unattended_upgrades_reboot` | `false` | Auto-reboot after kernel updates |
 | `unattended_upgrades_reboot_time` | `04:00` | Time to reboot if enabled |
+| `vendor_packages_update_policy` | `auto` | `auto` upgrades vendor-repository packages daily and emails what changed; `pinned` installs the exact versions in `vendor_package_versions`, holds them, and emails weekly when newer versions exist. See [Vendor package updates](#10-vendor-package-updates) |
+| `vendor_package_versions` | `{}` | Package name → quoted upstream version, used only by `pinned`. Fill it from `vendor-package-update.sh report` |
+| `vendor_packages_update_schedule` | `*-*-* 04:30:00` | systemd `OnCalendar` for the daily upgrade (plus up to 1 h random delay) |
+| `vendor_packages_check_schedule` | `Mon *-*-* 07:30:00` | systemd `OnCalendar` for the weekly "updates available" check |
+| `standalone_tools_update_policy` | `auto` | Update policy for Trivy, kube-bench, Proton Mail Bridge and cloudflared (openSUSE), independent of `vendor_packages_update_policy` . See [Standalone tools from GitHub releases](#11-standalone-tools-from-github-releases) and the roles' READMEs |
+| `wazuh_agent_version` | `4.9.2` | Exact Wazuh agent version, always pinned; must equal the Wazuh manager version (defined for the wazuh_agent role, enforced through this mechanism) |
 
 ## Supported distributions
 
@@ -396,5 +569,16 @@ The measures are applied in the order listed. Expand each to read what it does a
 > Configurable via `unattended_upgrades_enabled` (default `true`).
 >
 > [Read more 🡽](https://wiki.debian.org/UnattendedUpgrades)
+
+</details>
+
+<details id="vendor-package-updates">
+<summary><strong>Vendor package updates</strong></summary>
+
+> **Keeps Docker, Tailscale, CrowdSec, Falco, cloudflared and the Wazuh agent patched, which the distro security updaters never do.**
+>
+> Software installed from a vendor's own repository is invisible to unattended-upgrades, dnf-automatic and `zypper patch`, which only apply the distro's own security updates. Left alone, these root-level, mostly network-facing daemons would keep the version they had on provisioning day, so every CVE published afterwards would stay exploitable on this host. Under the default `auto` policy a daily timer upgrades exactly the packages the vendor roles registered in `/etc/vendor-packages.d/` and emails what changed (`old → new`); failures are emailed too. Under `pinned`, every vendor package is installed at a reviewed version and held, so a freshly published malicious or broken release cannot reach your hosts until you bump the pin, and a weekly email lists what you are missing. The Wazuh agent is always pinned because it must never be newer than the Wazuh manager. Full details, including how to bump a pin, are in [Vendor package updates](#10-vendor-package-updates).
+>
+> Configurable via `vendor_packages_update_policy` (default `auto`).
 
 </details>

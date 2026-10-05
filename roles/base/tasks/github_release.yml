@@ -1,0 +1,166 @@
+---
+# =============================================================================
+# github_release.yml — decide WHICH version of a tool downloaded from GitHub
+# releases to install, under standalone_tools_update_policy.
+#
+# Shared by the roles that install a binary straight from a vendor's GitHub
+# releases (kube-bench, Proton Mail Bridge, cloudflared on openSUSE), so the
+# version policy exists exactly once. It only decides the version — each role
+# then downloads the release asset and VERIFIES it with whatever the vendor
+# publishes (a checksums file, checksums in the release notes, or a detached
+# GPG signature), because that part differs per vendor.
+#
+#   - name: Choose the kube-bench version to install
+#     ansible.builtin.import_role:
+#       name: base
+#       tasks_from: github_release.yml
+#     vars:
+#       base_gh_tool: kube-bench                          # name used in messages
+#       base_gh_repo: aquasecurity/kube-bench             # <owner>/<repository>
+#       base_gh_pinned_version: "{{ kube_bench_version }}"
+#       base_gh_pinned_var: kube_bench_version            # variable name, for messages
+#       base_gh_installed_version: "{{ ... }}"            # "" when not installed
+#
+# Afterwards:
+#   base_gh_version   — version to install ("0.16.0", never with a leading "v")
+#   base_gh_source    — "latest"    the newest GitHub release (auto mode);
+#                                   verify with the vendor's published checksum
+#                                   or signature for that release
+#                       "pinned"    the version from group_vars; verify with
+#                                   the sha256 pinned next to it
+#                       "installed" keep what is installed (auto mode, GitHub
+#                                   unreachable) — install nothing
+#   base_gh_release   — the GitHub API release object when base_gh_source is
+#                       "latest" (assets, release notes), otherwise {}
+#   base_gh_needs_install — true when base_gh_version differs from the
+#                       installed version
+#
+# THREAT this addresses: a binary fetched from a moving URL such as
+# .../releases/latest/download/... with no checksum is whatever the URL
+# serves at that moment — a compromised release, CDN or TLS-intercepting
+# proxy can hand you anything, and it runs as root. Here every install is of
+# a SPECIFIC version that the role then verifies before installing.
+#
+#   auto   — resolve the newest release through the GitHub API on each
+#            playbook run. If GitHub cannot be reached, keep the installed
+#            version (or install the pinned version on a fresh host, verified
+#            against the pinned checksum) instead of failing the play.
+#   pinned — always the pinned version. A newer release only produces a
+#            non-fatal ⚠️ notice, so you know a bump is available.
+# =============================================================================
+
+- name: Validate standalone_tools_update_policy for {{ base_gh_tool }}
+  ansible.builtin.assert:
+    that:
+      - base_gh_policy_effective in ['auto', 'pinned']
+      - base_gh_pinned_version | string | length > 0
+    fail_msg: >-
+      standalone_tools_update_policy must be "auto" or "pinned" (got
+      "{{ base_gh_policy_effective }}"), and {{ base_gh_pinned_var }} must be
+      set (it is the fallback even in auto mode). See
+      group_vars/all/advanced.yml .
+    quiet: true
+  vars:
+    base_gh_policy_effective: "{{ base_gh_policy | default(standalone_tools_update_policy | default('auto')) }}"
+
+# releases/latest never returns drafts or pre-releases, so auto mode cannot
+# pick up a release candidate. Unauthenticated API calls are limited to 60 per
+# hour per IP address — one call per tool per host per run is far below that.
+# The query runs from the managed host (which downloads the asset anyway), so
+# per-host conditions such as "openSUSE only" work without run_once pitfalls.
+- name: Query GitHub for the latest release of {{ base_gh_tool }}
+  ansible.builtin.uri:
+    url: "https://api.github.com/repos/{{ base_gh_repo }}/releases/latest"
+    headers:
+      Accept: application/vnd.github+json
+      X-GitHub-Api-Version: "2022-11-28"
+    return_content: true
+    timeout: 20
+  register: base_gh_api
+  failed_when: false # unreachable/rate-limited GitHub is handled below, never fatal
+  check_mode: false # read-only GET; needed to report the plan in --check runs
+
+# The tag ends up in a download URL and a file name, so anything that does not
+# look like a version number is rejected rather than trusted.
+- name: Read the latest release version of {{ base_gh_tool }}
+  ansible.builtin.set_fact:
+    base_gh_latest_version: >-
+      {{ (base_gh_api.json.tag_name | regex_replace('^v', ''))
+         if ((base_gh_api.status | default(0)) == 200
+             and base_gh_api.json is mapping
+             and (base_gh_api.json.tag_name | default('') | regex_replace('^v', '')) is match('^[0-9]+(\.[0-9]+)+$'))
+         else '' }}
+
+- name: Choose the version to install for {{ base_gh_tool }}
+  ansible.builtin.set_fact:
+    base_gh_source: >-
+      {%- set policy = base_gh_policy | default(standalone_tools_update_policy | default('auto')) -%}
+      {%- set inst = base_gh_installed_version | default('') | string -%}
+      {%- if policy == 'pinned' -%}
+        {{ 'pinned' }}
+      {%- elif base_gh_latest_version == '' -%}
+        {{ 'installed' if inst != '' else 'pinned' }}
+      {%- elif inst != '' and inst is version(base_gh_latest_version, '>') -%}
+        {{ 'installed' }}
+      {%- else -%}
+        {{ 'latest' }}
+      {%- endif -%}
+
+- name: Record the chosen version of {{ base_gh_tool }}
+  ansible.builtin.set_fact:
+    base_gh_version: >-
+      {{ base_gh_latest_version if base_gh_source == 'latest'
+         else (base_gh_installed_version | string if base_gh_source == 'installed'
+               else base_gh_pinned_version | string | regex_replace('^v', '')) }}
+    base_gh_release: "{{ base_gh_api.json if base_gh_source == 'latest' else {} }}"
+
+- name: Record whether an install is needed for {{ base_gh_tool }}
+  ansible.builtin.set_fact:
+    base_gh_needs_install: "{{ base_gh_version != (base_gh_installed_version | default('') | string) }}"
+
+# Pinned mode never downgrades automatically — same rule as the vendor
+# packages (roles/base/tasks/vendor_package.yml). An installed version newer
+# than the pin usually means the pin is stale (e.g. after switching from
+# auto to pinned); a downgrade can reintroduce fixed CVEs and some tools
+# (Proton Mail Bridge) migrate their stored data on upgrade.
+- name: Refuse to downgrade {{ base_gh_tool }}
+  ansible.builtin.assert:
+    that: >-
+      base_gh_source != 'pinned'
+      or (base_gh_installed_version | default('') | string) == ''
+      or not ((base_gh_installed_version | string) is version(base_gh_version, '>'))
+    fail_msg: |
+      {{ base_gh_tool }} {{ base_gh_installed_version }} is installed, which is NEWER
+      than {{ base_gh_pinned_var }}: "{{ base_gh_pinned_version }}". This play
+      does not downgrade automatically. Usually the pin is just stale: raise
+      {{ base_gh_pinned_var }} (and its checksum) in group_vars/all/advanced.yml .
+      To really roll back, uninstall {{ base_gh_tool }} by hand and re-run the playbook.
+    quiet: true
+
+- name: Warn that GitHub could not be reached for {{ base_gh_tool }}
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  Could not read the latest {{ base_gh_tool }} release from
+      https://api.github.com/repos/{{ base_gh_repo }}/releases/latest
+      (HTTP {{ base_gh_api.status | default('n/a') }}{{ ', ' ~ base_gh_api.msg if base_gh_api.msg is defined else '' }}).
+      {{ 'Keeping the installed version ' ~ base_gh_version ~ '.'
+         if base_gh_source == 'installed'
+         else 'Installing the pinned version ' ~ base_gh_version ~ ' (' ~ base_gh_pinned_var ~ '), verified against its pinned checksum.' }}
+      Automatic updates resume on the next run that can reach GitHub.
+  when:
+    - (base_gh_policy | default(standalone_tools_update_policy | default('auto'))) == 'auto'
+    - base_gh_latest_version == ''
+
+- name: Note that a newer release than the pin exists for {{ base_gh_tool }}
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  NOTICE: {{ base_gh_tool }} {{ base_gh_latest_version }} is available;
+      {{ base_gh_pinned_var }} pins {{ base_gh_pinned_version }}. Read the release
+      notes (https://github.com/{{ base_gh_repo }}/releases), then bump the
+      version and its checksum in group_vars/all/advanced.yml — the role README
+      explains how to obtain the checksum. Nothing has been changed.
+  when:
+    - base_gh_source == 'pinned'
+    - (base_gh_policy | default(standalone_tools_update_policy | default('auto'))) == 'pinned'
+    - base_gh_latest_version != ''
+    - base_gh_latest_version is version(base_gh_pinned_version | string | regex_replace('^v', ''), '>')

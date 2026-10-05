@@ -1,0 +1,384 @@
+---
+# =============================================================================
+# vendor_package.yml — install one role's vendor-repository packages under
+# vendor_packages_update_policy, and register them for scheduled updates.
+#
+# Shared by every vendor role (docker, tailscale, crowdsec, falco,
+# cloudflared, wazuh_agent) so the pin/hold logic exists exactly once:
+#
+#   - name: Install Docker CE packages
+#     ansible.builtin.import_role:
+#       name: base
+#       tasks_from: vendor_package.yml
+#     vars:
+#       base_vendor_list_name: docker            # → /etc/vendor-packages.d/docker.list
+#       base_vendor_packages: "{{ docker_packages }}"
+#       # Optional — always pin these packages, whatever the policy (Wazuh):
+#       # base_vendor_always_pinned: { wazuh-agent: "{{ wazuh_agent_version }}" }
+#
+# Optional — follow a DIFFERENT policy than vendor_packages_update_policy
+# (Trivy follows standalone_tools_update_policy, see roles/sbom_scan):
+#       # base_vendor_policy: "{{ standalone_tools_update_policy }}"
+#       # base_vendor_policy_var: standalone_tools_update_policy   # name, for messages
+#       # base_vendor_versions: { trivy: "{{ trivy_version }}" }   # pins for that policy
+#       # base_vendor_versions_var: trivy_version                  # name, for messages
+#   Such a list is registered as /etc/vendor-packages.d/auto/<name>.list
+#   (always upgraded daily) or pinned-always/<name>.list (never upgraded,
+#   reported weekly), so the host-side updater honours that policy instead of
+#   the global one. Without base_vendor_policy nothing changes for a caller.
+#
+# import_role (static) rather than include_role: the imported tasks inherit
+# the calling role's tags and when: conditions, so `--tags docker` runs them.
+#
+# Afterwards base_vendor_packages_changed tells the caller whether any
+# package was installed or changed (to notify its own restart handlers).
+#
+# What happens, per policy:
+#   auto    — install if missing (state: present), then RELEASE any
+#             hold/lock left over from "pinned". A held package is skipped
+#             by the daily upgrade, so forgetting this would silently stop
+#             all updates after switching pinned → auto.
+#   pinned  — install the exact version from vendor_package_versions, then
+#             HOLD it: apt-mark hold (Debian/Ubuntu), dnf versionlock (RHEL),
+#             zypper addlock (openSUSE). A hold also stops the distro's own
+#             updater and an admin's casual `apt upgrade` from moving it.
+#             Bumping a pin releases the old hold, upgrades, and re-holds.
+#   always pinned (base_vendor_always_pinned) — like "pinned" with the
+#             given versions, regardless of the policy.
+# =============================================================================
+
+- name: Determine the vendor package version policy for {{ base_vendor_list_name }}
+  ansible.builtin.set_fact:
+    # The policy this caller follows: its own (base_vendor_policy) or the
+    # global vendor_packages_update_policy.
+    base_vendor_policy_effective: "{{ base_vendor_policy | default(vendor_packages_update_policy | default('auto')) }}"
+    base_vendor_policy_name: "{{ base_vendor_policy_var | default('vendor_packages_update_policy') }}"
+    base_vendor_versions_name: "{{ base_vendor_versions_var | default('vendor_package_versions') }}"
+
+- name: Validate the vendor package version policy for {{ base_vendor_list_name }}
+  ansible.builtin.assert:
+    that: base_vendor_policy_effective in ['auto', 'pinned']
+    fail_msg: >-
+      {{ base_vendor_policy_name }} must be "auto" or "pinned" (got
+      "{{ base_vendor_policy_effective }}"). See group_vars/all/advanced.yml .
+    quiet: true
+
+- name: Determine the pinned vendor package versions for {{ base_vendor_list_name }}
+  ansible.builtin.set_fact:
+    # True → install exact versions and hold them.
+    base_vendor_pinned: >-
+      {{ (base_vendor_always_pinned | default({}) | length > 0)
+         or (base_vendor_policy_effective == 'pinned') }}
+    # Package → wanted upstream version (empty in auto mode).
+    base_vendor_pins: >-
+      {{ base_vendor_always_pinned | default({})
+         if (base_vendor_always_pinned | default({}) | length > 0)
+         else (base_vendor_versions | default(vendor_package_versions | default({}))
+               if base_vendor_policy_effective == 'pinned' else {}) }}
+    # Where the host-side updater finds this list (see "Register" below):
+    # ""               → follows the global vendor_packages_update_policy
+    # "auto/"          → upgraded daily whatever the global policy says
+    # "pinned-always/" → never upgraded, newer versions reported weekly
+    base_vendor_list_subdir: >-
+      {{ 'pinned-always/' if (base_vendor_always_pinned | default({}) | length > 0)
+         else ('' if base_vendor_policy is not defined
+               else ('pinned-always/' if base_vendor_policy_effective == 'pinned' else 'auto/')) }}
+
+- name: Fail when a pinned vendor package has no version for {{ base_vendor_list_name }}
+  ansible.builtin.assert:
+    that: base_vendor_missing | length == 0
+    fail_msg: |
+      {{ base_vendor_policy_name }} is "pinned", but {{ base_vendor_versions_name }}
+      (group_vars/all/advanced.yml) has no version for: {{ base_vendor_missing | join(', ') }}
+
+      Pinned mode installs an exact version of every vendor package, so each
+      one needs an entry, e.g.  {{ base_vendor_missing | first | default('<package>') }}: "1.2.3"  (always quoted).
+
+      To find versions:
+        - On a host that already runs these packages:
+            sudo /usr/local/sbin/vendor-package-update.sh report
+          prints ready-to-paste YAML.
+        - Versions the repository offers:
+            Debian/Ubuntu: apt-cache policy {{ base_vendor_missing | first | default('<package>') }}
+            RHEL/Rocky:    dnf list --showduplicates {{ base_vendor_missing | first | default('<package>') }}
+            openSUSE:      zypper search -s {{ base_vendor_missing | first | default('<package>') }}
+      Or set {{ base_vendor_policy_name }}: auto to upgrade automatically.
+  vars:
+    base_vendor_missing: "{{ base_vendor_packages | reject('in', base_vendor_pins.keys() | list) | list }}"
+  when: base_vendor_pinned | bool
+
+- name: Read installed package versions for {{ base_vendor_list_name }}
+  ansible.builtin.package_facts:
+    manager: auto
+  when: base_vendor_pinned | bool
+
+# For each package: is the installed version already the pinned one, and is
+# it NEWER than the pin? package_facts reports Debian versions as
+# [epoch:]upstream[-revision] (5:29.8.1-1~debian.12~bookworm) and RPM
+# versions as separate version/release fields, so both are normalised to the
+# upstream version before comparing. Always computed (empty lists in auto
+# mode) so later tasks never see a value left over from another role.
+- name: Compare installed vendor package versions with their pins for {{ base_vendor_list_name }}
+  ansible.builtin.set_fact:
+    base_vendor_state: >-
+      {%- set ns = namespace(mismatched=[], newer=[]) -%}
+      {%- for pkg in (base_vendor_packages if base_vendor_pinned | bool else []) -%}
+        {%- set pin = base_vendor_pins[pkg] | string -%}
+        {%- set inst = (ansible_facts.packages[pkg] | default([{}])) | first -%}
+        {%- if inst.version is defined -%}
+          {%- if ansible_os_family == 'Debian' -%}
+            {%- set full = inst.version | regex_replace('^[0-9]+:', '') -%}
+            {%- set upstream = full | regex_replace('-[^-]*$', '') -%}
+          {%- else -%}
+            {%- set full = inst.version ~ '-' ~ inst.release | default('') -%}
+            {%- set upstream = inst.version -%}
+          {%- endif -%}
+          {%- if pin not in [full, upstream] -%}
+            {%- set ns.mismatched = ns.mismatched + [pkg] -%}
+            {%- if upstream is version(pin | regex_replace('-.*$', ''), '>') -%}
+              {%- set ns.newer = ns.newer + [pkg ~ ' ' ~ upstream ~ ' (pin: ' ~ pin ~ ')'] -%}
+            {%- endif -%}
+          {%- endif -%}
+        {%- else -%}
+          {%- set ns.mismatched = ns.mismatched + [pkg] -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ {'mismatched': ns.mismatched, 'newer': ns.newer} }}
+
+# Downgrading a security daemon automatically is refused: it is almost never
+# what the admin meant (usually the pin is simply stale), it can reintroduce
+# fixed CVEs, and for Wazuh an installed agent newer than the pin usually means
+# the manager is older than the agent. Make the decision explicit instead.
+- name: Refuse to downgrade vendor packages for {{ base_vendor_list_name }}
+  ansible.builtin.assert:
+    that: base_vendor_state.newer | length == 0
+    fail_msg: |
+      These packages are installed at a NEWER version than pinned:
+        {{ base_vendor_state.newer | join('\n  ') }}
+      This play does not downgrade vendor packages automatically.
+      {% if base_vendor_always_pinned | default({}) | length > 0 %}
+      Wazuh: wazuh_agent_version must equal your Wazuh MANAGER version, and the
+      agent must never be newer than the manager. If the manager is already at
+      the installed agent version, raise wazuh_agent_version to match. If the
+      manager is older, upgrade the manager first (agents newer than the
+      manager are unsupported and may stop reporting).
+      {% else %}
+      Usually the pin is just stale: raise it in {{ base_vendor_versions_name }}
+      (run `sudo /usr/local/sbin/vendor-package-update.sh report` to get the
+      installed versions). To really roll back, downgrade by hand
+      (apt-get install --allow-downgrades <pkg>=<version> / dnf downgrade /
+      zypper install --oldpackage) and re-run the playbook.
+      {% endif %}
+  when: base_vendor_pinned | bool
+
+# --- Release holds on packages whose pin changed (bump) ------------------------
+# dnf and zypper refuse to install a different version of a locked package,
+# so the old lock is removed first; it is re-added after installing. apt
+# instead accepts allow_change_held_packages on the install task below.
+
+- name: Release dnf versionlock on vendor packages being re-pinned for {{ base_vendor_list_name }}
+  community.general.dnf_versionlock:
+    name: "{{ base_vendor_state.mismatched }}"
+    state: absent
+  when:
+    - base_vendor_pinned | bool
+    - ansible_os_family == 'RedHat'
+    - base_vendor_state.mismatched | length > 0
+
+- name: List zypper locks
+  ansible.builtin.command: zypper --non-interactive --quiet locks
+  register: base_vendor_zypper_locks
+  changed_when: false
+  check_mode: false # read-only; needed to decide what to lock/unlock in --check runs
+  when: ansible_os_family == 'Suse'
+
+- name: Release zypper lock on vendor packages being re-pinned for {{ base_vendor_list_name }}
+  ansible.builtin.command: zypper --non-interactive removelock {{ item }}
+  loop: "{{ base_vendor_state.mismatched }}"
+  changed_when: true
+  when:
+    - base_vendor_pinned | bool
+    - ansible_os_family == 'Suse'
+    - base_vendor_zypper_locks.stdout is search('\|\s*' ~ (item | regex_escape) ~ '\s*\|')
+
+# --- Install --------------------------------------------------------------------
+
+- name: Install vendor packages (latest available) for {{ base_vendor_list_name }}
+  ansible.builtin.package:
+    name: "{{ base_vendor_packages }}"
+    state: present
+  register: base_vendor_install_auto
+  when: not (base_vendor_pinned | bool)
+
+# apt needs the full version string, which carries an optional epoch and a
+# distro revision (5:29.8.1-1~debian.12~bookworm). A plain "29.8.1*" glob
+# cannot match the epoch, so the exact string is looked up in the repository
+# index: the first (= newest) entry whose upstream part equals the pin.
+- name: Look up apt versions offered for pinned vendor packages for {{ base_vendor_list_name }}
+  ansible.builtin.command: apt-cache madison {{ item }}
+  loop: "{{ base_vendor_state.mismatched }}"
+  register: base_vendor_madison
+  changed_when: false
+  check_mode: false # read-only query of the local apt index
+  when:
+    - base_vendor_pinned | bool
+    - ansible_os_family == 'Debian'
+    - base_vendor_state.mismatched | length > 0
+
+- name: Resolve exact apt version strings for pinned vendor packages for {{ base_vendor_list_name }}
+  ansible.builtin.set_fact:
+    base_vendor_apt_specs: >-
+      {%- set ns = namespace(specs=[], missing=[]) -%}
+      {%- for r in base_vendor_madison.results -%}
+        {%- set pin = base_vendor_pins[r.item] | string -%}
+        {%- set pat = '^([0-9]+:)?' ~ (pin | regex_escape) ~ '([-~+].*)?$' -%}
+        {%- set found = r.stdout_lines | map('split', '|') | selectattr('1', 'defined')
+                        | map(attribute='1') | map('trim') | select('regex', pat) | list -%}
+        {%- if found | length > 0 -%}
+          {%- set ns.specs = ns.specs + [r.item ~ '=' ~ found[0]] -%}
+        {%- else -%}
+          {%- set ns.missing = ns.missing + [r.item ~ ' ' ~ pin] -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ {'specs': ns.specs, 'missing': ns.missing} }}
+  when:
+    - base_vendor_pinned | bool
+    - ansible_os_family == 'Debian'
+    - base_vendor_state.mismatched | length > 0
+
+- name: Fail when a pinned vendor package version is not in the repository for {{ base_vendor_list_name }}
+  ansible.builtin.assert:
+    that: base_vendor_apt_specs.missing | length == 0
+    fail_msg: >-
+      These pinned versions are not offered by the configured repository:
+      {{ base_vendor_apt_specs.missing | join(', ') }}. Check the spelling
+      with `apt-cache policy <pkg>` — the pin is the upstream version
+      without epoch or Debian revision (29.8.1, not 5:29.8.1-1~debian.12).
+      Vendors occasionally remove old releases (Aqua's Trivy repository
+      keeps ONLY the newest one); pick one that is listed.
+  when:
+    - base_vendor_pinned | bool
+    - ansible_os_family == 'Debian'
+    - base_vendor_state.mismatched | length > 0
+
+- name: Install pinned vendor package versions (Debian/Ubuntu) for {{ base_vendor_list_name }}
+  ansible.builtin.apt:
+    name: "{{ base_vendor_apt_specs.specs }}"
+    state: present
+    allow_change_held_packages: true # the hold from the previous pin is replaced below
+  register: base_vendor_install_apt
+  when:
+    - base_vendor_pinned | bool
+    - ansible_os_family == 'Debian'
+    - base_vendor_state.mismatched | length > 0
+
+# dnf matches "name-VERSION" against any epoch and release, so the upstream
+# version alone selects the right package.
+- name: Install pinned vendor package versions (RHEL/Rocky/AlmaLinux) for {{ base_vendor_list_name }}
+  ansible.builtin.dnf:
+    name: "{{ base_vendor_state.mismatched | zip(base_vendor_state.mismatched | map('extract', base_vendor_pins)) | map('join', '-') | list }}"
+    state: present
+  register: base_vendor_install_dnf
+  when:
+    - base_vendor_pinned | bool
+    - ansible_os_family == 'RedHat'
+    - base_vendor_state.mismatched | length > 0
+
+- name: Install pinned vendor package versions (openSUSE) for {{ base_vendor_list_name }}
+  community.general.zypper:
+    name: "{{ base_vendor_state.mismatched | zip(base_vendor_state.mismatched | map('extract', base_vendor_pins)) | map('join', '=') | list }}"
+    state: present
+  register: base_vendor_install_zypper
+  when:
+    - base_vendor_pinned | bool
+    - ansible_os_family == 'Suse'
+    - base_vendor_state.mismatched | length > 0
+
+- name: Record whether vendor packages changed for {{ base_vendor_list_name }}
+  ansible.builtin.set_fact:
+    base_vendor_packages_changed: >-
+      {{ [base_vendor_install_auto, base_vendor_install_apt, base_vendor_install_dnf, base_vendor_install_zypper]
+         | selectattr('changed', 'defined') | selectattr('changed') | list | length > 0 }}
+
+# --- Hold (pinned) or release (auto) ---------------------------------------------
+
+- name: Hold or release vendor packages (Debian/Ubuntu) for {{ base_vendor_list_name }}
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: "{{ 'hold' if base_vendor_pinned | bool else 'install' }}"
+  loop: "{{ base_vendor_packages }}"
+  when: ansible_os_family == 'Debian'
+
+- name: Hold or release vendor packages (RHEL/Rocky/AlmaLinux) for {{ base_vendor_list_name }}
+  community.general.dnf_versionlock:
+    name: "{{ base_vendor_packages }}"
+    state: "{{ 'present' if base_vendor_pinned | bool else 'absent' }}"
+  when: ansible_os_family == 'RedHat'
+
+- name: Lock pinned vendor packages (openSUSE) for {{ base_vendor_list_name }}
+  ansible.builtin.command: zypper --non-interactive addlock {{ item }}
+  loop: "{{ base_vendor_packages }}"
+  changed_when: true
+  when:
+    - ansible_os_family == 'Suse'
+    - base_vendor_pinned | bool
+    # Locked before and not unlocked above for a re-pin → nothing to do.
+    - (base_vendor_zypper_locks.stdout is not search('\|\s*' ~ (item | regex_escape) ~ '\s*\|'))
+      or (item in base_vendor_state.mismatched)
+
+- name: Release zypper locks on vendor packages (openSUSE) for {{ base_vendor_list_name }}
+  ansible.builtin.command: zypper --non-interactive removelock {{ item }}
+  loop: "{{ base_vendor_packages }}"
+  changed_when: true
+  when:
+    - ansible_os_family == 'Suse'
+    - not (base_vendor_pinned | bool)
+    - base_vendor_zypper_locks.stdout is search('\|\s*' ~ (item | regex_escape) ~ '\s*\|')
+
+# --- Register for the scheduled update/check jobs --------------------------------
+
+- name: Ensure vendor package list directories exist
+  ansible.builtin.file:
+    path: "/etc/vendor-packages.d/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [pinned-always, auto]
+  # Normally created by the base role; repeated here so `--tags <role>` works
+  # on a host provisioned before this mechanism existed.
+
+# A list must exist in exactly one place, otherwise a package could be both
+# "upgrade daily" and "never upgrade". Switching a policy-override caller
+# between auto and pinned moves its list; this removes the old copy.
+- name: Remove stale copies of the vendor package list for {{ base_vendor_list_name }}
+  ansible.builtin.file:
+    path: "/etc/vendor-packages.d/{{ item }}{{ base_vendor_list_name }}.list"
+    state: absent
+  loop: "{{ ['', 'auto/', 'pinned-always/'] | reject('equalto', base_vendor_list_subdir) | list }}"
+
+- name: Register vendor packages with the scheduled update jobs for {{ base_vendor_list_name }}
+  ansible.builtin.copy:
+    dest: "/etc/vendor-packages.d/{{ base_vendor_list_subdir }}{{ base_vendor_list_name }}.list"
+    content: |
+      # Managed by Ansible ({{ base_vendor_list_name }} role, via roles/base/tasks/vendor_package.yml).
+      {% if base_vendor_always_pinned | default({}) | length > 0 %}
+      # ALWAYS PINNED: never upgraded automatically; the weekly check reports
+      # newer versions. See wazuh_agent_version in group_vars/all/advanced.yml .
+      {% elif base_vendor_list_subdir == 'pinned-always/' %}
+      # PINNED by {{ base_vendor_policy_name }} (not the global policy): never
+      # upgraded automatically; the weekly check reports newer versions.
+      # Bump {{ base_vendor_versions_name }} in group_vars/all/advanced.yml .
+      {% elif base_vendor_list_subdir == 'auto/' %}
+      # Upgraded daily because {{ base_vendor_policy_name }} is "auto" —
+      # independent of vendor_packages_update_policy.
+      {% else %}
+      # Upgraded daily when vendor_packages_update_policy is "auto"; reported
+      # weekly when newer versions exist and the policy is "pinned".
+      {% endif %}
+      {% for pkg in base_vendor_packages %}
+      {{ pkg }}
+      {% endfor %}
+    owner: root
+    group: root
+    mode: "0644"

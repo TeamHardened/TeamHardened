@@ -25,6 +25,8 @@ profile: safety
 exclude_paths:
   - .git/
   - .claude/ # local agent scratch worktrees — never part of the playbook
+  - .venv/ # control-node toolchain (ci/requirements.txt)
+  - collections/ # third-party Galaxy collections (requirements.yml)
   - ci/
   - packer/
   - molecule/

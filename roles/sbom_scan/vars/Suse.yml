@@ -2,9 +2,27 @@
 # Package repository configuration for openSUSE Leap.
 #
 # Trivy packages for openSUSE are distributed via the same RPM repository used
-# by RHEL/Rocky. The zypper_repository module handles GPG key import via
-# auto_import_keys: true in the install task.
+# by RHEL/Rocky. The signing key is verified against the pinned fingerprint
+# below and imported into the RPM database before the repository is added;
+# zypper is then told not to auto-import any key from the network.
 
 sbom_scan_trivy_suse_repo_url: https://aquasecurity.github.io/trivy-repo/rpm/releases/
+
+# Trivy's RPM signing key (ASCII-armored). Same key as the RHEL repository.
+sbom_scan_trivy_gpg_url: https://aquasecurity.github.io/trivy-repo/rpm/public.key
+
+# Expected fingerprint of the PRIMARY key in the file at sbom_scan_trivy_gpg_url.
+# The play fails before the repository is added if the downloaded key does
+# not match exactly (see "Repository signing key verification" in the role
+# README). Vendor fact, not a setting.
+#   uid:     trivy-repo <oss@aquasec.com>, expires 2029-04-15
+#   source:  https://github.com/aquasecurity/trivy/discussions/10549
+#   checked: 2026-10-04
+sbom_scan_trivy_gpg_fingerprints:
+  - 825AD9036F7C850E6A6FED4935B8ACA44FD9CA9F
+
+# Root-owned staging file the key is downloaded to, verified in, and imported
+# from into the RPM database.
+sbom_scan_trivy_gpg_download_path: /var/cache/repo-signing-keys/trivy.asc
 
 sbom_scan_trivy_package: trivy

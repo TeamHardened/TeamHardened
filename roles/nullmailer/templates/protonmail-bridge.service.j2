@@ -11,7 +11,10 @@ Group=protonbridge
 
 # --noninteractive starts the bridge as a gRPC API server with no GUI.
 # This is the correct mode for headless server deployments.
-ExecStart=/usr/bin/proton-bridge --noninteractive
+# /usr/bin/protonmail-bridge is the path the official .deb/.rpm installs (a
+# symlink to Proton's launcher). Earlier versions of this template pointed at
+# /usr/bin/proton-bridge, which no Proton package provides.
+ExecStart=/usr/bin/protonmail-bridge --noninteractive
 
 # The bridge stores its config, keychain cache, and account keys under XDG
 # directories. Pointing all three at the dedicated user's home ensures the

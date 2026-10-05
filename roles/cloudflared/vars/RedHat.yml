@@ -2,14 +2,37 @@
 # Package repository configuration for RHEL-family distributions
 # (Rocky Linux 9, AlmaLinux 9).
 #
-# Cloudflare provides a .repo file that dnf can consume directly. It contains
-# the baseurl and GPG key URL; dnf imports the GPG key automatically on first
-# use because gpgcheck is set in the file. Using the upstream .repo file
-# avoids hardcoding the baseurl and GPG key URL here — Cloudflare's repo file
-# is the canonical source of truth for those values.
+# The repository is written by ansible.builtin.yum_repository with the values
+# from Cloudflare's published https://pkg.cloudflare.com/cloudflared-ascii.repo .
+# Its gpgkey= points at a locally installed key verified against the pinned
+# fingerprint below, never at a URL — downloading the .repo file itself would
+# trust whatever baseurl and gpgkey it contained.
 
-# URL of Cloudflare's .repo file for RHEL-family systems.
-cloudflared_rhel_repo_url: "https://pkg.cloudflare.com/cloudflared-ascii.repo"
+cloudflared_rhel_baseurl: "https://pkg.cloudflare.com/cloudflared/rpm"
+
+# Cloudflare's signing key, ASCII-armored (rpm_key requires armored keys).
+cloudflared_gpg_url: "https://pkg.cloudflare.com/cloudflare-ascii-pubkey.gpg"
+
+# Expected fingerprint of the PRIMARY key in the file at cloudflared_gpg_url.
+# The play fails before the repository is added if the downloaded key does
+# not match exactly (see "Repository signing key verification" in the role
+# README). Vendor fact, not a setting.
+#   uid:     CloudFlare Software Packaging 2025 <help@cloudflare.com>, no expiry
+#   source:  NOT corroborated by an official Cloudflare page —
+#            https://pkg.cloudflare.com/index.html announces the 30 October
+#            2025 key rollover but prints no fingerprint. Computed from the
+#            download on 2026-10-04; the binary (cloudflare-main.gpg) and
+#            ASCII (cloudflare-ascii-pubkey.gpg) files hold the same key, and
+#            it signs the live apt InRelease.
+#   checked: 2026-10-04 (corroborated: no)
+cloudflared_gpg_fingerprints:
+  - CC94B39C77AE7342A68B89628A682D308D4E5E73
+
+# Root-owned staging file the key is downloaded to and verified in.
+cloudflared_gpg_download_path: /var/cache/repo-signing-keys/cloudflared.asc
+
+# Where the verified key is installed for the repository's gpgkey=.
+cloudflared_gpg_path: /etc/pki/rpm-gpg/RPM-GPG-KEY-cloudflare
 
 cloudflared_package: cloudflared
 cloudflared_service: cloudflared

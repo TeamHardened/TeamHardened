@@ -16,3 +16,7 @@ group_vars/all/z_saved.yml
 # Docker Compose environment files (contain real passwords — never commit)
 docs/*/.env
 docs/wazuh-server/config/certs/
+
+# Control-node toolchain (built from ci/requirements.txt and requirements.yml)
+.venv/
+collections/

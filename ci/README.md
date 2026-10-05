@@ -8,7 +8,7 @@ This guide walks through each tool, explains what it checks, shows you how to ru
 
 ## Prerequisites
 
-You need Python 3.8+, pip, and Docker. Install all the Python tools in one shot:
+You need Python 3.12–3.14 (ansible-core 2.21's supported range; CI uses 3.14), pip, and Docker. Install all the Python tools in one shot:
 
 ```bash
 pip install -r ci/requirements.txt
@@ -75,6 +75,9 @@ gitleaks detect --config .gitleaks.toml --source .
 # 8. Role unit tests (needs Docker running)
 cd molecule/ssh && molecule test
 cd molecule/firewall && molecule test
+
+# 9. CI image digest watch (needs network access, not Docker)
+ci/check-image-digests.sh check
 ```
 
 ---
@@ -410,6 +413,53 @@ If the diff shows new SUID binaries, investigate each one. A package install sid
 
 ---
 
+### 9. Image digest watch (`check-image-digests.sh`)
+
+**What it checks:** Every container image the CI pipelines run is pinned to an exact version tag (`python:3.14.8-slim`, `aquasec/trivy:0.75.0`, ...). An exact tag is much safer than `latest`, but a tag is still only a name: whoever controls the image repository can push different content under the same name. That is how the March 2026 Trivy compromise reached people who had "pinned" a tag: attackers holding Aqua Security's publishing credentials re-pushed existing tags with credential-stealing images ([GHSA-69fq-xp46-6x23 🡽](https://github.com/advisories/GHSA-69fq-xp46-6x23)).
+
+The content behind a tag is identified by its sha256 **digest**, which can't be faked. `ci/image-digests.lock` records, for every `image:tag` used in any CI file (GitHub workflows including matrix image lists, `bitbucket-pipelines.yml` , `.gitlab-ci.yml` , `.forgejo/workflows/` and `.gitea/workflows/`), the multi-arch digest that tag pointed to when a maintainer approved it. The script asks each registry which digest the tag points to today and compares. It reads the registry's HTTP API with `curl`, so Docker isn't needed (it falls back to `docker buildx imagetools` if the API lookup fails and Docker is installed).
+
+**How to run:**
+
+```bash
+ci/check-image-digests.sh check     # compare (default mode)
+ci/check-image-digests.sh list      # show which image:tag references it found
+```
+
+**Exit codes:**
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `0` | Every tag still points to its approved digest | Nothing |
+| `1` | ⚠️ A tag's digest **changed**: same name, different content | Investigate (below) before accepting |
+| `2` | Lockfile out of sync: an image in CI has no entry, or an entry is no longer used | Run `update` in the commit that changed the tag |
+| `3` | A digest could not be resolved (network error, registry outage, rate limit, deleted tag) | Not evidence of tampering; re-run later |
+
+**When it reports a changed digest:** don't accept it blindly. A change can be harmless: Docker Official Images (`python`, `ubuntu`, `docker`) are routinely rebuilt under the same tag to pick up base-OS security fixes, so expect occasional alerts for those. A republished tag from a vendor that normally never rebuilds releases (Trivy, gitleaks, Packer, BunkerWeb) deserves much more suspicion. To investigate:
+
+1. Inspect the new image with `docker buildx imagetools inspect <image:tag>` (creation date, platforms, provenance/SBOM attestations if the vendor publishes them).
+2. Check the vendor's release notes, GitHub releases and security advisories for an announced rebuild or an incident. For official images, look for a matching commit to `library/<name>` in [docker-library/official-images 🡽](https://github.com/docker-library/official-images).
+3. Only if the change is explained and legitimate, accept it and commit the lockfile with a message explaining why:
+   ```bash
+   ci/check-image-digests.sh update python:3.14.8-slim
+   git diff ci/image-digests.lock
+   ```
+4. If it is **not** explained: stop using the tag (pin the last good digest as `image@sha256:...`), rotate any secrets the affected CI jobs could read, and report it to the vendor.
+
+**Bumping an image tag on purpose:** change the tag in the CI files, then run `ci/check-image-digests.sh update` (no arguments refreshes every entry, adds new images and drops unused ones) and commit the lockfile in the same commit. Review `git diff ci/image-digests.lock` before committing: every changed line should be a tag you meant to change. `update` labels any entry whose tag stayed the same but whose digest changed as `⚠️ ACCEPTED`. If you see that for an image you didn't touch, stop and investigate it as above. Never run `update` just to make a failing check pass.
+
+**When it runs automatically:**
+
+- **On pull requests** that touch any CI file, the lockfile or the script (`.github/workflows/image-digest-watch.yml`). A tag bump without a lockfile update fails review with exit code `2`.
+- **Weekly** (Mondays 05:30 UTC, before the CVE scan) in the same GitHub workflow, and as the first step of Bitbucket's `security-scan-scheduled` custom pipeline. Notification is the platform's normal failed-run email: GitHub emails the user who last edited the workflow's `cron:` line, Bitbucket emails according to your notification settings. There is no separate alerting channel.
+- GitLab, Forgejo and Gitea copies don't run it (to keep those files small); their headers point here. Add `ci/check-image-digests.sh check` to a scheduled job there if you use one of those platforms. It needs bash, curl and network access.
+
+> **No remote yet?** Until this repository is published to a CI platform, nothing runs on a schedule. Run `ci/check-image-digests.sh check` by hand (for example before each release, or from a weekly cron job on your workstation).
+
+**Out of scope (and why):** `molecule/*/molecule.yml` test platforms (`geerlingguy/docker-*-ansible`, which only publish `latest`, so there is no version tag to lock) and the compose examples under `docs/` aren't CI pipeline images: they run on your machine or your server, never with CI secrets, and are changed independently of the pipelines. The script only reads the CI files listed above. Images pinned by digest (`image@sha256:...`) are already immutable and are skipped.
+
+---
+
 ## How CI handles the vault password
 
 The main `playbook.yml` requires `vault/secrets.yml` to be present and encrypted. During CI, the file `ci/test-vault/secrets.yml` is used instead — it contains synthetic placeholder values (no real secrets) and satisfies the `vars_files:` requirement without needing a vault password.
@@ -437,6 +487,10 @@ You do not need to run everything manually before every commit. The CI pipeline 
 | Every PR push | Conflict check, ansible-lint, yamllint, shellcheck, packer validate, secret scan, Molecule (ssh + firewall) |
 | Every push to `main`/`master` | All of the above |
 | Changes to `group_vars/**`, `roles/**`, `packer/**` | Config validation, packer fmt check |
+| Changes to CI files, `ci/image-digests.lock` or `ci/check-image-digests.sh` | Image digest watch |
+| Every Monday 05:30 UTC | Image digest watch (fails if a pinned image tag was republished) |
 | Every Monday 06:00 UTC | Trivy CVE scan of container images, Galaxy collection version audit |
+
+Every third-party action in `.github/workflows/` is pinned to a full commit SHA (with the release in a trailing comment), which a hijacked upstream tag cannot repoint (as happened in the March 2026 Trivy compromise, [GHSA-69fq-xp46-6x23 🡽](https://github.com/advisories/GHSA-69fq-xp46-6x23)), and every container image in the CI files uses an exact version tag rather than `latest` . The Forgejo and Gitea copies pin the same way, using full `https://github.com/...` action URLs so the runner can't resolve them against a different action host. Dependabot (`.github/dependabot.yml`) proposes the GitHub bumps as reviewable weekly PRs; Bitbucket, GitLab, Forgejo and Gitea pins are bumped by hand (or with Renovate). Because a tag can be republished, the [image digest watch](#9-image-digest-watch-check-image-digestssh) also checks that each image tag still points to its approved digest.
 
 Findings from the weekly CVE scan appear in **GitHub → Security → Code scanning alerts** — no action needed unless a CRITICAL or HIGH CVE is found in a container image used by the playbook.

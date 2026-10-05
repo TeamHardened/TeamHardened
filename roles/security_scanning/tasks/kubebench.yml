@@ -37,8 +37,25 @@
 # ARCHITECTURE
 #   kube-bench is distributed as a static binary with bundled CIS benchmark
 #   YAML definitions (cfg/ directory). No apt/yum/zypper repo exists — the
-#   binary is downloaded from GitHub releases with a pinned version and
-#   SHA256 checksum for integrity verification.
+#   archive is downloaded from GitHub releases and VERIFIED before use.
+#
+# UPDATES — standalone_tools_update_policy (group_vars/all/advanced.yml)
+#   auto   (default) — each playbook run asks the GitHub API for the newest
+#          release and installs it if it differs from the installed one. The
+#          archive is verified against the SHA256 that Aqua Security publishes
+#          for that release (kube-bench_<version>_checksums.txt, a release
+#          asset). A mismatch fails the task and nothing is installed.
+#   pinned — install exactly kube_bench_version, verified against the
+#          per-architecture kube_bench_checksum_amd64/arm64 values committed in
+#          advanced.yml. A newer release only prints a ⚠️ notice.
+#
+#   THREAT: a scanner that runs monthly as root is as dangerous as any daemon
+#   if its binary is swapped — see the Trivy incident (CVE-2026-33634) in
+#   roles/sbom_scan/README.md . The checksum check stops a tampered or
+#   corrupted download (compromised mirror/CDN, TLS interception). Pinned
+#   mode additionally stops a malicious release that was published with a
+#   matching checksums file, because it never installs a version you have
+#   not reviewed.
 # =============================================================================
 
 # =============================================================================
@@ -53,12 +70,20 @@
     group: root
     mode: "0755"
 
+# Root-owned, root-only download area instead of world-writable /tmp: no local
+# user can pre-create or swap the archive between download and extraction.
+- name: Create root-only download directory for standalone tools
+  ansible.builtin.file:
+    path: /var/cache/standalone-tools
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
 # =============================================================================
-# Version-gated install — only download/extract/copy when the installed version
-# does not match kube_bench_version. On the first run the binary is absent so
-# the check exits non-zero (failed_when: false), triggering installation.
-# On subsequent runs a matching version is a no-op. Bumping kube_bench_version
-# in advanced.yml triggers a re-install automatically.
+# Version-gated install — download/extract/copy only when the installed
+# version differs from the one chosen under standalone_tools_update_policy.
+# A matching version is a no-op, so re-running the playbook is idempotent.
 # =============================================================================
 
 - name: Check installed kube-bench version
@@ -67,71 +92,111 @@
   register: security_scanning_kb_installed_version
   changed_when: false
   failed_when: false
+  check_mode: false # read-only; needed to decide what to install in --check runs
 
-- name: Set kube-bench install-needed flag
+# `kube-bench version` prints just the version ("0.16.0"). Anything else
+# (absent binary → rc != 0, unexpected output) counts as "not installed",
+# which simply triggers a verified re-install.
+- name: Read installed kube-bench version
   ansible.builtin.set_fact:
-    security_scanning_kb_needs_install: "{{ kube_bench_version not in (security_scanning_kb_installed_version.stdout | default('')) }}"
-  # True when the binary is absent (failed_when: false → empty stdout) OR when
-  # the installed version string does not contain the target version number.
+    security_scanning_kb_installed: >-
+      {{ security_scanning_kb_installed_version.stdout | default('') | trim | regex_replace('^v', '')
+         if (security_scanning_kb_installed_version.rc | default(1)) == 0
+            and (security_scanning_kb_installed_version.stdout | default('') | trim | regex_replace('^v', '')) is match('^[0-9]+(\.[0-9]+)+$')
+         else '' }}
+
+# noqa var-naming[no-role-prefix]: base_gh_* are the shared task file's own
+# parameters (roles/base/tasks/github_release.yml), not this role's variables.
+- name: Choose the kube-bench version to install # noqa: var-naming[no-role-prefix]
+  ansible.builtin.import_role:
+    name: base
+    tasks_from: github_release.yml
+  vars:
+    base_gh_tool: kube-bench
+    base_gh_repo: aquasecurity/kube-bench
+    base_gh_pinned_version: "{{ kube_bench_version }}"
+    base_gh_pinned_var: kube_bench_version
+    base_gh_installed_version: "{{ security_scanning_kb_installed }}"
 
 - name: Determine kube-bench architecture suffix
   ansible.builtin.set_fact:
-    security_scanning_kb_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(ansible_architecture, 'amd64') }}"
+    security_scanning_kb_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_architecture] | default('unsupported') }}"
   # kube-bench release assets use 'amd64' and 'arm64' naming; Ansible facts
   # use 'x86_64' and 'aarch64'. Map between the two.
 
-- name: Download kube-bench archive
+- name: Fail on an unsupported architecture for kube-bench
+  ansible.builtin.assert:
+    that: security_scanning_kb_arch != 'unsupported'
+    fail_msg: >-
+      kube-bench is installed for x86_64 and aarch64 only (this host:
+      {{ ansible_architecture }}). Set kube_bench_enabled: false, or add the
+      architecture and its pinned checksum to this task file.
+    quiet: true
+  when: base_gh_needs_install | bool
+
+- name: Set kube-bench download details
+  ansible.builtin.set_fact:
+    security_scanning_kb_asset: "kube-bench_{{ base_gh_version }}_linux_{{ security_scanning_kb_arch }}.tar.gz"
+    security_scanning_kb_base_url: "https://github.com/aquasecurity/kube-bench/releases/download/v{{ base_gh_version }}"
+
+# The checksum decides what is trusted:
+#   pinned (or auto falling back to the pin) → the sha256 committed in
+#     advanced.yml for this architecture;
+#   auto (latest release) → get_url downloads Aqua's published
+#     kube-bench_<version>_checksums.txt and uses the line for this exact
+#     archive name. get_url verifies BEFORE moving the file into place, so a
+#     mismatching download never reaches the extraction step.
+- name: Download and verify kube-bench archive
   ansible.builtin.get_url:
-    url: "https://github.com/aquasecurity/kube-bench/releases/download/\
-v{{ kube_bench_version }}/kube-bench_{{ kube_bench_version }}_linux_{{ security_scanning_kb_arch }}.tar.gz"
-    dest: "/tmp/kube-bench_{{ kube_bench_version }}_linux_{{ security_scanning_kb_arch }}.tar.gz"
-    checksum: "sha256:{{ kube_bench_checksum_amd64 if security_scanning_kb_arch == 'amd64' else kube_bench_checksum_arm64 }}"
-    mode: "0644"
+    url: "{{ security_scanning_kb_base_url }}/{{ security_scanning_kb_asset }}"
+    dest: "/var/cache/standalone-tools/{{ security_scanning_kb_asset }}"
+    checksum: >-
+      {{ 'sha256:' ~ security_scanning_kb_base_url ~ '/kube-bench_' ~ base_gh_version ~ '_checksums.txt'
+         if base_gh_source == 'latest'
+         else 'sha256:' ~ (kube_bench_checksum_amd64 if security_scanning_kb_arch == 'amd64' else kube_bench_checksum_arm64) }}
+    mode: "0600"
     owner: root
     group: root
-  when: security_scanning_kb_needs_install | bool
-  # Pinned version and SHA256 checksum prevent supply-chain attacks — a
-  # tampered binary would fail the checksum and the task would error.
-  # Update kube_bench_version and matching checksums in advanced.yml when
-  # upgrading. Current checksums are for v{{ kube_bench_version }}.
+  when: base_gh_needs_install | bool
 
 - name: Create kube-bench extraction directory
   ansible.builtin.file:
-    path: /tmp/kube-bench-extract
+    path: /var/cache/standalone-tools/kube-bench-extract
     state: directory
     owner: root
     group: root
     mode: "0700"
-  when: security_scanning_kb_needs_install | bool
+  when: base_gh_needs_install | bool
 
 - name: Extract kube-bench binary
   ansible.builtin.unarchive:
-    src: "/tmp/kube-bench_{{ kube_bench_version }}_linux_{{ security_scanning_kb_arch }}.tar.gz"
-    dest: /tmp/kube-bench-extract/
+    src: "/var/cache/standalone-tools/{{ security_scanning_kb_asset }}"
+    dest: /var/cache/standalone-tools/kube-bench-extract/
     remote_src: true
-  when: security_scanning_kb_needs_install | bool
+  when: base_gh_needs_install | bool
   # remote_src: true — the archive is already on the remote host (downloaded
-  # by get_url above); do not try to upload it from the Ansible controller.
+  # and verified by get_url above); do not upload it from the controller.
 
 - name: Install kube-bench binary to /usr/local/bin
   ansible.builtin.copy:
-    src: /tmp/kube-bench-extract/kube-bench
+    src: /var/cache/standalone-tools/kube-bench-extract/kube-bench
     dest: /usr/local/bin/kube-bench
     owner: root
     group: root
     mode: "0755"
     remote_src: true
-  when: security_scanning_kb_needs_install | bool
+  when: base_gh_needs_install | bool
 
 - name: Install kube-bench benchmark definitions
   ansible.builtin.copy:
-    src: /tmp/kube-bench-extract/cfg/
+    src: /var/cache/standalone-tools/kube-bench-extract/cfg/
     dest: /etc/kube-bench/cfg/
     owner: root
     group: root
     mode: "0644"
+    directory_mode: "0755" # without it the profile sub-directories get 0644 too
     remote_src: true
-  when: security_scanning_kb_needs_install | bool
+  when: base_gh_needs_install | bool
   # The cfg/ directory contains CIS benchmark YAML files for kubeadm, k3s,
   # RKE2, EKS, GKE, and other distributions. All are installed so operators
   # can switch profiles by changing kube_bench_benchmark without re-running
@@ -142,9 +207,9 @@ v{{ kube_bench_version }}/kube-bench_{{ kube_bench_version }}_linux_{{ security_
     path: "{{ item }}"
     state: absent
   loop:
-    - "/tmp/kube-bench_{{ kube_bench_version }}_linux_{{ security_scanning_kb_arch }}.tar.gz"
-    - /tmp/kube-bench-extract
-  when: security_scanning_kb_needs_install | bool
+    - "/var/cache/standalone-tools/{{ security_scanning_kb_asset }}"
+    - /var/cache/standalone-tools/kube-bench-extract
+  when: base_gh_needs_install | bool
   # Remove temp files — the binary is now installed; no need to keep the tarball.
 
 # =============================================================================

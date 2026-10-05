@@ -3,6 +3,23 @@
 # Forgejo Actions equivalent of .github/workflows/security-scan.yml
 # Forgejo/Gitea use act_runner which supports GitHub Actions syntax.
 # Third-party marketplace actions are replaced with direct CLI commands.
+#
+# SUPPLY-CHAIN PINNING:
+#   Every `uses:` is pinned to a full 40-character commit SHA with the release
+#   in a trailing comment, never a tag (@v4) or branch (@main). Tags and
+#   branches are mutable: in March 2026 attackers repointed trivy-action's tags
+#   to credential-stealing code (CVE-2026-33634); a commit SHA can't be
+#   repointed. Each action uses its FULL GitHub URL because a bare
+#   `actions/checkout` resolves against the runner's default action host
+#   (code.forgejo.org for Forgejo), which serves its own forks where a GitHub
+#   SHA may not exist. These copies stay on the v4-era majors: the GitHub
+#   workflows moved to newer Node 24 majors only because GitHub removed
+#   Node 20 from its hosted runners, and act_runner may not run Node 24 yet.
+#   Tool downloads (Packer, Trivy, gitleaks) use exact versions; never use
+#   Trivy 0.69.4-0.69.6. There is no Dependabot here: bump by hand (resolve
+#   the release tag's commit SHA through the GitHub API) or with Renovate.
+#   Image tags in matrices are also recorded in ci/image-digests.lock and
+#   checked by ci/check-image-digests.sh (see ci/README.md).
 # =============================================================================
 #
 # security-scan.yml — weekly CVE scanning for container images and collections
@@ -68,19 +85,19 @@ jobs:
       fail-fast: false
       matrix:
         image:
-          - "bunkerity/bunkerweb:1.6"
+          - "bunkerity/bunkerweb:1.6.15"
           # Add additional images here as more features use managed containers.
           # Format: "registry/image:tag" — use pinned tags for reproducibility.
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Trivy
         # Manual Trivy install replaces aquasecurity/trivy-action@master which
         # may not be available on self-hosted Forgejo/Gitea act_runner instances.
         run: |
-          TRIVY_VERSION="0.58.1"
+          TRIVY_VERSION="0.75.0"
           curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.deb" \
             -o /tmp/trivy.deb
           sudo dpkg -i /tmp/trivy.deb
@@ -122,17 +139,17 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Cache pip packages
-        uses: actions/cache@v4
+        uses: https://github.com/actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ hashFiles('ci/requirements.txt') }}
           restore-keys: ${{ runner.os }}-pip-
 
       - name: Install Ansible
-        run: pip install ansible
+        run: pip install -r ci/requirements.txt
 
       - name: Install Ansible Galaxy collections
         run: ansible-galaxy collection install -r requirements.yml

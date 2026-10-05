@@ -17,6 +17,7 @@
 #   8. PAM          — password quality policy
 #   9. Banners      — MOTD and SSH pre-login legal warning
 #  10. Auto-updates — enable automatic security patch application
+#  11. Vendor updates — upgrade (or pin + report) vendor-repository packages
 #
 # Tagged: bootstrap — safe to run on a fresh server before SSH/firewall config.
 # =============================================================================
@@ -115,3 +116,15 @@
       process actively keeping this host current.
   when: not (unattended_upgrades_enabled | default(true) | bool)
   tags: unattended_upgrades
+
+# Vendor-repository packages (Docker, Tailscale, CrowdSec, Falco, cloudflared,
+# Wazuh) are invisible to the distro security updaters configured above, so
+# without this they would never be patched after provisioning. Deploys the
+# update/check script and timers that the vendor roles register their
+# packages with; see vendor_updates.yml and vendor_package.yml .
+- name: Configure vendor package updates
+  ansible.builtin.include_tasks:
+    file: vendor_updates.yml
+    apply:
+      tags: vendor_updates # lets `--tags vendor_updates` run the included tasks too
+  tags: vendor_updates

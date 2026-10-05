@@ -70,16 +70,21 @@ FOOTER
     echo "[${TIMESTAMP}] Starting malware scan"
     FOUND_ISSUES=0
 
-{% if clamav_enabled %}
+{% if maldet_enabled | default(false) %}
     # Linux Malware Detect (maldet) specialises in PHP/web shells and
     # server-side malware that general-purpose AV tools often miss.
+    # Opt-in (maldet_enabled); skipped cleanly if the binary is missing.
     if command -v maldet &>/dev/null; then
         echo "=== Linux Malware Detect ===" >> "$REPORT"
         maldet --scan-all /home /opt /var/www /tmp /var/tmp >> "$REPORT" 2>&1 || \
             FOUND_ISSUES=1
         echo "" >> "$REPORT"
+    else
+        echo "[WARN] maldet_enabled is true but maldet is not installed" >> "$REPORT"
     fi
+{% endif %}
 
+{% if clamav_enabled %}
     # ClamAV provides a broad signature database covering a wider range of
     # malware families including Windows malware dropped on Linux servers.
     echo "=== ClamAV ===" >> "$REPORT"
@@ -100,8 +105,8 @@ FOOTER
         cat <<FOOTER >> "$REPORT"
 
 Time: $TIMESTAMP  |  Server: $HOSTNAME_FQDN
-Review: maldet --report list
-        /var/log/clamav/
+Review: {% if maldet_enabled | default(false) %}maldet --report list
+        {% endif %}/var/log/clamav/
 FOOTER
         send_alert "{{ alert_email_subject_prefix }} SECURITY ALERT: Malware detected on $HOSTNAME_FQDN"
         echo "[${TIMESTAMP}] ALERT sent — malware findings"

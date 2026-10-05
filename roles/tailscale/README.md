@@ -163,7 +163,27 @@ It is not appropriate for:
 
 Exit nodes must be enabled in the Tailscale admin console as well — advertising the route from the host is not sufficient on its own.
 
+## Package updates
+
+`tailscale` is installed from Tailscale's own repository, which the distro's automatic security updates never touch. The role therefore registers it in `/etc/vendor-packages.d/tailscale.list` , and the base role's [vendor package update mechanism](../base/README.md#10-vendor-package-updates) keeps it patched according to `vendor_packages_update_policy` : by default (`auto`) it is upgraded daily and you get an email listing `old → new`; with `pinned` it is installed at the exact version in `vendor_package_versions` , held, and a weekly email tells you when a newer release exists. The linked section explains how to pin a fleet and how to bump a pin.
+
+During an upgrade `tailscaled` restarts and tailnet connections (including SSH sessions over Tailscale) drop for a few seconds; pick `vendor_packages_update_schedule` accordingly.
+
 ## Security measures in detail
+
+### Repository signing key verification
+
+**Pins the fingerprint of Tailscale's package signing key and stops the play if the downloaded key does not match.**
+
+Every package from the Tailscale repository is trusted because it is signed with Tailscale's GPG key. Downloading that key and trusting whatever arrives ("trust on first download") means anyone who can tamper with the download (a compromised web server or CDN, a DNS hijack, a TLS-intercepting proxy) could substitute their own key and push malicious packages that install as root. This role downloads the key to `/var/cache/repo-signing-keys/tailscale.gpg` , checks that its primary-key fingerprint(s) exactly match `tailscale_gpg_fingerprints` in `vars/<Family>.yml` , and only then installs it (the apt keyring at `/usr/share/keyrings/tailscale-archive-keyring.gpg` , or `/etc/pki/rpm-gpg/RPM-GPG-KEY-tailscale` plus the RPM database on RHEL (the RPM database only on openSUSE)) and adds the repository. The match is exact, so a key file with an extra key appended also fails. RHEL repositories point `gpgkey=` at the verified local file rather than a URL, so dnf never imports a key straight from the network, and zypper is told not to auto-import keys.
+
+| Family | Pinned fingerprint | Key | Corroborated by |
+|---|---|---|---|
+| All families | `2596 A99E AAB3 3821 893C 0A79 458C A832 957F 5868` | Tailscale Inc. (Package repository signing key), no expiry | not published by Tailscale ([request 🡽](https://github.com/tailscale/tailscale/issues/13284)); computed from the download on 2026-10-04 |
+
+On RHEL the repository is now written by `yum_repository` instead of downloading Tailscale's `.repo` file, because a downloaded `.repo` file is itself unverified.
+
+**If the vendor rotates its key,** the play stops with a `SECURITY CHECK FAILED` message before anything is installed. Do not copy the new fingerprint from the error message, since that is exactly what an attacker would want. Inspect the downloaded key with `gpg --show-keys /var/cache/repo-signing-keys/tailscale.gpg` , confirm the fingerprint against an official Tailscale source (Tailscale support or the [Tailscale install docs 🡽](https://tailscale.com/kb/1031/install-linux)) , then update `tailscale_gpg_fingerprints` in each affected `vars/<Family>.yml` file.
 
 ### Tailscale / Headscale mesh VPN
 

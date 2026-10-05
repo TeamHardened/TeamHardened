@@ -11,6 +11,26 @@ falco_available: true
 # apt's signed-by= requires binary .gpg format — the install task dearmors
 # this key with `gpg --dearmor` before writing to falco_gpg_path.
 falco_gpg_url: "https://falco.org/repo/falcosecurity-packages.asc"
+# Expected fingerprint of the PRIMARY key in the file at falco_gpg_url.
+# The play fails before the repository is added if the downloaded key does
+# not match exactly (see "Repository signing key verification" in the role
+# README). Vendor fact, not a setting — only change it after confirming a new
+# fingerprint from an official Falco source.
+#   uid:     Falcosecurity Package Signing <cncf-falco-dev@lists.cncf.io>,
+#            expires 2028-12-10
+#   source:  https://falco.org/docs/setup/packages/ (lists this key as the
+#            current trusted key after the December 2025 rotation; keys
+#            2005399002D5E8FF59F28CE64021833E14CB7A8D and
+#            15ED05F191E40D74BA47109F9F76B25B3672BA8F are revoked)
+#   checked: 2026-10-04
+falco_gpg_fingerprints:
+  - 478B2FBBC75F4237B731DA4365106822B35B1B1F
+
+# Root-owned staging file the key is downloaded to and verified in.
+falco_gpg_download_path: /var/cache/repo-signing-keys/falco.asc
+falco_gpg_staging_path: /var/cache/repo-signing-keys/falco.gpg
+
+# Where the verified, dearmored keyring is installed.
 falco_gpg_path: "/usr/share/keyrings/falco-archive-keyring.gpg"
 
 # APT repository line — single stable channel for all Debian/Ubuntu versions.

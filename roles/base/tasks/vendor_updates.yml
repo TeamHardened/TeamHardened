@@ -1,0 +1,233 @@
+---
+# =============================================================================
+# Vendor package updates — host-side infrastructure
+#
+# THREAT: packages installed from a vendor's own repository (Docker,
+# Tailscale, CrowdSec, Falco, cloudflared, Wazuh) are ignored by the distro
+# security updaters configured in unattended_upgrades.yml:
+#   - unattended-upgrades only allows the distro's -security origins
+#   - dnf-automatic (upgrade_type = security) only applies packages that carry
+#     a security advisory, and vendor repos publish none
+#   - `zypper patch --category security` only applies distro patches
+# The vendor roles install with "state: present", so re-running the playbook
+# does not upgrade them either. Result: root-level, mostly network-facing
+# daemons frozen at their provisioning-day version, collecting CVEs.
+#
+# This file deploys a generic mechanism that the vendor roles plug into:
+#   /etc/vendor-packages.d/<role>.list          — packages a role registered
+#   /etc/vendor-packages.d/pinned-always/*.list — packages that are never
+#                                                 auto-upgraded (Wazuh agent;
+#                                                 Trivy when pinned)
+#   /etc/vendor-packages.d/auto/*.list          — packages upgraded daily by
+#                                                 their OWN policy (Trivy under
+#                                                 standalone_tools_update_policy)
+#   /usr/local/sbin/vendor-package-update.sh    — update | check | report
+#   vendor-package-update.timer (daily, auto policy only)
+#   vendor-package-check.timer  (weekly, always)
+#
+# Installing/pinning the packages themselves happens in vendor_package.yml ,
+# which each vendor role imports. See roles/base/README.md
+# ("Vendor package updates") for the full picture.
+# =============================================================================
+
+- name: Validate vendor_packages_update_policy and standalone_tools_update_policy
+  ansible.builtin.assert:
+    that:
+      - vendor_packages_update_policy | default('auto') in ['auto', 'pinned']
+      - vendor_package_versions | default({}) is mapping
+      # A bare YAML number silently loses information (1.10 becomes 1.1),
+      # so every pinned version must be a quoted string.
+      - vendor_package_versions | default({}) | dict2items | map(attribute='value') | reject('string') | list | length == 0
+      - standalone_tools_update_policy | default('auto') in ['auto', 'pinned']
+    fail_msg: >-
+      vendor_packages_update_policy and standalone_tools_update_policy must
+      each be "auto" or "pinned" (got "{{ vendor_packages_update_policy | default('auto') }}"
+      and "{{ standalone_tools_update_policy | default('auto') }}"), and
+      vendor_package_versions must be a mapping of package name to a QUOTED
+      version string, e.g. docker-ce: "29.8.1" . See
+      group_vars/all/advanced.yml .
+
+# dnf has no built-in hold. The versionlock plugin provides it, and the
+# shared vendor_package.yml tasks use it to pin packages (and to release pins
+# again when switching back to "auto"). Installed unconditionally so a policy
+# switch never depends on a package that is not there yet.
+- name: Install dnf versionlock plugin (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: python3-dnf-plugin-versionlock
+    state: present
+  when: ansible_os_family == 'RedHat'
+
+# Root-owned and not writable by anyone else: whatever is listed here gets
+# upgraded as root, so an unprivileged user able to add a line could steer
+# the package manager.
+- name: Create vendor package list directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /etc/vendor-packages.d
+    - /etc/vendor-packages.d/pinned-always
+    - /etc/vendor-packages.d/auto
+
+- name: Explain the vendor package list directory to anyone browsing it
+  ansible.builtin.copy:
+    dest: /etc/vendor-packages.d/README
+    content: |
+      Managed by Ansible (base role).
+
+      Each <role>.list file names the vendor-repository packages that role
+      installed, one per line ('#' starts a comment). The daily
+      vendor-package-update.timer upgrades exactly these packages when
+      vendor_packages_update_policy is "auto"; the weekly
+      vendor-package-check.timer emails you about newer versions of pinned
+      packages. Files in pinned-always/ are never upgraded automatically
+      (the Wazuh agent must not get ahead of the Wazuh manager; Trivy when
+      standalone_tools_update_policy is "pinned"). Files in auto/ are
+      upgraded daily whatever vendor_packages_update_policy says (Trivy when
+      standalone_tools_update_policy is "auto").
+
+      Show installed versions as YAML for vendor_package_versions:
+        sudo /usr/local/sbin/vendor-package-update.sh report
+
+      Full documentation: roles/base/README.md in the playbook repository.
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Deploy vendor package update script
+  ansible.builtin.template:
+    src: vendor-package-update.sh.j2
+    dest: /usr/local/sbin/vendor-package-update.sh
+    owner: root
+    group: root
+    mode: "0750"
+    validate: bash -n %s
+
+# The package manager has to write to /usr, /etc and /var and restart
+# services from maintainer scripts, so the usual systemd sandboxing options
+# (ProtectSystem, ReadOnlyPaths, ...) would break upgrades and are not used.
+# TimeoutStartSec stops a hung mirror from holding the package lock forever;
+# the script emails a failure alert when it is terminated.
+- name: Deploy vendor package systemd services
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/vendor-package-{{ item.mode }}.service"
+    content: |
+      # Managed by Ansible (base role)
+      [Unit]
+      Description={{ item.description }}
+      Documentation=file:///etc/vendor-packages.d/README
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/vendor-package-update.sh {{ item.mode }}
+      TimeoutStartSec=1h
+      StandardOutput=journal
+      StandardError=journal
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { mode: update, description: "Upgrade vendor-repository packages (Docker, Tailscale, ...)" }
+    - { mode: check, description: "Report newer versions of pinned vendor-repository packages" }
+  loop_control:
+    label: "vendor-package-{{ item.mode }}.service"
+  notify: Reload systemd daemon # also reloaded by the enable tasks below
+
+# RandomizedDelaySec spreads a fleet's upgrades over an hour: vendor mirrors
+# are not hit by every host at once, and the same daemon is not restarted on
+# every host in the same minute. Persistent=true runs a missed schedule at
+# the next boot, so a host that was off at 04:30 is not skipped for a day.
+- name: Deploy vendor package systemd timers
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/vendor-package-{{ item.mode }}.timer"
+    content: |
+      # Managed by Ansible (base role)
+      [Unit]
+      Description={{ item.description }}
+
+      [Timer]
+      OnCalendar={{ item.schedule }}
+      RandomizedDelaySec=3600
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - mode: update
+      description: Daily vendor package upgrade
+      schedule: "{{ vendor_packages_update_schedule | default('*-*-* 04:30:00') }}"
+    - mode: check
+      description: Weekly check for newer pinned vendor packages
+      schedule: "{{ vendor_packages_check_schedule | default('Mon *-*-* 07:30:00') }}"
+  loop_control:
+    label: "vendor-package-{{ item.mode }}.timer"
+  notify: Reload systemd daemon
+
+# Upgrades run only for packages under an "auto" policy: the global
+# vendor_packages_update_policy, or standalone_tools_update_policy for Trivy
+# (whose list lives in auto/). When both are "pinned" the timer is disabled
+# (the script would upgrade nothing anyway — belt and braces).
+- name: Enable or disable the daily vendor package upgrade timer
+  ansible.builtin.systemd:
+    name: vendor-package-update.timer
+    state: "{{ 'started' if 'auto' in [vendor_packages_update_policy | default('auto'), standalone_tools_update_policy | default('auto')] else 'stopped' }}"
+    enabled: "{{ 'auto' in [vendor_packages_update_policy | default('auto'), standalone_tools_update_policy | default('auto')] }}"
+    daemon_reload: true
+
+# The weekly check always runs: under "pinned" it covers every vendor
+# package, under "auto" it still covers the always-pinned Wazuh agent. With
+# nothing to check it exits silently.
+- name: Enable the weekly vendor package check timer
+  ansible.builtin.systemd:
+    name: vendor-package-check.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Configure logrotate for the vendor package update log
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/vendor-package-update
+    content: |
+      # Managed by Ansible (base role)
+      /var/log/vendor-package-update.log {
+          {{ log_rotate_frequency | default('weekly') }}
+          rotate {{ log_rotate_keep | default(52) }}
+          compress
+          delaycompress
+          missingok
+          notifempty
+          create 0640 root root
+      }
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Warn that vendor packages are pinned
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  NOTE: vendor_packages_update_policy is "pinned" — Docker, Tailscale,
+      CrowdSec, Falco and cloudflared stay at the exact versions in
+      vendor_package_versions and are NEVER upgraded automatically. Security
+      fixes in newer vendor releases reach this host only when you bump a pin
+      and re-run the playbook. A weekly email (vendor-package-check.timer)
+      lists available updates — make sure someone reads it.
+  when: vendor_packages_update_policy | default('auto') == 'pinned'
+
+- name: Warn that standalone tools are pinned
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  NOTE: standalone_tools_update_policy is "pinned" — Trivy, kube-bench,
+      Proton Mail Bridge and cloudflared (openSUSE) stay at the versions pinned
+      in group_vars/all/advanced.yml ("Standalone tools") and are NEVER
+      upgraded automatically. Fixes for their own CVEs arrive only when you
+      bump a pin. Watch for the ⚠️ "newer release" notices in playbook output
+      and the weekly vendor-package email (Trivy).
+  when: standalone_tools_update_policy | default('auto') == 'pinned'

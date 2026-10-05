@@ -30,21 +30,108 @@
   # curl downloads the GPG key; gpg is used by apt to verify package signatures.
   # These are typically pre-installed, but listed explicitly for reproducibility.
 
-# The GPG key file at tailscale_gpg_url is already in binary (.gpg) format —
-# no dearmoring required. The `creates:` argument makes this task idempotent:
-# the download is skipped on subsequent runs when the key file already exists.
-- name: Download Tailscale GPG signing key (Debian/Ubuntu)
-  ansible.builtin.get_url:
-    url: "{{ tailscale_gpg_url }}"
-    dest: "{{ tailscale_gpg_path }}"
-    mode: "0644"
+- name: Install gpg prerequisite (RHEL/SUSE)
+  ansible.builtin.package:
+    name: "{{ 'gpg2' if ansible_os_family == 'Suse' else 'gnupg2' }}"
+    state: present
+  when: ansible_os_family in ['RedHat', 'Suse']
+  # gpg reads the downloaded key's fingerprint below. It ships with the base
+  # system on RHEL and openSUSE; listed explicitly for reproducibility.
+
+# -----------------------------------------------------------------------------
+# Repository signing key verification
+#
+# THREAT: every package from the Tailscale repository is trusted because it is
+# signed by Tailscale's GPG key. Downloading "whatever key is at the URL" and
+# trusting it means an attacker who can tamper with that download
+# (compromised web host, DNS hijack, TLS interception) can substitute their
+# own key and serve a malicious "tailscale" package that runs as root.
+#
+# DEFENCE: the expected fingerprint is pinned in vars/<Family>.yml
+# (tailscale_gpg_fingerprints). The key is downloaded to a root-owned staging area,
+# its primary-key fingerprints are read with gpg, and the play fails unless
+# they match the pinned list exactly. Only then is the key installed where
+# the package manager trusts it, and only then is the repository added.
+# Same pattern as roles/docker/tasks/main.yml .
+# -----------------------------------------------------------------------------
+
+- name: Create staging directory for repository signing keys
+  ansible.builtin.file:
+    path: "{{ tailscale_gpg_download_path | dirname }}"
+    state: directory
     owner: root
     group: root
-  when: ansible_os_family == 'Debian'
-  # get_url is idempotent: it compares the remote ETag/Last-Modified against
-  # the local file and skips the download when the file has not changed.
-  # apt's signed-by= mechanism checks package signatures against this key before
-  # allowing installation. If the key is absent or wrong, apt refuses to install.
+    mode: "0755"
+  check_mode: false
+  # Root-owned (not world-writable /tmp) so no local user can swap the staged
+  # file between download and verification.
+  # check_mode: false — creating this empty cache directory is harmless, and
+  # without it get_url below fails in --check mode on a fresh host because
+  # its destination directory does not exist yet.
+
+- name: Download Tailscale repository signing key to staging area
+  ansible.builtin.get_url:
+    url: "{{ tailscale_gpg_url }}"
+    dest: "{{ tailscale_gpg_download_path }}"
+    force: true
+    owner: root
+    group: root
+    mode: "0644"
+  # force: true re-checks the vendor key on every run (reports "changed" only
+  # when its content differs), so a key swapped after first provisioning or a
+  # legitimate rotation is noticed. Nothing trusts the staging file.
+
+- name: Read primary key fingerprints of the downloaded Tailscale signing key
+  ansible.builtin.shell: |
+    set -o pipefail
+    gpg --batch --show-keys --with-colons --fixed-list-mode {{ tailscale_gpg_download_path }} \
+      | awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }'
+  args:
+    executable: /bin/bash
+  register: _tailscale_gpg_primary_fprs
+  changed_when: false
+  # `gpg --show-keys` parses the file without importing it anywhere. Each
+  # "pub" (primary key) line is followed by an "fpr" line whose 10th field is
+  # the full fingerprint. Subkeys are only trusted if the primary key signed
+  # them, so pinning the primary key covers them. pipefail turns a gpg error
+  # (corrupt or HTML file) into a task failure.
+
+# In --check mode the shell task above is skipped, so everything that depends
+# on its result is skipped too — nothing unverified is installed.
+- name: Verify Tailscale signing key matches the pinned fingerprint
+  ansible.builtin.assert:
+    that:
+      - (_tailscale_gpg_primary_fprs.stdout_lines | map('upper') | sort) == (tailscale_gpg_fingerprints | map('upper') | sort)
+    fail_msg: >-
+      SECURITY CHECK FAILED: the key downloaded from {{ tailscale_gpg_url }}
+      has primary key fingerprint(s) {{ _tailscale_gpg_primary_fprs.stdout_lines }},
+      but roles/tailscale/vars/{{ ansible_os_family }}.yml pins
+      {{ tailscale_gpg_fingerprints }}. Nothing has been installed from this
+      repository. Either Tailscale rotated its signing key, or the download was
+      tampered with — trusting a substituted key would let an attacker
+      install malicious packages as root. Run
+      `gpg --show-keys {{ tailscale_gpg_download_path }}` on this host and compare
+      with the fingerprint Tailscale publishes officially. Update
+      tailscale_gpg_fingerprints only after confirming the new fingerprint (see
+      roles/tailscale/README.md, "Repository signing key verification").
+    success_msg: "Tailscale signing key fingerprint verified: {{ tailscale_gpg_fingerprints | join(', ') }}"
+  when: _tailscale_gpg_primary_fprs is not skipped
+
+- name: Install verified Tailscale key into apt keyring (Debian/Ubuntu)
+  ansible.builtin.copy:
+    src: "{{ tailscale_gpg_download_path }}"
+    dest: "{{ tailscale_gpg_path }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - ansible_os_family == 'Debian'
+    - _tailscale_gpg_primary_fprs is not skipped
+  # The key is served in binary (.gpg) format already, so the verified file
+  # is copied as-is. Copying (rather than downloading straight to the keyring
+  # path) means apt only ever sees a key that passed verification, and a
+  # keyring left by an older, unverified run is replaced if it differs.
 
 # The apt_repository module writes a .list file to /etc/apt/sources.list.d/
 # and runs `apt-get update` automatically when the repo entry changes.
@@ -62,22 +149,51 @@
 # RHEL / Rocky Linux / AlmaLinux
 # -----------------------------------------------------------------------------
 
-# The get_url module downloads Tailscale's .repo file and places it in
-# /etc/yum.repos.d/. The .repo file includes the baseurl and GPG key URL;
-# dnf reads it on the next package operation and imports the GPG key
-# automatically (because gpgcheck=1 is set in the file).
-- name: Add Tailscale YUM/DNF repository (RHEL/Rocky/AlmaLinux)
-  ansible.builtin.get_url:
-    url: "{{ tailscale_rhel_repo_url }}"
-    dest: /etc/yum.repos.d/tailscale.repo
-    mode: "0644"
+- name: Install verified Tailscale key for dnf (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.copy:
+    src: "{{ tailscale_gpg_download_path }}"
+    dest: "{{ tailscale_gpg_path }}"
+    remote_src: true
     owner: root
     group: root
+    mode: "0644"
+  when:
+    - ansible_os_family == 'RedHat'
+    - _tailscale_gpg_primary_fprs is not skipped
+  # The repository's gpgkey= points at this LOCAL verified file. A gpgkey= URL
+  # would let dnf fetch and auto-import whatever key the URL serves the first
+  # time it meets a package signed by an unknown key.
+
+- name: Import verified Tailscale key into the RPM database (RHEL/SUSE)
+  ansible.builtin.rpm_key:
+    key: "{{ tailscale_gpg_download_path }}"
+    fingerprint: "{{ tailscale_gpg_fingerprints }}"
+    state: present
+  when:
+    - ansible_os_family in ['RedHat', 'Suse']
+    - _tailscale_gpg_primary_fprs is not skipped
+  # dnf and zypper trust keys in the RPM database. rpm_key's fingerprint:
+  # parameter re-checks the key natively before importing (defence in depth)
+  # and pre-importing avoids an interactive key-import prompt.
+
+- name: Add Tailscale YUM/DNF repository (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.yum_repository:
+    name: tailscale-stable
+    file: tailscale
+    description: Tailscale stable
+    baseurl: "{{ tailscale_rhel_baseurl }}"
+    gpgcheck: true
+    repo_gpgcheck: true
+    gpgkey: "file://{{ tailscale_gpg_path }}"
+    enabled: true
   when: ansible_os_family == 'RedHat'
-  # Using get_url instead of yum_repository because Tailscale's .repo file
-  # already contains all the required fields (baseurl, gpgkey, gpgcheck).
-  # Replicating those fields into a yum_repository task would require keeping
-  # them in sync manually; consuming the canonical .repo file is simpler.
+  # Written with yum_repository rather than downloading Tailscale's .repo
+  # file: a downloaded .repo file is itself unverified and could point
+  # baseurl/gpgkey anywhere. Section and file names match the upstream
+  # tailscale.repo, so this replaces one placed by an earlier version of this
+  # role in place. gpgcheck: true — dnf refuses packages not signed by the
+  # verified key; repo_gpgcheck: true — the repository metadata (the package
+  # list itself) must also be signed by it, as upstream configures.
 
 # -----------------------------------------------------------------------------
 # openSUSE Leap
@@ -88,24 +204,30 @@
     name: tailscale-stable
     repo: "{{ tailscale_suse_repo_url }}"
     state: present
-    auto_import_keys: true
+    auto_import_keys: false
     runrefresh: true
   when: ansible_os_family == 'Suse'
-  # auto_import_keys: true tells zypper to accept and import the GPG key from
-  # the repository metadata without an interactive prompt. Without this, zypper
-  # blocks waiting for user confirmation — Ansible cannot answer that prompt.
+  # auto_import_keys: false — the verified Tailscale key is already in the RPM
+  # database (imported above), so zypper has nothing to import and never
+  # prompts. If the repository were signed by a different, unknown key,
+  # zypper fails instead of silently trusting a key fetched from the network.
 
 # -----------------------------------------------------------------------------
 # Install the tailscale package (all distributions)
 # -----------------------------------------------------------------------------
 
 - name: Install Tailscale package
-  ansible.builtin.package:
-    name: "{{ tailscale_package }}"
-    state: present
-# ansible.builtin.package is a generic module that delegates to the correct
-# package manager (apt, dnf, zypper) based on ansible_pkg_mgr. This works
-# because all three repos provide a package named "tailscale".
+  ansible.builtin.import_role:
+    name: base
+    tasks_from: vendor_package.yml
+  vars:
+    base_vendor_list_name: tailscale
+    base_vendor_packages: ["{{ tailscale_package }}"]
+# All three repos provide a package named "tailscale". The base role's shared
+# vendor_package.yml installs it according to vendor_packages_update_policy
+# (latest + daily auto-upgrade, or an exact pinned version that is held) and
+# registers it in /etc/vendor-packages.d/tailscale.list — see the
+# "Vendor package updates" section of roles/base/README.md .
 
 # -----------------------------------------------------------------------------
 # Enable and start the tailscaled daemon

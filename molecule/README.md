@@ -27,7 +27,7 @@ Every `molecule test` run goes through the same stages in order:
 dependency → create → converge → verify → destroy
 ```
 
-**dependency** — installs Ansible Galaxy collections listed in `requirements.yml`. In this project the Galaxy collections (`community.general`, `community.docker`, `ansible.posix`) are needed because the roles use modules from them, like `community.general.ufw` in the firewall role.
+**dependency** — installs Ansible Galaxy collections listed in `requirements.yml`. In this project `community.general` and `ansible.posix` are needed because the roles use modules from them, like `community.general.ufw` in the firewall role; `community.docker` is needed by Molecule's own docker driver to start and connect to the test containers.
 
 **create** — starts the test machines. In this project that means launching Docker containers. Two containers start simultaneously: one running Debian 12, one running Rocky Linux 9. The containers use images built specifically for Ansible testing (`geerlingguy/docker-*-ansible`) that have Python and sudo pre-installed.
 
@@ -52,15 +52,15 @@ platforms:
   - name: ssh-debian12
     image: "geerlingguy/docker-debian12-ansible:latest"
     privileged: true          # systemd needs certain kernel capabilities
-    cgroupns_mode: host       # systemd needs access to the host cgroup namespace
-    command: /lib/systemd/systemd   # start systemd as PID 1
-    volumes:
-      - /sys/fs/cgroup:/sys/fs/cgroup:rw   # systemd manages cgroups here
+    cgroupns_mode: private    # systemd gets its own isolated cgroup v2 root
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
 ```
+
+The `umount` is needed because these images declare `VOLUME /sys/fs/cgroup`, which covers the container's own cgroup mount with an empty volume; removing it exposes that mount before systemd starts as PID 1. Many older guides instead use `cgroupns_mode: host` with a `/sys/fs/cgroup:/sys/fs/cgroup:rw` bind mount — that fails on Docker Desktop's containerized engine, and on any host it hands the container a view of the host's real cgroup tree.
 
 With this configuration, `systemctl status sshd` works inside the container exactly as it would on a real server. The verify playbook uses `ansible.builtin.service_facts` to check service state, and `systemctl` returns accurate results.
 
-Without `privileged: true` and the cgroup mount, systemd either fails to start or runs in a degraded mode where service management does not work. This is why the `geerlingguy` images are used rather than plain `debian:12` or `rockylinux:9` — they are purpose-built for this pattern.
+Without `privileged: true` and its own cgroup namespace, systemd either fails to start or runs in a degraded mode where service management does not work. This is why the `geerlingguy` images are used rather than plain `debian:12` or `rockylinux:9` — they are purpose-built for this pattern.
 
 ---
 

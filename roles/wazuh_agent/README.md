@@ -81,6 +81,7 @@ ansible-playbook playbook.yml --tags wazuh_agent --ask-vault-pass
 |----------|---------|-------------|
 | `wazuh_manager_port` | `1514` | Agent-manager communication port (TCP) |
 | `wazuh_manager_enrollment_port` | `1515` | authd enrollment port (TCP) — must be reachable on first run |
+| `wazuh_agent_version` | `4.14.8` | Exact agent version to install and hold. **Must equal your Wazuh manager's version** — see [Package updates](#package-updates) |
 | `wazuh_agent_groups` | `[]` | Wazuh agent groups for policy classification. Groups are created on the manager and control which `shared/agent.conf` policies are pushed to this host. Example: `["linux", "web-server"]` |
 | `wazuh_fim_extra_dirs` | `[]` | Additional filesystem paths to monitor with FIM. Example: `["/opt/myapp", "/srv/data"]` |
 
@@ -166,7 +167,33 @@ sudo systemctl stop wazuh-agent && sudo dnf remove wazuh-agent  # RHEL
 docker exec -it wazuh-manager /var/ossec/bin/manage_agents -r <agent-id>
 ```
 
+## Package updates
+
+The agent comes from Wazuh's own repository, which the distro's automatic security updates never touch. Unlike the other vendor packages it is **always pinned** to `wazuh_agent_version` , whatever `vendor_packages_update_policy` says: Wazuh supports agents at the same version as the manager or older, never newer, so an agent that upgraded itself ahead of the manager could stop reporting and silently blind your SIEM. The role installs exactly `wazuh_agent_version` , holds it (`apt-mark hold` / `dnf versionlock`), and registers it in `/etc/vendor-packages.d/pinned-always/wazuh_agent.list` . The base role's [vendor package update mechanism](../base/README.md#10-vendor-package-updates) never upgrades that list, but its weekly check emails you when a newer agent is available.
+
+To upgrade, always go manager-first:
+
+1. Upgrade the Wazuh manager (see [docs/wazuh-server/](../../docs/wazuh-server/README.md)).
+2. Set `wazuh_agent_version` in `group_vars/all/advanced.yml` to the manager's new version.
+3. Run `ansible-playbook playbook.yml --tags wazuh_agent --ask-vault-pass` . The role releases the hold, upgrades, and holds again.
+
+If an agent is already newer than `wazuh_agent_version` (for example it was installed before this pin existed), the play stops rather than downgrading it. Set `wazuh_agent_version` to your manager's actual version; if the manager is older than the installed agent, upgrade the manager first.
+
 ## Security measures in detail
+
+### Repository signing key verification
+
+**Pins the fingerprint of Wazuh's package signing key and stops the play if the downloaded key does not match.**
+
+Every package from the Wazuh repository is trusted because it is signed with Wazuh's GPG key. Downloading that key and trusting whatever arrives ("trust on first download") means anyone who can tamper with the download (a compromised web server or CDN, a DNS hijack, a TLS-intercepting proxy) could substitute their own key and push malicious packages that install as root. This role downloads the key to `/var/cache/repo-signing-keys/wazuh.asc` , checks that its primary-key fingerprint(s) exactly match `wazuh_agent_wazuh_gpg_fingerprints` in `vars/<Family>.yml` , and only then installs it (the apt keyring at `/usr/share/keyrings/wazuh-archive-keyring.gpg` , or `/etc/pki/rpm-gpg/RPM-GPG-KEY-wazuh` plus the RPM database on RHEL) and adds the repository. The match is exact, so a key file with an extra key appended also fails. RHEL repositories point `gpgkey=` at the verified local file rather than a URL, so dnf never imports a key straight from the network.
+
+| Family | Pinned fingerprint | Key | Corroborated by |
+|---|---|---|---|
+| Debian / Ubuntu, RHEL / Rocky / Alma | `0DCF CA55 47B1 9D2A 6099 5060 96B3 EE5F 2911 1145` | Wazuh.com (Wazuh Signing Key), expires 2027-05-15 | not published by Wazuh; computed from the download on 2026-10-04 |
+
+The Wazuh key expires on 2027-05-15. When Wazuh extends the expiry, the fingerprint stays the same and the role simply installs the refreshed key; only a brand-new key requires updating the pinned value.
+
+**If the vendor rotates its key,** the play stops with a `SECURITY CHECK FAILED` message before anything is installed. Do not copy the new fingerprint from the error message, since that is exactly what an attacker would want. Inspect the downloaded key with `gpg --show-keys /var/cache/repo-signing-keys/wazuh.asc` , confirm the fingerprint against an official Wazuh source (the [Wazuh agent install docs 🡽](https://documentation.wazuh.com/current/installation-guide/wazuh-agent/index.html) or Wazuh support) , then update `wazuh_agent_wazuh_gpg_fingerprints` in each affected `vars/<Family>.yml` file.
 
 ### Wazuh HIDS agent enrollment
 

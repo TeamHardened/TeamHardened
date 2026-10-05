@@ -25,31 +25,118 @@
     state: present
   when: ansible_os_family == 'Debian'
 
-- name: Download CrowdSec GPG signing key (Debian/Ubuntu)
+- name: Install gpg prerequisite (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: gnupg2
+    state: present
+  when: ansible_os_family == 'RedHat'
+  # gpg reads the downloaded key's fingerprint below. It ships with the base
+  # system on RHEL; listed explicitly for reproducibility.
+
+# -----------------------------------------------------------------------------
+# Repository signing key verification
+#
+# THREAT: every package from the CrowdSec repository is trusted because it is
+# signed by CrowdSec's GPG key. Downloading "whatever key is at the URL" and
+# trusting it means an attacker who can tamper with that download
+# (compromised web host, DNS hijack, TLS interception) can substitute their
+# own key and serve a malicious "crowdsec" package that runs as root.
+#
+# DEFENCE: the expected fingerprint is pinned in vars/<Family>.yml
+# (crowdsec_gpg_fingerprints). The key is downloaded to a root-owned staging area,
+# its primary-key fingerprints are read with gpg, and the play fails unless
+# they match the pinned list exactly. Only then is the key installed where
+# the package manager trusts it, and only then is the repository added.
+# Same pattern as roles/docker/tasks/main.yml .
+# -----------------------------------------------------------------------------
+
+- name: Create staging directory for repository signing keys
+  ansible.builtin.file:
+    path: "{{ crowdsec_gpg_download_path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  check_mode: false
+  # Root-owned (not world-writable /tmp) so no local user can swap the staged
+  # file between download and verification.
+  # check_mode: false — creating this empty cache directory is harmless, and
+  # without it get_url below fails in --check mode on a fresh host because
+  # its destination directory does not exist yet.
+
+- name: Download CrowdSec repository signing key to staging area
   ansible.builtin.get_url:
     url: "{{ crowdsec_gpg_url }}"
-    dest: /tmp/crowdsec-public.key
-    mode: "0644"
+    dest: "{{ crowdsec_gpg_download_path }}"
+    force: true
     owner: root
     group: root
-  when: ansible_os_family == 'Debian'
+    mode: "0644"
+  # force: true re-checks the vendor key on every run (reports "changed" only
+  # when its content differs), so a key swapped after first provisioning or a
+  # legitimate rotation is noticed. Nothing trusts the staging file.
 
-- name: Dearmor CrowdSec GPG key into keyring (Debian/Ubuntu)
+- name: Read primary key fingerprints of the downloaded CrowdSec signing key
+  ansible.builtin.shell: |
+    set -o pipefail
+    gpg --batch --show-keys --with-colons --fixed-list-mode {{ crowdsec_gpg_download_path }} \
+      | awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }'
+  args:
+    executable: /bin/bash
+  register: _crowdsec_gpg_primary_fprs
+  changed_when: false
+  # `gpg --show-keys` parses the file without importing it anywhere. Each
+  # "pub" (primary key) line is followed by an "fpr" line whose 10th field is
+  # the full fingerprint. Subkeys are only trusted if the primary key signed
+  # them, so pinning the primary key covers them. pipefail turns a gpg error
+  # (corrupt or HTML file) into a task failure.
+
+# In --check mode the shell task above is skipped, so everything that depends
+# on its result is skipped too — nothing unverified is installed.
+- name: Verify CrowdSec signing key matches the pinned fingerprint
+  ansible.builtin.assert:
+    that:
+      - (_crowdsec_gpg_primary_fprs.stdout_lines | map('upper') | sort) == (crowdsec_gpg_fingerprints | map('upper') | sort)
+    fail_msg: >-
+      SECURITY CHECK FAILED: the key downloaded from {{ crowdsec_gpg_url }}
+      has primary key fingerprint(s) {{ _crowdsec_gpg_primary_fprs.stdout_lines }},
+      but roles/crowdsec/vars/{{ ansible_os_family }}.yml pins
+      {{ crowdsec_gpg_fingerprints }}. Nothing has been installed from this
+      repository. Either CrowdSec rotated its signing key, or the download was
+      tampered with — trusting a substituted key would let an attacker
+      install malicious packages as root. Run
+      `gpg --show-keys {{ crowdsec_gpg_download_path }}` on this host and compare
+      with the fingerprint CrowdSec publishes officially. Update
+      crowdsec_gpg_fingerprints only after confirming the new fingerprint (see
+      roles/crowdsec/README.md, "Repository signing key verification").
+    success_msg: "CrowdSec signing key fingerprint verified: {{ crowdsec_gpg_fingerprints | join(', ') }}"
+  when: _crowdsec_gpg_primary_fprs is not skipped
+
+- name: Convert verified CrowdSec key to binary keyring format (Debian/Ubuntu)
   ansible.builtin.command:
-    cmd: gpg --dearmor -o "{{ crowdsec_gpg_path }}" /tmp/crowdsec-public.key
-    creates: "{{ crowdsec_gpg_path }}"
-  when: ansible_os_family == 'Debian'
-  # Packagecloud provides the key in PEM/ASCII-armored format.
-  # apt's signed-by= requires binary .gpg format — gpg --dearmor converts it.
-  # creates: makes this idempotent — skipped when the keyring already exists.
+    cmd: gpg --batch --yes --dearmor --output {{ crowdsec_gpg_staging_path }} {{ crowdsec_gpg_download_path }}
+  changed_when: false
+  when:
+    - ansible_os_family == 'Debian'
+    - _crowdsec_gpg_primary_fprs is not skipped
+  # The key is served ASCII-armored; apt's signed-by= expects binary (.gpg)
+  # format. --dearmor only converts the format of the verified file. The
+  # output is an intermediate staging file (changed_when: false); the copy
+  # below reports a change only when the installed keyring differs.
 
-- name: Set CrowdSec keyring permissions (Debian/Ubuntu)
-  ansible.builtin.file:
-    path: "{{ crowdsec_gpg_path }}"
+- name: Install verified CrowdSec key into apt keyring (Debian/Ubuntu)
+  ansible.builtin.copy:
+    src: "{{ crowdsec_gpg_staging_path }}"
+    dest: "{{ crowdsec_gpg_path }}"
+    remote_src: true
     owner: root
     group: root
     mode: "0644"
-  when: ansible_os_family == 'Debian'
+  when:
+    - ansible_os_family == 'Debian'
+    - _crowdsec_gpg_primary_fprs is not skipped
+  # Copying (rather than `creates:`) replaces a keyring left by an older,
+  # unverified run if it differs from the verified key.
 
 - name: Add CrowdSec apt repository (Debian/Ubuntu)
   ansible.builtin.apt_repository:
@@ -65,14 +152,102 @@
 # RHEL / Rocky Linux / AlmaLinux
 # -----------------------------------------------------------------------------
 
-- name: Import CrowdSec GPG key (RHEL/Rocky/AlmaLinux)
+- name: Install verified CrowdSec key for dnf (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.copy:
+    src: "{{ crowdsec_gpg_download_path }}"
+    dest: "{{ crowdsec_gpg_path }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - ansible_os_family == 'RedHat'
+    - _crowdsec_gpg_primary_fprs is not skipped
+  # The repository's gpgkey= points at this LOCAL verified file. A gpgkey= URL
+  # would let dnf fetch and auto-import whatever key the URL serves the first
+  # time it meets a package signed by an unknown key.
+
+- name: Import verified CrowdSec key into the RPM database (RHEL/Rocky/AlmaLinux)
   ansible.builtin.rpm_key:
-    key: "{{ crowdsec_gpg_url }}"
+    key: "{{ crowdsec_gpg_download_path }}"
+    fingerprint: "{{ crowdsec_gpg_fingerprints }}"
     state: present
+  when:
+    - ansible_os_family == 'RedHat'
+    - _crowdsec_gpg_primary_fprs is not skipped
+  # dnf and zypper trust keys in the RPM database. rpm_key's fingerprint:
+  # parameter re-checks the key natively before importing (defence in depth)
+  # and pre-importing avoids an interactive key-import prompt.
+
+# CrowdSec's RPM packages are NOT signed by the packagecloud key above (which
+# packagecloud uses for its own repository plumbing) but by a second key,
+# "Crowdsec Rpm Archive". Without it dnf rejects every crowdsec package's
+# signature. It gets the same treatment: stage, verify the exact pinned
+# fingerprint, and only then install and import it. packagecloud's generated
+# .repo file also lists a third key ("Crowdsec Team", C822EDD6B39954A1); it
+# expired on 2025-05-10 and signs none of the current packages, so it is
+# deliberately NOT trusted.
+- name: Download CrowdSec RPM archive signing key to staging area (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.get_url:
+    url: "{{ crowdsec_rpm_gpg_url }}"
+    dest: "{{ crowdsec_rpm_gpg_download_path }}"
+    force: true
+    owner: root
+    group: root
+    mode: "0644"
   when: ansible_os_family == 'RedHat'
-  # rpm_key pre-imports the signing key so dnf install can verify package
-  # signatures without an interactive prompt (dnf would otherwise ask the
-  # operator to confirm key import on first use).
+
+- name: Read primary key fingerprints of the downloaded CrowdSec RPM archive key (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.shell: |
+    set -o pipefail
+    gpg --batch --show-keys --with-colons --fixed-list-mode {{ crowdsec_rpm_gpg_download_path }} \
+      | awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }'
+  args:
+    executable: /bin/bash
+  register: _crowdsec_rpm_gpg_primary_fprs
+  changed_when: false
+  when: ansible_os_family == 'RedHat'
+  # Same parsing as for the packagecloud key above: primary keys only.
+
+- name: Verify CrowdSec RPM archive key matches the pinned fingerprint (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.assert:
+    that:
+      - (_crowdsec_rpm_gpg_primary_fprs.stdout_lines | map('upper') | sort) == (crowdsec_rpm_gpg_fingerprints | map('upper') | sort)
+    fail_msg: >-
+      SECURITY CHECK FAILED: the key downloaded from {{ crowdsec_rpm_gpg_url }}
+      has primary key fingerprint(s) {{ _crowdsec_rpm_gpg_primary_fprs.stdout_lines }},
+      but roles/crowdsec/vars/RedHat.yml pins {{ crowdsec_rpm_gpg_fingerprints }}.
+      Nothing has been installed from this repository. Either CrowdSec
+      rotated its RPM signing key (the current one expires 2027-05-12), or the
+      download was tampered with — trusting a substituted key would let an
+      attacker install malicious packages as root. Run
+      `gpg --show-keys {{ crowdsec_rpm_gpg_download_path }}` on this host,
+      confirm the new fingerprint from an official CrowdSec source, and only
+      then update crowdsec_rpm_gpg_fingerprints (see roles/crowdsec/README.md,
+      "Repository signing key verification").
+    success_msg: "CrowdSec RPM archive key fingerprint verified: {{ crowdsec_rpm_gpg_fingerprints | join(', ') }}"
+  when: _crowdsec_rpm_gpg_primary_fprs is not skipped
+
+- name: Install verified CrowdSec RPM archive key for dnf (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.copy:
+    src: "{{ crowdsec_rpm_gpg_download_path }}"
+    dest: "{{ crowdsec_rpm_gpg_path }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - ansible_os_family == 'RedHat'
+    - _crowdsec_rpm_gpg_primary_fprs is not skipped
+
+- name: Import verified CrowdSec RPM archive key into the RPM database (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.rpm_key:
+    key: "{{ crowdsec_rpm_gpg_download_path }}"
+    fingerprint: "{{ crowdsec_rpm_gpg_fingerprints }}"
+    state: present
+  when:
+    - ansible_os_family == 'RedHat'
+    - _crowdsec_rpm_gpg_primary_fprs is not skipped
 
 - name: Add CrowdSec DNF repository (RHEL/Rocky/AlmaLinux)
   ansible.builtin.yum_repository:
@@ -80,11 +255,16 @@
     description: CrowdSec Security Engine (packagecloud.io)
     baseurl: "{{ crowdsec_rhel_baseurl }}"
     gpgcheck: true
-    gpgkey: "{{ crowdsec_gpg_url }}"
+    gpgkey:
+      - "file://{{ crowdsec_gpg_path }}"
+      - "file://{{ crowdsec_rpm_gpg_path }}"
     repo_gpgcheck: false
     sslverify: true
     enabled: true
   when: ansible_os_family == 'RedHat'
+  # gpgkey lists the two locally verified key files (packagecloud key and
+  # CrowdSec RPM archive key, as packagecloud's own el9 .repo file does, minus
+  # the expired third key), never a URL.
   # baseurl includes $basearch which DNF expands to x86_64 or aarch64 at
   # install time. repo_gpgcheck: false because packagecloud does not sign
   # the repository metadata itself — only individual packages are GPG-signed.
@@ -93,10 +273,26 @@
 # Install crowdsec packages (all distributions)
 # -----------------------------------------------------------------------------
 
+# Installed via the base role's shared vendor_package.yml, which applies
+# vendor_packages_update_policy (latest + daily auto-upgrade, or exact pinned
+# versions that are held) and registers the packages in
+# /etc/vendor-packages.d/crowdsec.list — see "Vendor package updates" in
+# roles/base/README.md .
 - name: Install CrowdSec engine and firewall bouncer
-  ansible.builtin.package:
-    name: "{{ crowdsec_packages }}"
-    state: present
+  ansible.builtin.import_role:
+    name: base
+    tasks_from: vendor_package.yml
+  vars:
+    base_vendor_list_name: crowdsec
+    base_vendor_packages: "{{ crowdsec_packages }}"
+
+# The shared task file cannot notify this role's handlers itself, so it
+# reports base_vendor_packages_changed and this task passes it on.
+- name: Restart CrowdSec services after a package change
+  ansible.builtin.debug:
+    msg: CrowdSec packages were installed or changed — restarting the engine and bouncer.
+  changed_when: base_vendor_packages_changed | bool
+  when: base_vendor_packages_changed | bool
   notify:
     - Restart crowdsec
     - Restart crowdsec-firewall-bouncer

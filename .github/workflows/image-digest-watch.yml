@@ -1,0 +1,74 @@
+---
+# =============================================================================
+# image-digest-watch.yml — alert when a pinned CI image tag is republished
+#
+# WHY THIS EXISTS:
+#   Every CI image is pinned to an exact tag (python:3.14.8-slim, ...), but a
+#   tag is only a name: the publisher (or an attacker holding their
+#   credentials) can push new content under the same name. That is how the
+#   March 2026 Trivy compromise reached users who had "pinned" a tag
+#   (CVE-2026-33634). ci/image-digests.lock records the sha256 digest each tag
+#   pointed to when a maintainer approved it; ci/check-image-digests.sh
+#   compares that with what the registry serves today.
+#
+# WHEN IT RUNS:
+#   schedule      weekly. A republished tag fails this job, and GitHub emails
+#                 a failed-run notification (scheduled runs notify the user who
+#                 last edited the cron line in this file).
+#   pull_request  when CI files, the lockfile or the script change, so a tag
+#                 bump without a matching lockfile update fails review.
+#   workflow_dispatch  run it by hand from the Actions tab.
+#
+# HOW TO RESPOND: see "Image digest watch" in ci/README.md . Never "fix" a
+#   failure by running `update` without first investigating the new digest.
+#
+# SUPPLY-CHAIN PINNING:
+#   Every `uses:` is pinned to a full 40-character commit SHA, never a tag
+#   (@v4) or branch (@main). Tags and branches are mutable: in March 2026
+#   attackers repointed trivy-action's tags to credential-stealing code
+#   (CVE-2026-33634). A commit SHA cannot be repointed. The trailing comment
+#   names the release. To bump: merge the Dependabot PR (.github/dependabot.yml),
+#   or resolve the new release tag's commit SHA through the GitHub API.
+# =============================================================================
+
+name: Image digest watch
+
+on:
+  schedule:
+    # Mondays 05:30 UTC, shortly before the weekly CVE scan (security-scan.yml),
+    # so a republished image is flagged before Trivy scans it.
+    - cron: "30 5 * * 1"
+
+  pull_request:
+    branches: [main, master]
+    paths:
+      - ".github/workflows/**"
+      - "bitbucket-pipelines.yml"
+      - ".gitlab-ci.yml"
+      - ".forgejo/workflows/**"
+      - ".gitea/workflows/**"
+      - "ci/image-digests.lock"
+      - "ci/check-image-digests.sh"
+
+  workflow_dispatch:
+
+# Read-only token: the job only reads the repository and public registries.
+permissions:
+  contents: read
+
+jobs:
+  digest-check:
+    name: Pinned image tags still match approved digests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare image tag digests with ci/image-digests.lock
+        # Exit 1 = a tag's content changed (investigate before accepting),
+        # 2 = lockfile out of sync with the CI files, 3 = a registry could not
+        # be reached (not evidence of tampering; re-run the job).
+        run: ci/check-image-digests.sh check

@@ -22,29 +22,118 @@
     state: present
   when: ansible_os_family == 'Debian'
 
-- name: Download Wazuh GPG signing key (Debian/Ubuntu)
+- name: Install gpg prerequisite (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: gnupg2
+    state: present
+  when: ansible_os_family == 'RedHat'
+  # gpg reads the downloaded key's fingerprint below. It ships with the base
+  # system on RHEL; listed explicitly for reproducibility.
+
+# -----------------------------------------------------------------------------
+# Repository signing key verification
+#
+# THREAT: every package from the Wazuh repository is trusted because it is
+# signed by Wazuh's GPG key. Downloading "whatever key is at the URL" and
+# trusting it means an attacker who can tamper with that download
+# (compromised web host, DNS hijack, TLS interception) can substitute their
+# own key and serve a malicious "wazuh-agent" package that runs as root.
+#
+# DEFENCE: the expected fingerprint is pinned in vars/<Family>.yml
+# (wazuh_agent_wazuh_gpg_fingerprints). The key is downloaded to a root-owned staging area,
+# its primary-key fingerprints are read with gpg, and the play fails unless
+# they match the pinned list exactly. Only then is the key installed where
+# the package manager trusts it, and only then is the repository added.
+# Same pattern as roles/docker/tasks/main.yml .
+# -----------------------------------------------------------------------------
+
+- name: Create staging directory for repository signing keys
+  ansible.builtin.file:
+    path: "{{ wazuh_agent_wazuh_gpg_download_path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  check_mode: false
+  # Root-owned (not world-writable /tmp) so no local user can swap the staged
+  # file between download and verification.
+  # check_mode: false — creating this empty cache directory is harmless, and
+  # without it get_url below fails in --check mode on a fresh host because
+  # its destination directory does not exist yet.
+
+- name: Download Wazuh repository signing key to staging area
   ansible.builtin.get_url:
     url: "{{ wazuh_agent_wazuh_gpg_url }}"
-    dest: /tmp/wazuh-public.key
-    mode: "0644"
+    dest: "{{ wazuh_agent_wazuh_gpg_download_path }}"
+    force: true
     owner: root
     group: root
-  when: ansible_os_family == 'Debian'
+    mode: "0644"
+  # force: true re-checks the vendor key on every run (reports "changed" only
+  # when its content differs), so a key swapped after first provisioning or a
+  # legitimate rotation is noticed. Nothing trusts the staging file.
 
-- name: Dearmor Wazuh GPG key into keyring (Debian/Ubuntu)
+- name: Read primary key fingerprints of the downloaded Wazuh signing key
+  ansible.builtin.shell: |
+    set -o pipefail
+    gpg --batch --show-keys --with-colons --fixed-list-mode {{ wazuh_agent_wazuh_gpg_download_path }} \
+      | awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }'
+  args:
+    executable: /bin/bash
+  register: _wazuh_agent_wazuh_gpg_primary_fprs
+  changed_when: false
+  # `gpg --show-keys` parses the file without importing it anywhere. Each
+  # "pub" (primary key) line is followed by an "fpr" line whose 10th field is
+  # the full fingerprint. Subkeys are only trusted if the primary key signed
+  # them, so pinning the primary key covers them. pipefail turns a gpg error
+  # (corrupt or HTML file) into a task failure.
+
+# In --check mode the shell task above is skipped, so everything that depends
+# on its result is skipped too — nothing unverified is installed.
+- name: Verify Wazuh signing key matches the pinned fingerprint
+  ansible.builtin.assert:
+    that:
+      - (_wazuh_agent_wazuh_gpg_primary_fprs.stdout_lines | map('upper') | sort) == (wazuh_agent_wazuh_gpg_fingerprints | map('upper') | sort)
+    fail_msg: >-
+      SECURITY CHECK FAILED: the key downloaded from {{ wazuh_agent_wazuh_gpg_url }}
+      has primary key fingerprint(s) {{ _wazuh_agent_wazuh_gpg_primary_fprs.stdout_lines }},
+      but roles/wazuh_agent/vars/{{ ansible_os_family }}.yml pins
+      {{ wazuh_agent_wazuh_gpg_fingerprints }}. Nothing has been installed from this
+      repository. Either Wazuh rotated its signing key, or the download was
+      tampered with — trusting a substituted key would let an attacker
+      install malicious packages as root. Run
+      `gpg --show-keys {{ wazuh_agent_wazuh_gpg_download_path }}` on this host and compare
+      with the fingerprint Wazuh publishes officially. Update
+      wazuh_agent_wazuh_gpg_fingerprints only after confirming the new fingerprint (see
+      roles/wazuh_agent/README.md, "Repository signing key verification").
+    success_msg: "Wazuh signing key fingerprint verified: {{ wazuh_agent_wazuh_gpg_fingerprints | join(', ') }}"
+  when: _wazuh_agent_wazuh_gpg_primary_fprs is not skipped
+
+- name: Convert verified Wazuh key to binary keyring format (Debian/Ubuntu)
   ansible.builtin.command:
-    cmd: gpg --dearmor -o "{{ wazuh_agent_wazuh_gpg_path }}" /tmp/wazuh-public.key
-    creates: "{{ wazuh_agent_wazuh_gpg_path }}"
-  when: ansible_os_family == 'Debian'
-  # creates: makes this idempotent — skipped when the keyring file already exists.
+    cmd: gpg --batch --yes --dearmor --output {{ wazuh_agent_wazuh_gpg_staging_path }} {{ wazuh_agent_wazuh_gpg_download_path }}
+  changed_when: false
+  when:
+    - ansible_os_family == 'Debian'
+    - _wazuh_agent_wazuh_gpg_primary_fprs is not skipped
+  # The key is served ASCII-armored; apt's signed-by= expects binary (.gpg)
+  # format. --dearmor only converts the format of the verified file. The
+  # output is an intermediate staging file (changed_when: false); the copy
+  # below reports a change only when the installed keyring differs.
 
-- name: Set Wazuh keyring permissions (Debian/Ubuntu)
-  ansible.builtin.file:
-    path: "{{ wazuh_agent_wazuh_gpg_path }}"
+- name: Install verified Wazuh key into apt keyring (Debian/Ubuntu)
+  ansible.builtin.copy:
+    src: "{{ wazuh_agent_wazuh_gpg_staging_path }}"
+    dest: "{{ wazuh_agent_wazuh_gpg_path }}"
+    remote_src: true
     owner: root
     group: root
     mode: "0644"
-  when: ansible_os_family == 'Debian'
+  when:
+    - ansible_os_family == 'Debian'
+    - _wazuh_agent_wazuh_gpg_primary_fprs is not skipped
+  # Copying (rather than `creates:`) replaces a keyring left by an older,
+  # unverified run if it differs from the verified key.
 
 - name: Add Wazuh apt repository (Debian/Ubuntu)
   ansible.builtin.apt_repository:
@@ -58,11 +147,32 @@
 # RHEL / Rocky Linux / AlmaLinux
 # -----------------------------------------------------------------------------
 
-- name: Import Wazuh GPG key (RHEL/Rocky/AlmaLinux)
+- name: Install verified Wazuh key for dnf (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.copy:
+    src: "{{ wazuh_agent_wazuh_gpg_download_path }}"
+    dest: "{{ wazuh_agent_wazuh_gpg_path }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - ansible_os_family == 'RedHat'
+    - _wazuh_agent_wazuh_gpg_primary_fprs is not skipped
+  # The repository's gpgkey= points at this LOCAL verified file. A gpgkey= URL
+  # would let dnf fetch and auto-import whatever key the URL serves the first
+  # time it meets a package signed by an unknown key.
+
+- name: Import verified Wazuh key into the RPM database (RHEL/Rocky/AlmaLinux)
   ansible.builtin.rpm_key:
-    key: "{{ wazuh_agent_wazuh_gpg_url }}"
+    key: "{{ wazuh_agent_wazuh_gpg_download_path }}"
+    fingerprint: "{{ wazuh_agent_wazuh_gpg_fingerprints }}"
     state: present
-  when: ansible_os_family == 'RedHat'
+  when:
+    - ansible_os_family == 'RedHat'
+    - _wazuh_agent_wazuh_gpg_primary_fprs is not skipped
+  # dnf and zypper trust keys in the RPM database. rpm_key's fingerprint:
+  # parameter re-checks the key natively before importing (defence in depth)
+  # and pre-importing avoids an interactive key-import prompt.
 
 - name: Add Wazuh DNF repository (RHEL/Rocky/AlmaLinux)
   ansible.builtin.yum_repository:
@@ -70,19 +180,44 @@
     description: Wazuh repository
     baseurl: "{{ wazuh_agent_wazuh_rhel_baseurl }}"
     gpgcheck: true
-    gpgkey: "{{ wazuh_agent_wazuh_gpg_url }}"
+    gpgkey: "file://{{ wazuh_agent_wazuh_gpg_path }}"
     repo_gpgcheck: false
     enabled: true
   when: ansible_os_family == 'RedHat'
+  # gpgcheck: true — dnf refuses packages not signed by the verified key.
+  # gpgkey points at the locally verified key file, never a URL.
 
 # -----------------------------------------------------------------------------
 # Install wazuh-agent (all distributions)
 # -----------------------------------------------------------------------------
 
+# ALWAYS pinned to wazuh_agent_version, whatever vendor_packages_update_policy
+# says. Wazuh supports agents at the same version as the manager or older —
+# never newer — so an agent that auto-upgraded ahead of the manager could
+# stop reporting and silently blind the SIEM. Upgrades go manager-first, then
+# bump wazuh_agent_version. The base role's shared vendor_package.yml installs
+# the exact version, holds it (apt-mark hold / dnf versionlock), and lists it
+# in /etc/vendor-packages.d/pinned-always/wazuh_agent.list so the weekly
+# check emails you when a newer agent exists (never auto-upgraded).
+- name: Validate wazuh_agent_version is set
+  ansible.builtin.assert:
+    that:
+      - wazuh_agent_version is defined
+      - wazuh_agent_version is string
+      - wazuh_agent_version | length > 0
+    fail_msg: >-
+      wazuh_agent_version must be set (quoted) in group_vars/all/advanced.yml
+      to the exact version of your Wazuh manager, e.g. "4.14.8" — see
+      docs/wazuh-server/.env.example (WAZUH_VERSION).
+
 - name: Install Wazuh agent package
-  ansible.builtin.package:
-    name: "{{ wazuh_agent_wazuh_package }}"
-    state: present
+  ansible.builtin.import_role:
+    name: base
+    tasks_from: vendor_package.yml
+  vars:
+    base_vendor_list_name: wazuh_agent
+    base_vendor_packages: ["{{ wazuh_agent_wazuh_package }}"]
+    base_vendor_always_pinned: "{{ {wazuh_agent_wazuh_package: wazuh_agent_version} }}"
   # The package creates /var/ossec/ and all required directories. The agent
   # starts disabled — the configure step deploys ossec.conf and authd.pass,
   # then enables the service after successful enrollment.

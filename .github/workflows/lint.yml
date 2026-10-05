@@ -16,6 +16,14 @@
 #   shellcheck      — static analysis for all bash scripts in packer/scripts/
 #   packer-validate — HCL syntax check for all packer build files
 #   secret-scan     — gitleaks full-history scan for credentials and tokens
+#
+# SUPPLY-CHAIN PINNING:
+#   Every `uses:` is pinned to a full 40-character commit SHA, never a tag
+#   (@v4) or branch (@main). Tags and branches are mutable: in March 2026
+#   attackers repointed trivy-action's tags to credential-stealing code
+#   (CVE-2026-33634). A commit SHA cannot be repointed. The trailing comment
+#   names the release. To bump: merge the Dependabot PR (.github/dependabot.yml),
+#   or resolve the new release tag's commit SHA through the GitHub API.
 # =============================================================================
 
 name: Lint and secret scan
@@ -41,17 +49,17 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Cache pip packages
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ hashFiles('ci/requirements.txt') }}
           restore-keys: ${{ runner.os }}-pip-
 
       - name: Install Ansible and ansible-lint
-        run: pip install ansible ansible-lint
+        run: pip install -r ci/requirements.txt
 
       - name: Install Ansible Galaxy collections
         run: ansible-galaxy collection install -r requirements.yml
@@ -72,17 +80,17 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Cache pip packages
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ hashFiles('ci/requirements.txt') }}
           restore-keys: ${{ runner.os }}-pip-
 
       - name: Install yamllint
-        run: pip install yamllint
+        run: pip install -r ci/requirements.txt
 
       - name: Run yamllint
         run: yamllint .
@@ -101,7 +109,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install shellcheck
         run: sudo apt-get install -y shellcheck
@@ -130,12 +138,12 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Packer
-        uses: hashicorp/setup-packer@main
+        uses: hashicorp/setup-packer@ce93c3c08a6c2ff2275bf4b54ff0d9a75f6c9789 # v3.4.0
         with:
-          version: "1.11.x"
+          version: "1.16.1"
 
       - name: Packer init — Linode plugin
         run: packer init packer/builds/linode.pkr.hcl
@@ -212,17 +220,18 @@ jobs:
 
     steps:
       - name: Check out repository (full history)
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Full history required: gitleaks scans all commits, not just HEAD.
           # A shallow clone (the default) would miss secrets in older commits.
           fetch-depth: 0
 
       - name: Run gitleaks
-        uses: gitleaks/gitleaks-action@v2
-        with:
-          config: .gitleaks.toml
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
+          # The action has no `config` input — the config path is passed via
+          # this environment variable (a `with: config:` would be ignored).
+          GITLEAKS_CONFIG: .gitleaks.toml
           # GITLEAKS_LICENSE is optional for public repositories — the free
           # tier works without it. For private repositories, add this secret
           # at: GitHub repo → Settings → Secrets → Actions → New secret.

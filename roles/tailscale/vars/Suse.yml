@@ -3,13 +3,38 @@
 #
 # Tailscale provides a zypper-compatible repository for openSUSE Leap.
 # The repository URL includes the full distribution version (e.g. "16.0")
-# so it resolves to the correct package set. The zypper_repository module
-# will import the GPG key automatically when auto_import_keys: true is set.
+# so it resolves to the correct package set. The signing key is verified
+# against the pinned fingerprint below and imported into the RPM database
+# before the repository is added; zypper is told not to auto-import keys.
 
 # Base URL for Tailscale's openSUSE Leap repository.
 # ansible_distribution_version (e.g. "16.0") selects the correct repo.
 tailscale_suse_repo_url: >-
   https://pkgs.tailscale.com/stable/opensuse/leap/{{ ansible_distribution_version }}
+
+# Tailscale's signing key, ASCII-armored (rpm_key requires armored keys).
+tailscale_gpg_url: >-
+  https://pkgs.tailscale.com/stable/opensuse/leap/{{ ansible_distribution_version }}/repo.gpg
+
+# Expected fingerprint of the PRIMARY key in the file at tailscale_gpg_url.
+# The play fails before the repository is added if the downloaded key does
+# not match exactly (see "Repository signing key verification" in the role
+# README). Vendor fact, not a setting.
+#   uid:     Tailscale Inc. (Package repository signing key)
+#            <info@tailscale.com>, no expiry
+#   source:  NOT corroborated by an official Tailscale page — Tailscale does
+#            not publish its repository key fingerprint (requested in
+#            https://github.com/tailscale/tailscale/issues/13284). Computed
+#            from the download on 2026-10-04; the same key is served for
+#            Debian, Ubuntu, RHEL 9 and openSUSE Leap 16.0 and signs the live
+#            repository metadata.
+#   checked: 2026-10-04 (corroborated: no)
+tailscale_gpg_fingerprints:
+  - 2596A99EAAB33821893C0A79458CA832957F5868
+
+# Root-owned staging file the key is downloaded to, verified in, and imported
+# from into the RPM database.
+tailscale_gpg_download_path: /var/cache/repo-signing-keys/tailscale.asc
 
 tailscale_package: tailscale
 tailscale_service: tailscaled

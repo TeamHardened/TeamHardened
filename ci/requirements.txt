@@ -1,7 +1,31 @@
-ansible
-ansible-lint
-yamllint
-molecule
-molecule-plugins[docker]
-docker
-PyYAML
+# =============================================================================
+# ci/requirements.txt — control-node toolchain, pinned to exact versions
+#
+# Install into a project-local virtual environment (never `pip install --user`
+# or system-wide — Ubuntu 24.04+/Debian 12+ refuse that by design, PEP 668):
+#
+#   python3 -m venv .venv
+#   . .venv/bin/activate
+#   pip install -r ci/requirements.txt
+#   ansible-galaxy collection install -r requirements.yml
+#
+# WHY exact pins: an unpinned toolchain silently changes under you. Every
+# contributor and every CI run should lint and test with the same versions, and
+# a compromised upstream release (see the March 2026 Trivy incident,
+# CVE-2026-33634) cannot reach this project until someone deliberately bumps a
+# pin here and reviews the change.
+#
+# ansible-core (not the `ansible` bundle): the bundle installs ~100 community
+# collections whose versions would shadow the exact versions this project pins
+# in requirements.yml. ansible-core plus requirements.yml installs only what the
+# roles actually use.
+#
+# Control-node Python: ansible-core 2.21 requires Python 3.12-3.14.
+# Updating: bump a version, run `ansible-lint` and both molecule scenarios
+# (see molecule/README.md), then commit this file with the results.
+# =============================================================================
+ansible-core==2.21.4
+ansible-lint==26.9.0
+yamllint==1.38.0
+molecule==26.9.0
+molecule-plugins[docker]==26.9.28

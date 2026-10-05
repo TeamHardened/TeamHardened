@@ -2,8 +2,10 @@
 # =============================================================================
 # Role: security_scanning — layered host security scanning
 #
-# Six tools, each guarded by an individual enable flag so operators can disable
-# specific tools without disabling the entire role. All enabled by default.
+# Each tool is guarded by an individual enable flag so operators can disable
+# specific tools without disabling the entire role. All enabled by default
+# except maldet (opt-in: unsigned installer run as root, see maldet.yml) and
+# kube-bench (Kubernetes nodes only).
 # Set scanning_enabled: false to skip the role entirely.
 #
 # Tool overview:
@@ -12,7 +14,7 @@
 #   rkhunter  — weekly rootkit/backdoor scan (email on findings)
 #   chkrootkit— weekly independent rootkit scan (email on findings)
 #   ClamAV    — weekly malware scan with broad signature database
-#   maldet    — weekly PHP/web-shell scan (email on findings)
+#   maldet    — weekly PHP/web-shell scan (email on findings) — OPT-IN
 #   Logwatch  — daily log digest email (auth failures, cron, disk, etc.)
 # =============================================================================
 
@@ -42,9 +44,57 @@
   ansible.builtin.include_tasks: chkrootkit.yml
   when: chkrootkit_enabled | bool
 
-- name: Configure ClamAV and maldet malware scanners
+- name: Configure ClamAV malware scanner
   ansible.builtin.include_tasks: clamav.yml
   when: clamav_enabled | bool
+
+- name: Configure Linux Malware Detect (maldet)
+  ansible.builtin.include_tasks: maldet.yml
+  when: maldet_enabled | default(false) | bool
+
+# maldet_enabled: false does NOT uninstall a maldet that an earlier version of
+# this role installed (removing software an admin may rely on is their call;
+# see roles/security_scanning/README.md for removal steps). But that earlier
+# version enabled maldet's daily CODE self-update — unsigned code run as root
+# from its cron.daily job — so that switch is turned off here.
+- name: Check for a maldet left by an earlier run
+  ansible.builtin.stat:
+    path: /usr/local/maldetect/conf.maldet
+  register: security_scanning_maldet_leftover
+  when: not (maldet_enabled | default(false) | bool)
+
+- name: Disable code self-update of a leftover maldet
+  ansible.builtin.lineinfile:
+    path: /usr/local/maldetect/conf.maldet
+    regexp: "^autoupdate_version="
+    line: 'autoupdate_version="0"'
+  when:
+    - not (maldet_enabled | default(false) | bool)
+    - security_scanning_maldet_leftover.stat.exists | default(false)
+
+- name: Warn that maldet is still installed but no longer managed
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  maldet_enabled is false, but maldet is installed under
+      /usr/local/maldetect (from an earlier run). It is no longer configured
+      or used by the weekly malware scan; its code self-update has been
+      switched off. To remove it, see "Removing maldet" in
+      roles/security_scanning/README.md .
+  when:
+    - not (maldet_enabled | default(false) | bool)
+    - security_scanning_maldet_leftover.stat.exists | default(false)
+
+# One weekly malware run covers whichever of ClamAV/maldet is enabled. Same
+# cron name as before, so existing hosts get this entry updated in place.
+- name: Schedule weekly malware scan (cron)
+  ansible.builtin.cron:
+    name: "Weekly malware scan (LMD + ClamAV)"
+    minute: "{{ malware_scan_minute }}"
+    hour: "{{ malware_scan_hour }}"
+    weekday: "{{ malware_scan_dow }}"
+    user: root
+    job: "/usr/local/sbin/weekly-security-scan.sh malware >> /var/log/security-scan.log 2>&1"
+    state: "{{ 'present' if (clamav_enabled | bool or maldet_enabled | default(false) | bool) else 'absent' }}"
 
 - name: Configure Logwatch log digest
   ansible.builtin.include_tasks: logwatch.yml

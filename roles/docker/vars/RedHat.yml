@@ -24,3 +24,22 @@ docker_old_packages:
 
 # URL for Docker's GPG key. The CentOS key is compatible with RHEL 9 derivatives.
 docker_gpg_url: "https://download.docker.com/linux/centos/gpg"
+
+# Expected fingerprint of the PRIMARY key in the file at docker_gpg_url.
+# The play fails before the repository is added if the downloaded key does
+# not match exactly (see "Repository signing key verification" in the role
+# README). Vendor fact, not a setting — only change it after confirming a new
+# fingerprint from an official Docker source.
+#   uid:     Docker Release (CE rpm) <docker@docker.com>, no expiry
+#   source:  https://docs.docker.com/engine/install/centos/ ("verify that the
+#            fingerprint matches 060A 61C5 1B55 8A7F 742B 77AA C52F EB6B 621E 9F35")
+#   checked: 2026-10-04
+docker_gpg_fingerprints:
+  - 060A61C51B558A7F742B77AAC52FEB6B621E9F35
+
+# Root-owned staging file the key is downloaded to and verified in.
+docker_gpg_download_path: /var/cache/repo-signing-keys/docker.asc
+
+# Where the verified key is installed. The repository's gpgkey= points at this
+# local file so dnf never imports a key straight from the network.
+docker_gpg_path: /etc/pki/rpm-gpg/RPM-GPG-KEY-docker-ce

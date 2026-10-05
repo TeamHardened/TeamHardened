@@ -67,14 +67,23 @@ here.
 
 | Requirement | Version |
 |---|---|
-| Python | 3.9+ |
-| Ansible | 9.0+ (ansible-core 2.16+) |
+| Python | 3.12 – 3.14 |
+| ansible-core | 2.21 (exact pin in `ci/requirements.txt`); 2.18 minimum if you use a distribution package |
+| Galaxy collections | exact pins in `requirements.yml`, installed into `./collections` |
 
-Install Ansible collections after cloning:
+Install into a project-local virtual environment after cloning (see the
+[README quick start](README.md#quick-start) for per-OS prerequisites):
 
 ```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r ci/requirements.txt
 ansible-galaxy collection install -r requirements.yml
 ```
+
+Every pin is exact so that every workstation and CI run uses identical tool
+and module versions, and so a compromised upstream release cannot reach this
+project until someone deliberately bumps a pin and reviews the change.
 
 ### Packer (optional — for building golden images)
 
@@ -103,14 +112,10 @@ Required only to run the CI checks locally. GitHub Actions runs these
 automatically on every pull request; you do not need them installed to use
 the playbook.
 
-Install everything in one step:
-
-```bash
-pip install -r ci/requirements.txt
-```
-
-That installs: `ansible`, `ansible-lint`, `yamllint`, `molecule`,
-`molecule-plugins[docker]`, `docker`, `PyYAML`.
+The same virtual environment used to run the playbook (above) already
+includes them — `ci/requirements.txt` pins `ansible-core`, `ansible-lint`,
+`yamllint`, `molecule`, and `molecule-plugins[docker]` (which brings the
+`docker` Python library).
 
 | Tool | Purpose | Install |
 |---|---|---|

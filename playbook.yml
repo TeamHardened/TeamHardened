@@ -1059,7 +1059,7 @@
 
     # -------------------------------------------------------------------------
     # 19. Security scanning — AIDE, Lynis, rkhunter, chkrootkit, ClamAV,
-    #    maldet, Logwatch, kube-bench (kubernetes mode only). Scheduled scans
+    #    maldet (opt-in), Logwatch, kube-bench (kubernetes mode only). Scheduled scans
     #    with email alerts on findings. Per-tool enable flags in advanced.yml .
     #    Enabled by default.
     # -------------------------------------------------------------------------

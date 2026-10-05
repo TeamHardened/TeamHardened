@@ -146,6 +146,9 @@ The same token can be reused across playbook runs — it identifies the tunnel p
 | Variable | Default | Description |
 |---|---|---|
 | `bunkerweb_cloudflared_real_ip_from` | `"127.0.0.1 172.16.0.0/12"` | IP ranges trusted for real-IP extraction; only active when `cloudflared_enabled: true` |
+| `standalone_tools_update_policy` | `auto` | **openSUSE only.** `auto`: install the newest release on each playbook run, verified against the SHA256 in its release notes. `pinned`: install exactly `cloudflared_suse_version` . Shared with Trivy, kube-bench and Proton Mail Bridge. |
+| `cloudflared_suse_version` | `"2026.9.3"` | openSUSE only: version for pinned mode (and the fallback when GitHub is unreachable on a first install) |
+| `cloudflared_suse_checksum_amd64` / `cloudflared_suse_checksum_arm64` | (2026.9.3 values) | openSUSE only: SHA256 of `cloudflared-linux-amd64` / `cloudflared-linux-arm64` for `cloudflared_suse_version` |
 
 ### `cloudflared_ingress`
 
@@ -241,6 +244,38 @@ This is fundamentally different from every other tunnel approach:
 | Tailscale | UDP 41641 (WireGuard) |
 | Cloudflare Tunnel | **None** |
 
+## Package updates
+
+On Debian/Ubuntu and RHEL, `cloudflared` is installed from Cloudflare's own repository, which the distro's automatic security updates never touch. The role therefore registers it in `/etc/vendor-packages.d/cloudflared.list` , and the base role's [vendor package update mechanism](../base/README.md#10-vendor-package-updates) keeps it patched according to `vendor_packages_update_policy` : by default (`auto`) it is upgraded daily and you get an email listing `old → new`; with `pinned` it is installed at the exact version in `vendor_package_versions` , held, and a weekly email tells you when a newer release exists. The linked section explains how to pin a fleet and how to bump a pin. Removing the role (`cloudflared_enabled: false`) also removes the list file.
+
+### openSUSE: binary from GitHub releases
+
+Cloudflare publishes no zypper repository, so on openSUSE `cloudflared` is a single binary downloaded from Cloudflare's [GitHub releases 🡽](https://github.com/cloudflare/cloudflared/releases) to `/usr/local/bin/cloudflared` (x86_64 and aarch64). Earlier versions of this role downloaded `releases/latest` with no checksum at all; the binary is now always a specific version whose SHA256 is checked **before** it replaces the installed one. Which version is set by `standalone_tools_update_policy` in `group_vars/all/advanced.yml` :
+
+| | `auto` (default) | `pinned` |
+|---|---|---|
+| Version | Newest release, looked up through the GitHub API on **each playbook run** | Exactly `cloudflared_suse_version` |
+| Verified against | The "SHA256 Checksums" list in that release's notes, written by Cloudflare's release automation (Cloudflare publishes no separate checksums file or signature for the raw binaries) | `cloudflared_suse_checksum_amd64` / `_arm64` , committed in your repository |
+| Newer release | Installed on the next run, then the daemon restarts | Not installed; each run prints a ⚠️ notice |
+| GitHub unreachable | Keeps the installed version (or installs the pinned one, verified, on a fresh host) | Unaffected |
+
+If the release notes have no checksum for the asset, the play stops and installs nothing. A version newer than the pin is never downgraded automatically. Auto mode protects against tampered downloads but trusts whatever Cloudflare publishes; pinned mode only installs what you reviewed.
+
+**Bumping the pin:** read the release notes, then copy the two checksums from them and confirm them against your own download:
+
+```bash
+V=2026.9.3
+curl -s "https://api.github.com/repos/cloudflare/cloudflared/releases/tags/$V" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["body"])' | grep -E '^cloudflared-linux-(amd64|arm64):'
+curl -sL "https://github.com/cloudflare/cloudflared/releases/download/$V/cloudflared-linux-amd64" | sha256sum
+```
+
+Set `cloudflared_suse_version` , `cloudflared_suse_checksum_amd64` and `cloudflared_suse_checksum_arm64` in `group_vars/all/advanced.yml` and re-run with `--tags cloudflared` .
+
+### cloudflared's own self-updater is disabled
+
+`cloudflared service install` normally also creates `cloudflared-update.timer` , which runs `cloudflared update` every day. On the openSUSE binary install that would replace the binary behind the playbook's back, bypassing both the checksum check and a pin. The role therefore registers the tunnel with `--no-update-service` and stops and disables an existing `cloudflared-update.timer` on every distribution. (Package builds on Debian/RHEL refuse to self-update anyway; the vendor package updater above keeps them current.)
+
 ## Security considerations
 
 **TLS inside the tunnel:** By default, cloudflared forwards requests to local services over plain HTTP (e.g. `http://localhost:8080`). This is acceptable because the connection is on the loopback interface and never leaves the host. If you require end-to-end encryption (e.g. for compliance), configure `service: https://localhost:8443` and run your container with TLS enabled.
@@ -250,3 +285,17 @@ This is fundamentally different from every other tunnel approach:
 **Access policies:** By default, any URL accessible at `app.example.com` is publicly reachable. To require authentication before users can access a tunnelled service, add a Zero Trust Access application in the Cloudflare dashboard (Access → Applications → Add an application → Self-hosted). This applies identity-aware access control (SSO via Google, GitHub, etc.) without any changes to this playbook.
 
 **Ingress catch-all:** The config template always appends `service: http_status:404` as the final catch-all rule. This prevents cloudflared from proxying requests for hostnames not explicitly listed in `cloudflared_ingress`. Without a catch-all, cloudflared rejects the config entirely — but an explicit 404 is clearer than the default behaviour.
+
+### Repository signing key verification
+
+**Pins the fingerprint of Cloudflare's package signing key and stops the play if the downloaded key does not match.**
+
+Every package from the Cloudflare repository is trusted because it is signed with Cloudflare's GPG key. Downloading that key and trusting whatever arrives ("trust on first download") means anyone who can tamper with the download (a compromised web server or CDN, a DNS hijack, a TLS-intercepting proxy) could substitute their own key and push malicious packages that install as root. This role downloads the key to `/var/cache/repo-signing-keys/cloudflared.gpg` , checks that its primary-key fingerprint(s) exactly match `cloudflared_gpg_fingerprints` in `vars/<Family>.yml` , and only then installs it (the apt keyring at `/usr/share/keyrings/cloudflare-main.gpg` , or `/etc/pki/rpm-gpg/RPM-GPG-KEY-cloudflare` plus the RPM database on RHEL) and adds the repository. The match is exact, so a key file with an extra key appended also fails. RHEL repositories point `gpgkey=` at the verified local file rather than a URL, so dnf never imports a key straight from the network.
+
+| Family | Pinned fingerprint | Key | Corroborated by |
+|---|---|---|---|
+| Debian / Ubuntu, RHEL / Rocky / Alma | `CC94 B39C 77AE 7342 A68B 8962 8A68 2D30 8D4E 5E73` | CloudFlare Software Packaging 2025, no expiry | not printed by Cloudflare; computed from the download on 2026-10-04 |
+
+On RHEL the repository is now written by `yum_repository` instead of downloading Cloudflare's `.repo` file, because a downloaded `.repo` file is itself unverified. openSUSE installs a checksum-verified binary from GitHub releases instead of a repository (see [openSUSE: binary from GitHub releases](#opensuse-binary-from-github-releases)), so no signing key is involved there.
+
+**If the vendor rotates its key,** the play stops with a `SECURITY CHECK FAILED` message before anything is installed. Do not copy the new fingerprint from the error message, since that is exactly what an attacker would want. Inspect the downloaded key with `gpg --show-keys /var/cache/repo-signing-keys/cloudflared.gpg` , confirm the fingerprint against Cloudflare's [package repository page 🡽](https://pkg.cloudflare.com/index.html) or Cloudflare support , then update `cloudflared_gpg_fingerprints` in each affected `vars/<Family>.yml` file.

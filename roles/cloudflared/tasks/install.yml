@@ -31,20 +31,111 @@
   # curl fetches the GPG key; gpg is used by apt to verify package signatures.
   # These are typically pre-installed, but listed explicitly for reproducibility.
 
-# Cloudflare's GPG key is in binary (.gpg) format — no dearmoring required.
-# get_url is idempotent: it compares the remote ETag/Last-Modified against the
-# local file and skips the download when the file has not changed.
-- name: Download Cloudflare GPG signing key (Debian/Ubuntu)
-  ansible.builtin.get_url:
-    url: "{{ cloudflared_gpg_url }}"
-    dest: "{{ cloudflared_gpg_path }}"
-    mode: "0644"
+- name: Install gpg prerequisite (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: gnupg2
+    state: present
+  when: ansible_os_family == 'RedHat'
+  # gpg reads the downloaded key's fingerprint below. It ships with the base
+  # system on RHEL; listed explicitly for reproducibility.
+
+# -----------------------------------------------------------------------------
+# Repository signing key verification
+#
+# THREAT: every package from the Cloudflare repository is trusted because it is
+# signed by Cloudflare's GPG key. Downloading "whatever key is at the URL" and
+# trusting it means an attacker who can tamper with that download
+# (compromised web host, DNS hijack, TLS interception) can substitute their
+# own key and serve a malicious "cloudflared" package that runs as root.
+#
+# DEFENCE: the expected fingerprint is pinned in vars/<Family>.yml
+# (cloudflared_gpg_fingerprints). The key is downloaded to a root-owned staging area,
+# its primary-key fingerprints are read with gpg, and the play fails unless
+# they match the pinned list exactly. Only then is the key installed where
+# the package manager trusts it, and only then is the repository added.
+# Same pattern as roles/docker/tasks/main.yml .
+# -----------------------------------------------------------------------------
+
+- name: Create staging directory for repository signing keys
+  ansible.builtin.file:
+    path: "{{ cloudflared_gpg_download_path | dirname }}"
+    state: directory
     owner: root
     group: root
-  when: ansible_os_family == 'Debian'
-  # apt's signed-by= mechanism checks package signatures against this key
-  # before allowing installation. If the key is absent or wrong, apt refuses
-  # to install any package from the cloudflared repository.
+    mode: "0755"
+  check_mode: false
+  when: ansible_os_family in ['Debian', 'RedHat']
+  # Root-owned (not world-writable /tmp) so no local user can swap the staged
+  # file between download and verification.
+  # check_mode: false — creating this empty cache directory is harmless, and
+  # without it get_url below fails in --check mode on a fresh host because
+  # its destination directory does not exist yet.
+
+- name: Download Cloudflare repository signing key to staging area
+  ansible.builtin.get_url:
+    url: "{{ cloudflared_gpg_url }}"
+    dest: "{{ cloudflared_gpg_download_path }}"
+    force: true
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_os_family in ['Debian', 'RedHat']
+  # force: true re-checks the vendor key on every run (reports "changed" only
+  # when its content differs), so a key swapped after first provisioning or a
+  # legitimate rotation is noticed. Nothing trusts the staging file.
+
+- name: Read primary key fingerprints of the downloaded Cloudflare signing key
+  ansible.builtin.shell: |
+    set -o pipefail
+    gpg --batch --show-keys --with-colons --fixed-list-mode {{ cloudflared_gpg_download_path }} \
+      | awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }'
+  args:
+    executable: /bin/bash
+  register: _cloudflared_gpg_primary_fprs
+  changed_when: false
+  when: ansible_os_family in ['Debian', 'RedHat']
+  # `gpg --show-keys` parses the file without importing it anywhere. Each
+  # "pub" (primary key) line is followed by an "fpr" line whose 10th field is
+  # the full fingerprint. Subkeys are only trusted if the primary key signed
+  # them, so pinning the primary key covers them. pipefail turns a gpg error
+  # (corrupt or HTML file) into a task failure.
+
+# In --check mode the shell task above is skipped, so everything that depends
+# on its result is skipped too — nothing unverified is installed.
+- name: Verify Cloudflare signing key matches the pinned fingerprint
+  ansible.builtin.assert:
+    that:
+      - (_cloudflared_gpg_primary_fprs.stdout_lines | map('upper') | sort) == (cloudflared_gpg_fingerprints | map('upper') | sort)
+    fail_msg: >-
+      SECURITY CHECK FAILED: the key downloaded from {{ cloudflared_gpg_url }}
+      has primary key fingerprint(s) {{ _cloudflared_gpg_primary_fprs.stdout_lines }},
+      but roles/cloudflared/vars/{{ ansible_os_family }}.yml pins
+      {{ cloudflared_gpg_fingerprints }}. Nothing has been installed from this
+      repository. Either Cloudflare rotated its signing key, or the download was
+      tampered with — trusting a substituted key would let an attacker
+      install malicious packages as root. Run
+      `gpg --show-keys {{ cloudflared_gpg_download_path }}` on this host and compare
+      with the fingerprint Cloudflare publishes officially. Update
+      cloudflared_gpg_fingerprints only after confirming the new fingerprint (see
+      roles/cloudflared/README.md, "Repository signing key verification").
+    success_msg: "Cloudflare signing key fingerprint verified: {{ cloudflared_gpg_fingerprints | join(', ') }}"
+  when: _cloudflared_gpg_primary_fprs is not skipped
+
+- name: Install verified Cloudflare key into apt keyring (Debian/Ubuntu)
+  ansible.builtin.copy:
+    src: "{{ cloudflared_gpg_download_path }}"
+    dest: "{{ cloudflared_gpg_path }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - ansible_os_family == 'Debian'
+    - _cloudflared_gpg_primary_fprs is not skipped
+  # The key is served in binary (.gpg) format already, so the verified file
+  # is copied as-is. Copying (rather than downloading straight to the keyring
+  # path) means apt only ever sees a key that passed verification, and a
+  # keyring left by an older, unverified run is replaced if it differs.
 
 # The apt_repository module writes a .list file to /etc/apt/sources.list.d/
 # and runs `apt-get update` automatically when the repo entry changes.
@@ -61,39 +152,165 @@
 # RHEL / Rocky Linux / AlmaLinux
 # -----------------------------------------------------------------------------
 
-# Cloudflare's .repo file contains the baseurl and GPG key URL. dnf reads it
-# on the next package operation and imports the GPG key automatically because
-# gpgcheck=1 is set in the file.
-- name: Add Cloudflare YUM/DNF repository (RHEL/Rocky/AlmaLinux)
-  ansible.builtin.get_url:
-    url: "{{ cloudflared_rhel_repo_url }}"
-    dest: /etc/yum.repos.d/cloudflared.repo
-    mode: "0644"
+- name: Install verified Cloudflare key for dnf (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.copy:
+    src: "{{ cloudflared_gpg_download_path }}"
+    dest: "{{ cloudflared_gpg_path }}"
+    remote_src: true
     owner: root
     group: root
+    mode: "0644"
+  when:
+    - ansible_os_family == 'RedHat'
+    - _cloudflared_gpg_primary_fprs is not skipped
+  # The repository's gpgkey= points at this LOCAL verified file. A gpgkey= URL
+  # would let dnf fetch and auto-import whatever key the URL serves the first
+  # time it meets a package signed by an unknown key.
+
+- name: Import verified Cloudflare key into the RPM database (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.rpm_key:
+    key: "{{ cloudflared_gpg_download_path }}"
+    fingerprint: "{{ cloudflared_gpg_fingerprints }}"
+    state: present
+  when:
+    - ansible_os_family == 'RedHat'
+    - _cloudflared_gpg_primary_fprs is not skipped
+  # dnf and zypper trust keys in the RPM database. rpm_key's fingerprint:
+  # parameter re-checks the key natively before importing (defence in depth)
+  # and pre-importing avoids an interactive key-import prompt.
+
+- name: Add Cloudflare YUM/DNF repository (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.yum_repository:
+    name: cloudflared-stable
+    file: cloudflared
+    description: cloudflared-stable
+    baseurl: "{{ cloudflared_rhel_baseurl }}"
+    gpgcheck: true
+    gpgkey: "file://{{ cloudflared_gpg_path }}"
+    enabled: true
   when: ansible_os_family == 'RedHat'
-  # Using get_url instead of yum_repository because Cloudflare's .repo file
-  # already contains all required fields (baseurl, gpgkey, gpgcheck).
-  # Consuming the canonical .repo file is simpler than replicating those fields.
+  # Written with yum_repository rather than downloading Cloudflare's .repo
+  # file: a downloaded .repo file is itself unverified and could point
+  # baseurl/gpgkey anywhere. Section and file names match the upstream
+  # cloudflared-ascii.repo (installed as cloudflared.repo by earlier versions
+  # of this role), so this replaces it in place. gpgcheck: true — dnf refuses
+  # packages not signed by the verified key.
 
 # -----------------------------------------------------------------------------
 # openSUSE Leap — binary installation (no native zypper repo)
-# -----------------------------------------------------------------------------
-
+#
 # Cloudflare does not publish a zypper repository for openSUSE. The binary is
 # a statically-linked Go executable with no shared library dependencies, so
-# direct binary installation works cleanly.
-- name: Download cloudflared binary (openSUSE Leap)
+# it is installed straight from Cloudflare's GitHub releases.
+#
+# THREAT: earlier versions of this role downloaded .../releases/latest/...
+# with no checksum — whatever that URL served (a tampered release asset, a
+# compromised CDN, a TLS-intercepting proxy) became a root-run daemon that
+# carries all of this host's public traffic.
+#
+# DEFENCE: a SPECIFIC version is chosen under standalone_tools_update_policy
+# (roles/base/tasks/github_release.yml) and its SHA256 is verified BEFORE the
+# file replaces the installed binary:
+#   auto   — the newest release; the expected SHA256 comes from the
+#            "SHA256 Checksums" list Cloudflare's release automation writes
+#            into that release's notes (Cloudflare publishes no separate
+#            checksums file or signature for the raw binaries).
+#   pinned — cloudflared_suse_version, checked against
+#            cloudflared_suse_checksum_amd64/arm64 in advanced.yml.
+# -----------------------------------------------------------------------------
+
+- name: Check installed cloudflared binary version (openSUSE Leap)
+  ansible.builtin.command:
+    cmd: "{{ cloudflared_bin_path }} --version"
+  register: _cloudflared_installed_version
+  changed_when: false
+  failed_when: false
+  check_mode: false # read-only; needed to decide what to install in --check runs
+  when: ansible_os_family == 'Suse'
+  # Prints "cloudflared version 2026.9.3 (built ...)". An absent binary
+  # (rc != 0) means "not installed".
+
+# noqa var-naming[no-role-prefix]: base_gh_* are the shared task file's own
+# parameters (roles/base/tasks/github_release.yml), not this role's variables.
+- name: Choose the cloudflared version to install (openSUSE Leap) # noqa: var-naming[no-role-prefix]
+  ansible.builtin.import_role:
+    name: base
+    tasks_from: github_release.yml
+  vars:
+    base_gh_tool: cloudflared
+    base_gh_repo: cloudflare/cloudflared
+    base_gh_pinned_version: "{{ cloudflared_suse_version }}"
+    base_gh_pinned_var: cloudflared_suse_version
+    base_gh_installed_version: >-
+      {{ _cloudflared_installed_version.stdout | default('')
+         | regex_search('version [0-9]+(\\.[0-9]+)+') | default('', true)
+         | regex_replace('^version ', '') }}
+  when: ansible_os_family == 'Suse'
+
+- name: Fail on an unsupported architecture for cloudflared (openSUSE Leap)
+  ansible.builtin.assert:
+    that: ansible_architecture in cloudflared_suse_binaries
+    fail_msg: >-
+      cloudflared on openSUSE is installed for x86_64 and aarch64 only (this
+      host: {{ ansible_architecture }}).
+    quiet: true
+  when: ansible_os_family == 'Suse'
+
+# The expected SHA256 for the asset this host needs:
+#   latest → parsed from the release notes line "<asset>: <64 hex digits>".
+#            Missing or malformed → empty → the assert below stops the play;
+#            an unverified binary is never installed.
+#   pinned → the value committed in advanced.yml.
+- name: Determine expected cloudflared checksum (openSUSE Leap)
+  ansible.builtin.set_fact:
+    _cloudflared_asset: "{{ cloudflared_suse_binaries[ansible_architecture] }}"
+    _cloudflared_sha256: >-
+      {%- set asset = cloudflared_suse_binaries[ansible_architecture] -%}
+      {%- if base_gh_source == 'latest' -%}
+        {{ base_gh_release.body | default('')
+           | regex_search('(?m)^' ~ (asset | regex_escape) ~ ':[ \\t]*[0-9a-fA-F]{64}[ \\t\\r]*$') | default('', true)
+           | regex_replace('^[^:]*:', '') | trim | lower }}
+      {%- else -%}
+        {{ (cloudflared_suse_checksum_amd64 if asset.endswith('amd64') else cloudflared_suse_checksum_arm64) | lower }}
+      {%- endif -%}
+  when:
+    - ansible_os_family == 'Suse'
+    - base_gh_needs_install | bool
+
+- name: Fail when no verifiable cloudflared checksum is available (openSUSE Leap)
+  ansible.builtin.assert:
+    that: _cloudflared_sha256 is match('^[0-9a-f]{64}$')
+    fail_msg: >-
+      SECURITY CHECK FAILED: no SHA256 for {{ _cloudflared_asset }} could be
+      found {{ 'in the release notes of cloudflared ' ~ base_gh_version
+      ~ ' (https://github.com/cloudflare/cloudflared/releases/tag/' ~ base_gh_version ~ ')'
+      if base_gh_source == 'latest' else 'in cloudflared_suse_checksum_amd64/arm64 (group_vars/all/advanced.yml)' }}.
+      Nothing was installed — an unverified binary is never put in place.
+      If Cloudflare changed its release-notes format, switch to
+      standalone_tools_update_policy: pinned and pin a version + checksum.
+    quiet: true
+  when:
+    - ansible_os_family == 'Suse'
+    - base_gh_needs_install | bool
+
+- name: Download and verify cloudflared binary (openSUSE Leap)
   ansible.builtin.get_url:
-    url: "{{ cloudflared_github_releases_url }}/{{ cloudflared_suse_binary }}"
+    url: "https://github.com/cloudflare/cloudflared/releases/download/{{ base_gh_version }}/{{ _cloudflared_asset }}"
     dest: "{{ cloudflared_bin_path }}"
+    checksum: "sha256:{{ _cloudflared_sha256 }}"
+    force: true
     mode: "0755"
     owner: root
     group: root
-  when: ansible_os_family == 'Suse'
-  # get_url is idempotent: the binary is only re-downloaded when the remote
-  # file has changed. The 0755 mode makes it executable by all users, which
-  # is required for systemd to launch it as the cloudflared service account.
+  notify: Restart cloudflared
+  when:
+    - ansible_os_family == 'Suse'
+    - base_gh_needs_install | bool
+  # get_url downloads to a temporary file, verifies the checksum, and only
+  # then moves it over the old binary — a failed check leaves the running
+  # version untouched. force: true replaces an installed binary of a
+  # different version (get_url otherwise skips an existing dest). The 0755
+  # mode lets systemd launch it.
 
 # -----------------------------------------------------------------------------
 # Install the cloudflared package (Debian and RHEL families only)
@@ -101,13 +318,19 @@
 # -----------------------------------------------------------------------------
 
 - name: Install cloudflared package
-  ansible.builtin.package:
-    name: "{{ cloudflared_package }}"
-    state: present
+  ansible.builtin.import_role:
+    name: base
+    tasks_from: vendor_package.yml
+  vars:
+    base_vendor_list_name: cloudflared
+    base_vendor_packages: ["{{ cloudflared_package }}"]
   when: ansible_os_family in ['Debian', 'RedHat']
-  # ansible.builtin.package delegates to the correct package manager (apt, dnf)
-  # based on ansible_pkg_mgr. This works because both repos provide a package
-  # named "cloudflared".
+  # Both repos provide a package named "cloudflared". The base role's shared
+  # vendor_package.yml installs it according to vendor_packages_update_policy
+  # (latest + daily auto-upgrade, or an exact pinned version that is held)
+  # and registers it in /etc/vendor-packages.d/cloudflared.list — see
+  # "Vendor package updates" in roles/base/README.md . The openSUSE binary
+  # above is not a package; it follows standalone_tools_update_policy instead.
 
 # -----------------------------------------------------------------------------
 # Register the tunnel using the token-based method
@@ -137,16 +360,37 @@
 
 - name: Register cloudflared tunnel via service install (writes systemd unit)
   ansible.builtin.command: >-
-    cloudflared service install {{ vault_cloudflared_tunnel_token }}
+    cloudflared service install --no-update-service {{ vault_cloudflared_tunnel_token }}
   when: not _cloudflared_unit.stat.exists
   no_log: true
   changed_when: true
+  # --no-update-service: without it, `service install` also creates
+  # cloudflared-update.timer, which runs `cloudflared update` daily. On the
+  # openSUSE binary install that self-updater replaces the binary behind the
+  # playbook's back — bypassing standalone_tools_update_policy: pinned and the
+  # checksum verification above. (Package builds on Debian/RHEL refuse to
+  # self-update; they are kept current by the vendor package updater instead.)
+  #
   # no_log: true is required because vault_cloudflared_tunnel_token appears in
   # the command line. The token is sensitive — exposure allows an attacker to
   # impersonate this origin connector and intercept or modify tunnelled traffic.
   #
   # changed_when: true — this task only runs when the unit does not exist, so
   # every execution that reaches this point represents a real state change.
+
+# Hosts registered by an earlier version of this role (without
+# --no-update-service) have the self-update timer installed. Stop it so only
+# the playbook — which verifies checksums and honours the pin — replaces the
+# binary. Harmless where the unit does not exist.
+- name: Disable cloudflared's built-in self-update timer
+  ansible.builtin.systemd:
+    name: cloudflared-update.timer
+    state: stopped
+    enabled: false
+  register: _cloudflared_update_timer
+  failed_when:
+    - _cloudflared_update_timer.failed | default(false)
+    - "'Could not find the requested service' not in (_cloudflared_update_timer.msg | default(''))"
 
 # -----------------------------------------------------------------------------
 # Enable and start the cloudflared daemon

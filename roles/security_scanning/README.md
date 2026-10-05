@@ -26,20 +26,24 @@ Weekly scan, independent of rkhunter. Checks for rootkit-modified binaries, hidd
 
 Weekly full-system scan against a broad signature database updated daily via `freshclam`. Covers Linux ELF malware, web shells, and malicious scripts commonly dropped after server compromise. Scans home directories, web roots, and `/tmp` — the locations attackers most commonly use to stage tools.
 
+### maldet (Linux Malware Detect) — PHP web-shell scanning (opt-in)
+
+Weekly scan aimed at PHP web shells and hosting-specific malware that ClamAV's signatures often miss. **Off by default** (`maldet_enabled: false`) because of how it is distributed; see [maldet: why it is opt-in](#maldet-why-it-is-opt-in).
+
 ### Logwatch — daily log digest
 
 Emails a structured daily summary: SSH login failures and successes, cron outcomes, disk utilisation, package updates, and service events. Arrives before business hours to create a daily situational awareness habit. Anomalies stand out against the established baseline.
 
 ### kube-bench — Kubernetes CIS benchmark (Kubernetes nodes only)
 
-Monthly audit of Kubernetes node configuration against the CIS Kubernetes Benchmark. Checks kubelet, API server, etcd, controller manager, and scheduler settings. Only runs when `container_mode: kubernetes`. Skipped on Compose and bare Docker hosts.
+Monthly audit of Kubernetes node configuration against the CIS Kubernetes Benchmark. Checks kubelet, API server, etcd, controller manager, and scheduler settings. Only runs when `container_mode: kubernetes`. Skipped on Compose and bare Docker hosts. The binary comes from GitHub releases and is checksum-verified; see [kube-bench updates](#kube-bench-updates-auto-or-pinned).
 
 ## Security threats addressed
 
 | Threat | Tool |
 |---|---|
 | Binary replacement by rootkits | AIDE (daily), rkhunter + chkrootkit (weekly) |
-| Web shells dropped into web roots | ClamAV (weekly) |
+| Web shells dropped into web roots | ClamAV (weekly), maldet (weekly, if enabled) |
 | Malware staged in `/tmp` or home directories | ClamAV (weekly) |
 | Configuration drift from CIS baseline | Lynis (monthly), kube-bench (monthly, K8s only) |
 | Attacker changes going unnoticed | AIDE alerts same-day; Logwatch provides daily situational awareness |
@@ -55,8 +59,14 @@ Monthly audit of Kubernetes node configuration against the CIS Kubernetes Benchm
 | `rkhunter_enabled` | Enable rkhunter weekly rootkit scan (default: `true`) |
 | `chkrootkit_enabled` | Enable chkrootkit weekly rootkit scan (default: `true`) |
 | `clamav_enabled` | Enable ClamAV weekly malware scan (default: `true`) |
+| `maldet_enabled` | Install and run maldet in the weekly malware scan (default: `false`, see [maldet: why it is opt-in](#maldet-why-it-is-opt-in)) |
+| `maldet_tarball_url` | Where the maldet tarball is downloaded from (rfxn's moving "current" URL) |
+| `maldet_tarball_sha256` | SHA256 the tarball must match; the install fails when it does not |
 | `logwatch_enabled` | Enable Logwatch daily email digest (default: `true`) |
-| `kube_bench_enabled` | Enable kube-bench monthly K8s audit (default: `true`; only runs when `container_mode: kubernetes`) |
+| `kube_bench_enabled` | Enable kube-bench monthly K8s audit (default: `false`; only runs when `container_mode: kubernetes`) |
+| `standalone_tools_update_policy` | `auto` (default): install the newest kube-bench release on each playbook run, verified against Aqua's published checksums. `pinned`: install exactly `kube_bench_version`. Shared with Trivy, Proton Mail Bridge and cloudflared (openSUSE). |
+| `kube_bench_version` | kube-bench version for pinned mode (and the fallback when GitHub is unreachable on a first install) |
+| `kube_bench_checksum_amd64` / `kube_bench_checksum_arm64` | SHA256 of the `linux_amd64` / `linux_arm64` archive for `kube_bench_version` |
 | `rootkit_scan_minute` | Cron minute for the weekly rootkit scan |
 | `rootkit_scan_hour` | Cron hour for the weekly rootkit scan |
 | `rootkit_scan_dow` | Cron day-of-week for the weekly rootkit scan (0=Sunday) |
@@ -68,6 +78,7 @@ Monthly audit of Kubernetes node configuration against the CIS Kubernetes Benchm
 | AIDE | Daily | Email on changes |
 | rkhunter + chkrootkit | Weekly | Email on findings |
 | ClamAV | Weekly | Email on findings |
+| maldet (opt-in) | Weekly, with ClamAV | Email on findings |
 | Lynis | Monthly (1st) | Log only — no email |
 | kube-bench | Monthly (15th) | Email on findings |
 | Logwatch | Daily | Email digest always |
@@ -138,3 +149,64 @@ Lynis tests several hundred configuration checks derived from the CIS (Center fo
 kube-bench is to Kubernetes what Lynis is to Linux: it checks the configuration of kubelet, the API server, etcd, the controller manager, and the scheduler against the CIS Kubernetes Benchmark. It verifies that insecure defaults have been overridden — anonymous authentication disabled, audit logging enabled, etcd peer TLS enforced, pod security admission configured, and more. Runs monthly on the 15th, separate from the Lynis schedule to spread I/O load.
 
 [Read more 🡽](https://github.com/aquasecurity/kube-bench)
+
+### kube-bench updates: auto or pinned
+
+**kube-bench is downloaded from GitHub releases (Aqua publishes no apt/rpm repository for it), so the archive is verified before it is unpacked and installed.**
+
+A binary that runs as root on a Kubernetes node is a high-value target: the Trivy compromise of March 2026 (see the [sbom_scan README](../sbom_scan/README.md#why-pinned-mode-exists-the-march-2026-trivy-compromise)) came from the same vendor. `standalone_tools_update_policy` in `group_vars/all/advanced.yml` decides which version is installed:
+
+| | `auto` (default) | `pinned` |
+|---|---|---|
+| Version | Newest release, looked up through the GitHub API on **each playbook run** | Exactly `kube_bench_version` |
+| Verified against | `kube-bench_<version>_checksums.txt` , the SHA256 list Aqua publishes as an asset of that release | `kube_bench_checksum_amd64` / `kube_bench_checksum_arm64` , committed in your repository |
+| Newer release | Installed on the next run | Not installed; each run prints a ⚠️ notice |
+| GitHub unreachable | Keeps the installed version (or installs the pinned one, verified, on a fresh host) | Unaffected |
+
+In both modes nothing is installed when the checksum does not match, an installed version that already matches is left alone, and a version newer than the pin is never downgraded automatically. Downloads go to the root-only `/var/cache/standalone-tools` directory instead of world-writable `/tmp` .
+
+Auto mode protects against a tampered or corrupted download, but trusts whatever Aqua publishes: a malicious release uploaded together with a matching checksums file would be installed. Pinned mode closes that gap at the cost of manual bumps.
+
+**Bumping the pin:** read the [kube-bench release notes 🡽](https://github.com/aquasecurity/kube-bench/releases) , then copy both checksums from the release's checksums file:
+
+```bash
+V=0.16.0
+curl -sL "https://github.com/aquasecurity/kube-bench/releases/download/v$V/kube-bench_${V}_checksums.txt" | grep -E 'linux_(amd64|arm64)\.tar\.gz'
+```
+
+Set `kube_bench_version` , `kube_bench_checksum_amd64` and `kube_bench_checksum_arm64` in `group_vars/all/advanced.yml` and re-run with `--tags security_scanning` .
+
+### maldet: why it is opt-in
+
+**maldet is off by default because the only way to install it is to run an unsigned installer script from the vendor as root.**
+
+rfxn publishes maldet as a tarball at a moving URL (`maldetect-current.tar.gz`) with no signature. Earlier versions of this role downloaded whatever that URL served, ran its `install.sh` as root, and turned on maldet's own *code* self-update, which downloads and runs new maldet code as root every day from the same unsigned source. Whoever controls that download (a compromised rfxn server, a hijacked DNS record) would control every host.
+
+When you set `maldet_enabled: true` , the role:
+
+- downloads the tarball and **refuses it unless it matches `maldet_tarball_sha256`** . Because the URL always serves the newest release, the install **fails loudly whenever rfxn publishes a new one**. That is deliberate: it makes you review the new release and bump the checksum on purpose, instead of silently running new root code;
+- switches maldet's code self-update **off** (`autoupdate_version="0"`) and keeps signature updates **on** (`autoupdate_signatures="1"`). Signatures are detection data that maldet matches files against, not code it executes, and stale signatures would make it useless;
+- prints a ⚠️ warning on every run, so the trade-off stays visible.
+
+Enable it only on hosts that serve PHP or user-uploaded content, where ClamAV alone leaves a gap. ClamAV keeps scanning either way, and the weekly scan script skips maldet cleanly when it is disabled or missing.
+
+**Bumping the checksum** (the error message prints the same steps):
+
+```bash
+curl -sLO https://www.rfxn.com/downloads/maldetect-current.tar.gz
+tar tzf maldetect-current.tar.gz | head -1        # version inside
+curl -s https://www.rfxn.com/downloads/maldetect-current.tar.gz.md5 ; md5sum maldetect-current.tar.gz
+sha256sum maldetect-current.tar.gz                # → maldet_tarball_sha256
+```
+
+Compare the MD5 with rfxn's published `.md5` file (on 2026-10-04 rfxn's `.sha256` file was stale and did not match the tarball, so do not rely on it). Re-running the playbook with a new checksum re-runs the installer, which keeps the existing `conf.maldet` .
+
+#### Removing maldet
+
+Setting `maldet_enabled: false` does **not** uninstall a maldet that an earlier run installed. The role switches off its code self-update, stops using it in the weekly scan, and prints a ⚠️ reminder. To remove it:
+
+```bash
+sudo /usr/local/maldetect/uninstall.sh   # asks for confirmation (y)
+```
+
+maldet's own uninstaller stops and removes `maldet.service` , deletes `/usr/local/maldetect*` (including its quarantine), its cron jobs (`/etc/cron.daily/maldet` , `/etc/cron.d/maldet_pub`), the `/usr/local/sbin/maldet` and `lmd` links, and the rfxn signature files it added to ClamAV's database directory. Review the quarantine (`maldet --report list`) first if it has ever found anything.

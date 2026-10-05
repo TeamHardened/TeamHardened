@@ -85,21 +85,165 @@
 # directly from Docker, Inc. rather than waiting for distro packaging.
 # =============================================================================
 
-# The shell task is idempotent via `creates:`. It dearmors the ASCII-armored
-# GPG key into binary format that apt's signed-by= directive expects.
-- name: Add Docker GPG key (Debian/Ubuntu)
-  # set -o pipefail: without it, a failed curl (network error, bad URL) would
-  # be masked by gpg succeeding on empty input, leaving a corrupt keyring.
-  # Requires bash — dash (Debian's /bin/sh) does not support pipefail.
+# -----------------------------------------------------------------------------
+# Repository signing key verification (all distribution families)
+#
+# THREAT: every package from Docker's repository is trusted because it is
+# signed by Docker's GPG key. If we simply download "whatever key is at the
+# URL" and trust it (trust on first download), an attacker who can tamper
+# with that download (compromised web server or CDN, DNS hijack, TLS
+# interception by a malicious proxy) can substitute their own key and then
+# serve malicious "docker-ce" packages that apt/dnf/zypper accept as genuine.
+#
+# DEFENCE: the expected fingerprint of Docker's key is pinned in
+# vars/<Family>.yml (docker_gpg_fingerprints). We download the key to a
+# root-owned staging area, read its primary-key fingerprint(s) with gpg, and
+# fail the play if they differ from the pinned list. Only after that check
+# passes is the key installed where the package manager will trust it, and
+# only then is the repository added. A key that fails verification never
+# reaches the package manager.
+#
+# The comparison is an exact match of the full list of primary keys, not just
+# "the pinned key is present": a tampered file that contains Docker's real key
+# PLUS an extra attacker key would pass a presence check, and apt would then
+# trust both keys.
+# -----------------------------------------------------------------------------
+
+- name: Create staging directory for repository signing keys
+  ansible.builtin.file:
+    path: "{{ docker_gpg_download_path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  check_mode: false
+  # A root-owned directory (not world-writable /tmp) so no local user can
+  # pre-create or swap the staged key file between download and verification.
+  # check_mode: false — creating this empty cache directory is harmless, and
+  # without it get_url below fails in --check mode on a fresh host because
+  # its destination directory does not exist yet.
+
+- name: Download Docker repository signing key to staging area
+  ansible.builtin.get_url:
+    url: "{{ docker_gpg_url }}"
+    dest: "{{ docker_gpg_download_path }}"
+    force: true
+    owner: root
+    group: root
+    mode: "0644"
+  # force: true re-downloads on every run but only reports "changed" when the
+  # content differs. Re-checking each run means a key swapped on the vendor
+  # side after first provisioning is still caught, and a legitimate key
+  # rotation is noticed (the play fails until the new fingerprint is pinned).
+  # The staging file is not trusted by anything — apt/dnf never read it.
+
+- name: Read primary key fingerprints of the downloaded Docker signing key
   ansible.builtin.shell: |
     set -o pipefail
-    install -m 0755 -d /etc/apt/keyrings
-    curl -fsSL {{ docker_gpg_url }} | gpg --dearmor -o {{ docker_gpg_path }}
-    chmod a+r {{ docker_gpg_path }}
+    gpg --batch --show-keys --with-colons --fixed-list-mode {{ docker_gpg_download_path }} \
+      | awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }'
   args:
-    creates: "{{ docker_gpg_path }}"
     executable: /bin/bash
+  register: _docker_gpg_primary_fprs
+  changed_when: false
+  # `gpg --show-keys` only parses the file; it does not import anything into
+  # any keyring. --with-colons gives machine-readable output: each "pub"
+  # (primary key) line is followed by an "fpr" line whose 10th field is the
+  # full 40-hex-character fingerprint. Subkeys ("sub") are ignored on
+  # purpose — a subkey is only trusted if the primary key signed it, so
+  # pinning the primary key covers its subkeys too.
+  # set -o pipefail makes a gpg failure (corrupt/HTML file) fail the task
+  # instead of being hidden by awk succeeding on empty input.
+
+# In --check mode the shell task above is skipped (shell does not run in check
+# mode), so the tasks that depend on its result are skipped as well. Nothing
+# is installed in check mode, so nothing unverified can be trusted.
+- name: Verify Docker signing key matches the pinned fingerprint
+  ansible.builtin.assert:
+    that:
+      - (_docker_gpg_primary_fprs.stdout_lines | map('upper') | sort) == (docker_gpg_fingerprints | map('upper') | sort)
+    fail_msg: >-
+      SECURITY CHECK FAILED: the key downloaded from {{ docker_gpg_url }} has
+      primary key fingerprint(s) {{ _docker_gpg_primary_fprs.stdout_lines }},
+      but roles/docker/vars/{{ ansible_os_family }}.yml pins
+      {{ docker_gpg_fingerprints }}. Nothing has been installed from this
+      repository. Either Docker rotated its signing key, or the download was
+      tampered with (compromised server, DNS hijack or TLS interception) —
+      trusting a substituted key would let an attacker install malicious
+      packages as root. To investigate, run
+      `gpg --show-keys {{ docker_gpg_download_path }}` on this host and compare
+      the fingerprint with the one Docker publishes in its official install
+      documentation. Update docker_gpg_fingerprints only after confirming the
+      new fingerprint from an official Docker source (see
+      roles/docker/README.md, "Repository signing key verification").
+    success_msg: "Docker signing key fingerprint verified: {{ docker_gpg_fingerprints | join(', ') }}"
+  when: _docker_gpg_primary_fprs is not skipped
+
+- name: Ensure apt keyrings directory exists (Debian/Ubuntu)
+  ansible.builtin.file:
+    path: "{{ docker_gpg_path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
   when: ansible_os_family == 'Debian'
+
+- name: Convert verified Docker key to binary keyring format (Debian/Ubuntu)
+  ansible.builtin.command:
+    cmd: gpg --batch --yes --dearmor --output {{ docker_gpg_staging_path }} {{ docker_gpg_download_path }}
+  changed_when: false
+  when:
+    - ansible_os_family == 'Debian'
+    - _docker_gpg_primary_fprs is not skipped
+  # Docker serves an ASCII-armored key; apt's signed-by= expects binary
+  # (.gpg) format. --dearmor is a pure format conversion of the file that was
+  # just verified. The output goes to the staging area first (changed_when:
+  # false — it is an intermediate file); the copy below reports a change only
+  # when the installed keyring actually differs.
+
+- name: Install verified Docker key into apt keyring (Debian/Ubuntu)
+  ansible.builtin.copy:
+    src: "{{ docker_gpg_staging_path }}"
+    dest: "{{ docker_gpg_path }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - ansible_os_family == 'Debian'
+    - _docker_gpg_primary_fprs is not skipped
+  # Copying (rather than `creates:`) means a keyring installed by an older,
+  # unverified run is replaced with the verified key if they differ.
+
+- name: Install verified Docker key for dnf (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.copy:
+    src: "{{ docker_gpg_download_path }}"
+    dest: "{{ docker_gpg_path }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - ansible_os_family == 'RedHat'
+    - _docker_gpg_primary_fprs is not skipped
+  # The repository's gpgkey= points at this LOCAL file (file://...), not at
+  # the vendor URL. Otherwise dnf would fetch and auto-import whatever key the
+  # URL serves the first time it meets a package signed by an unknown key —
+  # exactly the substitution this verification exists to prevent.
+
+- name: Import verified Docker key into the RPM database (RHEL/SUSE)
+  ansible.builtin.rpm_key:
+    key: "{{ docker_gpg_download_path }}"
+    fingerprint: "{{ docker_gpg_fingerprints }}"
+    state: present
+  when:
+    - ansible_os_family in ['RedHat', 'Suse']
+    - _docker_gpg_primary_fprs is not skipped
+  # dnf and zypper trust keys stored in the RPM database. rpm_key's
+  # fingerprint: parameter re-checks the key natively before importing it
+  # (defence in depth on top of the assert above). Pre-importing also means
+  # zypper never needs to auto-import a key from the network (see
+  # auto_import_keys: false below).
 
 # The repo entry pins downloads to Docker's signed repository for this
 # specific distribution and release (e.g. ubuntu/noble). The signed-by=
@@ -123,18 +267,24 @@
     description: "Docker CE Stable — https://download.docker.com/linux/centos"
     baseurl: "https://download.docker.com/linux/centos/$releasever/$basearch/stable"
     gpgcheck: true
-    gpgkey: "{{ docker_gpg_url }}"
+    gpgkey: "file://{{ docker_gpg_path }}"
     enabled: true
   when: ansible_os_family == 'RedHat'
+  # gpgcheck: true — dnf refuses any package not signed by a trusted key.
+  # gpgkey points at the locally verified key file (see above), never a URL.
 
 - name: Add Docker zypper repository (SUSE/openSUSE)
   community.general.zypper_repository:
     name: docker-ce-stable
     repo: "{{ docker_repo_url }}"
     state: present
-    auto_import_keys: true
+    auto_import_keys: false
     runrefresh: true
   when: ansible_os_family == 'Suse'
+  # auto_import_keys: false — the verified Docker key is already in the RPM
+  # database (imported above), so zypper has nothing to import. If the
+  # repository were ever signed by a different, unknown key, zypper fails
+  # instead of silently trusting a key fetched from the network.
 
 # =============================================================================
 # Install container-selinux (SELinux distros only)
@@ -154,12 +304,23 @@
 # Install Docker CE
 # The docker-compose-plugin is installed for all modes (not just compose) to
 # avoid requiring a re-run if container_mode changes later. It is a small package.
+#
+# Installed through the base role's shared vendor_package.yml, which applies
+# vendor_packages_update_policy: "auto" installs the latest release and lets
+# the daily vendor-package-update timer keep it patched; "pinned" installs
+# the exact versions in vendor_package_versions and holds them. Either way
+# the packages are registered in /etc/vendor-packages.d/docker.list . Auto-
+# upgrading the engine is acceptable because daemon.json sets
+# "live-restore": true — containers keep running while dockerd restarts.
 # =============================================================================
 
 - name: Install Docker CE and Compose plugin
-  ansible.builtin.package:
-    name: "{{ docker_packages }}"
-    state: present
+  ansible.builtin.import_role:
+    name: base
+    tasks_from: vendor_package.yml
+  vars:
+    base_vendor_list_name: docker
+    base_vendor_packages: "{{ docker_packages }}"
 
 # =============================================================================
 # Daemon hardening

@@ -8,8 +8,8 @@
 #
 # Images: geerlingguy/docker-*-ansible images are purpose-built for Ansible
 # testing inside Docker. They include Python, systemd, and sudo pre-installed.
-# privileged: true and the cgroup mount are required for systemd to function
-# inside a Docker container (systemd needs /sys/fs/cgroup writable).
+# privileged: true and a private cgroup namespace let systemd run as PID 1
+# inside each container (see the platform comments below).
 #
 # Run from the project root:
 #   molecule test --scenario-name ssh
@@ -30,23 +30,38 @@ platforms:
     image: "geerlingguy/docker-debian12-ansible:latest"
     pre_build_image: true
     privileged: true
-    cgroupns_mode: host
-    command: /lib/systemd/systemd
-    volumes:
-      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
 
   - name: ssh-rockylinux9
     image: "geerlingguy/docker-rockylinux9-ansible:latest"
     pre_build_image: true
     privileged: true
-    cgroupns_mode: host
-    command: /usr/lib/systemd/systemd
-    volumes:
-      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /usr/lib/systemd/systemd'
 
 provisioner:
   name: ansible
   inventory:
+    # Connect as root inside the test containers. ansible.cfg's
+    # remote_user = ansible is right for real servers, but the
+    # geerlingguy/docker-*-ansible images have no `ansible` account, and the
+    # community.docker connection plugin honours remote_user (`docker exec -u`).
+    group_vars:
+      all:
+        ansible_user: root
     host_vars:
       ssh-debian12:
         ansible_python_interpreter: /usr/bin/python3

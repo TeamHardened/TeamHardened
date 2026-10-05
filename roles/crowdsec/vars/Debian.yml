@@ -13,6 +13,26 @@ crowdsec_available: true
 # apt's signed-by= mechanism binds this key to this repository only, so a
 # compromise of CrowdSec's signing key cannot affect other apt sources.
 crowdsec_gpg_url: "https://packagecloud.io/crowdsec/crowdsec/gpgkey"
+# Expected fingerprint of the PRIMARY key in the file at crowdsec_gpg_url.
+# The play fails before the repository is added if the downloaded key does
+# not match exactly (see "Repository signing key verification" in the role
+# README). Vendor fact, not a setting.
+#   uid:     https://packagecloud.io/crowdsec/crowdsec
+#            (https://packagecloud.io/docs#gpg_signing) <support@packagecloud.io>
+#   source:  corroborated by two independent observations that agree:
+#            a live download of the key URL on 2026-10-04 (gpg --show-keys
+#            shows exactly this one primary key), and dnf output quoted in
+#            https://github.com/crowdsecurity/crowdsec/issues/1110 (2021).
+#            CrowdSec does not publish the fingerprint on its own site.
+#   checked: 2026-10-04
+crowdsec_gpg_fingerprints:
+  - 6A89E3C2303A901A889971D3376ED5326E93CD0C
+
+# Root-owned staging file the key is downloaded to and verified in.
+crowdsec_gpg_download_path: /var/cache/repo-signing-keys/crowdsec.asc
+crowdsec_gpg_staging_path: /var/cache/repo-signing-keys/crowdsec.gpg
+
+# Where the verified, dearmored keyring is installed.
 crowdsec_gpg_path: "/usr/share/keyrings/crowdsec-archive-keyring.gpg"
 
 # APT repository line. `ansible_distribution | lower` produces "debian" or "ubuntu";

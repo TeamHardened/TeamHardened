@@ -1,0 +1,522 @@
+#!/bin/bash
+# /usr/local/sbin/vendor-package-update.sh
+# Managed by Ansible (base role) — manual edits will be overwritten.
+#
+# Keeps software installed from VENDOR repositories (Docker, Tailscale,
+# CrowdSec, Falco, cloudflared, Wazuh, ...) patched. The distro's own
+# security updater ignores these packages: unattended-upgrades only trusts the
+# distro -security origin, dnf-automatic only applies packages with a
+# security advisory, and `zypper patch` only applies distro patches. Without
+# this script those root-level, network-facing daemons would stay at their
+# provisioning-day version forever, accumulating unpatched CVEs.
+#
+# Usage: vendor-package-update.sh update|check|report
+#
+#   update  — (run daily by vendor-package-update.timer)
+#             Upgrade ONLY the packages named in /etc/vendor-packages.d/*.list
+#             (policy "auto" only) and /etc/vendor-packages.d/auto/*.list
+#             (always — packages whose own policy is "auto", e.g. Trivy under
+#             standalone_tools_update_policy), and email the admin what
+#             changed (old → new). Errors are emailed.
+#   check   — (run weekly by vendor-package-check.timer)
+#             Email the admin when a newer version exists for a package that
+#             is NOT upgraded automatically: every listed package when the
+#             policy is "pinned", plus the always-pinned packages in
+#             /etc/vendor-packages.d/pinned-always/ (the Wazuh agent, which
+#             must never be newer than the Wazuh manager, and Trivy when
+#             standalone_tools_update_policy is "pinned").
+#   report  — Print the installed versions of all listed packages as YAML
+#             ready to paste into group_vars/all/advanced.yml
+#             (vendor_package_versions). Read-only; safe to run any time.
+#
+# Package lists: one package name per line, '#' starts a comment. Roles drop
+# these files in place; this script never decides on its own what to touch.
+# With no list files at all, every mode is a silent no-op.
+#
+# Testing: set VPU_SENDMAIL_CMD=cat to print the alert email to stdout
+# instead of handing it to the mail system.
+
+# -E: ERR trap also fires inside functions. -e: stop on unhandled errors.
+# -u: unset variables are errors. pipefail: a failure anywhere in a pipeline
+# fails the pipeline (otherwise `false | tee` would look like success).
+set -Eeuo pipefail
+umask 027
+
+# --- Settings rendered by Ansible --------------------------------------------
+POLICY="{{ vendor_packages_update_policy | default('auto') }}"
+PKG_FAMILY="{{ ansible_os_family }}"
+HOST_FQDN="{{ server_hostname }}"
+MAIL_FROM="{{ from_email }}"
+# Empty when no admin has alert_level: all. "root" is then remapped to the
+# security alert address by nullmailer's adminaddr file.
+MAIL_TO="{{ unattended_upgrades_email | default(alert_email_ops | default('')) | default('root', true) }}"
+SUBJECT_PREFIX="{{ alert_email_subject_prefix }}"
+{# Everything below is plain bash; raw stops Jinja from reading bash's ${#array[@]} as a Jinja comment. #}
+{% raw %}
+
+LIST_DIR=/etc/vendor-packages.d
+ALWAYS_PINNED_DIR="$LIST_DIR/pinned-always"
+# Lists whose own policy is "auto", whatever POLICY says (Trivy under
+# standalone_tools_update_policy: auto).
+ALWAYS_AUTO_DIR="$LIST_DIR/auto"
+LOG_FILE=/var/log/vendor-package-update.log
+LOCK_FILE=/run/lock/vendor-package-update.lock
+TAG=vendor-package-update
+
+# sendmail -t reads the recipients from the To: header we write ourselves.
+# This works identically with nullmailer, postfix and exim, unlike mail(1),
+# whose flags differ between the bsd-mailx, s-nail and mailx variants shipped
+# by different distros.
+read -r -a SENDMAIL <<< "${VPU_SENDMAIL_CMD:-/usr/sbin/sendmail -t}"
+
+MODE="${1:-}"
+WORK_DIR=""
+
+log() {
+    # Everything goes to the log file AND stdout (→ the systemd journal).
+    local line
+    line="[$(date -Iseconds)] [$MODE] $*"
+    printf '%s\n' "$line"
+    printf '%s\n' "$line" >> "$LOG_FILE" 2>/dev/null || true
+}
+
+send_mail() {
+    # $1 = subject (without prefix), stdin = body.
+    local subject="$1" rc=0
+    {
+        printf 'From: %s\n' "$MAIL_FROM"
+        printf 'To: %s\n' "$MAIL_TO"
+        printf 'Subject: %s %s\n' "$SUBJECT_PREFIX" "$subject"
+        printf 'Date: %s\n' "$(date -R)"
+        printf 'MIME-Version: 1.0\n'
+        printf 'Content-Type: text/plain; charset=UTF-8\n'
+        printf 'Content-Transfer-Encoding: 8bit\n'
+        # RFC 3834: tells mail servers and vacation responders not to
+        # auto-reply to this automated message.
+        printf 'Auto-Submitted: auto-generated\n'
+        printf '\n'
+        cat
+    } | "${SENDMAIL[@]}" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        log "WARNING: could not hand the alert email to ${SENDMAIL[*]} (exit $rc)"
+    fi
+}
+
+syslog() {
+    # $1 = priority, $2 = one-line summary. The tag is matched by the webhook
+    # role's syslog-ng filter and forwarded by remote syslog (daemon.warning+),
+    # so chat/SIEM channels see the event even if email is down.
+    logger -t "$TAG" -p "daemon.$1" "$SUBJECT_PREFIX $2" || true
+}
+
+fail_alert() {
+    # Report a failure by email + syslog, then exit non-zero so the systemd
+    # unit is marked failed (visible in `systemctl --failed`).
+    local reason="$1" output="${2:-}"
+    trap - ERR
+    log "ERROR: $reason"
+    syslog err "Vendor package $MODE FAILED on $HOST_FQDN: $reason"
+    {
+        printf 'The vendor package %s run on %s failed.\n\n' "$MODE" "$HOST_FQDN"
+        printf 'Reason: %s\n\n' "$reason"
+        if [ -n "$output" ]; then
+            printf 'Last lines of package manager output:\n\n%s\n\n' "$output"
+        fi
+        printf 'Vendor packages on this host may now be OUT OF DATE. Investigate with:\n'
+        printf '  journalctl -u vendor-package-%s.service\n' "$MODE"
+        printf '  less %s\n' "$LOG_FILE"
+        printf 'and re-run manually: sudo %s %s\n' "$0" "$MODE"
+    } | send_mail "Vendor package $MODE FAILED on $HOST_FQDN"
+    exit 1
+}
+
+cleanup() {
+    if [ -n "$WORK_DIR" ]; then
+        rm -rf "$WORK_DIR"
+    fi
+}
+
+# Any command failing that is not explicitly handled below (`|| rc=$?`)
+# lands here, so an unexpected error is never silent.
+trap 'fail_alert "unexpected error (exit $?) at line $LINENO"' ERR
+# systemd sends SIGTERM when TimeoutStartSec is exceeded (e.g. a hung mirror).
+trap 'fail_alert "terminated by signal before completing"' TERM INT
+trap cleanup EXIT
+
+# --- Package list handling ----------------------------------------------------
+
+read_lists() {
+    # Print the unique package names from every *.list file in directory $1.
+    # Names are validated so a corrupted list file can never inject an option
+    # (e.g. a line "--allow-unauthenticated") into the package manager call.
+    local dir="$1" file line name
+    [ -d "$dir" ] || return 0
+    shopt -s nullglob
+    for file in "$dir"/*.list; do
+        while IFS= read -r line || [ -n "$line" ]; do
+            name="${line%%#*}"
+            name="${name//[[:space:]]/}"
+            [ -n "$name" ] || continue
+            if [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9.+_-]*$ ]]; then
+                printf '%s\n' "$name"
+            else
+                log "WARNING: ignoring invalid package name '$name' in $file" >&2
+            fi
+        done < "$file"
+    done | sort -u
+    shopt -u nullglob
+}
+
+# --- Package manager abstraction (Debian / RedHat / Suse) --------------------
+
+installed_version() {
+    # Full installed version (what the package manager shows), or non-zero
+    # exit when the package is not installed. Uninstalled packages are simply
+    # skipped by every mode: a list file left behind by a role that was later
+    # disabled is harmless.
+    local pkg="$1" out
+    case "$PKG_FAMILY" in
+        Debian)
+            # Status-Abbrev is <wanted><state><error>: "ii " normally, "hi "
+            # when held. Only the 2nd letter (i = installed) matters here.
+            out=$(dpkg-query -W -f='${db:Status-Abbrev}|${Version}' "$pkg" 2>/dev/null) || return 1
+            [[ "$out" == ?i* ]] || return 1
+            printf '%s\n' "${out#*|}"
+            ;;
+        *)
+            rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$pkg" 2>/dev/null || return 1
+            ;;
+    esac
+}
+
+upstream_version() {
+    # The vendor's own version number, i.e. the form used in
+    # vendor_package_versions. Debian versions are [epoch:]upstream[-revision]
+    # (e.g. 5:29.8.1-1~debian.12~bookworm → 29.8.1); RPM keeps it separate.
+    local pkg="$1" v
+    case "$PKG_FAMILY" in
+        Debian)
+            v=$(installed_version "$pkg") || return 1
+            v="${v#*:}"
+            [[ "$v" == *-* ]] && v="${v%-*}"
+            printf '%s\n' "$v"
+            ;;
+        *)
+            rpm -q --qf '%{VERSION}\n' "$pkg" 2>/dev/null || return 1
+            ;;
+    esac
+}
+
+HELD_CACHE=""
+load_holds() {
+    # Cache the hold/lock list once per run.
+    case "$PKG_FAMILY" in
+        Debian) HELD_CACHE=$(apt-mark showhold 2>/dev/null || true) ;;
+        RedHat) HELD_CACHE=$(dnf -q versionlock list 2>/dev/null || true) ;;
+        Suse) HELD_CACHE=$(zypper --non-interactive --quiet locks 2>/dev/null || true) ;;
+    esac
+}
+
+is_held() {
+    local pkg="$1" re
+    re="${pkg//./\\.}"
+    re="${re//+/\\+}"
+    case "$PKG_FAMILY" in
+        Debian) grep -qxE "$re" <<< "$HELD_CACHE" ;;
+        # versionlock entries look like "docker-ce-3:29.8.1-1.el9.*"; the
+        # "-<digits>:" anchor keeps docker-ce from matching docker-ce-cli.
+        RedHat) grep -qE "^${re}-[0-9]+:" <<< "$HELD_CACHE" ;;
+        # zypper locks table: "1 | docker-ce | package | (any)"
+        Suse) grep -qE "\|[[:space:]]*${re}[[:space:]]*\|" <<< "$HELD_CACHE" ;;
+    esac
+}
+
+refresh_metadata() {
+    # Fetch current repository metadata so we see the newest vendor releases.
+    # Output is kept for the failure email.
+    local rc=0 out
+    case "$PKG_FAMILY" in
+        # --error-on=any: by default apt-get update exits 0 even when a
+        # repository could not be fetched, which would leave a dead vendor
+        # repo (expired key, moved URL) unnoticed forever. Treat it as failure.
+        Debian) out=$(apt-get -q update --error-on=any -o DPkg::Lock::Timeout=600 2>&1) || rc=$? ;;
+        RedHat) out=$(dnf -q -y makecache 2>&1) || rc=$? ;;
+        Suse) out=$(zypper --non-interactive refresh 2>&1) || rc=$? ;;
+    esac
+    printf '%s\n' "$out" >> "$LOG_FILE"
+    if [ "$rc" -ne 0 ]; then
+        fail_alert "refreshing repository metadata failed (exit $rc)" "$(tail -n 30 <<< "$out")"
+    fi
+}
+
+candidate_version() {
+    # Newest version the repositories offer, IGNORING holds/locks (check mode
+    # must see past the pin to tell you what you are missing).
+    local pkg="$1" out
+    case "$PKG_FAMILY" in
+        Debian)
+            # A dpkg hold does not change apt's candidate, so policy shows it.
+            out=$(apt-cache policy "$pkg" 2>/dev/null | awk '/Candidate:/ {print $2; exit}')
+            [ -n "$out" ] && [ "$out" != "(none)" ] && printf '%s\n' "$out"
+            ;;
+        RedHat)
+            out=$(dnf -q --disableplugin=versionlock repoquery --latest-limit=1 \
+                    --qf '%{version}-%{release}' "$pkg" 2>/dev/null | tail -n 1)
+            [ -n "$out" ] && printf '%s\n' "$out"
+            ;;
+        Suse)
+            # zypper info's "Version" line is the best available edition.
+            out=$(zypper --non-interactive --no-refresh info "$pkg" 2>/dev/null \
+                    | awk -F': *' '/^Version/ {print $2; exit}')
+            [ -n "$out" ] && printf '%s\n' "$out"
+            ;;
+    esac
+}
+
+is_newer() {
+    # True when version $1 is newer than version $2.
+    case "$PKG_FAMILY" in
+        Debian) dpkg --compare-versions "$1" gt "$2" ;;
+        *)
+            # Both strings come from the same repo metadata; anything other
+            # than an identical string or the older of the two (sort -V) is newer.
+            [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]
+            ;;
+    esac
+}
+
+run_upgrade() {
+    # Upgrade exactly the packages given as arguments, nothing else.
+    case "$PKG_FAMILY" in
+        Debian)
+            # --only-upgrade: never install a listed package that is absent.
+            # --no-remove: abort rather than remove any package to satisfy
+            #   dependencies (an unexpected removal is worse than a failure email).
+            # --force-confdef/--force-confold: keep locally modified config
+            #   files (Ansible-managed configs stay as Ansible wrote them)
+            #   instead of stopping at an interactive prompt.
+            # NEEDRESTART_SUSPEND: Ubuntu's needrestart would otherwise also
+            #   restart unrelated services; vendor packages restart their own
+            #   daemons from their maintainer scripts.
+            DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 \
+                apt-get install -y -q --only-upgrade --no-remove \
+                -o DPkg::Lock::Timeout=600 \
+                -o Dpkg::Options::=--force-confdef \
+                -o Dpkg::Options::=--force-confold \
+                "$@"
+            ;;
+        RedHat)
+            dnf -y upgrade "$@"
+            ;;
+        Suse)
+            # ZYPP_LOCK_TIMEOUT: wait for another zypper (e.g. the security
+            # patch timer) instead of failing immediately.
+            ZYPP_LOCK_TIMEOUT=600 zypper --non-interactive update "$@"
+            ;;
+    esac
+}
+
+acquire_lock() {
+    # flock prevents two runs (timer + an admin running it by hand) from
+    # fighting over the package manager.
+    exec 9> "$LOCK_FILE"
+    if ! flock -n 9; then
+        log "another vendor-package-update run is in progress; exiting"
+        exit 0
+    fi
+}
+
+# --- Modes --------------------------------------------------------------------
+
+do_update() {
+    local -a listed=() targets=() held=() changes=()
+    local pkg rc=0 out before after
+    # Packages following the global policy are upgraded only when it is
+    # "auto"; packages in auto/ follow their own "auto" policy.
+    if [ "$POLICY" = "auto" ]; then
+        mapfile -t listed < <({ read_lists "$LIST_DIR"; read_lists "$ALWAYS_AUTO_DIR"; } | sort -u)
+    else
+        log "vendor_packages_update_policy is '$POLICY' — only packages in $ALWAYS_AUTO_DIR are upgraded"
+        mapfile -t listed < <(read_lists "$ALWAYS_AUTO_DIR")
+    fi
+    if [ "${#listed[@]}" -eq 0 ]; then
+        log "no vendor packages to upgrade automatically; nothing to do"
+        return 0
+    fi
+
+    refresh_metadata
+    load_holds
+
+    WORK_DIR=$(mktemp -d)
+    for pkg in "${listed[@]}"; do
+        if ! before=$(installed_version "$pkg"); then
+            continue
+        fi
+        # A held package in "auto" mode means a hold from the previous
+        # "pinned" policy was not released (or an admin held it by hand).
+        # Upgrading it anyway would override a deliberate decision; skipping
+        # it silently would leave it unpatched — so skip and say so loudly.
+        if is_held "$pkg"; then
+            held+=("$pkg")
+            continue
+        fi
+        printf '%s\n' "$before" > "$WORK_DIR/$pkg.before"
+        targets+=("$pkg")
+    done
+
+    if [ "${#held[@]}" -gt 0 ]; then
+        log "WARNING: held/locked, NOT upgraded: ${held[*]}"
+        syslog warning "Vendor packages held and NOT auto-upgraded on $HOST_FQDN: ${held[*]} (re-run the playbook to release pins, or check holds)"
+    fi
+    if [ "${#targets[@]}" -eq 0 ]; then
+        log "no installed, unheld vendor packages to upgrade"
+        return 0
+    fi
+
+    log "upgrading: ${targets[*]}"
+    out=$(run_upgrade "${targets[@]}" 2>&1) || rc=$?
+    printf '%s\n' "$out" >> "$LOG_FILE"
+
+    for pkg in "${targets[@]}"; do
+        before=$(cat "$WORK_DIR/$pkg.before")
+        after=$(installed_version "$pkg" || echo "NOT INSTALLED")
+        if [ "$before" != "$after" ]; then
+            changes+=("  $pkg: $before → $after")
+        fi
+    done
+
+    # Report what did change even if the run failed part-way.
+    if [ "${#changes[@]}" -gt 0 ]; then
+        log "upgraded ${#changes[@]} package(s)"
+        syslog warning "Vendor packages upgraded on $HOST_FQDN: $(printf '%s;' "${changes[@]}" | sed 's/  //g; s/ → / -> /g')"
+        {
+            printf 'The following vendor packages were upgraded automatically on %s:\n\n' "$HOST_FQDN"
+            printf '%s\n' "${changes[@]}"
+            printf '\nThe vendors'"'"' own package scripts restarted the affected daemons.\n'
+            if [ -f "$LIST_DIR/docker.list" ]; then
+                printf 'Docker runs with "live-restore": true, so containers kept running\n'
+                printf 'through any Docker engine restart.\n'
+            fi
+            if [ "${#held[@]}" -gt 0 ]; then
+                printf '\nWARNING — held/locked and NOT upgraded: %s\n' "${held[*]}"
+            fi
+            printf '\nWhy you get this: vendor_packages_update_policy (or, for Trivy,\n'
+            printf 'standalone_tools_update_policy) is "auto".\n'
+            printf 'Details: %s  •  journalctl -u vendor-package-update.service\n' "$LOG_FILE"
+        } | send_mail "Vendor packages upgraded on $HOST_FQDN"
+    else
+        log "all vendor packages already up to date"
+    fi
+
+    if [ "$rc" -ne 0 ]; then
+        fail_alert "package manager exited with status $rc" "$(tail -n 40 <<< "$out")"
+    fi
+}
+
+do_check() {
+    local -a pinned=() always=() lines=()
+    local pkg inst cand note
+    mapfile -t always < <(read_lists "$ALWAYS_PINNED_DIR")
+    if [ "$POLICY" = "pinned" ]; then
+        mapfile -t pinned < <(read_lists "$LIST_DIR")
+    fi
+    if [ "$(( ${#pinned[@]} + ${#always[@]} ))" -eq 0 ]; then
+        log "no pinned vendor packages to check (policy '$POLICY'); nothing to do"
+        return 0
+    fi
+
+    refresh_metadata
+
+    for pkg in "${pinned[@]}" "${always[@]}"; do
+        inst=$(installed_version "$pkg") || continue
+        cand=$(candidate_version "$pkg") || continue
+        if is_newer "$cand" "$inst"; then
+            note=""
+            if printf '%s\n' "${always[@]}" | grep -qxF "$pkg"; then
+                note="   (ALWAYS PINNED — see below)"
+            fi
+            lines+=("  $pkg: installed $inst → available $cand$note")
+        fi
+    done
+
+    if [ "${#lines[@]}" -eq 0 ]; then
+        log "all pinned vendor packages are at the newest available version"
+        return 0
+    fi
+
+    log "updates available for ${#lines[@]} pinned package(s)"
+    syslog warning "Vendor package updates available on $HOST_FQDN: $(printf '%s;' "${lines[@]}" | sed 's/  //g; s/ → / -> /g')"
+    {
+        printf 'Newer versions are available for pinned vendor packages on %s:\n\n' "$HOST_FQDN"
+        printf '%s\n' "${lines[@]}"
+        printf '\nThese packages do NOT upgrade by themselves. Until you act, any security\n'
+        printf 'fix in the newer release is missing from this host. Read the vendor'"'"'s\n'
+        printf 'release notes, then:\n\n'
+        if [ "${#pinned[@]}" -gt 0 ]; then
+            printf 'Pinned packages (vendor_packages_update_policy: pinned):\n'
+            printf '  1. Set the new version in vendor_package_versions (group_vars/all/advanced.yml).\n'
+            printf '  2. Re-run the playbook (or just the role, e.g. --tags docker).\n'
+            printf '     The role unlocks, upgrades and re-locks the package.\n\n'
+        fi
+        if printf '%s\n' "${always[@]}" | grep -qxF wazuh-agent; then
+            printf 'wazuh-agent (always pinned, whatever the policy):\n'
+            printf '  Wazuh agents must never be newer than the Wazuh manager. Upgrade the\n'
+            printf '  MANAGER first, then set wazuh_agent_version to the same version in\n'
+            printf '  group_vars/all/advanced.yml and re-run with --tags wazuh_agent.\n\n'
+        fi
+        if printf '%s\n' "${always[@]}" | grep -qxF trivy; then
+            printf 'trivy (standalone_tools_update_policy: pinned):\n'
+            printf '  Read the release notes and check that the release is not a known-bad\n'
+            printf '  one (see the Trivy incident in roles/sbom_scan/README.md), then set\n'
+            printf '  trivy_version in group_vars/all/advanced.yml and re-run with\n'
+            printf '  --tags sbom_scan.\n\n'
+        fi
+        printf 'Details: %s  •  journalctl -u vendor-package-check.service\n' "$LOG_FILE"
+    } | send_mail "Vendor package updates available on $HOST_FQDN"
+}
+
+do_report() {
+    # Read-only: no lock, no log file, no email.
+    local -a listed=() always=() auto_own=()
+    local pkg v
+    mapfile -t listed < <(read_lists "$LIST_DIR")
+    mapfile -t always < <(read_lists "$ALWAYS_PINNED_DIR")
+    mapfile -t auto_own < <(read_lists "$ALWAYS_AUTO_DIR")
+    printf '# Installed vendor package versions on %s (%s).\n' "$HOST_FQDN" "$(date -I)"
+    printf '# Paste into group_vars/all/advanced.yml to pin every host to these versions.\n'
+    if [ "${#listed[@]}" -eq 0 ]; then
+        printf 'vendor_package_versions: {}\n'
+    else
+        printf 'vendor_package_versions:\n'
+        for pkg in "${listed[@]}"; do
+            if v=$(upstream_version "$pkg"); then
+                printf '  %s: "%s"\n' "$pkg" "$v"
+            else
+                printf '  # %s: not installed on this host\n' "$pkg"
+            fi
+        done
+    fi
+    for pkg in "${always[@]}" "${auto_own[@]}"; do
+        if v=$(upstream_version "$pkg"); then
+            printf '# %s "%s" follows its own role variable, not vendor_package_versions' "$pkg" "$v"
+            if [ "$pkg" = "wazuh-agent" ]; then
+                printf ':\n#   wazuh_agent_version: "%s"   (must equal the Wazuh manager version)' "$v"
+            elif [ "$pkg" = "trivy" ]; then
+                printf ':\n#   trivy_version: "%s"   (used when standalone_tools_update_policy: pinned)' "$v"
+            fi
+            printf '\n'
+        fi
+    done
+}
+
+case "$MODE" in
+    update) acquire_lock; log "starting (policy: $POLICY)"; do_update; log "finished" ;;
+    check) acquire_lock; log "starting (policy: $POLICY)"; do_check; log "finished" ;;
+    report) trap - ERR; do_report ;;
+    *)
+        trap - ERR
+        echo "Usage: $0 update|check|report" >&2
+        exit 2
+        ;;
+esac
+{% endraw %}

@@ -14,7 +14,27 @@
 tailscale_gpg_url: >-
   https://pkgs.tailscale.com/stable/{{ ansible_distribution | lower }}/{{ ansible_distribution_release }}.noarmor.gpg
 
-# Where to write the GPG key. The /usr/share/keyrings/ directory is the
+# Expected fingerprint of the PRIMARY key in the file at tailscale_gpg_url.
+# The play fails before the repository is added if the downloaded key does
+# not match exactly (see "Repository signing key verification" in the role
+# README). Vendor fact, not a setting.
+#   uid:     Tailscale Inc. (Package repository signing key)
+#            <info@tailscale.com>, no expiry
+#   source:  NOT corroborated by an official Tailscale page — Tailscale does
+#            not publish its repository key fingerprint (requested in
+#            https://github.com/tailscale/tailscale/issues/13284). Computed
+#            from the download on 2026-10-04; the same key is served for
+#            Debian, Ubuntu, RHEL 9 and openSUSE Leap 16.0 and signs the live
+#            repository metadata.
+#   checked: 2026-10-04 (corroborated: no)
+tailscale_gpg_fingerprints:
+  - 2596A99EAAB33821893C0A79458CA832957F5868
+
+# Root-owned staging file the key is downloaded to and verified in. Nothing
+# trusts this file; the verified copy is installed at tailscale_gpg_path.
+tailscale_gpg_download_path: /var/cache/repo-signing-keys/tailscale.gpg
+
+# Where to install the verified GPG key. The /usr/share/keyrings/ directory is the
 # Debian-standard location for third-party repository keys. The signed-by=
 # clause in the apt repo entry references this path so apt enforces that all
 # packages from this repo are signed by Tailscale's key.

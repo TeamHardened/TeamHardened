@@ -1,10 +1,32 @@
 ---
 # Package repository configuration for RHEL, Rocky Linux, and AlmaLinux.
 #
-# Trivy's .repo file includes baseurl, gpgkey, and gpgcheck=1. The install
-# task places it directly in /etc/yum.repos.d/ via get_url so we don't need
-# to maintain a separate copy of the repo parameters.
+# The repository is written by ansible.builtin.yum_repository with the same
+# baseurl Aqua Security documents at
+# https://trivy.dev/docs/latest/getting-started/installation/ . Its gpgkey=
+# points at a locally installed key that has been verified against the pinned
+# fingerprint below, never at a URL.
 
-sbom_scan_trivy_rhel_repo_url: https://aquasecurity.github.io/trivy-repo/rpm/trivy.repo
+# $basearch is expanded by dnf at install time (x86_64 or aarch64).
+sbom_scan_trivy_rhel_baseurl: "https://aquasecurity.github.io/trivy-repo/rpm/releases/$basearch/"
+
+# Trivy's RPM signing key (ASCII-armored). Same key as the Debian repository.
+sbom_scan_trivy_gpg_url: https://aquasecurity.github.io/trivy-repo/rpm/public.key
+
+# Expected fingerprint of the PRIMARY key in the file at sbom_scan_trivy_gpg_url.
+# The play fails before the repository is added if the downloaded key does
+# not match exactly (see "Repository signing key verification" in the role
+# README). Vendor fact, not a setting.
+#   uid:     trivy-repo <oss@aquasec.com>, expires 2029-04-15
+#   source:  https://github.com/aquasecurity/trivy/discussions/10549
+#   checked: 2026-10-04
+sbom_scan_trivy_gpg_fingerprints:
+  - 825AD9036F7C850E6A6FED4935B8ACA44FD9CA9F
+
+# Root-owned staging file the key is downloaded to and verified in.
+sbom_scan_trivy_gpg_download_path: /var/cache/repo-signing-keys/trivy.asc
+
+# Where the verified key is installed for the repository's gpgkey=.
+sbom_scan_trivy_gpg_path: /etc/pki/rpm-gpg/RPM-GPG-KEY-trivy
 
 sbom_scan_trivy_package: trivy

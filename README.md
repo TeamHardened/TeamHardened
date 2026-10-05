@@ -31,14 +31,26 @@ Expand (▶) sections below to read what each does and why it matters.
 >
 > | Workstation OS | Commands |
 > |---|---|
-> | **Linux** (Debian/Ubuntu) | `sudo apt install ansible python3 sshpass git` |
-> | **Linux** (Fedora/RHEL) | `sudo dnf install ansible python3 sshpass git` |
-> | **macOS** | `brew install ansible python3 hudochenkov/sshpass/sshpass git` (requires [Homebrew 🡽](https://brew.sh/)) |
-> | **Windows** | Install [WSL 2 🡽](https://learn.microsoft.com/en-us/windows/wsl/install) (Ubuntu), then `sudo apt install ansible python3 sshpass git` inside WSL |
+> | **Linux** (Debian/Ubuntu) | `sudo apt install python3 python3-venv sshpass git` |
+> | **Linux** (Fedora) | `sudo dnf install python3 sshpass git` |
+> | **Linux** (RHEL/Rocky/Alma 9) | `sudo dnf install python3.12 sshpass git` — then use `python3.12` in place of `python3` below |
+> | **macOS** | `brew install python hudochenkov/sshpass/sshpass git` (requires [Homebrew 🡽](https://brew.sh/)) |
+> | **Windows** | Install [WSL 2 🡽](https://learn.microsoft.com/en-us/windows/wsl/install) (Ubuntu), then `sudo apt install python3 python3-venv sshpass git` inside WSL |
 >
-> - **Ansible** and **Python 3** — Ansible is written in Python; both are required on your workstation
+> - **Python 3.12 or newer** — Ansible is written in Python. Check with `python3 --version`; older releases (Ubuntu 22.04's 3.10, for example) are too old for current Ansible.
 > - **sshpass** — needed only for the first run (`-k` flag), which uses password authentication before SSH keys are deployed. Not needed for subsequent runs.
 > - **git** — to clone this repository and manage changes
+>
+> Then, from the cloned repository, install Ansible itself into a **virtual environment** — a private folder (`.venv/`) holding the exact tool versions this playbook is tested with, isolated from anything else on your workstation:
+>
+> ```bash
+> python3 -m venv .venv
+> . .venv/bin/activate                      # run this in each new terminal before using Ansible
+> pip install -r ci/requirements.txt         # exact, tested versions of Ansible and its tools
+> ansible-galaxy collection install -r requirements.yml
+> ```
+>
+> Why not `apt install ansible`? Distribution packages lag behind and differ between releases, and the pinned collections in `requirements.yml` need **ansible-core 2.18 or newer** — Ubuntu 24.04 ships 2.16 and Debian 12 ships 2.14. If you prefer the distribution package anyway, confirm `ansible --version` reports `core 2.18` or newer, then run only the `ansible-galaxy` line above.
 >
 > Ansible runs over SSH from your workstation — it does not need to be installed on the target server. Python 3 is the only prerequisite on the target (pre-installed on all supported distributions).
 
@@ -61,8 +73,8 @@ Expand (▶) sections below to read what each does and why it matters.
 cp vault/secrets.yml.example vault/secrets.yml 
 ansible-vault encrypt vault/secrets.yml
 
-# Install required Ansible collections
-ansible-galaxy collection install -r requirements.yml
+# Activate the Ansible virtual environment (once per terminal — see prerequisites above)
+. .venv/bin/activate
 
 # First run (fresh server, default SSH port 22)
 ansible-playbook playbook.yml -i inventory/hosts.ini -k --ask-vault-pass
@@ -309,9 +321,10 @@ If you are new to server administration or security, this section introduces the
 
 > **An unpatched vulnerability is an open invitation — the time between a CVE being published and a working exploit appearing is measured in hours, not weeks.**
 >
-> Once a CVE (Common Vulnerabilities and Exposures) is publicly disclosed, exploit code often appears within days — sometimes hours. Patching is an active security measure, not optional maintenance, and this playbook automates it at two levels:
+> Once a CVE (Common Vulnerabilities and Exposures) is publicly disclosed, exploit code often appears within days — sometimes hours. Patching is an active security measure, not optional maintenance, and this playbook automates it at three levels:
 >
 > - **Operating system packages.** [Automatic OS security updates](roles/base/README.md#automatic-os-security-updates) applies security advisories daily with email confirmation. Only security packages update automatically — major version changes still require a deliberate decision.
+> - **Vendor packages.** Docker, Tailscale, CrowdSec, Falco, cloudflared and the Wazuh agent come from vendor repositories that the distro updaters ignore. [Vendor package updates](roles/base/README.md#vendor-package-updates) upgrades them daily with an email listing each `old → new` change, or, with `vendor_packages_update_policy: pinned`, holds reviewed versions and emails weekly when newer releases exist. The Wazuh agent is always pinned to the manager's version.
 > - **Container images.** [Weekly SBOM CVE scans](roles/sbom_scan/README.md#weekly-sbom-cve-scan--running-docker-containers) check every running container against distribution-specific vulnerability data, with an [immediate alert for CRITICAL/HIGH findings](roles/sbom_scan/README.md#criticalhigh-cve-immediate-alert) because critical CVEs cannot wait for the weekly digest.
 >
 > Occasionally an update breaks something, but the cost of *not* patching is consistently higher: the 2017 WannaCry ransomware exploited a vulnerability patched two months earlier — every infected system was one that had not applied the update.
@@ -365,7 +378,7 @@ Every hardening measure is documented next to the role that implements it: each 
 
 ### Kernel & system hardening
 
-The [base](roles/base/README.md) role reduces the attack surface before any service is deployed: kernel sysctl hardening that randomizes memory layout and hides kernel internals, network-stack protections against spoofing and floods, removal of insecure protocols and unused services, strong local password rules, and daily automatic security updates. 
+The [base](roles/base/README.md) role reduces the attack surface before any service is deployed: kernel sysctl hardening that randomizes memory layout and hides kernel internals, network-stack protections against spoofing and floods, removal of insecure protocols and unused services, strong local password rules, and daily automatic security updates for both distro and vendor packages. 
 
 ☑ [UTC timezone enforcement](roles/base/README.md#utc-timezone-enforcement)<br>
 ☑ [Insecure protocol removal](roles/base/README.md#insecure-protocol-removal)<br>
@@ -387,7 +400,8 @@ The [base](roles/base/README.md) role reduces the attack surface before any serv
 ☑ [Smurf amplification prevention](roles/base/README.md#smurf-amplification-prevention)<br>
 ☑ [Unused service disabling](roles/base/README.md#unused-service-disabling)<br>
 ☑ [PAM password quality enforcement](roles/base/README.md#pam-password-quality-enforcement)<br>
-☑ [Automatic OS security updates](roles/base/README.md#automatic-os-security-updates)
+☑ [Automatic OS security updates](roles/base/README.md#automatic-os-security-updates)<br>
+☑ [Vendor package updates](roles/base/README.md#vendor-package-updates)
 
 ### SSH hardening
 

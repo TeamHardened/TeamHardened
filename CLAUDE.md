@@ -28,8 +28,13 @@ The playbook is designed to provision any of the following distributions:
 ## Commands
 
 ```bash
-# Install required Ansible collections
-ansible-galaxy collection install -r requirements.yml
+# One-time toolchain setup (Python 3.12+; exact pins in ci/requirements.txt and requirements.yml)
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r ci/requirements.txt
+ansible-galaxy collection install -r requirements.yml     # installs into ./collections
+
+# Activate the toolchain in each new shell before any command below
+. .venv/bin/activate
 
 # First run (fresh server on port 22)
 ansible-playbook playbook.yml -i inventory/hosts.ini -k --ask-vault-pass
@@ -75,7 +80,8 @@ The bootstrap tag covers only the first 4 roles to avoid locking yourself out be
 host/
 ├── playbook.yml          # top-level play, defines role order
 ├── ansible.cfg           # inventory path, remote user, SSH key, pipelining
-├── requirements.yml      # galaxy collections (community.general, community.docker, ansible.posix)
+├── requirements.yml      # galaxy collections, exact pins (community.general, ansible.posix; community.docker for molecule)
+├── ci/requirements.txt   # control-node toolchain, exact pins (ansible-core, ansible-lint, molecule)
 ├── inventory/
 │   └── hosts.ini         # target hosts; ansible_port must match ssh_port in quickstart.yml
 ├── group_vars/

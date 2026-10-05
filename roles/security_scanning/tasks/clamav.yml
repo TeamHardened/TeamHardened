@@ -1,8 +1,8 @@
 ---
 # =============================================================================
-# ClamAV + Linux Malware Detect (maldet/LMD)
+# ClamAV (+ optional Linux Malware Detect, see maldet.yml)
 #
-# Two complementary malware scanners:
+# Two complementary malware scanners (maldet is opt-in, maldet_enabled):
 #
 #   ClamAV    — broad signature database covering known malware families,
 #               Windows malware dropped on Linux servers, and email threats.
@@ -65,77 +65,3 @@
     name: "{{ security_scanning_freshclam_service }}"
     state: started
     enabled: true
-
-# --- Linux Malware Detect (maldet) ---
-
-- name: Check whether maldet is already installed
-  ansible.builtin.stat:
-    path: /usr/local/bin/maldet
-  register: security_scanning_maldet_binary
-
-- name: Download maldet installer
-  ansible.builtin.get_url:
-    url: "https://www.rfxn.com/downloads/maldetect-current.tar.gz"
-    dest: /tmp/maldetect-current.tar.gz
-    mode: "0644"
-  when: not security_scanning_maldet_binary.stat.exists
-
-- name: Extract maldet installer
-  ansible.builtin.unarchive:
-    src: /tmp/maldetect-current.tar.gz
-    dest: /tmp/
-    remote_src: true
-  when: not security_scanning_maldet_binary.stat.exists
-
-- name: Install maldet
-  ansible.builtin.shell: |
-    cd /tmp/maldetect-*/ && bash install.sh
-  args:
-    creates: /usr/local/bin/maldet
-
-- name: Configure maldet — enable email alerts
-  ansible.builtin.lineinfile:
-    path: /usr/local/maldetect/conf.maldet
-    regexp: "^email_alert="
-    line: 'email_alert="1"'
-
-- name: Configure maldet — set alert recipient
-  ansible.builtin.lineinfile:
-    path: /usr/local/maldetect/conf.maldet
-    regexp: "^email_addr="
-    line: 'email_addr="{{ alert_email }}"'
-
-# Suppress alerts when maldet cleans a file successfully — only alert on
-# files that could not be cleaned and require manual review.
-- name: Configure maldet — suppress alerts on successful cleans
-  ansible.builtin.lineinfile:
-    path: /usr/local/maldetect/conf.maldet
-    regexp: "^email_ignore_clean="
-    line: 'email_ignore_clean="1"'
-
-- name: Configure maldet — enable automatic signature updates
-  ansible.builtin.lineinfile:
-    path: /usr/local/maldetect/conf.maldet
-    regexp: "^autoupdate_signatures="
-    line: 'autoupdate_signatures="1"'
-
-- name: Configure maldet — enable automatic version updates
-  ansible.builtin.lineinfile:
-    path: /usr/local/maldetect/conf.maldet
-    regexp: "^autoupdate_version="
-    line: 'autoupdate_version="1"'
-
-- name: Update maldet signatures
-  ansible.builtin.command: maldet --update-sigs
-  changed_when: false
-  failed_when: false # fails gracefully if signatures are already current
-
-- name: Schedule weekly malware scan (cron)
-  ansible.builtin.cron:
-    name: "Weekly malware scan (LMD + ClamAV)"
-    minute: "{{ malware_scan_minute }}"
-    hour: "{{ malware_scan_hour }}"
-    weekday: "{{ malware_scan_dow }}"
-    user: root
-    job: "/usr/local/sbin/weekly-security-scan.sh malware >> /var/log/security-scan.log 2>&1"
-    state: present

@@ -10,7 +10,7 @@ Trivy uses distro-specific OVAL data (Debian Security Tracker, RHEL OVAL, Ubuntu
 
 ## What it installs
 
-- **trivy** — SBOM generator and CVE scanner (Aqua Security)
+- **trivy** — SBOM generator and CVE scanner (Aqua Security), from Aqua's signed apt/rpm repository; kept up to date (or pinned) according to `standalone_tools_update_policy` (see [Trivy updates](#trivy-updates-auto-or-pinned))
 - `/usr/local/sbin/cve-scan.sh` — scan script run by the systemd timer
 - `cve-scan.service` + `cve-scan.timer` — weekly systemd timer unit
 
@@ -66,6 +66,35 @@ All variables are defined in `group_vars/all.yml`.
 | `sbom_scan_severity_digest` | `MEDIUM` | Severity level included in the weekly digest (lower urgency, same email) |
 | `sbom_scan_dir` | `/var/lib/sbom` | Directory on each managed host where SBOMs are written |
 | `sbom_scan_schedule` | `Mon *-*-* 07:00:00` | systemd OnCalendar expression for the weekly scan timer |
+| `standalone_tools_update_policy` | `auto` | `auto`: Trivy is upgraded daily and each upgrade is emailed. `pinned`: exactly `trivy_version` is installed and held. Shared with kube-bench, Proton Mail Bridge and cloudflared (openSUSE). Defined in `group_vars/all/advanced.yml` . |
+| `trivy_version` | `"0.75.0"` | Trivy version installed and held when `standalone_tools_update_policy: pinned` (ignored in `auto`). Always quoted. |
+
+## Trivy updates: auto or pinned
+
+Trivy is a scanner that runs weekly **as root** and reads every package and container on the host, so a compromised Trivy is as dangerous as a compromised daemon. Which Trivy version runs is set by `standalone_tools_update_policy` in `group_vars/all/advanced.yml` (independent of `vendor_packages_update_policy`, which governs Docker, Tailscale and the other vendor daemons).
+
+| | `auto` (default) | `pinned` |
+|---|---|---|
+| Install | Latest version from Aqua's repository | Exactly `trivy_version`, then held (`apt-mark hold` / `dnf versionlock` / `zypper addlock`) |
+| Afterwards | Upgraded **daily** by `vendor-package-update.timer`; every upgrade is emailed (old → new version) | Never upgraded; the weekly `vendor-package-check.timer` emails you when a newer version exists |
+| Registered in | `/etc/vendor-packages.d/auto/sbom_scan.list` | `/etc/vendor-packages.d/pinned-always/sbom_scan.list` |
+| Protects against | Trivy's own CVEs staying unpatched | A malicious or broken release reaching the host before you have reviewed it |
+
+Both modes reuse the base role's shared pin/hold logic (`roles/base/tasks/vendor_package.yml`, see "Vendor package updates" in the [base role README](../base/README.md)). Switching modes on the next playbook run moves the list file and adds or releases the hold.
+
+### Why pinned mode exists: the March 2026 Trivy compromise
+
+On 2026-03-19 attackers with stolen credentials pushed a malicious **Trivy v0.69.4** through Aqua Security's own release pipeline. It was distributed through Trivy's regular channels, including the deb/rpm repository this role uses, and Docker Hub images 0.69.5 and 0.69.6 were poisoned afterwards ([CVE-2026-33634 / GHSA-69fq-xp46-6x23 🡽](https://github.com/advisories/GHSA-69fq-xp46-6x23) ; [Aqua incident write-up 🡽](https://github.com/aquasecurity/trivy/discussions/10425)). The packages were signed with Aqua's real key, so the [repository signing key verification](#repository-signing-key-verification) below could not stop them: signature checks prove a package came from the vendor, not that the vendor was uncompromised. A host on `auto` that upgraded during that window ran attacker code as root; a host on `pinned` did not move until an admin bumped the pin.
+
+**Never pin 0.69.4.** The default pin, `0.75.0`, was the newest release on 2026-10-04 (published 2026-10-01).
+
+### Bumping the Trivy pin
+
+1. Read the [Trivy release notes 🡽](https://github.com/aquasecurity/trivy/releases) and check that the release has been out for a while without incident reports.
+2. Check which version Aqua's repository offers: `apt-cache policy trivy` (Debian/Ubuntu), `dnf list --showduplicates trivy` (RHEL), or `zypper search -s trivy` (openSUSE).
+3. Set `trivy_version: "<version>"` in `group_vars/all/advanced.yml` and run `ansible-playbook playbook.yml --tags sbom_scan --ask-vault-pass` . The role releases the hold, upgrades, and holds again. No checksum is needed: the repository is GPG-verified.
+
+> ⚠️ **Aqua's repository keeps only the newest Trivy release.** An older pin keeps working on hosts that already have it, but a **new** host cannot install it; the play stops with "not offered by the configured repository" (apt) or "No package trivy-<version> available" (dnf). Bump the pin to the current release (after reviewing it) to provision new hosts. Downgrades are refused on purpose.
 
 ## Checking scan status
 
@@ -107,6 +136,20 @@ The `security_scanning` role uses behavioural tools (AIDE, rkhunter, ClamAV) tha
 Trivy communicates with its CVE database mirrors over HTTPS using the system TLS library. No post-quantum specific concerns apply to this role's own operation. For PQC status of the packages that trivy scans, see `PQC_ROADMAP.md`.
 
 ## Security measures in detail
+
+### Repository signing key verification
+
+**Pins the fingerprint of Aqua Security's package signing key and stops the play if the downloaded key does not match.**
+
+Every package from the Trivy repository is trusted because it is signed with Aqua Security's GPG key. Downloading that key and trusting whatever arrives ("trust on first download") means anyone who can tamper with the download (a compromised web server or CDN, a DNS hijack, a TLS-intercepting proxy) could substitute their own key and push malicious packages that install as root. This role downloads the key to `/var/cache/repo-signing-keys/trivy.asc` , checks that its primary-key fingerprint(s) exactly match `sbom_scan_trivy_gpg_fingerprints` in `vars/<Family>.yml` , and only then installs it (the apt keyring at `/usr/share/keyrings/trivy-archive-keyring.gpg` , or `/etc/pki/rpm-gpg/RPM-GPG-KEY-trivy` plus the RPM database on RHEL (the RPM database only on openSUSE)) and adds the repository. The match is exact, so a key file with an extra key appended also fails. RHEL repositories point `gpgkey=` at the verified local file rather than a URL, so dnf never imports a key straight from the network, and zypper is told not to auto-import keys.
+
+| Family | Pinned fingerprint | Key | Corroborated by |
+|---|---|---|---|
+| All families | `825A D903 6F7C 850E 6A6F ED49 35B8 ACA4 4FD9 CA9F` | trivy-repo <oss@aquasec.com>, expires 2029-04-15 | [Aqua Security key-rotation announcement 🡽](https://github.com/aquasecurity/trivy/discussions/10549) |
+
+On RHEL the repository is now written by `yum_repository` instead of downloading Aqua's `.repo` file (a downloaded `.repo` file is itself unverified, and the old URL no longer exists).
+
+**If the vendor rotates its key,** the play stops with a `SECURITY CHECK FAILED` message before anything is installed. Do not copy the new fingerprint from the error message, since that is exactly what an attacker would want. Inspect the downloaded key with `gpg --show-keys /var/cache/repo-signing-keys/trivy.asc` , confirm the fingerprint against Aqua Security's announcements in the [Trivy GitHub discussions 🡽](https://github.com/aquasecurity/trivy/discussions) , then update `sbom_scan_trivy_gpg_fingerprints` in each affected `vars/<Family>.yml` file.
 
 ### Weekly SBOM CVE scan — running Docker containers
 

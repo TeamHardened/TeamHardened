@@ -144,7 +144,26 @@ sudo semodule -i crowdsec-local.pp
 
 The LAPI binds to `127.0.0.1:8080` (loopback only). Port 8080 is included in SELinux's `http_port_t` set by default, so no `semanage port` command is needed.
 
+## Package updates
+
+CrowdSec (`crowdsec` and `crowdsec-firewall-bouncer-iptables`) is installed from CrowdSec's own repository, which the distro's automatic security updates never touch. The role therefore registers both packages in `/etc/vendor-packages.d/crowdsec.list` , and the base role's [vendor package update mechanism](../base/README.md#10-vendor-package-updates) keeps them patched according to `vendor_packages_update_policy` : by default (`auto`) they are upgraded daily and you get an email listing `old → new`; with `pinned` they are installed at the exact version in `vendor_package_versions` , held, and a weekly email tells you when a newer release exists. The linked section explains how to pin a fleet and how to bump a pin.
+
 ## Security measures in detail
+
+### Repository signing key verification
+
+**Pins the fingerprint of CrowdSec's package signing key (hosted on packagecloud.io) and stops the play if the downloaded key does not match.**
+
+Every package from the CrowdSec repository is trusted because it is signed with CrowdSec's GPG key. Downloading that key and trusting whatever arrives ("trust on first download") means anyone who can tamper with the download (a compromised web server or CDN, a DNS hijack, a TLS-intercepting proxy) could substitute their own key and push malicious packages that install as root. This role downloads the key to `/var/cache/repo-signing-keys/crowdsec.asc` , checks that its primary-key fingerprint(s) exactly match `crowdsec_gpg_fingerprints` in `vars/<Family>.yml` , and only then installs it (the apt keyring at `/usr/share/keyrings/crowdsec-archive-keyring.gpg` , or `/etc/pki/rpm-gpg/RPM-GPG-KEY-crowdsec` plus the RPM database on RHEL) and adds the repository. The match is exact, so a key file with an extra key appended also fails. RHEL repositories point `gpgkey=` at the verified local file rather than a URL, so dnf never imports a key straight from the network.
+
+| Family | Pinned fingerprint | Key | Corroborated by |
+|---|---|---|---|
+| Debian / Ubuntu, RHEL / Rocky / Alma | `6A89 E3C2 303A 901A 8899 71D3 376E D532 6E93 CD0C` | packagecloud.io signing key for crowdsec/crowdsec, no expiry | live download on 2026-10-04 plus `dnf` output quoted in [CrowdSec issue #1110 🡽](https://github.com/crowdsecurity/crowdsec/issues/1110) (CrowdSec does not publish it) |
+| RHEL / Rocky / Alma | `9082 D8CA CBBE B0DA B218 BAB0 4C3D 386C 3CDF 0DB4` | Crowdsec Rpm Archive, expires 2027-05-12 | live download on 2026-10-04; matches the RPM key in the same issue and the signatures on the current el9 packages |
+
+On RHEL the packages themselves are signed by the second key ("Crowdsec Rpm Archive"), not by the packagecloud key, so the role verifies, installs and imports both, and the repository's `gpgkey=` lists both local files. packagecloud's generated `.repo` file also lists a third key ("Crowdsec Team", `C822EDD6B39954A1`). It expired on 2025-05-10 and signs no current package, so this role deliberately does not trust it. The RPM archive key expires on 2027-05-12: if CrowdSec extends it, the fingerprint stays the same and nothing needs changing, but if CrowdSec replaces it, the play stops until the new fingerprint is verified and pinned in `crowdsec_rpm_gpg_fingerprints` .
+
+**If the vendor rotates its key,** the play stops with a `SECURITY CHECK FAILED` message before anything is installed. Do not copy the new fingerprint from the error message, since that is exactly what an attacker would want. Inspect the downloaded key with `gpg --show-keys /var/cache/repo-signing-keys/crowdsec.asc` , confirm the fingerprint against [CrowdSec's Linux install docs 🡽](https://docs.crowdsec.net/u/getting_started/installation/linux/) , then update `crowdsec_gpg_fingerprints` (or `crowdsec_rpm_gpg_fingerprints` for the RHEL package key, staged at `/var/cache/repo-signing-keys/crowdsec-rpm.asc`) in each affected `vars/<Family>.yml` file.
 
 ### CrowdSec collaborative IDS with firewall bouncer
 

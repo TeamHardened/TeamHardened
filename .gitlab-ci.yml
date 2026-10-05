@@ -47,6 +47,17 @@
 #   4. Auto-cancel redundant pipelines — enable in Settings -> CI/CD ->
 #      General pipelines -> Auto-cancel redundant pipelines, to replicate
 #      GitHub's concurrency/cancel-in-progress behavior for Packer builds.
+#
+# SUPPLY-CHAIN PINNING:
+#   Every `image:` (and the Packer download version) is an exact release tag,
+#   never `latest` or a floating tag like :1.11, so a new upstream push can't
+#   silently change what runs here. In March 2026 attackers published
+#   malicious Trivy images as 0.69.4-0.69.6 and `latest` (CVE-2026-33634);
+#   never use those. GitLab has no Dependabot: bump these tags by hand after
+#   reading the release notes (Renovate can automate it). A tag can still be
+#   republished with new content, so ci/check-image-digests.sh records each
+#   tag's digest in ci/image-digests.lock and fails loudly when one changes.
+#   Update that lockfile in the same commit whenever you bump a tag here.
 # =============================================================================
 
 # ---------------------------------------------------------------------------
@@ -66,7 +77,7 @@ stages:
 # Default settings applied to all jobs unless overridden.
 # ---------------------------------------------------------------------------
 default:
-  image: python:3-slim
+  image: python:3.14.8-slim
 
 # ---------------------------------------------------------------------------
 # Global pip cache — shared across all jobs that install Python packages.
@@ -105,7 +116,7 @@ ansible-lint:
   variables:
     PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
   before_script:
-    - pip install ansible ansible-lint
+    - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml
   script:
     - ansible-lint
@@ -126,7 +137,7 @@ yamllint:
   variables:
     PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
   before_script:
-    - pip install yamllint
+    - pip install -r ci/requirements.txt
   script:
     - yamllint .
   rules:
@@ -143,9 +154,11 @@ yamllint:
 # ---------------------------------------------------------------------------
 shellcheck:
   stage: lint
-  image: ubuntu:latest
-  before_script:
-    - apt-get update && apt-get install -y shellcheck
+  # The upstream shellcheck image (same as bitbucket-pipelines.yml), pinned to
+  # an exact release. It replaces the floating `ubuntu` "latest" tag plus
+  # `apt-get install shellcheck`, which pulled whatever Ubuntu and shellcheck
+  # versions were current that day.
+  image: koalaman/shellcheck-alpine:v0.11.0
   script:
     - shellcheck packer/scripts/*.sh
   rules:
@@ -169,7 +182,7 @@ shellcheck:
 # ---------------------------------------------------------------------------
 packer-validate:
   stage: lint
-  image: hashicorp/packer:1.11
+  image: hashicorp/packer:1.16.1
   script:
     # Linode
     - packer init packer/builds/linode.pkr.hcl
@@ -207,7 +220,7 @@ packer-validate:
 gitleaks:
   stage: lint
   image:
-    name: zricethezav/gitleaks:latest
+    name: zricethezav/gitleaks:v8.30.1
     entrypoint: [""]
   variables:
     # Full history required: gitleaks scans all commits, not just HEAD.
@@ -276,7 +289,7 @@ conflict-check:
 # ---------------------------------------------------------------------------
 packer-fmt-check:
   stage: validate
-  image: hashicorp/packer:1.11
+  image: hashicorp/packer:1.16.1
   script:
     - packer fmt --check --diff packer/
     # --check: exit non-zero if any file needs formatting (CI gate)
@@ -320,7 +333,7 @@ packer-fmt-check:
 # ---------------------------------------------------------------------------
 molecule:
   stage: test
-  image: python:3-slim
+  image: python:3.14.8-slim
   <<: *pip-cache
   variables:
     PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
@@ -330,12 +343,13 @@ molecule:
   services:
     # Molecule needs a Docker daemon to create test containers.
     # GitLab CI provides this via the Docker-in-Docker service.
-    - docker:dind
+    # Exact release, not the floating `dind` tag (see SUPPLY-CHAIN PINNING).
+    - docker:29.8.2-dind
   parallel:
     matrix:
       - ROLE: [ssh, firewall]
   before_script:
-    - pip install ansible molecule "molecule-plugins[docker]" docker
+    - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml
   script:
     # working directory set to the molecule scenario dir for each role.
@@ -392,12 +406,12 @@ molecule:
 trivy-scan:
   stage: scan
   image:
-    name: aquasec/trivy:latest
+    name: aquasec/trivy:0.75.0
     entrypoint: [""]
   parallel:
     matrix:
       - IMAGE:
-          - "bunkerity/bunkerweb:1.6"
+          - "bunkerity/bunkerweb:1.6.15"
           # Add additional images here as more features use managed containers.
           # Format: "registry/image:tag" — use pinned tags for reproducibility.
   script:
@@ -442,7 +456,7 @@ ansible-collections-audit:
   variables:
     PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
   before_script:
-    - pip install ansible pyyaml
+    - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml
   script:
     - |
@@ -538,7 +552,7 @@ ansible-collections-audit:
 # ---------------------------------------------------------------------------
 build-linode:
   stage: build
-  image: python:3-slim
+  image: python:3.14.8-slim
   <<: *pip-cache
   interruptible: true
   variables:
@@ -546,11 +560,11 @@ build-linode:
   before_script:
     # Install Packer
     - apt-get update && apt-get install -y wget unzip
-    - wget -q https://releases.hashicorp.com/packer/1.11.2/packer_1.11.2_linux_amd64.zip
-    - unzip packer_1.11.2_linux_amd64.zip -d /usr/local/bin/
-    - rm packer_1.11.2_linux_amd64.zip
+    - wget -q https://releases.hashicorp.com/packer/1.16.1/packer_1.16.1_linux_amd64.zip
+    - unzip packer_1.16.1_linux_amd64.zip -d /usr/local/bin/
+    - rm packer_1.16.1_linux_amd64.zip
     # Install Ansible
-    - pip install ansible
+    - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml
   script:
     - packer init packer/builds/linode.pkr.hcl
@@ -580,7 +594,7 @@ build-linode:
 # ---------------------------------------------------------------------------
 build-hetzner:
   stage: build
-  image: python:3-slim
+  image: python:3.14.8-slim
   <<: *pip-cache
   interruptible: true
   variables:
@@ -588,11 +602,11 @@ build-hetzner:
   before_script:
     # Install Packer
     - apt-get update && apt-get install -y wget unzip
-    - wget -q https://releases.hashicorp.com/packer/1.11.2/packer_1.11.2_linux_amd64.zip
-    - unzip packer_1.11.2_linux_amd64.zip -d /usr/local/bin/
-    - rm packer_1.11.2_linux_amd64.zip
+    - wget -q https://releases.hashicorp.com/packer/1.16.1/packer_1.16.1_linux_amd64.zip
+    - unzip packer_1.16.1_linux_amd64.zip -d /usr/local/bin/
+    - rm packer_1.16.1_linux_amd64.zip
     # Install Ansible
-    - pip install ansible
+    - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml
   script:
     - packer init packer/builds/hetzner.pkr.hcl

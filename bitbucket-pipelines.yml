@@ -49,6 +49,14 @@
 #
 #   3. Enable Pipelines (Repository settings → Pipelines → Settings → Enable)
 #
+# SUPPLY-CHAIN PINNING:
+#   Every `image:` (and PACKER_VERSION) is an exact release tag, never `latest`
+#   or a floating tag like :1.11, so a new upstream push can't silently change
+#   what runs here. In March 2026 attackers published malicious Trivy images as
+#   0.69.4-0.69.6 and `latest` (CVE-2026-33634); never use those. Bitbucket has
+#   no built-in Dependabot: bump these tags by hand after reading the release
+#   notes (Renovate can automate it, since it parses bitbucket-pipelines.yml).
+#
 # =============================================================================
 
 definitions:
@@ -90,11 +98,11 @@ pipelines:
     # -----------------------------------------------------------------------
     - step:
         name: ansible-lint (safety profile)
-        image: python:3.12-slim
+        image: python:3.14.8-slim
         caches:
           - pip
         script:
-          - pip install ansible ansible-lint
+          - pip install -r ci/requirements.txt
           - ansible-galaxy collection install -r requirements.yml
           - ansible-lint
 
@@ -107,11 +115,11 @@ pipelines:
     # -----------------------------------------------------------------------
     - step:
         name: yamllint
-        image: python:3.12-slim
+        image: python:3.14.8-slim
         caches:
           - pip
         script:
-          - pip install yamllint
+          - pip install -r ci/requirements.txt
           - yamllint .
 
     # -----------------------------------------------------------------------
@@ -125,7 +133,7 @@ pipelines:
     # -----------------------------------------------------------------------
     - step:
         name: shellcheck (packer scripts)
-        image: koalaman/shellcheck-alpine:latest
+        image: koalaman/shellcheck-alpine:v0.11.0
         script:
           - shellcheck packer/scripts/*.sh
 
@@ -147,37 +155,37 @@ pipelines:
     - parallel:
         - step:
             name: packer validate — Linode
-            image: hashicorp/packer:1.11
+            image: hashicorp/packer:1.16.1
             script:
               - packer init packer/builds/linode.pkr.hcl
               - packer validate -var "linode_token=ci-placeholder" -var "os_family=debian" packer/builds/linode.pkr.hcl
         - step:
             name: packer validate — Hetzner
-            image: hashicorp/packer:1.11
+            image: hashicorp/packer:1.16.1
             script:
               - packer init packer/builds/hetzner.pkr.hcl
               - packer validate -var "hcloud_token=ci-placeholder" -var "os_family=debian" packer/builds/hetzner.pkr.hcl
         - step:
             name: packer validate — Proxmox
-            image: hashicorp/packer:1.11
+            image: hashicorp/packer:1.16.1
             script:
               - packer init packer/builds/proxmox.pkr.hcl
               - packer validate -var "proxmox_password=ci-placeholder" -var "os_family=debian" packer/builds/proxmox.pkr.hcl
         - step:
             name: packer validate — vSphere
-            image: hashicorp/packer:1.11
+            image: hashicorp/packer:1.16.1
             script:
               - packer init packer/builds/vsphere.pkr.hcl
               - packer validate -var "vsphere_password=ci-placeholder" -var "os_family=debian" packer/builds/vsphere.pkr.hcl
         - step:
             name: packer validate — VirtualBox
-            image: hashicorp/packer:1.11
+            image: hashicorp/packer:1.16.1
             script:
               - packer init packer/builds/virtualbox.pkr.hcl
               - packer validate -var "os_family=debian" packer/builds/virtualbox.pkr.hcl
         - step:
             name: packer validate — Hyper-V
-            image: hashicorp/packer:1.11
+            image: hashicorp/packer:1.16.1
             script:
               - packer init packer/builds/hyperv.pkr.hcl
               - packer validate -var "os_family=debian" packer/builds/hyperv.pkr.hcl
@@ -195,7 +203,7 @@ pipelines:
     # -----------------------------------------------------------------------
     - step:
         name: gitleaks secret scan
-        image: zricethezav/gitleaks:latest
+        image: zricethezav/gitleaks:v8.30.1
         clone:
           depth: full
         script:
@@ -226,7 +234,7 @@ pipelines:
     # -----------------------------------------------------------------------
     - step:
         name: Configuration conflict check
-        image: python:3.12-slim
+        image: python:3.14.8-slim
         caches:
           - pip
         condition:
@@ -253,7 +261,7 @@ pipelines:
     # -----------------------------------------------------------------------
     - step:
         name: packer fmt check
-        image: hashicorp/packer:1.11
+        image: hashicorp/packer:1.16.1
         condition:
           changesets:
             includePaths:
@@ -291,14 +299,14 @@ pipelines:
     - parallel:
         - step:
             name: "Molecule: ssh"
-            image: python:3.12-slim
+            image: python:3.14.8-slim
             caches:
               - pip
               - docker
             services:
               - docker
             script:
-              - pip install ansible molecule "molecule-plugins[docker]" docker
+              - pip install -r ci/requirements.txt
               - ansible-galaxy collection install -r requirements.yml
               - cd molecule/ssh
               - >-
@@ -311,14 +319,14 @@ pipelines:
 
         - step:
             name: "Molecule: firewall"
-            image: python:3.12-slim
+            image: python:3.14.8-slim
             caches:
               - pip
               - docker
             services:
               - docker
             script:
-              - pip install ansible molecule "molecule-plugins[docker]" docker
+              - pip install -r ci/requirements.txt
               - ansible-galaxy collection install -r requirements.yml
               - cd molecule/firewall
               - >-
@@ -352,7 +360,7 @@ pipelines:
       # =====================================================================
 
       # ---------------------------------------------------------------------
-      # Trivy CVE scan: bunkerity/bunkerweb:1.6
+      # Trivy CVE scan: bunkerity/bunkerweb:1.6.15
       #
       # Scans pinned container images used by this playbook for CRITICAL and
       # HIGH severity CVEs using Aqua Security's Trivy scanner.
@@ -362,8 +370,8 @@ pipelines:
       # pipeline artifact for review.
       # ---------------------------------------------------------------------
       - step:
-          name: "Trivy CVE scan: bunkerity/bunkerweb:1.6"
-          image: aquasec/trivy:latest
+          name: "Trivy CVE scan: bunkerity/bunkerweb:1.6.15"
+          image: aquasec/trivy:0.75.0
           condition:
             changesets:
               includePaths:
@@ -379,7 +387,7 @@ pipelines:
             # NOTE: GitHub Actions uploads SARIF to the Security tab for
             # centralised visibility. Bitbucket does not have a SARIF
             # equivalent, so results are saved as a plain text table artifact.
-            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-results.txt bunkerity/bunkerweb:1.6
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-results.txt bunkerity/bunkerweb:1.6.15
             - cat trivy-results.txt
           artifacts:
             - trivy-results.txt
@@ -397,7 +405,7 @@ pipelines:
       # ---------------------------------------------------------------------
       - step:
           name: Ansible collections version audit
-          image: python:3.12-slim
+          image: python:3.14.8-slim
           caches:
             - pip
           condition:
@@ -406,7 +414,7 @@ pipelines:
                 - "requirements.yml"
                 - "roles/bunkerweb/**"
           script:
-            - pip install ansible pyyaml
+            - pip install -r ci/requirements.txt
             - ansible-galaxy collection install -r requirements.yml
             - |
               echo "=== Installed Ansible Galaxy collections ==="
@@ -489,22 +497,36 @@ pipelines:
     #   This replaces GitHub Actions' `on: schedule: cron: '0 6 * * 1'`
     # =========================================================================
     security-scan-scheduled:
+      # Image digest watch: fails if any pinned CI image tag now points to a
+      # different sha256 digest than the one approved in ci/image-digests.lock
+      # (a silently republished tag, the Trivy CVE-2026-33634 technique).
+      # Runs first so a tampered image is flagged before Trivy scans it. A
+      # failed scheduled pipeline triggers Bitbucket's failure email. Respond
+      # as described under "Image digest watch" in ci/README.md .
       - step:
-          name: "Trivy CVE scan: bunkerity/bunkerweb:1.6"
-          image: aquasec/trivy:latest
+          name: Image digest watch
+          image: python:3.14.8-slim
           script:
-            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-results.txt bunkerity/bunkerweb:1.6
+            # The slim image has no curl; Debian packages are signature-checked by apt.
+            - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
+            - ci/check-image-digests.sh check
+
+      - step:
+          name: "Trivy CVE scan: bunkerity/bunkerweb:1.6.15"
+          image: aquasec/trivy:0.75.0
+          script:
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-results.txt bunkerity/bunkerweb:1.6.15
             - cat trivy-results.txt
           artifacts:
             - trivy-results.txt
 
       - step:
           name: Ansible collections version audit
-          image: python:3.12-slim
+          image: python:3.14.8-slim
           caches:
             - pip
           script:
-            - pip install ansible pyyaml
+            - pip install -r ci/requirements.txt
             - ansible-galaxy collection install -r requirements.yml
             - |
               echo "=== Installed Ansible Galaxy collections ==="
@@ -575,20 +597,20 @@ pipelines:
     packer-build-linode:
       - step:
           name: Build Linode image
-          image: python:3.12-slim
+          image: python:3.14.8-slim
           caches:
             - pip
           script:
             # Install Packer — Bitbucket does not have a setup-packer action
             - apt-get update && apt-get install -y curl unzip
-            - export PACKER_VERSION="1.11.2"
+            - export PACKER_VERSION="1.16.1"
             - curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip" -o /tmp/packer.zip
             - unzip -o /tmp/packer.zip -d /usr/local/bin/
             - packer version
 
             # Install Ansible and Galaxy collections (required by Packer's
             # ansible provisioner to run the playbook inside the build VM)
-            - pip install ansible
+            - pip install -r ci/requirements.txt
             - ansible-galaxy collection install -r requirements.yml
 
             # Packer init downloads the Linode plugin
@@ -605,19 +627,19 @@ pipelines:
     packer-build-hetzner:
       - step:
           name: Build Hetzner snapshot
-          image: python:3.12-slim
+          image: python:3.14.8-slim
           caches:
             - pip
           script:
             # Install Packer
             - apt-get update && apt-get install -y curl unzip
-            - export PACKER_VERSION="1.11.2"
+            - export PACKER_VERSION="1.16.1"
             - curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip" -o /tmp/packer.zip
             - unzip -o /tmp/packer.zip -d /usr/local/bin/
             - packer version
 
             # Install Ansible and Galaxy collections
-            - pip install ansible
+            - pip install -r ci/requirements.txt
             - ansible-galaxy collection install -r requirements.yml
 
             # Packer init downloads the Hetzner plugin
@@ -634,16 +656,16 @@ pipelines:
       - parallel:
           - step:
               name: Build Linode image
-              image: python:3.12-slim
+              image: python:3.14.8-slim
               caches:
                 - pip
               script:
                 - apt-get update && apt-get install -y curl unzip
-                - export PACKER_VERSION="1.11.2"
+                - export PACKER_VERSION="1.16.1"
                 - curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip" -o /tmp/packer.zip
                 - unzip -o /tmp/packer.zip -d /usr/local/bin/
                 - packer version
-                - pip install ansible
+                - pip install -r ci/requirements.txt
                 - ansible-galaxy collection install -r requirements.yml
                 - packer init packer/builds/linode.pkr.hcl
                 - packer validate -var "linode_token=${LINODE_TOKEN}" -var "os_family=debian" packer/builds/linode.pkr.hcl
@@ -652,16 +674,16 @@ pipelines:
 
           - step:
               name: Build Hetzner snapshot
-              image: python:3.12-slim
+              image: python:3.14.8-slim
               caches:
                 - pip
               script:
                 - apt-get update && apt-get install -y curl unzip
-                - export PACKER_VERSION="1.11.2"
+                - export PACKER_VERSION="1.16.1"
                 - curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip" -o /tmp/packer.zip
                 - unzip -o /tmp/packer.zip -d /usr/local/bin/
                 - packer version
-                - pip install ansible
+                - pip install -r ci/requirements.txt
                 - ansible-galaxy collection install -r requirements.yml
                 - packer init packer/builds/hetzner.pkr.hcl
                 - packer validate -var "hcloud_token=${HCLOUD_TOKEN}" -var "os_family=debian" packer/builds/hetzner.pkr.hcl

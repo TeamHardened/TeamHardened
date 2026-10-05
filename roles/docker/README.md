@@ -124,7 +124,26 @@ This role configures the Docker daemon to communicate **via Unix socket only** (
 
 See `PQC_ROADMAP.md` at the repository root.
 
+## Package updates
+
+Docker CE (`docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin`) is installed from Docker's own repository, which the distro's automatic security updates never touch. The role therefore registers these packages in `/etc/vendor-packages.d/docker.list` , and the base role's [vendor package update mechanism](../base/README.md#10-vendor-package-updates) keeps them patched according to `vendor_packages_update_policy` : by default (`auto`) they are upgraded daily and you get an email listing `old → new`; with `pinned` they are installed at the exact version in `vendor_package_versions` , held, and a weekly email tells you when a newer release exists. The linked section explains how to pin a fleet and how to bump a pin.
+
+Auto-upgrading the engine does not interrupt your workloads: `daemon.json` sets `"live-restore": true` , so running containers keep running while `dockerd` and `containerd` restart.
+
 ## Security measures in detail
+
+### Repository signing key verification
+
+**Pins the fingerprint of Docker's package signing key and stops the play if the downloaded key does not match.**
+
+Every package from the Docker repository is trusted because it is signed with Docker's GPG key. Downloading that key and trusting whatever arrives ("trust on first download") means anyone who can tamper with the download (a compromised web server or CDN, a DNS hijack, a TLS-intercepting proxy) could substitute their own key and push malicious packages that install as root. This role downloads the key to `/var/cache/repo-signing-keys/docker.asc` , checks that its primary-key fingerprint(s) exactly match `docker_gpg_fingerprints` in `vars/<Family>.yml` , and only then installs it (the apt keyring at `/etc/apt/keyrings/docker.gpg` , or `/etc/pki/rpm-gpg/RPM-GPG-KEY-docker-ce` plus the RPM database on RHEL (the RPM database only on openSUSE)) and adds the repository. The match is exact, so a key file with an extra key appended also fails. RHEL repositories point `gpgkey=` at the verified local file rather than a URL, so dnf never imports a key straight from the network, and zypper is told not to auto-import keys.
+
+| Family | Pinned fingerprint | Key | Corroborated by |
+|---|---|---|---|
+| Debian / Ubuntu | `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88` | Docker Release (CE deb), no expiry | previously printed in Docker's Debian/Ubuntu install docs; the current page no longer shows it |
+| RHEL / Rocky / Alma, openSUSE | `060A 61C5 1B55 8A7F 742B 77AA C52F EB6B 621E 9F35` | Docker Release (CE rpm), no expiry | [Docker CentOS install docs 🡽](https://docs.docker.com/engine/install/centos/) |
+
+**If the vendor rotates its key,** the play stops with a `SECURITY CHECK FAILED` message before anything is installed. Do not copy the new fingerprint from the error message, since that is exactly what an attacker would want. Inspect the downloaded key with `gpg --show-keys /var/cache/repo-signing-keys/docker.asc` , confirm the fingerprint against [Docker's install documentation 🡽](https://docs.docker.com/engine/install/) , then update `docker_gpg_fingerprints` in each affected `vars/<Family>.yml` file.
 
 ### Docker daemon hardening
 

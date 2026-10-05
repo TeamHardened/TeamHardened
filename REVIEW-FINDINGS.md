@@ -38,6 +38,22 @@ All verified against code, logic-tested where it was access-control-sensitive, a
 
 **Diagrams added:** SSH auth decision flow ([ssh README](roles/ssh/README.md#two-factor-authentication-flow)); UFW rule-ownership model ([firewall README](roles/firewall/README.md#port-rule-sources)).
 
+### Supply-chain hardening (2026-10-04/05)
+
+Prompted by the March 2026 Trivy compromise (CVE-2026-33634). All ✅ **FIXED**; lint clean at the production profile, both molecule scenarios green.
+
+| Area | Change |
+|---|---|
+| Control node | ansible-core 2.21 in a project `.venv/` from exact pins in `ci/requirements.txt`; collections pinned exactly in `requirements.yml` and installed to `./collections`; `ansible.cfg` callback fixed (old `yaml` callback was removed upstream); molecule scenarios fixed for Docker Desktop's containerized engine (private cgroup namespace) |
+| Repo signing keys | All 7 vendor repos verify the key's full fingerprint (exact match of all primary keys) before trusting it; RHEL repos use local verified key files; CrowdSec's separate RPM-signing key added |
+| Vendor packages | `vendor_packages_update_policy: auto` (daily upgrades + email) or `pinned` (exact version + hold, weekly "update available" email); previously these were never updated after provisioning. Wazuh agent always pinned to `wazuh_agent_version` (manager ≥ agent rule); defaults bumped to 4.14.8 |
+| Standalone tools | `standalone_tools_update_policy: auto\|pinned` for Trivy (repo), kube-bench, Proton Bridge, cloudflared (openSUSE) — every download verified against a vendor checksum or signature; Proton RPM GPG checks re-enabled |
+| maldet | Opt-in (`maldet_enabled: false`), tarball sha256-pinned, code self-update disabled |
+| CI | Actions pinned to commit SHAs + Dependabot (7-day cooldown); images pinned to exact tags; image digest-change watch (lockfile + scheduled check) |
+| Pre-existing bugs found on the way | Trivy's first run always failed (`trivy db update`); Proton Bridge service never started (wrong binary path); cloudflared self-updater bypassed pins on openSUSE; Trivy's RHEL `.repo` URL 404'd; `docs/wazuh-server` cert generation referenced a nonexistent image tag; gitleaks-action `config` input silently ignored |
+
+Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
+
 ---
 
 ## Remaining — High
@@ -100,6 +116,15 @@ All verified against code, logic-tested where it was access-control-sensitive, a
 13. 🧪 **detection — AIDE post-update hook on openSUSE targets `yast2-trans.service`** (a
     translations package, not an updater) → SUSE AIDE baseline never refreshes after patches.
     Hook the actual updater or document manual `aide --update`.
+14. 🧪 **openSUSE — three vendor repos appear broken** (found 2026-10-04 while pinning signing
+    keys): Docker CE's `download.docker.com/linux/sles/15` carries only s390x packages, so x86_64
+    installs fail; the Trivy (`trivy-repo/rpm/releases/`) and Tailscale (`.../leap/16.0`) repo URLs
+    lack `$basearch` and their `repodata` returns 404. Verify on a Leap 16 host and switch to the
+    vendors' current openSUSE instructions (Docker: the distro's own `docker` package).
+15. 🔧 **ansible-core deprecations ahead of 2.24/2.25:** `ansible_os_family` (and other top-level
+    `ansible_*` fact variables, used project-wide) stop working in 2.24, so switch to
+    `ansible_facts['os_family']`; `ansible.builtin.apt_repository` is removed in 2.25, so use
+    `deb822_repository`.
 
 ## Remaining — Medium (condensed)
 
@@ -127,10 +152,6 @@ All verified against code, logic-tested where it was access-control-sensitive, a
   files (it errors on duplicates, contrary to the "last wins" comment) — drop the role-local stubs.
 - 🔧 **security_scanning — rkhunter `--propupd` re-baselines every run** (the "stat check" it
   claims doesn't exist) → would whitewash a compromise. Guard on the db file timestamp/marker.
-- 🔧 **security_scanning — maldet installed via unpinned `curl|bash` as root** — the exact
-  supply-chain pattern the repo avoids elsewhere. Pin version + sha256.
-- 🧪 **sbom_scan — `trivy db update` is not a valid subcommand** (use `trivy image
-  --download-db-only`) → first run fails. Verify against the pinned trivy version.
 - 🔧 **nullmailer — `remotes` group `mail`** is Debian-specific; on RHEL/openSUSE nullmailer runs
   as `nullmail` and can't read `root:mail 0640` → delivery silently queues forever. Per-family group var.
 - 🔧 **tailscale/wireguard — no disable path:** `*_enabled: false` skips the role entirely, leaving

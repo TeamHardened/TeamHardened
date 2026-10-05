@@ -113,7 +113,25 @@ sudo semodule -i falco-local.pp
 
 Falco does not ship a pre-built SELinux policy module. No AppArmor profile is shipped for Debian/Ubuntu either — Falco itself runs unconfined, consistent with how other daemon tools in this playbook operate.
 
+## Package updates
+
+`falco` is installed from The Falco Project's own repository, which the distro's automatic security updates never touch. The role therefore registers it in `/etc/vendor-packages.d/falco.list` , and the base role's [vendor package update mechanism](../base/README.md#10-vendor-package-updates) keeps it patched according to `vendor_packages_update_policy` : by default (`auto`) it is upgraded daily and you get an email listing `old → new`; with `pinned` it is installed at the exact version in `vendor_package_versions` , held, and a weekly email tells you when a newer release exists. The linked section explains how to pin a fleet and how to bump a pin.
+
 ## Security measures in detail
+
+### Repository signing key verification
+
+**Pins the fingerprint of The Falco Project's package signing key and stops the play if the downloaded key does not match.**
+
+Every package from the Falco repository is trusted because it is signed with The Falco Project's GPG key. Downloading that key and trusting whatever arrives ("trust on first download") means anyone who can tamper with the download (a compromised web server or CDN, a DNS hijack, a TLS-intercepting proxy) could substitute their own key and push malicious packages that install as root. This role downloads the key to `/var/cache/repo-signing-keys/falco.asc` , checks that its primary-key fingerprint(s) exactly match `falco_gpg_fingerprints` in `vars/<Family>.yml` , and only then installs it (the apt keyring at `/usr/share/keyrings/falco-archive-keyring.gpg` , or `/etc/pki/rpm-gpg/RPM-GPG-KEY-falcosecurity` plus the RPM database on RHEL) and adds the repository. The match is exact, so a key file with an extra key appended also fails. RHEL repositories point `gpgkey=` at the verified local file rather than a URL, so dnf never imports a key straight from the network.
+
+| Family | Pinned fingerprint | Key | Corroborated by |
+|---|---|---|---|
+| Debian / Ubuntu, RHEL / Rocky / Alma | `478B 2FBB C75F 4237 B731 DA43 6510 6822 B35B 1B1F` | Falcosecurity Package Signing, expires 2028-12-10 | [Falco package docs 🡽](https://falco.org/docs/setup/packages/) |
+
+On RHEL the repository is now written by `yum_repository` instead of downloading Falco's `.repo` file, because a downloaded `.repo` file is itself unverified.
+
+**If the vendor rotates its key,** the play stops with a `SECURITY CHECK FAILED` message before anything is installed. Do not copy the new fingerprint from the error message, since that is exactly what an attacker would want. Inspect the downloaded key with `gpg --show-keys /var/cache/repo-signing-keys/falco.asc` , confirm the fingerprint against the key list on [Falco's package docs 🡽](https://falco.org/docs/setup/packages/) , then update `falco_gpg_fingerprints` in each affected `vars/<Family>.yml` file.
 
 ### Falco eBPF runtime monitoring
 

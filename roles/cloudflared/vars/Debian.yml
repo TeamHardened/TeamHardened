@@ -12,7 +12,26 @@
 # whose signature does not match this key.
 cloudflared_gpg_url: "https://pkg.cloudflare.com/cloudflare-main.gpg"
 
-# Where to write the GPG key. /usr/share/keyrings/ is the Debian-standard
+# Expected fingerprint of the PRIMARY key in the file at cloudflared_gpg_url.
+# The play fails before the repository is added if the downloaded key does
+# not match exactly (see "Repository signing key verification" in the role
+# README). Vendor fact, not a setting.
+#   uid:     CloudFlare Software Packaging 2025 <help@cloudflare.com>, no expiry
+#   source:  NOT corroborated by an official Cloudflare page —
+#            https://pkg.cloudflare.com/index.html announces the 30 October
+#            2025 key rollover but prints no fingerprint. Computed from the
+#            download on 2026-10-04; the binary (cloudflare-main.gpg) and
+#            ASCII (cloudflare-ascii-pubkey.gpg) files hold the same key, and
+#            it signs the live apt InRelease.
+#   checked: 2026-10-04 (corroborated: no)
+cloudflared_gpg_fingerprints:
+  - CC94B39C77AE7342A68B89628A682D308D4E5E73
+
+# Root-owned staging file the key is downloaded to and verified in. Nothing
+# trusts this file; the verified copy is installed at cloudflared_gpg_path.
+cloudflared_gpg_download_path: /var/cache/repo-signing-keys/cloudflared.gpg
+
+# Where to install the verified GPG key. /usr/share/keyrings/ is the Debian-standard
 # location for third-party repository signing keys. The signed-by= clause in
 # the apt source entry references this path.
 cloudflared_gpg_path: /usr/share/keyrings/cloudflare-main.gpg

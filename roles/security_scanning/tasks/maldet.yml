@@ -1,0 +1,171 @@
+---
+# =============================================================================
+# Linux Malware Detect (maldet / LMD) — OPT-IN (maldet_enabled: false by default)
+#
+# maldet specialises in PHP web shells, server-side injection scripts and
+# malware patterns specific to Linux hosting environments — things ClamAV's
+# signature set often misses. It is useful mainly on hosts that serve
+# user-uploaded or PHP content.
+#
+# WHY IT IS OFF BY DEFAULT — supply-chain risk:
+#   rfxn (the vendor) publishes maldet only as a tarball at a MOVING URL
+#   (maldetect-current.tar.gz) with no signature, and installation means
+#   running its install.sh as root. Earlier versions of this role also turned
+#   on maldet's own code self-update (autoupdate_version), which downloads and
+#   runs new maldet code as root every day from the same unsigned source.
+#   Whoever controls that download controls the host.
+#
+# WHEN ENABLED, this file limits that risk:
+#   - The tarball must match maldet_tarball_sha256 (advanced.yml). Whenever
+#     rfxn publishes a new "current" tarball the checksum stops matching and
+#     the install FAILS LOUDLY — on purpose: it forces a human to review the
+#     new release and bump the checksum deliberately, instead of silently
+#     running new root code.
+#   - Code self-update is switched OFF (autoupdate_version="0"). Signature
+#     updates stay ON (autoupdate_signatures="1"): signatures are detection
+#     DATA that maldet matches files against, not code it executes, and
+#     stale signatures would make the scanner useless.
+#   - A ⚠️ warning is printed on every run so the trade-off stays visible.
+# =============================================================================
+
+- name: Warn that maldet is an unsigned third-party installer run as root
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: maldet_enabled is true. maldet is installed by running
+      rfxn's unsigned install.sh as root. This play only checks the tarball
+      against maldet_tarball_sha256 — a checksum YOU committed, so it proves
+      the file is the one you reviewed, not that rfxn's release is safe.
+      Code self-update is disabled; signature (data) updates stay on. Leave
+      maldet_enabled: false unless this host serves PHP/user-uploaded content
+      that ClamAV alone does not cover.
+
+- name: Create root-only download directory for standalone tools
+  ansible.builtin.file:
+    path: /var/cache/standalone-tools
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  # Root-owned, root-only instead of world-writable /tmp: no local user can
+  # pre-create or swap the tarball/extracted installer before it runs as root.
+
+# The checksum of the tarball that produced the current installation is
+# recorded next to it, so bumping maldet_tarball_sha256 (after reviewing a new
+# release) re-runs the installer, and an unchanged checksum is a no-op.
+- name: Read the checksum of the installed maldet tarball
+  ansible.builtin.slurp:
+    src: /usr/local/maldetect/.ansible-tarball-sha256
+  register: security_scanning_maldet_marker
+  failed_when: false
+
+- name: Decide whether maldet needs to be (re)installed
+  ansible.builtin.set_fact:
+    security_scanning_maldet_needs_install: >-
+      {{ (security_scanning_maldet_marker.content | default('') | b64decode | trim | lower)
+         != (maldet_tarball_sha256 | string | lower) }}
+
+- name: Download and install maldet
+  when: security_scanning_maldet_needs_install | bool
+  block:
+    - name: Download maldet tarball and verify its pinned checksum
+      ansible.builtin.get_url:
+        url: "{{ maldet_tarball_url }}"
+        dest: /var/cache/standalone-tools/maldetect.tar.gz
+        checksum: "sha256:{{ maldet_tarball_sha256 }}"
+        force: true
+        owner: root
+        group: root
+        mode: "0600"
+      # get_url verifies BEFORE the file is kept; on mismatch nothing is
+      # extracted or executed.
+  rescue:
+    - name: Explain a maldet checksum mismatch
+      ansible.builtin.fail:
+        msg: |
+          maldet was NOT installed: the tarball at {{ maldet_tarball_url }}
+          does not match maldet_tarball_sha256 ({{ maldet_tarball_sha256 }}).
+
+          This is expected whenever rfxn publishes a new "current" release —
+          the URL is a moving target. It is also exactly what a tampered
+          download would look like. Before bumping the checksum:
+            1. Download it yourself:  curl -sLO {{ maldet_tarball_url }}
+            2. Check the version inside:  tar tzf maldetect-current.tar.gz | head -1
+            3. Read the changelog (CHANGELOG in the tarball / rfxn.com) and
+               compare the MD5 with rfxn's published one:
+                 curl -s {{ maldet_tarball_url }}.md5 ; md5sum maldetect-current.tar.gz
+            4. sha256sum maldetect-current.tar.gz  → set maldet_tarball_sha256
+               in group_vars/all/advanced.yml and re-run the playbook.
+          Or set maldet_enabled: false (ClamAV keeps scanning).
+
+          Original error: {{ ansible_failed_result.msg | default('n/a') }}
+
+- name: Install verified maldet
+  when: security_scanning_maldet_needs_install | bool
+  block:
+    - name: Create clean maldet extraction directory
+      ansible.builtin.file:
+        path: /var/cache/standalone-tools/maldet-extract
+        state: "{{ item }}"
+        owner: root
+        group: root
+        mode: "0700"
+      loop: [absent, directory]
+
+    - name: Extract maldet installer
+      ansible.builtin.unarchive:
+        src: /var/cache/standalone-tools/maldetect.tar.gz
+        dest: /var/cache/standalone-tools/maldet-extract/
+        remote_src: true
+
+    # The tarball unpacks to maldetect-<version>/ . install.sh copies maldet
+    # to /usr/local/maldetect, links /usr/local/sbin/maldet, adds its
+    # cron.daily job, and keeps an existing conf.maldet when upgrading.
+    - name: Run maldet install.sh
+      ansible.builtin.shell: |
+        set -euo pipefail
+        cd /var/cache/standalone-tools/maldet-extract/maldetect-*/
+        bash install.sh
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Record the checksum of the installed maldet tarball
+      ansible.builtin.copy:
+        content: "{{ maldet_tarball_sha256 | lower }}\n"
+        dest: /usr/local/maldetect/.ansible-tarball-sha256
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Clean up maldet installer files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /var/cache/standalone-tools/maldetect.tar.gz
+        - /var/cache/standalone-tools/maldet-extract
+
+- name: Configure maldet
+  ansible.builtin.lineinfile:
+    path: /usr/local/maldetect/conf.maldet
+    regexp: "^{{ item.key }}="
+    line: '{{ item.key }}="{{ item.value }}"'
+  loop:
+    - { key: email_alert, value: "1" }
+    - { key: email_addr, value: "{{ alert_email }}" }
+    # Alert only on files that could not be cleaned and need manual review.
+    - { key: email_ignore_clean, value: "1" }
+    # Signatures are detection DATA (patterns maldet matches files against),
+    # not code it runs — keep them current or the scanner goes blind.
+    - { key: autoupdate_signatures, value: "1" }
+    # Code self-update OFF: it would download and run new, unverified maldet
+    # code as root daily, bypassing maldet_tarball_sha256. Upgrade by bumping
+    # the checksum instead.
+    - { key: autoupdate_version, value: "0" }
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Update maldet signatures
+  ansible.builtin.command: maldet --update-sigs
+  changed_when: false
+  failed_when: false # fails gracefully if signatures are already current

@@ -23,6 +23,14 @@
 #
 # fail-fast: false — run all roles even if one fails, so you see all breakage
 # in one CI run rather than iterating through failures one at a time.
+#
+# SUPPLY-CHAIN PINNING:
+#   Every `uses:` is pinned to a full 40-character commit SHA, never a tag
+#   (@v4) or branch (@main). Tags and branches are mutable: in March 2026
+#   attackers repointed trivy-action's tags to credential-stealing code
+#   (CVE-2026-33634). A commit SHA cannot be repointed. The trailing comment
+#   names the release. To bump: merge the Dependabot PR (.github/dependabot.yml),
+#   or resolve the new release tag's commit SHA through the GitHub API.
 # =============================================================================
 
 name: Molecule role tests
@@ -45,17 +53,17 @@ jobs:
         role: [ssh, firewall]
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Cache pip packages
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ hashFiles('ci/requirements.txt') }}
           restore-keys: ${{ runner.os }}-pip-
 
       - name: Install Python dependencies
-        run: pip install ansible molecule "molecule-plugins[docker]" docker
+        run: pip install -r ci/requirements.txt
 
       - name: Install Ansible Galaxy collections
         run: ansible-galaxy collection install -r requirements.yml

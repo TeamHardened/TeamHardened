@@ -101,6 +101,14 @@
       # On openSUSE the binary was installed manually by get_url; the package
       # module task above is a no-op. We remove the binary explicitly here.
 
+    # Unregister from the vendor package update jobs. (A leftover list file
+    # would be harmless — the update script skips packages that are not
+    # installed — but removing it keeps /etc/vendor-packages.d accurate.)
+    - name: Remove cloudflared from the vendor package update list
+      ansible.builtin.file:
+        path: /etc/vendor-packages.d/cloudflared.list
+        state: absent
+
 - name: Skip cloudflared role (cloudflared_enabled is false)
   ansible.builtin.meta: end_host
   when: not (cloudflared_enabled | bool)

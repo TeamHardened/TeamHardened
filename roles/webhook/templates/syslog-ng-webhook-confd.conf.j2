@@ -104,8 +104,12 @@ filter f_webhook_scan {
     # notification for the webhook channel.
     #   security-scan — weekly-security-scan.sh (rootkit, malware)
     #   cve-scanner   — cve-scan.sh (SBOM CVE alert, new findings only)
+    #   vendor-package-update — vendor-package-update.sh (base role): vendor
+    #                   packages upgraded, newer pinned versions available,
+    #                   held packages skipped, or an update run failed
     program("security-scan") or
-    program("cve-scanner");
+    program("cve-scanner") or
+    program("vendor-package-update");
 };
 
 filter f_webhook_ufw_egress {
