@@ -72,7 +72,7 @@ base → users → ssh → firewall      ← tagged "bootstrap" (safe first run)
      → auditd → docker → <hardening roles>
 ```
 
-The bootstrap tag covers only the first 4 roles to avoid locking yourself out before SSH and firewall are configured.
+The bootstrap tag covers only the first 4 roles to avoid locking yourself out before SSH and firewall are configured. The playbook's `pre_tasks` (validation, placeholder prompts, and derived facts such as `alert_email`) are tagged `always` so they run on every `--tags` invocation; never pass `--skip-tags always`.
 
 ### Directory Layout
 

@@ -14,6 +14,7 @@
 #
 # SINGLE ROLE:
 #   ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role> --ask-vault-pass
+#   (pre_tasks always run too — see the comment above pre_tasks below)
 #
 # DRY RUN:
 #   ansible-playbook playbook.yml -i inventory/hosts.ini --check --diff --ask-vault-pass
@@ -29,846 +30,885 @@
     - vault/secrets.yml # ansible-vault encrypted — run with --ask-vault-pass
 
   pre_tasks:
-    # Verify the target is a supported distribution before doing anything.
-    # This catches accidental runs against unsupported targets early.
-    - name: Verify supported distribution
-      ansible.builtin.assert:
-        that:
-          - ansible_distribution in ['Rocky', 'AlmaLinux', 'Debian', 'Ubuntu'] or ansible_os_family == 'Suse'
-        fail_msg: >-
-          Unsupported distribution: {{ ansible_distribution }}.
-          Supported: Rocky Linux, AlmaLinux (RHEL family),
-          Debian 12, Ubuntu 24.04 LTS, openSUSE Leap 16.
-
-    # Update the package cache so subsequent package tasks use current metadata.
-    # Each family uses a different package manager; all three are safe to run
-    # unconditionally because Ansible's when: guards make only one fire.
-    - name: Update apt package cache (Debian/Ubuntu)
-      ansible.builtin.apt:
-        update_cache: true
-        cache_valid_time: 3600
-      when: ansible_os_family == 'Debian'
-
-    - name: Update dnf package cache (RHEL/Rocky/AlmaLinux)
-      ansible.builtin.dnf:
-        update_cache: true
-      when: ansible_os_family == 'RedHat'
-
-    - name: Refresh zypper repositories (SUSE/openSUSE)
-      ansible.builtin.command: zypper --non-interactive refresh
-      register: zypper_refresh
-      changed_when: "'Repository' in zypper_refresh.stdout"
-      when: ansible_os_family == 'Suse'
-
-    # Detect whether quickstart.yml has been edited. If all required placeholder
-    # values are still present, the operator has not yet customised the file —
-    # show every prompt, including "confirm default" prompts for timezone, SMTP
-    # provider, and container mode. If even one required placeholder has been
-    # replaced with a real value, the operator has reviewed the file and made
-    # deliberate choices; suppress the confirmatory prompts and only prompt for
-    # variables that are still explicitly unset or at a placeholder value.
-    - name: Detect whether quickstart.yml is untouched
-      ansible.builtin.set_fact:
-        _quickstart_untouched: "{{ server_hostname == 'server.example.com' }}"
-
-    # server_hostname is used in the login banner, SMTP envelope, and TLS cert
-    # SANs. Leaving it at the example value produces a server that announces
-    # itself as "server.example.com" in SMTP headers and audit logs.
-    - name: Prompt for server_hostname if still set to placeholder
-      ansible.builtin.pause:
-        prompt: |2
-
-          server_hostname is still set to "server.example.com".
-
-          This value appears in the login banner, SMTP From headers, TLS
-          certificate SANs, and audit log entries. Set it to the actual FQDN
-          of the host you are provisioning (e.g. "web01.yourdomain.com").
-
-          To suppress this prompt, set server_hostname in group_vars/all/quickstart.yml
-          or pass it on the command line: -e server_hostname=web01.yourdomain.com
-
-          Enter the server FQDN
-      register: server_hostname_input
-      when: server_hostname == "server.example.com"
-
-    - name: Set server_hostname from prompt input
-      ansible.builtin.set_fact:
-        server_hostname: "{{ server_hostname_input.user_input | trim }}"
-      when: server_hostname == "server.example.com"
-
-    # Reject an empty hostname — every downstream role that embeds server_hostname
-    # in a config file would silently write a blank field.
-    - name: Validate server_hostname is not empty
-      ansible.builtin.assert:
-        that: server_hostname | length > 0
-        fail_msg: >-
-          server_hostname cannot be empty.
-          Set it in group_vars/all/quickstart.yml or pass -e server_hostname=<fqdn>.
-      when: server_hostname_input is defined
-
-    # Derive a suggested subject prefix from the hostname so alert emails are
-    # identifiable in an inbox when managing multiple hosts. "[WEB01]" is
-    # immediately useful; "[SERVER]" is ambiguous.
-    - name: Build suggested alert_email_subject_prefix from hostname
-      ansible.builtin.set_fact:
-        _suggested_prefix: "[{{ server_hostname | regex_replace('\\..*$', '') | upper }}]"
-      when: alert_email_subject_prefix == "[SERVER]"
-
-    - name: Confirm or change alert_email_subject_prefix
-      ansible.builtin.pause:
-        prompt: |2
-
-          alert_email_subject_prefix is still set to the default "[SERVER]".
-
-          This prefix appears at the start of every security alert email subject
-          line. A hostname-based prefix makes alerts easy to identify when you
-          manage multiple servers.
-
-          Press Enter to accept the suggested value, or type a custom prefix.
-
-          Subject prefix [{{ _suggested_prefix }}]
-      register: _prefix_input
-      when: alert_email_subject_prefix == "[SERVER]"
-
-    - name: Set alert_email_subject_prefix from prompt input
-      ansible.builtin.set_fact:
-        alert_email_subject_prefix: >-
-          {{ _prefix_input.user_input | trim
-             if _prefix_input.user_input | default('') | trim | length > 0
-             else _suggested_prefix }}
-      when: alert_email_subject_prefix == "[SERVER]"
-
-    # UTC is the right default for most servers; this prompt exists so operators
-    # who need a specific timezone for compliance reasons are reminded to set it.
-    # Press Enter to accept UTC without changing anything.
-    - name: Confirm or change server_timezone
-      ansible.builtin.pause:
-        prompt: |2
-
-          server_timezone is set to "UTC".
-
-          UTC is strongly recommended — DST transitions create one-hour gaps in
-          log timestamps that break cross-host forensic timelines. Only change
-          this for compliance requirements that mandate a specific local timezone.
-
-          Press Enter to keep UTC, or enter a TZ database name to change it
-          (e.g. "America/New_York", "Europe/London", "Asia/Tokyo").
-          Full list: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones
-
-          Timezone [UTC]
-      register: _timezone_input
-      when: server_timezone == "UTC" and _quickstart_untouched
-
-    - name: Set server_timezone from prompt input
-      ansible.builtin.set_fact:
-        server_timezone: "{{ _timezone_input.user_input | trim }}"
-      when:
-        - _quickstart_untouched
-        - server_timezone == "UTC"
-        - _timezone_input.user_input | trim | length > 0
-      # Only overwrite when the operator typed something — an empty response
-      # means "keep UTC", so we leave the variable unchanged in that case.
-
-    - name: Validate server_timezone format
-      ansible.builtin.assert:
-        that: server_timezone is match('^[A-Za-z][A-Za-z0-9+_/-]+$')
-        fail_msg: >-
-          "{{ server_timezone }}" does not look like a valid TZ database name.
-          Use the Region/City format (e.g. "America/New_York") or "UTC".
-          Full list: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones
-      when:
-        - _quickstart_untouched
-        - _timezone_input is defined
-        - _timezone_input.user_input | trim | length > 0
-    # Only validate when the operator entered a non-empty value. UTC itself
-    # always satisfies the pattern — this assert only fires on typed input.
-
-    # from_email appears in the SMTP envelope From header. Many providers reject
-    # or silently discard mail whose From address does not match the authenticated
-    # sender identity. Leaving the placeholder here causes all alerts to bounce.
-    # The default is derived from the first admin's email domain (collected above).
-    - name: Derive suggested from_email from first admin's email domain
-      ansible.builtin.set_fact:
-        _from_email_domain: >-
-          {{ admin_users
-             | rejectattr('suspended', 'string')
-             | selectattr('email', 'defined')
-             | selectattr('email', 'string')
-             | map(attribute='email')
-             | first | default('')
-             | regex_replace('^[^@]*@', '') }}
-      when: from_email == "server@example.com"
-
-    - name: Build suggested from_email
-      ansible.builtin.set_fact:
-        _suggested_from_email: >-
-          {{ (server_hostname | regex_replace('\..*$', '') ~ '@' ~ _from_email_domain)
-             if (_from_email_domain | default('') | length > 0 and _from_email_domain != 'example.com')
-             else '' }}
-      when: from_email == "server@example.com"
-
-    - name: Prompt for from_email if still set to placeholder
-      ansible.builtin.pause:
-        prompt: |2
-
-          from_email is still set to "server@example.com".
-
-          This address appears in the From header of every security alert email.
-          It must match the sender identity your SMTP provider expects — check
-          your provider's "allowed senders" or "verified domains" settings.
-          {% if _suggested_from_email | default('') | length > 0 %}
-
-          Press Enter to accept the suggested address, or edit it in-line.
-
-          From address [{{ _suggested_from_email }}]
-          {% else %}
-
-          To suppress this prompt, set from_email in group_vars/all/quickstart.yml .
-
-          Enter the SMTP From address
-          {% endif %}
-      register: _from_email_input
-      when: from_email == "server@example.com"
-
-    - name: Set from_email from prompt input
-      ansible.builtin.set_fact:
-        from_email: >-
-          {{ _from_email_input.user_input | trim
-             if _from_email_input.user_input | default('') | trim | length > 0
-             else (_suggested_from_email | default(''))  }}
-      when:
-        - from_email == "server@example.com"
-        - (_from_email_input.user_input | default('') | trim | length > 0) or (_suggested_from_email | default('') | length > 0)
-
-    - name: Validate from_email contains an @ sign
-      ansible.builtin.assert:
-        that: "'@' in from_email"
-        fail_msg: >-
-          from_email does not look like an email address: '{{ from_email }}'.
-          Set a valid address in group_vars/all/quickstart.yml .
-      when: _from_email_input is defined
-
-    # SMTP provider determines which relay nullmailer uses for all security alerts.
-    # The default is "custom"; prompt so the operator either picks a known provider
-    # or confirms custom and provides relay details.
-    - name: Prompt for alert_smtp_provider if still set to default
-      ansible.builtin.pause:
-        prompt: |2
-
-          alert_smtp_provider is set to "custom". Choose your SMTP provider.
-
-          Available providers:
-            gmail      — Google Gmail (requires App Password in vault/secrets.yml)
-            outlook    — Microsoft Outlook / Office 365 (requires App Password)
-            fastmail   — Fastmail (requires App Password)
-            protonmail — Proton Mail via local Bridge (requires Bridge password)
-            custom     — Any other SMTP relay (you will be prompted for host/port/TLS)
-
-          App passwords:
-            Gmail:    https://myaccount.google.com/apppasswords
-            Outlook:  https://account.microsoft.com/security
-            Fastmail: Settings → Privacy & Security → Integrations → New App Password
-
-          To suppress this prompt, set alert_smtp_provider in group_vars/all/quickstart.yml .
-
-          Enter provider [custom]
-      register: _smtp_provider_input
-      when: alert_smtp_provider == "custom" and _quickstart_untouched
-
-    - name: Set alert_smtp_provider from prompt input
-      ansible.builtin.set_fact:
-        alert_smtp_provider: "{{ _smtp_provider_input.user_input | trim }}"
-      when:
-        - _quickstart_untouched
-        - alert_smtp_provider == "custom"
-        - _smtp_provider_input.user_input | trim | length > 0
-      # Empty response keeps the default "custom" — no update needed.
-
-    - name: Validate alert_smtp_provider value
-      ansible.builtin.assert:
-        that: alert_smtp_provider in ['gmail', 'outlook', 'fastmail', 'protonmail', 'custom']
-        fail_msg: >-
-          "{{ alert_smtp_provider }}" is not a valid provider.
-          Must be one of: gmail, outlook, fastmail, protonmail, custom.
-      when:
-        - _quickstart_untouched
-        - _smtp_provider_input is defined
-
-    # Gate all three custom-provider prompts on a single flag evaluated once so
-    # re-runs after the user has filled in quickstart.yml do not re-prompt.
-    # Triggers when: provider is custom AND host is still blank (not yet configured).
-    - name: Set custom SMTP setup flag
-      ansible.builtin.set_fact:
-        _custom_smtp_setup: "{{ alert_smtp_provider == 'custom' and alert_smtp_host == '' }}"
-
-    # Derive a suggested SMTP host from the from_email domain. Most providers
-    # use smtp.<domain> as their submission endpoint. The operator can accept
-    # this or type something else.
-    - name: Derive suggested SMTP host from from_email domain
-      ansible.builtin.set_fact:
-        _suggested_smtp_host: "smtp.{{ from_email | regex_replace('^[^@]*@', '') }}"
-      when: _custom_smtp_setup | bool
-
-    - name: Prompt for alert_smtp_host (custom provider)
-      ansible.builtin.pause:
-        prompt: |2
-
-          alert_smtp_provider is "custom". Enter your SMTP relay hostname.
-
-          Press Enter to accept the suggested host, or type a different one.
-
-          SMTP host [{{ _suggested_smtp_host }}]
-      register: _smtp_host_input
-      when: _custom_smtp_setup | bool
-
-    - name: Set alert_smtp_host from prompt input
-      ansible.builtin.set_fact:
-        alert_smtp_host: >-
-          {{ _smtp_host_input.user_input | trim
-             if _smtp_host_input.user_input | default('') | trim | length > 0
-             else _suggested_smtp_host }}
-      when: _custom_smtp_setup | bool
-
-    - name: Validate alert_smtp_host is not empty
-      ansible.builtin.assert:
-        that: alert_smtp_host | length > 0
-        fail_msg: >-
-          alert_smtp_host cannot be empty when alert_smtp_provider is "custom".
-          Set it in group_vars/all/quickstart.yml .
-      when: _custom_smtp_setup | bool
-
-    - name: Prompt for alert_smtp_port (custom provider)
-      ansible.builtin.pause:
-        prompt: |2
-
-          Enter SMTP port for {{ alert_smtp_host }}.
-
-          Common values:
-            587 — STARTTLS submission (most providers)
-            465 — Implicit TLS (some providers)
-             25 — Unencrypted relay (internal only — avoid for internet relays)
-
-          Press Enter to keep the default [{{ alert_smtp_port }}]
-      register: _smtp_port_input
-      when: _custom_smtp_setup | bool
-
-    - name: Set alert_smtp_port from prompt input
-      ansible.builtin.set_fact:
-        alert_smtp_port: "{{ _smtp_port_input.user_input | trim | int }}"
-      when:
-        - _custom_smtp_setup | bool
-        - _smtp_port_input.user_input | trim | length > 0
-
-    - name: Validate alert_smtp_port is a valid port number
-      ansible.builtin.assert:
-        that:
-          - alert_smtp_port | int > 0
-          - alert_smtp_port | int <= 65535
-        fail_msg: >-
-          alert_smtp_port must be a number between 1 and 65535. Got: {{ alert_smtp_port }}
-      when: _custom_smtp_setup | bool
-
-    - name: Prompt for alert_smtp_tls (custom provider)
-      ansible.builtin.pause:
-        prompt: |2
-
-          Enter TLS mode for {{ alert_smtp_host }}:{{ alert_smtp_port }}.
-
-            starttls — Upgrade plain connection to TLS (recommended for port 587)
-            ssl      — TLS from the start (recommended for port 465)
-            none     — No encryption (only for internal relays on trusted networks)
-
-          Press Enter to keep the default [{{ alert_smtp_tls }}]
-      register: _smtp_tls_input
-      when: _custom_smtp_setup | bool
-
-    - name: Set alert_smtp_tls from prompt input
-      ansible.builtin.set_fact:
-        alert_smtp_tls: "{{ _smtp_tls_input.user_input | trim }}"
-      when:
-        - _custom_smtp_setup | bool
-        - _smtp_tls_input.user_input | trim | length > 0
-
-    - name: Validate alert_smtp_tls value
-      ansible.builtin.assert:
-        that: alert_smtp_tls in ['starttls', 'ssl', 'none']
-        fail_msg: >-
-          alert_smtp_tls must be one of: starttls, ssl, none.
-          Got: "{{ alert_smtp_tls }}"
-      when: _custom_smtp_setup | bool
-
-    # Prompt for a real Unix username for any active admin still named "admin1".
-    # The name becomes the login username, home directory, sudo subject, and audit
-    # log identity — leaving it as "admin1" makes every log entry ambiguous when
-    # multiple people share the server.
-    - name: Find admin_users still using the placeholder name "admin1"
-      ansible.builtin.set_fact:
-        _name_placeholder_users: >-
-          {{ admin_users
-             | rejectattr('suspended', 'string')
-             | selectattr('name', 'match', '^(admin\d+|former-admin)$')
-             | list }}
-
-    - name: "Prompt for Unix username — admin1 (uid {{ item.uid }})"
-      ansible.builtin.pause:
-        prompt: |2
-
-          Admin user uid={{ item.uid }} still has the placeholder name "admin1".
-
-          This becomes the Unix login name, home directory (/home/<name>), sudo
-          audit subject, and SSH AllowGroups entry. Use the real person's preferred
-          login name (e.g. "jsmith", "alice").
-
-          Rules: lowercase letters, digits, hyphens, underscores; must start with
-          a letter or underscore; no spaces.
-
-          To suppress this prompt, set name in group_vars/all/quickstart.yml .
-
-          Enter the Unix username for uid={{ item.uid }}
-      register: _name_prompts
-      loop: "{{ _name_placeholder_users }}"
-      when: _name_placeholder_users | length > 0
-
-    - name: Build uid→name map from prompt input
-      ansible.builtin.set_fact:
-        _name_map: >-
-          {{ dict(
-               _name_prompts.results | map(attribute='item.uid')
-               | zip(_name_prompts.results | map(attribute='user_input') | map('trim'))
-             ) }}
-      when: _name_placeholder_users | length > 0
-
-    - name: Validate collected Unix username format
-      ansible.builtin.assert:
-        that:
-          - _name_map[item.uid] is match('^[a-z_][a-z0-9_-]*$')
-          - _name_map[item.uid] | length <= 32
-        fail_msg: >-
-          "{{ _name_map[item.uid] }}" is not a valid Unix username.
-          Use only lowercase letters, digits, hyphens, and underscores,
-          starting with a letter or underscore (max 32 characters).
-      loop: "{{ _name_placeholder_users }}"
-      when: _name_placeholder_users | length > 0
-
-    - name: Initialise admin_users name-update accumulator
-      ansible.builtin.set_fact:
-        _updated_admin_users: []
-      when: _name_placeholder_users | length > 0
-
-    - name: Rebuild admin_users with collected usernames
-      ansible.builtin.set_fact:
-        _updated_admin_users: >-
-          {{ _updated_admin_users + [
-               item | combine({'name': _name_map[item.uid]})
-               if item.uid in _name_map else item
-             ] }}
-      loop: "{{ admin_users }}"
-      when: _name_placeholder_users | length > 0
-
-    - name: Apply collected usernames to admin_users
-      ansible.builtin.set_fact:
-        admin_users: "{{ _updated_admin_users }}"
-      when: _name_placeholder_users | length > 0
-
-    # SSH key authentication is the only login method after hardening runs.
-    # Collect the set of active admin users still carrying the example key so
-    # the remaining tasks have a stable list to loop over.
-    - name: Find admin_users still carrying the placeholder SSH public key
-      ansible.builtin.set_fact:
-        _ssh_placeholder_users: >-
-          {{ admin_users
-             | rejectattr('suspended', 'string')
-             | selectattr('ssh_public_key', 'search', '@workstation')
-             | list }}
-
-    # Prompt once per placeholder user. Keys are long but copy-pasteable, so a
-    # pause prompt is workable. Running the full playbook with a locked-out admin
-    # account is worse than a slightly awkward setup step.
-    - name: "Prompt for SSH public key — {{ item.name }}"
-      ansible.builtin.pause:
-        prompt: |2
-
-          No valid SSH public key is set for admin user "{{ item.name }}".
-
-          SSH key login is the ONLY authentication method after hardening runs.
-          Without a real key deployed, this account will be permanently locked out.
-
-          On your workstation, run:
-            cat ~/.ssh/id_ed25519.pub
-          (run `ssh-keygen -t ed25519` first if you do not have a key yet)
-
-          Valid key types: ssh-ed25519  ssh-rsa  ecdsa-sha2-nistp256
-                           sk-ssh-ed25519@openssh.com  (hardware security key)
-
-          Paste the full contents of your .pub file below
-      register: _ssh_key_prompts
-      loop: "{{ _ssh_placeholder_users }}"
-      when: _ssh_placeholder_users | length > 0
-
-    # Build a name→key dict so downstream tasks can look up keys by username.
-    - name: Build SSH key map from prompt input
-      ansible.builtin.set_fact:
-        _ssh_key_map: >-
-          {{ dict(
-               _ssh_key_prompts.results | map(attribute='item.name')
-               | zip(_ssh_key_prompts.results | map(attribute='user_input') | map('trim'))
-             ) }}
-      when: _ssh_placeholder_users | length > 0
-
-    # Catch the most common input errors before the users role deploys the key.
-    # The regex checks for a recognised key-type prefix followed by base64 data;
-    # it does not need to be exhaustive — the ssh role will fail loudly on a
-    # structurally invalid key, and this catches accidental paste truncations.
-    - name: Validate collected SSH public key format
-      ansible.builtin.assert:
-        that:
-          - >-
-            _ssh_key_map[item.name] is match(
-              '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|'
-              'ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh\.com|'
-              'sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]{40,}'
-            )
-        fail_msg: >-
-          The SSH public key entered for "{{ item.name }}" does not look valid.
-          Expected a line starting with ssh-ed25519, ssh-rsa, or ecdsa-sha2-nistp256
-          followed by base64 key data. Re-run the playbook and paste the full
-          output of: cat ~/.ssh/id_ed25519.pub
-      loop: "{{ _ssh_placeholder_users }}"
-      when: _ssh_placeholder_users | length > 0
-
-    # Rebuild admin_users with the collected keys substituted in. Uses a
-    # running-accumulator pattern because set_fact inside a loop appends one
-    # item per iteration, avoiding complex Jinja2 list-comprehension syntax.
-    - name: Initialise admin_users update accumulator
-      ansible.builtin.set_fact:
-        _updated_admin_users: []
-      when: _ssh_placeholder_users | length > 0
-
-    - name: Rebuild admin_users with collected SSH keys
-      ansible.builtin.set_fact:
-        _updated_admin_users: >-
-          {{ _updated_admin_users + [
-               item | combine({'ssh_public_key': _ssh_key_map[item.name]})
-               if item.name in _ssh_key_map else item
-             ] }}
-      loop: "{{ admin_users }}"
-      when: _ssh_placeholder_users | length > 0
-
-    - name: Apply collected SSH keys to admin_users
-      ansible.builtin.set_fact:
-        admin_users: "{{ _updated_admin_users }}"
-      when: _ssh_placeholder_users | length > 0
-
-    # Alert email addresses still at "example.com" will silently swallow all
-    # security alerts. Prompt for each active admin whose email is a placeholder.
-    # This runs BEFORE from_email so the first admin's domain can be used to
-    # suggest a default SMTP sender address.
-    - name: Find admin_users with placeholder email addresses
-      ansible.builtin.set_fact:
-        _email_placeholder_users: >-
-          {{ admin_users
-             | rejectattr('suspended', 'string')
-             | selectattr('email', 'defined')
-             | selectattr('email', 'search', 'example\.com')
-             | list }}
-
-    - name: "Prompt for alert email — {{ item.name }}"
-      ansible.builtin.pause:
-        prompt: |2
-
-          Admin "{{ item.name }}" still has the placeholder email "{{ item.email }}".
-
-          Security alerts (fail2ban bans, CVE findings, file integrity changes)
-          are delivered to this address. Leaving it at a placeholder means alerts
-          are silently lost.
-
-          Enter the real email address for {{ item.name }}, or type "skip"
-          to disable email alerts for this account
-      register: _email_prompts
-      loop: "{{ _email_placeholder_users }}"
-      when: _email_placeholder_users | length > 0
-
-    - name: Build email map from prompt input
-      ansible.builtin.set_fact:
-        _email_map: >-
-          {{ dict(
-               _email_prompts.results | map(attribute='item.name')
-               | zip(_email_prompts.results | map(attribute='user_input') | map('trim'))
-             ) }}
-      when: _email_placeholder_users | length > 0
-
-    - name: Validate collected email addresses
-      ansible.builtin.assert:
-        that: "'@' in _email_map[item.name]"
-        fail_msg: >-
-          The email entered for "{{ item.name }}" does not look valid:
-          "{{ _email_map[item.name] }}". Must contain @.
-      loop: "{{ _email_placeholder_users }}"
-      when:
-        - _email_placeholder_users | length > 0
-        - (_email_map[item.name] | default('') | lower) != 'skip'
-
-    - name: Initialise admin_users email-update accumulator
-      ansible.builtin.set_fact:
-        _updated_admin_users: []
-      when: _email_placeholder_users | length > 0
-
-    # "skip" removes the email key entirely by excluding it from combine.
-    # This is cleaner than combine({'email': omit}) which doesn't work —
-    # omit is a module parameter magic value, not a general dict delete.
-    - name: Rebuild admin_users with collected email addresses
-      ansible.builtin.set_fact:
-        _updated_admin_users: >-
-          {%- set entry = item | combine({'email': _email_map[item.name]})
-              if (item.name in _email_map and _email_map[item.name] | lower != 'skip')
-              else item -%}
-          {%- if item.name in _email_map and _email_map[item.name] | lower == 'skip' -%}
-            {%- set filtered = {} -%}
-            {%- for k, v in item.items() if k != 'email' -%}
-              {%- set _ = filtered.update({k: v}) -%}
-            {%- endfor -%}
-            {{ _updated_admin_users + [filtered] }}
-          {%- else -%}
-            {{ _updated_admin_users + [entry] }}
-          {%- endif -%}
-      loop: "{{ admin_users }}"
-      when: _email_placeholder_users | length > 0
-
-    - name: Apply collected email addresses to admin_users
-      ansible.builtin.set_fact:
-        admin_users: "{{ _updated_admin_users }}"
-      when: _email_placeholder_users | length > 0
-
-    # The added field is an immutable audit record (YYYY-MM-DD). Auto-fill it
-    # with today's date when still at the placeholder — no prompt needed since
-    # the account creation date is unambiguously "right now" on first run.
-    - name: Initialise admin_users added-date accumulator
-      ansible.builtin.set_fact:
-        _updated_admin_users: []
-      when: admin_users | selectattr('added', 'defined') | selectattr('added', 'equalto', 'YYYY-MM-DD') | list | length > 0
-
-    - name: Fill placeholder added dates with today's date
-      ansible.builtin.set_fact:
-        _updated_admin_users: >-
-          {{ _updated_admin_users + [
-               item | combine({'added': ansible_date_time.date})
-               if (item.added | default('') == 'YYYY-MM-DD')
-               else item
-             ] }}
-      loop: "{{ admin_users }}"
-      when: admin_users | selectattr('added', 'defined') | selectattr('added', 'equalto', 'YYYY-MM-DD') | list | length > 0
-
-    - name: Apply filled added dates to admin_users
-      ansible.builtin.set_fact:
-        admin_users: "{{ _updated_admin_users }}"
-      when: _updated_admin_users is defined and _updated_admin_users | length > 0
-
-    # Validate that every active admin with an email address also has a
-    # recognised alert_level. Catches typos before nullmailer is configured.
-    - name: Validate alert_level for admin users with email configured
-      ansible.builtin.assert:
-        that:
-          - item.alert_level is defined
-          - item.alert_level in ['security', 'all']
-        fail_msg: >-
-          admin_users entry "{{ item.name }}" has email configured but
-          alert_level is {{ item.alert_level | default('(missing)') | to_json }}.
-          Must be one of: security, all.
-      loop: >-
-        {{ admin_users
-           | rejectattr('suspended', 'string')
-           | selectattr('email', 'defined')
-           | selectattr('email', 'string')
-           | list }}
-
-    # Validate email format for all active admins with an email address.
-    - name: Validate email addresses in admin_users
-      ansible.builtin.assert:
-        that: "'@' in item.email"
-        fail_msg: >-
-          admin_users entry "{{ item.name }}" has an invalid email address:
-          "{{ item.email }}". Must contain @.
-          Set a valid address in group_vars/all/quickstart.yml .
-      loop: >-
-        {{ admin_users
-           | rejectattr('suspended', 'string')
-           | selectattr('email', 'defined')
-           | selectattr('email', 'string')
-           | list }}
-
-    # Derive alert recipient lists from the email/alert_level fields on each
-    # active admin_user. Role templates reference these instead of a hardcoded
-    # alert_email variable in group_vars.
+    # -------------------------------------------------------------------------
+    # Every pre_task runs on EVERY invocation, including targeted runs such as
+    # `--tags base` or `--tags bootstrap`. Ansible skips untagged tasks when
+    # --tags is given, so without `tags: always` a targeted run would skip the
+    # fact derivations below (alert_email, alert_email_ops, _vpn_ip, the
+    # prompted admin_users/from_email/fail2ban_ignoreip values) and roles would
+    # fail with "undefined variable" errors — or, worse, render config from
+    # unvalidated placeholder values.
     #
-    #   alert_email     — security + all level recipients. Used by fail2ban,
-    #                     AIDE, ClamAV, CVE scanner, and other security tools.
-    #   alert_email_ops — all-level recipients only. Used by Logwatch digests,
-    #                     dnf-automatic, Docker update summaries, and
-    #                     unattended-upgrades reports.
-    - name: Derive alert_email and alert_email_ops from admin_users
-      ansible.builtin.set_fact:
-        alert_email: >-
-          {{ admin_users
-             | rejectattr('suspended', 'string')
-             | selectattr('email', 'defined')
-             | selectattr('email', 'string')
-             | selectattr('alert_level', 'in', ['security', 'all'])
-             | map(attribute='email')
-             | join(', ') }}
-        alert_email_ops: >-
-          {{ admin_users
-             | rejectattr('suspended', 'string')
-             | selectattr('email', 'defined')
-             | selectattr('email', 'string')
-             | selectattr('alert_level', 'equalto', 'all')
-             | map(attribute='email')
-             | join(', ') }}
+    # This is safe to run every time: each interactive prompt is guarded by a
+    # `when:` that only fires while its value is still a placeholder or default
+    # (or, for fail2ban_ignoreip, while your controller IP is missing from it).
+    # Setting those values in group_vars/all/quickstart.yml — or answering once,
+    # which saves most answers to group_vars/all/z_saved.yml — silences them.
+    # Do not use `--skip-tags always`: it would skip this block and reintroduce
+    # the undefined-variable failures.
+    # -------------------------------------------------------------------------
+    - name: Verify target, refresh package cache, and derive configuration facts
+      tags: [always]
+      block:
+        # Verify the target is a supported distribution before doing anything.
+        # This catches accidental runs against unsupported targets early.
+        - name: Verify supported distribution
+          ansible.builtin.assert:
+            that:
+              - ansible_distribution in ['Rocky', 'AlmaLinux', 'Debian', 'Ubuntu'] or ansible_os_family == 'Suse'
+            fail_msg: >-
+              Unsupported distribution: {{ ansible_distribution }}.
+              Supported: Rocky Linux, AlmaLinux (RHEL family),
+              Debian 12, Ubuntu 24.04 LTS, openSUSE Leap 16.
 
-    # Warn when no alert destination is configured at all: no admin email,
-    # no webhook targets, and no remote syslog host. Security tools will run
-    # but findings will only appear in local logs.
-    - name: Warn if no alert destination is configured
-      ansible.builtin.debug:
-        msg: >-
-          WARNING: no alert destination is configured. Security findings from
-          fail2ban, AIDE, ClamAV, and other tools will only appear in local
-          logs. Configure at least one of: admin_users[].email (quickstart.yml),
-          webhook_enabled + webhook_targets (features.yml), or syslog_remote_host
-          (features.yml).
-      when:
-        - alert_email | length == 0
-        - not webhook_enabled | bool or webhook_targets | length == 0
-        - syslog_remote_host | length == 0
+        # Update the package cache so subsequent package tasks use current metadata.
+        # Each family uses a different package manager; all three are safe to run
+        # unconditionally because Ansible's when: guards make only one fire.
+        - name: Update apt package cache (Debian/Ubuntu)
+          ansible.builtin.apt:
+            update_cache: true
+            cache_valid_time: 3600
+          when: ansible_os_family == 'Debian'
 
-    # container_mode controls which container orchestration layer is configured.
-    # Prompt when still at the default "compose" so the operator makes an
-    # explicit choice. Press Enter to accept compose, or type another mode.
-    - name: Prompt for container_mode if still set to default
-      ansible.builtin.pause:
-        prompt: |2
+        - name: Update dnf package cache (RHEL/Rocky/AlmaLinux)
+          ansible.builtin.dnf:
+            update_cache: true
+          when: ansible_os_family == 'RedHat'
 
-          container_mode is set to "compose". Confirm this or choose another.
+        - name: Refresh zypper repositories (SUSE/openSUSE)
+          ansible.builtin.command: zypper --non-interactive refresh
+          register: zypper_refresh
+          changed_when: "'Repository' in zypper_refresh.stdout"
+          when: ansible_os_family == 'Suse'
 
-            compose    — Standalone Docker Compose host with auto-update and rollback
-            kubernetes — Kubernetes node (configures host prerequisites; cluster
-                         bootstrap is performed separately via kubeadm or similar)
-            none       — Docker CE installed only; no orchestration configured
+        # Detect whether quickstart.yml has been edited. If all required placeholder
+        # values are still present, the operator has not yet customised the file —
+        # show every prompt, including "confirm default" prompts for timezone, SMTP
+        # provider, and container mode. If even one required placeholder has been
+        # replaced with a real value, the operator has reviewed the file and made
+        # deliberate choices; suppress the confirmatory prompts and only prompt for
+        # variables that are still explicitly unset or at a placeholder value.
+        - name: Detect whether quickstart.yml is untouched
+          ansible.builtin.set_fact:
+            _quickstart_untouched: "{{ server_hostname == 'server.example.com' }}"
 
-          To suppress this prompt, set container_mode in group_vars/all/quickstart.yml
-          or pass it on the command line: -e container_mode=compose
+        # server_hostname is used in the login banner, SMTP envelope, and TLS cert
+        # SANs. Leaving it at the example value produces a server that announces
+        # itself as "server.example.com" in SMTP headers and audit logs.
+        - name: Prompt for server_hostname if still set to placeholder
+          ansible.builtin.pause:
+            prompt: |2
 
-          Enter mode [compose]
-      register: container_mode_input
-      when: container_mode == "compose" and _quickstart_untouched
+              server_hostname is still set to "server.example.com".
 
-    - name: Set container_mode from prompt input
-      ansible.builtin.set_fact:
-        container_mode: "{{ container_mode_input.user_input | trim }}"
-      when:
-        - _quickstart_untouched
-        - container_mode == "compose"
-        - container_mode_input.user_input | trim | length > 0
+              This value appears in the login banner, SMTP From headers, TLS
+              certificate SANs, and audit log entries. Set it to the actual FQDN
+              of the host you are provisioning (e.g. "web01.yourdomain.com").
 
-    # Fail loudly on invalid input rather than silently running the wrong mode.
-    - name: Validate container_mode value
-      ansible.builtin.assert:
-        that: container_mode in ['compose', 'kubernetes', 'none']
-        fail_msg: >-
-          container_mode must be one of: compose, kubernetes, none.
-          Got: '{{ container_mode }}'
+              To suppress this prompt, set server_hostname in group_vars/all/quickstart.yml
+              or pass it on the command line: -e server_hostname=web01.yourdomain.com
 
-    # Write all collected values back to the controller so re-runs skip the
-    # prompts. z_saved.yml is loaded last (alphabetically after quickstart.yml)
-    # and overrides its placeholder defaults. Only non-placeholder values are
-    # written — a missing entry means "still at default, keep prompting".
-    # The file is git-ignored and should not be committed.
-    - name: Save prompted responses to group_vars/all/z_saved.yml
-      ansible.builtin.template:
-        src: "{{ playbook_dir }}/templates/z_saved.yml.j2"
-        dest: "{{ playbook_dir }}/group_vars/all/z_saved.yml"
-        mode: "0600"
-      delegate_to: localhost
-      run_once: true
-      # delegate_to: localhost — writes to the Ansible controller, not the
-      # target host. The controller is where group_vars/ lives.
-      # run_once: true — only one write needed regardless of inventory size.
-      # mode: 0600 — z_saved.yml may contain SSH keys and SMTP credentials.
+              Enter the server FQDN
+          register: server_hostname_input
+          when: server_hostname == "server.example.com"
 
-    # Resolve the per-host IP to use as UFW src in auto-generated cross-host rules.
-    # Priority order:
-    #   1. wireguard_ip (host_vars/<hostname>.yml) — static, always correct even on first run
-    #   2. ansible_tailscale0.ipv4.address — read from gathered facts when the
-    #      tailscale0 interface already exists (i.e. Tailscale was enrolled on a
-    #      prior run). Falls back to ansible_host on the very first run when
-    #      Tailscale hasn't enrolled yet; a subsequent --tags firewall run will
-    #      pick up the real Tailscale IP once it is enrolled.
-    #   3. ansible_host — LAN or public IP from inventory (plain-network fallback)
-    - name: Resolve per-host VPN IP for cross-host firewall rule generation
-      ansible.builtin.set_fact:
-        _vpn_ip: >-
-          {%- if wireguard_enabled | bool and wireguard_ip is defined -%}
-            {{ wireguard_ip }}
-          {%- elif tailscale_enabled | bool and 'tailscale0' in (ansible_interfaces | default([])) -%}
-            {{ ansible_tailscale0.ipv4.address }}
-          {%- else -%}
-            {{ ansible_host }}
-          {%- endif -%}
+        - name: Set server_hostname from prompt input
+          ansible.builtin.set_fact:
+            server_hostname: "{{ server_hostname_input.user_input | trim }}"
+          when: server_hostname == "server.example.com"
 
-    # Detect when the Ansible controller's IP is missing from fail2ban_ignoreip.
-    # SSH_CONNECTION contains "src_ip src_port dst_ip dst_port" — the first field
-    # is the IP address this playbook is connecting from. If that IP is not in the
-    # ignore list, repeated playbook runs or failed SSH key attempts during
-    # development can trigger a ban that locks the operator out.
-    - name: Extract controller IP from SSH connection
-      ansible.builtin.set_fact:
-        _controller_ip: "{{ ansible_env.SSH_CONNECTION.split()[0] }}"
+        # Reject an empty hostname — every downstream role that embeds server_hostname
+        # in a config file would silently write a blank field.
+        - name: Validate server_hostname is not empty
+          ansible.builtin.assert:
+            that: server_hostname | length > 0
+            fail_msg: >-
+              server_hostname cannot be empty.
+              Set it in group_vars/all/quickstart.yml or pass -e server_hostname=<fqdn>.
+          when: server_hostname_input is defined
 
-    - name: Check if controller IP is in fail2ban_ignoreip
-      ansible.builtin.set_fact:
-        _controller_ip_missing: "{{ _controller_ip not in fail2ban_ignoreip }}"
+        # Derive a suggested subject prefix from the hostname so alert emails are
+        # identifiable in an inbox when managing multiple hosts. "[WEB01]" is
+        # immediately useful; "[SERVER]" is ambiguous.
+        - name: Build suggested alert_email_subject_prefix from hostname
+          ansible.builtin.set_fact:
+            _suggested_prefix: "[{{ server_hostname | regex_replace('\\..*$', '') | upper }}]"
+          when: alert_email_subject_prefix == "[SERVER]"
 
-    - name: Build suggested fail2ban_ignoreip with controller IP appended
-      ansible.builtin.set_fact:
-        _suggested_ignoreip: "{{ fail2ban_ignoreip }} {{ _controller_ip }}"
-      when: _controller_ip_missing | bool
+        - name: Confirm or change alert_email_subject_prefix
+          ansible.builtin.pause:
+            prompt: |2
 
-    - name: Prompt to add controller IP to fail2ban_ignoreip
-      ansible.builtin.pause:
-        prompt: |2
+              alert_email_subject_prefix is still set to the default "[SERVER]".
 
-          Your workstation IP ({{ _controller_ip }}) is not in fail2ban_ignoreip.
+              This prefix appears at the start of every security alert email subject
+              line. A hostname-based prefix makes alerts easy to identify when you
+              manage multiple servers.
 
-          Without it, repeated failed SSH attempts from your workstation (wrong
-          key, typo, playbook interruption) can trigger a ban and lock you out —
-          especially dangerous right after hardening is first applied.
+              Press Enter to accept the suggested value, or type a custom prefix.
 
-          Press Enter to accept the value below, edit it in-line, or type "skip"
-          to leave fail2ban_ignoreip unchanged.
+              Subject prefix [{{ _suggested_prefix }}]
+          register: _prefix_input
+          when: alert_email_subject_prefix == "[SERVER]"
 
-          fail2ban_ignoreip [{{ _suggested_ignoreip }}]
-      register: _ignoreip_input
-      when: _controller_ip_missing | bool
+        - name: Set alert_email_subject_prefix from prompt input
+          ansible.builtin.set_fact:
+            alert_email_subject_prefix: >-
+              {{ _prefix_input.user_input | trim
+                 if _prefix_input.user_input | default('') | trim | length > 0
+                 else _suggested_prefix }}
+          when: alert_email_subject_prefix == "[SERVER]"
 
-    - name: Apply fail2ban_ignoreip from prompt
-      ansible.builtin.set_fact:
-        fail2ban_ignoreip: >-
-          {{ _ignoreip_input.user_input | trim
-             if _ignoreip_input.user_input | default('') | trim | length > 0
-             else _suggested_ignoreip }}
-      when:
-        - _controller_ip_missing | bool
-        - (_ignoreip_input.user_input | default('') | trim | lower) != 'skip'
+        # UTC is the right default for most servers; this prompt exists so operators
+        # who need a specific timezone for compliance reasons are reminded to set it.
+        # Press Enter to accept UTC without changing anything.
+        - name: Confirm or change server_timezone
+          ansible.builtin.pause:
+            prompt: |2
 
-    - name: Remind to persist fail2ban_ignoreip change
-      ansible.builtin.debug:
-        msg:
-          - "fail2ban_ignoreip set to: {{ fail2ban_ignoreip }}"
-          - ""
-          - "To make this permanent, update group_vars/all/quickstart.yml :"
-          - '  fail2ban_ignoreip: "{{ fail2ban_ignoreip }}"'
-      when:
-        - _controller_ip_missing | bool
-        - (_ignoreip_input.user_input | default('') | trim | lower) != 'skip'
+              server_timezone is set to "UTC".
+
+              UTC is strongly recommended — DST transitions create one-hour gaps in
+              log timestamps that break cross-host forensic timelines. Only change
+              this for compliance requirements that mandate a specific local timezone.
+
+              Press Enter to keep UTC, or enter a TZ database name to change it
+              (e.g. "America/New_York", "Europe/London", "Asia/Tokyo").
+              Full list: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones
+
+              Timezone [UTC]
+          register: _timezone_input
+          when: server_timezone == "UTC" and _quickstart_untouched
+
+        - name: Set server_timezone from prompt input
+          ansible.builtin.set_fact:
+            server_timezone: "{{ _timezone_input.user_input | trim }}"
+          when:
+            - _quickstart_untouched
+            - server_timezone == "UTC"
+            - _timezone_input.user_input | trim | length > 0
+          # Only overwrite when the operator typed something — an empty response
+          # means "keep UTC", so we leave the variable unchanged in that case.
+
+        - name: Validate server_timezone format
+          ansible.builtin.assert:
+            that: server_timezone is match('^[A-Za-z][A-Za-z0-9+_/-]+$')
+            fail_msg: >-
+              "{{ server_timezone }}" does not look like a valid TZ database name.
+              Use the Region/City format (e.g. "America/New_York") or "UTC".
+              Full list: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones
+          when:
+            - _quickstart_untouched
+            - _timezone_input is defined
+            - _timezone_input.user_input | trim | length > 0
+        # Only validate when the operator entered a non-empty value. UTC itself
+        # always satisfies the pattern — this assert only fires on typed input.
+
+        # from_email appears in the SMTP envelope From header. Many providers reject
+        # or silently discard mail whose From address does not match the authenticated
+        # sender identity. Leaving the placeholder here causes all alerts to bounce.
+        # The default is derived from the first admin's email domain (collected above).
+        - name: Derive suggested from_email from first admin's email domain
+          ansible.builtin.set_fact:
+            _from_email_domain: >-
+              {{ admin_users
+                 | rejectattr('suspended', 'string')
+                 | selectattr('email', 'defined')
+                 | selectattr('email', 'string')
+                 | map(attribute='email')
+                 | first | default('')
+                 | regex_replace('^[^@]*@', '') }}
+          when: from_email == "server@example.com"
+
+        - name: Build suggested from_email
+          ansible.builtin.set_fact:
+            _suggested_from_email: >-
+              {{ (server_hostname | regex_replace('\..*$', '') ~ '@' ~ _from_email_domain)
+                 if (_from_email_domain | default('') | length > 0 and _from_email_domain != 'example.com')
+                 else '' }}
+          when: from_email == "server@example.com"
+
+        - name: Prompt for from_email if still set to placeholder
+          ansible.builtin.pause:
+            prompt: |2
+
+              from_email is still set to "server@example.com".
+
+              This address appears in the From header of every security alert email.
+              It must match the sender identity your SMTP provider expects — check
+              your provider's "allowed senders" or "verified domains" settings.
+              {% if _suggested_from_email | default('') | length > 0 %}
+
+              Press Enter to accept the suggested address, or edit it in-line.
+
+              From address [{{ _suggested_from_email }}]
+              {% else %}
+
+              To suppress this prompt, set from_email in group_vars/all/quickstart.yml .
+
+              Enter the SMTP From address
+              {% endif %}
+          register: _from_email_input
+          when: from_email == "server@example.com"
+
+        - name: Set from_email from prompt input
+          ansible.builtin.set_fact:
+            from_email: >-
+              {{ _from_email_input.user_input | trim
+                 if _from_email_input.user_input | default('') | trim | length > 0
+                 else (_suggested_from_email | default(''))  }}
+          when:
+            - from_email == "server@example.com"
+            - (_from_email_input.user_input | default('') | trim | length > 0) or (_suggested_from_email | default('') | length > 0)
+
+        - name: Validate from_email contains an @ sign
+          ansible.builtin.assert:
+            that: "'@' in from_email"
+            fail_msg: >-
+              from_email does not look like an email address: '{{ from_email }}'.
+              Set a valid address in group_vars/all/quickstart.yml .
+          when: _from_email_input is defined
+
+        # SMTP provider determines which relay nullmailer uses for all security alerts.
+        # The default is "custom"; prompt so the operator either picks a known provider
+        # or confirms custom and provides relay details.
+        - name: Prompt for alert_smtp_provider if still set to default
+          ansible.builtin.pause:
+            prompt: |2
+
+              alert_smtp_provider is set to "custom". Choose your SMTP provider.
+
+              Available providers:
+                gmail      — Google Gmail (requires App Password in vault/secrets.yml)
+                outlook    — Microsoft Outlook / Office 365 (requires App Password)
+                fastmail   — Fastmail (requires App Password)
+                protonmail — Proton Mail via local Bridge (requires Bridge password)
+                custom     — Any other SMTP relay (you will be prompted for host/port/TLS)
+
+              App passwords:
+                Gmail:    https://myaccount.google.com/apppasswords
+                Outlook:  https://account.microsoft.com/security
+                Fastmail: Settings → Privacy & Security → Integrations → New App Password
+
+              To suppress this prompt, set alert_smtp_provider in group_vars/all/quickstart.yml .
+
+              Enter provider [custom]
+          register: _smtp_provider_input
+          when: alert_smtp_provider == "custom" and _quickstart_untouched
+
+        - name: Set alert_smtp_provider from prompt input
+          ansible.builtin.set_fact:
+            alert_smtp_provider: "{{ _smtp_provider_input.user_input | trim }}"
+          when:
+            - _quickstart_untouched
+            - alert_smtp_provider == "custom"
+            - _smtp_provider_input.user_input | trim | length > 0
+          # Empty response keeps the default "custom" — no update needed.
+
+        - name: Validate alert_smtp_provider value
+          ansible.builtin.assert:
+            that: alert_smtp_provider in ['gmail', 'outlook', 'fastmail', 'protonmail', 'custom']
+            fail_msg: >-
+              "{{ alert_smtp_provider }}" is not a valid provider.
+              Must be one of: gmail, outlook, fastmail, protonmail, custom.
+          when:
+            - _quickstart_untouched
+            - _smtp_provider_input is defined
+
+        # Gate all three custom-provider prompts on a single flag evaluated once so
+        # re-runs after the user has filled in quickstart.yml do not re-prompt.
+        # Triggers when: provider is custom AND host is still blank (not yet configured).
+        - name: Set custom SMTP setup flag
+          ansible.builtin.set_fact:
+            _custom_smtp_setup: "{{ alert_smtp_provider == 'custom' and alert_smtp_host == '' }}"
+
+        # Derive a suggested SMTP host from the from_email domain. Most providers
+        # use smtp.<domain> as their submission endpoint. The operator can accept
+        # this or type something else.
+        - name: Derive suggested SMTP host from from_email domain
+          ansible.builtin.set_fact:
+            _suggested_smtp_host: "smtp.{{ from_email | regex_replace('^[^@]*@', '') }}"
+          when: _custom_smtp_setup | bool
+
+        - name: Prompt for alert_smtp_host (custom provider)
+          ansible.builtin.pause:
+            prompt: |2
+
+              alert_smtp_provider is "custom". Enter your SMTP relay hostname.
+
+              Press Enter to accept the suggested host, or type a different one.
+
+              SMTP host [{{ _suggested_smtp_host }}]
+          register: _smtp_host_input
+          when: _custom_smtp_setup | bool
+
+        - name: Set alert_smtp_host from prompt input
+          ansible.builtin.set_fact:
+            alert_smtp_host: >-
+              {{ _smtp_host_input.user_input | trim
+                 if _smtp_host_input.user_input | default('') | trim | length > 0
+                 else _suggested_smtp_host }}
+          when: _custom_smtp_setup | bool
+
+        - name: Validate alert_smtp_host is not empty
+          ansible.builtin.assert:
+            that: alert_smtp_host | length > 0
+            fail_msg: >-
+              alert_smtp_host cannot be empty when alert_smtp_provider is "custom".
+              Set it in group_vars/all/quickstart.yml .
+          when: _custom_smtp_setup | bool
+
+        - name: Prompt for alert_smtp_port (custom provider)
+          ansible.builtin.pause:
+            prompt: |2
+
+              Enter SMTP port for {{ alert_smtp_host }}.
+
+              Common values:
+                587 — STARTTLS submission (most providers)
+                465 — Implicit TLS (some providers)
+                 25 — Unencrypted relay (internal only — avoid for internet relays)
+
+              Press Enter to keep the default [{{ alert_smtp_port }}]
+          register: _smtp_port_input
+          when: _custom_smtp_setup | bool
+
+        - name: Set alert_smtp_port from prompt input
+          ansible.builtin.set_fact:
+            alert_smtp_port: "{{ _smtp_port_input.user_input | trim | int }}"
+          when:
+            - _custom_smtp_setup | bool
+            - _smtp_port_input.user_input | trim | length > 0
+
+        - name: Validate alert_smtp_port is a valid port number
+          ansible.builtin.assert:
+            that:
+              - alert_smtp_port | int > 0
+              - alert_smtp_port | int <= 65535
+            fail_msg: >-
+              alert_smtp_port must be a number between 1 and 65535. Got: {{ alert_smtp_port }}
+          when: _custom_smtp_setup | bool
+
+        - name: Prompt for alert_smtp_tls (custom provider)
+          ansible.builtin.pause:
+            prompt: |2
+
+              Enter TLS mode for {{ alert_smtp_host }}:{{ alert_smtp_port }}.
+
+                starttls — Upgrade plain connection to TLS (recommended for port 587)
+                ssl      — TLS from the start (recommended for port 465)
+                none     — No encryption (only for internal relays on trusted networks)
+
+              Press Enter to keep the default [{{ alert_smtp_tls }}]
+          register: _smtp_tls_input
+          when: _custom_smtp_setup | bool
+
+        - name: Set alert_smtp_tls from prompt input
+          ansible.builtin.set_fact:
+            alert_smtp_tls: "{{ _smtp_tls_input.user_input | trim }}"
+          when:
+            - _custom_smtp_setup | bool
+            - _smtp_tls_input.user_input | trim | length > 0
+
+        - name: Validate alert_smtp_tls value
+          ansible.builtin.assert:
+            that: alert_smtp_tls in ['starttls', 'ssl', 'none']
+            fail_msg: >-
+              alert_smtp_tls must be one of: starttls, ssl, none.
+              Got: "{{ alert_smtp_tls }}"
+          when: _custom_smtp_setup | bool
+
+        # Prompt for a real Unix username for any active admin still named "admin1".
+        # The name becomes the login username, home directory, sudo subject, and audit
+        # log identity — leaving it as "admin1" makes every log entry ambiguous when
+        # multiple people share the server.
+        - name: Find admin_users still using the placeholder name "admin1"
+          ansible.builtin.set_fact:
+            _name_placeholder_users: >-
+              {{ admin_users
+                 | rejectattr('suspended', 'string')
+                 | selectattr('name', 'match', '^(admin\d+|former-admin)$')
+                 | list }}
+
+        - name: "Prompt for Unix username — admin1 (uid {{ item.uid }})"
+          ansible.builtin.pause:
+            prompt: |2
+
+              Admin user uid={{ item.uid }} still has the placeholder name "admin1".
+
+              This becomes the Unix login name, home directory (/home/<name>), sudo
+              audit subject, and SSH AllowGroups entry. Use the real person's preferred
+              login name (e.g. "jsmith", "alice").
+
+              Rules: lowercase letters, digits, hyphens, underscores; must start with
+              a letter or underscore; no spaces.
+
+              To suppress this prompt, set name in group_vars/all/quickstart.yml .
+
+              Enter the Unix username for uid={{ item.uid }}
+          register: _name_prompts
+          loop: "{{ _name_placeholder_users }}"
+          when: _name_placeholder_users | length > 0
+
+        - name: Build uid→name map from prompt input
+          ansible.builtin.set_fact:
+            _name_map: >-
+              {{ dict(
+                   _name_prompts.results | map(attribute='item.uid')
+                   | zip(_name_prompts.results | map(attribute='user_input') | map('trim'))
+                 ) }}
+          when: _name_placeholder_users | length > 0
+
+        - name: Validate collected Unix username format
+          ansible.builtin.assert:
+            that:
+              - _name_map[item.uid] is match('^[a-z_][a-z0-9_-]*$')
+              - _name_map[item.uid] | length <= 32
+            fail_msg: >-
+              "{{ _name_map[item.uid] }}" is not a valid Unix username.
+              Use only lowercase letters, digits, hyphens, and underscores,
+              starting with a letter or underscore (max 32 characters).
+          loop: "{{ _name_placeholder_users }}"
+          when: _name_placeholder_users | length > 0
+
+        - name: Initialise admin_users name-update accumulator
+          ansible.builtin.set_fact:
+            _updated_admin_users: []
+          when: _name_placeholder_users | length > 0
+
+        - name: Rebuild admin_users with collected usernames
+          ansible.builtin.set_fact:
+            _updated_admin_users: >-
+              {{ _updated_admin_users + [
+                   item | combine({'name': _name_map[item.uid]})
+                   if item.uid in _name_map else item
+                 ] }}
+          loop: "{{ admin_users }}"
+          when: _name_placeholder_users | length > 0
+
+        - name: Apply collected usernames to admin_users
+          ansible.builtin.set_fact:
+            admin_users: "{{ _updated_admin_users }}"
+          when: _name_placeholder_users | length > 0
+
+        # SSH key authentication is the only login method after hardening runs.
+        # Collect the set of active admin users still carrying the example key so
+        # the remaining tasks have a stable list to loop over.
+        - name: Find admin_users still carrying the placeholder SSH public key
+          ansible.builtin.set_fact:
+            _ssh_placeholder_users: >-
+              {{ admin_users
+                 | rejectattr('suspended', 'string')
+                 | selectattr('ssh_public_key', 'search', '@workstation')
+                 | list }}
+
+        # Prompt once per placeholder user. Keys are long but copy-pasteable, so a
+        # pause prompt is workable. Running the full playbook with a locked-out admin
+        # account is worse than a slightly awkward setup step.
+        - name: "Prompt for SSH public key — {{ item.name }}"
+          ansible.builtin.pause:
+            prompt: |2
+
+              No valid SSH public key is set for admin user "{{ item.name }}".
+
+              SSH key login is the ONLY authentication method after hardening runs.
+              Without a real key deployed, this account will be permanently locked out.
+
+              On your workstation, run:
+                cat ~/.ssh/id_ed25519.pub
+              (run `ssh-keygen -t ed25519` first if you do not have a key yet)
+
+              Valid key types: ssh-ed25519  ssh-rsa  ecdsa-sha2-nistp256
+                               sk-ssh-ed25519@openssh.com  (hardware security key)
+
+              Paste the full contents of your .pub file below
+          register: _ssh_key_prompts
+          loop: "{{ _ssh_placeholder_users }}"
+          when: _ssh_placeholder_users | length > 0
+
+        # Build a name→key dict so downstream tasks can look up keys by username.
+        - name: Build SSH key map from prompt input
+          ansible.builtin.set_fact:
+            _ssh_key_map: >-
+              {{ dict(
+                   _ssh_key_prompts.results | map(attribute='item.name')
+                   | zip(_ssh_key_prompts.results | map(attribute='user_input') | map('trim'))
+                 ) }}
+          when: _ssh_placeholder_users | length > 0
+
+        # Catch the most common input errors before the users role deploys the key.
+        # The regex checks for a recognised key-type prefix followed by base64 data;
+        # it does not need to be exhaustive — the ssh role will fail loudly on a
+        # structurally invalid key, and this catches accidental paste truncations.
+        - name: Validate collected SSH public key format
+          ansible.builtin.assert:
+            that:
+              - >-
+                _ssh_key_map[item.name] is match(
+                  '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|'
+                  'ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh\.com|'
+                  'sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]{40,}'
+                )
+            fail_msg: >-
+              The SSH public key entered for "{{ item.name }}" does not look valid.
+              Expected a line starting with ssh-ed25519, ssh-rsa, or ecdsa-sha2-nistp256
+              followed by base64 key data. Re-run the playbook and paste the full
+              output of: cat ~/.ssh/id_ed25519.pub
+          loop: "{{ _ssh_placeholder_users }}"
+          when: _ssh_placeholder_users | length > 0
+
+        # Rebuild admin_users with the collected keys substituted in. Uses a
+        # running-accumulator pattern because set_fact inside a loop appends one
+        # item per iteration, avoiding complex Jinja2 list-comprehension syntax.
+        - name: Initialise admin_users update accumulator
+          ansible.builtin.set_fact:
+            _updated_admin_users: []
+          when: _ssh_placeholder_users | length > 0
+
+        - name: Rebuild admin_users with collected SSH keys
+          ansible.builtin.set_fact:
+            _updated_admin_users: >-
+              {{ _updated_admin_users + [
+                   item | combine({'ssh_public_key': _ssh_key_map[item.name]})
+                   if item.name in _ssh_key_map else item
+                 ] }}
+          loop: "{{ admin_users }}"
+          when: _ssh_placeholder_users | length > 0
+
+        - name: Apply collected SSH keys to admin_users
+          ansible.builtin.set_fact:
+            admin_users: "{{ _updated_admin_users }}"
+          when: _ssh_placeholder_users | length > 0
+
+        # Alert email addresses still at "example.com" will silently swallow all
+        # security alerts. Prompt for each active admin whose email is a placeholder.
+        # This runs BEFORE from_email so the first admin's domain can be used to
+        # suggest a default SMTP sender address.
+        - name: Find admin_users with placeholder email addresses
+          ansible.builtin.set_fact:
+            _email_placeholder_users: >-
+              {{ admin_users
+                 | rejectattr('suspended', 'string')
+                 | selectattr('email', 'defined')
+                 | selectattr('email', 'search', 'example\.com')
+                 | list }}
+
+        - name: "Prompt for alert email — {{ item.name }}"
+          ansible.builtin.pause:
+            prompt: |2
+
+              Admin "{{ item.name }}" still has the placeholder email "{{ item.email }}".
+
+              Security alerts (fail2ban bans, CVE findings, file integrity changes)
+              are delivered to this address. Leaving it at a placeholder means alerts
+              are silently lost.
+
+              Enter the real email address for {{ item.name }}, or type "skip"
+              to disable email alerts for this account
+          register: _email_prompts
+          loop: "{{ _email_placeholder_users }}"
+          when: _email_placeholder_users | length > 0
+
+        - name: Build email map from prompt input
+          ansible.builtin.set_fact:
+            _email_map: >-
+              {{ dict(
+                   _email_prompts.results | map(attribute='item.name')
+                   | zip(_email_prompts.results | map(attribute='user_input') | map('trim'))
+                 ) }}
+          when: _email_placeholder_users | length > 0
+
+        - name: Validate collected email addresses
+          ansible.builtin.assert:
+            that: "'@' in _email_map[item.name]"
+            fail_msg: >-
+              The email entered for "{{ item.name }}" does not look valid:
+              "{{ _email_map[item.name] }}". Must contain @.
+          loop: "{{ _email_placeholder_users }}"
+          when:
+            - _email_placeholder_users | length > 0
+            - (_email_map[item.name] | default('') | lower) != 'skip'
+
+        - name: Initialise admin_users email-update accumulator
+          ansible.builtin.set_fact:
+            _updated_admin_users: []
+          when: _email_placeholder_users | length > 0
+
+        # "skip" removes the email key entirely by excluding it from combine.
+        # This is cleaner than combine({'email': omit}) which doesn't work —
+        # omit is a module parameter magic value, not a general dict delete.
+        - name: Rebuild admin_users with collected email addresses
+          ansible.builtin.set_fact:
+            _updated_admin_users: >-
+              {%- set entry = item | combine({'email': _email_map[item.name]})
+                  if (item.name in _email_map and _email_map[item.name] | lower != 'skip')
+                  else item -%}
+              {%- if item.name in _email_map and _email_map[item.name] | lower == 'skip' -%}
+                {%- set filtered = {} -%}
+                {%- for k, v in item.items() if k != 'email' -%}
+                  {%- set _ = filtered.update({k: v}) -%}
+                {%- endfor -%}
+                {{ _updated_admin_users + [filtered] }}
+              {%- else -%}
+                {{ _updated_admin_users + [entry] }}
+              {%- endif -%}
+          loop: "{{ admin_users }}"
+          when: _email_placeholder_users | length > 0
+
+        - name: Apply collected email addresses to admin_users
+          ansible.builtin.set_fact:
+            admin_users: "{{ _updated_admin_users }}"
+          when: _email_placeholder_users | length > 0
+
+        # The added field is an immutable audit record (YYYY-MM-DD). Auto-fill it
+        # with today's date when still at the placeholder — no prompt needed since
+        # the account creation date is unambiguously "right now" on first run.
+        - name: Initialise admin_users added-date accumulator
+          ansible.builtin.set_fact:
+            _updated_admin_users: []
+          when: admin_users | selectattr('added', 'defined') | selectattr('added', 'equalto', 'YYYY-MM-DD') | list | length > 0
+
+        - name: Fill placeholder added dates with today's date
+          ansible.builtin.set_fact:
+            _updated_admin_users: >-
+              {{ _updated_admin_users + [
+                   item | combine({'added': ansible_date_time.date})
+                   if (item.added | default('') == 'YYYY-MM-DD')
+                   else item
+                 ] }}
+          loop: "{{ admin_users }}"
+          when: admin_users | selectattr('added', 'defined') | selectattr('added', 'equalto', 'YYYY-MM-DD') | list | length > 0
+
+        - name: Apply filled added dates to admin_users
+          ansible.builtin.set_fact:
+            admin_users: "{{ _updated_admin_users }}"
+          when: _updated_admin_users is defined and _updated_admin_users | length > 0
+
+        # Validate that every active admin with an email address also has a
+        # recognised alert_level. Catches typos before nullmailer is configured.
+        - name: Validate alert_level for admin users with email configured
+          ansible.builtin.assert:
+            that:
+              - item.alert_level is defined
+              - item.alert_level in ['security', 'all']
+            fail_msg: >-
+              admin_users entry "{{ item.name }}" has email configured but
+              alert_level is {{ item.alert_level | default('(missing)') | to_json }}.
+              Must be one of: security, all.
+          loop: >-
+            {{ admin_users
+               | rejectattr('suspended', 'string')
+               | selectattr('email', 'defined')
+               | selectattr('email', 'string')
+               | list }}
+
+        # Validate email format for all active admins with an email address.
+        - name: Validate email addresses in admin_users
+          ansible.builtin.assert:
+            that: "'@' in item.email"
+            fail_msg: >-
+              admin_users entry "{{ item.name }}" has an invalid email address:
+              "{{ item.email }}". Must contain @.
+              Set a valid address in group_vars/all/quickstart.yml .
+          loop: >-
+            {{ admin_users
+               | rejectattr('suspended', 'string')
+               | selectattr('email', 'defined')
+               | selectattr('email', 'string')
+               | list }}
+
+        # Derive alert recipient lists from the email/alert_level fields on each
+        # active admin_user. Role templates reference these instead of a hardcoded
+        # alert_email variable in group_vars.
+        #
+        #   alert_email     — security + all level recipients. Used by fail2ban,
+        #                     AIDE, ClamAV, CVE scanner, and other security tools.
+        #   alert_email_ops — all-level recipients only. Used by Logwatch digests,
+        #                     dnf-automatic, Docker update summaries, and
+        #                     unattended-upgrades reports.
+        - name: Derive alert_email and alert_email_ops from admin_users
+          ansible.builtin.set_fact:
+            alert_email: >-
+              {{ admin_users
+                 | rejectattr('suspended', 'string')
+                 | selectattr('email', 'defined')
+                 | selectattr('email', 'string')
+                 | selectattr('alert_level', 'in', ['security', 'all'])
+                 | map(attribute='email')
+                 | join(', ') }}
+            alert_email_ops: >-
+              {{ admin_users
+                 | rejectattr('suspended', 'string')
+                 | selectattr('email', 'defined')
+                 | selectattr('email', 'string')
+                 | selectattr('alert_level', 'equalto', 'all')
+                 | map(attribute='email')
+                 | join(', ') }}
+
+        # Warn when no alert destination is configured at all: no admin email,
+        # no webhook targets, and no remote syslog host. Security tools will run
+        # but findings will only appear in local logs.
+        - name: Warn if no alert destination is configured
+          ansible.builtin.debug:
+            msg: >-
+              WARNING: no alert destination is configured. Security findings from
+              fail2ban, AIDE, ClamAV, and other tools will only appear in local
+              logs. Configure at least one of: admin_users[].email (quickstart.yml),
+              webhook_enabled + webhook_targets (features.yml), or syslog_remote_host
+              (features.yml).
+          when:
+            - alert_email | length == 0
+            - not webhook_enabled | bool or webhook_targets | length == 0
+            - syslog_remote_host | length == 0
+
+        # container_mode controls which container orchestration layer is configured.
+        # Prompt when still at the default "compose" so the operator makes an
+        # explicit choice. Press Enter to accept compose, or type another mode.
+        - name: Prompt for container_mode if still set to default
+          ansible.builtin.pause:
+            prompt: |2
+
+              container_mode is set to "compose". Confirm this or choose another.
+
+                compose    — Standalone Docker Compose host with auto-update and rollback
+                kubernetes — Kubernetes node (configures host prerequisites; cluster
+                             bootstrap is performed separately via kubeadm or similar)
+                none       — Docker CE installed only; no orchestration configured
+
+              To suppress this prompt, set container_mode in group_vars/all/quickstart.yml
+              or pass it on the command line: -e container_mode=compose
+
+              Enter mode [compose]
+          register: container_mode_input
+          when: container_mode == "compose" and _quickstart_untouched
+
+        - name: Set container_mode from prompt input
+          ansible.builtin.set_fact:
+            container_mode: "{{ container_mode_input.user_input | trim }}"
+          when:
+            - _quickstart_untouched
+            - container_mode == "compose"
+            - container_mode_input.user_input | trim | length > 0
+
+        # Fail loudly on invalid input rather than silently running the wrong mode.
+        - name: Validate container_mode value
+          ansible.builtin.assert:
+            that: container_mode in ['compose', 'kubernetes', 'none']
+            fail_msg: >-
+              container_mode must be one of: compose, kubernetes, none.
+              Got: '{{ container_mode }}'
+
+        # Write all collected values back to the controller so re-runs skip the
+        # prompts. z_saved.yml is loaded last (alphabetically after quickstart.yml)
+        # and overrides its placeholder defaults. Only non-placeholder values are
+        # written — a missing entry means "still at default, keep prompting".
+        # The file is git-ignored and should not be committed.
+        - name: Save prompted responses to group_vars/all/z_saved.yml
+          ansible.builtin.template:
+            src: "{{ playbook_dir }}/templates/z_saved.yml.j2"
+            dest: "{{ playbook_dir }}/group_vars/all/z_saved.yml"
+            mode: "0600"
+          delegate_to: localhost
+          run_once: true
+          # delegate_to: localhost — writes to the Ansible controller, not the
+          # target host. The controller is where group_vars/ lives.
+          # run_once: true — only one write needed regardless of inventory size.
+          # mode: 0600 — z_saved.yml may contain SSH keys and SMTP credentials.
+
+        # Resolve the per-host IP to use as UFW src in auto-generated cross-host rules.
+        # Priority order:
+        #   1. wireguard_ip (host_vars/<hostname>.yml) — static, always correct even on first run
+        #   2. ansible_tailscale0.ipv4.address — read from gathered facts when the
+        #      tailscale0 interface already exists (i.e. Tailscale was enrolled on a
+        #      prior run). Falls back to ansible_host on the very first run when
+        #      Tailscale hasn't enrolled yet; a subsequent --tags firewall run will
+        #      pick up the real Tailscale IP once it is enrolled.
+        #   3. ansible_host — LAN or public IP from inventory (plain-network fallback)
+        - name: Resolve per-host VPN IP for cross-host firewall rule generation
+          ansible.builtin.set_fact:
+            _vpn_ip: >-
+              {%- if wireguard_enabled | bool and wireguard_ip is defined -%}
+                {{ wireguard_ip }}
+              {%- elif tailscale_enabled | bool and 'tailscale0' in (ansible_interfaces | default([])) -%}
+                {{ ansible_tailscale0.ipv4.address }}
+              {%- else -%}
+                {{ ansible_host }}
+              {%- endif -%}
+
+        # Detect when the Ansible controller's IP is missing from fail2ban_ignoreip.
+        # SSH_CONNECTION contains "src_ip src_port dst_ip dst_port" — the first field
+        # is the IP address this playbook is connecting from. If that IP is not in the
+        # ignore list, repeated playbook runs or failed SSH key attempts during
+        # development can trigger a ban that locks the operator out.
+        #
+        # The variable is not always present: ansible_env is gathered with
+        # become: true, and sudo's env_reset may strip SSH_CONNECTION (SSH_CLIENT,
+        # "src_ip src_port dst_port", is tried as a fallback). Local, container
+        # and Packer runs have no SSH session at all. When neither is available,
+        # _controller_ip is left empty and the ignore-list check is skipped
+        # rather than crashing the whole run on an undefined attribute.
+        - name: Extract controller IP from SSH connection
+          ansible.builtin.set_fact:
+            _controller_ip: >-
+              {{ (ansible_env | default({})).SSH_CONNECTION
+                 | default((ansible_env | default({})).SSH_CLIENT | default(''))
+                 | split | first | default('') }}
+
+        - name: Note that controller IP could not be detected
+          ansible.builtin.debug:
+            msg: >-
+              Could not detect the controller IP (no SSH_CONNECTION/SSH_CLIENT in
+              the remote environment). Skipping the fail2ban_ignoreip check. If you
+              manage this host over SSH, make sure your workstation IP is listed
+              in fail2ban_ignoreip (group_vars/all/quickstart.yml) to avoid a ban.
+          when: _controller_ip | length == 0
+
+        - name: Check if controller IP is in fail2ban_ignoreip
+          ansible.builtin.set_fact:
+            _controller_ip_missing: "{{ _controller_ip | length > 0 and _controller_ip not in fail2ban_ignoreip }}"
+
+        - name: Build suggested fail2ban_ignoreip with controller IP appended
+          ansible.builtin.set_fact:
+            _suggested_ignoreip: "{{ fail2ban_ignoreip }} {{ _controller_ip }}"
+          when: _controller_ip_missing | bool
+
+        - name: Prompt to add controller IP to fail2ban_ignoreip
+          ansible.builtin.pause:
+            prompt: |2
+
+              Your workstation IP ({{ _controller_ip }}) is not in fail2ban_ignoreip.
+
+              Without it, repeated failed SSH attempts from your workstation (wrong
+              key, typo, playbook interruption) can trigger a ban and lock you out —
+              especially dangerous right after hardening is first applied.
+
+              Press Enter to accept the value below, edit it in-line, or type "skip"
+              to leave fail2ban_ignoreip unchanged.
+
+              fail2ban_ignoreip [{{ _suggested_ignoreip }}]
+          register: _ignoreip_input
+          when: _controller_ip_missing | bool
+
+        - name: Apply fail2ban_ignoreip from prompt
+          ansible.builtin.set_fact:
+            fail2ban_ignoreip: >-
+              {{ _ignoreip_input.user_input | trim
+                 if _ignoreip_input.user_input | default('') | trim | length > 0
+                 else _suggested_ignoreip }}
+          when:
+            - _controller_ip_missing | bool
+            - (_ignoreip_input.user_input | default('') | trim | lower) != 'skip'
+
+        - name: Remind to persist fail2ban_ignoreip change
+          ansible.builtin.debug:
+            msg:
+              - "fail2ban_ignoreip set to: {{ fail2ban_ignoreip }}"
+              - ""
+              - "To make this permanent, update group_vars/all/quickstart.yml :"
+              - '  fail2ban_ignoreip: "{{ fail2ban_ignoreip }}"'
+          when:
+            - _controller_ip_missing | bool
+            - (_ignoreip_input.user_input | default('') | trim | lower) != 'skip'
 
   roles:
     # -------------------------------------------------------------------------

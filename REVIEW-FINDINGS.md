@@ -125,6 +125,17 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
     `ansible_*` fact variables, used project-wide) stop working in 2.24, so switch to
     `ansible_facts['os_family']`; `ansible.builtin.apt_repository` is removed in 2.25, so use
     `deb822_repository`.
+16. 🔧 **pre_tasks — three prompts re-ask on configured setups** (found 2026-10-05; prompts now run
+    on targeted runs too): the fail2ban `ignoreip` prompt fires on every run whenever the
+    controller IP isn't a *substring* of `fail2ban_ignoreip` — so a configured CIDR
+    (`10.0.0.0/8`, Tailscale `100.64.0.0/10`) never matches and `10.0.0.1` falsely matches
+    `10.0.0.10` — its answer isn't saved to `z_saved.yml`, and it fires even with fail2ban
+    disabled; `alert_email_subject_prefix` re-prompts while it equals the shipped default
+    `"[SERVER]"` because the accepted answer isn't saved; and the SSH-key placeholder test
+    (`search('@workstation')`) treats a real key commented `user@workstation…` as a placeholder.
+17. 🔧 **base — `curl` install fails on Rocky** (`roles/base/vars/RedHat.yml`): Rocky ships
+    `curl-minimal`, and `package: name=curl` can't replace it without `allowerasing` (depsolve
+    conflict), so the base role stops on a stock Rocky host.
 
 ## Remaining — Medium (condensed)
 

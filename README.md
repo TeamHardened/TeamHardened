@@ -85,7 +85,7 @@ ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
 # Dry run — see what would change without applying it
 ansible-playbook playbook.yml -i inventory/hosts.ini --check --diff --ask-vault-pass
 
-# Run a single role
+# Run a single role (pre_tasks are tagged "always" so derived facts exist; never add --skip-tags always)
 ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role_name> --ask-vault-pass
 ```
 
