@@ -9,7 +9,7 @@
 #   lint.yml           → default pipeline (ansible-lint, yamllint, shellcheck,
 #                        packer-validate, gitleaks secret scan)
 #   config-validate.yml→ default pipeline (conflict-check, packer-fmt-check)
-#   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall)
+#   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall, mail_relay)
 #   security-scan.yml  → branches: main pipeline (Trivy CVE scan, collections audit)
 #   packer-build.yml   → custom pipeline (manual Packer golden image builds)
 #
@@ -274,7 +274,7 @@ pipelines:
     # =========================================================================
     # MOLECULE ROLE TESTS (from molecule.yml)
     #
-    # Tests the most security-critical roles (ssh, firewall) against
+    # Tests the most security-critical roles (ssh, firewall, mail_relay) against
     # Debian 13, Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker
     # containers with systemd.
     #
@@ -288,8 +288,11 @@ pipelines:
     #     - A broken firewall role can leave ports open (missing deny) or
     #       locked out (SSH not opened before UFW enable). Either is a
     #       security regression.
+    #     - A broken mail_relay role silences every other role's alerts, or
+    #       opens an SMTP listener. Its scenario delivers real mail to a test
+    #       provider over verified TLS and checks no SMTP port is open.
     #
-    # parallel: runs both roles simultaneously — equivalent to GitHub Actions'
+    # parallel: runs all roles simultaneously — equivalent to GitHub Actions'
     # strategy: matrix with fail-fast: false .
     #
     # DOCKER-IN-DOCKER:
@@ -329,6 +332,24 @@ pipelines:
               - pip install -r ci/requirements.txt
               - ansible-galaxy collection install -r requirements.yml
               - cd molecule/firewall
+              - >-
+                ANSIBLE_ROLES_PATH=../../roles
+                ANSIBLE_COLLECTIONS_PATH=~/.ansible/collections
+                ANSIBLE_FORCE_COLOR=1
+                molecule test
+
+        - step:
+            name: "Molecule: mail_relay"
+            image: python:3.14.8-slim
+            caches:
+              - pip
+              - docker
+            services:
+              - docker
+            script:
+              - pip install -r ci/requirements.txt
+              - ansible-galaxy collection install -r requirements.yml
+              - cd molecule/mail_relay
               - >-
                 ANSIBLE_ROLES_PATH=../../roles
                 ANSIBLE_COLLECTIONS_PATH=~/.ansible/collections

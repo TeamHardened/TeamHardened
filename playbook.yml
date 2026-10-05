@@ -332,7 +332,7 @@
               Set a valid address in group_vars/all/quickstart.yml .
           when: _from_email_input is defined
 
-        # SMTP provider determines which relay nullmailer uses for all security alerts.
+        # SMTP provider determines which relay Postfix (mail_relay role) uses for all security alerts.
         # The default is "custom"; prompt so the operator either picks a known provider
         # or confirms custom and provides relay details.
         - name: Prompt for alert_smtp_provider if still set to default
@@ -748,7 +748,7 @@
           when: _updated_admin_users is defined and _updated_admin_users | length > 0
 
         # Validate that every active admin with an email address also has a
-        # recognised alert_level. Catches typos before nullmailer is configured.
+        # recognised alert_level. Catches typos before the mail relay is configured.
         - name: Validate alert_level for admin users with email configured
           ansible.builtin.assert:
             that:
@@ -1082,7 +1082,7 @@
       tags: [logging]
       # Gate at the play level, not inside the role. The role previously used
       # `meta: end_host` to self-skip, but end_host ends the ENTIRE play for the
-      # host — silently skipping docker, nullmailer, ids, backup and every later
+      # host — silently skipping docker, mail_relay, ids, backup and every later
       # role. A play-level `when:` skips only this role.
       when: logging_enabled | bool
 
@@ -1103,11 +1103,13 @@
       when: k8s_storage_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 13. nullmailer — outbound-only SMTP relay. Security alerts from auditd,
-    #    AIDE, fail2ban, and other tools are delivered through this relay.
+    # 13. mail_relay — Postfix as a send-only "null client": no network
+    #    listener, no local delivery. Security alerts from auditd, AIDE,
+    #    fail2ban, and other tools are handed to /usr/sbin/sendmail and
+    #    relayed over verified TLS to the configured SMTP provider.
     # -------------------------------------------------------------------------
-    - role: nullmailer
-      tags: [nullmailer, mail]
+    - role: mail_relay
+      tags: [mail_relay, alerts]
 
     # -------------------------------------------------------------------------
     # 14. webhook — optional webhook delivery for security alerts.
@@ -1135,7 +1137,7 @@
 
     # -------------------------------------------------------------------------
     # 16. IDS — fail2ban, Snort, PSAD, Samhain. Four complementary layers of
-    #    intrusion detection. All alert via nullmailer. Skipped when
+    #    intrusion detection. All alert via the mail relay. Skipped when
     #    ids_enabled: false. Enabled by default.
     # -------------------------------------------------------------------------
     - role: ids
@@ -1204,7 +1206,7 @@
     #    only — access via SSH tunnel or Tailscale.
     #    Must run after docker (stack requires dockerd), firewall (UFW must be
     #    active), tailscale (for conditional tailscale0 interface rule), and
-    #    nullmailer (for Let's Encrypt expiry notifications).
+    #    mail_relay (for Let's Encrypt expiry notifications).
     #    Skipped when bunkerweb_enabled: false (default).
     # -------------------------------------------------------------------------
     - role: bunkerweb
@@ -1214,7 +1216,7 @@
     # -------------------------------------------------------------------------
     # 23. SBOM scan — generates a CycloneDX SBOM from installed OS packages and
     #    scans it weekly for CVEs using trivy. Runs last so the SBOM captures
-    #    every package installed by all preceding roles. Alerts via nullmailer
+    #    every package installed by all preceding roles. Alerts via the mail relay
     #    and the webhook pipeline. Skipped when sbom_scan_enabled: false (default).
     #    See roles/sbom_scan/README.md and sbom/README.md .
     # -------------------------------------------------------------------------

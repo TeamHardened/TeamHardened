@@ -1,0 +1,36 @@
+---
+# =============================================================================
+# molecule/mail_relay/converge.yml — run the mail_relay role on the clients
+#
+# The "custom" provider points at the mail-sink container (see molecule.yml).
+# Per-client TLS mode (starttls on 587 / ssl on 465) comes from host_vars in
+# molecule.yml . mail_relay_tls_verify stays at its production default (true):
+# the clients trust the sink's test CA, so certificate verification is real.
+#
+# alert_email lists two recipients, as playbook.yml derives it from several
+# admin_users, so the comma-separated redirect target is exercised too.
+# =============================================================================
+
+- name: Converge — run the mail_relay role
+  hosts: relay
+  become: true
+  vars:
+    server_hostname: "{{ inventory_hostname }}.molecule.test"
+    from_email: alerts@molecule.test
+    alert_email: "ops1@molecule.test, ops2@molecule.test"
+    alert_email_subject_prefix: "[MOLECULE]"
+
+    alert_smtp_provider: custom
+    alert_smtp_host: mail-sink
+
+    # Test-only credentials accepted by files/mail-sink.py (not secrets).
+    vault_alert_smtp_user: relay-test@example.test
+    vault_alert_smtp_password: molecule-sink-password
+
+    mail_relay_enabled: true
+    mail_relay_tls_verify: true
+    mail_relay_max_queue_lifetime: 7d
+    mail_relay_test_email: true
+
+  roles:
+    - role: mail_relay

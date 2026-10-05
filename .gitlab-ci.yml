@@ -8,7 +8,7 @@
 #   lint.yml           -> lint stage (ansible-lint, yamllint, shellcheck,
 #                                     packer-validate, gitleaks)
 #   config-validate.yml -> validate stage (conflict-check, packer-fmt-check)
-#   molecule.yml       -> test stage (molecule tests for ssh and firewall roles)
+#   molecule.yml       -> test stage (molecule tests for ssh, firewall and mail_relay roles)
 #   security-scan.yml  -> scan stage (trivy CVE scan, collections audit)
 #   packer-build.yml   -> build stage (Linode and Hetzner golden image builds)
 #
@@ -317,6 +317,9 @@ packer-fmt-check:
 #       silently misconfigured.
 #     - A broken firewall role can leave ports open (missing deny) or locked
 #       out (SSH not opened before UFW enable). Either is a security regression.
+#     - A broken mail_relay role silences every other role's alerts, or opens
+#       an SMTP listener. Its scenario delivers real mail to a test provider
+#       over verified TLS and checks no SMTP port is open.
 #
 # DOCKER IMAGES:
 #   geerlingguy/docker-*-ansible images are purpose-built for Ansible testing
@@ -329,7 +332,7 @@ packer-fmt-check:
 # =============================================================================
 
 # ---------------------------------------------------------------------------
-# Job: molecule tests (ssh and firewall roles)
+# Job: molecule tests (ssh, firewall and mail_relay roles)
 # ---------------------------------------------------------------------------
 molecule:
   stage: test
@@ -347,7 +350,7 @@ molecule:
     - docker:29.8.2-dind
   parallel:
     matrix:
-      - ROLE: [ssh, firewall]
+      - ROLE: [ssh, firewall, mail_relay]
   before_script:
     - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml

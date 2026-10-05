@@ -18,7 +18,9 @@
 # Alert destinations
 # =============================================================================
 
-# All PSAD email alerts are sent to this address via the system MTA (nullmailer).
+# All PSAD email alerts are sent to this address via the system MTA (Postfix,
+# mail_relay role). psad calls `mail -s` (only the portable -s option; the
+# Debian psad package pulls in a mail(1) implementation itself).
 EMAIL_ADDRESSES             {{ alert_email }};
 
 # The hostname appears in alert emails and log entries so you can identify
@@ -87,7 +89,7 @@ AUTO_BLOCK_TIMEOUT          {{ psad_block_timeout }};
 # Email alerting
 #
 # ENABLE_AUTO_IDS_EMAILS — send an email each time PSAD auto-blocks an IP.
-#   Routes through the system MTA (nullmailer) to EMAIL_ADDRESSES above.
+#   Routes through the system MTA (Postfix, mail_relay role) to EMAIL_ADDRESSES above.
 #
 # EMAIL_ALERT_DANGER_LEVEL — minimum danger level to trigger an email alert.
 #   Set to 1 to receive an email on any detected scan. Raise to 3 or 4 on

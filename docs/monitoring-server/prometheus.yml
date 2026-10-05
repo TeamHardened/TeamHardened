@@ -23,7 +23,7 @@ global:
 # ---------------------------------------------------------------------------
 # Alerting (optional)
 # Uncomment and configure if you want Prometheus Alertmanager in addition to
-# the Netdata-native alerts already wired to nullmailer and webhooks on the
+# the Netdata-native alerts already wired to the mail relay and webhooks on the
 # monitored host. For most single-host deployments, Netdata's built-in alert
 # pipeline is sufficient.
 # ---------------------------------------------------------------------------

@@ -124,8 +124,8 @@ admin_users: # ← CHANGE THIS
 # Security alert email
 #
 # Security tools (auditd, AIDE, fail2ban, ClamAV, Logwatch) send alerts to
-# root, which nullmailer aliases to each admin's email address based on their
-# alert_level (configured in admin_users above). Set relay credentials in
+# root, which the mail_relay role (Postfix) redirects to each admin's email
+# address based on their alert_level (configured in admin_users above). Set relay credentials in
 # vault/secrets.yml .
 #
 # Providers: gmail | outlook | fastmail | protonmail | custom

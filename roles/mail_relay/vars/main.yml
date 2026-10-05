@@ -1,0 +1,130 @@
+---
+# =============================================================================
+# Role-internal values for mail_relay. These are vendor/provider facts, not
+# settings: the user-facing choices (alert_smtp_provider, alert_smtp_host/
+# port/tls, mail_relay_* switches) live in group_vars/all/ .
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Relay endpoint per provider.
+#
+#   tls: starttls — connect in plaintext on 587, then upgrade with STARTTLS
+#                   before AUTH (Postfix refuses to continue if the upgrade
+#                   fails, because the security level is encrypt or higher).
+#   tls: ssl      — "implicit TLS" on 465: TLS starts before the first SMTP
+#                   byte (Postfix: smtp_tls_wrappermode = yes).
+#   tls: none     — plaintext (custom provider only; see the README warning).
+#
+# The firewall role derives the same host/port for its auto-generated egress
+# rule (roles/firewall/tasks/egress.yml); keep the two in step when a provider
+# changes its submission endpoint.
+# -----------------------------------------------------------------------------
+mail_relay_providers:
+  gmail:
+    host: smtp.gmail.com
+    port: 587
+    tls: starttls
+  outlook:
+    host: smtp-mail.outlook.com
+    port: 587
+    tls: starttls
+  fastmail:
+    host: smtp.fastmail.com
+    port: 465
+    tls: ssl
+  # Proton Mail Bridge on this host. The Bridge offers STARTTLS with a
+  # self-signed certificate it generates during setup (see main.cf.j2 for why
+  # verification is relaxed on this loopback hop only).
+  protonmail:
+    host: 127.0.0.1
+    port: "{{ protonmail_bridge_port | default(1025) }}"
+    tls: starttls
+  custom:
+    host: "{{ alert_smtp_host | default('') }}"
+    port: "{{ alert_smtp_port | default(587) }}"
+    tls: "{{ alert_smtp_tls | default('starttls') }}"
+
+mail_relay_endpoint: "{{ mail_relay_providers[alert_smtp_provider] | default({}) }}"
+mail_relay_host: "{{ mail_relay_endpoint.host | default('') }}"
+mail_relay_port: "{{ mail_relay_endpoint.port | default(587) | int }}"
+mail_relay_tls: "{{ mail_relay_endpoint.tls | default('starttls') }}"
+
+# Postfix "nexthop" syntax. The square brackets tell Postfix to connect to this
+# exact host (A/AAAA lookup) instead of looking up MX records for it — the
+# provider's submission host is not a mail-exchanger domain, and skipping the
+# MX lookup also removes one DNS answer an attacker could spoof. The same
+# string is the lookup key in the SASL password map.
+mail_relay_nexthop: "[{{ mail_relay_host }}]:{{ mail_relay_port }}"
+
+# SASL credentials. Proton's Bridge has its own bridge-generated password;
+# every other provider uses the App Password / SMTP password from the vault.
+mail_relay_sasl_user: >-
+  {{ vault_protonmail_email if alert_smtp_provider == 'protonmail' else vault_alert_smtp_user }}
+mail_relay_sasl_password: >-
+  {{ vault_protonmail_bridge_password if alert_smtp_provider == 'protonmail' else vault_alert_smtp_password }}
+
+# -----------------------------------------------------------------------------
+# TLS security level for the hop to the relay (Postfix smtp_tls_security_level).
+#
+#   secure  — TLS is mandatory AND the server certificate must chain to a CA
+#             in the system bundle AND its name must match the relay host.
+#             Defeats both passive eavesdropping and active man-in-the-middle
+#             (e.g. a hostile network or DNS spoofing redirecting the
+#             connection to a server that harvests your SMTP password).
+#   encrypt — TLS is mandatory but the certificate is not checked. Stops
+#             passive eavesdropping only.
+#   none    — plaintext.
+#
+# Proton Bridge gets "encrypt" because its certificate is self-signed and
+# generated locally; the hop never leaves the loopback interface, so there is
+# no network path for a man-in-the-middle to sit on (see main.cf.j2).
+# -----------------------------------------------------------------------------
+mail_relay_tls_level: >-
+  {{ 'none' if mail_relay_tls == 'none'
+     else 'encrypt' if alert_smtp_provider == 'protonmail'
+     else 'secure' if (mail_relay_tls_verify | default(true) | bool)
+     else 'encrypt' }}
+
+# Every address this host considers "local" (the forms in which cron, auditd,
+# `sendmail root` etc. address mail). Mail TO these is redirected to
+# alert_email; mail FROM these is rewritten to from_email. The parent domain
+# ($mydomain) is deliberately NOT included: it is usually your real mail
+# domain, and rewriting it would hijack mail to real colleagues.
+mail_relay_local_domains:
+  - "{{ server_hostname }}"
+  - localhost
+  - localhost.localdomain
+
+# -----------------------------------------------------------------------------
+# Vendor facts for the Proton Mail Bridge install (tasks/protonmail_bridge.yml).
+# These are not settings — only change them after confirming a new value
+# from an official Proton source.
+# -----------------------------------------------------------------------------
+
+# Proton's Bridge signing key (ASCII-armored). Proton signs every .deb and
+# .rpm with it: a detached <package>.sig is published next to each package on
+# the GitHub release, and the .rpm additionally carries an embedded RPM
+# signature. The key is downloaded, its fingerprint is checked against the
+# pinned value below, and only then is it used to verify a package.
+mail_relay_bridge_gpg_url: https://proton.me/download/bridge/bridge_pubkey.gpg
+
+# Expected fingerprint of the PRIMARY key in the file at mail_relay_bridge_gpg_url.
+#   uid:     Proton Technologies AG (ProtonMail Bridge developers) <bridge@protonmail.ch>
+#            RSA 4096, created 2017-12-22, no expiry
+#   source:  https://proton.me/support/verifying-bridge-package (key ID
+#            E2C75D68E6234B07 = last 16 digits); the same key is attached to
+#            every GitHub release as bridge_pubkey.gpg (and signs itself,
+#            bridge_pubkey.gpg.sig). Signatures on the v3.27.0 .deb and .rpm
+#            verified against it.
+#   checked: 2026-10-04
+mail_relay_bridge_gpg_fingerprints:
+  - D51E64D3E63EDC3EEF7864CEE2C75D68E6234B07
+
+# Root-owned staging files. The key is downloaded and verified here.
+mail_relay_bridge_gpg_download_path: /var/cache/repo-signing-keys/protonmail-bridge.asc
+# Binary keyring containing ONLY the verified key, used by gpgv so that no
+# other key on the system can satisfy the signature check.
+mail_relay_bridge_gpg_keyring: /var/cache/repo-signing-keys/protonmail-bridge.gpg
+
+# Package name (identical in the .deb and the .rpm).
+mail_relay_bridge_package: protonmail-bridge

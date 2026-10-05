@@ -23,7 +23,7 @@
 #               login events, SUID/SGID binaries, open ports, and processes.
 #               File changes are the primary indicator of a successful intrusion.
 #
-# All tools route alerts through nullmailer to alert_email (group_vars/all.yml).
+# All tools route alerts through the mail_relay role (Postfix) to alert_email.
 # =============================================================================
 
 - name: Skip ids role (ids_enabled is false)

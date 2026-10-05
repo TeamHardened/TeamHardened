@@ -24,7 +24,7 @@ The following are intentionally left out of the Packer build and applied during 
 | auditd | Audit rules reference deployment-specific paths |
 | IDS (fail2ban, Snort, PSAD, Samhain) | Configuration references live IP addresses and deployment context |
 | Security scanning (AIDE, Lynis, rkhunter, ClamAV) | AIDE baseline requires a clean post-deployment state |
-| nullmailer / SMTP relay | Requires vault credentials |
+| mail_relay (Postfix SMTP relay) | Requires vault credentials |
 | Cloudflare Tunnel | Requires vault credentials (tunnel token) |
 | Tailscale | Requires vault credentials (auth key) |
 | BunkerWeb WAF | Requires deployment-specific hostnames |
@@ -211,7 +211,7 @@ The golden image never contains the `packer-build` user. It is a build artifact 
 - `ssh`: reads `ssh_port` and `admin_group` from `group_vars/all/quickstart.yml`
 - `firewall`: reads `ufw_allowed_ports` and `ssh_port` from `group_vars/all/quickstart.yml`
 
-Secrets (SMTP credentials, API tokens, etc.) are only needed by feature roles (nullmailer, tailscale, cloudflared, bunkerweb) which run during the full provisioning run, not during the image build.
+Secrets (SMTP credentials, API tokens, etc.) are only needed by feature roles (mail_relay, tailscale, cloudflared, bunkerweb) which run during the full provisioning run, not during the image build.
 
 ---
 

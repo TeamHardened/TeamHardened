@@ -1,0 +1,26 @@
+---
+# Rocky Linux / AlmaLinux 10 — Postfix packaging facts (checked 2026-10-05
+# against postfix-3.8.5-10.el10_2 from AppStream).
+
+# cyrus-sasl-plain provides both the PLAIN and LOGIN client mechanisms on EL.
+mail_relay_packages:
+  - postfix
+  - cyrus-sasl-plain
+  - ca-certificates
+
+# EL10's postfix has no Berkeley DB support at all (`postconf -m` lists lmdb
+# but not hash), so every indexed map must be lmdb.
+mail_relay_map_type: lmdb
+
+mail_relay_ca_file: /etc/pki/tls/certs/ca-bundle.crt
+
+# The package's own main.cf sets these, and they differ from the compiled-in
+# defaults: EL installs Postfix's commands under the alternatives system
+# (/usr/sbin/sendmail -> /etc/alternatives/mta -> sendmail.postfix).
+mail_relay_distro_settings:
+  sendmail_path: /usr/sbin/sendmail.postfix
+  newaliases_path: /usr/bin/newaliases.postfix
+  mailq_path: /usr/bin/mailq.postfix
+  manpage_directory: /usr/share/man
+  readme_directory: /usr/share/doc/postfix/README_FILES
+  sample_directory: /usr/share/doc/postfix/samples

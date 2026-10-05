@@ -1,0 +1,19 @@
+# /etc/postfix/recipient_rewrite.regexp — redirect local recipients
+# Managed by Ansible (mail_relay role). Used as virtual_alias_maps.
+#
+# Programs on this host address alerts to local accounts: auditd and cron
+# mail "root", Postfix itself notifies "postmaster", and `sendmail root`
+# becomes root@{{ server_hostname }} . None of those mailboxes exist (local
+# delivery is disabled), so every address at this host's own name is
+# redirected to the alert recipients derived from admin_users[].email
+# (alert_level security or all).
+#
+# The parent domain is deliberately not matched: it is usually your real mail
+# domain, and redirecting it would swallow mail to real people.
+{% if alert_email | default('') | length > 0 %}
+/^[^@]+@({{ mail_relay_local_domains | map('regex_escape', re_type='posix_basic') | join('|') }})$/	{{ alert_email }}
+{% else %}
+# No alert recipient is configured (no active admin_users entry has an email
+# with alert_level security or all), so local mail cannot be redirected and
+# will be rejected by the relay. Set an email in group_vars/all/quickstart.yml .
+{% endif %}

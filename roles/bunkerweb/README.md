@@ -20,7 +20,7 @@ Deploys [BunkerWeb 🡽](https://www.bunkerweb.io/) — an NGINX-based Web Appli
 - `container_mode: compose` — the role fails validation if `container_mode` is not `compose`
 - At least one entry in `bunkerweb_server_names` that resolves to this host's public IP
 - Port 80 and 443 open in UFW (added automatically by this role)
-- nullmailer role configured (for Let's Encrypt expiry notifications)
+- mail_relay role configured (for Let's Encrypt expiry notifications)
 
 ## Variables
 

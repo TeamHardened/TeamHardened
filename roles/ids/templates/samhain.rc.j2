@@ -53,8 +53,15 @@ PrintSeverity=4
 [Mail]
 
 {% if samhain_email_alerts | bool %}
-# Destination for email alerts. Routed through nullmailer to the configured
-# external SMTP relay (see the nullmailer role).
+# Destination for email alerts.
+#
+# LIMITATION: Samhain has its own built-in SMTP client and cannot hand mail
+# to /usr/sbin/sendmail. The mail relay (Postfix, mail_relay role)
+# deliberately runs no SMTP listener, so Samhain cannot use it: without a
+# SetMailRelay it tries to deliver straight to the recipient domain's MX on
+# port 25, which most providers and cloud networks block. Treat Samhain's
+# email as best-effort; its events also go to syslog (SyslogSeverity above),
+# which the webhook role and remote syslog forward reliably.
 MailAddress={{ alert_email }}
 
 # From address for Samhain alert emails.

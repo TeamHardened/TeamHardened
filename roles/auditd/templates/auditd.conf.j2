@@ -122,18 +122,20 @@ space_left = {{ auditd_space_left_mb }}
 #   SYSLOG — log a warning via syslog (useful if mail is not configured yet).
 #   SUSPEND / HALT — stop logging (dangerous: creates audit gap).
 #
-# "email" routes through the system's mail command, which nullmailer relays
-# to the external SMTP provider configured in group_vars/all.yml .
+# "email" makes auditd run /usr/lib/sendmail (Postfix's sendmail command on
+# every supported distribution), and the mail_relay role relays the message
+# to the external SMTP provider configured in group_vars/all/quickstart.yml .
 space_left_action = email
 
-# verify_email = yes causes auditd to confirm that the mail command is
-# reachable before attempting to send. Prevents log spam when the mail
-# system is misconfigured.
+# verify_email = yes makes auditd check, at startup, that the domain part of
+# action_mail_acct resolves. "root" has no domain part, so nothing is looked
+# up; the setting matters only if you change action_mail_acct to a full
+# address.
 verify_email = yes
 
-# Email address to notify when disk space is low. "root" is aliased in
-# /etc/aliases to alert_email (configured by the nullmailer role), so
-# alerts reach the administrator's external mailbox.
+# Email address to notify when disk space is low. Postfix (mail_relay role)
+# redirects "root" to alert_email, so alerts reach the administrators'
+# external mailboxes.
 action_mail_acct = root
 
 # admin_space_left is a second, lower threshold (MiB) — a last-resort warning

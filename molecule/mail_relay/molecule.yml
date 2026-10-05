@@ -1,0 +1,120 @@
+---
+# =============================================================================
+# molecule/mail_relay/molecule.yml — Molecule test configuration for the
+# mail_relay role (Postfix send-only null client)
+#
+# Three relay clients (Debian 13, Ubuntu 26.04, Rocky Linux 10) run the role
+# against a fourth container, mail-sink, which plays the external SMTP
+# provider: a tiny aiosmtpd server (files/mail-sink.py) with a certificate
+# signed by a throwaway test CA, mandatory STARTTLS/implicit TLS and SMTP
+# AUTH. The clients trust that CA (prepare.yml), so the production code path
+# — certificate verification ("secure"), SASL, sender/recipient rewriting —
+# is exercised end to end, and verify.yml checks what actually arrived.
+#
+# All four containers share a user-defined Docker network, whose built-in
+# DNS lets the clients resolve the sink by its container name.
+#
+# Images: geerlingguy/docker-*-ansible images are purpose-built for Ansible
+# testing inside Docker. They include Python, systemd, and sudo pre-installed.
+# privileged: true and a private cgroup namespace let systemd run as PID 1
+# inside each container (see the platform comments below).
+#
+# Run from the project root:
+#   molecule test --scenario-name mail_relay
+#   # or from the molecule/mail_relay/ directory:
+#   molecule test
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  # The stand-in SMTP provider. Debian ships aiosmtpd as a package
+  # (python3-aiosmtpd), so no pip/PyPI access is needed.
+  - name: mail-sink
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
+    networks:
+      - name: molecule-mail-relay
+    groups:
+      - sink
+
+  - name: mail-debian13
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    # Same systemd recipe as mail-sink above.
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
+    networks:
+      - name: molecule-mail-relay
+    groups:
+      - relay
+
+  - name: mail-ubuntu2604
+    image: "geerlingguy/docker-ubuntu2604-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    # Same systemd recipe as mail-sink above.
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
+    networks:
+      - name: molecule-mail-relay
+    groups:
+      - relay
+
+  - name: mail-rockylinux10
+    image: "geerlingguy/docker-rockylinux10-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    # Same systemd recipe as mail-sink above.
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /usr/lib/systemd/systemd'
+    networks:
+      - name: molecule-mail-relay
+    groups:
+      - relay
+
+provisioner:
+  name: ansible
+  inventory:
+    # Connect as root inside the test containers. ansible.cfg's
+    # remote_user = ansible is right for real servers, but the
+    # geerlingguy/docker-*-ansible images have no `ansible` account, and the
+    # community.docker connection plugin honours remote_user (`docker exec -u`).
+    group_vars:
+      all:
+        ansible_user: root
+        ansible_python_interpreter: /usr/bin/python3
+    host_vars:
+      # Each client uses a different TLS mode so both code paths are tested:
+      # STARTTLS on 587 (Gmail/Outlook style) and implicit TLS on 465
+      # (Fastmail style, smtp_tls_wrappermode).
+      mail-debian13:
+        alert_smtp_port: 587
+        alert_smtp_tls: starttls
+      mail-ubuntu2604:
+        alert_smtp_port: 465
+        alert_smtp_tls: ssl
+      mail-rockylinux10:
+        alert_smtp_port: 587
+        alert_smtp_tls: starttls
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+
+verifier:
+  name: ansible

@@ -1,0 +1,150 @@
+---
+# =============================================================================
+# molecule/mail_relay/prepare.yml — start the test SMTP provider and make the
+# relay clients trust it
+#
+#   1. mail-sink: create a throwaway CA and a server certificate for the name
+#      "mail-sink", then start files/mail-sink.py as a systemd service.
+#   2. relay clients: install that CA into the system trust store — exactly
+#      what an operator does for a custom relay with a private CA — so the
+#      role's default certificate verification ("secure") is tested for real.
+#      Also refresh package caches (playbook.yml does this in pre_tasks;
+#      molecule runs the role directly).
+# =============================================================================
+
+- name: Prepare — start the test SMTP provider (mail-sink)
+  hosts: sink
+  become: true
+  tasks:
+    - name: Install aiosmtpd and openssl
+      ansible.builtin.apt:
+        name:
+          - python3-aiosmtpd
+          - openssl
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Create the certificate directory
+      ansible.builtin.file:
+        path: /etc/mail-sink
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    # Extensions matter: Python 3.13 (aiosmtpd's side) and Postfix's OpenSSL
+    # both reject a CA without basicConstraints/keyUsage, and the server name
+    # is matched against the subjectAltName.
+    - name: Create the test CA and the mail-sink server certificate
+      ansible.builtin.shell: |
+        set -eu
+        cd /etc/mail-sink
+        openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+          -subj "/CN=mail_relay molecule test CA" \
+          -addext "basicConstraints=critical,CA:TRUE" \
+          -addext "keyUsage=critical,keyCertSign,cRLSign" \
+          -keyout ca.key -out ca.crt
+        openssl req -newkey rsa:2048 -nodes -subj "/CN=mail-sink" \
+          -keyout server.key -out server.csr
+        printf '%s\n' \
+          'subjectAltName=DNS:mail-sink' \
+          'basicConstraints=critical,CA:FALSE' \
+          'keyUsage=critical,digitalSignature,keyEncipherment' \
+          'extendedKeyUsage=serverAuth' \
+          'authorityKeyIdentifier=keyid' \
+          'subjectKeyIdentifier=hash' > server.ext
+        openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key \
+          -CAcreateserial -days 2 -extfile server.ext -out server.crt
+      args:
+        creates: /etc/mail-sink/server.crt
+
+    - name: Install the sink program
+      ansible.builtin.copy:
+        src: files/mail-sink.py
+        dest: /usr/local/bin/mail-sink.py
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the sink service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/mail-sink.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Test SMTP provider for the mail_relay molecule scenario
+          After=network.target
+
+          [Service]
+          ExecStart=/usr/bin/python3 /usr/local/bin/mail-sink.py
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Start the sink
+      ansible.builtin.systemd:
+        name: mail-sink
+        state: started
+        enabled: true
+        daemon_reload: true
+
+    - name: Wait for the sink to listen on 587 and 465
+      ansible.builtin.wait_for:
+        port: "{{ item }}"
+        timeout: 30
+      loop: [587, 465]
+
+    - name: Fetch the test CA certificate to the controller
+      ansible.builtin.fetch:
+        src: /etc/mail-sink/ca.crt
+        dest: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/mail-sink-ca.crt"
+        flat: true
+
+- name: Prepare — trust the test CA and refresh package caches (relay clients)
+  hosts: relay
+  become: true
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_os_family == 'Debian'
+
+    - name: Refresh dnf metadata (RHEL family)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_os_family == 'RedHat'
+
+    - name: Install the CA bundle tooling
+      ansible.builtin.package:
+        name: ca-certificates
+        state: present
+
+    - name: Add the test CA to the system trust store (Debian/Ubuntu)
+      ansible.builtin.copy:
+        src: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/mail-sink-ca.crt"
+        dest: /usr/local/share/ca-certificates/mail-sink-test-ca.crt
+        owner: root
+        group: root
+        mode: "0644"
+      register: mail_sink_ca_debian
+      when: ansible_os_family == 'Debian'
+
+    - name: Add the test CA to the system trust store (RHEL family)
+      ansible.builtin.copy:
+        src: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/mail-sink-ca.crt"
+        dest: /etc/pki/ca-trust/source/anchors/mail-sink-test-ca.crt
+        owner: root
+        group: root
+        mode: "0644"
+      register: mail_sink_ca_rhel
+      when: ansible_os_family == 'RedHat'
+
+    - name: Rebuild the CA bundle
+      ansible.builtin.command: "{{ 'update-ca-certificates' if ansible_os_family == 'Debian' else 'update-ca-trust extract' }}"
+      changed_when: true
+      when: mail_sink_ca_debian is changed or mail_sink_ca_rhel is changed

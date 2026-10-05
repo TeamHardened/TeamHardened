@@ -5,7 +5,7 @@
 
 # --- fail2ban ----------------------------------------------------------------
 # fail2ban is available in EPEL 10. The EPEL repo must be enabled
-# before this role runs (the base role or nullmailer role enables EPEL).
+# before this role runs (the firewall role enables EPEL).
 ids_fail2ban_package: fail2ban
 ids_fail2ban_service: fail2ban
 # On RHEL-family systems, PAM/SSH events are written to /var/log/secure.

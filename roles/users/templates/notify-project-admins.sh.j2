@@ -22,6 +22,30 @@ FROM_EMAIL="{{ from_email }}"
 SUBJECT_PREFIX="{{ alert_email_subject_prefix }}"
 ADMINS_FILE="/etc/project-admins.json"
 
+# Hand a message to the local mail relay (Postfix, mail_relay role).
+# `sendmail -t` takes the recipients from the To: header written here, so the
+# same command works identically on every supported distribution — unlike
+# mail(1), whose options differ between GNU mailutils, s-nail and bsd-mailx
+# (`-a` appends a header in one and attaches a file in another, which once
+# made alerts vanish silently). -i: a line holding only "." in a report must
+# not end the message early.
+send_mail() {
+    # $1 = recipient(s), $2 = subject; message body on stdin.
+    {
+        printf 'From: %s\n' "$FROM_EMAIL"
+        printf 'To: %s\n' "$1"
+        # Newlines in a subject would start new headers; flatten them.
+        printf 'Subject: %s\n' "${2//[$'\r\n']/ }"
+        printf 'MIME-Version: 1.0\n'
+        printf 'Content-Type: text/plain; charset=UTF-8\n'
+        printf 'Content-Transfer-Encoding: 8bit\n'
+        # RFC 3834: no auto-replies (vacation responders) to automated mail.
+        printf 'Auto-Submitted: auto-generated\n'
+        printf '\n'
+        cat
+    } | /usr/sbin/sendmail -t -i
+}
+
 if [[ -z "$PROJECT_NAME" || -z "$SUBJECT" ]]; then
     echo "Usage: $0 <project-name> <subject>" >&2
     exit 1
@@ -50,5 +74,5 @@ fi
 
 for addr in $EMAILS; do
     printf '%s\n' "$BODY" \
-        | mail -s "${SUBJECT_PREFIX} ${SUBJECT}" -a "From: $FROM_EMAIL" "$addr" 2>/dev/null || true
+        | send_mail "$addr" "${SUBJECT_PREFIX} ${SUBJECT}" 2>/dev/null || true
 done

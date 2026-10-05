@@ -17,9 +17,10 @@
     name: "{{ security_scanning_rkhunter_package }}"
     state: present
 
-# We manage email alerting through our scan script (which calls mail directly)
-# rather than rkhunter's own email mechanism. This keeps all alert routing
-# consistent through nullmailer regardless of which tool generates the alert.
+# We manage email alerting through our scan script (which calls sendmail
+# directly) rather than rkhunter's own email mechanism. This keeps all alert
+# routing consistent through the mail relay regardless of which tool generates
+# the alert.
 - name: Disable rkhunter's built-in email (alerts routed through scan script)
   ansible.builtin.lineinfile:
     path: /etc/rkhunter.conf

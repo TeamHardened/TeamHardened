@@ -1,0 +1,246 @@
+---
+# =============================================================================
+# molecule/mail_relay/verify.yml — assert the null-client security properties
+# and real end-to-end delivery
+#
+# Every assert uses a clear fail_msg that explains what went wrong and why
+# it matters — consistent with this project's education-first standard.
+#
+# Assertions cover:
+#   1. No process listens on any TCP port for SMTP (25/465/587) — and the
+#      Postfix master process listens on nothing at all
+#   2. master.cf has every inet service (smtpd) commented out
+#   3. `postconf -n` carries the null-client settings (relayhost, loopback-
+#      only, no local destinations, local delivery disabled, verified TLS,
+#      SASL on, wrapper mode for implicit TLS)
+#   4. sasl_passwd and its compiled map are root:root 0600
+#   5. A message sent with `sendmail -t` to "root" — and one sent as
+#      `sendmail root` with no headers — reach the test provider over
+#      authenticated TLS, redirected to alert_email and with the sender
+#      rewritten to from_email
+#   6. The queue drains (nothing stuck)
+#   7. nullmailer is not installed
+# =============================================================================
+
+- name: Verify — mail_relay null-client assertions
+  hosts: relay
+  become: true
+  vars:
+    # Must match converge.yml — verify runs as a separate play and does not
+    # inherit converge's vars.
+    from_email: alerts@molecule.test
+    alert_recipients:
+      - ops1@molecule.test
+      - ops2@molecule.test
+    map_type: "{{ 'hash' if ansible_os_family == 'Debian' else 'lmdb' }}"
+    map_file: "/etc/postfix/sasl_passwd.{{ 'db' if ansible_os_family == 'Debian' else 'lmdb' }}"
+    marker: "molecule-{{ inventory_hostname }}-{{ ansible_date_time.epoch }}"
+  tasks:
+
+    # -------------------------------------------------------------------------
+    # 1. No network listener
+    # -------------------------------------------------------------------------
+
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Assert Postfix is running
+      ansible.builtin.assert:
+        that: >-
+          ansible_facts.services.get('postfix.service', {}).get('state') == 'running'
+          or ansible_facts.services.get('postfix@-.service', {}).get('state') == 'running'
+        fail_msg: >-
+          Postfix is not running, so nothing moves mail from the queue to the
+          relay and every alert stays on this host. Debug: systemctl status 'postfix*'
+
+    - name: List listening TCP sockets
+      ansible.builtin.command: ss -Htlnp
+      register: ss_output
+      changed_when: false
+
+    - name: Assert nothing listens on an SMTP port and Postfix opens no socket
+      ansible.builtin.assert:
+        that:
+          - ss_output.stdout_lines | select('search', ':(25|465|587)\s') | list | length == 0
+          - "'\"master\"' not in ss_output.stdout"
+          - "'\"smtpd\"' not in ss_output.stdout"
+        fail_msg: >-
+          A process is listening for SMTP (or Postfix's master process holds a
+          listening socket):
+          {{ ss_output.stdout_lines | select('search', ':(25|465|587)\s|master|smtpd') | list }}.
+          A send-only relay must accept mail only through /usr/sbin/sendmail;
+          a listener is attack surface (open-relay abuse, SMTP parser bugs).
+          Check that every inet service is commented out in /etc/postfix/master.cf .
+
+    # -------------------------------------------------------------------------
+    # 2. master.cf
+    # -------------------------------------------------------------------------
+
+    - name: Read master.cf
+      ansible.builtin.slurp:
+        src: /etc/postfix/master.cf
+      register: master_cf_b64
+
+    - name: Assert every inet service in master.cf is disabled
+      ansible.builtin.assert:
+        that:
+          - (master_cf_b64.content | b64decode).splitlines() | select('match', '^[^#\s]\S*\s+inet\s') | list | length == 0
+          - (master_cf_b64.content | b64decode).splitlines() | select('match', '^#smtp\s+inet\s.*smtpd') | list | length == 1
+        fail_msg: >-
+          master.cf still has an active "inet" service (or the stock smtpd line
+          is missing). The role must comment out every inet line so Postfix
+          binds no port.
+
+    # -------------------------------------------------------------------------
+    # 3. Effective null-client settings
+    # -------------------------------------------------------------------------
+
+    - name: Read non-default Postfix settings (postconf -n)
+      ansible.builtin.command: postconf -n
+      register: postconf_n
+      changed_when: false
+
+    - name: Parse postconf output
+      ansible.builtin.set_fact:
+        pf: >-
+          {{ dict(postconf_n.stdout_lines
+                  | map('regex_replace', '^(\S+) = ?(.*)$', '\1=\2')
+                  | map('split', '=', 1)) }}
+
+    - name: Assert null-client settings are in effect
+      ansible.builtin.assert:
+        that:
+          - pf.relayhost == '[mail-sink]:' ~ alert_smtp_port
+          - pf.inet_interfaces == 'loopback-only'
+          - pf.mydestination == ''
+          - pf.local_transport is match('error:')
+          - pf.smtp_tls_security_level == 'secure'
+          - pf.smtp_sasl_auth_enable == 'yes'
+          - pf.smtp_sasl_password_maps == map_type ~ ':/etc/postfix/sasl_passwd'
+          - pf.smtp_sasl_security_options == 'noanonymous'
+          - pf.default_database_type == map_type
+          - pf.virtual_alias_maps is search('recipient_rewrite')
+          - pf.sender_canonical_maps is search('sender_rewrite')
+          - pf.maximal_queue_lifetime == '7d'
+          - (pf.smtp_tls_wrappermode | default('no')) == ('yes' if alert_smtp_tls == 'ssl' else 'no')
+        fail_msg: >-
+          Postfix's effective configuration is not the hardened null client.
+          Got: {{ pf | dict2items | selectattr('key', 'search', 'relayhost|inet_|mydestination|local_transport|tls|sasl|database|maps|lifetime') | items2dict }}
+
+    # -------------------------------------------------------------------------
+    # 4. Credentials file permissions
+    # -------------------------------------------------------------------------
+
+    - name: Stat SASL credential files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /etc/postfix/sasl_passwd
+        - "{{ map_file }}"
+      register: sasl_stat
+
+    - name: Assert SASL credential files are root:root 0600
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.pw_name == 'root'
+          - item.stat.gr_name == 'root'
+          - item.stat.mode == '0600'
+        fail_msg: >-
+          {{ item.item }} is {{ 'missing' if not item.stat.exists else
+             item.stat.pw_name ~ ':' ~ item.stat.gr_name ~ ' ' ~ item.stat.mode }}.
+          It holds the SMTP password and must be root:root 0600; anyone who can
+          read it can send mail as your account. (The compiled map must exist
+          or Postfix cannot authenticate.)
+      loop: "{{ sasl_stat.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    # -------------------------------------------------------------------------
+    # 5. End-to-end delivery with rewriting
+    # -------------------------------------------------------------------------
+
+    - name: Send a test alert to root with sendmail -t
+      ansible.builtin.shell: |
+        set -o pipefail
+        printf 'From: root\nTo: root\nSubject: %s-t\n\nbody\n' '{{ marker }}' | /usr/sbin/sendmail -t -i
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Send a header-less message with `sendmail root`
+      ansible.builtin.shell: |
+        set -o pipefail
+        printf 'Subject: %s-bare\n\nbody\n' '{{ marker }}' | /usr/sbin/sendmail -i root
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Wait for both messages to reach the test provider
+      ansible.builtin.command: >-
+        python3 -c "import glob, json;
+        print(json.dumps([json.load(open(f)) for f in glob.glob('/var/lib/mail-sink/*.json')]))"
+      register: sink_messages
+      delegate_to: mail-sink
+      changed_when: false
+      retries: 30
+      delay: 2
+      until: >-
+        (sink_messages.stdout | from_json | selectattr('data', 'search', marker ~ '-t') | list | length > 0)
+        and (sink_messages.stdout | from_json | selectattr('data', 'search', marker ~ '-bare') | list | length > 0)
+
+    - name: Pick out this host's test messages
+      ansible.builtin.set_fact:
+        msg_t: "{{ sink_messages.stdout | from_json | selectattr('data', 'search', marker ~ '-t') | first }}"
+        msg_bare: "{{ sink_messages.stdout | from_json | selectattr('data', 'search', marker ~ '-bare') | first }}"
+
+    - name: Assert mail to root was redirected and the sender rewritten
+      ansible.builtin.assert:
+        that:
+          - item.rcpt_tos | sort == alert_recipients | sort
+          - item.mail_from == from_email
+          - "item.data is search('(?m)^From: .*' ~ (from_email | regex_escape))"
+          - item.tls
+          - item.authenticated
+          - item.port == alert_smtp_port | int
+        fail_msg: >-
+          The message arrived as: envelope from={{ item.mail_from }},
+          recipients={{ item.rcpt_tos }}, tls={{ item.tls }},
+          authenticated={{ item.authenticated }}, port={{ item.port }}.
+          Expected recipients {{ alert_recipients }} (root redirected by
+          virtual_alias_maps), sender {{ from_email }} in envelope and From:
+          header (sender_canonical_maps — providers reject other senders), over
+          authenticated TLS on port {{ alert_smtp_port }} .
+      loop:
+        - "{{ msg_t }}"
+        - "{{ msg_bare }}"
+      loop_control:
+        label: "{{ item.data | regex_search('Subject: \\S+') }}"
+
+    # -------------------------------------------------------------------------
+    # 6. Queue drained
+    # -------------------------------------------------------------------------
+
+    - name: Wait for the Postfix queue to drain
+      ansible.builtin.command: postqueue -j
+      register: queue_json
+      changed_when: false
+      retries: 15
+      delay: 2
+      until: queue_json.stdout | trim | length == 0
+
+    # -------------------------------------------------------------------------
+    # 7. nullmailer gone
+    # -------------------------------------------------------------------------
+
+    - name: Gather installed packages
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Assert nullmailer is not installed and its config is gone
+      ansible.builtin.assert:
+        that:
+          - "'nullmailer' not in ansible_facts.packages"
+        fail_msg: >-
+          nullmailer is still installed. Two MTAs fight over /usr/sbin/sendmail,
+          and /etc/nullmailer/remotes would keep a second copy of the SMTP password.

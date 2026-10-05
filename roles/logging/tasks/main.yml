@@ -18,7 +18,7 @@
 # NOTE: enablement is gated at the play level (playbook.yml: `when:
 # logging_enabled`). This role no longer uses `meta: end_host` to self-skip —
 # end_host ends the whole play for the host, which silently skipped every role
-# after logging (docker, nullmailer, ids, backup, ...). If you run this role
+# after logging (docker, mail_relay, ids, backup, ...). If you run this role
 # standalone (--tags logging) with logging_enabled: false, it is skipped by the
 # play-level guard before any task here runs.
 

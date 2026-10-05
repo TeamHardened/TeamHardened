@@ -114,8 +114,9 @@
 # a specific destination IP rather than "any").
 # =============================================================================
 
-# nullmailer always runs; its SMTP egress target is derived from
-# alert_smtp_provider. For protonmail, nullmailer connects to the Bridge on
+# The mail relay (Postfix, mail_relay role) always runs; its SMTP egress target
+# is derived from alert_smtp_provider (the same host/port table as
+# roles/mail_relay/vars/main.yml). For protonmail, Postfix connects to the Bridge on
 # localhost (no outbound UFW rule needed for that leg) — but the Bridge itself
 # is a native host process (systemd service) that connects to Proton's API
 # servers over HTTPS, which does need an outbound rule (see block below).
@@ -147,13 +148,13 @@
         port: "{{ firewall_smtp_egress_port | string }}"
         proto: tcp
         to_ip: "{{ firewall_smtp_egress_dest if firewall_smtp_egress_dest | length > 0 else omit }}"
-        comment: "Egress: nullmailer SMTP ({{ alert_smtp_provider }}) [auto:smtp_relay]"
+        comment: "Egress: mail relay SMTP ({{ alert_smtp_provider }}) [auto:smtp_relay]"
       when: firewall_smtp_egress_dest | length > 0
 
 # Proton Mail Bridge is a native host process (systemd service, not a container)
 # that connects to Proton's API servers over HTTPS to relay mail. Its outbound
 # TCP 443 goes through UFW's OUTPUT chain and must be explicitly allowed.
-# nullmailer→Bridge traffic is loopback-only and already covered above.
+# Postfix→Bridge traffic is loopback-only and already covered above.
 - name: Auto-add Proton Mail Bridge egress rule (alert_smtp_provider=protonmail)
   community.general.ufw:
     rule: allow

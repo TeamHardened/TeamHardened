@@ -1,7 +1,10 @@
 ---
-- name: Restart nullmailer
+# Restart (not just reload) so that changes to inet_interfaces and
+# master.cf take effect too. Nothing is lost: queued mail stays on disk in
+# /var/spool/postfix and delivery resumes as soon as Postfix is back.
+- name: Restart Postfix
   ansible.builtin.systemd:
-    name: nullmailer
+    name: postfix
     state: restarted
 
 - name: Reload systemd
@@ -9,7 +12,7 @@
     daemon_reload: true
 
 # Run after a Proton Mail Bridge package upgrade so the new version is the
-# one listening on localhost. nullmailer queues mail on disk meanwhile, so no
+# one listening on localhost. Postfix queues mail on disk meanwhile, so no
 # alert is lost during the few seconds the bridge is down.
 - name: Restart Proton Mail Bridge
   ansible.builtin.systemd:

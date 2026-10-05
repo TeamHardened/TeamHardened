@@ -2,6 +2,12 @@
 # Extracts the project name from the failed unit, sends the last 50 journal
 # lines to the global alert email and to the project's project-admins.
 # Managed by Ansible (docker role) — do not edit manually.
+#
+# The message is handed to the local mail relay (Postfix, mail_relay role)
+# with `sendmail -t -i`, which reads the recipients from the To: header. This
+# behaves the same on every supported distribution, unlike mail(1), whose
+# options differ between GNU mailutils, s-nail and bsd-mailx.
+# (%% is systemd's escape for a literal %.)
 
 [Unit]
 Description=Notify on docker project service failure (%i)
@@ -16,13 +22,13 @@ ExecStart=/bin/bash -c '\
     HOSTNAME_FQDN="{{ server_hostname }}"; \
     SUBJECT="Service FAILED: ${PROJECT} on ${HOSTNAME_FQDN}"; \
     BODY=$( \
-        printf "Service docker-project-%s.service failed on %s at %s.\n\nRecent journal output:\n\n" \
+        printf "Service docker-project-%%s.service failed on %%s at %%s.\n\nRecent journal output:\n\n" \
             "$PROJECT" "$HOSTNAME_FQDN" "$(date)"; \
         journalctl -u "$UNIT" -n 50 --no-pager 2>/dev/null \
     ); \
-    printf "%%s\n" "$BODY" | mail \
-        -s "{{ alert_email_subject_prefix }} ${SUBJECT}" \
-        -a "From: {{ from_email }}" \
-        "{{ alert_email }}" 2>/dev/null || true; \
+    printf "From: %%s\nTo: %%s\nSubject: %%s\nAuto-Submitted: auto-generated\nContent-Type: text/plain; charset=UTF-8\n\n%%s\n" \
+        "{{ from_email }}" "{{ alert_email }}" \
+        "{{ alert_email_subject_prefix }} ${SUBJECT}" "$BODY" \
+        | /usr/sbin/sendmail -t -i 2>/dev/null || true; \
     printf "%%s\n" "$BODY" | /usr/local/sbin/notify-project-admins.sh \
         "$PROJECT" "$SUBJECT" 2>/dev/null || true'

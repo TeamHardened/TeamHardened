@@ -26,7 +26,7 @@
 #
 # molecule.yml — Molecule role testing on every PR and main push
 #
-# Tests the most security-critical roles (ssh, firewall) against Debian 13,
+# Tests the most security-critical roles (ssh, firewall, mail_relay) against Debian 13,
 # Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker containers with
 # systemd.
 #
@@ -39,6 +39,9 @@
 #       silently misconfigured.
 #     - A broken firewall role can leave ports open (missing deny) or locked
 #       out (SSH not opened before UFW enable). Either is a security regression.
+#     - A broken mail_relay role silences every other role's alerts, or opens
+#       an SMTP listener. Its scenario delivers real mail to a test provider
+#       over verified TLS and checks no SMTP port is open.
 #
 # DOCKER IMAGES:
 #   geerlingguy/docker-*-ansible images are purpose-built for Ansible testing
@@ -67,7 +70,7 @@ jobs:
       # Run all matrix entries even if one fails — see all failures at once
       fail-fast: false
       matrix:
-        role: [ssh, firewall]
+        role: [ssh, firewall, mail_relay]
     steps:
       - name: Check out repository
         uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

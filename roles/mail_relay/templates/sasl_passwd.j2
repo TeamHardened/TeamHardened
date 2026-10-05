@@ -1,0 +1,10 @@
+{# /etc/postfix/sasl_passwd — SMTP AUTH credentials for the relay.            #}
+{# Rendered with no_log (it contains the vault password), root:root 0600,     #}
+{# then compiled with postmap into the indexed map Postfix actually reads.    #}
+# Managed by Ansible (mail_relay role). Contains a secret: root:root 0600.
+# Format: <nexthop exactly as in relayhost>  <username>:<password>
+{% if alert_smtp_provider == 'protonmail' %}
+# Proton Mail Bridge: the password is the bridge-generated SMTP password, NOT
+# your Proton Mail account password.
+{% endif %}
+{{ mail_relay_nexthop }} {{ mail_relay_sasl_user | trim }}:{{ mail_relay_sasl_password | trim }}

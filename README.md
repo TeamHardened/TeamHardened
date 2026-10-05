@@ -97,7 +97,7 @@ ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role_name> --ask-va
 
 | Directory | Purpose |
 |---|---|
-| roles/ | Playbook roles (in order run) — [base](#kernel--system-hardening), [users](#user-and-account-management), [ssh](#ssh-hardening), [firewall](#firewall), [knockd](#vpn-and-private-access), [tailscale](#vpn-and-private-access), [cloudflared](#vpn-and-private-access), [wireguard](#vpn-and-private-access), [auditd](#audit-logging), [logging](#logging-and-alerting), [docker](#container-and-deployed-service-security), [k8s_storage](#kubernetes-storage), [nullmailer](#logging-and-alerting), [webhook](#logging-and-alerting), [crowdsec](#intrusion-detection), [ids](#intrusion-detection), [falco](#runtime-security), [wazuh_agent](#host-intrusion-detection-and-siem-agent), [security_scanning](#file-integrity-and-malware-detection), [gui](#remote-graphical-access), [backup](#backups), [bunkerweb](#web-application-firewall), [sbom_scan](#container-and-deployed-service-security) |
+| roles/ | Playbook roles (in order run) — [base](#kernel--system-hardening), [users](#user-and-account-management), [ssh](#ssh-hardening), [firewall](#firewall), [knockd](#vpn-and-private-access), [tailscale](#vpn-and-private-access), [cloudflared](#vpn-and-private-access), [wireguard](#vpn-and-private-access), [auditd](#audit-logging), [logging](#logging-and-alerting), [docker](#container-and-deployed-service-security), [k8s_storage](#kubernetes-storage), [mail_relay](#logging-and-alerting), [webhook](#logging-and-alerting), [crowdsec](#intrusion-detection), [ids](#intrusion-detection), [falco](#runtime-security), [wazuh_agent](#host-intrusion-detection-and-siem-agent), [security_scanning](#file-integrity-and-malware-detection), [gui](#remote-graphical-access), [backup](#backups), [bunkerweb](#web-application-firewall), [sbom_scan](#container-and-deployed-service-security) |
 | [packer/](packer/README.md) | Golden image builds — pre-baked bootstrap hardening for Linode, Hetzner, Proxmox, vSphere, VirtualBox, and Hyper-V |
 | [ci/](ci/README.md) | CI pipeline helpers — conflict checker, pip requirements, lint configuration |
 | [molecule/](molecule/README.md) | Molecule test scenarios for the SSH and firewall roles (Debian 13, Ubuntu 26.04, Rocky Linux 10) |
@@ -298,7 +298,7 @@ If you are new to server administration or security, this section introduces the
 >
 > This playbook uses [Ansible Vault 🡽](https://docs.ansible.com/ansible/latest/vault_guide/index.html) to encrypt all secrets at rest. Vault-encrypted values in `vault/secrets.yml` are unreadable without the vault password, can be safely committed to Git, and are decrypted only in memory during playbook execution. The vault password itself belongs in a password manager — never on disk unencrypted, never in the repository.
 >
-> See also: [Exclusive authorized_keys management](roles/users/README.md#exclusive-authorized_keys-management) for SSH key lifecycle, [Nullmailer outbound SMTP relay](roles/nullmailer/README.md#nullmailer-outbound-smtp-relay) for how SMTP credentials are stored, and [Root password locked](roles/users/README.md#root-password-locked) for why the root account has no password at all.
+> See also: [Exclusive authorized_keys management](roles/users/README.md#exclusive-authorized_keys-management) for SSH key lifecycle, [SMTP credentials stored root-only](roles/mail_relay/README.md#smtp-credentials-stored-root-only) for how SMTP credentials are stored, and [Root password locked](roles/users/README.md#root-password-locked) for why the root account has no password at all.
 
 </details>
 
@@ -512,12 +512,12 @@ The [wazuh_agent](roles/wazuh_agent/README.md) role enrolls each host with a cen
 
 ### Logging and alerting
 
-The [logging](roles/logging/README.md) role forwards logs off-host over TLS, retains a year of history locally, and emails a daily digest; the [nullmailer](roles/nullmailer/README.md) role relays all alert mail through an external SMTP provider; the [webhook](roles/webhook/README.md) role delivers critical events to team chat.
+The [logging](roles/logging/README.md) role forwards logs off-host over TLS, retains a year of history locally, and emails a daily digest; the [mail_relay](roles/mail_relay/README.md) role relays all alert mail through an external SMTP provider with Postfix, which listens on no network port; the [webhook](roles/webhook/README.md) role delivers critical events to team chat.
 
 ☐ [Remote syslog over TLS](roles/logging/README.md#remote-syslog-over-tls)<br>
 ☑ [Logwatch daily email digest](roles/logging/README.md#logwatch-daily-email-digest)<br>
 ☑ [One year of local log retention](roles/logging/README.md#one-year-of-local-log-retention)<br>
-☑ [Nullmailer outbound SMTP relay](roles/nullmailer/README.md#nullmailer-outbound-smtp-relay)<br>
+☑ [Postfix null-client outbound SMTP relay](roles/mail_relay/README.md#postfix-null-client-outbound-smtp-relay)<br>
 ☐ [Webhook alerts to Slack, Discord, or Mattermost](roles/webhook/README.md#webhook-alerts-to-slack-discord-or-mattermost)
 
 ### VPN and private access

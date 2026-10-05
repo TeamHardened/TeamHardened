@@ -19,16 +19,24 @@ download_updates = yes
 apply_updates = yes
 
 [emitters]
-# Send email via the system mail stack (nullmailer on this host) to report
-# applied updates and any errors. "auto" sends only when there are changes.
-emit_via = email
+# Report applied updates and errors by email. A message is sent only when
+# something was applied or failed.
+#
+# "command_email" pipes the report into a command instead of speaking SMTP to
+# a server. The plain "email" emitter would need an SMTP listener on
+# localhost:25, and this host deliberately has none: the mail relay (Postfix,
+# mail_relay role) accepts mail only through /usr/sbin/sendmail.
+emit_via = command_email
 
-[email]
+[command_email]
+# dnf-automatic fills in {email_from} and {subject} (already shell-quoted) and
+# feeds the report body on stdin. The printf writes the headers; `sendmail -t`
+# reads the recipients from the To: header. Using sendmail directly avoids
+# mail(1), whose options differ between distributions.
+command_format = "(printf 'From: %s\nTo: %s\nSubject: %s %s\nAuto-Submitted: auto-generated\nContent-Type: text/plain; charset=UTF-8\n\n' {email_from} {{ (alert_email | default('root', true)) | quote | replace('{', '{{') | replace('}', '}}') }} {{ alert_email_subject_prefix | quote | replace('{', '{{') | replace('}', '}}') }} {subject}; cat) | /usr/sbin/sendmail -t -i"
+stdin_format = "{body}"
 email_from = {{ from_email }}
-email_to = {{ alert_email }}
-# Route through localhost — nullmailer accepts on 25 and relays to the
-# configured SMTP provider (Gmail, Outlook, Fastmail, or Proton Mail).
-email_host = localhost
+email_to = {{ alert_email | default('root', true) }}
 
 [base]
 # Logging verbosity: 1 = informational (suitable for production).

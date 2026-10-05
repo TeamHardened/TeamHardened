@@ -2,7 +2,7 @@
 
 Molecule is a testing framework for Ansible roles. It spins up throwaway machines, runs your role against them, checks that the role actually did what it was supposed to do, then tears everything down. The whole cycle takes a few minutes and leaves nothing behind.
 
-This project uses Molecule to test the `ssh` and `firewall` roles — the two roles whose failures are most dangerous. A broken `ssh` role could deploy a configuration that looks valid but uses weak ciphers or leaves password authentication on. A broken `firewall` role could leave ports open that should be closed, or close the SSH port before your connection finishes. Neither failure causes a loud error; both would be silently wrong in production.
+This project uses Molecule to test the `ssh`, `firewall` and `mail_relay` roles — the roles whose failures are most dangerous. A broken `ssh` role could deploy a configuration that looks valid but uses weak ciphers or leaves password authentication on. A broken `firewall` role could leave ports open that should be closed, or close the SSH port before your connection finishes. A broken `mail_relay` role would silently swallow every other role's security alerts, or open an SMTP port. None of these failures causes a loud error; all would be silently wrong in production.
 
 ---
 
@@ -29,7 +29,7 @@ dependency → create → converge → verify → destroy
 
 **dependency** — installs Ansible Galaxy collections listed in `requirements.yml`. In this project `community.general` and `ansible.posix` are needed because the roles use modules from them, like `community.general.ufw` in the firewall role; `community.docker` is needed by Molecule's own docker driver to start and connect to the test containers.
 
-**create** — starts the test machines. In this project that means launching Docker containers. Three containers start simultaneously, one per supported family that can be tested in Docker: Debian 13, Ubuntu 26.04 and Rocky Linux 10. (openSUSE Leap 16.0 is supported by the playbook but is not part of these scenarios.) The containers use images built specifically for Ansible testing (`geerlingguy/docker-*-ansible`) that have Python and sudo pre-installed.
+**create** — starts the test machines. In this project that means launching Docker containers. Three containers start simultaneously, one per supported family that can be tested in Docker: Debian 13, Ubuntu 26.04 and Rocky Linux 10. (openSUSE Leap 16.0 is supported by the playbook but is not part of these scenarios. The `mail_relay` scenario adds a fourth container that acts as a test mail provider.) The containers use images built specifically for Ansible testing (`geerlingguy/docker-*-ansible`) that have Python and sudo pre-installed.
 
 **converge** — runs the Ansible playbook defined in `converge.yml` against the containers. This is where the role being tested actually executes. The converge playbook is not identical to `playbook.yml` — it sets CI-safe variable values and only runs the roles needed for this test.
 
@@ -161,6 +161,22 @@ This approach — reading and checking the actual deployed file — is more reli
 | Port 80 is NOT open | Port 80 should only be opened by the BunkerWeb role — not by the firewall role itself |
 | Port 443 is NOT open | Same reasoning as port 80 |
 | UFW systemd unit is enabled | Firewall rules must survive a reboot |
+
+### `molecule/mail_relay/` — the mail_relay role
+
+This scenario starts a **fourth container**, `mail-sink`, that plays the external SMTP provider: a small [aiosmtpd 🡽](https://aiosmtpd.aio-libs.org/) server (`molecule/mail_relay/files/mail-sink.py`) that demands STARTTLS on 587 or implicit TLS on 465 and SMTP AUTH, and saves every accepted message with its envelope. `prepare.yml` creates a throwaway CA, issues the sink a certificate for the name `mail-sink` , and installs the CA in the clients' system trust store, so the role's production setting (certificate verification on) is tested for real. All four containers share a Docker network, whose DNS resolves the sink by container name. The Debian 13 and Rocky Linux 10 clients relay over STARTTLS on 587; Ubuntu 26.04 uses implicit TLS on 465.
+
+| Assertion | Why it matters |
+|---|---|
+| Postfix is running | Nothing moves queued mail to the relay otherwise |
+| Nothing listens on 25/465/587, and Postfix's `master` holds no socket | A send-only relay must accept mail only through `sendmail`; a listener is attack surface |
+| Every `inet` service in `master.cf` is commented out | That is what keeps `smtpd` from binding a port |
+| `postconf -n` shows the null-client settings | `relayhost`, `inet_interfaces = loopback-only`, empty `mydestination`, `local_transport = error:…`, TLS level `secure`, SASL on, wrapper mode only for implicit TLS, 7-day queue lifetime |
+| `sasl_passwd` and its compiled map are `root:root 0600` | They hold the SMTP password |
+| `sendmail -t` to `root`, and a header-less `sendmail root`, arrive at the sink | Proves end-to-end delivery over authenticated, verified TLS |
+| …addressed to both `alert_email` recipients, from `from_email` | Proves root's mail is redirected and the sender rewritten (providers reject other senders) |
+| The queue drains | Nothing is stuck retrying |
+| nullmailer is not installed | Two MTAs would fight over `/usr/sbin/sendmail` |
 
 ---
 

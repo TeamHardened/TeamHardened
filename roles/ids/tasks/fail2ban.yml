@@ -10,8 +10,8 @@
 #
 # Architecture:
 #   - jail.local defines which logs to watch and the ban thresholds
-#   - action.d/mail-nullmailer.conf sends ban alerts via the system `mail`
-#     command, which routes through nullmailer (no Sendmail dependency)
+#   - action.d/mail-digest.conf queues each ban; fail2ban-digest.sh mails one
+#     batched digest via /usr/sbin/sendmail (the mail_relay role's Postfix)
 # =============================================================================
 
 - name: Install fail2ban
@@ -29,17 +29,25 @@
     group: root
     mode: "0755"
 
-# Deploy a custom mail action that uses the system `mail` command rather than
-# Sendmail. On this playbook, mail is routed through nullmailer (see the
-# nullmailer role) so alerts reach the operator without an MTA dependency.
-# The template sends: banned IP, failure count, whois lookup, recent log lines.
-- name: Deploy fail2ban mail action for nullmailer
+# Deploy a custom mail action that appends each ban to a per-jail queue file
+# instead of mailing immediately. fail2ban-digest.sh (below) sends one digest
+# per interval through /usr/sbin/sendmail, which the mail_relay role's
+# Postfix relays to alert_email.
+- name: Deploy fail2ban digest mail action
   ansible.builtin.template:
     src: fail2ban-action-mail.j2
-    dest: /etc/fail2ban/action.d/mail-nullmailer.conf
+    dest: /etc/fail2ban/action.d/mail-digest.conf
     owner: root
     group: root
     mode: "0644"
+  notify: Restart fail2ban
+
+# Earlier versions deployed the same action as mail-nullmailer.conf (named
+# after the previous mail relay). Remove it so only one copy exists.
+- name: Remove the old fail2ban mail action file
+  ansible.builtin.file:
+    path: /etc/fail2ban/action.d/mail-nullmailer.conf
+    state: absent
   notify: Restart fail2ban
 
 # jail.local overrides the defaults in jail.conf (which is managed by the

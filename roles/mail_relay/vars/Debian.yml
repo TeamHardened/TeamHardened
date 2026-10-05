@@ -1,0 +1,28 @@
+---
+# Debian 13 / Ubuntu 26.04 — Postfix packaging facts (checked 2026-10-05
+# against postfix 3.10.13-0+deb13u1 and 3.10.6-4ubuntu2.1).
+
+# libsasl2-modules provides the PLAIN and LOGIN client mechanisms that SMTP
+# AUTH needs (Microsoft's servers offer LOGIN only, Gmail offers PLAIN).
+# ca-certificates provides the CA bundle used to verify the relay's
+# certificate.
+mail_relay_packages:
+  - postfix
+  - libsasl2-modules
+  - ca-certificates
+
+# Debian's postfix is built with Berkeley DB ("hash") support; LMDB needs the
+# separate postfix-lmdb package. hash is therefore the native indexed map
+# type here, and main.cf sets default_database_type to it explicitly so that
+# a bare `postmap file` and the "hash:" lookups always agree.
+mail_relay_map_type: hash
+
+# System CA bundle (update-ca-certificates output). Postfix opens this file
+# before entering its chroot jail, so the path is valid even though Debian
+# runs the smtp client chrooted in /var/spool/postfix.
+mail_relay_ca_file: /etc/ssl/certs/ca-certificates.crt
+
+# Settings the distribution's own main.cf would carry and that differ from
+# Postfix's compiled-in defaults. Debian ships no main.cf at all when debconf
+# selects "No configuration", so nothing is needed here.
+mail_relay_distro_settings: {}

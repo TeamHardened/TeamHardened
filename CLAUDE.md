@@ -123,12 +123,12 @@ Roles should be narrow in scope. Each role owns one concern:
 - `firewall` — UFW rules (deny by default, allow only SSH initially)
 - `docker` — Docker CE install, hardened daemon.json , log rotation
 - `auditd` — syscall audit rules
-- `nullmailer` — outbound-only SMTP relay, disk-queued alert delivery
+- `mail_relay` — Postfix send-only "null client" (no listener, no local delivery), disk-queued alert delivery over verified TLS
 - Additional hardening roles as needed (fail2ban, unattended-upgrades, mac, etc.)
 
 ### Email Alerting
 
-Security alerts route through nullmailer to an external SMTP provider. Configure relay credentials in vault. All roles that generate alerts use the sender address defined in `group_vars/all.yml`.
+Security alerts route through the `mail_relay` role (Postfix) to an external SMTP provider. Configure relay credentials in vault. All roles that generate alerts use the sender address defined in `group_vars/all.yml`, and send by piping a complete message (From/To/Subject headers) to `/usr/sbin/sendmail -t -i` — never `mail(1)`, whose options differ between distributions.
 
 ## Secrets Management
 

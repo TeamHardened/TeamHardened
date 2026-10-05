@@ -54,15 +54,16 @@ loglevel    = INFO
 backend     = auto
 
 {% if fail2ban_send_email | bool %}
-# Send an alert email each time an IP is banned. Uses the mail-nullmailer
-# action defined in action.d/mail-nullmailer.conf , which routes through the
-# system `mail` command and nullmailer — no Sendmail dependency.
+# Record each ban for the alert email digest. Uses the mail-digest action
+# defined in action.d/mail-digest.conf , which queues the ban; the
+# fail2ban-digest timer mails the batch through /usr/sbin/sendmail (Postfix,
+# mail_relay role).
 #
 # %(action_mwl)s is the built-in compound action that bans + sends whois info
 # + includes recent log lines in the email body. We layer our custom mail action
 # on top of the default ban action so both iptables and email happen.
 action      = %(action_)s
-              mail-nullmailer[name=%(name)s, dest={{ alert_email }}, sender={{ from_email }}]
+              mail-digest[name=%(name)s, dest={{ alert_email }}, sender={{ from_email }}]
 {% else %}
 # Email alerting is disabled (fail2ban_send_email is false).
 # Only the ban action (iptables DROP) is applied.

@@ -15,8 +15,8 @@
 #   Ports bound to 127.0.0.1 (IPv4 loopback) or ::1 (IPv6 loopback) are only
 #   reachable from processes running on the same host. They cannot be reached
 #   from the network and are not part of the external attack surface. Treating
-#   them as separate avoids false-positive alerts for services like nullmailer
-#   (local SMTP submission on port 25) that are deliberately loopback-only.
+#   them as separate avoids false-positive alerts for services that are
+#   deliberately loopback-only (e.g. the Proton Mail Bridge on 127.0.0.1:1025).
 #
 # HOW THE OUTPUT IS USED:
 #   CI runs this script after molecule/packer provisioning and compares the

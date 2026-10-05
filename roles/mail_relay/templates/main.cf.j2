@@ -1,0 +1,208 @@
+# /etc/postfix/main.cf — Postfix as a send-only "null client"
+# Managed by Ansible (mail_relay role). Manual edits will be overwritten.
+#
+# A null client is the smallest useful Postfix: it cannot receive mail from
+# the network and never delivers mail locally. Its single job is to take
+# messages that programs on THIS host hand to /usr/sbin/sendmail (auditd,
+# cron, AIDE, fail2ban digests, the scanners, the update scripts) and relay
+# them, over authenticated TLS, to {{ mail_relay_host }} . Messages wait in a
+# durable on-disk queue (/var/spool/postfix) and are retried until delivered.
+#
+# Inspect the effective settings with:  postconf -n
+# Reference: https://www.postfix.org/STANDARD_CONFIGURATION_README.html#null_client
+
+# Opt in to the safe defaults of Postfix 3.6 (every target distribution ships
+# 3.8 or newer). This turns off the backwards-compatibility shims that keep
+# insecure legacy behaviour alive for old configurations.
+compatibility_level = 3.6
+
+# =============================================================================
+# Identity
+# =============================================================================
+
+# The name this host uses in the SMTP HELO greeting, in Message-ID and
+# Received headers, and as the domain appended to bare local names
+# ("root" -> "root@{{ server_hostname }}").
+myhostname = {{ server_hostname }}
+mydomain = {{ server_hostname.split('.', 1)[1] if '.' in server_hostname else 'localdomain' }}
+myorigin = $myhostname
+
+# =============================================================================
+# No listener: mail enters ONLY through the local sendmail command
+# =============================================================================
+
+# The SMTP server (smtpd) is also commented out in master.cf, so Postfix opens
+# no network socket at all — nothing for a port scanner to find and no SMTP
+# parser exposed to the network. This setting is the second line of defence:
+# if anyone re-enables smtpd in master.cf, it still binds to 127.0.0.1/::1
+# only, never to a public interface. (It does not restrict the outbound
+# connection to the relay.)
+inet_interfaces = loopback-only
+
+# IP versions used for the outbound connection. "all" only when this host has
+# an IPv6 default route; otherwise IPv4 only, so Postfix never wastes a retry
+# cycle on an AAAA address it cannot reach.
+inet_protocols = {{ 'all' if (ansible_default_ipv6 | default({}) | length > 0) else 'ipv4' }}
+
+# =============================================================================
+# No local delivery
+# =============================================================================
+
+# This host is the final destination for no domain at all. Without this,
+# Postfix would try to deliver root@{{ server_hostname }} into /var/mail/root,
+# where nobody reads it.
+mydestination =
+
+# Belt and braces: if anything ever routes a message to the local delivery
+# agent anyway, it is refused (and the refusal is logged) instead of being
+# written to a mailbox on disk.
+local_transport = error:local delivery is disabled on this host
+
+# /etc/aliases is a local-delivery feature; with local delivery off it is
+# never consulted. Leaving these empty also means no aliases database has to
+# exist. Redirection of root's mail is done below instead.
+alias_maps =
+alias_database =
+
+# biff notifies logged-in users of new local mail over a UDP socket. There is
+# no local mail, so turn it off.
+biff = no
+
+# =============================================================================
+# Address rewriting
+# =============================================================================
+
+# RECIPIENTS — every local address (root, cron, auditd, postmaster, ...) is
+# redirected to the alert recipients. This is what makes `sendmail root`,
+# auditd's "email" action and cron output reach a human. Only the envelope
+# recipient is rewritten; the To: header still shows the original local name,
+# so you can tell which account the alert was addressed to.
+virtual_alias_maps = regexp:/etc/postfix/recipient_rewrite.regexp
+
+# SENDERS — local senders (root@{{ server_hostname }}, cron running as root, a
+# script that sets no From: header) are rewritten to from_email, in both the
+# envelope (MAIL FROM) and the From: header. Providers only accept mail whose sender is your
+# authenticated account or a verified alias, and receiving servers check the
+# sender domain against SPF/DKIM/DMARC; "root@{{ server_hostname }}" would fail
+# both and the alert would be rejected or land in spam.
+sender_canonical_maps = regexp:/etc/postfix/sender_rewrite.regexp
+
+# =============================================================================
+# Relay
+# =============================================================================
+
+# Every message goes to this one host. The [brackets] mean "connect to this
+# host directly"; without them Postfix would look up MX records for it.
+relayhost = {{ mail_relay_nexthop }}
+
+# Lookup tables use this format unless a table names another one. Set
+# explicitly so that a plain `postmap /etc/postfix/sasl_passwd` always builds
+# the file the {{ mail_relay_map_type }}: lookups below read. (Debian's Postfix
+# supports hash; Rocky/AlmaLinux 10 and openSUSE Leap 16 support only lmdb.)
+default_database_type = {{ mail_relay_map_type }}
+
+# =============================================================================
+# TLS to the relay
+# =============================================================================
+
+{% if mail_relay_tls_level == 'secure' %}
+# "secure": TLS is mandatory, the relay's certificate must chain to a CA in
+# the system bundle, and its name must match {{ mail_relay_host }} . This
+# defeats a man-in-the-middle (hostile network, spoofed DNS) that would
+# otherwise collect your SMTP password and read every alert.
+smtp_tls_security_level = secure
+{% elif mail_relay_tls_level == 'encrypt' and alert_smtp_provider == 'protonmail' %}
+# "encrypt": TLS is mandatory but the certificate is NOT verified — only for
+# the Proton Mail Bridge. The Bridge listens on 127.0.0.1 with a self-signed
+# certificate it generates during setup, so no public CA can vouch for it.
+# The connection never leaves the loopback interface, so there is no network
+# for a man-in-the-middle to sit on; the Bridge itself encrypts everything it
+# forwards to Proton. The relaxation applies to this loopback hop only.
+smtp_tls_security_level = encrypt
+{% elif mail_relay_tls_level == 'encrypt' %}
+# "encrypt": TLS is mandatory but the certificate is NOT verified, because
+# mail_relay_tls_verify is false. This stops passive eavesdropping but not an
+# active man-in-the-middle, who could present any certificate and collect the
+# SMTP password. Prefer verifying (mail_relay_tls_verify: true) and, for a
+# relay with a private CA, add that CA to the system trust store instead.
+smtp_tls_security_level = encrypt
+{% else %}
+# "none": PLAINTEXT. alert_smtp_tls is "none", so the SMTP password and every
+# alert cross the network unencrypted. Only acceptable for a relay on a
+# network you fully control.
+smtp_tls_security_level = none
+{% endif %}
+{% if mail_relay_tls == 'ssl' %}
+
+# Port {{ mail_relay_port }} uses implicit TLS ("SMTPS"): TLS starts before the
+# first SMTP byte instead of being negotiated with STARTTLS.
+smtp_tls_wrappermode = yes
+{% endif %}
+
+# CA bundle used to verify the relay's certificate. Postfix opens it before
+# entering any chroot jail.
+smtp_tls_CAfile = {{ mail_relay_ca_file }}
+
+# Refuse TLS 1.0/1.1, which have known weaknesses. Every supported provider
+# (and the Proton Bridge) speaks TLS 1.2 or 1.3.
+smtp_tls_protocols = >=TLSv1.2
+smtp_tls_mandatory_protocols = >=TLSv1.2
+
+# Log one line per TLS connection (protocol, cipher, verification result) so
+# `journalctl -u postfix*` shows whether the relay hop was really verified.
+smtp_tls_loglevel = 1
+
+# =============================================================================
+# SASL authentication to the relay
+# =============================================================================
+
+smtp_sasl_auth_enable = yes
+
+# Credentials, keyed by "{{ mail_relay_nexthop }}". The source file is
+# root:root 0600 and is compiled into the {{ mail_relay_map_type }} map that
+# Postfix reads. Postfix opens the map as root at start-up, before it drops
+# privileges.
+smtp_sasl_password_maps = {{ mail_relay_map_type }}:/etc/postfix/sasl_passwd
+
+# Allow the plaintext mechanisms (PLAIN/LOGIN) that every provider uses — they
+# are protected by the TLS session above — but never anonymous login.
+smtp_sasl_security_options = noanonymous
+smtp_sasl_tls_security_options = noanonymous
+
+# =============================================================================
+# Queue lifetime and bounces
+# =============================================================================
+
+# Keep retrying an undeliverable alert for {{ mail_relay_max_queue_lifetime | default('7d') }} (Postfix's default is
+# 5d). A provider outage, an expired App Password or a blocked egress rule can
+# take days to notice and fix; an alert about a break-in on Friday night should
+# still arrive when the relay works again on Monday. Retries back off from 5
+# minutes to about an hour (Postfix defaults).
+maximal_queue_lifetime = {{ mail_relay_max_queue_lifetime | default('7d') }}
+
+# Bounce notices (sent when a message finally expires or is rejected) are
+# themselves addressed to from_email through the same relay. Give them only a
+# day: if the relay is still down they cannot be delivered either, and an
+# undeliverable bounce is discarded — Postfix never bounces a bounce, so a
+# broken relay cannot create a mail loop.
+bounce_queue_lifetime = 1d
+
+# Postmaster notices for local problems only: "resource" (queue file write
+# errors, disk full) and "software" (configuration errors). postmaster is a
+# local address, so these notices are redirected to alert_email like root's
+# mail. Bounce copies are deliberately NOT included: they would duplicate
+# every rejection into the same failing relay.
+notify_classes = resource, software
+{% if mail_relay_distro_settings | length > 0 %}
+
+# =============================================================================
+# {{ ansible_distribution }} packaging settings
+# =============================================================================
+
+# The distribution's own main.cf sets these to values that differ from
+# Postfix's compiled-in defaults; this file replaces that main.cf, so they are
+# carried over here (see roles/mail_relay/vars/{{ ansible_os_family }}.yml).
+{% for key, value in mail_relay_distro_settings.items() %}
+{{ key }} = {{ value }}
+{% endfor %}
+{% endif %}

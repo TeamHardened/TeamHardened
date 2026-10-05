@@ -127,8 +127,8 @@ overwrite or append to the banner.
 | openSUSE Leap | Custom systemd timer running `zypper patch --category security` |
 
 All mechanisms apply security patches only. Feature updates require a
-deliberate operator decision. Email notifications are sent via nullmailer
-when patches are applied.
+deliberate operator decision. Email notifications are sent through the
+[mail_relay](../mail_relay/README.md) role (Postfix) when patches are applied.
 
 Controlled by `unattended_upgrades_reboot` and `unattended_upgrades_email`
 in `group_vars/all.yml`.
@@ -205,7 +205,7 @@ to do exactly that.
 **Reading the alerts.** Every email subject starts with
 `alert_email_subject_prefix` and goes to `unattended_upgrades_email` (the
 `alert_level: all` admins; when nobody has that level, mail goes to `root`,
-which nullmailer forwards to the security recipients):
+which the mail relay redirects to the security recipients):
 
 - *Vendor packages upgraded on &lt;host&gt;* — informational. Lists each
   upgrade as `package: old → new`. If a service misbehaves afterwards, this
@@ -298,7 +298,7 @@ installs under `standalone_tools_update_policy` (`group_vars/all/advanced.yml`):
 It only picks the version. Each role then verifies the download with what that
 vendor publishes (a checksums file, checksums in the release notes, or a
 detached GPG signature) or with the pinned SHA256, and installs nothing if the
-check fails. See the security_scanning, nullmailer and cloudflared READMEs.
+check fails. See the security_scanning, mail_relay and cloudflared READMEs.
 
 ## Variables
 

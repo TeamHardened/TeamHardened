@@ -1,0 +1,360 @@
+---
+# =============================================================================
+# Role: mail_relay — send-only Postfix "null client" for alert email
+#
+# Every alerting role in this playbook (auditd, fail2ban digests, AIDE,
+# ClamAV/rkhunter/Lynis scans, sbom_scan, the update scripts, Docker rollback
+# notices) hands its message to the local /usr/sbin/sendmail command. This
+# role installs Postfix as that command's back end and configures it as a
+# null client:
+#
+#   - no network listener at all (smtpd disabled in master.cf), so the host
+#     gains no attack surface;
+#   - no local delivery; mail to root/postmaster/cron is redirected to the
+#     alert recipients (alert_email);
+#   - every message is relayed over verified TLS with SMTP AUTH to one
+#     external provider, and waits in a durable disk queue if the provider is
+#     unreachable.
+#
+# Postfix is used on all four supported distributions (one code path): it is
+# in every target's base repositories (Debian/Ubuntu main, RHEL AppStream,
+# openSUSE Leap OSS) and so receives distribution security updates.
+#
+# Supported providers (set alert_smtp_provider in group_vars/all/quickstart.yml):
+#   gmail      — Gmail via App Password, STARTTLS on 587
+#   outlook    — Outlook/Hotmail via App Password, STARTTLS on 587
+#   fastmail   — Fastmail via App Password, implicit TLS on 465
+#   protonmail — Proton Mail via the local Proton Mail Bridge (127.0.0.1)
+#   custom     — any SMTP relay (alert_smtp_host/port/tls)
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Setup block — everything below only runs when mail_relay_enabled: true.
+#
+# This is NOT a hardening toggle: the null client opens no port and accepts
+# no network mail, so it adds no attack surface; it only carries alerts off
+# the box. Turning it off means every other role's alert (auditd's
+# space_left email, fail2ban digests, security_scanning's ClamAV/AIDE/rkhunter
+# reports, sbom_scan's CVE findings, the firewall's egress digest, Docker
+# rollback notices) fails at /usr/sbin/sendmail with no error surfaced
+# anywhere a human will look. You lose visibility into every other security
+# control firing, which delays detection of real incidents.
+#
+# Only disable this if you have a working alternative alerting path already
+# enabled, e.g. the webhook role (webhook_enabled: true) forwarding syslog
+# events to Slack/Discord/HTTP, or an external log-shipping pipeline.
+# -----------------------------------------------------------------------------
+- name: Configure the Postfix outbound mail relay (mail_relay_enabled)
+  when: mail_relay_enabled | default(true) | bool
+  block:
+    - name: Validate alert_smtp_provider value
+      ansible.builtin.assert:
+        that: alert_smtp_provider in ['gmail', 'outlook', 'fastmail', 'protonmail', 'custom']
+        fail_msg: >-
+          alert_smtp_provider must be one of: gmail, outlook, fastmail, protonmail, custom.
+          Got: '{{ alert_smtp_provider }}'
+        quiet: true
+
+    - name: Validate custom provider settings
+      ansible.builtin.assert:
+        that:
+          - alert_smtp_host | length > 0
+          - alert_smtp_tls in ['starttls', 'ssl', 'none']
+        fail_msg: >-
+          alert_smtp_provider is 'custom', so alert_smtp_host must be set and
+          alert_smtp_tls must be one of starttls, ssl, none
+          (got host='{{ alert_smtp_host }}', tls='{{ alert_smtp_tls }}').
+        quiet: true
+      when: alert_smtp_provider == 'custom'
+
+    # A credential with a newline or a leading space would silently corrupt
+    # the sasl_passwd line (or inject a second entry), so refuse it here.
+    - name: Validate SMTP credentials
+      ansible.builtin.assert:
+        that:
+          - mail_relay_sasl_user | trim | length > 0
+          - mail_relay_sasl_password | trim | length > 0
+          - "'\n' not in mail_relay_sasl_user and '\n' not in mail_relay_sasl_password"
+          - "' ' not in (mail_relay_sasl_user | trim)"
+        fail_msg: >-
+          The SMTP username/password for alert_smtp_provider '{{ alert_smtp_provider }}'
+          is empty or malformed. Set
+          {{ 'vault_protonmail_email / vault_protonmail_bridge_password'
+             if alert_smtp_provider == 'protonmail'
+             else 'vault_alert_smtp_user / vault_alert_smtp_password' }}
+          in vault/secrets.yml .
+        quiet: true
+      no_log: true # the condition text would echo the password on failure
+
+    - name: Warn that the relay connection is not encrypted
+      ansible.builtin.debug:
+        msg: >-
+          ⚠️  WARNING: alert_smtp_tls is "none". The SMTP password for
+          {{ mail_relay_host }} and every security alert cross the network in
+          PLAINTEXT. Anyone on the network path can read them and reuse the
+          password. Use starttls (port 587) or ssl (port 465) unless the relay
+          is on a network you fully control.
+      when: mail_relay_tls_level == 'none'
+
+    - name: Warn that the relay certificate is not verified
+      ansible.builtin.debug:
+        msg: >-
+          ⚠️  WARNING: mail_relay_tls_verify is false. The connection to
+          {{ mail_relay_host }} is encrypted but its certificate is not checked,
+          so an active man-in-the-middle could impersonate the relay and
+          collect the SMTP password. Add the relay's CA to the system trust
+          store and set mail_relay_tls_verify: true instead.
+      when:
+        - mail_relay_tls_level == 'encrypt'
+        - alert_smtp_provider != 'protonmail'
+
+    - name: Load distribution-specific Postfix facts
+      ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+    # =========================================================================
+    # Proton Mail Bridge — installed before Postfix is configured so the local
+    # relay is listening when Postfix first tries to deliver queued mail.
+    # =========================================================================
+
+    - name: Deploy Proton Mail Bridge (protonmail provider only)
+      ansible.builtin.include_tasks: protonmail_bridge.yml
+      when: alert_smtp_provider == 'protonmail'
+
+    # =========================================================================
+    # Install Postfix
+    # =========================================================================
+
+    # Debian's postfix package asks a debconf question and, for any answer
+    # but "No configuration", writes its own main.cf (listening on all
+    # interfaces with local delivery). Pre-answering it means the package
+    # never creates a listening configuration, even for a moment.
+    - name: Tell the Debian postfix package not to generate a configuration
+      ansible.builtin.debconf:
+        name: postfix
+        question: postfix/main_mailer_type
+        value: No configuration
+        vtype: select
+      when: ansible_os_family == 'Debian'
+
+    # On Debian/Ubuntu, postfix "Provides/Conflicts: mail-transport-agent",
+    # so apt swaps out any other MTA (nullmailer, exim) in the same
+    # transaction while keeping packages that need an MTA installed.
+    - name: Install Postfix, SASL mechanisms and the CA bundle
+      ansible.builtin.package:
+        name: "{{ mail_relay_packages }}"
+        state: present
+
+    # openSUSE's postfix.service runs config.postfix on first start, which
+    # regenerates main.cf/master.cf from /etc/sysconfig/postfix when
+    # MAIL_CREATE_CONFIG is "yes" — that would overwrite the null-client
+    # configuration below with a listening one. "no" leaves main.cf to us.
+    - name: Stop SuSEconfig from regenerating the Postfix configuration (openSUSE)
+      ansible.builtin.lineinfile:
+        path: /etc/sysconfig/mail
+        regexp: '^MAIL_CREATE_CONFIG='
+        line: 'MAIL_CREATE_CONFIG="no"'
+        create: true
+        owner: root
+        group: root
+        mode: "0644"
+      when: ansible_os_family == 'Suse'
+
+    # =========================================================================
+    # Remove nullmailer (the relay this role used before switching to
+    # Postfix). On Debian/Ubuntu apt already removed the package when Postfix
+    # replaced it above; purging also deletes /etc/nullmailer, whose "remotes"
+    # file held the SMTP password in a second place. Never installed on
+    # RHEL/openSUSE (not packaged there), so this is a no-op on those.
+    # =========================================================================
+
+    - name: Purge nullmailer and its configuration (Debian/Ubuntu)
+      ansible.builtin.apt:
+        name: nullmailer
+        state: absent
+        purge: true
+      when: ansible_os_family == 'Debian'
+
+    - name: Remove leftover nullmailer configuration and queue
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/nullmailer
+        - /var/spool/nullmailer
+
+    # =========================================================================
+    # Configure Postfix
+    # =========================================================================
+
+    - name: Deploy the null-client main.cf
+      ansible.builtin.template:
+        src: main.cf.j2
+        dest: /etc/postfix/main.cf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart Postfix
+
+    # Comment out every "inet" service in master.cf — by default that is the
+    # SMTP server on port 25 (Debian, RHEL and openSUSE all enable it). With
+    # no inet service, Postfix's master process opens no network socket:
+    # mail can only enter through /usr/sbin/sendmail (postdrop -> pickup).
+    # Lines that are already commented, and "unix"/"fifo" services (the
+    # internal queue manager, cleanup, the outbound smtp client, ...) are not
+    # touched.
+    - name: Disable all network listeners in master.cf (smtpd)
+      ansible.builtin.replace:
+        path: /etc/postfix/master.cf
+        regexp: '^([^#\s]\S*\s+inet\s.*)$'
+        replace: '#\1'
+      notify: Restart Postfix
+
+    - name: Deploy recipient and sender rewrite maps
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/etc/postfix/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - recipient_rewrite.regexp
+        - sender_rewrite.regexp
+      notify: Restart Postfix
+      # regexp: tables are read directly; no postmap step is needed.
+
+    # The map type must be one this Postfix build supports, or every lookup
+    # fails and no mail is sent. Checked rather than assumed. (Runs after
+    # main.cf exists: postconf refuses to start without one on Debian.)
+    - name: List the lookup table types this Postfix supports
+      ansible.builtin.command: postconf -m
+      register: mail_relay_postconf_m
+      changed_when: false
+      # In --check mode on a fresh host Postfix is not installed yet.
+      when: not ansible_check_mode
+
+    - name: Verify Postfix supports the configured map type {{ mail_relay_map_type }}
+      ansible.builtin.assert:
+        that: mail_relay_map_type in mail_relay_postconf_m.stdout_lines
+        fail_msg: >-
+          This Postfix build does not support '{{ mail_relay_map_type }}' lookup
+          tables (supported: {{ mail_relay_postconf_m.stdout_lines | join(', ') }}).
+          Update mail_relay_map_type in roles/mail_relay/vars/{{ ansible_os_family }}.yml .
+        quiet: true
+      when: not ansible_check_mode
+
+    # The SMTP password, readable by root only. Postfix opens the compiled
+    # map as root before it drops privileges, so it never needs to be
+    # readable by the postfix user.
+    - name: Deploy SASL credentials (sasl_passwd)
+      ansible.builtin.template:
+        src: sasl_passwd.j2
+        dest: /etc/postfix/sasl_passwd
+        owner: root
+        group: root
+        mode: "0600"
+      register: mail_relay_sasl_passwd
+      no_log: true # rendered file contains the vault password
+
+    # Compiled map file name: hash -> sasl_passwd.db, lmdb -> sasl_passwd.lmdb
+    - name: Check the compiled SASL password map
+      ansible.builtin.stat:
+        path: "/etc/postfix/sasl_passwd.{{ 'db' if mail_relay_map_type == 'hash' else mail_relay_map_type }}"
+      register: mail_relay_sasl_map
+
+    # A task rather than a handler: if a run failed after sasl_passwd changed
+    # but before handlers ran, a handler would never fire again and Postfix
+    # would keep using the old password. Rebuilding whenever the map is
+    # missing or the source just changed cannot get out of step that way.
+    - name: Compile the SASL password map (postmap)
+      ansible.builtin.command:
+        cmd: postmap {{ mail_relay_map_type }}:/etc/postfix/sasl_passwd
+      when: mail_relay_sasl_passwd is changed or not mail_relay_sasl_map.stat.exists
+      changed_when: true
+      notify: Restart Postfix
+
+    - name: Restrict the compiled SASL password map to root (0600)
+      ansible.builtin.file:
+        path: "/etc/postfix/sasl_passwd.{{ 'db' if mail_relay_map_type == 'hash' else mail_relay_map_type }}"
+        owner: root
+        group: root
+        mode: "0600"
+      when: not ansible_check_mode
+
+    # `postfix check` validates main.cf/master.cf and file ownership. Failing
+    # here stops the play before a broken configuration silently drops alerts.
+    - name: Validate the Postfix configuration
+      ansible.builtin.command: postfix check
+      changed_when: false
+      when: not ansible_check_mode
+
+    # SELinux (Rocky/AlmaLinux, openSUSE): the stock policy confines the
+    # Postfix SMTP client as postfix_smtp_t, which may connect to ANY TCP
+    # port type (`sesearch -A -s postfix_smtp_t -c tcp_socket -p name_connect`
+    # -> "allow postfix_smtp_t port_type:tcp_socket name_connect", verified on
+    # Rocky 10 and Leap 16). Ports 587/465 (smtp_port_t), the Bridge's 1025
+    # and any custom port therefore work without a boolean or port label, and
+    # files templated into /etc/postfix inherit postfix_etc_t.
+
+    - name: Enable and start Postfix
+      ansible.builtin.systemd:
+        name: postfix
+        state: started
+        enabled: true
+
+    - name: Warn that no alert recipient is configured
+      ansible.builtin.debug:
+        msg: >-
+          ⚠️  WARNING: alert_email is empty (no active admin_users entry has an
+          email with alert_level security or all). Mail to root and other local
+          accounts cannot be redirected and will be rejected by the relay. Set
+          an email address in group_vars/all/quickstart.yml .
+      when: alert_email | default('') | length == 0
+
+    # =========================================================================
+    # Smoke test — hand a test message to Postfix. It should arrive at
+    # alert_email within a minute or two. If it does not, check:
+    #   postqueue -p                     (is it stuck in the queue? why?)
+    #   journalctl -u 'postfix*' -n 50   (TLS/AUTH errors from the relay)
+    # =========================================================================
+
+    - name: Send test email to verify the relay is working
+      ansible.builtin.shell: |
+        set -o pipefail
+        {
+          printf 'From: %s\n' {{ from_email | quote }}
+          printf 'To: %s\n' {{ alert_email | quote }}
+          printf 'Subject: %s mail relay test\n' {{ alert_email_subject_prefix | quote }}
+          printf 'Auto-Submitted: auto-generated\n\n'
+          printf 'Postfix mail relay configured on %s at %s.\n' {{ server_hostname | quote }} "$(date)"
+          printf 'Relay: %s (TLS: %s)\n' {{ mail_relay_nexthop | quote }} {{ mail_relay_tls_level | quote }}
+        } | /usr/sbin/sendmail -t -i
+      args:
+        executable: /bin/bash
+      # Queues a message; it changes no configuration, so it never reports
+      # "changed" (keeps the role idempotent).
+      changed_when: false
+      when:
+        - mail_relay_test_email | default(true) | bool
+        - alert_email | default('') | length > 0
+        - not ansible_check_mode
+
+# -----------------------------------------------------------------------------
+# mail_relay_enabled: false — warn that every other role's alert email now
+# goes nowhere. This does not weaken any control by itself; it silently
+# disables the delivery mechanism that auditd, fail2ban, security_scanning
+# (ClamAV/AIDE/rkhunter), sbom_scan, and other roles rely on to reach a human.
+# -----------------------------------------------------------------------------
+- name: Warn that the mail relay is disabled (mail_relay_enabled is false)
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: mail_relay_enabled is false. No local tool can deliver mail
+      off this host — auditd alerts, fail2ban ban digests, ClamAV/AIDE/
+      rkhunter findings, sbom_scan CVE alerts, and every other role's
+      sendmail-based notification will be generated but never reach anyone.
+      This does not weaken the host directly, but it does blind you to those
+      tools firing, which delays detection of real problems. Before relying on
+      this setting, confirm you have an alternative alerting path enabled —
+      e.g. the webhook role (webhook_enabled: true) forwarding syslog events
+      to a Slack/Discord/HTTP endpoint — or you will have no visibility into
+      security events at all.
+  when: not (mail_relay_enabled | default(true) | bool)

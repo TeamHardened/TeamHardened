@@ -28,6 +28,9 @@ Unattended-Upgrade::Remove-New-Unused-Dependencies "true";
 // Send email when packages are upgraded or when there is an error.
 // "on-change" suppresses emails on runs where nothing was updated.
 Unattended-Upgrade::Mail "{{ unattended_upgrades_email }}";
+// From address. The mail relay would rewrite root@<host> to from_email anyway;
+// setting it here keeps the header right even if the relay changes.
+Unattended-Upgrade::Sender "{{ from_email }}";
 Unattended-Upgrade::MailReport "on-change";
 
 // Apply updates in smaller batches when large upgrades are required.

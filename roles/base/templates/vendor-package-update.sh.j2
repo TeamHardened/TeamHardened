@@ -47,8 +47,8 @@ POLICY="{{ vendor_packages_update_policy | default('auto') }}"
 PKG_FAMILY="{{ ansible_os_family }}"
 HOST_FQDN="{{ server_hostname }}"
 MAIL_FROM="{{ from_email }}"
-# Empty when no admin has alert_level: all. "root" is then remapped to the
-# security alert address by nullmailer's adminaddr file.
+# Empty when no admin has alert_level: all. "root" is then redirected to the
+# security alert address by the mail relay (Postfix, mail_relay role).
 MAIL_TO="{{ unattended_upgrades_email | default(alert_email_ops | default('')) | default('root', true) }}"
 SUBJECT_PREFIX="{{ alert_email_subject_prefix }}"
 {# Everything below is plain bash; raw stops Jinja from reading bash's ${#array[@]} as a Jinja comment. #}
@@ -64,7 +64,7 @@ LOCK_FILE=/run/lock/vendor-package-update.lock
 TAG=vendor-package-update
 
 # sendmail -t reads the recipients from the To: header we write ourselves.
-# This works identically with nullmailer, postfix and exim, unlike mail(1),
+# This works identically with Postfix (the mail_relay role) and exim, unlike mail(1),
 # whose flags differ between the bsd-mailx, s-nail and mailx variants shipped
 # by different distros.
 read -r -a SENDMAIL <<< "${VPU_SENDMAIL_CMD:-/usr/sbin/sendmail -t}"

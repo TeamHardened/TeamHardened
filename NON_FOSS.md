@@ -25,7 +25,7 @@ These have open-source client software but connect to a closed-source backend se
 
 These are required only when the matching feature is enabled. Each can be replaced with a FOSS self-hosted alternative.
 
-### Email relay (nullmailer)
+### Email relay (mail_relay role)
 
 | Service | FOSS alternative |
 |---|---|
@@ -34,7 +34,7 @@ These are required only when the matching feature is enabled. Each can be replac
 | **Fastmail** | [Migadu 🡽](https://www.migadu.com/) (not FOSS but no client lock-in), self-hosted Postfix |
 | **Proton Mail** | Proton's [mail bridge 🡽](https://github.com/ProtonMail/proton-bridge) is FOSS; the service requires a Proton account |
 
-Nullmailer itself is FOSS. Any standard SMTP relay (including a self-hosted one) works via `alert_smtp_provider: custom`.
+The relay software on the host, Postfix, is FOSS. Any standard SMTP relay (including a self-hosted one) works via `alert_smtp_provider: custom`.
 
 ### Webhook alerting
 

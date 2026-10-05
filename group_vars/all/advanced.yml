@@ -34,15 +34,35 @@ allow_unsupported_distro: false
 protonmail_bridge_port: 1025
 
 # =============================================================================
-# Nullmailer — escape hatch
+# Mail relay (Postfix null client) — see roles/mail_relay/README.md
 # =============================================================================
 
-# Master switch for the nullmailer role. Disabling this does not reduce attack
-# surface — it silences the delivery mechanism for every other role's security
-# alerts (auditd, fail2ban, ClamAV/AIDE/Lynis scans, sbom_scan CVE alerts,
-# etc). Only turn this off if you have already verified an alternative
-# alerting path (e.g. webhook_enabled: true) is in place.
-nullmailer_enabled: true
+# Master switch for the mail_relay role. Disabling this does not reduce attack
+# surface (the relay opens no port) — it silences the delivery mechanism for
+# every other role's security alerts (auditd, fail2ban, ClamAV/AIDE/rkhunter
+# scans, sbom_scan CVE alerts, etc). Only turn this off if you have already
+# verified an alternative alerting path (e.g. webhook_enabled: true) is in
+# place.
+mail_relay_enabled: true
+
+# Verify the relay's TLS certificate against the system CA bundle and the
+# relay host name (Postfix security level "secure"). Leave this true: with
+# false the connection is still encrypted, but an active man-in-the-middle
+# could impersonate the relay and collect your SMTP password. For a custom
+# relay with a private CA, add that CA to the system trust store instead.
+# (Not used for protonmail: the Bridge's loopback hop is never verified —
+# see the README.)
+mail_relay_tls_verify: true
+
+# How long an undeliverable alert stays queued and keeps being retried before
+# it is given up (Postfix maximal_queue_lifetime; Postfix's own default is
+# 5d). Long enough to ride out a provider outage or an expired App Password
+# over a long weekend.
+mail_relay_max_queue_lifetime: 7d
+
+# Send a test email to alert_email on every playbook run that includes this
+# role. Set false once delivery is confirmed if the per-run email is noise.
+mail_relay_test_email: true
 
 # =============================================================================
 # Docker daemon and project tuning

@@ -51,7 +51,7 @@ Container names are sanitised for use as filenames by replacing `/`, `:`, `.`, a
 
 Alerts follow the same pattern as all other security tools in this playbook:
 
-- **Email** (via nullmailer to `alert_email`) — full vulnerability table in the message body
+- **Email** (via the [mail relay](../mail_relay/README.md) to `alert_email`) — full vulnerability table in the message body
 - **Webhook** (via syslog-ng → webhook role, if `webhook_enabled: true`) — one-line summary via `logger -t cve-scanner -p daemon.crit`
 
 ## Variables

@@ -24,7 +24,7 @@ All verified against code, logic-tested where it was access-control-sensitive, a
 | 🟠 High | docker | `users_superusers \| default(admin_users)` added project-admins **and** suspended users to the root-equivalent `docker` group on `--tags docker` runs. Replaced with a defensive recompute of active superusers only. | [main.yml](roles/docker/tasks/main.yml) |
 | 🟠 High | users | Documented `suspended: "<date>"` did **not** suspend (code matched only boolean `true`) — a departing admin stayed a full superuser. Switched to truthiness-based categorization. | [main.yml](roles/users/tasks/main.yml) |
 | 🟠 High | users | `systemctl status` in the project-admin sudoers is a pager→root-shell escape (`!sh` in `less`). Removed `status` (it needs no root). | [sudoers_admins.j2](roles/users/templates/sudoers_admins.j2) |
-| 🟠 High | nullmailer | Root-mail redirect used `/etc/aliases` + `newaliases`, which nullmailer ignores (and `newaliases` may not exist) → root alerts bounced at the relay. Switched to `/etc/nullmailer/adminaddr`. | [main.yml](roles/nullmailer/tasks/main.yml) |
+| 🟠 High | nullmailer | Root-mail redirect used `/etc/aliases` + `newaliases`, which nullmailer ignores (and `newaliases` may not exist) → root alerts bounced at the relay. Switched to `/etc/nullmailer/adminaddr`. (The role has since been replaced by the Postfix-based `mail_relay` role.) | [main.yml](roles/mail_relay/tasks/main.yml) |
 | 🟠 High | knockd | Public SSH UFW rules were deleted **before** knockd was confirmed running → lockout window if knockd failed to start. Reordered: start + assert active, then delete. Also removed a duplicate `when:` key. | [main.yml](roles/knockd/tasks/main.yml) |
 | 🟠 High | security_scanning | `set -euo pipefail` + `aide --check` (exit 1 on violations) aborted the script **before** the exit code was captured → AIDE alerts never fired. Also `2>&1 >>` misordered stderr. Fixed capture + redirect (also in `security-scan.sh.j2`). | [aide-check.sh.j2](roles/security_scanning/templates/aide-check.sh.j2) |
 | 🟠 High | logging | `meta: end_host` on `logging_enabled: false` ended the **whole play**, silently skipping docker, nullmailer, ids, backup, etc. Moved the gate to a play-level `when:`. | [main.yml](roles/logging/tasks/main.yml), [playbook.yml](playbook.yml) |
@@ -163,8 +163,11 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
   files (it errors on duplicates, contrary to the "last wins" comment) — drop the role-local stubs.
 - 🔧 **security_scanning — rkhunter `--propupd` re-baselines every run** (the "stat check" it
   claims doesn't exist) → would whitewash a compromise. Guard on the db file timestamp/marker.
-- 🔧 **nullmailer — `remotes` group `mail`** is Debian-specific; on RHEL/openSUSE nullmailer runs
-  as `nullmail` and can't read `root:mail 0640` → delivery silently queues forever. Per-family group var.
+- ✅ ~~**nullmailer — `remotes` group `mail`** is Debian-specific; on RHEL/openSUSE nullmailer runs
+  as `nullmail` and can't read `root:mail 0640` → delivery silently queues forever.~~ Superseded:
+  nullmailer was replaced by a Postfix null client (`mail_relay` role) on all four distros; its
+  credentials file is `root:root 0600` and opened by Postfix as root. Alert scripts now send with
+  `sendmail -t -i` instead of `mail(1)`.
 - 🔧 **tailscale/wireguard — no disable path:** `*_enabled: false` skips the role entirely, leaving
   the daemon running and UFW rules in place. Mirror cloudflared's removal block.
 - 🔧 **wireguard — umask race on key gen** (`wg genkey >` before the 0600 chmod; mitigated by the
@@ -201,7 +204,7 @@ GitHub renders ```mermaid``` blocks natively. Highest-value ones by role:
 - **project-admin vs superuser access matrix** over project dirs (docker README).
 - **Remote-access decision tree** (shared, linked from knockd/tailscale/wireguard/cloudflared) —
   the biggest cross-role doc gap: when to pick knockd vs tailscale vs wireguard vs cloudflared.
-- **Alert path** host→nullmailer→SMTP→inbox, with the disk-queue and Proton-Bridge lanes (nullmailer/logging README).
+- **Alert path** host→sendmail→Postfix null client→SMTP→inbox, with the disk-queue and Proton-Bridge lanes (mail_relay/logging README).
 - **auditd event lifecycle**, **fail2ban ban pipeline**, **agent→manager flow** (wazuh) — per detection-role READMEs.
 
 Mermaid source for each is in the saved subagent reports.
@@ -212,7 +215,7 @@ Mermaid source for each is in the saved subagent reports.
   project-admin logic; fully container-testable), `backup` (end-to-end with a local restic repo),
   `knockd` (same UFW machinery as the passing firewall scenario).
 - **Combined `hardening` scenario:** auditd (`augenrules --check`) + logging + ids (fail2ban) +
-  nullmailer + webhook converged together — exercises the inter-role alert plumbing and would have
+  mail_relay + webhook converged together — exercises the inter-role alert plumbing and would have
   caught the `logging_enabled: false` end_host bug.
 - **Smoke-test only in containers** (render + config-validate; no live service): falco, wazuh_agent,
   tailscale/cloudflared/wireguard, docker/bunkerweb (DinD), gui.

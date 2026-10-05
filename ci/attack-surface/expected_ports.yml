@@ -23,15 +23,16 @@ scenarios:
   # bootstrap_only: After the first four roles only (base, users, ssh, firewall)
   #
   # Only SSH should be externally reachable. The firewall role sets UFW to
-  # default-deny inbound and opens only the configured ssh_port. nullmailer
-  # binds its local submission port to 127.0.0.1 (loopback only).
+  # default-deny inbound and opens only the configured ssh_port. The mail
+  # relay (Postfix null client, mail_relay role) opens no port at all — not
+  # even on loopback: mail enters only through /usr/sbin/sendmail. Any
+  # listener on 25/465/587 is a regression.
   # ---------------------------------------------------------------------------
   bootstrap_only:
     description: "After bootstrap phase only — no features enabled"
     external:
       - "tcp:{{ ssh_port }}"   # SSH on configured port (default 22)
-    loopback_only:
-      - "tcp:25"               # nullmailer local submission port (localhost only)
+    loopback_only: []
 
   # ---------------------------------------------------------------------------
   # with_bunkerweb: After bootstrap + BunkerWeb WAF enabled
@@ -49,7 +50,6 @@ scenarios:
       - "tcp:80"               # BunkerWeb HTTP — Let's Encrypt HTTP-01 challenges
       - "tcp:443"              # BunkerWeb HTTPS — WAF-protected inbound traffic
     loopback_only:
-      - "tcp:25"
       - "tcp:7000"             # BunkerWeb UI (127.0.0.1 only — SSH tunnel access)
 
   # ---------------------------------------------------------------------------
@@ -65,8 +65,7 @@ scenarios:
     description: "Bootstrap + Tailscale — no new public ports (Tailscale is outbound WireGuard)"
     external:
       - "tcp:{{ ssh_port }}"
-    loopback_only:
-      - "tcp:25"
+    loopback_only: []
 
   # ---------------------------------------------------------------------------
   # with_cloudflared: After bootstrap + cloudflared
@@ -80,5 +79,4 @@ scenarios:
     description: "Bootstrap + cloudflared — outbound tunnel only, no new listening ports"
     external:
       - "tcp:{{ ssh_port }}"
-    loopback_only:
-      - "tcp:25"
+    loopback_only: []
