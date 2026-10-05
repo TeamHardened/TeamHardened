@@ -1,4 +1,8 @@
 ---
+# The GUI stack is packaged for this family (see gui_available in RedHat.yml
+# for the family where it is not).
+gui_available: true
+
 # OS-specific variables for the gui role on openSUSE Leap.
 #
 # XFCE and xrdp are in the standard OSS repository on openSUSE.

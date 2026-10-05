@@ -110,7 +110,7 @@ variable "vsphere_disk_size" {
 # URL to download the OS ISO.
 variable "vsphere_iso_url" {
   type        = string
-  description = "URL or datastore path to the OS ISO. Can be https:// or a vSphere datastore path like [datastore1] ISOs/debian-12.iso."
+  description = "URL or datastore path to the OS ISO. Can be https:// or a vSphere datastore path like [datastore1] ISOs/debian-13.iso."
 }
 
 # Checksum for the ISO.

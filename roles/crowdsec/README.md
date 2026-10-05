@@ -35,7 +35,7 @@ The firewall bouncer inserts its `CROWDSEC_CHAIN_INPUT` chain ahead of UFW's cha
 
 ## Prerequisites
 
-- Debian 12, Ubuntu 26.04 LTS, Rocky/AlmaLinux 9: fully supported.
+- Debian 13, Ubuntu 26.04 LTS, Rocky/AlmaLinux 10: fully supported (from CrowdSec's release-independent `any` / `rpm_any` repositories).
 - openSUSE Leap: **not supported** — CrowdSec does not publish an official zypper repository. The role emits a warning and skips installation.
 - UFW firewall role must have run before CrowdSec (`roles/firewall` is always in the play and runs earlier).
 

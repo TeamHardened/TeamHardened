@@ -1,7 +1,8 @@
 ---
 # Package names and repository configuration for RHEL-family distributions
 # (Rocky Linux, AlmaLinux). Docker provides a CentOS-compatible repo that
-# works on RHEL 9 derivatives.
+# works on RHEL 10 derivatives (the baseurl's $releasever resolves to "10"
+# on Rocky/AlmaLinux 10, selecting download.docker.com/linux/centos/10/).
 
 docker_packages:
   - docker-ce
@@ -22,7 +23,7 @@ docker_old_packages:
   - podman # Often pre-installed on RHEL; conflicts with Docker CE
   - runc
 
-# URL for Docker's GPG key. The CentOS key is compatible with RHEL 9 derivatives.
+# URL for Docker's GPG key. The CentOS key is compatible with RHEL 10 derivatives.
 docker_gpg_url: "https://download.docker.com/linux/centos/gpg"
 
 # Expected fingerprint of the PRIMARY key in the file at docker_gpg_url.

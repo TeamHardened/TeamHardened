@@ -1,5 +1,5 @@
 ---
-# OS-specific variables for the auditd role on Debian 12 and Ubuntu.
+# OS-specific variables for the auditd role on Debian 13 and Ubuntu 26.04.
 
 # Package that provides the auditd daemon itself — the core audit event
 # collection and logging engine.
@@ -13,7 +13,7 @@ auditd_plugins_package: audispd-plugins
 # Path to the audisp-syslog plugin configuration file.
 # On Debian/Ubuntu, newer versions of auditd (>= 3.0) store plugin configs
 # under /etc/audit/plugins.d/. This is the standard location for both
-# Debian 12 (auditd 3.0.x) and Ubuntu 22.04+.
+# Debian 13 (auditd 4.0.x) and Ubuntu 26.04 (auditd 4.1.x).
 auditd_syslog_plugin_conf: /etc/audit/plugins.d/syslog.conf
 
 # Directory that contains audit rules fragments. augenrules reads all *.rules
@@ -33,5 +33,6 @@ auditd_service: auditd
 # the preferred way to load rules because it merges all *.rules fragments
 # from /etc/audit/rules.d/ and compiles them into a single validated set
 # before sending to the kernel. It is present on Debian/Ubuntu when auditd
-# >= 2.8 is installed (which is true for Debian 12 and Ubuntu 22.04+).
+# >= 2.8 is installed (auditd 4.x on Debian 13 and Ubuntu 26.04 ships it in
+# the auditd package itself, together with audit-rules.service).
 auditd_has_augenrules: true

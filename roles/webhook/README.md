@@ -7,8 +7,8 @@ syslog-ng's built-in `http()` destination driver POST log messages directly from
 ## What this role does
 
 1. Installs syslog-ng from the appropriate repository for the target distribution:
-   - **RHEL/Rocky/AlmaLinux 9** — from EPEL (Extra Packages for Enterprise Linux)
-   - **Debian 12 / Ubuntu 26.04 LTS / openSUSE Leap 16** — from the distribution's base repositories
+   - **RHEL/Rocky/AlmaLinux 10** — from EPEL (Extra Packages for Enterprise Linux)
+   - **Debian 13 / Ubuntu 26.04 LTS / openSUSE Leap 16** — from the distribution's base repositories
 
 2. Deploys a syslog-ng configuration that:
    - Reads auditd events from the local syslog socket (facility `local6.*`)
@@ -17,7 +17,7 @@ syslog-ng's built-in `http()` destination driver POST log messages directly from
    - Filters by `webhook_min_severity` so low-priority debug messages do not reach webhooks
 
 3. On **RHEL-family hosts only**, resolves the SELinux restriction that prevents `syslogd_t` from making outbound TCP connections. Three approaches are tried in order of preference:
-   - Set the `syslogd_can_network_connect` boolean (`setsebool -P`) — present in `selinux-policy-targeted` ≥ 3.14.3-80 (RHEL 9 default)
+   - Set the `syslogd_can_network_connect` boolean (`setsebool -P`) — only on policy builds that define it; RHEL 10's `selinux-policy-targeted` (42.x) does not, so Rocky/AlmaLinux 10 use the custom module below
    - Label port 443 as `syslogd_port_t` via `semanage port -a` — fallback if the boolean exists but 443 is not covered
    - Install the pre-compiled `syslog-ng-http.pp` policy module — last resort if the boolean is absent entirely
 
@@ -35,17 +35,17 @@ All variables are set in `group_vars/all.yml`. This role reads them from there; 
 
 The `selinux.yml` task file resolves the SELinux restriction automatically using a three-tier fallback:
 
-1. **Boolean** (`syslogd_can_network_connect`) — present on Rocky/Alma 9 by default. Enabled persistently with `setsebool -P`. No manual steps needed.
+1. **Boolean** (`syslogd_can_network_connect`) — used when the installed policy defines it (it is absent from Rocky/AlmaLinux 10's policy, checked 2026-10-05). Enabled persistently with `setsebool -P`. No manual steps needed.
 
 2. **Port label** (`semanage port -a -t syslogd_port_t -p tcp 443`) — belt-and-suspenders alongside the boolean on older targeted policy versions that ship the boolean but do not cover port 443.
 
-3. **Custom module** — compiled on the target host at run time from `files/syslog-ng-http.te` using `checkmodule` and `semodule_package` (both in the base RHEL 9 repos, installed automatically). Only used when the boolean is absent entirely.
+3. **Custom module** — compiled on the target host at run time from `files/syslog-ng-http.te` using `checkmodule` (from `checkpolicy`) and `semodule_package` (from `policycoreutils`), both in the base RHEL 10 repositories and installed automatically. Used whenever the boolean is absent — which is always the case on Rocky/AlmaLinux 10.
 
 The type enforcement source (`files/syslog-ng-http.te`) grants `syslogd_t` the `name_connect` permission to `http_port_t` (port 443) — the minimum permission needed, no broader network access. Auditors can read this file without running `semodule`.
 
 The `files/syslog-ng-http.pp` file in this role is a placeholder and is not used. The `.pp` is compiled on the target host so it is built against the specific kernel policy version installed there.
 
-For background on RHEL 9 custom SELinux policy modules, see the [Red Hat documentation 🡽](https://access.redhat.com/documentation/en-us/red_hat_enterprise_linux/9/html/using_selinux/creating-selinux-policies-for-applications_using-selinux).
+For background on custom SELinux policy modules, see the [RHEL 10 Using SELinux guide 🡽](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/html/using_selinux/index).
 
 ## Security notes
 

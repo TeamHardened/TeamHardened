@@ -63,7 +63,7 @@ source "hyperv-iso" "bootstrap" {
 
   # ---- Boot sequence ----
   # NOTE: boot_command is OS-specific. See packer/builds/proxmox.pkr.hcl for
-  # Debian 12 and Rocky Linux 9 examples.
+  # Debian 13 and Rocky Linux 10 examples.
   # NOTE: Generation 2 VMs use a UEFI boot menu. The boot_command may differ
   # from BIOS-based VMs (e.g. no <esc> for GRUB, use <wait> timings that match
   # the UEFI shell startup).

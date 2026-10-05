@@ -80,8 +80,8 @@ variable "proxmox_template_name" {
 }
 
 # URL to download the ISO image. Examples:
-#   Debian 12:  https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-12.x.x-amd64-netinst.iso
-#   Rocky 9:    https://download.rockylinux.org/pub/rocky/9/isos/x86_64/Rocky-9.x-x86_64-minimal.iso
+#   Debian 13:  https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.x.x-amd64-netinst.iso
+#   Rocky 10:   https://download.rockylinux.org/pub/rocky/10/isos/x86_64/Rocky-10.x-x86_64-minimal.iso
 # Must be reachable from the Proxmox node (not Packer's host).
 variable "proxmox_iso_url" {
   type        = string

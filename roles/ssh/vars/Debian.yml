@@ -1,5 +1,5 @@
 ---
-# OS-specific variables for the ssh role on Debian 12 and Ubuntu.
+# OS-specific variables for the ssh role on Debian 13 and Ubuntu 26.04.
 
 # Package that provides the OpenSSH server daemon.
 ssh_package: openssh-server

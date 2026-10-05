@@ -29,6 +29,11 @@ container_mode: "{{ container_mode }}"
 {% set _active = admin_users | rejectattr('suspended', 'string') | list %}
 {% if _active | rejectattr('name', 'match', '^(admin\d+|former-admin)$') | list | length > 0
    or _active | rejectattr('ssh_public_key', 'search', '@workstation') | list | length > 0 %}
+{# indent(2, first=True): every line of the list, including the first "- " item
+   line, must sit two spaces under "admin_users:"; without first=True the
+   first item started at column 0 while its keys were at column 4, which is
+   invalid YAML and broke every later run. width keeps long SSH public keys
+   on one line. #}
 admin_users:
-{{ admin_users | to_nice_yaml(indent=2) | indent(2) -}}
+{{ admin_users | to_nice_yaml(indent=2, width=4096) | indent(2, first=True) -}}
 {% endif %}

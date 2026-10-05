@@ -15,10 +15,14 @@ Expand (▶) sections below to read what each does and why it matters.
 
 | Distribution | Family | MAC | Support EOL |
 |---|---|---|---|
-| Rocky Linux 9.5 / AlmaLinux 9.5 | RHEL | SELinux | 2032 |
-| Debian 12 "Bookworm" | Debian | AppArmor | 2028 (2030 ELTS) |
-| Ubuntu 26.04 LTS | Debian/Ubuntu | AppArmor | 2031 (2038 Pro) |
+| Debian 13 "Trixie" | Debian | AppArmor | 2028 (2030 LTS) |
+| Ubuntu Server 26.04 LTS | Debian/Ubuntu | AppArmor | 2031 (2036 Pro) |
+| Rocky Linux 10 / AlmaLinux 10 | RHEL | SELinux | 2035 |
 | openSUSE Leap 16.0 | SUSE | SELinux | 2027 |
+
+Each row is the newest long-term release of its distribution. Support EOL is the end of free security updates; the bracketed date is the paid or community extension (Debian LTS, Ubuntu Pro). Sources: [Debian LTS schedule 🡽](https://wiki.debian.org/LTS), [Ubuntu release cycle 🡽](https://ubuntu.com/about/release-cycle), [Rocky Linux downloads 🡽](https://rockylinux.org/download) (planned EOL), [AlmaLinux release notes 🡽](https://wiki.almalinux.org/release-notes/).
+
+The playbook refuses to run on any other release (including older releases of these distributions) and explains how to upgrade or rebuild. To run anyway at your own risk, set `allow_unsupported_distro: true` in `group_vars/all/advanced.yml` — every run then prints a warning instead of stopping.
 
 **Ubuntu** is the easiest starting point — it has the largest community, and the most third-party documentation.
 
@@ -96,7 +100,7 @@ ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role_name> --ask-va
 | roles/ | Playbook roles (in order run) — [base](#kernel--system-hardening), [users](#user-and-account-management), [ssh](#ssh-hardening), [firewall](#firewall), [knockd](#vpn-and-private-access), [tailscale](#vpn-and-private-access), [cloudflared](#vpn-and-private-access), [wireguard](#vpn-and-private-access), [auditd](#audit-logging), [logging](#logging-and-alerting), [docker](#container-and-deployed-service-security), [k8s_storage](#kubernetes-storage), [nullmailer](#logging-and-alerting), [webhook](#logging-and-alerting), [crowdsec](#intrusion-detection), [ids](#intrusion-detection), [falco](#runtime-security), [wazuh_agent](#host-intrusion-detection-and-siem-agent), [security_scanning](#file-integrity-and-malware-detection), [gui](#remote-graphical-access), [backup](#backups), [bunkerweb](#web-application-firewall), [sbom_scan](#container-and-deployed-service-security) |
 | [packer/](packer/README.md) | Golden image builds — pre-baked bootstrap hardening for Linode, Hetzner, Proxmox, vSphere, VirtualBox, and Hyper-V |
 | [ci/](ci/README.md) | CI pipeline helpers — conflict checker, pip requirements, lint configuration |
-| [molecule/](molecule/README.md) | Molecule test scenarios for the SSH and firewall roles (Debian 12 + Rocky Linux 9) |
+| [molecule/](molecule/README.md) | Molecule test scenarios for the SSH and firewall roles (Debian 13, Ubuntu 26.04, Rocky Linux 10) |
 | [sbom/](sbom/README.md) | SBOM (Software Bill of Materials) and VEX (Vulnerability Exploitability eXchange) for CVE scan false-positive suppression |
 
 Companion service guides (Docker Compose stacks for management services referenced in `features.yml`):
@@ -468,7 +472,7 @@ The [crowdsec](roles/crowdsec/README.md) role provides behavioural attack detect
 
 ☐ [CrowdSec collaborative IDS with firewall bouncer](roles/crowdsec/README.md#crowdsec-collaborative-ids-with-firewall-bouncer)<br>
 ☑ [fail2ban SSH brute-force banning](roles/ids/README.md#fail2ban-ssh-brute-force-banning)<br>
-☑ [Snort network intrusion detection](roles/ids/README.md#snort-network-intrusion-detection)<br>
+☑ [Snort network intrusion detection](roles/ids/README.md#snort-network-intrusion-detection) — currently skipped with a warning: no supported release packages Snort any more<br>
 ☑ [PSAD port-scan detection and auto-blocking](roles/ids/README.md#psad-port-scan-detection-and-auto-blocking)
 
 ### Runtime security

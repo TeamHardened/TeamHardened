@@ -2,10 +2,11 @@
 # CrowdSec package repository configuration for Debian and Ubuntu.
 #
 # CrowdSec is distributed via packagecloud.io — a common hosting platform for
-# third-party apt repositories. The repository URL includes the distribution name
-# (debian/ubuntu) and codename (bookworm/noble), both resolved from Ansible facts
-# at runtime so this file covers all supported Debian-family releases without
-# per-version branches.
+# third-party apt repositories. CrowdSec publishes one release-independent
+# suite ("any") that serves every Debian and Ubuntu release, so this file needs
+# no per-release branches. (The per-codename suites such as debian/bookworm are
+# not published for newer releases — debian/trixie and ubuntu/resolute return
+# 404 — so a codename-based line would break on Debian 13 and Ubuntu 26.04.)
 
 crowdsec_available: true
 
@@ -35,15 +36,18 @@ crowdsec_gpg_staging_path: /var/cache/repo-signing-keys/crowdsec.gpg
 # Where the verified, dearmored keyring is installed.
 crowdsec_gpg_path: "/usr/share/keyrings/crowdsec-archive-keyring.gpg"
 
-# APT repository line. `ansible_distribution | lower` produces "debian" or "ubuntu";
-# `ansible_distribution_release` produces the codename (bookworm, noble, etc.).
+# APT repository line — the same "any any" suite CrowdSec's own installer
+# (https://install.crowdsec.net) configures. It carries the same package
+# builds as the old per-codename suites (statically linked Go binaries), and
+# its InRelease is signed by a subkey of the key pinned above, so the
+# signed-by= binding still applies unchanged.
 crowdsec_repo_line: >-
   deb [signed-by={{ crowdsec_gpg_path }}]
-  https://packagecloud.io/crowdsec/crowdsec/{{ ansible_distribution | lower }}/
-  {{ ansible_distribution_release }} main
+  https://packagecloud.io/crowdsec/crowdsec/any/
+  any main
 
 # Engine package and iptables firewall bouncer.
-# The iptables bouncer works on Debian 12+ even though the system's iptables
+# The iptables bouncer works on Debian 13 / Ubuntu 26.04 even though the system's iptables
 # binary is a wrapper around nftables (iptables-nft) — the bouncer's DROP rules
 # are still applied correctly through the compatibility layer.
 # If you prefer native nftables, replace the bouncer package with

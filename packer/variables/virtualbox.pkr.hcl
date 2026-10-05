@@ -5,7 +5,7 @@
 # URL to the OS ISO file.
 # Can be an https:// URL (Packer will download it) or a file:// URL pointing
 # to a locally downloaded ISO (faster and avoids re-downloading each build):
-#   vbox_iso_url = "file:///home/user/isos/debian-12-amd64-netinst.iso"
+#   vbox_iso_url = "file:///home/user/isos/debian-13-amd64-netinst.iso"
 variable "vbox_iso_url" {
   type        = string
   description = "URL or file:// path to the OS ISO. Use file:// for a locally cached ISO to avoid re-downloading."

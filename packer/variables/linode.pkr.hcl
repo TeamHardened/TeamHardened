@@ -46,13 +46,14 @@ variable "linode_instance_type" {
 
 # Base image to build from.
 # Other supported values:
-#   linode/rocky9          — Rocky Linux 9
-#   linode/ubuntu26.04     — Ubuntu 26.04 LTS (when available on Linode)
-#   linode/opensuse15.5    — openSUSE Leap (check current availability)
+#   linode/rocky10         — Rocky Linux 10
+#   linode/almalinux10     — AlmaLinux 10
+#   linode/ubuntu26.04     — Ubuntu 26.04 LTS
+#   linode/opensuse16.0    — openSUSE Leap 16.0
 variable "linode_image" {
   type        = string
-  description = "Linode base image slug. See: https://api.linode.com/v4/images (filter type=public). Common values: linode/debian12, linode/rocky9, linode/ubuntu26.04."
-  default     = "linode/debian12"
+  description = "Linode base image slug. See: https://api.linode.com/v4/images (filter type=public). Common values: linode/debian13, linode/rocky10, linode/ubuntu26.04. Only releases listed in the README support table pass the playbook's distribution check."
+  default     = "linode/debian13"
 }
 
 # Label for the saved private image.

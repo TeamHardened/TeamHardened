@@ -9,7 +9,9 @@
 # Three fixes are tried, in preference order:
 #
 #   1. Boolean  — syslogd_can_network_connect: clean, reversible, policy-native.
-#                 Present in selinux-policy-targeted >= 3.14.3-80 (RHEL 9 era).
+#                 Only on policy builds that define it — RHEL 10's
+#                 selinux-policy-targeted 42.x does NOT, so Rocky/AlmaLinux 10
+#                 always take path 3.
 #
 #   2. Port label — semanage port -a -t syslogd_port_t -p tcp 443: belt-and-
 #                   suspenders when the boolean exists but port 443 is not yet
@@ -120,8 +122,9 @@
 - name: Install SELinux policy build tools for custom module compile
   ansible.builtin.package:
     name:
-      - policycoreutils # provides checkmodule
-      - policycoreutils-python-utils # provides semodule_package and semanage
+      - checkpolicy # provides checkmodule (the .te -> .mod compiler)
+      - policycoreutils # provides semodule_package and semodule
+      - policycoreutils-python-utils # provides semanage
     state: present
   # Build tools are only needed on hosts where the boolean is absent entirely.
   when: webhook_selinux_bool_check.rc != 0

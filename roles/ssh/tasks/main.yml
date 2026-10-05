@@ -48,7 +48,7 @@
 # =============================================================================
 
 # Enable EPEL on RHEL-family systems before installing the TOTP package.
-# google-authenticator-libpam is not in the base RHEL 9 / Rocky 9 / AlmaLinux 9
+# google-authenticator-libpam is not in the base RHEL 10 / Rocky 10 / AlmaLinux 10
 # repositories — it lives in EPEL (Extra Packages for Enterprise Linux).
 # The epel-release package installs the EPEL repo configuration; once enabled,
 # subsequent dnf install calls can find google-authenticator-libpam.

@@ -1,10 +1,10 @@
 ---
 # =============================================================================
-# OS-specific variables for the ids role on Rocky Linux 9 / AlmaLinux 9.
+# OS-specific variables for the ids role on Rocky Linux 10 / AlmaLinux 10.
 # =============================================================================
 
 # --- fail2ban ----------------------------------------------------------------
-# fail2ban is available in EPEL for RHEL 9. The EPEL repo must be enabled
+# fail2ban is available in EPEL 10. The EPEL repo must be enabled
 # before this role runs (the base role or nullmailer role enables EPEL).
 ids_fail2ban_package: fail2ban
 ids_fail2ban_service: fail2ban
@@ -12,7 +12,7 @@ ids_fail2ban_service: fail2ban
 ids_fail2ban_auth_log: /var/log/secure
 
 # --- Snort -------------------------------------------------------------------
-# Snort is NOT in EPEL for RHEL 9. The Snort project provides RPMs at
+# Snort is NOT in EPEL 10. The Snort project provides RPMs at
 # https://www.snort.org/downloads but that requires manual repo setup and
 # acceptance of terms. We skip Snort on RHEL rather than add an unsigned
 # or un-audited repo. Set ids_snort_available: true and add the repo manually
@@ -23,27 +23,29 @@ ids_snort_conf_dir: /etc/snort
 ids_snort_conf_path: /etc/snort/snort.conf
 ids_snort_rules_dir: /etc/snort/rules
 ids_snort_log_dir: /var/log/snort
-ids_snort_available: false # Not in standard EPEL repos for RHEL 9
+ids_snort_available: false # Not in EPEL 10
 
 # --- PSAD --------------------------------------------------------------------
-# PSAD is not in EPEL for RHEL 9. It can be built from source at
+# PSAD is not in EPEL 10 (its last EPEL build was for EL7). It can be built from source at
 # https://cipherdyne.org/psad/ but that is outside this role's scope.
 # Set ids_psad_available: true and add a repo manually if you need PSAD on RHEL.
 ids_psad_package: psad
 ids_psad_service: psad
 ids_psad_conf_path: /etc/psad/psad.conf
 ids_psad_log_path: /var/log/psad.log
-ids_psad_available: false # Not in standard EPEL repos for RHEL 9
-# On RHEL, iptables rules are persisted via iptables-services.
+ids_psad_available: false # Not in EPEL 10
+# On RHEL, iptables rules are persisted via the iptables.service unit. On EL10
+# that unit ships in iptables-nft-services (the old "iptables-services" name
+# survives only as a virtual Provides), using the nftables-backed iptables.
 ids_iptables_rules_v4_path: /etc/sysconfig/iptables
-ids_iptables_persist_package: iptables-services
+ids_iptables_persist_package: iptables-nft-services
 
 # --- Samhain -----------------------------------------------------------------
-# Samhain is not in EPEL for RHEL 9. Download from https://la-samhna.de/samhain/
+# Samhain is not in EPEL 10. Download from https://la-samhna.de/samhain/
 # and build from source if required. Skipped here to avoid playbook failure.
 ids_samhain_package: samhain
 ids_samhain_service: samhain
 ids_samhain_conf_path: /etc/samhain/samhainrc
 ids_samhain_db_dir: /var/lib/samhain
 ids_samhain_db_path: /var/lib/samhain/samhain_file
-ids_samhain_available: false # Not in standard EPEL repos for RHEL 9
+ids_samhain_available: false # Not in EPEL 10

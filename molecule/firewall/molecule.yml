@@ -2,8 +2,8 @@
 # =============================================================================
 # molecule/firewall/molecule.yml — Molecule test configuration for the firewall role
 #
-# Tests the firewall role on Debian 12 and Rocky Linux 9 simultaneously using
-# Docker containers with systemd available. The verify playbook asserts that
+# Tests the firewall role on Debian 13, Ubuntu 26.04 and Rocky Linux 10 simultaneously
+# using Docker containers with systemd available. The verify playbook asserts that
 # UFW is active with the correct default-deny policies and that only the
 # expected ports are open.
 #
@@ -27,8 +27,8 @@ driver:
   name: docker
 
 platforms:
-  - name: firewall-debian12
-    image: "geerlingguy/docker-debian12-ansible:latest"
+  - name: firewall-debian13
+    image: "geerlingguy/docker-debian13-ansible:latest"
     pre_build_image: true
     privileged: true
     # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
@@ -40,8 +40,21 @@ platforms:
     cgroupns_mode: private
     command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
 
-  - name: firewall-rockylinux9
-    image: "geerlingguy/docker-rockylinux9-ansible:latest"
+  - name: firewall-ubuntu2604
+    image: "geerlingguy/docker-ubuntu2604-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
+
+  - name: firewall-rockylinux10
+    image: "geerlingguy/docker-rockylinux10-ansible:latest"
     pre_build_image: true
     privileged: true
     # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
@@ -64,9 +77,11 @@ provisioner:
       all:
         ansible_user: root
     host_vars:
-      firewall-debian12:
+      firewall-debian13:
         ansible_python_interpreter: /usr/bin/python3
-      firewall-rockylinux9:
+      firewall-ubuntu2604:
+        ansible_python_interpreter: /usr/bin/python3
+      firewall-rockylinux10:
         ansible_python_interpreter: /usr/bin/python3
   env:
     ANSIBLE_FORCE_COLOR: "1"

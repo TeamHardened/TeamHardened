@@ -44,8 +44,9 @@
   when: fail2ban_enabled | bool
 
 # Snort availability is distribution-dependent (see vars/*.yml).
-# ids_snort_available is set to false on RHEL and SUSE where Snort is not in
-# standard repos, preventing a hard package-not-found failure.
+# ids_snort_available is currently false on EVERY supported family: Snort is not
+# in EPEL 10 or openSUSE Leap, and was removed from Debian 13 / Ubuntu 26.04.
+# The flag prevents a hard package-not-found failure.
 - name: Configure Snort network intrusion detection
   ansible.builtin.include_tasks: snort.yml
   when:

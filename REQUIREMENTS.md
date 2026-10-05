@@ -8,6 +8,16 @@
 | **RAM** | 512 MB | 2 GB |
 | **Disk** | 8 GB | 20 GB |
 
+**Operating system:** one of the releases listed under
+[Target server distributions](README.md#target-server-distributions) (Debian 13,
+Ubuntu Server 26.04 LTS, Rocky Linux 10 / AlmaLinux 10, openSUSE Leap 16.0).
+The playbook stops on any other release unless `allow_unsupported_distro` is set.
+
+**CPU on Rocky Linux 10:** the x86_64 build of Rocky Linux 10 (like RHEL 10)
+requires an x86-64-v3 CPU (roughly Intel Haswell / AMD Excavator or newer, with
+AVX2). Older hardware, and some VPS plans that expose a generic CPU model,
+cannot boot it; AlmaLinux 10 also publishes an x86-64-v2 build for those cases.
+
 The minimum covers a base hardened system with Docker and all default security
 tools enabled. The recommended figures leave headroom for Docker container
 workloads running alongside scheduled security scans, and enough disk for
@@ -129,8 +139,8 @@ includes them — `ci/requirements.txt` pins `ansible-core`, `ansible-lint`,
 
 Molecule tests spin up Docker containers with systemd (`geerlingguy/docker-*-ansible`
 images). Each container requires ~200–400 MB RAM. The `ssh` and `firewall`
-scenarios each start two containers simultaneously (Debian 12 + Rocky Linux 9),
-so 1–2 GB free RAM is needed during a `molecule test` run.
+scenarios each start three containers simultaneously (Debian 13, Ubuntu 26.04 and
+Rocky Linux 10), so 1.5–2 GB free RAM is needed during a `molecule test` run.
 
 See [ci/README.md](ci/README.md) for how to run each tool locally, and
 [molecule/README.md](molecule/README.md) for how Molecule works.

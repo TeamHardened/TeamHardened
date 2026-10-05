@@ -38,7 +38,11 @@
 # events to Slack/Discord/HTTP, or an external log-shipping pipeline.
 # -----------------------------------------------------------------------------
 - name: Configure nullmailer outbound SMTP relay (nullmailer_enabled)
-  when: nullmailer_enabled | default(true) | bool
+  when:
+    - nullmailer_enabled | default(true) | bool
+    # Skip (with the warning below) on families where nullmailer is not
+    # packaged — see nullmailer_available in vars/main.yml.
+    - nullmailer_available | bool
   block:
     - name: Validate alert_smtp_provider value
       ansible.builtin.assert:
@@ -76,7 +80,9 @@
         state: present
       when: ansible_os_family == 'Debian'
 
-    - name: Enable EPEL repository (required for nullmailer on RHEL/Rocky/AlmaLinux)
+    # Only reached on RHEL-family hosts if nullmailer_available has been set
+    # to true after adding a repository that provides both packages.
+    - name: Enable EPEL repository (RHEL/Rocky/AlmaLinux)
       ansible.builtin.dnf:
         name: epel-release
         state: present
@@ -194,6 +200,22 @@
 # disables the delivery mechanism that auditd, fail2ban, security_scanning
 # (ClamAV/AIDE/Lynis), sbom_scan, and other roles rely on to reach a human.
 # -----------------------------------------------------------------------------
+- name: Warn that nullmailer is not packaged for this distribution
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: nullmailer and mailutils are not available in the package
+      repositories for {{ ansible_distribution }} {{ ansible_distribution_version }}
+      (not in EPEL 10; not in openSUSE Leap 16.0), so the nullmailer role was
+      SKIPPED. No local
+      tool can deliver alert email off this host — auditd, fail2ban,
+      ClamAV/AIDE/Lynis, sbom_scan and every other `mail`-based notification
+      will be generated but never reach anyone. Enable an alternative alert
+      path now (e.g. webhook_enabled: true to forward syslog events to
+      Slack/Discord/HTTP). See roles/nullmailer/README.md for details.
+  when:
+    - nullmailer_enabled | default(true) | bool
+    - not (nullmailer_available | bool)
+
 - name: Warn that nullmailer is disabled (nullmailer_enabled is false)
   ansible.builtin.debug:
     msg: >-

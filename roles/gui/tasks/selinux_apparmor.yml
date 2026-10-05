@@ -36,7 +36,7 @@
           automatically. Re-install xrdp or apply its policy module manually.
       when: gui_xrdp_selinux_module.rc != 0
 
-    # Allow xrdp to bind to the configured RDP port. On RHEL 9, the default
+    # Allow xrdp to bind to the configured RDP port. On RHEL-family hosts, the default
     # xrdp SELinux policy may only permit port 3389. If gui_rdp_port is
     # non-standard, add a port label for it.
     - name: Check whether the RDP port is labelled for xrdp in SELinux
@@ -76,7 +76,7 @@
     - ansible_os_family == 'Debian'
     - gui_remote_access == 'xrdp'
   block:
-    # Debian 12 and Ubuntu ship AppArmor profiles for xrdp and xrdp-sesman
+    # Debian and Ubuntu ship AppArmor profiles for xrdp and xrdp-sesman
     # in the xrdp package. Enforce mode prevents xrdp from making any access
     # not explicitly permitted by the profile. Complain mode would only log
     # violations — it provides no actual confinement.

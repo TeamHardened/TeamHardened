@@ -12,7 +12,7 @@ Ban events are batched into a digest email every `fail2ban_digest_interval_minut
 
 ### Snort — network intrusion detection
 
-Deep-packet inspection against a signature database of known attack patterns: malware C2 callbacks, specific CVE exploit byte sequences, reconnaissance tool fingerprints. Detects malicious traffic by content, not just by authentication outcome. **Note:** Snort is only available on Debian/Ubuntu from standard repositories. On RHEL and openSUSE, `ids_snort_available` is set to `false` in `vars/` and the task is skipped with a warning.
+Deep-packet inspection against a signature database of known attack patterns: malware C2 callbacks, specific CVE exploit byte sequences, reconnaissance tool fingerprints. Detects malicious traffic by content, not just by authentication outcome. **Note:** Snort is not packaged on any supported release — it was removed from Debian 13 and Ubuntu 26.04 and was never in EPEL 10 or openSUSE Leap. `ids_snort_available` is `false` in every `vars/` file, so the Snort tasks are skipped with a warning. Suricata is the closest packaged alternative, but adopting it is a separate design change (different configuration and rule format).
 
 ### PSAD — port-scan detection
 
@@ -69,7 +69,7 @@ All variables are defined in `group_vars/all/` (quickstart, features, or advance
 | Tool | Debian/Ubuntu | RHEL/Rocky/Alma | openSUSE |
 |---|---|---|---|
 | fail2ban | yes | yes | yes |
-| Snort | yes | no (warn + skip) | no (warn + skip) |
+| Snort | no (warn + skip) — removed from Debian 13 / Ubuntu 26.04 | no (warn + skip) | no (warn + skip) |
 | PSAD | yes | no (warn + skip) | no (warn + skip) |
 | Samhain | yes | no (warn + skip) | no (warn + skip) |
 
@@ -108,6 +108,8 @@ Brute-force and credential-stuffing attacks rely on being able to make thousands
 **Performs deep-packet inspection to detect malware C2 callbacks, known exploits, and reconnaissance traffic in real time.**
 
 fail2ban and CrowdSec detect attacks by looking at auth logs — they see the result of a network connection but not the content. Snort intercepts raw network packets and matches them against a signature database of known attack patterns: specific byte sequences used by malware command-and-control protocols, exploitation attempts against specific CVEs, reconnaissance tool fingerprints, and more. It alerts on traffic that looks malicious regardless of whether authentication was attempted.
+
+> **Availability:** Snort is not packaged on any currently supported release (see [Distribution availability](#distribution-availability)), so `snort_enabled: true` currently results in a warning and no Snort install.
 
 [Read more 🡽](https://www.snort.org/)
 

@@ -132,9 +132,9 @@ A healthy agent shows `Status: Active` in the manager's agent list.
 
 | Distribution | Support |
 |---|---|
-| Debian 12 "Bookworm" | Supported — official apt repository |
+| Debian 13 "Trixie" | Supported — official apt repository |
 | Ubuntu Server 26.04 LTS | Supported — official apt repository |
-| Rocky Linux 9.5 / AlmaLinux 9.5 | Supported — official dnf/yum repository |
+| Rocky Linux 10 / AlmaLinux 10 | Supported — official dnf/yum repository |
 | openSUSE Leap 16.0 | **Not supported** — no official zypper repository. See `vars/Suse.yml` for details |
 
 ---

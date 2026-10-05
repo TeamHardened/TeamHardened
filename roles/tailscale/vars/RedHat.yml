@@ -1,20 +1,22 @@
 ---
 # Package repository configuration for RHEL-family distributions
-# (Rocky Linux 9, AlmaLinux 9).
+# (Rocky Linux 10, AlmaLinux 10).
 #
 # The repository is written by ansible.builtin.yum_repository with the values
 # from Tailscale's published
-# https://pkgs.tailscale.com/stable/rhel/9/tailscale.repo . Its gpgkey= points
+# https://pkgs.tailscale.com/stable/rhel/<major>/tailscale.repo . Its gpgkey= points
 # at a locally installed key verified against the pinned fingerprint below,
 # never at a URL — downloading the .repo file itself would trust whatever
-# baseurl and gpgkey it contained. The RHEL 9 repo is compatible with Rocky
-# Linux 9 and AlmaLinux 9, which are RHEL 9 rebuilds.
+# baseurl and gpgkey it contained. Tailscale publishes one repo per RHEL major
+# release; the path follows the host's major version (rhel/10 on Rocky Linux
+# 10 and AlmaLinux 10, which are RHEL 10 rebuilds), so a future major release
+# picks up its own repo instead of silently installing an older build.
 
 # $basearch is expanded by dnf at install time (x86_64 or aarch64).
-tailscale_rhel_baseurl: "https://pkgs.tailscale.com/stable/rhel/9/$basearch"
+tailscale_rhel_baseurl: "https://pkgs.tailscale.com/stable/rhel/{{ ansible_distribution_major_version }}/$basearch"
 
 # Tailscale's signing key, ASCII-armored (rpm_key requires armored keys).
-tailscale_gpg_url: "https://pkgs.tailscale.com/stable/rhel/9/repo.gpg"
+tailscale_gpg_url: "https://pkgs.tailscale.com/stable/rhel/{{ ansible_distribution_major_version }}/repo.gpg"
 
 # Expected fingerprint of the PRIMARY key in the file at tailscale_gpg_url.
 # The play fails before the repository is added if the downloaded key does
@@ -26,7 +28,7 @@ tailscale_gpg_url: "https://pkgs.tailscale.com/stable/rhel/9/repo.gpg"
 #            not publish its repository key fingerprint (requested in
 #            https://github.com/tailscale/tailscale/issues/13284). Computed
 #            from the download on 2026-10-04; the same key is served for
-#            Debian, Ubuntu, RHEL 9 and openSUSE Leap 16.0 and signs the live
+#            Debian, Ubuntu, RHEL 10 and openSUSE Leap 16.0 and signs the live
 #            repository metadata.
 #   checked: 2026-10-04 (corroborated: no)
 tailscale_gpg_fingerprints:

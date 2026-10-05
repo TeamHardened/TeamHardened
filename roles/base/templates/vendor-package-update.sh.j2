@@ -192,7 +192,7 @@ installed_version() {
 upstream_version() {
     # The vendor's own version number, i.e. the form used in
     # vendor_package_versions. Debian versions are [epoch:]upstream[-revision]
-    # (e.g. 5:29.8.1-1~debian.12~bookworm → 29.8.1); RPM keeps it separate.
+    # (e.g. 5:29.8.1-1~debian.13~trixie → 29.8.1); RPM keeps it separate.
     local pkg="$1" v
     case "$PKG_FAMILY" in
         Debian)
@@ -223,7 +223,7 @@ is_held() {
     re="${re//+/\\+}"
     case "$PKG_FAMILY" in
         Debian) grep -qxE "$re" <<< "$HELD_CACHE" ;;
-        # versionlock entries look like "docker-ce-3:29.8.1-1.el9.*"; the
+        # versionlock entries look like "docker-ce-3:29.8.1-1.el10.*"; the
         # "-<digits>:" anchor keeps docker-ce from matching docker-ce-cli.
         RedHat) grep -qE "^${re}-[0-9]+:" <<< "$HELD_CACHE" ;;
         # zypper locks table: "1 | docker-ce | package | (any)"

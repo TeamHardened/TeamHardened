@@ -81,7 +81,7 @@ source "vsphere-iso" "bootstrap" {
   iso_checksum = var.vsphere_iso_checksum
   # iso_paths: leave null — using iso_url is preferred for reproducibility.
   # Set iso_paths instead if the ISO is already uploaded to a vSphere datastore:
-  # iso_paths = ["[datastore1] ISOs/debian-12-amd64-netinst.iso"]
+  # iso_paths = ["[datastore1] ISOs/debian-13-amd64-netinst.iso"]
 
   # ---- HTTP server (preseed/kickstart) ----
   http_directory = "${path.root}/../packer/http"
@@ -90,7 +90,7 @@ source "vsphere-iso" "bootstrap" {
 
   # ---- Boot sequence ----
   # NOTE: boot_command is OS-specific. See packer/builds/proxmox.pkr.hcl
-  # for Debian 12 and Rocky Linux 9 examples.
+  # for Debian 13 and Rocky Linux 10 examples.
   # WARNING: If the VM cannot reach Packer's HTTP server, use cd_files instead.
   # See: https://developer.hashicorp.com/packer/plugins/builders/vsphere/vsphere-iso#cd-configuration
   boot_wait    = "10s"

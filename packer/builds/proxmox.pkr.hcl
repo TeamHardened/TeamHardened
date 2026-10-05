@@ -97,25 +97,25 @@ source "proxmox-iso" "bootstrap" {
   # NOTE: boot_command is highly OS-specific. The commands below are a
   # PLACEHOLDER — you must customize them for your chosen OS and boot loader.
   #
-  # Debian 12 example (GRUB menu → advanced options → preseed URL):
+  # Debian 13 example (GRUB menu → advanced options → preseed URL):
   #   boot_command = [
   #     "<esc><wait>",
-  #     "auto url=http://{{ .HTTPIP }}:{{ .HTTPPort }}/debian12-preseed.cfg<enter>"
+  #     "auto url=http://{{ .HTTPIP }}:{{ .HTTPPort }}/debian13-preseed.cfg<enter>"
   #   ]
   #
-  # Rocky Linux 9 example:
+  # Rocky Linux 10 example:
   #   boot_command = [
   #     "<up><wait>",
   #     "e<wait>",
   #     "<down><down><end>",
-  #     " inst.ks=http://{{ .HTTPIP }}:{{ .HTTPPort }}/rocky9-ks.cfg<wait>",
+  #     " inst.ks=http://{{ .HTTPIP }}:{{ .HTTPPort }}/rocky10-ks.cfg<wait>",
   #     "<F10><wait>"
   #   ]
   boot_wait    = "10s"
   boot_command = [
     # TODO: Replace with OS-specific boot commands.
     # See packer/http/ for preseed/kickstart files.
-    # See comments above for Debian 12 and Rocky Linux 9 examples.
+    # See comments above for Debian 13 and Rocky Linux 10 examples.
   ]
 
   # ---- Communicator ----

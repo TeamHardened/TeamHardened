@@ -28,10 +28,12 @@ linode_instance_type = "g6-nanode-1"
 
 # Base image slug for the build. The resulting image inherits the base OS.
 # Options:
-#   "linode/debian12"      — Debian 12 "Bookworm" (default)
-#   "linode/rocky9"        — Rocky Linux 9
-#   "linode/ubuntu26.04"   — Ubuntu 26.04 LTS (when available on Linode)
-linode_image = "linode/debian12"
+#   "linode/debian13"      — Debian 13 "Trixie" (default)
+#   "linode/rocky10"       — Rocky Linux 10
+#   "linode/almalinux10"   — AlmaLinux 10
+#   "linode/ubuntu26.04"   — Ubuntu 26.04 LTS
+#   "linode/opensuse16.0"  — openSUSE Leap 16.0
+linode_image = "linode/debian13"
 
 # Label for the saved private image in your Linode account.
 linode_image_label = "golden-bootstrap"

@@ -27,6 +27,29 @@
 
 # The remainder of this file only executes when gui_enabled: true.
 
+# Some releases do not package the desktop stack at all (gui_available is set
+# per family in vars/*.yml — currently false on Rocky/AlmaLinux 10). Warn and
+# stop this role there rather than failing midway with half a desktop
+# installed. The removal path above still runs when gui_enabled is false.
+- name: Warn that the GUI stack is unavailable on this distribution
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: gui_enabled is true, but the XFCE desktop and its remote
+      access packages (xrdp, TigerVNC, X.Org, LightDM) are not available for
+      {{ ansible_distribution }} {{ ansible_distribution_version }} (RHEL 10
+      dropped the X.Org and TigerVNC servers; EPEL 10 has no XFCE or xrdp).
+      The gui role has been skipped. Use a Debian 13 or Ubuntu 26.04 host for
+      a remote desktop, or set gui_enabled: false to silence this warning.
+  when:
+    - gui_enabled | bool
+    - not (gui_available | bool)
+
+- name: Skip the rest of this role (GUI stack unavailable)
+  ansible.builtin.meta: end_role
+  when:
+    - gui_enabled | bool
+    - not (gui_available | bool)
+
 # Validate configuration before making any changes. Clear error messages are
 # more useful than cryptic failures partway through package installation.
 - name: Validate gui role configuration

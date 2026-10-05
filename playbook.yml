@@ -50,16 +50,79 @@
     - name: Verify target, refresh package cache, and derive configuration facts
       tags: [always]
       block:
-        # Verify the target is a supported distribution before doing anything.
-        # This catches accidental runs against unsupported targets early.
+        # Verify the target runs a supported distribution RELEASE before doing
+        # anything. Checking the release (not just the distribution name)
+        # matters: package names, vendor repository paths, and security
+        # features change between releases (e.g. Debian 13 turned `telnet`
+        # into a transitional package, EL10 dropped Xorg). Every role is
+        # tested against exactly the releases below; running on an older or
+        # newer one may silently skip or misconfigure a security control.
+        #
+        # Matching rule: Debian, Rocky and AlmaLinux match on the MAJOR
+        # version (every 13.x / 10.x point release is fine); Ubuntu and
+        # openSUSE Leap match on the full version, because 26.10 (non-LTS)
+        # and Leap 16.1 are different releases with their own package sets.
+        - name: Determine whether this distribution release is supported
+          ansible.builtin.set_fact:
+            _distro_supported: >-
+              {{ ansible_distribution in _supported_releases
+                 and (ansible_distribution_major_version in _supported_releases[ansible_distribution]
+                      or ansible_distribution_version in _supported_releases[ansible_distribution]) }}
+          vars:
+            _supported_releases:
+              Debian: ["13"]
+              Ubuntu: ["26.04"]
+              Rocky: ["10"]
+              AlmaLinux: ["10"]
+              openSUSE Leap: ["16.0"]
+
+        # Fail closed on anything else. allow_unsupported_distro
+        # (group_vars/all/advanced.yml) is an escape hatch for operators who
+        # accept the risk, e.g. while planning a migration off an old release.
         - name: Verify supported distribution
           ansible.builtin.assert:
             that:
-              - ansible_distribution in ['Rocky', 'AlmaLinux', 'Debian', 'Ubuntu'] or ansible_os_family == 'Suse'
-            fail_msg: >-
-              Unsupported distribution: {{ ansible_distribution }}.
-              Supported: Rocky Linux, AlmaLinux (RHEL family),
-              Debian 12, Ubuntu 24.04 LTS, openSUSE Leap 16.
+              - _distro_supported | bool
+            fail_msg: |-
+              Unsupported distribution release: {{ ansible_distribution }} {{ ansible_distribution_version }}.
+
+              This playbook supports only:
+                - Debian 13 "Trixie"
+                - Ubuntu Server 26.04 LTS
+                - Rocky Linux 10 / AlmaLinux 10
+                - openSUSE Leap 16.0
+
+              Package names, vendor repositories and security defaults differ
+              between releases, so hardening on an untested release can fail
+              part-way or silently skip a security control.
+
+              Supported ways forward:
+                1. Upgrade this host's OS in place to the supported release of
+                   its distribution (follow the distribution's own upgrade
+                   guide), then re-run this playbook.
+                2. Build a fresh host on a supported release, provision it with
+                   this playbook, and restore your data with the backup role
+                   (see roles/backup/README.md).
+
+              To proceed anyway at your own risk, set
+              allow_unsupported_distro: true in group_vars/all/advanced.yml
+              (or pass -e allow_unsupported_distro=true).
+          when: not (allow_unsupported_distro | default(false) | bool)
+
+        - name: Warn that this distribution release is unsupported
+          ansible.builtin.debug:
+            msg: >-
+              ⚠️  WARNING: {{ ansible_distribution }} {{ ansible_distribution_version }}
+              is NOT a supported release, and allow_unsupported_distro is true —
+              continuing anyway. Package installs may fail part-way, and some
+              security controls may be skipped or misconfigured without any
+              error. Supported releases: Debian 13, Ubuntu 26.04 LTS,
+              Rocky Linux / AlmaLinux 10, openSUSE Leap 16.0. Upgrade the OS,
+              or rebuild on a supported release and restore data with the
+              backup role, then set allow_unsupported_distro back to false.
+          when:
+            - not (_distro_supported | bool)
+            - allow_unsupported_distro | default(false) | bool
 
         # Update the package cache so subsequent package tasks use current metadata.
         # Each family uses a different package manager; all three are safe to run
@@ -810,8 +873,14 @@
             mode: "0600"
           delegate_to: localhost
           run_once: true
+          become: false
           # delegate_to: localhost — writes to the Ansible controller, not the
           # target host. The controller is where group_vars/ lives.
+          # become: false — the play's `become: true` would otherwise apply on
+          # the controller too: the write would need sudo there (failing
+          # without passwordless sudo), and when it succeeded it left a
+          # root-owned 0600 file that the next run cannot read, aborting
+          # every later run with "Permission denied" on group_vars.
           # run_once: true — only one write needed regardless of inventory size.
           # mode: 0600 — z_saved.yml may contain SSH keys and SMTP credentials.
 

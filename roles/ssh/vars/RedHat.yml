@@ -1,5 +1,5 @@
 ---
-# OS-specific variables for the ssh role on Rocky Linux 9 and AlmaLinux 9.
+# OS-specific variables for the ssh role on Rocky Linux 10 and AlmaLinux 10.
 
 # Package that provides the OpenSSH server daemon.
 ssh_package: openssh-server
@@ -14,7 +14,7 @@ ssh_totp_package: google-authenticator
 # Path to the main sshd configuration file.
 ssh_sshd_config_path: /etc/ssh/sshd_config
 
-# Directory for sshd config drop-in snippets. OpenSSH on RHEL 9 supports
+# Directory for sshd config drop-in snippets. OpenSSH on RHEL 10 supports
 # the sshd_config.d include mechanism. Cloud images may place permissive
 # snippets here that this role removes to ensure the hardened config wins.
 ssh_sshd_config_dir: /etc/ssh/sshd_config.d

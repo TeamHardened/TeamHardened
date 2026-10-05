@@ -32,8 +32,8 @@ webhook role's f_webhook_falco filter → Slack/Discord/webhook target
 
 ## Prerequisites
 
-- Kernel ≥ 5.8 with BPF support (all four supported distributions qualify — Rocky/AlmaLinux 9 ships 5.14, Debian 12 ships 6.1, Ubuntu 26.04 ships 6.x, openSUSE Leap 16 ships 6.x).
-- Debian 12, Ubuntu 26.04 LTS, Rocky/AlmaLinux 9: fully supported.
+- Kernel ≥ 5.8 with BPF support (all four supported distributions qualify — Rocky/AlmaLinux 10 ships 6.12, Debian 13 ships 6.12, Ubuntu 26.04 ships 6.x, openSUSE Leap 16 ships 6.x).
+- Debian 13, Ubuntu 26.04 LTS, Rocky/AlmaLinux 10: fully supported.
 - openSUSE Leap: **not supported** — Falco does not publish an official zypper repository. The role warns and skips. On Kubernetes nodes consider the [Falco Helm chart 🡽](https://artifacthub.io/packages/helm/falco-security/falco) as a distribution-agnostic alternative.
 - BPF compatibility: `roles/base` sets `kernel.unprivileged_bpf_disabled = 1` (blocks unprivileged BPF only). Falco runs as root with `CAP_BPF`/`CAP_SYS_ADMIN` and is not affected.
 

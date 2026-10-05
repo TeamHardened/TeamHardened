@@ -1,7 +1,16 @@
 ---
 # OS-specific variables for the gui role on Rocky Linux and AlmaLinux.
 #
-# XFCE and xrdp are in EPEL, which the firewall and logging roles already enable.
+# NOT AVAILABLE on Rocky Linux / AlmaLinux 10. RHEL 10 removed the X.Org
+# server (only Xwayland remains) and TigerVNC server, and EPEL 10 has no XFCE
+# desktop, LightDM or xrdp builds (checked 2026-10-05). With no package source
+# for the desktop or any of the remote-access methods, the role skips the
+# install with a warning instead of failing part-way through. The package
+# names below are kept for reference (they were correct on EL9 + EPEL 9) and
+# for when EPEL 10 gains these packages; flip gui_available only after
+# confirming every package below installs.
+gui_available: false
+
 # Individual component packages are used instead of xfce4 group to prevent
 # the package manager from pulling in unnecessary recommends.
 

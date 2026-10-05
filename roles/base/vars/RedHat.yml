@@ -7,6 +7,11 @@ base_remove_packages:
   - tftp # trivial FTP: unauthenticated; used for PXE booting, not servers
 
 base_essential_packages:
+  # On EL10, "curl" is the only package that provides /usr/bin/curl (the
+  # separate curl-minimal package of EL9 is gone; the reduced-feature build now
+  # survives only as libcurl-minimal, which "curl" accepts as its library).
+  # Installing "curl" is therefore a no-op on a stock host and never hits the
+  # EL9-era curl vs curl-minimal conflict. https is all the roles need.
   - curl
   - wget
   - vim-enhanced
@@ -19,7 +24,7 @@ base_essential_packages:
   - rsync
   - jq
   - bash-completion
-  - libpwquality # PAM password quality library (pam_pwquality is built-in on RHEL 9)
+  - libpwquality # PAM password quality library (provides pam_pwquality.so on RHEL 10)
   - acl
 
 base_disable_services:

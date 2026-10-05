@@ -263,7 +263,7 @@
     enabled: true
   when: ansible_os_family == 'RedHat'
   # gpgkey lists the two locally verified key files (packagecloud key and
-  # CrowdSec RPM archive key, as packagecloud's own el9 .repo file does, minus
+  # CrowdSec RPM archive key, as packagecloud's own rpm_any .repo file does, minus
   # the expired third key), never a URL.
   # baseurl includes $basearch which DNF expands to x86_64 or aarch64 at
   # install time. repo_gpgcheck: false because packagecloud does not sign

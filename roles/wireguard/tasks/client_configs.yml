@@ -15,6 +15,9 @@
     mode: "0700"
   delegate_to: localhost
   run_once: true
+  # become: false — the play's become would run this as root on the
+  # controller (needing sudo there) and leave root-owned output files.
+  become: false
   # mode 0700: the directory is not secret but limiting access avoids
   # casual exposure of server Endpoints to unintended readers.
 
@@ -28,6 +31,7 @@
   loop: "{{ wireguard_admin_peers }}"
   delegate_to: localhost
   run_once: true
+  become: false
   # delegate_to: localhost — the template renders on the Ansible controller.
   # hostvars for all play hosts is available here, so [Peer] sections for
   # every server host can be populated.

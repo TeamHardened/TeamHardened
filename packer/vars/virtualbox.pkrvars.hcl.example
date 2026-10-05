@@ -17,13 +17,13 @@
 
 # ISO URL. Can be an https:// URL (Packer downloads it) or a file:// URL for
 # a locally cached ISO (faster, avoids re-downloading):
-#   vbox_iso_url = "file:///home/user/isos/debian-12.6.0-amd64-netinst.iso"
+#   vbox_iso_url = "file:///home/user/isos/debian-13.7.0-amd64-netinst.iso"
 #
-# Debian 12 example:
-#   vbox_iso_url = "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-12.6.0-amd64-netinst.iso"
+# Debian 13 example:
+#   vbox_iso_url = "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.7.0-amd64-netinst.iso"
 #
-# Rocky Linux 9 example:
-#   vbox_iso_url = "https://download.rockylinux.org/pub/rocky/9/isos/x86_64/Rocky-9.3-x86_64-minimal.iso"
+# Rocky Linux 10 example:
+#   vbox_iso_url = "https://download.rockylinux.org/pub/rocky/10/isos/x86_64/Rocky-10.2-x86_64-minimal.iso"
 vbox_iso_url = "REPLACE_WITH_ISO_URL_OR_FILE_PATH"
 
 # ISO checksum. Format: sha256:<hex-hash>

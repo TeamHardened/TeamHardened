@@ -2,10 +2,21 @@
 # Packages that provide no legitimate server function and increase attack surface.
 # Removed pre-emptively even if not currently installed — prevents them from
 # being pulled in later as a dependency of other software.
+#
+# Since Debian 13 / Ubuntu 26.04, "telnet" and "ftp" are empty transitional
+# packages: the actual binaries live in inetutils-telnet and tnftp (or
+# inetutils-ftp). Removing only the transitional name would leave the
+# cleartext client on disk, so the real packages are listed too. rsh-client
+# no longer exists on these releases; it stays listed so the removal still
+# applies if a host carries it over from an older release (removing a package
+# that is not installed is a no-op).
 base_remove_packages:
   - telnet # plaintext credential transmission; replaced by SSH
+  - inetutils-telnet # the real telnet client behind the "telnet" transitional package
   - rsh-client # rsh/rlogin/rcp: trust-based auth with no encryption
   - ftp # plaintext FTP client; use sftp or rsync over SSH instead
+  - tnftp # the real ftp client behind the "ftp" transitional package
+  - inetutils-ftp # alternative plaintext ftp client from GNU inetutils
   - nis # Network Information Service: centralised auth via NIS/YP,
                  # no encryption, no authentication integrity
 

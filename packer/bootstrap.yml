@@ -35,17 +35,47 @@
   # All configuration comes from group_vars/all/*.yml passed via extra_arguments.
 
   pre_tasks:
-    # Verify the target is a supported distribution before doing anything.
-    # This catches accidental runs against unsupported targets early.
+    # Verify the base image is a supported distribution RELEASE before baking
+    # anything into it. Same rule as the "Verify supported distribution" task
+    # in playbook.yml (keep the two maps in sync): a golden image built on an
+    # unsupported release would fail that check on every later playbook run.
+    - name: Determine whether this distribution release is supported
+      ansible.builtin.set_fact:
+        _distro_supported: >-
+          {{ ansible_distribution in _supported_releases
+             and (ansible_distribution_major_version in _supported_releases[ansible_distribution]
+                  or ansible_distribution_version in _supported_releases[ansible_distribution]) }}
+      vars:
+        _supported_releases:
+          Debian: ["13"]
+          Ubuntu: ["26.04"]
+          Rocky: ["10"]
+          AlmaLinux: ["10"]
+          openSUSE Leap: ["16.0"]
+
     - name: Verify supported distribution
       ansible.builtin.assert:
         that:
-          - ansible_distribution in ['Rocky', 'AlmaLinux', 'Debian', 'Ubuntu']
-            or ansible_os_family == 'Suse'
+          - _distro_supported | bool
         fail_msg: >-
-          Unsupported distribution: {{ ansible_distribution }}.
-          Supported: Rocky Linux, AlmaLinux (RHEL family),
-          Debian 12, Ubuntu 26.04 LTS, openSUSE Leap 16.
+          Unsupported base image: {{ ansible_distribution }} {{ ansible_distribution_version }}.
+          Supported releases: Debian 13, Ubuntu 26.04 LTS, Rocky Linux 10,
+          AlmaLinux 10, openSUSE Leap 16.0. Pick a supported base image
+          (linode_image / hcloud_base_image / ISO URL) and rebuild.
+          (allow_unsupported_distro: true in group_vars/all/advanced.yml
+          bypasses this at your own risk.)
+      when: not (allow_unsupported_distro | default(false) | bool)
+
+    - name: Warn that this base image release is unsupported
+      ansible.builtin.debug:
+        msg: >-
+          ⚠️  WARNING: building a golden image from unsupported
+          {{ ansible_distribution }} {{ ansible_distribution_version }} because
+          allow_unsupported_distro is true. Supported releases: Debian 13,
+          Ubuntu 26.04 LTS, Rocky Linux / AlmaLinux 10, openSUSE Leap 16.0.
+      when:
+        - not (_distro_supported | bool)
+        - allow_unsupported_distro | default(false) | bool
 
     # Update the package cache so subsequent package tasks use current metadata.
     # Each family uses a different package manager; the when: guards ensure only

@@ -2,8 +2,9 @@
 # =============================================================================
 # molecule.yml — Molecule role testing on every PR and main push
 #
-# Tests the most security-critical roles (ssh, firewall) against both Debian 12
-# and Rocky Linux 9 simultaneously using Docker containers with systemd.
+# Tests the most security-critical roles (ssh, firewall) against Debian 13,
+# Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker containers with
+# systemd.
 #
 # WHY MOLECULE:
 #   Unit testing individual roles catches regressions before a full playbook

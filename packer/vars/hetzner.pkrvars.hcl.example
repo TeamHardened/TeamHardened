@@ -27,9 +27,9 @@ hcloud_location = "nbg1"
 hcloud_server_type = "cx22"
 
 # Base image name.
-# Options: debian-12, rocky-9, ubuntu-24.04
+# Options: debian-13, rocky-10, ubuntu-26.04
 # Check current list: hcloud image list --type system
-hcloud_base_image = "debian-12"
+hcloud_base_image = "debian-13"
 
 # Base name for the saved snapshot. A timestamp is appended automatically.
 hcloud_snapshot_name = "golden-bootstrap"

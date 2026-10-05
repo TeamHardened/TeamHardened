@@ -237,7 +237,7 @@ If a pinned package has no entry, the play stops and names it. To see what a
 repository offers: `apt-cache policy <pkg>` (Debian/Ubuntu),
 `dnf list --showduplicates <pkg>` (RHEL) or `zypper search -s <pkg>`
 (openSUSE). Versions are the vendor's own number (`29.8.1`), without the
-epoch or distro suffix that apt shows (`5:29.8.1-1~debian.12~bookworm`), and
+epoch or distro suffix that apt shows (`5:29.8.1-1~debian.13~trixie`), and
 must be quoted so YAML does not turn `1.10` into `1.1`.
 
 **Bumping a pin:**
@@ -328,9 +328,9 @@ All variables are set in `group_vars/all.yml`:
 
 | Distribution | Package manager | Auto-update mechanism |
 |---|---|---|
-| Debian 12 | apt | unattended-upgrades |
+| Debian 13 | apt | unattended-upgrades |
 | Ubuntu 26.04 LTS | apt | unattended-upgrades |
-| Rocky Linux 9 / AlmaLinux 9 | dnf | dnf-automatic |
+| Rocky Linux 10 / AlmaLinux 10 | dnf | dnf-automatic |
 | openSUSE Leap 16.0 | zypper | Custom systemd timer |
 
 ## Security measures in detail

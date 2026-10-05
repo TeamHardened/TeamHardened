@@ -2,6 +2,16 @@
 
 Configures nullmailer as the system MTA (Mail Transfer Agent). nullmailer is outbound-only: it accepts mail from local tools (auditd, AIDE, fail2ban, cron, logwatch) and relays it to an external SMTP provider. If the provider is temporarily unreachable, messages are queued to disk at `/var/spool/nullmailer/queue/` and retried automatically.
 
+## Distribution availability
+
+| Family | nullmailer + mailutils |
+|---|---|
+| Debian 13 / Ubuntu 26.04 | yes — distribution archive |
+| Rocky Linux / AlmaLinux 10 | **no** — not in BaseOS, AppStream or EPEL 10; the role is skipped with a warning |
+| openSUSE Leap 16.0 | **no** — mailutils is packaged but nullmailer is not; the role is skipped with a warning |
+
+On Rocky Linux and AlmaLinux 10 neither package exists in any repository this playbook trusts (Fedora's packages have never had an EPEL branch), and openSUSE Leap 16.0 lacks nullmailer, so `nullmailer_available` is `false` for the RedHat and Suse families in `vars/main.yml`. The play keeps going, but **no alert email leaves the host**: every role that alerts by piping to `mail` is silent. Until a mail relay is available for those families, enable another alert path, for example the [webhook role](../webhook/README.md) (`webhook_enabled: true`), which forwards syslog security events to Slack, Discord or any HTTP endpoint.
+
 ## Choosing a provider
 
 Set `alert_smtp_provider` in `group_vars/all.yml`:

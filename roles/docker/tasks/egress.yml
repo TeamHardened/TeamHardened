@@ -151,9 +151,11 @@
     state: present
   when: ansible_os_family == 'Debian'
 
-- name: Install iptables persistence package (RHEL — iptables-services)
+- name: Install iptables persistence package (RHEL — iptables-nft-services)
   ansible.builtin.dnf:
-    name: iptables-services
+    # EL10 ships iptables.service in iptables-nft-services; "iptables-services"
+    # is only a virtual Provides there, so name the real package.
+    name: iptables-nft-services
     state: present
   when: ansible_os_family == 'RedHat'
 

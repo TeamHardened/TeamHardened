@@ -1,8 +1,8 @@
 #!/bin/bash
 # This file is a placeholder. The actual syslog-ng-http.pp binary must be compiled
-# on a Rocky Linux 9 or AlmaLinux 9 host with policycoreutils-python-utils installed.
+# on a Rocky Linux 10 or AlmaLinux 10 host with checkpolicy and policycoreutils installed.
 #
-# To generate syslog-ng-http.pp from syslog-ng-http.te, run on a Rocky/Alma 9 host:
+# To generate syslog-ng-http.pp from syslog-ng-http.te, run on a Rocky/Alma 10 host:
 #
 #   checkmodule -M -m -o syslog-ng-http.mod syslog-ng-http.te
 #   semodule_package -o syslog-ng-http.pp -m syslog-ng-http.mod

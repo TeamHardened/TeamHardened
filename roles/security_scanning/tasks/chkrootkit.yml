@@ -18,7 +18,7 @@
   ansible.builtin.dnf:
     name: "{{ security_scanning_chkrootkit_package }}"
     state: present
-  # chkrootkit may not be in EPEL for all RHEL 9 versions — fail gracefully
+  # chkrootkit is not packaged in EPEL (no EPEL 10 build) — fail gracefully
   failed_when: false
   register: security_scanning_chkrootkit_rhel_install
   when: ansible_os_family == 'RedHat'

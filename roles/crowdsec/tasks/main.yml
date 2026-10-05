@@ -36,8 +36,11 @@
       with --tags crowdsec.
   when: not (crowdsec_available | bool)
 
-- name: End play for this host (CrowdSec unavailable)
-  ansible.builtin.meta: end_host
+# end_role (ansible-core >= 2.18) stops only this role. end_host would end the
+# ENTIRE play for the host, silently skipping ids, falco, security_scanning,
+# backup and every later role (see the logging role comment in playbook.yml).
+- name: Skip the rest of this role (CrowdSec unavailable)
+  ansible.builtin.meta: end_role
   when: not (crowdsec_available | bool)
 
 - name: Validate vault_crowdsec_enroll_key is set when crowdsec_enroll is true

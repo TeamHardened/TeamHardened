@@ -1,15 +1,19 @@
 ---
 # CrowdSec package repository configuration for RHEL, Rocky Linux, and AlmaLinux.
 #
-# CrowdSec provides an RPM repository on packagecloud.io. The baseurl uses
-# el/<major_version>/$basearch; $basearch is expanded by DNF/RPM at runtime
-# (not by Ansible) and resolves to x86_64 or aarch64.
+# CrowdSec provides an RPM repository on packagecloud.io. The baseurl uses the
+# release-independent rpm_any/rpm_any/$basearch path — the one CrowdSec's own
+# installer (https://install.crowdsec.net) configures for Rocky, AlmaLinux and
+# RHEL. The per-release el/10 path exists but is an EMPTY placeholder (no
+# packages), so an el/<major_version> baseurl silently installs nothing on
+# EL10. $basearch is expanded by DNF/RPM at runtime (not by Ansible) and
+# resolves to x86_64 or aarch64.
 
 crowdsec_available: true
 
 # Packagecloud repo configuration — written directly by yum_repository module
 # rather than downloaded as a .repo file, so the exact parameters are visible here.
-crowdsec_rhel_baseurl: "https://packagecloud.io/crowdsec/crowdsec/el/{{ ansible_distribution_major_version }}/$basearch"
+crowdsec_rhel_baseurl: "https://packagecloud.io/crowdsec/crowdsec/rpm_any/rpm_any/$basearch"
 crowdsec_gpg_url: "https://packagecloud.io/crowdsec/crowdsec/gpgkey"
 
 # Expected fingerprint of the PRIMARY key in the file at crowdsec_gpg_url.
@@ -35,8 +39,8 @@ crowdsec_gpg_path: /etc/pki/rpm-gpg/RPM-GPG-KEY-crowdsec
 
 # CrowdSec's RPM packages are signed by a SECOND key, "Crowdsec Rpm Archive",
 # not by the packagecloud key above. URL taken from packagecloud's generated
-# el9 repo definition
-# (https://packagecloud.io/install/repositories/crowdsec/crowdsec/config_file.repo?os=el&dist=9&source=script).
+# rpm_any repo definition
+# (https://packagecloud.io/install/repositories/crowdsec/crowdsec/config_file.repo?os=rpm_any&dist=rpm_any&source=script).
 # That definition also lists crowdsec-crowdsec-C822EDD6B39954A1.pub.gpg
 # ("Crowdsec Team", 79B8CC3F94472AC862A8AD8DB06F1981145CE2F2), which EXPIRED
 # on 2025-05-10 and signs no current package — it is deliberately not trusted.
@@ -50,10 +54,11 @@ crowdsec_rpm_gpg_url: "https://packagecloud.io/crowdsec/crowdsec/gpgkey/crowdsec
 #   source:  live download on 2026-10-04 (exactly one primary key); matches
 #            the RPM key quoted in
 #            https://github.com/crowdsecurity/crowdsec/issues/1110 . Current
-#            el9 packages (crowdsec-1.8.1-1.el9,
-#            crowdsec-firewall-bouncer-iptables-0.0.36-1.el9) are signed with
-#            its key ID 4C3D386C3CDF0DB4.
-#   checked: 2026-10-04
+#            rpm_any packages (crowdsec-1.8.1-1.el9,
+#            crowdsec-firewall-bouncer-iptables-0.0.36-1.el9 — built on EL9,
+#            verified to install on Rocky Linux 10) are signed with its key
+#            ID 4C3D386C3CDF0DB4.
+#   checked: 2026-10-05
 crowdsec_rpm_gpg_fingerprints:
   - 9082D8CACBBEB0DAB218BAB04C3D386C3CDF0DB4
 

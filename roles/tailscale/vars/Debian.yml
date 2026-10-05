@@ -2,7 +2,7 @@
 # Package repository configuration for Debian and Ubuntu.
 #
 # Tailscale maintains separate repos per distribution and release codename
-# (e.g. debian/bookworm, ubuntu/noble). The GPG key and repo URL are
+# (e.g. debian/trixie, ubuntu/resolute). The GPG key and repo URL are
 # constructed from ansible_distribution and ansible_distribution_release
 # facts so a single vars file covers all Debian-family targets.
 
@@ -24,7 +24,7 @@ tailscale_gpg_url: >-
 #            not publish its repository key fingerprint (requested in
 #            https://github.com/tailscale/tailscale/issues/13284). Computed
 #            from the download on 2026-10-04; the same key is served for
-#            Debian, Ubuntu, RHEL 9 and openSUSE Leap 16.0 and signs the live
+#            Debian, Ubuntu, RHEL 10 and openSUSE Leap 16.0 and signs the live
 #            repository metadata.
 #   checked: 2026-10-04 (corroborated: no)
 tailscale_gpg_fingerprints:
@@ -41,7 +41,7 @@ tailscale_gpg_download_path: /var/cache/repo-signing-keys/tailscale.gpg
 tailscale_gpg_path: /usr/share/keyrings/tailscale-archive-keyring.gpg
 
 # APT repo line for /etc/apt/sources.list.d/tailscale.list.
-# ansible_distribution_release (e.g. "bookworm", "noble") selects the
+# ansible_distribution_release (e.g. "trixie", "resolute") selects the
 # correct suite. The signed-by= clause binds the repo to the key above.
 tailscale_repo_line: >-
   deb [signed-by={{ tailscale_gpg_path }}]

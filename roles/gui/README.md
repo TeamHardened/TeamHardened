@@ -2,6 +2,8 @@
 
 Installs an optional **XFCE desktop environment** with remote access via xrdp (recommended), SSH X11 forwarding, or TigerVNC. Disabled by default.
 
+> **Not available on Rocky Linux / AlmaLinux 10.** RHEL 10 removed the X.Org and TigerVNC servers, and EPEL 10 has no XFCE desktop, LightDM or xrdp packages. On those hosts `gui_enabled: true` prints a warning and the role installs nothing (`gui_available: false` in `vars/RedHat.yml`). Debian 13, Ubuntu 26.04 and openSUSE Leap 16.0 are unaffected.
+
 ## Should I enable this?
 
 A server is different from a workstation. Most administrative tasks — editing config files, checking logs, managing services, deploying containers — are done more efficiently at the command line over SSH. The GUI is useful when:

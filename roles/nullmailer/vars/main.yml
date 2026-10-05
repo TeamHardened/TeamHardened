@@ -1,4 +1,20 @@
 ---
+# Whether nullmailer (and mailutils, which provides the `mail` command) is
+# packaged for this OS family. Neither is in EPEL 10 (nor EPEL 9 before it) —
+# Fedora's nullmailer and mailutils packages have never had an EPEL branch —
+# and openSUSE Leap 16.0's standard repositories carry mailutils but not
+# nullmailer (checked 2026-10-05). On those families the role skips
+# installation with a loud warning instead of failing the play on a missing
+# package. Vendor fact, not a
+# setting: flip it only after adding a trusted repository that provides both
+# packages. (On RHEL-family hosts, configure an alternative alert path such as
+# the webhook role until a mail relay is available.)
+nullmailer_available_by_family:
+  Debian: true
+  RedHat: false
+  Suse: false
+nullmailer_available: "{{ nullmailer_available_by_family[ansible_os_family] | default(false) }}"
+
 # Vendor facts for the Proton Mail Bridge install (tasks/protonmail_bridge.yml).
 # These are not settings — only change them after confirming a new value
 # from an official Proton source.

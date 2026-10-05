@@ -17,9 +17,9 @@ Installs Docker CE, hardens the Docker daemon, and configures the host for one o
 
 | Distribution | Family | Notes |
 |---|---|---|
-| Debian 12 "Bookworm" | Debian | AppArmor |
+| Debian 13 "Trixie" | Debian | AppArmor |
 | Ubuntu Server 26.04 LTS | Debian | AppArmor |
-| Rocky Linux 9 / AlmaLinux 9 | RedHat | SELinux, requires `container-selinux` |
+| Rocky Linux 10 / AlmaLinux 10 | RedHat | SELinux, requires `container-selinux` |
 | openSUSE Leap 16.0 | Suse | SELinux, requires `container-selinux` |
 
 ## Deployment modes

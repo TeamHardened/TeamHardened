@@ -219,10 +219,10 @@ Secrets (SMTP credentials, API tokens, etc.) are only needed by feature roles (n
 
 | OS | Linode | Hetzner | Proxmox | vSphere | VirtualBox | Hyper-V |
 |---|---|---|---|---|---|---|
-| Debian 12 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Rocky Linux 9 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Ubuntu 26.04 LTS | ✓ (check availability) | — (not yet available) | ✓ | ✓ | ✓ | ✓ |
-| openSUSE Leap 16.0 | — (not in Linode catalog) | — (not in Hetzner catalog) | ✓ | ✓ | ✓ | ✓ |
+| Debian 13 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Rocky Linux 10 / AlmaLinux 10 | ✓ | ✓ (Rocky) | ✓ | ✓ | ✓ | ✓ |
+| Ubuntu 26.04 LTS | ✓ | check availability | ✓ | ✓ | ✓ | ✓ |
+| openSUSE Leap 16.0 | ✓ | — (not in Hetzner catalog) | ✓ | ✓ | ✓ | ✓ |
 
 Notes:
 - Cloud platforms (Linode, Hetzner) use their own base images and do not require preseed files

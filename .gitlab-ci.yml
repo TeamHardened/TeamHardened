@@ -571,7 +571,7 @@ build-linode:
     # validate checks HCL syntax and variable bindings but does not
     # create any cloud resources
     - packer validate -var "linode_token=${LINODE_TOKEN}" -var "os_family=debian" packer/builds/linode.pkr.hcl
-    - packer build -var "linode_token=${LINODE_TOKEN}" -var "image_tag=${CI_COMMIT_SHA}" -var "os_family=debian" -var "linode_image=linode/debian12" -var
+    - packer build -var "linode_token=${LINODE_TOKEN}" -var "image_tag=${CI_COMMIT_SHA}" -var "os_family=debian" -var "linode_image=linode/debian13" -var
       "linode_region=us-east" packer/builds/linode.pkr.hcl
   rules:
     # Only build on push to main when bootstrap-related files change
@@ -611,7 +611,7 @@ build-hetzner:
   script:
     - packer init packer/builds/hetzner.pkr.hcl
     - packer validate -var "hcloud_token=${HCLOUD_TOKEN}" -var "os_family=debian" packer/builds/hetzner.pkr.hcl
-    - packer build -var "hcloud_token=${HCLOUD_TOKEN}" -var "image_tag=${CI_COMMIT_SHA}" -var "os_family=debian" -var "hcloud_base_image=debian-12" -var
+    - packer build -var "hcloud_token=${HCLOUD_TOKEN}" -var "image_tag=${CI_COMMIT_SHA}" -var "os_family=debian" -var "hcloud_base_image=debian-13" -var
       "hcloud_location=nbg1" packer/builds/hetzner.pkr.hcl
   rules:
     # Only build on push to main when bootstrap-related files change

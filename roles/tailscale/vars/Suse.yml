@@ -26,7 +26,7 @@ tailscale_gpg_url: >-
 #            not publish its repository key fingerprint (requested in
 #            https://github.com/tailscale/tailscale/issues/13284). Computed
 #            from the download on 2026-10-04; the same key is served for
-#            Debian, Ubuntu, RHEL 9 and openSUSE Leap 16.0 and signs the live
+#            Debian, Ubuntu, RHEL 10 and openSUSE Leap 16.0 and signs the live
 #            repository metadata.
 #   checked: 2026-10-04 (corroborated: no)
 tailscale_gpg_fingerprints:

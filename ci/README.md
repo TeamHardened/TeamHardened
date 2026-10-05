@@ -344,8 +344,8 @@ ANSIBLE_ROLES_PATH=$(pwd)/roles molecule test --scenario-name ssh
 
 **What `molecule test` does:** It runs the full lifecycle automatically:
 
-1. `create` — starts Docker containers (Debian 12 and Rocky Linux 9)
-2. `converge` — runs the Ansible role against both containers
+1. `create` — starts Docker containers (Debian 13, Ubuntu 26.04 and Rocky Linux 10)
+2. `converge` — runs the Ansible role against all three containers
 3. `verify` — runs the assertions in `verify.yml` to check the results
 4. `destroy` — stops and removes the containers
 
@@ -361,7 +361,7 @@ molecule converge
 molecule verify
 
 # If you want to SSH into the container to investigate
-molecule login --host ssh-debian12
+molecule login --host ssh-debian13
 
 # When done, clean up
 molecule destroy
@@ -371,7 +371,7 @@ molecule destroy
 
 ```
 TASK [Assert PasswordAuthentication is disabled] *******************************
-fatal: [ssh-debian12]: FAILED! => {
+fatal: [ssh-debian13]: FAILED! => {
     "assertion": "'PasswordAuthentication no' in sshd_config",
     "evaluated_to": false,
     "msg": "PasswordAuthentication is not set to no. Password logins are enabled,

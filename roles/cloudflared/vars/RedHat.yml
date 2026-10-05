@@ -1,6 +1,6 @@
 ---
 # Package repository configuration for RHEL-family distributions
-# (Rocky Linux 9, AlmaLinux 9).
+# (Rocky Linux 10, AlmaLinux 10).
 #
 # The repository is written by ansible.builtin.yum_repository with the values
 # from Cloudflare's published https://pkg.cloudflare.com/cloudflared-ascii.repo .

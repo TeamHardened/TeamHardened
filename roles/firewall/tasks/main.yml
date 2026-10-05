@@ -40,7 +40,7 @@
 
 # EPEL (Extra Packages for Enterprise Linux) is the Fedora-maintained
 # repository of community packages not included in the RHEL base repos.
-# UFW is not in the RHEL 9 BaseOS or AppStream channels, so EPEL must be
+# UFW is not in the RHEL 10 BaseOS or AppStream channels, so EPEL must be
 # enabled first. epel-release installs the EPEL GPG key and repo file.
 - name: Enable EPEL repository (required for UFW on RHEL/Rocky/AlmaLinux)
   ansible.builtin.dnf:

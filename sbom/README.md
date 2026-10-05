@@ -42,7 +42,7 @@ When trivy reports a vulnerability that is not actually present — typically be
       "analysis": {
         "state": "not_affected",
         "justification": "vulnerable_code_not_present",
-        "detail": "Debian 12 backport confirmed in DSA-XXXX-1 (openssl 3.0.2-0+deb12u3)"
+        "detail": "Debian 13 backport confirmed in DSA-XXXX-1 (openssl 3.5.1-1+deb13u1)"
       },
       "affects": [
         { "ref": "openssl" }

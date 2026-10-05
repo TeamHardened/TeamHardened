@@ -92,10 +92,6 @@
   ansible.builtin.include_tasks: pam.yml
   tags: pam
 
-- name: Deploy login banners
-  ansible.builtin.include_tasks: banner.yml
-  tags: banner
-
 # Automatic security patching closes the window between a CVE being
 # published and it being fixed on this host. Disabling it is an escape
 # hatch for operators who run their own patch management process (e.g. a
@@ -116,6 +112,14 @@
       process actively keeping this host current.
   when: not (unattended_upgrades_enabled | default(true) | bool)
   tags: unattended_upgrades
+
+# Runs AFTER unattended_upgrades.yml on purpose: the unattended-upgrades
+# package ships /etc/update-motd.d/92-unattended-upgrades, which banner.yml
+# removes. Removing it before the package is installed made the first run
+# leave the script in place and the second run report a change.
+- name: Deploy login banners
+  ansible.builtin.include_tasks: banner.yml
+  tags: banner
 
 # Vendor-repository packages (Docker, Tailscale, CrowdSec, Falco, cloudflared,
 # Wazuh) are invisible to the distro security updaters configured above, so

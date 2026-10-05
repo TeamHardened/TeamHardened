@@ -52,12 +52,12 @@ proxmox_template_name = "golden-bootstrap"
 # The ISO is downloaded to proxmox_iso_storage and cached for reuse.
 # Find the checksum on the OS distribution's download page (SHA256SUMS file).
 #
-# Debian 12 example:
-#   proxmox_iso_url      = "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-12.6.0-amd64-netinst.iso"
+# Debian 13 example:
+#   proxmox_iso_url      = "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.7.0-amd64-netinst.iso"
 #   proxmox_iso_checksum = "sha256:REPLACE_WITH_CHECKSUM_FROM_SHA256SUMS_FILE"
 #
-# Rocky Linux 9 example:
-#   proxmox_iso_url      = "https://download.rockylinux.org/pub/rocky/9/isos/x86_64/Rocky-9.3-x86_64-minimal.iso"
+# Rocky Linux 10 example:
+#   proxmox_iso_url      = "https://download.rockylinux.org/pub/rocky/10/isos/x86_64/Rocky-10.2-x86_64-minimal.iso"
 #   proxmox_iso_checksum = "sha256:REPLACE_WITH_CHECKSUM"
 #
 # Ubuntu 26.04 example:

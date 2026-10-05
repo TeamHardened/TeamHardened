@@ -49,9 +49,9 @@ source "virtualbox-iso" "bootstrap" {
 
   output_directory = var.vbox_output_directory
 
-  # Guest OS type. "Debian_64" is a reasonable default for Debian 12.
+  # Guest OS type. "Debian_64" is a reasonable default for Debian 13.
   # Change for other distributions:
-  #   Rocky Linux 9:     "RedHat_64"
+  #   Rocky Linux 10:    "RedHat_64"
   #   Ubuntu 26.04:      "Ubuntu_64"
   #   openSUSE Leap 16:  "openSUSE_64"
   # Run 'VBoxManage list ostypes' to see all valid values.
@@ -64,7 +64,7 @@ source "virtualbox-iso" "bootstrap" {
 
   # ---- Boot sequence ----
   # NOTE: boot_command is OS-specific. See packer/builds/proxmox.pkr.hcl for
-  # Debian 12 and Rocky Linux 9 examples.
+  # Debian 13 and Rocky Linux 10 examples.
   boot_wait    = "5s"
   boot_command = [
     # TODO: Replace with OS-specific boot commands.

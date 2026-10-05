@@ -37,13 +37,18 @@ cloudflared_gpg_download_path: /var/cache/repo-signing-keys/cloudflared.gpg
 cloudflared_gpg_path: /usr/share/keyrings/cloudflare-main.gpg
 
 # APT repository source line.
-# Cloudflare uses a single "main" component that covers both Debian and Ubuntu.
+# Cloudflare publishes one release-independent suite, "any", that covers every
+# Debian and Ubuntu release (cloudflared is a static Go binary) — this is the
+# line Cloudflare's own install instructions use. Per-codename suites are not
+# published for new releases (dists/trixie and dists/resolute return 404), so
+# a codename-based line would break apt on Debian 13 and Ubuntu 26.04.
 # The signed-by= clause binds this source to the GPG key above so packages
-# from any other origin are rejected even if the key is on the keyring.
+# from any other origin are rejected even if the key is on the keyring; the
+# "any" InRelease is signed by that key (checked 2026-10-05).
 cloudflared_repo_line: >-
   deb [signed-by={{ cloudflared_gpg_path }}]
   https://pkg.cloudflare.com/cloudflared
-  {{ ansible_distribution_release }} main
+  any main
 
 cloudflared_package: cloudflared
 cloudflared_service: cloudflared

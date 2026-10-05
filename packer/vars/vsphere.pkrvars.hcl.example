@@ -53,7 +53,7 @@ vsphere_disk_size = 20480
 
 # ISO URL or datastore path.
 # HTTPS URL:     vsphere_iso_url = "https://cdimage.debian.org/..."
-# Datastore path: vsphere_iso_url = "[datastore1] ISOs/debian-12.iso"
+# Datastore path: vsphere_iso_url = "[datastore1] ISOs/debian-13.iso"
 vsphere_iso_url = "REPLACE_WITH_ISO_URL_OR_DATASTORE_PATH"
 
 # ISO checksum. Format: sha256:<hex-hash>

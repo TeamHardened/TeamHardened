@@ -29,7 +29,7 @@ dependency → create → converge → verify → destroy
 
 **dependency** — installs Ansible Galaxy collections listed in `requirements.yml`. In this project `community.general` and `ansible.posix` are needed because the roles use modules from them, like `community.general.ufw` in the firewall role; `community.docker` is needed by Molecule's own docker driver to start and connect to the test containers.
 
-**create** — starts the test machines. In this project that means launching Docker containers. Two containers start simultaneously: one running Debian 12, one running Rocky Linux 9. The containers use images built specifically for Ansible testing (`geerlingguy/docker-*-ansible`) that have Python and sudo pre-installed.
+**create** — starts the test machines. In this project that means launching Docker containers. Three containers start simultaneously, one per supported family that can be tested in Docker: Debian 13, Ubuntu 26.04 and Rocky Linux 10. (openSUSE Leap 16.0 is supported by the playbook but is not part of these scenarios.) The containers use images built specifically for Ansible testing (`geerlingguy/docker-*-ansible`) that have Python and sudo pre-installed.
 
 **converge** — runs the Ansible playbook defined in `converge.yml` against the containers. This is where the role being tested actually executes. The converge playbook is not identical to `playbook.yml` — it sets CI-safe variable values and only runs the roles needed for this test.
 
@@ -49,18 +49,18 @@ That is not the default. By default, Docker containers start with whatever comma
 
 ```yaml
 platforms:
-  - name: ssh-debian12
-    image: "geerlingguy/docker-debian12-ansible:latest"
+  - name: ssh-debian13
+    image: "geerlingguy/docker-debian13-ansible:latest"
     privileged: true          # systemd needs certain kernel capabilities
     cgroupns_mode: private    # systemd gets its own isolated cgroup v2 root
     command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
 ```
 
-The `umount` is needed because these images declare `VOLUME /sys/fs/cgroup`, which covers the container's own cgroup mount with an empty volume; removing it exposes that mount before systemd starts as PID 1. Many older guides instead use `cgroupns_mode: host` with a `/sys/fs/cgroup:/sys/fs/cgroup:rw` bind mount — that fails on Docker Desktop's containerized engine, and on any host it hands the container a view of the host's real cgroup tree.
+The `umount` is needed because these images (all three were checked with `docker inspect`) declare `VOLUME /sys/fs/cgroup`, which covers the container's own cgroup mount with an empty volume; removing it exposes that mount before systemd starts as PID 1. Many older guides instead use `cgroupns_mode: host` with a `/sys/fs/cgroup:/sys/fs/cgroup:rw` bind mount — that fails on Docker Desktop's containerized engine, and on any host it hands the container a view of the host's real cgroup tree.
 
 With this configuration, `systemctl status sshd` works inside the container exactly as it would on a real server. The verify playbook uses `ansible.builtin.service_facts` to check service state, and `systemctl` returns accurate results.
 
-Without `privileged: true` and its own cgroup namespace, systemd either fails to start or runs in a degraded mode where service management does not work. This is why the `geerlingguy` images are used rather than plain `debian:12` or `rockylinux:9` — they are purpose-built for this pattern.
+Without `privileged: true` and its own cgroup namespace, systemd either fails to start or runs in a degraded mode where service management does not work. This is why the `geerlingguy` images are used rather than plain `debian:13` or `rockylinux/rockylinux:10` — they are purpose-built for this pattern.
 
 ---
 
@@ -187,8 +187,8 @@ molecule converge
 # Run only the assertion playbook
 molecule verify
 
-# Open a shell inside the Debian 12 container to investigate manually
-molecule login --host ssh-debian12
+# Open a shell inside the Debian 13 container to investigate manually
+molecule login --host ssh-debian13
 
 # Check things manually inside the container, for example:
 #   cat /etc/ssh/sshd_config

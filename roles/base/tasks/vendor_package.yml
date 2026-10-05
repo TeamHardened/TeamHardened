@@ -114,7 +114,7 @@
 
 # For each package: is the installed version already the pinned one, and is
 # it NEWER than the pin? package_facts reports Debian versions as
-# [epoch:]upstream[-revision] (5:29.8.1-1~debian.12~bookworm) and RPM
+# [epoch:]upstream[-revision] (5:29.8.1-1~debian.13~trixie) and RPM
 # versions as separate version/release fields, so both are normalised to the
 # upstream version before comparing. Always computed (empty lists in auto
 # mode) so later tasks never see a value left over from another role.
@@ -211,7 +211,7 @@
   when: not (base_vendor_pinned | bool)
 
 # apt needs the full version string, which carries an optional epoch and a
-# distro revision (5:29.8.1-1~debian.12~bookworm). A plain "29.8.1*" glob
+# distro revision (5:29.8.1-1~debian.13~trixie). A plain "29.8.1*" glob
 # cannot match the epoch, so the exact string is looked up in the repository
 # index: the first (= newest) entry whose upstream part equals the pin.
 - name: Look up apt versions offered for pinned vendor packages for {{ base_vendor_list_name }}

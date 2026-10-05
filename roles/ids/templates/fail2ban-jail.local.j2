@@ -115,7 +115,7 @@ findtime    = 300
 # filter = sshd[mode=ddos] — the standalone `sshd-ddos` filter was removed in
 # fail2ban 0.10; its patterns are now a mode of the main sshd filter. Referencing
 # the old filter name makes the jail fail to load on every supported target
-# (Debian 12 ships fail2ban 1.0.2).
+# (Debian 13, Ubuntu 26.04 and EPEL 10 all ship fail2ban 1.1.0).
 [sshd-ddos]
 enabled     = true
 port        = {{ ssh_port }}

@@ -31,6 +31,10 @@
   ansible.builtin.dnf:
     name:
       - "{{ auditd_package }}"
+      # audit-rules: auditctl, augenrules and the boot-time rule loader live
+      # in a separate package on EL10 — see auditd_rules_package in
+      # vars/RedHat.yml for why skipping it leaves auditd with no rules.
+      - "{{ auditd_rules_package }}"
       - "{{ auditd_plugins_package }}"
     state: present
   when: ansible_os_family == 'RedHat'

@@ -1,10 +1,10 @@
 ---
 # =============================================================================
-# molecule/ssh/prepare.yml — refresh package caches before converge
+# molecule/firewall/prepare.yml — refresh package caches before converge
 #
 # The real playbook.yml refreshes package metadata in pre_tasks; molecule runs
 # roles directly, so a fresh test container starts with an empty/stale package
-# cache. Without this, apt fails with "No package matching 'openssh-server'".
+# cache. Without this, apt fails with "No package matching 'ufw'".
 # =============================================================================
 
 - name: Prepare — refresh package caches

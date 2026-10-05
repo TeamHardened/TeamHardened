@@ -1,21 +1,30 @@
 ---
-# OS-specific variables for the auditd role on Rocky Linux 9 and AlmaLinux 9.
+# OS-specific variables for the auditd role on Rocky Linux 10 and AlmaLinux 10.
 
 # Package that provides the auditd daemon on RHEL-family systems.
 # Note: on RHEL/Rocky/AlmaLinux the package is named "audit", not "auditd".
-# It includes the daemon, the auditctl command, and augenrules.
+# On EL10 (audit 4.x) it contains only the daemon — see auditd_rules_package.
 auditd_package: audit
+
+# EL10 split auditctl, augenrules and audit-rules.service (the boot-time unit
+# that loads /etc/audit/rules.d/*.rules into the kernel) out of "audit" into
+# this separate package, and nothing depends on it: auditd.service only
+# Wants= audit-rules.service. Without it, auditd would start after every
+# reboot with NO rules loaded — silently recording nothing — and this role's
+# rule-loading tasks would fail with "auditctl: command not found".
+# (Debian 13 / Ubuntu 26.04 ship these files inside the auditd package.)
+auditd_rules_package: audit-rules
 
 # Package that provides the audisp plugins on RHEL-family systems.
 # audispd-plugins ships the syslog forwarding plugin, the remote plugin,
-# and other dispatchers. On older RHEL 8 systems this was "audispd-plugins";
-# on RHEL 9 (Rocky 9, AlmaLinux 9) the same package name is retained.
+# and other dispatchers. The package name has been stable since RHEL 8 and
+# is unchanged on RHEL 10 (Rocky 10, AlmaLinux 10).
 auditd_plugins_package: audispd-plugins
 
 # Path to the audisp-syslog plugin configuration file.
-# On RHEL 9 / Rocky 9, auditd >= 3.0 stores plugin configs under
-# /etc/audit/plugins.d/ (the same layout as Debian/Ubuntu). Older RHEL 8
-# used /etc/audisp/plugins.d/ but that path is no longer used on RHEL 9.
+# auditd >= 3.0 (RHEL 9 onward, including RHEL 10's audit 4.x) stores plugin
+# configs under /etc/audit/plugins.d/ (the same layout as Debian/Ubuntu).
+# RHEL 8 used /etc/audisp/plugins.d/, which is no longer read.
 auditd_syslog_plugin_conf: /etc/audit/plugins.d/syslog.conf
 
 # Directory that contains audit rules fragments.
@@ -30,5 +39,6 @@ auditd_conf_file: /etc/audit/auditd.conf
 # Name of the auditd systemd service unit.
 auditd_service: auditd
 
-# augenrules is present on RHEL 9 family (ships with the "audit" package).
+# augenrules is present on the RHEL 10 family once auditd_rules_package
+# (audit-rules) is installed — the install task does that.
 auditd_has_augenrules: true

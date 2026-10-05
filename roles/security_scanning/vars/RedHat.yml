@@ -6,13 +6,16 @@ security_scanning_aide_init_command: aide --init
 
 security_scanning_lynis_package: lynis
 security_scanning_rkhunter_package: rkhunter
-# chkrootkit is not in EPEL for RHEL 9 — the clamav.yml task installs it
-# from source if unavailable. Tasks handle the missing package gracefully.
+# chkrootkit is not packaged in EPEL at all (no EPEL 10 branch exists), so on
+# Rocky/AlmaLinux 10 the install attempt in chkrootkit.yml fails gracefully,
+# prints a warning, and the weekly rootkit scan runs rkhunter only.
 security_scanning_chkrootkit_package: chkrootkit
 
 security_scanning_clamav_packages:
   - clamav
-  - clamav-update
+  # Signature updater (freshclam). EPEL 10 names the package clamav-freshclam;
+  # the EL9-era name "clamav-update" survives only as a virtual Provides.
+  - clamav-freshclam
 security_scanning_freshclam_service: clamav-freshclam
 
 security_scanning_logwatch_package: logwatch

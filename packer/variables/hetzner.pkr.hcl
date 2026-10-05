@@ -39,13 +39,13 @@ variable "hcloud_server_type" {
 
 # Hetzner Cloud base image to build from.
 # Other supported values:
-#   rocky-9      — Rocky Linux 9
-#   ubuntu-24.04 — Ubuntu 24.04 LTS
+#   rocky-10     — Rocky Linux 10
+#   ubuntu-26.04 — Ubuntu 26.04 LTS (check current Hetzner availability)
 #   opensuse-15.6 — openSUSE Leap 15.6 (check current Hetzner availability)
 variable "hcloud_base_image" {
   type        = string
-  description = "Hetzner Cloud base image name. See available images via: hcloud image list --type system. Common values: debian-12, rocky-9, ubuntu-24.04."
-  default     = "debian-12"
+  description = "Hetzner Cloud base image name. See available images via: hcloud image list --type system. Common values: debian-13, rocky-10, ubuntu-26.04. Only releases listed in the README support table pass the playbook's distribution check."
+  default     = "debian-13"
 }
 
 # Name for the saved snapshot.

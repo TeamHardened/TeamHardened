@@ -18,10 +18,12 @@ The playbook is designed to provision any of the following distributions:
 
 | Distribution | Family | MAC | Support EOL |
 |---|---|---|---|
-| Rocky Linux 9.5 / AlmaLinux 9.5 | RHEL | SELinux | 2032 |
-| Debian 12 "Bookworm" | Debian | AppArmor | 2028 (2030 ELTS) |
-| Ubuntu Server 26.04 LTS | Debian/Ubuntu | AppArmor | 2031 (2038 Pro) |
+| Debian 13 "Trixie" | Debian | AppArmor | 2028 (2030 LTS) |
+| Ubuntu Server 26.04 LTS | Debian/Ubuntu | AppArmor | 2031 (2036 Pro) |
+| Rocky Linux 10 / AlmaLinux 10 | RHEL | SELinux | 2035 |
 | openSUSE Leap 16.0 | SUSE | SELinux | 2027 |
+
+**Release check:** `playbook.yml` pre_tasks ("Verify supported distribution") fail on any release not in this table, with upgrade/rebuild instructions, unless `allow_unsupported_distro: true` (`group_vars/all/advanced.yml`) downgrades it to a warning. When adding or dropping a release, update this table, the README table, that check's `_supported_releases` map, and the Molecule platforms together.
 
 **MAC strategy:** Roles detect the target OS family and apply SELinux hardening (RHEL/SUSE) or AppArmor hardening (Debian/Ubuntu) accordingly. No role should hardcode a specific MAC system. Use `ansible_os_family` and `ansible_distribution` facts to branch where behavior differs between families.
 

@@ -11,6 +11,19 @@
     persistent: present
   when: container_mode | default('none') == 'kubernetes'
 
+# /etc/sysctl.d/ is the admin drop-in directory that `sysctl --system` and
+# systemd-sysctl read at boot, but on EL10 no package creates it any more
+# (vendor defaults moved to /usr/lib/sysctl.d/), so a fresh Rocky/AlmaLinux 10
+# host has no such directory and the template below would fail. Creating it
+# is harmless where it already exists.
+- name: Ensure the sysctl drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/sysctl.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 # Deploy kernel hardening parameters as a drop-in file in /etc/sysctl.d/.
 # Named 99-hardening.conf so it loads last (after vendor defaults in
 # 10-*.conf), ensuring these settings take precedence over any less-restrictive

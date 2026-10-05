@@ -44,10 +44,13 @@
     - ansible_os_family == 'Debian'
 
 # EPEL is enabled by the firewall role for RHEL/Rocky/AlmaLinux.
-# The 'knock' package in EPEL 9 ships /usr/sbin/knockd (both client and server).
+# EPEL 10 splits the package: 'knock' is only the client (/usr/bin/knock),
+# while the daemon (/usr/sbin/knockd and knockd.service) is in 'knock-server'.
+# Installing just 'knock' would leave no daemon and the service start below
+# would fail.
 - name: Install knockd (RHEL/Rocky/AlmaLinux — from EPEL)
   ansible.builtin.dnf:
-    name: knock
+    name: knock-server
     state: present
   when:
     - port_knocking_enabled | bool
