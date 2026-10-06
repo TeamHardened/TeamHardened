@@ -2,7 +2,7 @@
 
 Molecule is a testing framework for Ansible roles. It spins up throwaway machines, runs your role against them, checks that the role actually did what it was supposed to do, then tears everything down. The whole cycle takes a few minutes and leaves nothing behind.
 
-This project uses Molecule to test the `ssh`, `firewall` and `mail_relay` roles — the roles whose failures are most dangerous. A broken `ssh` role could deploy a configuration that looks valid but uses weak ciphers or leaves password authentication on. A broken `firewall` role could leave ports open that should be closed, or close the SSH port before your connection finishes. A broken `mail_relay` role would silently swallow every other role's security alerts, or open an SMTP port. None of these failures causes a loud error; all would be silently wrong in production.
+This project uses Molecule to test the `ssh`, `firewall`, `mail_relay` and `ids` roles — the roles whose failures are most dangerous. A broken `ssh` role could deploy a configuration that looks valid but uses weak ciphers or leaves password authentication on. A broken `firewall` role could leave ports open that should be closed, or close the SSH port before your connection finishes. A broken `mail_relay` role would silently swallow every other role's security alerts, or open an SMTP port. A broken `ids` role leaves a host that looks monitored but detects nothing. None of these failures causes a loud error; all would be silently wrong in production.
 
 ---
 
@@ -177,6 +177,24 @@ This scenario starts a **fourth container**, `mail-sink`, that plays the externa
 | …addressed to both `alert_email` recipients, from `from_email` | Proves root's mail is redirected and the sender rewritten (providers reject other senders) |
 | The queue drains | Nothing is stuck retrying |
 | nullmailer is not installed | Two MTAs would fight over `/usr/sbin/sendmail` |
+
+### `molecule/ids/` — the ids role (Suricata, Samhain, fail2ban)
+
+Converges the role with the real `group_vars/all/*.yml` defaults, overriding only `suricata_enabled: true` (opt-in in production) and `psad_enabled: false`. Suricata captures on the container's `eth0` with `AF_PACKET` (the privileged containers have `CAP_NET_RAW`/`CAP_NET_ADMIN`). The Emerging Threats Open rule set is downloaded for real, so this scenario **needs internet access**. Verify runs one host at a time (`serial: 1`) because every rule test or reload briefly loads a second ~500 MB copy of the rules. No mail is sent: the scripts' `IDS_SENDMAIL_CMD=cat` override prints the message they would hand to `sendmail`.
+
+| Assertion | Why it matters |
+|---|---|
+| Suricata and fail2ban are running; Suricata's main process runs as `suricata` | A parser of hostile traffic must not run as root |
+| More than 10 000 enabled ET rules; rule files `root:suricata 0640` | Without rules the IDS is silent; the engine must be able to re-read them after dropping root |
+| `suricata -T` passes on the deployed config; `logrotate -d` parses the managed file | The config that will be loaded at the next restart is valid |
+| A rule update with a broken rule exits 1, emails `rule update FAILED`, logs `daemon.err`, restores the previous rule file and leaves the engine's PID unchanged (also for `--reload-only`) | A bad rule set must never take the engine down |
+| A valid update reloads the engine (`SIGUSR2`) without mail | The success path of the daily timer |
+| A local test rule fires on a DNS query leaving `eth0` and appears in `eve.json`, `fast.log` and the journal with facility `local5` | Proves capture, detection and syslog routing end to end |
+| The alert digest mails the alert (From/To/Subject) once; a second run sends nothing | Digest state prevents resending |
+| Samhain (Debian/Ubuntu): daemon running, baseline present, built-in mailer off, no "Invalid input" config errors | The old config was silently rejected line by line |
+| A binary planted in `/usr/local/bin` is reported in Samhain's log and syslog (`local4`), mailed once by the digest | End-to-end integrity alerting through the relay |
+
+Container caveat: on Docker's overlay filesystem Samhain also reports `subdirectory count != hardlinks` for some directories; that does not happen on a real filesystem.
 
 ---
 

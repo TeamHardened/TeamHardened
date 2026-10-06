@@ -1,0 +1,14 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: ids | Template: suricata-alert-digest.service.j2
+[Unit]
+Description=Suricata IDS alert digest — email new high-priority alerts
+# No ordering on postfix.service is needed: sendmail only drops the message
+# into Postfix's on-disk queue, which works even while Postfix is restarting.
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/suricata-alert-digest.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=suricata-alert-digest

@@ -8,17 +8,27 @@
 # task files from handler names and makes future renaming safer.
 # =============================================================================
 
+# Reload systemd after deploying a new unit file. Required so that systemd
+# recognises the new or changed unit before we try to enable/start it.
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+  listen: Reload systemd
+
 - name: Restart fail2ban
   ansible.builtin.service:
     name: "{{ ids_fail2ban_service }}"
     state: restarted
   listen: Restart fail2ban
 
-- name: Restart snort
-  ansible.builtin.service:
-    name: "{{ ids_snort_service }}"
+# A restart re-reads suricata.yaml (rule-only changes use a live reload in
+# suricata-rules-update.sh instead). Inspection pauses ~30 s while the rule
+# set is compiled again.
+- name: Restart suricata
+  ansible.builtin.systemd:
+    name: "{{ ids_suricata_service }}"
     state: restarted
-  listen: Restart snort
+  listen: Restart suricata
 
 - name: Restart psad
   ansible.builtin.service:
@@ -31,10 +41,3 @@
     name: "{{ ids_samhain_service }}"
     state: restarted
   listen: Restart samhain
-
-# Reload systemd after deploying a new unit file. Required so that systemd
-# recognises the new or changed unit before we try to enable/start it.
-- name: Reload systemd
-  ansible.builtin.systemd:
-    daemon_reload: true
-  listen: Reload systemd

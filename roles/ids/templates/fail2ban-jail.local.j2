@@ -63,7 +63,7 @@ backend     = auto
 # + includes recent log lines in the email body. We layer our custom mail action
 # on top of the default ban action so both iptables and email happen.
 action      = %(action_)s
-              mail-digest[name=%(name)s, dest={{ alert_email }}, sender={{ from_email }}]
+              mail-digest[name=%(__name__)s, dest={{ alert_email }}, sender={{ from_email }}]
 {% else %}
 # Email alerting is disabled (fail2ban_send_email is false).
 # Only the ban action (iptables DROP) is applied.
@@ -127,7 +127,9 @@ logpath     = {{ ids_fail2ban_auth_log }}
 # connection attempts before triggering. The longer bantime reflects the
 # higher confidence that this is a genuine attack at this threshold.
 maxretry    = 6
-bantime     = 86400    # 24 hours for confirmed DDoS-style attacks
+# 24 hours for confirmed DDoS-style attacks. (Comments must be on their own
+# line: fail2ban would read trailing text as part of the value.)
+bantime     = 86400
 
 # =============================================================================
 # [pam-generic] — PAM authentication failures (su, login, other PAM services)
@@ -151,4 +153,5 @@ logpath     = {{ ids_fail2ban_auth_log }}
 # entries. Enable this jail only if the psad role is disabled.
 # =============================================================================
 [portscan]
-enabled     = false    # PSAD handles port-scan detection more accurately
+# PSAD handles port-scan detection more accurately.
+enabled     = false

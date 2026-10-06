@@ -1,0 +1,269 @@
+%YAML 1.1
+---
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: ids | Template: suricata.yaml.j2
+# Deployed to: {{ ids_suricata_conf_path }}
+#
+# Suricata network intrusion detection for {{ server_hostname }}.
+#
+# This file is deliberately SHORT. The package's own suricata.yaml is ~2 000
+# lines and changes between Suricata 7 (Debian 13) and 8 (Ubuntu 26.04,
+# Rocky/Alma 10); carrying a copy of it would mean re-merging upstream
+# changes on every major release. Every setting not listed here keeps
+# Suricata's compiled-in default, which is what the package file sets anyway
+# for the sections we leave out (app-layer parsers, flow timeouts, ...).
+# The package's original is kept next to this file as suricata.yaml.dist
+# for reference.
+#
+# Mode: PASSIVE IDS (detect and alert). Suricata reads a COPY of the traffic
+# via AF_PACKET; it never sits in the forwarding path, so a bad rule, a
+# crash or an overload can only cost you alerts — never connectivity. An
+# inline IPS (NFQUEUE / AF_PACKET copy-mode ips) would drop packets that
+# match "drop" rules, and a false positive there could cut off legitimate
+# traffic, including the SSH session you would use to fix it. Blocking on
+# this host is left to fail2ban/CrowdSec/PSAD, which act on much narrower,
+# better-understood evidence.
+
+# =============================================================================
+# Network variables — used by almost every Emerging Threats rule
+#
+# HOME_NET is "us": most rules look for $EXTERNAL_NET -> $HOME_NET (inbound
+# attacks) or $HOME_NET -> $EXTERNAL_NET (a compromised host calling out).
+# If this server's public address is NOT in HOME_NET, inbound exploit
+# attempts against it simply do not match those rules.
+# =============================================================================
+vars:
+  address-groups:
+    HOME_NET: "[{{ ids_suricata_home_net | join(',') }}]"
+    # Everything that is not us. (Never "!any" — that negates the whole
+    # address space and Suricata refuses to start.)
+    EXTERNAL_NET: "!$HOME_NET"
+    # Role-specific server groups default to HOME_NET, as upstream does.
+    # Narrowing them (e.g. HTTP_SERVERS to the web host only) makes rules
+    # more precise but is only worth it on multi-host networks.
+    HTTP_SERVERS: "$HOME_NET"
+    SMTP_SERVERS: "$HOME_NET"
+    SQL_SERVERS: "$HOME_NET"
+    DNS_SERVERS: "$HOME_NET"
+    TELNET_SERVERS: "$HOME_NET"
+    AIM_SERVERS: "$EXTERNAL_NET"
+    DC_SERVERS: "$HOME_NET"
+    DNP3_SERVER: "$HOME_NET"
+    DNP3_CLIENT: "$HOME_NET"
+    MODBUS_CLIENT: "$HOME_NET"
+    MODBUS_SERVER: "$HOME_NET"
+    ENIP_CLIENT: "$HOME_NET"
+    ENIP_SERVER: "$HOME_NET"
+
+  port-groups:
+    HTTP_PORTS: "80"
+    SHELLCODE_PORTS: "!80"
+    ORACLE_PORTS: 1521
+    # SSH rules (brute force, scanner fingerprints) watch these ports. This
+    # host's sshd listens on {{ ssh_port }}; 22 stays listed because scanners
+    # probe it whether or not anything answers.
+    SSH_PORTS: "[{{ ([22, ssh_port | int] | unique) | join(',') }}]"
+    DNP3_PORTS: 20000
+    MODBUS_PORTS: 502
+    FILE_DATA_PORTS: "[$HTTP_PORTS,110,143]"
+    FTP_PORTS: 21
+    GENEVE_PORTS: 6081
+    VXLAN_PORTS: 4789
+    TEREDO_PORTS: 3544
+    SIP_PORTS: "[5060,5061]"
+
+# =============================================================================
+# Rules
+#
+# suricata.rules is written by suricata-update (Emerging Threats Open) and
+# refreshed daily by suricata-rules-update.timer, which validates the new set
+# with `suricata -T` before telling the engine to reload it.
+# local.rules holds your own site-specific rules; it is never overwritten.
+# =============================================================================
+default-rule-path: {{ ids_suricata_rules_dir }}
+rule-files:
+  - suricata.rules
+  - {{ ids_suricata_local_rules_path }}
+
+# classification.config maps rule classtypes to priorities 1 (most severe)
+# to 4. suricata-update installs the ruleset's own copy next to the rules,
+# which knows every classtype ET Open uses; the package copy in /etc is the
+# fallback before the first rule download.
+classification-file: {{ ids_suricata_classification_file }}
+reference-config-file: {{ ids_suricata_conf_dir }}/reference.config
+# threshold.config: rate-limit or suppress noisy rules (see the role README).
+threshold-file: {{ ids_suricata_conf_dir }}/threshold.config
+
+# =============================================================================
+# Outputs — alerts only
+#
+# Only alerts are logged. Full protocol logging (every DNS query, HTTP
+# request, TLS handshake and flow) is what makes Suricata disks fill up; it is
+# valuable for forensics but is not needed to raise an alarm.
+# =============================================================================
+default-log-dir: {{ ids_suricata_log_dir }}/
+
+stats:
+  # No periodic stats.log: written every few seconds it would dwarf the alert
+  # logs. Suricata still prints its capture totals (packets seen, kernel
+  # drops) to suricata.log when it stops; see the role README for checking
+  # for packet loss on a busy host.
+  enabled: no
+
+outputs:
+  # One line per alert, human-readable — read by suricata-alert-digest.sh .
+  - fast:
+      enabled: yes
+      filename: fast.log
+      append: yes
+
+  # The same alerts as JSON (EVE format) with full metadata: rule id,
+  # classification, priority, flow and protocol details (HTTP host/URL, TLS
+  # SNI, DNS query). Parse it with `jq`, or ship it to a SIEM.
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: eve.json
+      types:
+        - alert:
+            # Packet payloads can contain user data (passwords in a cleartext
+            # protocol, cookies); keep them out of the log.
+            payload: no
+            packet: no
+            metadata: yes
+            tagged-packets: no
+
+  # The same alerts again, to syslog. Program name "{{ ids_suricata_syslog_identity }}",
+  # facility {{ ids_suricata_syslog_facility }}: the logging role forwards this
+  # facility to the remote collector, and the webhook role matches the
+  # program name. Level warning, so a local syslog filter on "warning and
+  # above" keeps them too.
+  - eve-log:
+      enabled: yes
+      filetype: syslog
+      identity: "{{ ids_suricata_syslog_identity }}"
+      facility: {{ ids_suricata_syslog_facility }}
+      level: Warning
+      types:
+        - alert:
+            payload: no
+            packet: no
+            metadata: yes
+            tagged-packets: no
+
+# Suricata's own operational messages (start-up, rule load errors, capture
+# problems). The console goes to the systemd journal; the file is kept for
+# `suricata-rules-update` troubleshooting.
+logging:
+  default-log-level: notice
+  outputs:
+    - console:
+        enabled: yes
+    - file:
+        enabled: yes
+        level: info
+        filename: suricata.log
+    - syslog:
+        enabled: no
+
+# =============================================================================
+# Capture — AF_PACKET, passive
+#
+# AF_PACKET gets a copy of every frame on the interface from the kernel.
+# It does not need the interface in a bridge or inline position.
+# =============================================================================
+af-packet:
+  - interface: {{ ids_suricata_iface }}
+    # Worker threads. 1 is plenty for a typical single-server workload (a
+    # few hundred Mbit/s); raise suricata_af_packet_threads if
+    # `suricatasc -c dump-counters` / suricata.log report kernel drops.
+    threads: {{ suricata_af_packet_threads }}
+    cluster-id: 99
+    # cluster_flow keeps both directions of a connection on one thread.
+    cluster-type: cluster_flow
+    defrag: yes
+    use-mmap: yes
+    tpacket-v3: yes
+    # Ring buffer per thread (packets). Small rings save RAM; drops show up
+    # as capture.kernel_drops in the stats.
+    ring-size: 2048
+    # "kernel": trust the kernel's checksum status. Packets this host sends
+    # itself carry not-yet-computed checksums (NIC offload); validating
+    # those would make Suricata discard its own outbound traffic as invalid.
+    checksum-checks: kernel
+
+# =============================================================================
+# Protocol parsers
+#
+# Every parser not listed keeps its built-in default (enabled). The
+# industrial-control protocols below are off by default inside Suricata, and
+# a server like this one does not speak them. Saying so explicitly also tells
+# suricata-update to disable the rules written for them — otherwise those
+# rules fail to load and `suricata -T` rejects the whole rule set.
+# =============================================================================
+app-layer:
+  protocols:
+    modbus:
+      enabled: no
+    dnp3:
+      enabled: no
+    enip:
+      enabled: no
+
+# =============================================================================
+# Resource limits — keep a modest footprint
+#
+# Memory is dominated by the compiled rule set (ET Open: a few hundred MB
+# with the "low" detection profile) plus the caps below, which bound how
+# much connection state Suricata may hold under load or attack. When a cap
+# is reached Suricata stops tracking NEW state (and counts it), it never
+# grows past the cap.
+# =============================================================================
+detect:
+  # "low" builds fewer, larger rule groups: noticeably less RAM and a faster
+  # start, at a small cost in per-packet speed. Fine for host-level traffic.
+  profile: low
+  sgh-mpm-context: auto
+  # Allow live rule reloads (SIGUSR2) — the update timer uses this so the
+  # engine never has to restart (and stop inspecting) for new rules.
+  rule-reload: true
+
+flow:
+  memcap: 64mb
+  hash-size: 65536
+  prealloc: 10000
+
+stream:
+  memcap: 64mb
+  # Stop reassembling a stream after 1 MB per direction; attacks show up in
+  # the first bytes of a session, and this bounds memory per connection.
+  reassembly:
+    memcap: 128mb
+    depth: 1mb
+
+defrag:
+  memcap: 32mb
+
+host:
+  memcap: 16mb
+
+# =============================================================================
+# Hardening
+# =============================================================================
+
+# Privilege drop: the systemd unit starts Suricata with
+# `--user {{ ids_suricata_user }} --group {{ ids_suricata_group }}` (see suricata-override.conf.j2), so it gives up root
+# right after opening the capture socket. It is set there rather than here
+# (run-as:) because a run-as here also applies to `suricata -T`, which
+# suricata-update runs as root against a root-only temporary directory —
+# the test would then fail on every rule update.
+
+# The unix control socket (suricatasc) is not needed: rule reloads use
+# SIGUSR2 and log reopening uses SIGHUP. Fewer local entry points into a
+# process that holds raw-capture capabilities.
+unix-command:
+  enabled: no
+
+# Never write core dumps — they would contain captured traffic.
+coredump:
+  max-dump: 0

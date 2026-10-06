@@ -2,35 +2,42 @@
 # =============================================================================
 # Samhain — host-based intrusion detection system (HIDS)
 #
-# Samhain monitors the integrity of the system from the inside. On first run,
-# it builds a cryptographic baseline (SHA-256 hashes, inode metadata, ACLs) for
-# every monitored file. On subsequent runs, it compares the live state against
-# this baseline and alerts on any discrepancy.
+# Samhain monitors the integrity of the system from the inside. `samhain -t
+# init` builds a cryptographic baseline (checksums plus owner, permissions,
+# size, link count) of every monitored file; the daemon then re-checks those
+# files on a schedule and logs any difference.
 #
-# Why Samhain complements network-based detection (Snort, PSAD):
-#   Network tools detect attacks in transit. Samhain detects the aftermath —
-#   the attacker's footprint left on disk after they've gained access. Replaced
-#   /sbin/sshd, a new entry in /etc/passwd, a modified /etc/sudoers — these are
-#   the canonical indicators of a successful intrusion and none of them appear
-#   in network traffic after the fact.
+# Why Samhain complements network-based detection (Suricata, PSAD):
+#   Network tools see attacks in transit. Samhain sees the aftermath — the
+#   attacker's footprint on disk after they got in: a replaced sshd, a new
+#   line in /etc/passwd, a modified sudoers file. None of these appear in
+#   network traffic.
 #
-# Samhain also monitors:
-#   - SUID/SGID binaries (privilege-escalation vectors)
-#   - Open ports (new listening services may indicate backdoors)
-#   - Login events (new logins are correlated against expected accounts)
-#   - Running processes (unexpected daemons may be rootkits or malware)
+# Alert path: Samhain → signed log file + syslog (local4, forwarded off-host
+# by the logging role) → samhain-digest.timer → email via the mail relay.
+# Samhain's own SMTP client is disabled (see samhain.rc.j2 for why).
 #
-# Note: ids_samhain_available is set per-distribution in vars/*.yml. This task file
-# is only included when ids_samhain_available is true (Debian/Ubuntu).
+# Note: ids_samhain_available is set per-distribution in vars/*.yml. This task
+# file is only included when it is true (Debian/Ubuntu).
 # =============================================================================
+
+- name: Check that samhain_email_severity is a Samhain severity name
+  ansible.builtin.assert:
+    that:
+      - samhain_email_severity in ['debug', 'info', 'notice', 'warn', 'mark', 'err', 'crit', 'alert']
+    fail_msg: >-
+      samhain_email_severity is "{{ samhain_email_severity }}". Samhain only
+      understands the names debug, info, notice, warn, mark, err, crit,
+      alert (earlier versions of this playbook used numbers, which Samhain
+      silently rejected). Use "crit" for changed system files only, "err" to
+      include errors as well.
+    quiet: true
 
 - name: Install Samhain
   ansible.builtin.package:
     name: "{{ ids_samhain_package }}"
     state: present
 
-# Ensure the Samhain configuration directory exists. On some distros the
-# package creates /etc/samhain/; on others it uses /etc/samhainrc directly.
 - name: Ensure Samhain configuration directory exists
   ansible.builtin.file:
     path: "{{ ids_samhain_conf_path | dirname }}"
@@ -39,10 +46,8 @@
     group: root
     mode: "0750"
 
-# Ensure the database directory exists before initialisation. Samhain writes
-# the baseline file here. Mode 0700 prevents unprivileged users from reading
-# the database — an attacker who can read the database can calculate what
-# changes will evade detection.
+# Mode 0700: an attacker who can read the baseline knows exactly what is
+# watched; one who can write it can hide their changes.
 - name: Ensure Samhain database directory exists
   ansible.builtin.file:
     path: "{{ ids_samhain_db_dir }}"
@@ -51,43 +56,83 @@
     group: root
     mode: "0700"
 
-# Deploy the Samhain configuration file. The template sets:
-#   - Mail severity threshold (only alerts at/above samhain_email_severity)
-#   - Database path
-#   - Monitored directories with appropriate check types
-#   - Syslog facility (LOG_LOCAL4) for remote log forwarding
+# Samhain treats a path that does not exist as a "missing file" violation and
+# reports it on every check. Only paths present now are written into the
+# config. Directories that are merely symlinks (/bin → usr/bin on merged-/usr
+# systems) are skipped: their targets are listed themselves.
+- name: Find which candidate paths exist for Samhain monitoring
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+  loop: >-
+    {{ (ids_samhain_candidate_readonly_dirs + ids_samhain_candidate_readonly_files
+        + ids_samhain_candidate_attribute_dirs + ids_samhain_candidate_growing_logs) | unique }}
+  register: ids_samhain_path_stats
+
+- name: Build the list of monitored paths
+  ansible.builtin.set_fact:
+    ids_samhain_readonly_dirs: "{{ ids_samhain_candidate_readonly_dirs | select('in', _real_dirs) | list }}"
+    ids_samhain_readonly_files: "{{ ids_samhain_candidate_readonly_files | select('in', _real_files) | list }}"
+    ids_samhain_attribute_dirs: "{{ ids_samhain_candidate_attribute_dirs | select('in', _real_dirs) | list }}"
+    ids_samhain_growing_logs: "{{ ids_samhain_candidate_growing_logs | select('in', _real_files) | list }}"
+  vars:
+    _real_dirs: >-
+      {{ ids_samhain_path_stats.results | selectattr('stat.exists')
+         | selectattr('stat.isdir') | rejectattr('stat.islnk') | map(attribute='item') | list }}
+    _real_files: >-
+      {{ ids_samhain_path_stats.results | selectattr('stat.exists')
+         | selectattr('stat.isreg') | map(attribute='item') | list }}
+
+# Samhain refuses to write its log into a directory that an untrusted
+# account could modify. Ubuntu's /var/log is root:syslog 0775 (the syslog
+# daemon's account may create files there), so without this Samhain logs
+# "Group writeable and member not trustworthy" and writes NO log file — and
+# the email digest, which reads that file, stays silent. The syslog account
+# can already rewrite everything else in /var/log, so trusting it adds no
+# new exposure; Samhain's per-entry signatures still reveal edits.
+- name: Check the ownership of the Samhain log file's parent directories
+  ansible.builtin.stat:
+    path: /var/log
+  register: ids_samhain_varlog
+
+- name: Work out which accounts Samhain must trust for its log path
+  ansible.builtin.set_fact:
+    ids_samhain_trusted_users: >-
+      {{ [ids_samhain_varlog.stat.gr_name]
+         if (ids_samhain_varlog.stat.wgrp and ids_samhain_varlog.stat.gr_name != 'root')
+         else [] }}
+
 - name: Deploy Samhain configuration
   ansible.builtin.template:
     src: samhain.rc.j2
     dest: "{{ ids_samhain_conf_path }}"
     owner: root
     group: root
-    mode: "0640" # 0640 — config references database path and mail address;
-  # restrict to root only
+    # Lists what is monitored; root only.
+    mode: "0640"
   notify: Restart samhain
 
-# Check whether the Samhain baseline database already exists before attempting
-# to initialise it. Re-running `samhain -t init` on an existing database would
-# overwrite the baseline, erasing the history against which future runs compare.
-# This is an idempotency-critical check.
+# Re-running `samhain -t init` on an existing database would overwrite the
+# baseline and erase the history future checks compare against — so it only
+# runs when no database exists yet.
 - name: Check whether Samhain baseline database exists
   ansible.builtin.stat:
     path: "{{ ids_samhain_db_path }}"
   register: ids_samhain_db
 
-# Initialise the Samhain database on first install. This can take several
-# minutes on a fully populated filesystem. The `creates:` argument makes the
-# command module idempotent: if the database already exists, this task is skipped.
+# First install only; can take several minutes on a full filesystem.
 #
-# Threat model note: the database must be initialised from a known-good system
-# state (immediately after provisioning, before any exposure to untrusted traffic).
-# Initialising after a compromise would baseline the attacker's files as legitimate.
+# Threat model note: the baseline must be taken from a known-good state
+# (right after provisioning). A baseline taken after a compromise records
+# the attacker's files as legitimate.
+#
+# Samhain prints warnings for unreadable files and still exits 0 with a
+# usable database; a non-zero exit is a real failure and is reported below.
 - name: Initialise Samhain baseline database (first run only)
   ansible.builtin.command: samhain -t init
   when: not ids_samhain_db.stat.exists
-  changed_when: true # Database creation is a meaningful state change
-  # failed_when: false — initialisation may emit warnings on some distros
-  # (e.g., unreadable kernel files) but still produce a usable database.
+  register: ids_samhain_init
+  changed_when: ids_samhain_init.rc == 0
   failed_when: false
 
 - name: Enable and start Samhain
@@ -95,8 +140,79 @@
     name: "{{ ids_samhain_service }}"
     state: started
     enabled: true
-  # Samhain may not ship a fully functional systemd unit on all distributions.
-  # The service will be running via the init.d script or the unit file provided
-  # by the package. Ignore errors here to avoid blocking the rest of the play
-  # on distros where the unit name differs from the expected package name.
+  register: ids_samhain_start
+  # Not fatal: the rest of the IDS role (and play) should still run. The
+  # checks below make a failure impossible to miss.
   failed_when: false
+
+# Earlier versions swallowed both failures above silently, leaving a host
+# that looked protected but was not. Re-check the end state and warn loudly.
+- name: Re-check that the Samhain baseline database exists
+  ansible.builtin.stat:
+    path: "{{ ids_samhain_db_path }}"
+  register: ids_samhain_db_after
+
+- name: Check whether the Samhain daemon is running # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl is-active {{ ids_samhain_service }}
+  register: ids_samhain_active
+  changed_when: false
+  failed_when: false
+
+- name: Warn that Samhain is NOT protecting this host
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: Samhain host integrity monitoring is NOT working on
+      {{ inventory_hostname }}:
+      {{ 'the baseline database ' ~ ids_samhain_db_path ~ ' is missing (samhain -t init failed: '
+         ~ ((ids_samhain_init.stderr_lines | default([]))[-3:] | join(' | ')) ~ ');'
+         if not ids_samhain_db_after.stat.exists else '' }}
+      {{ 'the samhain service is ' ~ ids_samhain_active.stdout ~ ' ('
+         ~ (ids_samhain_start.msg | default('see journalctl -u samhain')) ~ ');'
+         if ids_samhain_active.stdout != 'active' else '' }}
+      File tampering on this host will go unnoticed until this is fixed.
+      Run `sudo samhain -t init` and `sudo systemctl start samhain` by hand
+      to see the error.
+  when: >-
+    not ids_samhain_db_after.stat.exists
+    or ids_samhain_active.stdout != 'active'
+
+# --- Email digest through the mail relay --------------------------------------
+
+- name: Create Samhain digest state directory
+  ansible.builtin.file:
+    path: "{{ ids_samhain_digest_state | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Deploy Samhain digest script
+  ansible.builtin.template:
+    src: samhain-digest.sh.j2
+    dest: /usr/local/sbin/samhain-digest.sh
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Deploy samhain-digest systemd service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - samhain-digest.service
+    - samhain-digest.timer
+  notify: Reload systemd
+
+- name: Flush handlers so systemd knows the digest units
+  ansible.builtin.meta: flush_handlers
+
+# samhain_email_alerts: false keeps Samhain logging (file + syslog) but sends
+# no email; the timer is then stopped and disabled.
+- name: Enable or disable the Samhain digest timer
+  ansible.builtin.systemd:
+    name: samhain-digest.timer
+    state: "{{ 'started' if samhain_email_alerts | bool else 'stopped' }}"
+    enabled: "{{ samhain_email_alerts | bool }}"

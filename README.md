@@ -468,11 +468,12 @@ The [auditd](roles/auditd/README.md) role records security-relevant events at th
 
 ### Intrusion detection
 
-The [crowdsec](roles/crowdsec/README.md) role provides behavioural attack detection backed by community threat intelligence, and the [ids](roles/ids/README.md) role adds three complementary detectors (fail2ban brute-force banning, Snort deep-packet inspection, PSAD port-scan blocking).
+The [crowdsec](roles/crowdsec/README.md) role provides behavioural attack detection backed by community threat intelligence, and the [ids](roles/ids/README.md) role adds complementary detectors (fail2ban brute-force banning, Samhain file integrity monitoring, PSAD port-scan blocking and, opt-in, Suricata network intrusion detection).
 
 ☐ [CrowdSec collaborative IDS with firewall bouncer](roles/crowdsec/README.md#crowdsec-collaborative-ids-with-firewall-bouncer)<br>
 ☑ [fail2ban SSH brute-force banning](roles/ids/README.md#fail2ban-ssh-brute-force-banning)<br>
-☑ [Snort network intrusion detection](roles/ids/README.md#snort-network-intrusion-detection) — currently skipped with a warning: no supported release packages Snort any more<br>
+☐ [Suricata network intrusion detection](roles/ids/README.md#suricata-network-intrusion-detection) — passive IDS with daily, validated Emerging Threats rule updates (opt-in)<br>
+☑ [Samhain host integrity monitoring](roles/ids/README.md#samhain-host-integrity-monitoring)<br>
 ☑ [PSAD port-scan detection and auto-blocking](roles/ids/README.md#psad-port-scan-detection-and-auto-blocking)
 
 ### Runtime security

@@ -11,19 +11,15 @@ ids_fail2ban_service: fail2ban
 # On RHEL-family systems, PAM/SSH events are written to /var/log/secure.
 ids_fail2ban_auth_log: /var/log/secure
 
-# --- Snort -------------------------------------------------------------------
-# Snort is NOT in EPEL 10. The Snort project provides RPMs at
-# https://www.snort.org/downloads but that requires manual repo setup and
-# acceptance of terms. We skip Snort on RHEL rather than add an unsigned
-# or un-audited repo. Set ids_snort_available: true and add the repo manually
-# if you want Snort on RHEL.
-ids_snort_package: snort
-ids_snort_service: snort
-ids_snort_conf_dir: /etc/snort
-ids_snort_conf_path: /etc/snort/snort.conf
-ids_snort_rules_dir: /etc/snort/rules
-ids_snort_log_dir: /var/log/snort
-ids_snort_available: false # Not in EPEL 10
+# --- Suricata ----------------------------------------------------------------
+# Suricata 8.0.x is in EPEL 10 (enabled by this role; EPEL packages are
+# GPG-signed and dnf verifies them with the key epel-release installs).
+# suricata-update ships inside the suricata package on EL.
+ids_suricata_packages:
+  - suricata
+ids_suricata_bin: /usr/sbin/suricata
+ids_suricata_update_bin: /usr/sbin/suricata-update
+ids_suricata_available: true
 
 # --- PSAD --------------------------------------------------------------------
 # PSAD is not in EPEL 10 (its last EPEL build was for EL7). It can be built from source at

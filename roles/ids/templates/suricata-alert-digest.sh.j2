@@ -1,0 +1,100 @@
+#!/bin/bash
+# /usr/local/sbin/suricata-alert-digest.sh
+# Managed by Ansible (ids role) — manual edits will be overwritten.
+#
+# Emails one digest of the Suricata alerts raised since the last run. Run
+# every {{ suricata_digest_interval_minutes }} minutes by suricata-alert-digest.timer.
+#
+# Why a digest and a priority threshold? A single scan can trigger hundreds
+# of alerts per minute; one email per alert would bury the inbox (and the
+# mail relay's sending quota). Only alerts at priority 1–{{ suricata_email_max_priority }}
+# (1 = most severe; set by each rule's classtype) are mailed, grouped by
+# rule and source; lower-priority alerts are counted but not listed. Every
+# alert, whatever its priority, is still in /var/log/suricata/eve.json,
+# fast.log and syslog.
+#
+# No new qualifying alerts → no email.
+#
+# Testing: IDS_SENDMAIL_CMD=cat prints the email to stdout instead of
+# handing it to the mail system (the state file is still advanced).
+
+set -Euo pipefail
+umask 077
+
+LOG_FILE="{{ ids_suricata_log_dir }}/fast.log"
+STATE_FILE="{{ ids_suricata_digest_state }}"
+MAX_PRIORITY="{{ suricata_email_max_priority | int }}"
+INTERVAL="{{ suricata_digest_interval_minutes }}"
+HOST_FQDN="{{ server_hostname }}"
+MAIL_FROM="{{ from_email }}"
+MAIL_TO="{{ alert_email | default('root', true) }}"
+SUBJECT_PREFIX="{{ alert_email_subject_prefix }}"
+{% raw %}
+# How many raw alert lines to include after the summary tables.
+MAX_LINES=50
+
+read -r -a SENDMAIL <<< "${IDS_SENDMAIL_CMD:-/usr/sbin/sendmail -t -i}"
+
+WORK=$(mktemp -d)
+trap 'rm -rf -- "$WORK"' EXIT
+{% endraw %}
+{% include 'log-digest-common.sh.j2' %}
+{% raw %}
+
+NEW="$WORK/new"
+: > "$NEW"
+collect_new_lines "$NEW"
+
+# fast.log line:
+#   10/05/2026-11:47:48.251867  [**] [1:2100498:7] GPL ATTACK_RESPONSE id
+#   check returned root [**] [Classification: Potentially Bad Traffic]
+#   [Priority: 2] {TCP} 203.0.113.9:80 -> 198.51.100.4:51514
+SELECTED="$WORK/selected"
+awk -v max="$MAX_PRIORITY" '
+    match($0, /\[Priority: [0-9]+\]/) {
+        p = substr($0, RSTART + 11, RLENGTH - 12) + 0
+        if (p <= max) print
+    }' "$NEW" > "$SELECTED"
+
+total=$(grep -c 'Priority: ' "$NEW" || true)
+count=$(wc -l < "$SELECTED")
+
+if [ "$count" -eq 0 ]; then
+    [ "$total" -gt 0 ] && log "$total alert(s) below the email threshold (priority > $MAX_PRIORITY); not mailed."
+    save_state
+    exit 0
+fi
+
+BODY="$WORK/body"
+{
+    printf 'Suricata IDS digest for %s\n' "$HOST_FQDN"
+    printf '%d alert(s) at priority 1-%d since the last digest (runs every %s min).\n' \
+        "$count" "$MAX_PRIORITY" "$INTERVAL"
+    if [ "$total" -gt "$count" ]; then
+        printf '%d lower-priority alert(s) are not listed (see fast.log/eve.json).\n' \
+            "$((total - count))"
+    fi
+    printf '\n=== Alerts per rule ===\n'
+    # "[1:2100498:7] GPL ATTACK_RESPONSE ... [**] [Classification: ...] [Priority: 2]"
+    sed -E 's/^.*\[\*\*\] (\[[0-9]+:[0-9]+:[0-9]+\] .*) \[\*\*\] \[Classification: [^]]*\] (\[Priority: [0-9]+\]).*$/\2 \1/' \
+        "$SELECTED" | sort | uniq -c | sort -rn | head -n 20
+    printf '\n=== Top source -> destination (by alert count) ===\n'
+    sed -E 's/^.*\} ([^ ]+) -> ([^ ]+)$/\1 -> \2/; s/:[0-9]+ -> / -> /; s/:[0-9]+$//' \
+        "$SELECTED" | sort | uniq -c | sort -rn | head -n 10
+    printf '\n=== First %d alert(s) ===\n' "$MAX_LINES"
+    head -n "$MAX_LINES" "$SELECTED"
+    printf '\nFull detail (protocol metadata per alert):\n'
+    printf '  sudo jq -c '\''select(.event_type=="alert")'\'' /var/log/suricata/eve.json | tail\n'
+    printf 'Look up a rule: grep "sid:<id>;" /var/lib/suricata/rules/suricata.rules\n'
+    printf 'A rule that keeps firing on legitimate traffic can be silenced with\n'
+    printf 'suricata_disabled_sids in group_vars/all/advanced.yml .\n'
+} > "$BODY"
+
+if send_mail "[suricata] $count IDS alert(s) on $HOST_FQDN" < "$BODY"; then
+    save_state
+    log "Digest with $count alert(s) handed to the mail relay."
+else
+    log "ERROR: could not hand the digest to ${SENDMAIL[*]}; will retry next run."
+    exit 1
+fi
+{% endraw %}

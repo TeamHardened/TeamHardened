@@ -1,0 +1,103 @@
+#!/bin/bash
+# /usr/local/sbin/samhain-digest.sh
+# Managed by Ansible (ids role) — manual edits will be overwritten.
+#
+# Emails one digest of the Samhain events (file changes, new SUID binaries,
+# new listening ports, start/stop of Samhain itself) logged since the last
+# run. Run every {{ samhain_digest_interval_minutes }} minutes by samhain-digest.timer.
+#
+# Why not Samhain's own mailer? Samhain has a built-in SMTP client that
+# delivers straight to the recipient's mail server on port 25. That bypasses
+# the authenticated, TLS-verified mail relay (mail_relay role) and is
+# blocked outright by most cloud providers, so alerts silently vanish. The
+# built-in mailer is therefore switched off (MailSeverity=none) and this
+# script reads Samhain's signed log file instead, sending through
+# /usr/sbin/sendmail like every other alert on this host.
+#
+# Only events at severity "{{ samhain_email_severity }}" or higher are mailed; all
+# events stay in {{ ids_samhain_log_path }} and (warn and above) in syslog.
+#
+# Testing: IDS_SENDMAIL_CMD=cat prints the email to stdout instead of
+# handing it to the mail system (the state file is still advanced).
+
+set -Euo pipefail
+umask 077
+
+LOG_FILE="{{ ids_samhain_log_path }}"
+STATE_FILE="{{ ids_samhain_digest_state }}"
+THRESHOLD="{{ samhain_email_severity }}"
+INTERVAL="{{ samhain_digest_interval_minutes }}"
+HOST_FQDN="{{ server_hostname }}"
+MAIL_FROM="{{ from_email }}"
+MAIL_TO="{{ alert_email | default('root', true) }}"
+SUBJECT_PREFIX="{{ alert_email_subject_prefix }}"
+{% raw %}
+MAX_LINES=100
+
+read -r -a SENDMAIL <<< "${IDS_SENDMAIL_CMD:-/usr/sbin/sendmail -t -i}"
+
+WORK=$(mktemp -d)
+trap 'rm -rf -- "$WORK"' EXIT
+{% endraw %}
+{% include 'log-digest-common.sh.j2' %}
+{% raw %}
+
+# Samhain severities, lowest to highest. The config file uses the lower-case
+# names; the log file labels each entry with the upper-case form
+# ("err" is written as "ERROR").
+rank_of() {
+    case "$1" in
+        debug|DEBUG) echo 1 ;; info|INFO) echo 2 ;; notice|NOTICE) echo 3 ;;
+        warn|WARN) echo 4 ;; mark|MARK) echo 5 ;; err|ERROR) echo 6 ;;
+        crit|CRIT) echo 7 ;; alert|ALERT) echo 8 ;; *) echo 0 ;;
+    esac
+}
+MIN_RANK=$(rank_of "$THRESHOLD")
+if [ "$MIN_RANK" -eq 0 ]; then
+    log "ERROR: unknown severity threshold '$THRESHOLD'"
+    exit 2
+fi
+
+NEW="$WORK/new"
+: > "$NEW"
+collect_new_lines "$NEW"
+
+# Log entry:  CRIT   :  [2026-10-05T11:31:44+0000] msg=<POLICY [ReadOnly] ...>, path=</etc/passwd>
+# Each entry is followed by a hex signature line, which is skipped here.
+SELECTED="$WORK/selected"
+while IFS= read -r line; do
+    if [[ "$line" =~ ^([A-Z]+)\ +:\ \  ]]; then
+        [ "$(rank_of "${BASH_REMATCH[1]}")" -ge "$MIN_RANK" ] && printf '%s\n' "$line"
+    fi
+done < "$NEW" > "$SELECTED"
+
+count=$(wc -l < "$SELECTED")
+if [ "$count" -eq 0 ]; then
+    save_state
+    exit 0
+fi
+
+BODY="$WORK/body"
+{
+    printf 'Samhain host integrity digest for %s\n' "$HOST_FQDN"
+    printf '%d event(s) at severity %s or higher since the last digest (runs every %s min).\n' \
+        "$count" "$THRESHOLD" "$INTERVAL"
+    printf '\nA changed system file is the classic sign of a successful intrusion.\n'
+    printf 'If the change was a package update or your own edit, accept it into the\n'
+    printf 'baseline with:  sudo samhain -t update   (then restart samhain).\n'
+    printf '\n=== Events by type ===\n'
+    sed -E 's/^([A-Z]+) +: +\[[^]]*\] (msg=<[^>]*>).*/\1 \2/' "$SELECTED" \
+        | sort | uniq -c | sort -rn | head -n 20
+    printf '\n=== First %d event(s) ===\n' "$MAX_LINES"
+    head -n "$MAX_LINES" "$SELECTED"
+    printf '\nFull log (signed; verify with samhain -L): %s\n' "$LOG_FILE"
+} > "$BODY"
+
+if send_mail "[samhain] $count integrity event(s) on $HOST_FQDN" < "$BODY"; then
+    save_state
+    log "Digest with $count event(s) handed to the mail relay."
+else
+    log "ERROR: could not hand the digest to ${SENDMAIL[*]}; will retry next run."
+    exit 1
+fi
+{% endraw %}

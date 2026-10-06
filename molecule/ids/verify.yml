@@ -1,0 +1,358 @@
+---
+# =============================================================================
+# molecule/ids/verify.yml — check the ids role end to end
+#
+# serial: 1 — every Suricata config test or rule reload briefly loads a
+# second copy of the ~50 000-rule set (~500 MB). Doing that on three
+# containers at once can exhaust a CI runner's memory.
+#
+# Mail is never really sent: IDS_SENDMAIL_CMD=cat makes the alert/digest
+# scripts print the message they would hand to sendmail.
+# =============================================================================
+
+- name: Verify — Suricata network IDS
+  hosts: all
+  become: true
+  serial: 1
+  vars:
+    conf: /etc/suricata/suricata.yaml
+    local_rules: /etc/suricata/rules/local.rules
+    rules_file: /var/lib/suricata/rules/suricata.rules
+    test_rule: >-
+      alert udp any any -> any 53 (msg:"IDS molecule test DNS query";
+      content:"idsmoleculetest"; nocase; classtype:attempted-recon;
+      sid:9000001; rev:1;)
+    broken_rule: 'alert tcp any any -> any any (msg:"broken"; nosuchkeyword; sid:9000002; rev:1;)'
+    suricata_bin: "{{ '/usr/bin/suricata' if ansible_os_family == 'Debian' else '/usr/sbin/suricata' }}"
+  tasks:
+    # Makes `molecule verify` re-runnable after an interrupted run.
+    - name: Remove test rules left over from an earlier verify run
+      ansible.builtin.lineinfile:
+        path: "{{ local_rules }}"
+        regexp: 'sid:900000[12];'
+        state: absent
+
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Assert Suricata and fail2ban are running
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['suricata.service'].state == 'running'
+          - ansible_facts.services['fail2ban.service'].state == 'running'
+        fail_msg: >-
+          suricata.service or fail2ban.service is not running. Check
+          `journalctl -u suricata` / `journalctl -u fail2ban` in the container
+          (molecule login --host {{ inventory_hostname }}).
+
+    - name: Read the user the engine runs as
+      ansible.builtin.shell: ps -o user= -p "$(systemctl show -p MainPID --value suricata)"
+      register: engine_user
+      changed_when: false
+
+    - name: Assert the engine dropped root
+      ansible.builtin.assert:
+        that: engine_user.stdout | trim == 'suricata'
+        fail_msg: "Suricata runs as '{{ engine_user.stdout | trim }}', expected the unprivileged suricata account."
+
+    - name: Count enabled Emerging Threats rules
+      ansible.builtin.shell: grep -c '^alert' {{ rules_file }}
+      register: rule_count
+      changed_when: false
+
+    - name: Assert the ET Open rule set was downloaded
+      ansible.builtin.assert:
+        that: rule_count.stdout | int > 10000
+        fail_msg: >-
+          Only {{ rule_count.stdout }} enabled rules in {{ rules_file }}. The
+          initial suricata-update download failed (network?) — see the
+          converge output and `journalctl -u suricata-rules-update`.
+
+    - name: Check the rule files are readable by the engine but not by others
+      ansible.builtin.stat:
+        path: "{{ rules_file }}"
+      register: rules_stat
+
+    - name: Assert rule file ownership
+      ansible.builtin.assert:
+        that:
+          - rules_stat.stat.gr_name == 'suricata'
+          - rules_stat.stat.mode == '0640'
+
+    - name: Validate the deployed configuration with suricata -T
+      ansible.builtin.command: "{{ suricata_bin }} -T -c {{ conf }} -l /var/lib/suricata/configtest"
+      changed_when: false
+
+    - name: Check the managed logrotate file parses
+      ansible.builtin.command: logrotate -d /etc/logrotate.d/suricata
+      changed_when: false
+
+    - name: Check the rule update and digest timers are enabled
+      ansible.builtin.command: systemctl is-enabled suricata-rules-update.timer suricata-alert-digest.timer
+      changed_when: false
+
+    - name: Read the rule update job's OOM score adjustment
+      ansible.builtin.command: systemctl show -p OOMScoreAdjust --value suricata-rules-update.service
+      register: update_oom
+      changed_when: false
+
+    - name: Assert the update job, not the engine, is the OOM killer's first choice
+      ansible.builtin.assert:
+        that: update_oom.stdout | trim == '1000'
+
+    # --- Validate-before-reload: a broken rule must never reach the engine ---
+
+    # Make the next download differ from the file on disk (one rule
+    # removed), so suricata-update writes and tests a "new" rule set instead
+    # of exiting with "no changes" — that is the daily-update code path.
+    - name: Remove one rule from the downloaded set
+      ansible.builtin.command: sed -i '0,/^alert/{/^alert/d}' {{ rules_file }}
+      changed_when: true
+
+    - name: Record the engine's main PID and the rule file checksum
+      ansible.builtin.shell: |
+        systemctl show -p MainPID --value suricata
+        systemctl show -p NRestarts --value suricata
+        sha256sum {{ rules_file }} | cut -d' ' -f1
+      register: before
+      changed_when: false
+
+    - name: Add a broken rule to local.rules
+      ansible.builtin.lineinfile:
+        path: "{{ local_rules }}"
+        line: "{{ broken_rule }}"
+
+    - name: Run the daily rule update with the broken rule present
+      ansible.builtin.command: /usr/local/sbin/suricata-rules-update.sh
+      environment:
+        IDS_SENDMAIL_CMD: cat
+      register: bad_update
+      changed_when: false
+      failed_when: bad_update.rc != 1
+
+    - name: Run a manual validate-and-reload with the broken rule present
+      ansible.builtin.command: /usr/local/sbin/suricata-rules-update.sh --reload-only
+      environment:
+        IDS_SENDMAIL_CMD: cat
+      register: bad_reload
+      changed_when: false
+      failed_when: bad_reload.rc != 1
+
+    - name: Record the engine state after the failed updates
+      ansible.builtin.shell: |
+        systemctl show -p MainPID --value suricata
+        systemctl show -p NRestarts --value suricata
+        sha256sum {{ rules_file }} | cut -d' ' -f1
+      register: after
+      changed_when: false
+
+    - name: Assert the failure was reported and nothing was loaded
+      ansible.builtin.assert:
+        that:
+          - "'Subject: [MOLECULE] [suricata] rule update FAILED' in bad_update.stdout"
+          - "'To: ops@molecule.test' in bad_update.stdout"
+          - "'Subject: [MOLECULE] [suricata] rule update FAILED' in bad_reload.stdout"
+          - "'nosuchkeyword' in bad_reload.stdout"
+          # Same process and restart counter (never killed and respawned:
+          # the update job, not the engine, is the OOM killer's first
+          # choice) and same rule file
+          # (previous rules restored after suricata-update's failed test).
+          - before.stdout_lines == after.stdout_lines
+        fail_msg: >-
+          A rule set that fails `suricata -T` must be rolled back and
+          reported without touching the running engine.
+          before={{ before.stdout_lines }} after={{ after.stdout_lines }}
+          update output: {{ bad_update.stdout_lines[-15:] }}
+
+    - name: Check the failure also went to syslog for the webhook/remote collector
+      ansible.builtin.shell: >-
+        journalctl -t suricata-rules-update -p err --no-pager | grep -q 'FAILED'
+      changed_when: false
+
+    # --- A real alert, end to end ---------------------------------------------
+
+    - name: Replace the broken rule with the test rule
+      ansible.builtin.lineinfile:
+        path: "{{ local_rules }}"
+        regexp: 'sid:9000002;'
+        line: "{{ test_rule }}"
+
+    # The success path: download (differs from the trimmed file), test,
+    # then live-reload the engine (SIGUSR2) with the full set + test rule.
+    - name: Run the daily rule update again with valid rules
+      ansible.builtin.command: /usr/local/sbin/suricata-rules-update.sh
+      environment:
+        IDS_SENDMAIL_CMD: cat
+      register: good_update
+      changed_when: true
+
+    - name: Assert the update validated and reloaded the engine without mail
+      ansible.builtin.assert:
+        that:
+          - "'Suricata reloaded with the new rules.' in good_update.stdout"
+          - "'Subject:' not in good_update.stdout"
+        fail_msg: "{{ good_update.stdout_lines[-10:] }}"
+
+    # The reload builds the new rule set in the background (~30 s). Keep
+    # sending the test DNS query (it leaves via eth0 to Docker's resolver,
+    # so Suricata's AF_PACKET capture sees it) until the alert shows up.
+    - name: Trigger the test rule until it fires
+      ansible.builtin.shell: |
+        getent hosts idsmoleculetest.example.com >/dev/null || true
+        sleep 2
+        grep -q '"signature_id":9000001' /var/log/suricata/eve.json
+      register: alert_seen
+      until: alert_seen.rc == 0
+      retries: 40
+      delay: 5
+      changed_when: false
+
+    # grep without -q after journalctl: -q exits at the first match, the
+    # still-writing journalctl then dies of SIGPIPE, and pipefail turns that
+    # into a spurious failure (rc 141).
+    - name: Check the alert reached fast.log and syslog (facility local5)
+      ansible.builtin.shell: |
+        set -o pipefail
+        grep -q '\[1:9000001:1\]' /var/log/suricata/fast.log
+        journalctl SYSLOG_IDENTIFIER=suricata SYSLOG_FACILITY=21 --no-pager -o cat \
+          | grep '"signature_id":9000001' > /dev/null
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Run the alert digest
+      ansible.builtin.command: /usr/local/sbin/suricata-alert-digest.sh
+      environment:
+        IDS_SENDMAIL_CMD: cat
+      register: digest1
+      changed_when: false
+
+    - name: Run the alert digest again
+      ansible.builtin.command: /usr/local/sbin/suricata-alert-digest.sh
+      environment:
+        IDS_SENDMAIL_CMD: cat
+      register: digest2
+      changed_when: false
+
+    - name: Assert the digest mails the alert once
+      ansible.builtin.assert:
+        that:
+          - "'From: alerts@molecule.test' in digest1.stdout"
+          - "'To: ops@molecule.test' in digest1.stdout"
+          - "'Subject: [MOLECULE] [suricata]' in digest1.stdout"
+          - "'IDS molecule test DNS query' in digest1.stdout"
+          - "'Priority: 2' in digest1.stdout"
+          - "'Subject:' not in digest2.stdout"
+        fail_msg: >-
+          The digest should list the new alert once and send nothing on the
+          next run. First run: {{ digest1.stdout_lines[:12] }}
+          Second run: {{ digest2.stdout_lines[:5] }}
+
+- name: Verify — Samhain host integrity monitoring (Debian/Ubuntu)
+  hosts: all
+  become: true
+  tasks:
+    - name: Skip hosts where Samhain is not packaged
+      ansible.builtin.meta: end_host
+      when: ansible_os_family != 'Debian'
+
+    - name: Read the deployed samhainrc
+      ansible.builtin.slurp:
+        src: /etc/samhain/samhainrc
+      register: samhainrc_b64
+
+    - name: Check the Samhain baseline database exists
+      ansible.builtin.stat:
+        path: /var/lib/samhain/samhain_file
+      register: samhain_db
+
+    - name: Check the Samhain daemon is running
+      ansible.builtin.command: systemctl is-active samhain
+      changed_when: false
+
+    - name: Assert built-in mailer off, syslog on, baseline present
+      ansible.builtin.assert:
+        that:
+          - "'MailSeverity=none' in samhainrc"
+          - "'MailAddress' not in samhainrc"
+          - "'SyslogFacility=LOG_LOCAL4' in samhainrc"
+          - "'dir=/usr/bin' in samhainrc"
+          - samhain_db.stat.exists
+          - samhain_db.stat.size > 100000
+      vars:
+        samhainrc: "{{ samhainrc_b64.content | b64decode }}"
+
+    - name: Check Samhain accepted every line of its configuration
+      ansible.builtin.shell: |
+        set -o pipefail
+        ! journalctl -t samhain --no-pager -o cat | grep -E 'Invalid input|Unrecognized section|Invalid line'
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Mark the current end of the Samhain log as already reported
+      ansible.builtin.command: /usr/local/sbin/samhain-digest.sh
+      environment:
+        IDS_SENDMAIL_CMD: cat
+      changed_when: false
+
+    # Plant a file in a monitored binary directory — what a rootkit installer
+    # does — and make the daemon run a file check now instead of within the
+    # hour (SIGTTOU = "check now" for a running Samhain daemon).
+    - name: Plant an unexpected binary
+      ansible.builtin.copy:
+        dest: /usr/local/bin/molecule-intruder
+        content: "#!/bin/sh\n"
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Trigger a Samhain file check and wait for the event
+      ansible.builtin.shell: |
+        pkill -TTOU -x samhain || true
+        sleep 3
+        grep -q 'molecule-intruder' /var/log/samhain/samhain.log
+      register: samhain_event
+      until: samhain_event.rc == 0
+      retries: 30
+      delay: 10
+      changed_when: false
+
+    - name: Check the event reached syslog (facility local4)
+      ansible.builtin.shell: |
+        set -o pipefail
+        journalctl SYSLOG_FACILITY=20 --no-pager -o cat | grep 'molecule-intruder' > /dev/null
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Run the Samhain digest
+      ansible.builtin.command: /usr/local/sbin/samhain-digest.sh
+      environment:
+        IDS_SENDMAIL_CMD: cat
+      register: sdigest1
+      changed_when: false
+
+    - name: Run the Samhain digest again
+      ansible.builtin.command: /usr/local/sbin/samhain-digest.sh
+      environment:
+        IDS_SENDMAIL_CMD: cat
+      register: sdigest2
+      changed_when: false
+
+    - name: Assert the Samhain digest mails the event once
+      ansible.builtin.assert:
+        that:
+          - "'From: alerts@molecule.test' in sdigest1.stdout"
+          - "'To: ops@molecule.test' in sdigest1.stdout"
+          - "'Subject: [MOLECULE] [samhain]' in sdigest1.stdout"
+          - "'molecule-intruder' in sdigest1.stdout"
+          - "'CRIT' in sdigest1.stdout"
+          - "'Subject:' not in sdigest2.stdout"
+        fail_msg: >-
+          First run: {{ sdigest1.stdout_lines[:15] }}
+          Second run: {{ sdigest2.stdout_lines[:5] }}
+
+    - name: Check the digest timer is enabled
+      ansible.builtin.command: systemctl is-enabled samhain-digest.timer
+      changed_when: false

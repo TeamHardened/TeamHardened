@@ -9,7 +9,8 @@
 # Alert routing tiers:
 #   Immediate webhook  — auditd key events, scan findings, CVE alerts,
 #                        pam-generic bans (local escalation, genuinely rare)
-#   Aggregated webhook — sshd/sshd-ddos bans and UFW egress blocks are
+#   Aggregated webhook — sshd/sshd-ddos bans, UFW egress blocks and Suricata
+#                        IDS alerts (priority 1–{{ suricata_email_max_priority | default(2) }}) are
 #                        grouped into one notification per
 #                        {{ webhook_grouping_window_seconds }}s window so that
 #                        bot surges produce one ping instead of dozens.
@@ -54,6 +55,26 @@ parser p_aggregate_ufw {
             value("MESSAGE"
                 "$(list-count $(context-values ${MSG})) UFW egress blocks in the last {{ webhook_grouping_window_seconds }}s on {{ server_hostname }}")
             value("PROGRAM" "ufw-aggregate")
+        )
+        inject-mode(aggregate-only)
+    );
+};
+
+# Suricata IDS alerts. A scan can raise hundreds of alerts a minute, so they
+# are counted rather than forwarded one by one: the context closes (one
+# notification) after {{ webhook_grouping_window_seconds }}s without a new alert, or as soon as it holds
+# 100 alerts — the count cap keeps a never-ending flood from holding the
+# notification back (and growing in memory) forever. Details are in the
+# email digest and /var/log/suricata.
+parser p_aggregate_suricata {
+    grouping-by(
+        key("suricata")
+        trigger("$(context-length)" >= "100")
+        timeout({{ webhook_grouping_window_seconds }})
+        aggregate(
+            value("MESSAGE"
+                "$(context-length) Suricata IDS alert(s) at priority 1-{{ suricata_email_max_priority | default(2) }} on {{ server_hostname }} (see the email digest or /var/log/suricata/fast.log)")
+            value("PROGRAM" "suricata-aggregate")
         )
         inject-mode(aggregate-only)
     );
@@ -107,9 +128,12 @@ filter f_webhook_scan {
     #   vendor-package-update — vendor-package-update.sh (base role): vendor
     #                   packages upgraded, newer pinned versions available,
     #                   held packages skipped, or an update run failed
+    #   suricata-rules-update — only failures (daemon.err): the daily IDS
+    #                   rule download or its validation failed
     program("security-scan") or
     program("cve-scanner") or
-    program("vendor-package-update");
+    program("vendor-package-update") or
+    (program("suricata-rules-update") and level(err..emerg));
 };
 
 filter f_webhook_ufw_egress {
@@ -126,6 +150,18 @@ filter f_webhook_crowdsec {
     # bans are found (excludes CAPI/community-blocklist noise). One line per
     # digest interval (default hourly) — not per individual ban event.
     program("crowdsec");
+};
+
+filter f_webhook_suricata {
+    # Per-alert EVE JSON lines Suricata writes to syslog (facility local5,
+    # program "suricata"; ids role). The facility test excludes Suricata's
+    # own start-up messages, which reach the journal under the same program
+    # name. "severity" in the JSON is the rule priority (1 = most severe);
+    # lower-priority alerts stay in the logs only.
+    facility(local5) and
+    program("suricata") and
+    message('"event_type":"alert"') and
+    match('"severity":[1-{{ suricata_email_max_priority | default(2) }}][,}]' value("MESSAGE") type("pcre"));
 };
 
 filter f_webhook_falco {
@@ -212,6 +248,17 @@ log {
 log {
     source(s_system);
     filter(f_webhook_falco);
+{% for target in webhook_targets %}
+    destination(d_webhook_{{ loop.index }});
+{% endfor %}
+    flags(flow-control);
+};
+
+# Suricata IDS alerts — aggregated (see p_aggregate_suricata)
+log {
+    source(s_system);
+    filter(f_webhook_suricata);
+    parser(p_aggregate_suricata);
 {% for target in webhook_targets %}
     destination(d_webhook_{{ loop.index }});
 {% endfor %}

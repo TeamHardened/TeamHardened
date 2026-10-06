@@ -174,6 +174,7 @@ ufw_blocked_ports: []
 #   process: webhook         — webhook_enabled: true
 #   process: clamav_updates  — clamav_enabled: true
 #   process: rkhunter_updates — rkhunter_enabled: true
+#   process: suricata_rules  — suricata_enabled: true  (tcp/443, ET Open rules)
 #   process: wireguard       — wireguard_enabled: true  (udp/wireguard_port → any)
 #   process: tailscale       — tailscale_enabled: true  (udp/41641 + tcp/443)
 #   process: cloudflared     — cloudflared_enabled: true
@@ -323,11 +324,18 @@ sbom_scan_schedule: "Mon *-*-* 07:00:00"
 ids_enabled: true
 
 fail2ban_enabled: true
-snort_enabled: true # Currently skipped with a warning on all supported releases (Snort is no longer packaged)
+# Suricata network IDS — OFF by default (opt-in). Passive: it alerts, never
+# blocks. Needs ~600 MB RAM (≈1.2 GB briefly during the daily rule reload)
+# and some CPU per packet; see roles/ids/README.md before enabling on a
+# small VPS. Skipped with a warning on openSUSE (not packaged there).
+# (Replaces Snort, which no supported release packages any more.)
+suricata_enabled: false
 psad_enabled: true # Skipped automatically on RHEL/SUSE
 samhain_enabled: true # Skipped automatically on RHEL/SUSE
 
 # --- fail2ban ----------------------------------------------------------------
+# Queue ban events and email them as a digest (false: bans are only logged).
+fail2ban_send_email: true
 fail2ban_bantime: 86400 # Ban duration in seconds (24 hours)
 fail2ban_maxretry: 5 # Failed attempts within findtime before ban
 fail2ban_findtime: 600 # Sliding window in seconds (10 minutes)
@@ -336,10 +344,26 @@ fail2ban_findtime: 600 # Sliding window in seconds (10 minutes)
 # rather than sending one email per ban event during bot surges.
 fail2ban_digest_interval_minutes: 15
 
-# --- Snort -------------------------------------------------------------------
-# Interface to monitor. Leave blank to auto-detect from
-# ansible_default_ipv4.interface. Override for multi-interface servers.
-snort_interface: ""
+# --- Suricata (only when suricata_enabled: true) ---------------------------
+# Interface to monitor. Leave blank to auto-detect the interface of the
+# default route. Override for multi-interface servers.
+suricata_interface: ""
+
+# AF_PACKET capture threads. 1 handles a few hundred Mbit/s; raise it (up to
+# the number of cores) only if suricata.log reports kernel packet drops.
+suricata_af_packet_threads: 1
+
+# Email digest: only alerts at priority 1..N are mailed (1 = most severe;
+# priority comes from each rule's classtype). 2 covers attacks, exploits and
+# malware; 3 adds a lot of policy/informational noise. Every alert is still
+# logged to /var/log/suricata and syslog. The same threshold limits the
+# webhook notifications.
+suricata_email_max_priority: 2
+suricata_digest_interval_minutes: 15
+
+# Rule IDs (sids) to keep disabled across rule updates — for rules that keep
+# firing on legitimate traffic. Example: [2013028, 2210044]
+suricata_disabled_sids: []
 
 # --- PSAD --------------------------------------------------------------------
 # Danger level that triggers automatic IP blocking (1–5).
@@ -354,8 +378,16 @@ psad_email_alert_danger_level: 4
 psad_block_timeout: 86400
 
 # --- Samhain -----------------------------------------------------------------
+# Email a digest of Samhain events through the mail relay (samhain-digest
+# timer). Samhain's own built-in mailer is always off: it talks SMTP straight
+# to the recipient's port 25, bypassing the relay, and is blocked on most
+# clouds. false = events are only logged (file + syslog local4).
 samhain_email_alerts: true
-samhain_email_severity: 4 # 0–9; 4 catches violations without flooding inboxes
+# Lowest severity that is emailed — a Samhain severity NAME (numbers are not
+# valid): debug, info, notice, warn, mark, err, crit, alert. "crit" = changed,
+# added or removed monitored files and Samhain start/stop.
+samhain_email_severity: crit
+samhain_digest_interval_minutes: 15
 
 # =============================================================================
 # CrowdSec — collaborative intrusion prevention
@@ -762,7 +794,8 @@ log_rotate_keep: 52 # 52 weekly rotations = 1 year (satisfies PCI-DSS 10.7)
 # roles/logging/templates/syslog-ng-remote.conf.j2 if you add facilities.
 #   auth/authpriv = SSH, sudo, PAM | kern = iptables DROPs
 #   local6 = auditd via audisp-syslog | local4 = Samhain HIDS
-syslog_remote_facilities: "auth,authpriv.*;kern.*;daemon.warn;daemon.err;local6.*;local4.*"
+#   local5 = Suricata IDS alerts
+syslog_remote_facilities: "auth,authpriv.*;kern.*;daemon.warn;daemon.err;local6.*;local4.*;local5.*"
 
 # Mutual TLS: this host presents a client certificate to the remote server.
 # Requires vault_syslog_client_cert and vault_syslog_client_key in vault/secrets.yml .

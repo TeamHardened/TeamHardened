@@ -25,7 +25,7 @@ Rotation parameters: **weekly**, **52 rotations** (one year), **compress** + **d
 
 ### 2. Remote syslog forwarding (`tasks/remote_syslog.yml`)
 
-When `syslog_remote_host` is set, installs the rsyslog GnuTLS driver and deploys `/etc/rsyslog.d/99-remote.conf`. Only security-relevant syslog facilities are forwarded (auth, kern, daemon.warn/err, local6). Messages are encrypted with TLS; the CA certificate you provide is used to verify the server. If the server is unreachable, rsyslog queues messages to a disk queue and replays them when connectivity returns.
+When `syslog_remote_host` is set, installs the rsyslog GnuTLS driver and deploys `/etc/rsyslog.d/99-remote.conf`. Only security-relevant syslog facilities are forwarded (auth, kern, daemon.warn/err, local6 for auditd, local4 for Samhain, local5 for Suricata). Messages are encrypted with TLS; the CA certificate you provide is used to verify the server. If the server is unreachable, rsyslog queues messages to a disk queue and replays them when connectivity returns.
 
 Mutual TLS is available (set `syslog_mtls_enabled: true`) for environments where the log collector authenticates clients by certificate.
 
@@ -44,7 +44,7 @@ Mutual TLS is available (set `syslog_mtls_enabled: true`) for environments where
 | `log_rotate_keep` | `52` | Number of rotated archives to keep |
 | `syslog_remote_host` | `""` | Hostname/IP of remote log server; leave blank to disable forwarding |
 | `syslog_remote_port` | `6514` | TLS syslog port (IANA standard, RFC 5425) |
-| `syslog_remote_facilities` | `auth,authpriv.*;kern.*;daemon.warn;daemon.err;local6.*` | rsyslog facility selector for forwarded messages |
+| `syslog_remote_facilities` | `auth,authpriv.*;kern.*;daemon.warn;daemon.err;local6.*;local4.*;local5.*` | rsyslog facility selector for forwarded messages |
 | `syslog_mtls_enabled` | `false` | Enable mutual TLS (client cert required) |
 | `syslog_queue_dir` | `/var/spool/rsyslog` | Disk queue directory for queued messages |
 | `syslog_queue_max_mb` | `256` | Maximum disk queue size in MiB |

@@ -5,253 +5,137 @@
 # Samhain HIDS configuration for {{ server_hostname }}.
 #
 # How Samhain works:
-#   On first run (`samhain -t init`), Samhain walks every directory listed in
-#   the [ReadOnly], [LogFiles], [Attributes], and similar sections, computing
-#   SHA-256 hashes and recording inode metadata (uid, gid, permissions, mtime,
-#   ctime, size, link count) for each file. This is the baseline database.
+#   `samhain -t init` walks every path listed below and records a
+#   cryptographic checksum plus metadata (owner, group, permissions, size,
+#   link count, ...) for each file: the baseline database. The daemon then
+#   re-checks those paths on a schedule and logs every difference — changed
+#   content, new or deleted files, changed permissions — as an event with a
+#   severity.
 #
-#   On subsequent runs (daemon mode), Samhain periodically re-walks those
-#   paths and compares the current state against the baseline. Any discrepancy
-#   — a changed hash, new file, deleted file, changed permissions — generates
-#   an event at the configured severity level. High-severity events trigger
-#   email alerts via the [Mail] section below.
+# Severities, lowest to highest (the names below are the only values Samhain
+# accepts — it rejects numbers):
+#   debug < info < notice < warn < mark < err < crit < alert   (none = off)
 #
-# Severity levels (0 = lowest / most verbose, 9 = highest / critical only):
-#   0–3  DEBUG / INFO — used for very low-level tracing (not emailed)
-#   4    WARN  — policy violations (e.g. file modified unexpectedly) — DEFAULT email threshold
-#   5    NOTICE
-#   6    ERROR
-#   7    CRIT  — critical system file changes
-#   8    ALERT
-#   9    EMERG
+# Syntax notes (Samhain is strict and silently ignores what it does not
+# understand, which disables monitoring without an error):
+#   * comments must be on their own line — text after a path becomes part of
+#     the path;
+#   * "dir=/path" recurses with the default depth; "dir=N/path" limits it.
+#
+# Only paths that existed when Ansible last ran are listed (a missing path
+# would raise a "missing file" event on every check). Re-run the playbook
+# after adding software that creates new monitored directories.
 
 # =============================================================================
-# [Log] — severity routing for different output channels
+# [Log] — where events go, by severity
 # =============================================================================
 [Log]
 
-# MailSeverity: only send email for events at this severity or above.
-# Default {{ samhain_email_severity }} (WARN) catches unexpected file modifications
-# without flooding the inbox with routine INFO events. Raise to 7 (CRIT) if
-# you only want email for changes to critical system binaries.
-MailSeverity={{ samhain_email_severity }}
+# Samhain's built-in mailer is OFF. It speaks SMTP directly to the
+# recipient's mail server on port 25, bypassing the authenticated TLS relay
+# (mail_relay role); most cloud networks block that port, so mail would be
+# lost. samhain-digest.timer emails events of severity
+# {{ samhain_email_severity }} and above from the log file instead.
+MailSeverity=none
 
-# Log everything at severity 0+ to the Samhain log file for forensic purposes.
-# Even INFO events are useful post-incident to reconstruct what changed and when.
-LogSeverity=0
+# Everything from info upwards goes to the signed log file
+# ({{ ids_samhain_log_path }}) — the forensic record and the digest's source.
+LogSeverity=info
 
-# Write errors and above to syslog. Using LOG_LOCAL4 ensures these messages
-# flow through the logging role's rsyslog configuration.
-SyslogSeverity=4
+# warn and above also go to syslog (facility local4, see [Misc]), which the
+# logging role forwards to the remote collector: an attacker who wipes the
+# local log cannot erase copies already sent off-host.
+SyslogSeverity=warn
 
-# Print errors and above to stdout/stderr (captured by systemd journal).
-PrintSeverity=4
-
-# =============================================================================
-# [Mail] — email alert configuration
-# =============================================================================
-[Mail]
-
-{% if samhain_email_alerts | bool %}
-# Destination for email alerts.
-#
-# LIMITATION: Samhain has its own built-in SMTP client and cannot hand mail
-# to /usr/sbin/sendmail. The mail relay (Postfix, mail_relay role)
-# deliberately runs no SMTP listener, so Samhain cannot use it: without a
-# SetMailRelay it tries to deliver straight to the recipient domain's MX on
-# port 25, which most providers and cloud networks block. Treat Samhain's
-# email as best-effort; its events also go to syslog (SyslogSeverity above),
-# which the webhook role and remote syslog forward reliably.
-MailAddress={{ alert_email }}
-
-# From address for Samhain alert emails.
-Sender={{ from_email }}
-
-# Email subject for Samhain alerts. The subject prefix makes filters easy:
-#   "{{ alert_email_subject_prefix }}" matches all alerts from this server.
-MailSubject={{ alert_email_subject_prefix }} Samhain HIDS alert on {{ server_hostname }}
-
-# Group up to 512 characters of alert text into each email. Larger values
-# mean fewer emails for bursty events; smaller values get alerts out faster.
-MailAliasSize=512
-
-# Delimiters in the email body — makes it easy to identify the start/end of
-# a Samhain report when parsing emails programmatically.
-MailHeader=---BEGIN SAMHAIN REPORT---
-MailTrailer=---END SAMHAIN REPORT---
-{% else %}
-# Email alerts are disabled (samhain_email_alerts is false).
-# Events are still logged to file and syslog.
-# MailAddress=
-{% endif %}
+# The daemon has no terminal; nothing to print.
+PrintSeverity=none
 
 # =============================================================================
-# [Database] — baseline database location
+# [EventSeverity] — how serious each kind of change is
 # =============================================================================
-[Database]
+[EventSeverity]
 
-# Path to the baseline database file. Samhain reads this on startup and writes
-# it during `samhain -t init`. Mode 0700 on the parent directory prevents
-# unprivileged users from reading or tampering with the database.
-#
-# IMPORTANT: if the database file is compromised (attacker modifies it to match
-# their changes), Samhain will not detect the intrusion. Keep this path on a
-# read-only mount or verify its hash manually after any suspicious event.
-SetFilename={{ ids_samhain_db_path }}
+# Any change to a fully monitored path (binaries, libraries, boot files,
+# account and authentication config) is critical.
+SeverityReadOnly=crit
+# Ownership/permission change under a metadata-only path.
+SeverityAttributes=crit
+# A log file shrinking or being replaced. Rotation does exactly that every
+# week, so this is logged but kept below the default email threshold.
+SeverityGrowingLogs=warn
+# A monitored file or directory that disappeared or appeared.
+SeverityFiles=crit
+SeverityDirs=crit
+# Filenames with control characters or other oddities (often used to hide
+# files from ls).
+SeverityNames=warn
 
 # =============================================================================
-# [Misc] — operational settings
+# [Misc] — daemon behaviour
 # =============================================================================
 [Misc]
 
-# Run as a persistent background daemon so checks run on schedule.
-# systemd manages the process lifecycle (start/stop/restart/watchdog).
+# Run as a background daemon; systemd starts and stops it.
 Daemon=yes
 
-# How often Samhain re-checks monitored files (seconds).
-# 600 seconds (10 minutes) provides timely detection without high I/O load.
-# Lower to 300 on high-security systems; raise to 3600 on I/O-constrained hosts.
-SetFilecheckTime=600
+# Baseline database. Its directory is root-only (0700): reading the database
+# tells an attacker exactly what is watched. If you suspect tampering,
+# compare it against an offline copy.
+SetDatabasePath={{ ids_samhain_db_path }}
 
-# Lock file prevents multiple Samhain instances from running simultaneously.
-LockPath=/var/run/samhain.pid
+# Re-check every hour. Each check re-hashes every monitored file (all of
+# /usr/lib included), so a shorter interval costs noticeable disk I/O on
+# small servers; an hour still catches tampering on the same day.
+SetFilecheckTime=3600
 
-# Syslog facility for Samhain's own log messages (severity routing is controlled
-# by SyslogSeverity above). LOG_LOCAL4 is used because:
-#   1. It is not used by any other tool in this playbook (local6 is auditd).
-#   2. The logging role includes local4.* in syslog_remote_facilities by default,
-#      so Samhain events are automatically forwarded to the remote log collector.
-#   3. Using a dedicated facility makes it easy to filter Samhain events in
-#      rsyslog, Graylog, or a SIEM without matching on application name.
+{% if ids_samhain_trusted_users | length > 0 %}
+# /var/log is group-writable by {{ ids_samhain_trusted_users | join(', ') }} on this distribution. Samhain only
+# writes its log into directories that trusted accounts alone can modify, so
+# that account must be trusted or no log file is written at all.
+TrustedUser={{ ids_samhain_trusted_users | join(',') }}
+
+{% endif %}
+# Syslog facility. local4 is used by nothing else in this playbook (auditd
+# uses local6, Suricata local5), so Samhain events are easy to filter in a
+# SIEM, and the logging role forwards local4 off-host.
 SyslogFacility=LOG_LOCAL4
 
 # =============================================================================
-# [ReadOnly] — critical directories monitored with full integrity checking
+# [ReadOnly] — full integrity checking: content checksum and all metadata
 #
-# "ReadOnly" means: check everything — hash, inode metadata, link count,
-# permissions, ownership. Any change to any of these attributes triggers an alert.
-#
-# dir=-1/path means: recurse into all subdirectories.
-# dir=0/path  means: check only the top-level directory, not subdirectories.
-#
-# Threat model: attackers who gain code execution commonly replace system
-# binaries with trojanised versions (/bin/ls, /usr/bin/sudo), add backdoor
-# users (/etc/passwd), or modify PAM configuration to accept any password.
-# Monitoring these paths with full integrity checking catches all such modifications.
+# Threat: after gaining code execution, attackers replace binaries with
+# trojaned versions (/usr/bin/sudo, sshd), add backdoor accounts
+# (/etc/passwd), plant shared-library hooks, or loosen PAM/SSH config.
 # =============================================================================
 [ReadOnly]
-
-# System binary directories — the most common target for binary replacement.
-# An attacker who replaces /bin/ls or /usr/bin/find gains persistent visibility
-# without obvious new files appearing in the directory listing.
-dir=-1/bin
-dir=-1/sbin
-dir=-1/usr/bin
-dir=-1/usr/sbin
-
-# Shared libraries — replacing a shared library (e.g. libc.so) is more covert
-# than replacing a binary because the same library is loaded by many programs.
-# A backdoored libc can intercept system calls from any process.
-dir=-1/lib
-dir=-1/lib64
-dir=-1/usr/lib
-dir=-1/usr/lib64
-
-# Boot loader and kernel — tampering here survives reinstallation of the OS.
-# A modified initramfs, GRUB configuration, or kernel gives an attacker
-# persistence that cannot be removed without physical access.
-dir=-1/boot
-
-# Critical configuration files — the most common post-intrusion modification.
-file=/etc/passwd        # User accounts — new accounts are backdoors
-file=/etc/shadow        # Password hashes — modification enables any password
-file=/etc/group         # Group membership — adding to sudo/wheel escalates
-file=/etc/gshadow       # Group shadows
-file=/etc/sudoers       # Sudo policy — modification grants unlimited privilege
-dir=-1/etc/sudoers.d   # Drop-in sudo rules
-dir=-1/etc/pam.d       # PAM configuration — modification bypasses authentication
-dir=-1/etc/ssh          # SSH daemon config and host keys
-
-# MAC configuration — tampering with AppArmor or SELinux policy can disable
-# mandatory access controls entirely, removing a key defence layer.
-dir=-1/etc/apparmor.d
-dir=-1/etc/selinux
+{% for path in ids_samhain_readonly_dirs %}
+dir={{ path }}
+{% endfor %}
+{% for path in ids_samhain_readonly_files %}
+file={{ path }}
+{% endfor %}
 
 # =============================================================================
-# [Attributes] — directories monitored for attribute changes only
+# [Attributes] — owner, group and permissions only (not content)
 #
-# "Attributes" checks: uid, gid, permissions, inode, ctime — but NOT the file
-# content hash. Appropriate for directories where content is expected to change
-# (config files being edited) but permission/ownership changes are suspicious.
+# For trees whose content changes during normal administration but whose
+# permissions should not: a world-writable file in /etc, or a unit file in
+# /etc/systemd/system made writable, is a privilege-escalation path. New and
+# deleted files are reported here too (e.g. a new systemd unit planted for
+# persistence).
 # =============================================================================
 [Attributes]
-
-# /etc — broad attribute monitoring. Content changes in most /etc files are
-# expected during normal administration; we use ReadOnly above for the most
-# critical ones and Attributes for the rest.
-dir=-1/etc
-
-# systemd unit directory — a new or modified systemd unit can establish
-# persistence (a backdoor that starts at boot). Attribute changes (permissions
-# changed to make a unit executable) are also suspicious.
-dir=-1/etc/systemd/system
-dir=-1/usr/lib/systemd/system
-
-# Local binaries — system administrators may install tools here. Monitoring
-# catches unexpected additions (attacker plants a binary in PATH).
-dir=-1/usr/local/sbin
-dir=-1/usr/local/bin
+{% for path in ids_samhain_attribute_dirs %}
+dir={{ path }}
+{% endfor %}
 
 # =============================================================================
-# [GrowingLogFiles] — log files that grow normally
+# [GrowingLogFiles] — logs that may only grow
 #
-# These files are expected to change content (new lines appended) but should
-# not change permissions, ownership, or decrease in size. Samhain checks only
-# metadata and size direction (growing only). A truncated log file is suspicious
-# — it may indicate log tampering to cover an attacker's tracks.
+# A log that suddenly shrinks outside rotation is a sign of someone erasing
+# their traces.
 # =============================================================================
 [GrowingLogFiles]
-
-# Authentication log — SSH logins, sudo, PAM events.
-file={{ ids_fail2ban_auth_log }}
-
-# Audit log — kernel audit records from auditd.
-file=/var/log/audit/audit.log
-
-# Fail2ban log — ban/unban events.
-file=/var/log/fail2ban.log
-
-# =============================================================================
-# [Ignore] — directories excluded from all checks
-#
-# These directories change constantly during normal operation. Monitoring them
-# would generate thousands of false-positive alerts, burying real detections
-# in noise. Exclude them explicitly.
-# =============================================================================
-[Ignore]
-
-# Virtual filesystems — content reflects live kernel state, not disk files.
-# These cannot and should not be monitored.
-dir=/proc
-dir=/sys
-dir=/dev
-
-# Runtime state — PID files, sockets, lock files. Ephemeral by design.
-dir=/run
-dir=/var/run
-
-# Temporary directories — world-writable, change constantly.
-dir=/tmp
-dir=/var/tmp
-
-# Package manager cache — changes on every package update.
-dir=/var/cache
-
-# Container data — Docker layer store changes with every container lifecycle
-# event. Container integrity is the responsibility of the image registry,
-# not the host HIDS.
-dir=/var/lib/docker
-
-# Samhain's own data directory — contains the baseline database. Samhain
-# updates this file itself; self-monitoring would create spurious alerts.
-dir={{ ids_samhain_db_dir }}
+{% for path in ids_samhain_growing_logs %}
+file={{ path }}
+{% endfor %}

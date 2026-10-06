@@ -1,0 +1,13 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: ids | Template: samhain-digest.service.j2
+[Unit]
+Description=Samhain integrity digest — email new events via the mail relay
+# sendmail only queues the message with Postfix; no ordering needed.
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/samhain-digest.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=samhain-digest

@@ -111,13 +111,19 @@ destination d_remote_syslog {
 #   daemon.warning+ — Service warnings and errors; surfaces configuration
 #                    problems and resource exhaustion before they escalate.
 #   local6         — auditd via audisp-syslog (all syscall audit events).
+#   local4         — Samhain host integrity events (ids role; all of local4 is forwarded — the severity threshold is set in samhainrc).
+#   local5         — Suricata network IDS alerts (ids role, one JSON line
+#                    per alert; only present when suricata_enabled).
+# Keep syslog_remote_facilities in group_vars/all/advanced.yml in step.
 # =============================================================================
 
 filter f_remote_forward {
     facility(auth, authpriv)
     or facility(kern)
     or (facility(daemon) and level(warning..emerg))
-    or facility(local6);
+    or facility(local6)
+    or facility(local4)
+    or facility(local5);
 };
 
 # =============================================================================

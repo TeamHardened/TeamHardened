@@ -1,0 +1,82 @@
+---
+# =============================================================================
+# Internal constants for the ids role that are the same on every supported
+# distribution. Nothing here is meant to be changed by operators — the
+# user-facing settings live in group_vars/all/ (features.yml, advanced.yml).
+# OS-specific values (package names, binary paths, availability flags) are in
+# vars/<os_family>.yml .
+# =============================================================================
+
+# --- Suricata ----------------------------------------------------------------
+ids_suricata_service: suricata
+ids_suricata_user: suricata
+ids_suricata_group: suricata
+ids_suricata_conf_dir: /etc/suricata
+ids_suricata_conf_path: /etc/suricata/suricata.yaml
+# Operator-maintained rules; created once, never overwritten.
+ids_suricata_local_rules_path: /etc/suricata/rules/local.rules
+# Rule IDs to switch off (rendered from suricata_disabled_sids).
+ids_suricata_disable_conf_path: /etc/suricata/disable.conf
+# Written by suricata-update: suricata.rules + classification.config .
+ids_suricata_data_dir: /var/lib/suricata
+ids_suricata_rules_dir: /var/lib/suricata/rules
+ids_suricata_classification_file: /var/lib/suricata/rules/classification.config
+# Scratch log directory for `suricata -T` runs (config validation), so test
+# runs never create root-owned files in the live log directory.
+ids_suricata_configtest_dir: /var/lib/suricata/configtest
+ids_suricata_log_dir: /var/log/suricata
+# Program name and facility of the per-alert syslog lines. local5 is
+# Suricata's own default and is unused by every other tool in this playbook;
+# the logging role forwards it to the remote collector.
+ids_suricata_syslog_identity: suricata
+ids_suricata_syslog_facility: local5
+# Digest state (byte offset into fast.log already reported).
+ids_suricata_digest_state: /var/lib/suricata-alert-digest/state
+
+# --- Samhain digest ----------------------------------------------------------
+# Samhain's own log file (compiled-in default of the Debian/Ubuntu package).
+# Samhain signs every entry (the hex line after it), so tampering with the
+# file is detectable: `samhain -L /var/log/samhain/samhain.log` verifies it.
+ids_samhain_log_path: /var/log/samhain/samhain.log
+ids_samhain_digest_state: /var/lib/samhain-digest/state
+
+# Candidate paths for samhain.rc.j2. tasks/samhain.yml keeps only those that
+# exist on the host (and skips directories that are symlinks, such as /bin on
+# merged-/usr systems).
+ids_samhain_candidate_readonly_dirs:
+  # System binaries and libraries — the usual target for trojaned
+  # replacements and shared-library hooks.
+  - /bin
+  - /sbin
+  - /lib
+  - /lib64
+  - /usr/bin
+  - /usr/sbin
+  - /usr/lib
+  - /usr/lib64
+  - /usr/local/bin
+  - /usr/local/sbin
+  # Boot loader, kernel and initramfs — tampering here survives reinstalling
+  # packages.
+  - /boot
+  # Authentication and privilege configuration.
+  - /etc/sudoers.d
+  - /etc/pam.d
+  - /etc/ssh
+  # MAC policy — tampering can switch off a whole defence layer.
+  - /etc/apparmor.d
+  - /etc/selinux
+ids_samhain_candidate_readonly_files:
+  - /etc/passwd
+  - /etc/shadow
+  - /etc/group
+  - /etc/gshadow
+  - /etc/sudoers
+ids_samhain_candidate_attribute_dirs:
+  - /etc
+  - /etc/systemd/system
+ids_samhain_candidate_growing_logs:
+  - /var/log/auth.log
+  - /var/log/secure
+  - /var/log/audit/audit.log
+  - /var/log/fail2ban.log

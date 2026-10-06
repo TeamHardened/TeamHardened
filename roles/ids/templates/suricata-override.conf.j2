@@ -1,0 +1,65 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: ids | Template: suricata-override.conf.j2
+# Deployed to: /etc/systemd/system/suricata.service.d/override.conf
+#
+# Replaces the package's start command with one that is the same on every
+# distribution, and adds privilege dropping and sandboxing. Package updates
+# to the base unit still apply; only the settings below are overridden.
+#
+# Inspect the effective unit with: systemctl cat suricata
+
+[Unit]
+# Start once the network is configured, so the capture interface exists.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Run in the foreground (no -D/pid file): systemd tracks the process itself.
+# The packages disagree here (forking + pid file on Debian/Ubuntu, a
+# sysconfig OPTIONS variable on EL), so all of it is reset first.
+Type=simple
+PIDFile=
+EnvironmentFile=
+ExecStartPre=
+ExecStart=
+# --af-packet={{ ids_suricata_iface }} : passive capture on the monitored interface (IDS).
+# --user/--group : drop root right after opening the capture socket. Suricata
+#   parses attacker-controlled bytes; a parser bug would then yield an
+#   unprivileged account, not root. The capture capabilities are retained.
+ExecStart={{ ids_suricata_bin }} -c {{ ids_suricata_conf_path }} --af-packet={{ ids_suricata_iface }} --user {{ ids_suricata_user }} --group {{ ids_suricata_group }}
+# SIGUSR2 = reload the rule set in place, without stopping inspection.
+# (The packages use suricatasc, which needs the control socket that is
+# disabled in suricata.yaml.)
+ExecReload=
+ExecReload=/bin/kill -USR2 $MAINPID
+ExecStop=
+Restart=on-failure
+RestartSec=30
+
+# New log files readable by root and the suricata group only — they contain
+# IP addresses, host names and URLs.
+UMask=0027
+
+# --- Sandboxing ---------------------------------------------------------------
+# Neither Debian/Ubuntu (AppArmor) nor Rocky/Alma (SELinux) ship a MAC
+# policy for Suricata — it runs unconfined (bin_t → unconfined_service_t on
+# EL). These systemd restrictions are the confinement it gets:
+# Cannot gain privileges via setuid binaries after the drop.
+NoNewPrivileges=yes
+# /usr, /boot, /efi and /etc are read-only for the service.
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+# Only the socket types Suricata uses: packet capture, netlink (interface
+# setup), unix (syslog) and IP (interface ioctls such as reading the MTU go
+# through an IP socket; Suricata opens no network connections).
+RestrictAddressFamilies=AF_PACKET AF_NETLINK AF_UNIX AF_INET AF_INET6

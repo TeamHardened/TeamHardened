@@ -1,0 +1,13 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: ids | Template: suricata-alert-digest.timer.j2
+[Unit]
+Description=Suricata IDS alert digest timer
+
+[Timer]
+# One email per interval at most, however many alerts fire. Shorter means
+# faster notice of an attack; longer means fewer emails during a surge.
+OnBootSec={{ suricata_digest_interval_minutes }}min
+OnUnitActiveSec={{ suricata_digest_interval_minutes }}min
+
+[Install]
+WantedBy=timers.target

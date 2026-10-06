@@ -10,21 +10,15 @@ ids_fail2ban_service: fail2ban
 # On Debian/Ubuntu, PAM, SSH, and sudo events are written here.
 ids_fail2ban_auth_log: /var/log/auth.log
 
-# --- Snort -------------------------------------------------------------------
-# Snort 2 is NO LONGER PACKAGED on Debian 13 "Trixie" or Ubuntu 26.04: it was
-# removed from Debian (unmaintained upstream 2.x branch; Snort 3 was never
-# packaged), and Ubuntu inherits Debian's archive. There is no drop-in
-# replacement under the same configuration, so the snort tasks are skipped
-# with a warning rather than failing the play. Suricata (in both archives) is
-# the closest maintained network IDS, but it has its own config and rule
-# format — switching is a design decision, not a package rename.
-ids_snort_package: snort
-ids_snort_service: snort
-ids_snort_conf_dir: /etc/snort
-ids_snort_conf_path: /etc/snort/snort.conf
-ids_snort_rules_dir: /etc/snort/rules
-ids_snort_log_dir: /var/log/snort
-ids_snort_available: false # Removed from Debian 13 / Ubuntu 26.04 archives
+# --- Suricata ----------------------------------------------------------------
+# Suricata is in Debian 13 main (7.0.x) and Ubuntu 26.04 universe (8.0.x).
+# suricata-update (the rule downloader) is a separate package here.
+ids_suricata_packages:
+  - suricata
+  - suricata-update
+ids_suricata_bin: /usr/bin/suricata
+ids_suricata_update_bin: /usr/bin/suricata-update
+ids_suricata_available: true
 
 # --- PSAD --------------------------------------------------------------------
 ids_psad_package: psad

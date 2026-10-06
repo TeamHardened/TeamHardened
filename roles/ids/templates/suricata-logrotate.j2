@@ -1,0 +1,30 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: ids | Template: suricata-logrotate.j2
+# Deployed to: /etc/logrotate.d/suricata (replaces the package's file at the
+# same path, so these logs are never matched by two stanzas).
+#
+# Retention follows the logging role ({{ log_rotate_frequency }},
+# {{ log_rotate_keep }} rotations). maxsize additionally rotates a log early
+# when it passes 100 MB, so an alert storm cannot fill the disk between
+# scheduled rotations (logrotate itself runs daily).
+#
+# delaycompress keeps the newest rotated file (fast.log.1) uncompressed:
+# suricata-alert-digest.sh reads the end of it after a rotation so no alert
+# is skipped.
+
+{{ ids_suricata_log_dir }}/*.log {{ ids_suricata_log_dir }}/*.json {
+    {{ log_rotate_frequency }}
+    rotate {{ log_rotate_keep }}
+    maxsize 100M
+    missingok
+    notifempty
+    compress
+    delaycompress
+    sharedscripts
+    create 0640 {{ ids_suricata_user }} {{ ids_suricata_group }}
+    postrotate
+        # SIGHUP makes Suricata close and reopen its log files, so it writes
+        # into the new files instead of the renamed ones.
+        /usr/bin/systemctl kill -s HUP {{ ids_suricata_service }}.service 2>/dev/null || true
+    endscript
+}

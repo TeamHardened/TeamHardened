@@ -1,0 +1,397 @@
+---
+# =============================================================================
+# Suricata — network intrusion detection (passive IDS)
+#
+# Suricata inspects a copy of every packet on the monitored interface and
+# matches it against a rule set of known attack signatures (Emerging Threats
+# Open). It detects what log-based tools cannot see: exploit payloads against
+# services, malware command-and-control callbacks from this host, scanning
+# tools' fingerprints, and protocol anomalies.
+#
+# Mode: passive IDS — alert only, never block. See suricata.yaml.j2 for why
+# an inline IPS is not the default.
+#
+# Flow of an alert:
+#   packet → Suricata → fast.log + eve.json (/var/log/suricata)
+#                     → syslog (program "suricata", facility local5)
+#                         → remote collector (logging role)
+#                         → webhook (webhook role, aggregated)
+#                     → suricata-alert-digest.timer → email via mail_relay
+#
+# Rule updates: suricata-rules-update.timer (daily) downloads ET Open with
+# suricata-update, validates the result with `suricata -T`, and only then
+# tells the running engine to reload. A bad rule set is rolled back and
+# reported; the engine keeps running on the previous rules.
+#
+# Note: ids_suricata_available is set per-distribution in vars/*.yml. This
+# file is only included when it is true (Debian, Ubuntu, Rocky/Alma).
+# =============================================================================
+
+# --- Package -----------------------------------------------------------------
+
+# Suricata on Rocky/Alma comes from EPEL. epel-release is installed from the
+# distribution's own signed "extras" repository and carries the EPEL GPG key;
+# dnf then verifies every EPEL package against it (gpgcheck=1). The firewall
+# role installs it too — repeating it here keeps this role self-contained.
+- name: Enable EPEL repository (required for Suricata on RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: epel-release
+    state: present
+  when: ansible_os_family == 'RedHat'
+
+- name: Install Suricata and suricata-update
+  ansible.builtin.package:
+    name: "{{ ids_suricata_packages }}"
+    state: present
+
+# --- Settings derived from facts ---------------------------------------------
+
+# HOME_NET decides which traffic counts as "ours". Default (suricata_home_net
+# empty): the private RFC 1918 / ULA ranges plus every address this host
+# has, so its public IP is covered even when it is not in a private range.
+# Operators can pin it to an explicit list/CIDR string instead.
+- name: Work out Suricata HOME_NET and the monitored interface
+  ansible.builtin.set_fact:
+    ids_suricata_home_net: >-
+      {{ (suricata_home_net if suricata_home_net is not string
+          else suricata_home_net.split(',')) | map('trim') | select | list
+         if (suricata_home_net | default('') | length > 0)
+         else (['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7']
+               + (ansible_all_ipv4_addresses | default([])
+                  | reject('match', '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.)')
+                  | map('regex_replace', '$', '/32') | list)
+               + (ansible_all_ipv6_addresses | default([])
+                  | reject('match', '^(fe80:|f[cd][0-9a-f]{2}:|::1$)')
+                  | map('regex_replace', '$', '/128') | list)) }}
+    # The interface carrying the default route sees all internet-facing
+    # traffic. Watching the wrong interface means silence, not errors.
+    ids_suricata_iface: >-
+      {{ suricata_interface if suricata_interface | default('') | length > 0
+         else (ansible_default_ipv4.interface
+               | default(ansible_default_ipv6.interface | default(''))) }}
+
+- name: Check that a network interface to monitor was found
+  ansible.builtin.assert:
+    that:
+      - ids_suricata_iface | length > 0
+      - ids_suricata_iface in ansible_interfaces
+    fail_msg: >-
+      Suricata needs a network interface to watch, but
+      "{{ ids_suricata_iface }}" is empty or does not exist on this host
+      (interfaces: {{ ansible_interfaces | join(', ') }}). Set
+      suricata_interface in group_vars/all/advanced.yml .
+    quiet: true
+
+# --- Account and directories -------------------------------------------------
+
+# Suricata starts as root only to open the capture socket, then switches to
+# this account (--user/--group in the systemd override). The EL package
+# creates it; the Debian/Ubuntu packages run Suricata as root and do not.
+- name: Create the suricata system group
+  ansible.builtin.group:
+    name: "{{ ids_suricata_group }}"
+    system: true
+
+- name: Create the suricata system user
+  ansible.builtin.user:
+    name: "{{ ids_suricata_user }}"
+    group: "{{ ids_suricata_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ ids_suricata_data_dir }}"
+    create_home: false
+
+# Rules are written by root (suricata-update) and only read by the engine:
+# root-owned, group suricata, no access for anyone else.
+- name: Create Suricata rule and data directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: "{{ ids_suricata_group }}"
+    mode: "0750"
+  loop:
+    - "{{ ids_suricata_data_dir }}"
+    - "{{ ids_suricata_rules_dir }}"
+
+# Suricata 8 caches compiled rule groups here to speed up restarts; the
+# engine writes it after dropping root, so the account must own it.
+- name: Create Suricata cache directory
+  ansible.builtin.file:
+    path: "{{ ids_suricata_data_dir }}/cache"
+    state: directory
+    owner: "{{ ids_suricata_user }}"
+    group: "{{ ids_suricata_group }}"
+    mode: "0750"
+
+- name: Create Suricata config-test scratch directory
+  ansible.builtin.file:
+    path: "{{ ids_suricata_configtest_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# Logs hold IP addresses, host names and URLs seen on the wire — personal
+# data in many jurisdictions. Writable by the engine, unreadable for others.
+- name: Create Suricata log directory
+  ansible.builtin.file:
+    path: "{{ ids_suricata_log_dir }}"
+    state: directory
+    owner: "{{ ids_suricata_user }}"
+    group: "{{ ids_suricata_group }}"
+    mode: "0750"
+
+# --- Rule inputs ---------------------------------------------------------------
+
+# Operators add site-specific rules here; never overwritten once it exists.
+- name: Create the Suricata local rules file
+  ansible.builtin.copy:
+    dest: "{{ ids_suricata_local_rules_path }}"
+    content: |
+      # Suricata local rules — site-specific detection rules.
+      # Loaded after the Emerging Threats rules; never overwritten by Ansible
+      # or by the daily rule update. Use sids 9000000–9999999 (reserved for
+      # local use). After editing, validate and reload:
+      #   sudo /usr/local/sbin/suricata-rules-update.sh --reload-only
+      # Example — alert on any connection attempt to a port nothing listens on:
+      #   alert tcp $EXTERNAL_NET any -> $HOME_NET 23 (msg:"LOCAL telnet probe"; flow:to_server; flags:S; sid:9000100; rev:1;)
+    owner: root
+    group: "{{ ids_suricata_group }}"
+    mode: "0640"
+    force: false
+
+# suricata-update applies this list on every run: these rule IDs stay
+# disabled even when the rule set is re-downloaded. Use it to silence a rule
+# that keeps firing on legitimate traffic, instead of editing rule files.
+- name: Deploy the Suricata disabled-rules list
+  ansible.builtin.template:
+    src: suricata-disable.conf.j2
+    dest: "{{ ids_suricata_disable_conf_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+# The engine refuses to start (and `suricata -T` fails) when a listed rule
+# file is missing. Until the first download succeeds an empty rule file
+# stands in; the engine then runs with local.rules only.
+- name: Create an empty placeholder rule file if none exists yet
+  ansible.builtin.copy:
+    dest: "{{ ids_suricata_rules_dir }}/suricata.rules"
+    content: ""
+    owner: root
+    group: "{{ ids_suricata_group }}"
+    mode: "0640"
+    force: false
+
+# classification.config maps rule classtypes to priorities. suricata-update
+# replaces this copy with the rule set's own; the package copy seeds it.
+- name: Seed classification.config next to the rules
+  ansible.builtin.copy:
+    src: "{{ ids_suricata_conf_dir }}/classification.config"
+    dest: "{{ ids_suricata_classification_file }}"
+    remote_src: true
+    owner: root
+    group: "{{ ids_suricata_group }}"
+    mode: "0640"
+    force: false
+
+# --- Configuration -----------------------------------------------------------
+
+# Keep the package's full example config for reference (comments on every
+# option) before replacing it with the short managed one.
+- name: Keep a copy of the package's suricata.yaml for reference
+  ansible.builtin.copy:
+    src: "{{ ids_suricata_conf_path }}"
+    dest: "{{ ids_suricata_conf_path }}.dist"
+    remote_src: true
+    owner: root
+    group: "{{ ids_suricata_group }}"
+    mode: "0640"
+    force: false
+
+# validate: runs the real engine in test mode (-T) against the new file
+# before it replaces the old one, so a typo can never leave Suricata unable
+# to start. -l sends the test run's own logs to a root-only scratch
+# directory. This takes ~30 s once the full rule set is present.
+- name: Deploy Suricata configuration
+  ansible.builtin.template:
+    src: suricata.yaml.j2
+    dest: "{{ ids_suricata_conf_path }}"
+    owner: root
+    group: "{{ ids_suricata_group }}"
+    mode: "0640"
+    validate: "{{ ids_suricata_bin }} -T -l {{ ids_suricata_configtest_dir }} -c %s"
+  notify: Restart suricata
+
+# --- Rule updates --------------------------------------------------------------
+
+- name: Deploy the Suricata rule update script
+  ansible.builtin.template:
+    src: suricata-rules-update.sh.j2
+    dest: /usr/local/sbin/suricata-rules-update.sh
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Deploy suricata-rules-update systemd service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - suricata-rules-update.service
+    - suricata-rules-update.timer
+  notify: Reload systemd
+
+# First download. Skipped once a non-empty rule file exists — after that the
+# timer owns updates. A failure here is not fatal: the script has already
+# reported it, and the engine starts with local rules until the next run.
+- name: Check whether Emerging Threats rules have been downloaded
+  ansible.builtin.stat:
+    path: "{{ ids_suricata_rules_dir }}/suricata.rules"
+  register: ids_suricata_rules_file
+
+- name: Download the initial Emerging Threats rule set
+  ansible.builtin.command: /usr/local/sbin/suricata-rules-update.sh --no-reload
+  register: ids_suricata_initial_update
+  changed_when: ids_suricata_initial_update.rc == 0
+  failed_when: false
+  when: ids_suricata_rules_file.stat.size | default(0) == 0
+
+# The engine reads the rules as the suricata account (rule reloads happen
+# after it dropped root). The update script sets this after each download;
+# enforcing it here also repairs files written by hand or by older versions.
+- name: Make the rule files readable by the suricata group only
+  ansible.builtin.file:
+    path: "{{ ids_suricata_rules_dir }}/{{ item }}"
+    state: file
+    owner: root
+    group: "{{ ids_suricata_group }}"
+    mode: "0640"
+  loop:
+    - suricata.rules
+    - classification.config
+
+- name: Warn that the initial rule download failed
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: the first Emerging Threats rule download failed, so
+      Suricata is running with local.rules only and will detect almost
+      nothing until suricata-rules-update.timer succeeds (daily). Check
+      outbound HTTPS to rules.emergingthreats.net and
+      `journalctl -u suricata-rules-update`. Output:
+      {{ (ids_suricata_initial_update.stdout_lines | default([]))[-10:] | join(' | ') }}
+  when:
+    - ids_suricata_initial_update is not skipped
+    - ids_suricata_initial_update.rc | default(0) != 0
+
+# --- Service -------------------------------------------------------------------
+
+# A drop-in (not a replacement unit) so package updates to the base unit
+# still apply. It makes the command line identical on every distribution
+# (the packages disagree on paths, pid files and capture options), adds the
+# privilege drop and systemd sandboxing.
+- name: Create the suricata.service drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/suricata.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy the suricata.service override
+  ansible.builtin.template:
+    src: suricata-override.conf.j2
+    dest: /etc/systemd/system/suricata.service.d/override.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart suricata
+
+# The package's logrotate file is replaced in place (same path, so there is
+# never a second stanza for the same logs — logrotate rejects duplicates).
+- name: Deploy logrotate configuration for Suricata logs
+  ansible.builtin.template:
+    src: suricata-logrotate.j2
+    dest: /etc/logrotate.d/suricata
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Flush handlers so the override is active before Suricata starts
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start Suricata
+  ansible.builtin.systemd:
+    name: "{{ ids_suricata_service }}"
+    state: started
+    enabled: true
+
+# Type=simple: systemd reports "started" as soon as the process exists, but
+# loading ~50 000 rules takes 30 s or more and can still fail (bad config,
+# not enough memory). Wait for the engine's own "Engine started" line from
+# THIS run of the unit (matched by its invocation ID), so a broken start
+# fails the play loudly instead of leaving a silently dead IDS.
+- name: Wait for the Suricata engine to finish loading its rules
+  ansible.builtin.shell: |
+    set -o pipefail
+    id=$(systemctl show -p InvocationID --value {{ ids_suricata_service }})
+    journalctl -o cat _SYSTEMD_INVOCATION_ID="$id" | grep -q 'Engine started'
+  args:
+    executable: /bin/bash
+  register: ids_suricata_engine_started
+  until: ids_suricata_engine_started.rc == 0
+  retries: 60
+  delay: 5
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Enable the daily rule update timer
+  ansible.builtin.systemd:
+    name: suricata-rules-update.timer
+    state: started
+    enabled: true
+
+# --- Alert digest ----------------------------------------------------------------
+
+- name: Create the Suricata digest state directory
+  ansible.builtin.file:
+    path: "{{ ids_suricata_digest_state | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Deploy the Suricata alert digest script
+  ansible.builtin.template:
+    src: suricata-alert-digest.sh.j2
+    dest: /usr/local/sbin/suricata-alert-digest.sh
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Deploy suricata-alert-digest systemd service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - suricata-alert-digest.service
+    - suricata-alert-digest.timer
+  notify: Reload systemd
+
+- name: Flush handlers so systemd knows the digest units
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the Suricata alert digest timer
+  ansible.builtin.systemd:
+    name: suricata-alert-digest.timer
+    state: started
+    enabled: true

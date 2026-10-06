@@ -1,0 +1,25 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: ids | Template: suricata-rules-update.service.j2
+[Unit]
+Description=Download, validate and load the Suricata rule set (ET Open)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/suricata-rules-update.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=suricata-rules-update
+# The download and two test loads of ~50 000 rules use a lot of CPU for a
+# minute; run them at low priority so services on this host are not slowed.
+Nice=10
+IOSchedulingClass=idle
+# Each test load briefly holds a SECOND full copy of the rule set (about as
+# much memory as the running engine). If the host runs out of memory during
+# that window, the kernel's OOM killer kills the process with the highest
+# score, normally the largest one: the running engine. systemd then restarts
+# it, so a routine (or failed) rule update would cost a restart and a gap in
+# inspection. 1000 = "kill me first": the update job dies, not the engine.
+# The script also sets this for itself when an operator runs it by hand.
+OOMScoreAdjust=1000

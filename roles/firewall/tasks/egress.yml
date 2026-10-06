@@ -17,6 +17,7 @@
 #   webhook         — webhook_enabled: true
 #   clamav_updates  — clamav_enabled + scanning_enabled: true
 #   rkhunter_updates — rkhunter_enabled + scanning_enabled: true
+#   suricata_rules  — ids_enabled + suricata_enabled: true
 #   wireguard       — wireguard_enabled: true
 #   tailscale       — tailscale_enabled: true
 #   kubernetes      — container_mode: kubernetes (per inventory peer)
@@ -244,6 +245,23 @@
     - rkhunter_enabled | bool
     - scanning_enabled | bool
     - (firewall_egress_allow | selectattr('process', 'equalto', 'rkhunter_updates') | list | length) == 0
+
+# suricata-update downloads the Emerging Threats Open rule set daily from
+# rules.emergingthreats.net (and the source index from
+# www.openinfosecfoundation.org) over HTTPS. Without this rule the IDS keeps
+# running on ever-older signatures; suricata-rules-update.sh emails a
+# failure notice when the download fails.
+- name: Auto-add Suricata rule download egress rule (suricata_enabled=true)
+  community.general.ufw:
+    rule: allow
+    direction: out
+    port: "443"
+    proto: tcp
+    comment: "Egress: Suricata ET Open rule updates [auto:suricata_rules]"
+  when:
+    - ids_enabled | default(false) | bool
+    - suricata_enabled | default(false) | bool
+    - (firewall_egress_allow | selectattr('process', 'equalto', 'suricata_rules') | list | length) == 0
 
 # WireGuard requires outbound UDP on wireguard_port (default 51820) to reach
 # all mesh peers. The destination is opened to "any" rather than scoped to

@@ -1,0 +1,13 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: ids | Template: samhain-digest.timer.j2
+[Unit]
+Description=Samhain integrity digest timer
+
+[Timer]
+# At most one email per interval, however many files change at once (a
+# package upgrade can touch hundreds).
+OnBootSec={{ samhain_digest_interval_minutes }}min
+OnUnitActiveSec={{ samhain_digest_interval_minutes }}min
+
+[Install]
+WantedBy=timers.target

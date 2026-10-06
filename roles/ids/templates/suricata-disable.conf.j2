@@ -1,0 +1,14 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: ids | Template: suricata-disable.conf.j2
+# Deployed to: {{ ids_suricata_disable_conf_path }}
+#
+# Rules listed here stay disabled every time suricata-update rebuilds the
+# rule set. Set suricata_disabled_sids in group_vars/all/advanced.yml to add
+# entries. Format: one signature ID per line (or "group:<file>" /
+# "re:<regex>", see `man suricata-update`).
+#
+# Only silence a rule after checking that the alerts it raises are really
+# legitimate traffic: a disabled rule is a blind spot.
+{% for sid in suricata_disabled_sids %}
+{{ sid }}
+{% endfor %}

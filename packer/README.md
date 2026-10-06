@@ -22,7 +22,7 @@ The following are intentionally left out of the Packer build and applied during 
 |---|---|
 | Docker CE | Version pinning and daemon.json are per-deployment decisions |
 | auditd | Audit rules reference deployment-specific paths |
-| IDS (fail2ban, Snort, PSAD, Samhain) | Configuration references live IP addresses and deployment context |
+| IDS (fail2ban, Suricata, PSAD, Samhain) | Configuration references live IP addresses and deployment context |
 | Security scanning (AIDE, Lynis, rkhunter, ClamAV) | AIDE baseline requires a clean post-deployment state |
 | mail_relay (Postfix SMTP relay) | Requires vault credentials |
 | Cloudflare Tunnel | Requires vault credentials (tunnel token) |

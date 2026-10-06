@@ -9,7 +9,7 @@
 #   lint.yml           → default pipeline (ansible-lint, yamllint, shellcheck,
 #                        packer-validate, gitleaks secret scan)
 #   config-validate.yml→ default pipeline (conflict-check, packer-fmt-check)
-#   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall, mail_relay)
+#   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall, mail_relay, ids)
 #   security-scan.yml  → branches: main pipeline (Trivy CVE scan, collections audit)
 #   packer-build.yml   → custom pipeline (manual Packer golden image builds)
 #
@@ -64,6 +64,13 @@ definitions:
     # Shared pip cache — equivalent to actions/cache with ~/.cache/pip .
     # Bitbucket caches are keyed by name and expire after 7 days.
     pip: ~/.cache/pip
+  services:
+    # Docker daemon with more memory for the ids scenario: three Suricata
+    # engines load the full ET Open rule set (~550 MB each), and the default
+    # docker service gets only 1 GB. Used together with size: 2x.
+    docker-large:
+      type: docker
+      memory: 6144
 
 pipelines:
 
@@ -274,7 +281,7 @@ pipelines:
     # =========================================================================
     # MOLECULE ROLE TESTS (from molecule.yml)
     #
-    # Tests the most security-critical roles (ssh, firewall, mail_relay) against
+    # Tests the most security-critical roles (ssh, firewall, mail_relay, ids) against
     # Debian 13, Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker
     # containers with systemd.
     #
@@ -291,6 +298,10 @@ pipelines:
     #     - A broken mail_relay role silences every other role's alerts, or
     #       opens an SMTP listener. Its scenario delivers real mail to a test
     #       provider over verified TLS and checks no SMTP port is open.
+    #     - A broken ids role leaves the host blind to attacks while looking
+    #       protected. Its scenario runs Suricata on live traffic, proves a
+    #       broken rule update is rolled back without touching the engine, and
+    #       checks the Suricata/Samhain email digests (needs internet).
     #
     # parallel: runs all roles simultaneously — equivalent to GitHub Actions'
     # strategy: matrix with fail-fast: false .
@@ -350,6 +361,26 @@ pipelines:
               - pip install -r ci/requirements.txt
               - ansible-galaxy collection install -r requirements.yml
               - cd molecule/mail_relay
+              - >-
+                ANSIBLE_ROLES_PATH=../../roles
+                ANSIBLE_COLLECTIONS_PATH=~/.ansible/collections
+                ANSIBLE_FORCE_COLOR=1
+                molecule test
+
+        - step:
+            name: "Molecule: ids"
+            image: python:3.14.8-slim
+            # 8 GB step; 6 GB of it for the docker-large service (Suricata).
+            size: 2x
+            caches:
+              - pip
+              - docker
+            services:
+              - docker-large
+            script:
+              - pip install -r ci/requirements.txt
+              - ansible-galaxy collection install -r requirements.yml
+              - cd molecule/ids
               - >-
                 ANSIBLE_ROLES_PATH=../../roles
                 ANSIBLE_COLLECTIONS_PATH=~/.ansible/collections

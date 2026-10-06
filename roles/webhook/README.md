@@ -13,6 +13,7 @@ syslog-ng's built-in `http()` destination driver POST log messages directly from
 2. Deploys a syslog-ng configuration that:
    - Reads auditd events from the local syslog socket (facility `local6.*`)
    - Reads security tool alerts (fail2ban, AIDE, etc.) from `auth,authpriv.*` and `daemon.warn;daemon.err`
+   - Counts Suricata network IDS alerts (facility `local5`, program `suricata`, priority 1–`suricata_email_max_priority`) into one notification per grouping window (or per 100 alerts), and forwards failed Suricata rule updates (`suricata-rules-update`, `daemon.err`)
    - Forwards matching messages to each URL in `webhook_targets` as an HTTP POST with a JSON body
    - Filters by `webhook_min_severity` so low-priority debug messages do not reach webhooks
 
@@ -59,4 +60,4 @@ For background on custom SELinux policy modules, see the [RHEL 10 Using SELinux 
 
 **Delivers real-time security event notifications to team chat alongside email.**
 
-Email is reliable but often slow to notice. Webhook alerts to a dedicated `#security-alerts` channel provide near-instant visibility into critical events — fail2ban bans, CrowdSec detections, Falco runtime alerts, and CVE scan findings. syslog-ng routes `daemon.crit` and `daemon.warn` events from security tools to webhook endpoints. Alert grouping batches rapid-fire events (such as a bot surge triggering dozens of bans in seconds) into 2-minute windows to prevent notification fatigue.
+Email is reliable but often slow to notice. Webhook alerts to a dedicated `#security-alerts` channel provide near-instant visibility into critical events — fail2ban bans, CrowdSec detections, Falco runtime alerts, Suricata IDS alerts, and CVE scan findings. syslog-ng routes `daemon.crit` and `daemon.warn` events from security tools to webhook endpoints. Alert grouping batches rapid-fire events (such as a bot surge triggering dozens of bans in seconds) into 2-minute windows to prevent notification fatigue.

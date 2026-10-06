@@ -1,0 +1,45 @@
+---
+# =============================================================================
+# molecule/ids/prepare.yml — make the containers look like a provisioned host
+#
+#   * refresh package caches (playbook.yml does this in pre_tasks)
+#   * create the authentication log fail2ban's sshd jail reads; on a real
+#     host the logging role (syslog-ng) writes it, molecule does not run
+#     that role
+#   * install jq/procps/iptables/logrotate (present on a real host via the
+#     base and logging roles; fail2ban needs iptables to start its jails)
+# =============================================================================
+
+- name: Prepare — package caches and log files
+  hosts: all
+  become: true
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_os_family == 'Debian'
+
+    - name: Refresh dnf metadata (RHEL family)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_os_family == 'RedHat'
+
+    - name: Install test helpers
+      ansible.builtin.package:
+        name:
+          - jq
+          - procps
+          - iptables
+          - logrotate
+        state: present
+
+    - name: Create the authentication log fail2ban watches
+      ansible.builtin.file:
+        path: "{{ '/var/log/auth.log' if ansible_os_family == 'Debian' else '/var/log/secure' }}"
+        state: touch
+        owner: root
+        group: root
+        mode: "0640"
+        modification_time: preserve
+        access_time: preserve

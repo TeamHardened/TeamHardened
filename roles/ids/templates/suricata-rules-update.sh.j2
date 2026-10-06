@@ -1,0 +1,238 @@
+#!/bin/bash
+# /usr/local/sbin/suricata-rules-update.sh
+# Managed by Ansible (ids role) — manual edits will be overwritten.
+#
+# Downloads the Emerging Threats Open rule set with suricata-update, proves
+# that Suricata can load it, and only then tells the running engine to
+# reload. Run daily by suricata-rules-update.timer.
+#
+#   suricata-rules-update.sh               update, validate, reload
+#   suricata-rules-update.sh --no-reload   update and validate only
+#                                          (first run, engine not started)
+#   suricata-rules-update.sh --reload-only validate the current files and
+#                                          reload (after editing local.rules)
+#
+# Why validate twice? suricata-update already runs `suricata -T` on the
+# merged file and restores the previous rules if that fails. This script
+# then tests the COMPLETE configuration exactly as the engine will load it
+# (including local.rules and threshold.config) before sending SIGUSR2. A
+# rule set that fails either test never reaches the engine: the previous
+# files are restored, the engine keeps running on the rules it already has,
+# and the failure is reported by email and syslog.
+#
+# Supply chain: the rules come from https://rules.emergingthreats.net over
+# HTTPS with certificate verification (Python's default TLS context). That
+# is the ONLY integrity protection — ET Open is not signed, and the ".md5"
+# file suricata-update fetches from the same server is used to skip
+# unchanged downloads, not to verify them. See the role README.
+#
+# Testing: IDS_SENDMAIL_CMD=cat prints alert emails to stdout instead of
+# handing them to the mail system.
+
+set -Euo pipefail
+umask 027
+
+SURICATA="{{ ids_suricata_bin }}"
+SURICATA_UPDATE="{{ ids_suricata_update_bin }}"
+CONF="{{ ids_suricata_conf_path }}"
+DATA_DIR="{{ ids_suricata_data_dir }}"
+RULES_DIR="{{ ids_suricata_rules_dir }}"
+DISABLE_CONF="{{ ids_suricata_disable_conf_path }}"
+TEST_LOG_DIR="{{ ids_suricata_configtest_dir }}"
+SERVICE="{{ ids_suricata_service }}"
+GROUP="{{ ids_suricata_group }}"
+HOST_FQDN="{{ server_hostname }}"
+MAIL_FROM="{{ from_email }}"
+MAIL_TO="{{ alert_email | default('root', true) }}"
+SUBJECT_PREFIX="{{ alert_email_subject_prefix }}"
+TAG=suricata-rules-update
+LOCK_FILE=/run/lock/suricata-rules-update.lock
+{% raw %}
+
+# sendmail -t takes the recipients from the To: header written below; it
+# hands the message to the local mail relay (Postfix, mail_relay role).
+read -r -a SENDMAIL <<< "${IDS_SENDMAIL_CMD:-/usr/sbin/sendmail -t -i}"
+
+MODE="update"
+case "${1:-}" in
+    "") ;;
+    --no-reload) MODE="no-reload" ;;
+    --reload-only) MODE="reload-only" ;;
+    *) echo "usage: $0 [--no-reload|--reload-only]" >&2; exit 2 ;;
+esac
+
+log() {
+    # stdout → the systemd journal (journalctl -u suricata-rules-update).
+    printf '%s\n' "$*"
+}
+
+syslog() {
+    # $1 = priority, $2 = one-line summary. Failures (daemon.err) are
+    # forwarded off-host by the logging role and to chat by the webhook role.
+    logger -t "$TAG" -p "daemon.$1" -- "$2" || true
+}
+
+send_mail() {
+    # $1 = subject (without prefix); message body on stdin.
+    local rc=0
+    {
+        printf 'From: %s\n' "$MAIL_FROM"
+        printf 'To: %s\n' "$MAIL_TO"
+        printf 'Subject: %s %s\n' "$SUBJECT_PREFIX" "${1//[$'\r\n']/ }"
+        printf 'Date: %s\n' "$(date -R)"
+        printf 'MIME-Version: 1.0\n'
+        printf 'Content-Type: text/plain; charset=UTF-8\n'
+        printf 'Content-Transfer-Encoding: 8bit\n'
+        # RFC 3834: no auto-replies (vacation responders) to automated mail.
+        printf 'Auto-Submitted: auto-generated\n'
+        printf '\n'
+        cat
+    } | "${SENDMAIL[@]}" || rc=$?
+    [ "$rc" -eq 0 ] || log "WARNING: could not hand the alert email to ${SENDMAIL[*]} (exit $rc)"
+}
+
+WORK=$(mktemp -d)
+trap 'rm -rf -- "$WORK"' EXIT
+
+fail() {
+    # $1 = what failed, $2 = file with the tool output to include.
+    log "ERROR: $1"
+    syslog err "Suricata rule update FAILED on $HOST_FQDN: $1"
+    {
+        printf 'Suricata rule maintenance on %s failed.\n\n' "$HOST_FQDN"
+        printf 'Problem : %s\n' "$1"
+        printf 'Result  : the engine was NOT reloaded; it keeps running with the\n'
+        printf '          rules it already had loaded. Previous rule files restored.\n\n'
+        printf 'Investigate with:\n'
+        printf '  journalctl -u suricata-rules-update -n 100\n'
+        printf '  sudo %s -T -c %s\n\n' "$SURICATA" "$CONF"
+        printf -- '--- last lines of output ---\n'
+        tail -n 40 "$2" 2>/dev/null || true
+    } | send_mail "[suricata] rule update FAILED on $HOST_FQDN"
+    exit 1
+}
+
+validate() {
+    # Load the full configuration and every rule file exactly like the engine
+    # does, then exit. -l keeps the test run's own logs out of the live log
+    # directory. Output goes to $1.
+    "$SURICATA" -T -c "$CONF" -l "$TEST_LOG_DIR" > "$1" 2>&1
+}
+
+reload_engine() {
+    if systemctl is-active --quiet "$SERVICE"; then
+        # ExecReload sends SIGUSR2: the engine builds the new rule set next
+        # to the old one and swaps them, so inspection never stops.
+        systemctl reload "$SERVICE"
+        log "Suricata reloaded with the new rules."
+    else
+        log "Suricata is not running; the new rules are used at its next start."
+    fi
+}
+
+# Only one run at a time (timer vs. an operator running it by hand).
+exec 9> "$LOCK_FILE"
+if ! flock -n 9; then
+    log "Another rule update is already running; exiting."
+    exit 0
+fi
+
+# Memory safety. Every test load (suricata-update's and ours) and the live
+# reload itself briefly need a SECOND full copy of the compiled rule set,
+# roughly as much memory as the running engine. If the host runs out of
+# memory, the kernel's OOM killer picks the largest process, which is the
+# engine; systemd (Restart=on-failure) then restarts it. A rule update, even
+# a rejected one, must never be what kills the running IDS:
+#  1. this script and everything it starts volunteer as the OOM killer's
+#     first victim (1000 = kill me first; inherited by child processes,
+#     set by the systemd unit too, repeated here for manual runs);
+#  2. the run is skipped, and reported, when there is not enough free
+#     memory for that second copy, so the engine is never squeezed.
+echo 1000 > /proc/self/oom_score_adj 2>/dev/null || true
+
+check_memory() {
+    local pid rss_kb avail_kb need_kb
+    pid=$(systemctl show -p MainPID --value "$SERVICE" 2>/dev/null || echo 0)
+    [ "${pid:-0}" -gt 0 ] || return 0    # engine not running: nothing to protect
+    rss_kb=$(awk '/^VmRSS:/ {print $2}' "/proc/$pid/status" 2>/dev/null || true)
+    avail_kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+    [ -n "$rss_kb" ] && [ -n "$avail_kb" ] || return 0
+    # The engine's size plus 25 % (measured peak of a test load of ET Open).
+    need_kb=$(( rss_kb * 5 / 4 ))
+    [ "$avail_kb" -ge "$need_kb" ] && return 0
+    local msg="not enough free memory to test or reload the rules safely (available $(( avail_kb / 1024 )) MB, needed about $(( need_kb / 1024 )) MB)"
+    log "ERROR: $msg"
+    syslog err "Suricata rule update SKIPPED on $HOST_FQDN: $msg"
+    {
+        printf 'Suricata rule maintenance on %s was skipped.\n\n' "$HOST_FQDN"
+        printf 'Problem : %s.\n' "$msg"
+        printf 'Result  : nothing was changed; the engine keeps running with the\n'
+        printf '          rules it already had loaded.\n\n'
+        printf 'Testing or reloading the rule set briefly needs a second copy of it\n'
+        printf 'in memory. Without that headroom the kernel could kill the engine.\n'
+        printf 'Free memory on the host, add RAM, or reduce the rule set (see the\n'
+        printf 'ids role README, "Resource use").\n'
+    } | send_mail "[suricata] rule update SKIPPED on $HOST_FQDN (low memory)"
+    exit 1
+}
+check_memory
+
+if [ "$MODE" = "reload-only" ]; then
+    validate "$WORK/test.out" || fail "the current configuration or rules do not load (suricata -T failed)" "$WORK/test.out"
+    reload_engine
+    syslog notice "Suricata rules validated and reloaded on $HOST_FQDN (manual)"
+    exit 0
+fi
+
+# Snapshot the current rules so any failure below can be rolled back.
+cp -a "$RULES_DIR" "$WORK/previous"
+before=$(sha256sum "$RULES_DIR/suricata.rules" 2>/dev/null | cut -d' ' -f1 || true)
+
+# suricata-update creates files as root:root (umask 027 here → 0640). The
+# engine runs as the suricata account and must be able to read them, while
+# nobody else needs to: group suricata, read-only.
+fix_permissions() {
+    chgrp "$GROUP" "$RULES_DIR"/* && chmod 0640 "$RULES_DIR"/*
+}
+
+restore_previous() {
+    cp -a "$WORK/previous/." "$RULES_DIR/"
+    fix_permissions
+}
+
+# --suricata-conf: read app-layer settings so rules for disabled protocols
+#                  are switched off instead of failing to load.
+# --no-reload:     reloading is done below, only after our own validation.
+log "Downloading the Emerging Threats Open rule set..."
+if ! "$SURICATA_UPDATE" \
+        --suricata "$SURICATA" \
+        --suricata-conf "$CONF" \
+        --data-dir "$DATA_DIR" \
+        --output "$RULES_DIR" \
+        --disable-conf "$DISABLE_CONF" \
+        --no-reload > "$WORK/update.out" 2>&1; then
+    restore_previous
+    fail "suricata-update failed (download error or the new rule set did not pass its test)" "$WORK/update.out"
+fi
+grep -E 'Writing rules to|Disabling rules|No changes detected' "$WORK/update.out" || true
+fix_permissions
+
+after=$(sha256sum "$RULES_DIR/suricata.rules" | cut -d' ' -f1)
+if [ "$before" = "$after" ]; then
+    log "Rule set unchanged; nothing to reload."
+    exit 0
+fi
+
+log "Validating the new rule set with the full configuration (suricata -T)..."
+if ! validate "$WORK/test.out"; then
+    restore_previous
+    fail "the new rule set does not load with this configuration (suricata -T failed)" "$WORK/test.out"
+fi
+
+summary=$(grep -oE 'total: [0-9]+; enabled: [0-9]+' "$WORK/update.out" | tail -n 1 || true)
+if [ "$MODE" = "update" ]; then
+    reload_engine
+fi
+syslog notice "Suricata rules updated on $HOST_FQDN (${summary:-rule count unknown})"
+log "Done (${summary:-rule count unknown})."
+{% endraw %}

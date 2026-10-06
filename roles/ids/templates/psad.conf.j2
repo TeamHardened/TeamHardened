@@ -117,22 +117,6 @@ PSAD_CHECK_INTERVAL         15;
 ENABLE_IPTABLES_BLOCKED_PACKETS Y;
 
 # =============================================================================
-# Snort integration
-#
-# PSAD can correlate its own port-scan detections with Snort rule IDs (SIDs)
-# when both are running. This allows PSAD emails to include which specific
-# Snort rules the attacker's traffic matched — giving much richer context.
-# Only active when Snort is installed and the snort.conf path is correct.
-# =============================================================================
-{% if snort_enabled | bool and ids_snort_available | bool %}
-ENABLE_SNORT_SID_ALERTS     Y;
-SNORT_CONF                  {{ ids_snort_conf_path }};
-{% else %}
-# Snort is not enabled or not available on this host — SID correlation disabled.
-ENABLE_SNORT_SID_ALERTS     N;
-{% endif %}
-
-# =============================================================================
 # Logging and operational settings
 # =============================================================================
 
