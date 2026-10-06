@@ -22,9 +22,6 @@ gui_xfce_packages:
 gui_xrdp_packages:
   - xrdp
 
-gui_tigervnc_packages:
-  - tigervnc
-
 gui_display_manager_package: lightdm
 
 gui_bloat_services:
@@ -34,5 +31,4 @@ gui_bloat_services:
   - colord
   - accounts-service
 
-gui_auth_log: /var/log/secure
 gui_xrdp_log: /var/log/xrdp-sesman.log

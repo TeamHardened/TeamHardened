@@ -1,0 +1,29 @@
+---
+# =============================================================================
+# Internal constants for the cloudflared role that are the same on every
+# supported distribution. Nothing here is meant to be changed by operators —
+# the user-facing settings live in group_vars/all/ (features.yml,
+# advanced.yml). OS-specific values (package, binary path, repository) are in
+# vars/<os_family>.yml .
+# =============================================================================
+
+# The tunnel token, root:root 0600. Read only by cloudflared (running as root)
+# via `tunnel run --token-file`, so it never appears in the systemd unit or in
+# the process list. Rotated by changing vault_cloudflared_tunnel_token and
+# re-running the playbook (the file changes → cloudflared restarts).
+cloudflared_token_path: /etc/cloudflared/token
+
+# Role-owned systemd unit (templates/cloudflared.service.j2). Same path the
+# vendor's `cloudflared service install` uses, so a unit written by an earlier
+# version of this role (with the token on its ExecStart line) is replaced.
+cloudflared_unit_path: /etc/systemd/system/cloudflared.service
+
+# Loopback-only metrics/health listener. The playbook asks
+# http://127.0.0.1:<port>/ready whether the tunnel has edge connections.
+# 20241 is the first port cloudflared itself tries when --metrics is unset.
+cloudflared_metrics_port: 20241
+
+# `tunnel run --token-file` first appeared in cloudflared 2025.4.0 . The role
+# refuses to start the tunnel with anything older (it would exit with
+# "flag provided but not defined").
+cloudflared_min_version: "2025.4.0"

@@ -243,7 +243,7 @@
     base_gh_pinned_var: cloudflared_suse_version
     base_gh_installed_version: >-
       {{ _cloudflared_installed_version.stdout | default('')
-         | regex_search('version [0-9]+(\\.[0-9]+)+') | default('', true)
+         | regex_search('version [0-9]+([.][0-9]+)+') | default('', true)
          | regex_replace('^version ', '') }}
   when: ansible_os_family == 'Suse'
 
@@ -333,55 +333,50 @@
   # above is not a package; it follows standalone_tools_update_policy instead.
 
 # -----------------------------------------------------------------------------
-# Register the tunnel using the token-based method
+# Refuse a cloudflared too old for --token-file
 #
-# `cloudflared service install <token>` writes a systemd unit file to
-# /etc/systemd/system/cloudflared.service that embeds the tunnel token
-# in the unit's Environment= directive. This is the simplest and most
-# secure installation method:
-#   - No credential JSON files are needed on disk
-#   - The token is confined to the systemd unit (readable only by root)
-#   - Re-running with the same token is a no-op because the unit already exists
-#
-# SECURITY: no_log: true suppresses the task output. Without it, the tunnel
-# token would appear in plaintext in any run log, CI/CD artifact, or terminal
-# history. A leaked tunnel token allows an attacker to connect additional
-# origin servers to your Cloudflare tunnel.
+# The role's systemd unit (tasks/configure.yml) passes the token with
+# `tunnel run --token-file`, added in cloudflared 2025.4.0 . An older binary
+# (e.g. an old pin in vendor_package_versions) would crash-loop with
+# "flag provided but not defined". Fail here with a clear message instead.
 # -----------------------------------------------------------------------------
 
-- name: Check whether cloudflared systemd service unit is already installed
-  ansible.builtin.stat:
-    path: /etc/systemd/system/cloudflared.service
-  register: _cloudflared_unit
-  # We check for the unit file rather than the service state because
-  # `cloudflared service install` is what writes the unit. If the file exists,
-  # the token has already been registered and re-running the install command
-  # would be a no-op at best, or would overwrite the unit unnecessarily.
+- name: Read installed cloudflared version
+  ansible.builtin.command:
+    cmd: "{{ cloudflared_bin_path }} --version"
+  register: _cloudflared_version_out
+  changed_when: false
+  check_mode: false # read-only
+  failed_when: false
+  # failed_when: false — in --check mode on a fresh host nothing was really
+  # installed; the assert below only runs when a version could be read.
 
-- name: Register cloudflared tunnel via service install (writes systemd unit)
-  ansible.builtin.command: >-
-    cloudflared service install --no-update-service {{ vault_cloudflared_tunnel_token }}
-  when: not _cloudflared_unit.stat.exists
-  no_log: true
-  changed_when: true
-  # --no-update-service: without it, `service install` also creates
-  # cloudflared-update.timer, which runs `cloudflared update` daily. On the
-  # openSUSE binary install that self-updater replaces the binary behind the
-  # playbook's back — bypassing standalone_tools_update_policy: pinned and the
-  # checksum verification above. (Package builds on Debian/RHEL refuse to
-  # self-update; they are kept current by the vendor package updater instead.)
-  #
-  # no_log: true is required because vault_cloudflared_tunnel_token appears in
-  # the command line. The token is sensitive — exposure allows an attacker to
-  # impersonate this origin connector and intercept or modify tunnelled traffic.
-  #
-  # changed_when: true — this task only runs when the unit does not exist, so
-  # every execution that reaches this point represents a real state change.
+- name: Verify cloudflared supports --token-file (2025.4.0 or newer)
+  ansible.builtin.assert:
+    that:
+      - _cloudflared_version | length > 0
+      - _cloudflared_version is version(cloudflared_min_version, '>=')
+    fail_msg: >-
+      cloudflared {{ _cloudflared_version }} is installed, but this role needs
+      {{ cloudflared_min_version }} or newer (for `tunnel run --token-file`,
+      which keeps the tunnel token out of the systemd unit and the process
+      list). Raise the cloudflared pin in vendor_package_versions or
+      cloudflared_suse_version (group_vars/all/advanced.yml).
+    quiet: true
+  vars:
+    _cloudflared_version: >-
+      {{ _cloudflared_version_out.stdout | default('')
+         | regex_search('version [0-9]+([.][0-9]+)+') | default('', true)
+         | regex_replace('^version ', '') }}
+  when: _cloudflared_version_out.rc == 0
 
-# Hosts registered by an earlier version of this role (without
-# --no-update-service) have the self-update timer installed. Stop it so only
-# the playbook — which verifies checksums and honours the pin — replaces the
-# binary. Harmless where the unit does not exist.
+# Hosts registered by an earlier version of this role (via
+# `cloudflared service install`, sometimes without --no-update-service) may
+# have cloudflared's self-update timer installed. It runs `cloudflared update`
+# daily, which on the openSUSE binary install replaces the binary behind the
+# playbook's back — bypassing standalone_tools_update_policy: pinned and the
+# checksum verification above. Stop it so only the playbook (or the package
+# manager) replaces the binary. Harmless where the unit does not exist.
 - name: Disable cloudflared's built-in self-update timer
   ansible.builtin.systemd:
     name: cloudflared-update.timer
@@ -391,18 +386,3 @@
   failed_when:
     - _cloudflared_update_timer.failed | default(false)
     - "'Could not find the requested service' not in (_cloudflared_update_timer.msg | default(''))"
-
-# -----------------------------------------------------------------------------
-# Enable and start the cloudflared daemon
-# -----------------------------------------------------------------------------
-
-- name: Enable and start cloudflared daemon
-  ansible.builtin.systemd:
-    name: "{{ cloudflared_service }}"
-    state: started
-    enabled: true
-    daemon_reload: true
-  # enabled: true ensures cloudflared starts automatically on reboot. Without
-  # this, the outbound tunnel disappears after a reboot and any hostname routes
-  # pointing to this connector become unreachable until the daemon is manually
-  # started — defeating the purpose of a reliable tunnel.

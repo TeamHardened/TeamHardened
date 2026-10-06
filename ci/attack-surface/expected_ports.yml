@@ -73,10 +73,13 @@ scenarios:
   # cloudflared makes outbound HTTPS/QUIC connections to Cloudflare's edge
   # network. No listening ports are opened — the tunnel is entirely outbound.
   # The host's public IP never appears in DNS (Cloudflare edge terminates).
-  # No new ports should appear in ss -tlnp / ss -ulnp.
+  # No new external ports should appear in ss -tlnp / ss -ulnp. The only new
+  # listener is cloudflared's metrics/health endpoint, pinned to
+  # 127.0.0.1:20241 by the role's unit (the playbook reads /ready from it).
   # ---------------------------------------------------------------------------
   with_cloudflared:
-    description: "Bootstrap + cloudflared — outbound tunnel only, no new listening ports"
+    description: "Bootstrap + cloudflared — outbound tunnel only, no new external ports"
     external:
       - "tcp:{{ ssh_port }}"
-    loopback_only: []
+    loopback_only:
+      - "tcp:20241" # cloudflared metrics / readiness (loopback only)

@@ -3,7 +3,7 @@
 # Deployed to: /etc/fail2ban/jail.d/gui-remote.local
 #
 # fail2ban jail for remote GUI access authentication failures.
-# Bans IPs that repeatedly fail RDP or VNC login attempts, reducing the
+# Bans IPs that repeatedly fail RDP login attempts, reducing the
 # risk of brute-force attacks when the remote access port is reachable.
 # This jail is especially important when gui_open_remote_port: true.
 
@@ -24,16 +24,5 @@ bantime     = 3600
 
 # 10-minute sliding window. RDP credential stuffing tends to be faster than
 # SSH brute-force; a shorter window catches both burst and low-and-slow attacks.
-findtime    = 600
-{% endif %}
-
-{% if gui_remote_access == 'tigervnc' %}
-[vnc]
-enabled     = true
-port        = {{ gui_vnc_port }}
-filter      = vnc
-logpath     = {{ gui_auth_log }}
-maxretry    = 5
-bantime     = 3600
 findtime    = 600
 {% endif %}

@@ -84,7 +84,8 @@ services:
 
 {% if cloudflared_enabled | bool %}
       # --- Cloudflare Tunnel real-IP passthrough ---
-      # When cloudflared routes traffic to BunkerWeb, connections arrive from
+      # When the tunnel's dashboard routes point at http://localhost:80 (see
+      # roles/cloudflared/README.md), connections arrive from
       # localhost or the Docker bridge gateway — not from the real client IP.
       # Without this block, per-IP WAF features (rate limiting, bad behaviour
       # tracking, country blocking) would see all traffic as the same source

@@ -771,11 +771,24 @@ tailscale_advertise_exit_node: false
 # Accept subnet routes advertised by other tailnet peers.
 tailscale_accept_routes: false
 
-# Enable Tailscale SSH. Tailscale handles SSH auth using your identity provider.
-# Sessions can be recorded by Tailscale. Requires an ACL policy entry granting
-# SSH access — without it, Tailscale rejects all SSH over the tailnet.
-# See roles/tailscale/README.md for ACL setup.
-tailscale_ssh: true
+# --- Tailscale SSH — escape hatch (default false = hardened sshd only) -------
+# What it does: tailscaled answers SSH itself on port 22 of this host's
+# tailnet IP (100.x.x.x), alongside the hardened sshd.
+# What it REPLACES: for those connections, this playbook's SSH key + TOTP 2FA,
+# sshd_config hardening, fail2ban and sshd's auditd/auth.log login records do
+# not apply. Authentication becomes "whoever Tailscale says you are" (your
+# identity provider login) and authorization becomes the "ssh" section of your
+# tailnet ACL policy. A compromised SSO account, a stolen enrolled laptop or an
+# overly broad ACL rule is then a direct shell on this host with no second
+# factor from this playbook.
+# When it may be acceptable: your identity provider enforces strong MFA (ideally
+# phishing-resistant), the ACL "ssh" rules are narrow (named users or groups to
+# tagged hosts, preferably "action": "check" for root), and you rely on
+# Tailscale's SSH session recording/audit log instead of this host's.
+# A 🚨 DANGER warning prints on every run while this is true. Setting it back
+# to false switches Tailscale SSH off on an already-enrolled host on the next
+# run (`tailscale set --ssh=false`). See roles/tailscale/README.md before enabling.
+tailscale_ssh: false
 
 # =============================================================================
 # Logging
@@ -831,10 +844,9 @@ gui_rdp_port: 3389 # xrdp, or gnome-remote-desktop on Rocky/AlmaLinux 10
 #   gui_rdp_allowed_sources: ["203.0.113.0/24", "198.51.100.7"]
 # Has no effect while gui_open_remote_port: false (Tailscale / SSH tunnel).
 gui_rdp_allowed_sources: []
-gui_vnc_port: 5901 # Only used when gui_remote_access: tigervnc
 gui_x11_forwarding: false # Enable only when gui_remote_access: x11
 
-# Add a fail2ban jail for RDP/VNC login failures (strongly recommended if
+# Add a fail2ban jail for RDP login failures (strongly recommended if
 # gui_open_remote_port: true). XFCE stack only: gnome-remote-desktop on
 # Rocky/AlmaLinux 10 does not log the client address of failed logins, so
 # that stack uses a UFW rate limit instead (see roles/gui/README.md).

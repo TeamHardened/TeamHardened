@@ -7,9 +7,11 @@
 #   2. Loads per-OS-family package and repository variables
 #   3. Installs the Tailscale package and starts the tailscaled daemon
 #   4. Authenticates this host with the tailnet (idempotent — only runs when needed)
+#      and converges --ssh/--accept-routes/--advertise-exit-node/--hostname on
+#      already-enrolled hosts with `tailscale set`
 #   5. Opens the tailscale0 interface in UFW (trust the interface, not individual ports)
 #   6. Opens UDP port 41641 for Tailscale's WireGuard tunnel
-#   7. Displays a reminder about Tailscale SSH if tailscale_ssh is enabled
+#   7. Prints a 🚨 DANGER warning while tailscale_ssh is enabled (it bypasses sshd 2FA)
 #
 # Why this role exists:
 #   Without Tailscale, admin tools (Prometheus, Grafana, internal APIs) must
@@ -60,8 +62,8 @@
 # -----------------------------------------------------------------------------
 # Configure Tailscale
 #
-# Authenticates with the tailnet (if not already done) and displays the
-# resulting tailnet IP address. See tasks/configure.yml for the idempotency
+# Authenticates with the tailnet (if not already done), applies changed
+# settings to an already-enrolled host, and displays the tailnet IP address. See tasks/configure.yml for the idempotency
 # guard and full command details.
 # -----------------------------------------------------------------------------
 - name: Configure Tailscale
@@ -123,22 +125,25 @@
 # Tailscale's WireGuard handshakes to reach the kernel module.
 
 # -----------------------------------------------------------------------------
-# Informational: remind the operator about Tailscale SSH setup
+# 🚨 DANGER: printed on every run while Tailscale SSH is enabled.
 #
-# Tailscale SSH (--ssh flag in tailscale up) replaces PAM/key-based SSH auth
-# with Tailscale's identity provider. It requires ACL configuration in the
-# Tailscale admin console BEFORE enabling, otherwise no one can SSH in.
-# This task reminds the operator to complete that setup.
+# Tailscale SSH (`tailscale set --ssh`) lets tailscaled answer SSH on port 22 of
+# the tailnet IP, authenticating with the Tailscale identity provider and
+# authorizing with the tailnet ACL policy. Those logins never pass through the
+# hardened sshd: no SSH key + TOTP 2FA, no fail2ban, no sshd/PAM login records
+# for auditd. The warning keeps that trade-off visible, and also reminds the
+# operator that without an "ssh" ACL rule nobody can log in this way at all.
 # -----------------------------------------------------------------------------
-- name: Display Tailscale SSH reminder
+- name: Warn that Tailscale SSH bypasses the hardened sshd
   ansible.builtin.debug:
-    msg:
-      - "IMPORTANT: tailscale_ssh is enabled."
-      - "Before SSHing to this host via Tailscale SSH, configure an SSH ACL"
-      - "in the Tailscale admin console at https://login.tailscale.com/admin/acls"
-      - "to grant your user/device access. Without an ACL, Tailscale SSH will"
-      - "reject all connections. See roles/tailscale/README.md for instructions."
+    msg: >-
+      🚨 DANGER: tailscale_ssh is true — tailscaled accepts SSH on port 22 of
+      this host's tailnet IP and authenticates it with your Tailscale identity
+      and tailnet ACL policy INSTEAD of this playbook's SSH key + TOTP 2FA.
+      Those sessions also skip fail2ban and sshd's auditd/auth.log login
+      records. Anyone who controls an SSO account or an enrolled device that
+      your ACL "ssh" rules admit gets a shell here with no second factor from
+      this host. Only enable this if your identity provider enforces strong
+      MFA and the ACL "ssh" rules are narrow (see roles/tailscale/README.md);
+      set tailscale_ssh: false to switch it off again on the next run.
   when: tailscale_ssh | bool
-  # Tailscale SSH is a powerful feature but easy to misconfigure. An operator
-  # who enables tailscale_ssh without setting up ACLs will find themselves locked
-  # out of the host. This reminder fires on every run when tailscale_ssh is true.

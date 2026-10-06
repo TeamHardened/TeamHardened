@@ -9,10 +9,16 @@
 #     then the install branch below is skipped
 #   - true:
 #     1. Loads per-OS-family package and repository variables
-#     2. Installs cloudflared from Cloudflare's official repository and
-#        registers the tunnel using the token-based method
-#     3. Writes the ingress config that maps public hostnames to local services
+#     2. Installs cloudflared from Cloudflare's official repository (or a
+#        checksum-verified binary on openSUSE)
+#     3. Stores the tunnel token in a root-only file and runs the connector
+#        from a role-owned systemd unit (token never in the unit or `ps`)
 #     4. Displays tunnel connection status
+#
+# Routing (which public hostname goes to which local service) is NOT set by
+# this role: a token-run tunnel is remotely managed, so its routes live in the
+# Cloudflare Zero Trust dashboard. See README.md ("Routing is configured in
+# the Cloudflare dashboard").
 #
 # Why this role exists:
 #   The default firewall posture of this playbook is deny-all inbound. That
@@ -51,9 +57,8 @@
 #   - vault_cloudflared_tunnel_token must be set in vault/secrets.yml
 #   - The tunnel must be created in the Cloudflare Zero Trust dashboard first
 #     (Networks → Tunnels → Create a tunnel → choose "Cloudflared")
-#   - DNS CNAME records must be configured in Cloudflare DNS pointing each
-#     hostname to <tunnel-id>.cfargotunnel.com (the dashboard does this
-#     automatically when you add routes in the tunnel configuration)
+#   - Public hostnames are added to the tunnel in the dashboard; the dashboard
+#     also creates the DNS CNAME (<tunnel-id>.cfargotunnel.com) for each one
 #   - See roles/cloudflared/README.md for setup instructions
 # =============================================================================
 
@@ -69,36 +74,40 @@
 - name: Unregister and remove cloudflared (cloudflared_enabled is false)
   when: not (cloudflared_enabled | bool)
   block:
-    - name: Stop and disable cloudflared service
+    - name: Stop and disable cloudflared service and legacy self-update timer
       ansible.builtin.systemd:
-        name: cloudflared
+        name: "{{ item }}"
         state: stopped
         enabled: false
+      loop:
+        - cloudflared
+        - cloudflared-update.timer
       failed_when: false
-      # failed_when: false — the service may not exist on a fresh host where
+      # failed_when: false — the units may not exist on a fresh host where
       # cloudflared was never installed. A missing unit is not an error.
 
-    - name: Remove cloudflared systemd unit (service uninstall)
-      ansible.builtin.command:
-        cmd: cloudflared service uninstall
-        # Only run while the unit written by `service install` still exists.
-        # This keeps the task idempotent: on the many hosts that never had
-        # cloudflared (the default) it is skipped instead of reporting
-        # "changed" on every run.
-        removes: /etc/systemd/system/cloudflared.service
-      failed_when: false
-      # cloudflared service uninstall removes the systemd unit file written
-      # by `service install`. failed_when: false because the command may
-      # not exist if the package was already removed.
-
-    # Belt and braces: if the binary was already gone, `service uninstall`
-    # above could not run, and the unit file (which EMBEDS THE TUNNEL TOKEN)
-    # would be left behind. Delete it directly so the token does not linger.
-    - name: Remove leftover cloudflared systemd unit file (contains the tunnel token)
+    # The unit is the role's own (templates/cloudflared.service.j2). The
+    # update units only exist on hosts registered by an early version of this
+    # role with `cloudflared service install` (no --no-update-service); that
+    # older cloudflared.service also EMBEDDED THE TUNNEL TOKEN, so deleting
+    # these files directly (not via `cloudflared service uninstall`, which
+    # needs the binary) guarantees nothing token-bearing is left behind.
+    - name: Remove cloudflared systemd units
       ansible.builtin.file:
-        path: /etc/systemd/system/cloudflared.service
+        path: "{{ item }}"
         state: absent
+      loop:
+        - "{{ cloudflared_unit_path }}"
+        - /etc/systemd/system/cloudflared-update.service
+        - /etc/systemd/system/cloudflared-update.timer
       notify: Reload systemd after cloudflared removal
+
+    # The token is a live credential for the tunnel. Leaving it on a host that
+    # no longer runs the tunnel only gives an attacker something to steal.
+    - name: Remove cloudflared tunnel token file
+      ansible.builtin.file:
+        path: "{{ cloudflared_token_path }}"
+        state: absent
 
     - name: Remove cloudflared package (Debian/Ubuntu and RHEL)
       ansible.builtin.package:
@@ -106,9 +115,9 @@
         state: absent
       failed_when: false
       # Removing the package also deletes the cloudflared binary and any
-      # files the package manager tracks. The config in /etc/cloudflared/
-      # is left in place (standard package manager behaviour for config files)
-      # so that re-enabling the feature preserves previous ingress rules.
+      # files the package manager tracks. The /etc/cloudflared directory is
+      # left in place in case it holds files you created yourself; the token
+      # inside it was already deleted above.
 
     - name: Remove cloudflared binary (openSUSE — binary install)
       ansible.builtin.file:
@@ -152,9 +161,9 @@
     # -------------------------------------------------------------------------
     # Install cloudflared
     #
-    # Installs the cloudflared package from Cloudflare's official repository and
-    # registers the tunnel token as a systemd service. See tasks/install.yml for
-    # per-distro repository setup details and the token registration step.
+    # Installs the cloudflared package from Cloudflare's official repository
+    # (Debian/RHEL) or a checksum-verified binary (openSUSE) and checks that the
+    # version supports --token-file. See tasks/install.yml .
     # -------------------------------------------------------------------------
     - name: Install cloudflared
       ansible.builtin.include_tasks: install.yml
@@ -162,9 +171,9 @@
     # -------------------------------------------------------------------------
     # Configure cloudflared
     #
-    # Writes the ingress config that maps public hostnames to local services, then
-    # verifies the tunnel connector is active. See tasks/configure.yml for the
-    # config template, validation step, and status display.
+    # Writes the root-only token file and the role-owned systemd unit, starts
+    # the connector and reports whether it reached Cloudflare's edge. See
+    # tasks/configure.yml .
     # -------------------------------------------------------------------------
     - name: Configure cloudflared
       ansible.builtin.include_tasks: configure.yml

@@ -55,7 +55,7 @@ All variables are defined in `group_vars/all.yml`. No defaults are set in this r
 |---|---|
 | `ssh_port` | Port sshd listens on. Default: `22`. See `group_vars/all.yml` for how to change it after bootstrap. |
 | `admin_group` | Group whose members are allowed to connect via SSH. Default: `admins`. The `users` role creates this group and adds all active admins to it before this role runs. |
-| `tailscale_ssh` | When `true`, adds a comment to `sshd_config` noting that Tailscale SSH handles authentication for connections via the Tailscale interface. No functional change to the sshd config itself. |
+| `tailscale_ssh` | Default `false`. When `true`, `tailscaled` answers SSH on port 22 of the tailnet IP with its own server, so those logins skip this role's key + TOTP 2FA (see [Tailscale SSH](../tailscale/README.md#tailscale-ssh)). This role only adds a reminder comment to `sshd_config`; the sshd config itself does not change. |
 
 ### Escape-hatch variables (all default `true` — hardened)
 

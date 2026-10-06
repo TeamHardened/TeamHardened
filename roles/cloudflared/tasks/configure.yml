@@ -1,88 +1,139 @@
 ---
 # =============================================================================
-# tasks/configure.yml — Write the cloudflared ingress config and verify
-# the tunnel is active
+# tasks/configure.yml — Store the tunnel token safely, run the connector from
+# a role-owned systemd unit, and report whether the tunnel came up
 #
-# The ingress config file (/etc/cloudflared/config.yml) maps public hostnames
-# to local service URLs. cloudflared reads this file at startup and on SIGHUP.
-# Changing it triggers a service restart via the handler.
-#
-# When cloudflared_ingress is empty the config file is still written with
-# just the catch-all 404 rule. This keeps the service running in a valid
-# state while the operator adds routes later.
+# ROUTING IS NOT CONFIGURED HERE. A tunnel created in the Cloudflare Zero
+# Trust dashboard and run with its token is "remotely managed": cloudflared
+# downloads its public hostnames → local service mappings from Cloudflare and
+# ignores any `ingress:` section in a local /etc/cloudflared/config.yml .
+# (Earlier versions of this role wrote such a file, including BunkerWeb
+# routing; it never had any effect.) Public hostnames are added in the
+# dashboard — see roles/cloudflared/README.md ("Routing is configured in the
+# Cloudflare dashboard").
 # =============================================================================
 
 # -----------------------------------------------------------------------------
-# Ensure the config directory exists
+# Token file
 #
-# /etc/cloudflared/ may not exist before a first-time `service install` if
-# the package creates it lazily. Creating it here ensures the config task
-# below can always write the file.
+# THREAT: `cloudflared service install <token>` (the vendor's documented
+# method, used by earlier versions of this role) writes the token onto the
+# ExecStart line of the systemd unit. systemd exposes unit definitions to
+# every local user, and the running process shows it in `ps` output and
+# /proc/<pid>/cmdline. Any local account, including a compromised container
+# service user, could copy it and run a rogue connector for this tunnel,
+# receiving part of your visitors' traffic.
+#
+# DEFENCE: the token lives only in a root:root 0600 file. cloudflared (running
+# as root) reads it via --token-file; nothing else on the host can.
 # -----------------------------------------------------------------------------
 
 - name: Ensure /etc/cloudflared directory exists
   ansible.builtin.file:
-    path: /etc/cloudflared
+    path: "{{ cloudflared_token_path | dirname }}"
     state: directory
     owner: root
     group: root
     mode: "0750"
-# mode 0750: the config directory is readable by root and the cloudflared
-# service account only. The config file contains the ingress rules (which
-# enumerate internal service endpoints); restricting read access limits
-# exposure if the system is compromised by a low-privilege user.
+  # mode 0750: only root can list or enter the directory, a second barrier in
+  # front of the 0600 token file.
 
-# -----------------------------------------------------------------------------
-# Write the ingress config
-#
-# The template iterates over cloudflared_ingress to produce one ingress entry
-# per hostname → service pair. A mandatory catch-all 404 rule is always appended
-# last — cloudflared refuses to start without it.
-# -----------------------------------------------------------------------------
-
-- name: Write cloudflared ingress config
-  ansible.builtin.template:
-    src: config.yml.j2
-    dest: /etc/cloudflared/config.yml
+- name: Write cloudflared tunnel token file
+  ansible.builtin.copy:
+    content: "{{ vault_cloudflared_tunnel_token | trim }}\n"
+    dest: "{{ cloudflared_token_path }}"
     owner: root
     group: root
-    mode: "0640"
-    validate: "cloudflared tunnel ingress validate %s"
+    mode: "0600"
+  no_log: true
   notify: Restart cloudflared
-  # mode 0640: readable by root and cloudflared's service group; not readable
-  # by other users. The file contains the list of tunnelled hostnames, which
-  # is not a secret but does enumerate internal service endpoints.
+  # no_log: true — the content is the secret; without it a --diff run or a
+  # failure message would print the token into the run log.
   #
-  # validate: runs `cloudflared tunnel ingress validate` against a temp copy
-  # of the file before writing it. If the config is syntactically invalid,
-  # the task fails before the bad file reaches disk, preventing a broken state.
-  #
-  # notify: Restart cloudflared — the handler fires at end-of-play only if
-  # the template actually changed. No-op runs do not restart the service.
+  # Rotation: change vault_cloudflared_tunnel_token and re-run the playbook.
+  # The file content changes, the handler restarts cloudflared, and the
+  # connector reconnects with the new token.
 
 # -----------------------------------------------------------------------------
-# Verify the tunnel is connected
+# systemd unit
 #
-# `cloudflared tunnel info` returns JSON describing the tunnel's current
-# connection status. We use it purely for an informational display to the
-# operator so they can confirm the connector is live. The task never fails
-# on the display step — if the daemon is still starting, the info may not
-# yet be available, and that is acceptable.
+# Written by the role instead of `cloudflared service install`. It is the same
+# path the vendor command uses, so a unit left by an earlier version of this
+# role (with the token embedded in ExecStart) is overwritten and the token
+# disappears from it.
 # -----------------------------------------------------------------------------
 
-- name: Display cloudflared tunnel connection status
-  ansible.builtin.command: cloudflared tunnel info
-  register: _cloudflared_info
-  changed_when: false
+- name: Install role-owned cloudflared systemd unit (no token inside)
+  ansible.builtin.template:
+    src: cloudflared.service.j2
+    dest: "{{ cloudflared_unit_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart cloudflared
+  # mode 0644 is fine: the unit holds no secret, only the PATH of the token file.
+
+- name: Enable and start cloudflared daemon
+  ansible.builtin.systemd:
+    name: "{{ cloudflared_service }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+    no_block: true
+  # no_block: true — the unit is Type=notify, so a blocking start waits until
+  # cloudflared reports an edge connection. With a wrong token or blocked
+  # egress that either fails the whole play or (TimeoutStartSec=0) hangs it.
+  # Starting without waiting and checking /ready below turns both cases into
+  # a clear warning instead.
+  #
+  # enabled: true ensures cloudflared starts automatically on reboot. Without
+  # it the tunnel disappears after a reboot and every public hostname routed to
+  # this connector returns a Cloudflare error until someone starts it by hand.
+  # daemon_reload: true picks up a new or changed unit file before starting.
+
+# Run the restart now (if the token or unit changed) rather than at the end of
+# the play, so the status check below sees the connector with its current
+# token and unit.
+- name: Apply pending cloudflared restart before checking the tunnel
+  ansible.builtin.meta: flush_handlers
+
+# -----------------------------------------------------------------------------
+# Report tunnel status
+#
+# cloudflared's loopback metrics listener answers /ready with HTTP 200 once at
+# least one connection to Cloudflare's edge is registered (503 otherwise), and
+# reports readyConnections (normally 4, to different edge locations). This is
+# informational: a bad token or blocked egress shows up here as a warning and
+# in `journalctl -u cloudflared`, but does not fail the play.
+# -----------------------------------------------------------------------------
+
+- name: Check whether the tunnel has edge connections
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ cloudflared_metrics_port }}/ready"
+    return_content: true
+    status_code: [200, 503]
+  register: _cloudflared_ready
+  until: _cloudflared_ready.status | default(0) == 200
+  retries: 6
+  delay: 5
   failed_when: false
-  # changed_when: false — reading status never changes system state.
-  # failed_when: false — the daemon may be briefly unavailable immediately
-  # after install. A failure here is cosmetic; the enabled systemd unit will
-  # bring it up and it will connect when it is ready.
+  changed_when: false
+  check_mode: false # read-only HTTP GET on loopback
 
 - name: Show cloudflared tunnel status
   ansible.builtin.debug:
-    msg: "{{ _cloudflared_info.stdout_lines | default(['cloudflared tunnel info unavailable — daemon may still be starting']) }}"
-  # The output shows the tunnel UUID, its registered name in the Cloudflare
-  # dashboard, and the number of active connections (typically 4 redundant
-  # connections to different Cloudflare edge PoPs).
+    msg: "{{ _connected_msg if (_cloudflared_ready.status | default(0)) == 200 else _not_connected_msg }}"
+  vars:
+    _connected_msg: >-
+      Cloudflare Tunnel connected
+      ({{ _cloudflared_ready.json.readyConnections | default('?') }} edge
+      connections). Public hostnames are routed in the Cloudflare dashboard
+      (Tunnels → your tunnel → Routes → published applications), not on this
+      host.
+    _not_connected_msg: >-
+      ⚠️  WARNING: cloudflared is not connected to Cloudflare's edge after 30
+      seconds. Check `journalctl -u cloudflared` on the host: "Provided Tunnel
+      token is not valid", "Unauthorized" or "Failed to get tunnel" means the
+      token in vault_cloudflared_tunnel_token
+      is wrong or was regenerated; connection timeouts mean outbound TCP/UDP
+      443 is blocked.

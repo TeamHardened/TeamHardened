@@ -2,7 +2,7 @@
 # Open the remote access port in UFW.
 #
 # This task only runs when gui_open_remote_port: true — which exposes the
-# RDP or VNC port beyond the tailnet / SSH tunnel. The strongly preferred
+# RDP port beyond the tailnet / SSH tunnel. The strongly preferred
 # alternative is Tailscale (tailscale_enabled: true) with
 # gui_open_remote_port: false.
 #
@@ -40,13 +40,3 @@
     comment: "gnome-remote-desktop (RDP) — PUBLIC: use Tailscale instead if possible"
   loop: "{{ gui_rdp_allowed_sources | default([], true) or ['any'] }}"
   when: gui_stack == 'gnome'
-
-- name: Open VNC port in UFW
-  community.general.ufw:
-    rule: allow
-    port: "{{ gui_vnc_port | string }}"
-    proto: tcp
-    comment: "TigerVNC — PUBLIC: use SSH tunnel or Tailscale instead"
-  when:
-    - gui_stack == 'xfce'
-    - gui_remote_access == 'tigervnc'

@@ -1,8 +1,10 @@
 ---
 # =============================================================================
 # Role: gui
-# Installs an optional XFCE desktop environment with remote access via xrdp,
-# SSH X11 forwarding, or TigerVNC. Disabled by default (gui_enabled: false).
+# Installs an optional XFCE desktop environment with remote access via xrdp
+# (RDP) or SSH X11 forwarding. Disabled by default (gui_enabled: false).
+# (A TigerVNC option existed but never worked and was removed — see the
+# validation task below and roles/gui/README.md.)
 #
 # Rocky Linux / AlmaLinux 10 cannot run that stack (RHEL 10 has no X.Org
 # server, TigerVNC server or xrdp), so there the role installs RHEL 10's
@@ -54,27 +56,48 @@
     - gui_enabled | bool
     - not (gui_available | bool)
 
+# gui_remote_access: tigervnc was removed. It never worked (its templates were
+# never committed), RHEL 10 ships no TigerVNC server at all, and VNC's own
+# authentication is weak (DES-based, 8-character passwords), so one remote
+# desktop protocol — RDP, with TLS and PAM logins — is offered on every
+# distribution. Fail with directions rather than silently installing RDP for
+# someone who asked for VNC.
+- name: Reject the removed TigerVNC remote access method
+  ansible.builtin.assert:
+    that:
+      - gui_remote_access != 'tigervnc'
+    fail_msg: >-
+      gui_remote_access: tigervnc has been removed from this playbook. Use
+      gui_remote_access: xrdp (RDP, available on every supported distribution)
+      or x11 (SSH X11 forwarding, not on Rocky/AlmaLinux 10). If you need VNC
+      anyway, install a VNC server yourself, bind it to localhost only
+      (e.g. TigerVNC's `localhost` option) and reach it through an SSH tunnel:
+      ssh -L 5901:localhost:5901 <user>@<server>, then point the VNC client at
+      localhost:5901 — never open a VNC port in the firewall. See
+      roles/gui/README.md ("TigerVNC was removed").
+  when: gui_enabled | bool
+
 # Validate configuration before making any changes. Clear error messages are
 # more useful than cryptic failures partway through package installation.
 - name: Validate gui role configuration (XFCE stack)
   ansible.builtin.assert:
     that:
       - gui_desktop in ['xfce']
-      - gui_remote_access in ['xrdp', 'x11', 'tigervnc']
+      - gui_remote_access in ['xrdp', 'x11']
       - not (gui_remote_access == 'x11' and not gui_x11_forwarding | bool)
       - not (gui_fail2ban_jail | bool and not ids_enabled | default(true) | bool)
     fail_msg: >-
       gui role configuration error. Check:
         gui_desktop must be 'xfce'.
-        gui_remote_access must be xrdp, x11, or tigervnc.
+        gui_remote_access must be xrdp or x11.
         If gui_remote_access is x11, gui_x11_forwarding must also be true.
         If gui_fail2ban_jail is true, ids_enabled must also be true.
   when:
     - gui_enabled | bool
     - gui_stack == 'xfce'
 
-# On Rocky/AlmaLinux 10 only RDP exists: RHEL 10 ships no TigerVNC server and
-# no X.Org server, and there is no XFCE to forward over SSH. Reject the other
+# On Rocky/AlmaLinux 10 only RDP exists: RHEL 10 ships no X.Org server and
+# there is no XFCE to forward over SSH. Reject the other
 # methods up front with an explanation instead of failing on a missing package.
 - name: Validate remote access method (Rocky/AlmaLinux 10)
   ansible.builtin.assert:
@@ -89,7 +112,6 @@
       roles/gui/README.md).
   vars:
     _reasons:
-      tigervnc: RHEL 10 removed the TigerVNC server (only the vncviewer client remains).
       x11: RHEL 10 removed the X.Org server and has no XFCE desktop to forward.
   when:
     - gui_enabled | bool
@@ -136,10 +158,6 @@
   ansible.builtin.include_tasks: xrdp.yml
   when: gui_enabled | bool and gui_stack == 'xfce' and gui_remote_access == 'xrdp'
 
-- name: Configure TigerVNC
-  ansible.builtin.include_tasks: tigervnc.yml
-  when: gui_enabled | bool and gui_stack == 'xfce' and gui_remote_access == 'tigervnc'
-
 - name: Configure X11 forwarding requirements
   ansible.builtin.include_tasks: x11_forwarding.yml
   when: gui_enabled | bool and gui_stack == 'xfce' and gui_remote_access == 'x11'
@@ -179,13 +197,10 @@
           (use the Tailscale IP — run `tailscale ip` on the server)
         - Via SSH tunnel: ssh -L {{ gui_rdp_port }}:localhost:{{ gui_rdp_port }} <user>@<server>, then rdp://localhost:{{ gui_rdp_port }}
         REMINDER: Re-initialise the AIDE baseline after enabling the GUI role:
-          sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db{%- elif gui_remote_access == 'x11' -%}
+          sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db{%- else -%}
         GUI installed. Connect with X11 forwarding:
           ssh -X <user>@<server> startxfce4
         Use -X (untrusted) not -Y (trusted). Requires an X server on your workstation.
-        REMINDER: Re-initialise the AIDE baseline: sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db{%- else -%}
-        GUI installed (TigerVNC). Connect via VNC client at <server>:{{ gui_vnc_port }}.
-        Use VeNCrypt for encrypted auth. SSH tunnel recommended: ssh -L {{ gui_vnc_port }}:localhost:{{ gui_vnc_port }} <user>@<server>
         REMINDER: Re-initialise the AIDE baseline: sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db{%- endif -%}
 
 - name: Show post-install connection instructions (Rocky/AlmaLinux 10)

@@ -109,6 +109,12 @@ services:
       - "bunkerweb.REVERSE_PROXY_HOST=http://myapp:8080"
 ```
 
+## Behind a Cloudflare Tunnel (`cloudflared_enabled: true`)
+
+The playbook does **not** route tunnel traffic to BunkerWeb by itself. The tunnel is managed from the Cloudflare dashboard, so for each hostname in `bunkerweb_server_names` add a published application route on the tunnel with Service URL `http://localhost:80` (BunkerWeb). A route that points straight at a container port bypasses the WAF. Step-by-step instructions are in the [cloudflared role README](../cloudflared/README.md#routing-is-configured-in-the-cloudflare-dashboard).
+
+What the playbook does configure automatically is real-IP passthrough: BunkerWeb trusts the `CF-Connecting-IP` header from localhost and the Docker bridge (`bunkerweb_cloudflared_real_ip_from`), so rate limiting and bad-behaviour bans apply to the real visitor, not to the tunnel.
+
 ## Accessing the BunkerWeb UI
 
 The UI is bound to `127.0.0.1` and is never reachable from the public internet. There are two access methods:

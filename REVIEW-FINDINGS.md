@@ -95,19 +95,32 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
    k8s_storage, ids, security_scanning, backup, bunkerweb and sbom_scan were removed (the
    playbook already gates them); cloudflared runs unconditionally again so its removal path is
    reachable, branching on two `block:`s. `ci/check-no-end-host.sh` (lint job) bans the pattern.
-8. 🔧 **gui — `gui_remote_access: tigervnc` is broken:** `tigervnc.yml` templates
+8. ✅ **RESOLVED** — ~~**gui — `gui_remote_access: tigervnc` is broken:** `tigervnc.yml` templates
    `vncserver.users.j2` and `vnc-xstartup.j2`, **neither exists** → runtime failure; and
-   removal stops `tigervncserver@` while start uses `vncserver@` (disable silently fails to
-   stop the running unit). Add the templates (or drop tigervnc) and unify the unit name per family.
-9. 🔧 **tailscale — `tailscale_ssh: true` by default bypasses mandatory TOTP 2FA** over the
-   tailnet, and the README documents the default as `false`. For a hardening baseline this
-   should be opt-in. *Fix:* default `false` in `advanced.yml` (also fixes the doc). *(Judgment
-   call — flagging rather than changing a default silently.)*
-10. 🔧 **cloudflared — token-run tunnels are remotely managed**, so the local `config.yml`
-    ingress (incl. BunkerWeb routing) is likely ignored; also the tunnel **token lands in a
-    world-readable systemd unit** (comment claims root-only). Verify on a live tunnel; either
-    switch to credentials-file + `--config` run mode or document dashboard-managed routing, and
-    `chmod 0600` the unit.
+   removal stops `tigervncserver@` while start uses `vncserver@`.~~ TigerVNC was dropped
+   (decision): `tasks/tigervnc.yml`, its package lists, UFW/fail2ban/removal branches and
+   `gui_vnc_port` are gone; remote desktop is RDP everywhere (xrdp, or gnome-remote-desktop
+   on EL10). `gui_remote_access: tigervnc` now fails validation with directions for
+   tunnelling a self-managed VNC server over SSH; the gui README documents manual cleanup
+   of a hand-installed TigerVNC.
+9. ✅ **RESOLVED** — ~~**tailscale — `tailscale_ssh: true` by default bypasses mandatory TOTP 2FA**
+   over the tailnet, and the README documents the default as `false`.~~ Default is now
+   `false` (escape-hatch comment in `advanced.yml`), a 🚨 DANGER warning prints while it is
+   `true`, and `tasks/configure.yml` converges `--ssh`/`--accept-routes`/
+   `--advertise-exit-node`/`--hostname` on enrolled hosts with `tailscale set` (compared
+   against `tailscale debug prefs`), so switching it back to `false` really turns Tailscale
+   SSH off. `tailscale_tags`/`tailscale_login_server` still apply only at enrollment
+   (documented in the README). README port-22 explanation corrected.
+10. ✅ **RESOLVED** — ~~**cloudflared — token-run tunnels are remotely managed**, so the local
+    `config.yml` ingress (incl. BunkerWeb routing) is ignored; also the tunnel **token lands
+    in a world-readable systemd unit**.~~ Routing is documented as dashboard-managed (README
+    "Routing is configured in the Cloudflare dashboard", BunkerWeb → `http://localhost:80`,
+    WAF-bypass warning); the ingress template and `cloudflared_ingress` were removed. The
+    role no longer uses `cloudflared service install`: the token lives in
+    `/etc/cloudflared/token` (root 0600, `no_log`) and a role-owned unit runs
+    `tunnel run --token-file` (cloudflared ≥ 2025.4.0, asserted), so neither the unit nor
+    `ps` shows it; a token change restarts the connector; removal deletes the token file
+    and legacy update units. Tunnel status comes from the loopback `/ready` endpoint.
 11. 🧪 **detection — kern-facility consumers read a file that is never written.** syslog-ng
     routes non-auth to `/var/log/syslog`|`messages`; nothing writes `/var/log/kern.log`, yet
     crowdsec `acquis.yaml` and wazuh `ossec.conf` read it → crowdsec's iptables/port-scan

@@ -23,7 +23,7 @@ Tailscale's answer: every enrolled host gets a private IP on a WireGuard mesh th
 
 ## Enabling this role
 
-1. Set `tailscale_enabled: true` in `group_vars/all.yml`.
+1. Set `tailscale_enabled: true` in `group_vars/all/features.yml` .
 2. Get an auth key (see below) and add it to `vault/secrets.yml`:
 
    ```yaml
@@ -54,7 +54,7 @@ Keys expire. Check the expiry date in the admin console and rotate before it lap
 
 ## Variables
 
-All variables live in `group_vars/all.yml`. See the `# Tailscale` section there for inline documentation. Quick reference:
+All variables live in `group_vars/all/` (`features.yml` for the basics, `advanced.yml` for exit node, routes and Tailscale SSH). See the `# Tailscale` sections there for inline documentation. Quick reference:
 
 | Variable | Default | Description |
 |---|---|---|
@@ -63,7 +63,7 @@ All variables live in `group_vars/all.yml`. See the `# Tailscale` section there 
 | `tailscale_tags` | `[]` | ACL tags to apply (e.g. `["tag:server"]`) |
 | `tailscale_advertise_exit_node` | `false` | Route other peers' internet traffic through this host |
 | `tailscale_accept_routes` | `false` | Accept subnet routes from other peers |
-| `tailscale_ssh` | `false` | Enable Tailscale SSH (read the section below first) |
+| `tailscale_ssh` | `false` | 🚨 Enable Tailscale SSH, which replaces this playbook's key + TOTP 2FA with Tailscale identity + tailnet ACLs for tailnet logins (read [Tailscale SSH](#tailscale-ssh) first) |
 
 ## Verifying the connection
 
@@ -114,38 +114,73 @@ This role adds two UFW rules:
 
 ## Tailscale SSH
 
-Tailscale SSH is an alternative authentication mechanism where Tailscale handles SSH logins using your identity provider (Google, GitHub, Microsoft, etc.) and Tailscale ACL policies, instead of (or alongside) SSH keys and PAM.
+> 🚨 **Off by default (`tailscale_ssh: false`), and a security trade-off when turned on.** A 🚨 DANGER warning prints on every run while it is enabled.
 
-Benefits:
+Tailscale SSH is a second SSH server, built into `tailscaled`, that answers SSH connections arriving over the tailnet. It does **not** add to the hardened `sshd` — it **replaces** it for those connections:
 
-- Login with your SSO credentials — no need to distribute SSH public keys to new team members.
-- Fine-grained access control: ACLs can restrict which users may SSH to which devices, with or without interactive approval ("check mode").
-- Session recording: all Tailscale SSH sessions can be recorded and stored in Tailscale's audit log.
+| | Hardened `sshd` (always on) | Tailscale SSH (`tailscale_ssh: true`) |
+|---|---|---|
+| Who may log in | Members of `admin_users` with an SSH key in `authorized_keys` | Whoever your tailnet ACL `"ssh"` rules admit |
+| Authentication | SSH key **and** TOTP code (see the [ssh role](../ssh/README.md)) | Your Tailscale login (identity provider such as Google, GitHub, Microsoft) plus possession of an enrolled device |
+| Brute-force protection | fail2ban, `MaxAuthTries`, UFW `LIMIT` | None on the host (Tailscale's control plane only) |
+| Login records on this host | sshd + PAM in `auth.log`/journal, auditd login session attribution | `tailscaled` journal entries only; optional session recording in Tailscale |
+
+The threat this opens up: anyone who takes over an SSO account, or steals a laptop that is enrolled in your tailnet, and is covered by an ACL `"ssh"` rule gets a shell on this host without ever being asked for the TOTP code this playbook otherwise insists on. An over-broad ACL rule (for example `"src": ["autogroup:member"]`) has the same effect for every tailnet member.
+
+When it may be acceptable:
+
+- Your identity provider enforces strong MFA for every account that can reach this host (ideally phishing-resistant: security keys or passkeys).
+- The ACL `"ssh"` rules are narrow (named users or groups, tagged destination hosts) and use `"action": "check"` (re-authentication) for privileged users.
+- You use Tailscale's SSH session recording or audit log as your record of who logged in, because this host's sshd/auditd records will not contain those sessions.
+
+Benefits you get in exchange:
+
+- Login with SSO credentials — no SSH public keys to distribute to new team members.
+- Access is granted and revoked centrally in the tailnet policy.
+- Sessions can be recorded by Tailscale.
 
 ### Before enabling `tailscale_ssh: true`
 
-**You must configure SSH ACLs in the Tailscale admin console BEFORE enabling this option.** Without an SSH ACL entry, Tailscale will reject all SSH connections — even from the admin console owner.
+**Configure SSH ACLs in the Tailscale admin console first.** Without an SSH ACL entry, Tailscale rejects all Tailscale SSH connections — even from the admin console owner (the hardened `sshd` still works).
 
 1. Go to <https://login.tailscale.com/admin/acls> 🡽 and add an SSH rule:
 
    ```json
    "ssh": [
      {
-       "action": "accept",
-       "src":    ["autogroup:admin"],
+       "action": "check",
+       "src":    ["group:server-admins"],
        "dst":    ["tag:server"],
-       "users":  ["autogroup:nonroot", "root"]
+       "users":  ["autogroup:nonroot"]
      }
    ]
    ```
 
-   This example grants admin users SSH access to all `tag:server` devices. Adjust `src`, `dst`, and `users` to match your setup.
+   This example lets only members of `group:server-admins` log in to `tag:server` devices as non-root users, and makes Tailscale re-confirm their identity periodically (`"check"`). Avoid granting `root` or broad sources such as `autogroup:member`.
 
-2. Set `tailscale_tags: ["tag:server"]` in `group_vars/all.yml` so this host receives the `tag:server` ACL tag.
+2. Set `tailscale_tags: ["tag:server"]` in `group_vars/all/features.yml` **before the host is first enrolled** so it receives the `tag:server` ACL tag (tags are only applied at enrollment; see [Changing settings after enrollment](#changing-settings-after-enrollment)).
 
-3. Then set `tailscale_ssh: true` and re-run the playbook.
+3. Then set `tailscale_ssh: true` in `group_vars/all/advanced.yml` and re-run the playbook.
 
-**Important:** Tailscale SSH and standard key-based SSH coexist. The standard `sshd` on `{{ ssh_port }}` remains active. Tailscale SSH listens on the standard SSH port but only on the tailscale0 interface. You can always fall back to key-based SSH on the public interface if Tailscale SSH is misconfigured.
+### Which port does Tailscale SSH use?
+
+Tailscale SSH always intercepts **TCP port 22 on this host's tailnet address** (`100.x.x.x`), whatever `ssh_port` is set to. It never listens on the public interface. The hardened `sshd` keeps running on `ssh_port` on every interface, so:
+
+- **`ssh_port` is not 22 (for example 2222):** `ssh 100.x.x.x` (port 22) reaches Tailscale SSH; `ssh -p 2222 100.x.x.x` or the public IP still reaches the hardened `sshd` with key + TOTP.
+- **`ssh_port` is 22:** every tailnet connection to port 22 goes to Tailscale SSH, so the hardened `sshd` is reachable only via the public IP (if the firewall allows it there).
+
+If Tailscale SSH is misconfigured you can still fall back to the hardened `sshd` as described above.
+
+### Turning Tailscale SSH off again
+
+Set `tailscale_ssh: false` and re-run the playbook (`--tags tailscale` is enough). On an already-enrolled host the role compares the node's current preferences with `group_vars` and runs `tailscale set --ssh=false` when they differ; the same mechanism applies `tailscale_accept_routes`, `tailscale_advertise_exit_node` and `tailscale_hostname` changes.
+
+## Changing settings after enrollment
+
+`tailscale up` (which enrolls the host) only runs while the host is not yet enrolled. After that, the role applies the mutable settings above with `tailscale set` on every run. Two settings cannot be changed that way:
+
+- **`tailscale_tags`**: change the tags on the machine's page in the admin console, or re-enroll the host (`sudo tailscale up --force-reauth --advertise-tags=tag:a,tag:b` plus your other non-default flags, with a fresh auth key).
+- **`tailscale_login_server`** (moving between Tailscale and Headscale): run `sudo tailscale logout` on the host, then re-run the playbook so it enrolls against the new server.
 
 ## Exit node
 

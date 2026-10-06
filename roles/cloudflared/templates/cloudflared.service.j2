@@ -1,0 +1,49 @@
+# /etc/systemd/system/cloudflared.service
+# Managed by Ansible (role: cloudflared) — local changes are overwritten on
+# the next run.
+#
+# This unit replaces the one `cloudflared service install <token>` would
+# write. The vendor-generated unit puts the tunnel token directly on the
+# ExecStart line, which means:
+#   - the token sits in the unit definition, which systemd exposes to every
+#     local user (`systemctl show -p ExecStart cloudflared` works without
+#     sudo) even if the file itself is chmod 0600, and
+#   - the token is visible to every local user in the process list
+#     (`ps aux`, /proc/<pid>/cmdline).
+# A leaked tunnel token lets an attacker run their own connector for this
+# tunnel and receive a share of your visitors' requests.
+#
+# Here the token lives only in {{ cloudflared_token_path }} (root:root 0600)
+# and cloudflared is told where to find it with --token-file (cloudflared
+# 2025.4.0 or newer). Neither this file nor the process arguments contain it.
+#
+# ROUTING IS NOT CONFIGURED ON THIS HOST. A token-based tunnel is
+# "remotely managed": cloudflared downloads its public hostnames and the local
+# service each one maps to from the Cloudflare Zero Trust dashboard. See
+# roles/cloudflared/README.md ("Routing is configured in the Cloudflare
+# dashboard").
+
+[Unit]
+Description=Cloudflare Tunnel connector (cloudflared)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Type=notify: cloudflared tells systemd it is ready once its first edge
+# connection is up, so `systemctl start` reflects whether the tunnel works.
+Type=notify
+TimeoutStartSec=0
+# --no-autoupdate: never replace the binary from inside the daemon. Updates
+# come only from the package manager (Debian/RHEL) or the playbook's
+# checksum-verified download (openSUSE), so a pinned version stays pinned.
+#
+# --metrics 127.0.0.1:{{ cloudflared_metrics_port }}: a fixed, loopback-only
+# address for cloudflared's health endpoint (/ready), which the playbook
+# queries after start-up. Loopback-only, so it is not reachable from the
+# network.
+ExecStart={{ cloudflared_bin_path }} --no-autoupdate tunnel --metrics 127.0.0.1:{{ cloudflared_metrics_port }} run --token-file {{ cloudflared_token_path }}
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

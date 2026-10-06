@@ -8,7 +8,8 @@
 # entry in the admin console and invalidates the previous one (for one-time
 # keys) or is simply wasteful (for reusable keys). We guard the task by
 # checking whether the daemon is already in the "Running" state before
-# calling `tailscale up`.
+# calling `tailscale up`. Because of that guard, later changes to the flags are
+# applied separately with `tailscale set` (Step 3).
 # =============================================================================
 
 # -----------------------------------------------------------------------------
@@ -96,7 +97,83 @@
   # reaches this point represents a genuine state change (unauthenticated → authenticated).
 
 # -----------------------------------------------------------------------------
-# Step 3: Display connection information
+# Step 3: Converge mutable settings on an already-enrolled host
+#
+# `tailscale up` above only runs while the host is NOT yet enrolled, so on
+# every later run its flags are never re-applied. Without this step, changing
+# tailscale_ssh from true to false in group_vars would silently leave
+# Tailscale SSH running, keeping a login path that skips this playbook's
+# key + TOTP 2FA, fail2ban and sshd's auditd login records — exactly the
+# kind of "config says off, host says on" drift an admin would not notice.
+#
+# `tailscale set` changes individual preferences on a running node without
+# re-authenticating and without needing the full flag set that `tailscale up`
+# demands. It handles these variables:
+#   tailscale_ssh                  → --ssh=true|false
+#   tailscale_accept_routes        → --accept-routes=true|false
+#   tailscale_advertise_exit_node  → --advertise-exit-node=true|false
+#   tailscale_hostname             → --hostname=<name>
+#
+# NOT handled here (they cannot be changed by `tailscale set`):
+#   tailscale_tags and tailscale_login_server only take effect at enrollment.
+#   To change them on an enrolled host, see "Changing settings after
+#   enrollment" in roles/tailscale/README.md .
+#
+# Idempotency: `tailscale debug prefs` prints the node's current preferences
+# as JSON (RunSSH, RouteAll, AdvertiseRoutes, Hostname). We only call
+# `tailscale set` when one of them differs from group_vars, so an unchanged
+# host reports "ok", not "changed".
+# -----------------------------------------------------------------------------
+
+- name: Read current Tailscale preferences
+  ansible.builtin.command: tailscale debug prefs
+  register: _tailscale_prefs_raw
+  changed_when: false
+  failed_when: false
+  when: _tailscale_authenticated | bool
+  # failed_when: false — `debug prefs` is a diagnostic subcommand. If a future
+  # client changes or removes it, the next task falls back to running
+  # `tailscale set` unconditionally (safe: set is a no-op for equal values).
+
+- name: Compare current Tailscale preferences with group_vars
+  ansible.builtin.set_fact:
+    _tailscale_prefs_drift: >-
+      {{
+        _prefs is not mapping
+        or (_prefs.RunSSH | default(false) | bool) != (tailscale_ssh | bool)
+        or (_prefs.RouteAll | default(false) | bool) != (tailscale_accept_routes | bool)
+        or (('0.0.0.0/0' in (_prefs.AdvertiseRoutes | default([], true)))
+            != (tailscale_advertise_exit_node | bool))
+        or (_prefs.Hostname | default('')) != tailscale_hostname
+      }}
+  vars:
+    _prefs: >-
+      {{ _tailscale_prefs_raw.stdout | default('') | from_json
+         if (_tailscale_prefs_raw.rc | default(1)) == 0
+            and (_tailscale_prefs_raw.stdout | default('')).startswith('{')
+         else none }}
+  when: _tailscale_authenticated | bool
+  # An exit node advertises the default routes 0.0.0.0/0 and ::/0 in
+  # AdvertiseRoutes; checking the IPv4 one is enough to tell whether
+  # --advertise-exit-node is currently on.
+
+- name: Apply changed Tailscale settings (tailscale set)
+  ansible.builtin.command: >-
+    tailscale set
+    --ssh={{ tailscale_ssh | bool | lower }}
+    --accept-routes={{ tailscale_accept_routes | bool | lower }}
+    --advertise-exit-node={{ tailscale_advertise_exit_node | bool | lower }}
+    --hostname={{ tailscale_hostname }}
+  when:
+    - _tailscale_authenticated | bool
+    - _tailscale_prefs_drift | bool
+  changed_when: true
+  # Explicit =true/=false values on every run: `tailscale set --ssh=false`
+  # is what actually switches Tailscale SSH off on a running node. No secret is
+  # on this command line, so no_log is not needed.
+
+# -----------------------------------------------------------------------------
+# Step 4: Display connection information
 #
 # These tasks provide immediate feedback that authentication succeeded and show
 # the host's tailnet IP address so the operator can use it right away.

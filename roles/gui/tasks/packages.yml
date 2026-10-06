@@ -31,12 +31,6 @@
     state: present
   when: gui_remote_access == 'xrdp'
 
-- name: Install TigerVNC server
-  ansible.builtin.package:
-    name: "{{ gui_tigervnc_packages }}"
-    state: present
-  when: gui_remote_access == 'tigervnc'
-
 # xauth is required for X11 forwarding to work. sshd uses it to create the
 # per-session XAUTHORITY file containing the MIT-MAGIC-COOKIE that authenticates
 # X11 clients. Without xauth, `ssh -X` connects but cannot open any windows.

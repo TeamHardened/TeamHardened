@@ -52,3 +52,7 @@ cloudflared_repo_line: >-
 
 cloudflared_package: cloudflared
 cloudflared_service: cloudflared
+
+# Where the package installs the binary. Used by the role's systemd unit
+# (templates/cloudflared.service.j2).
+cloudflared_bin_path: /usr/bin/cloudflared

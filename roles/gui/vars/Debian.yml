@@ -24,10 +24,6 @@ gui_xfce_packages:
 gui_xrdp_packages:
   - xrdp
 
-gui_tigervnc_packages:
-  - tigervnc-standalone-server
-  - tigervnc-xorg-extension
-
 gui_display_manager_package: lightdm
 
 # Services that XFCE recommends may enable, re-disabled in disable_services.yml .
@@ -49,6 +45,3 @@ gui_apparmor_profiles:
 
 # fail2ban log path for xrdp auth failures.
 gui_xrdp_log: /var/log/xrdp-sesman.log
-
-# Auth log path for VNC failures.
-gui_auth_log: /var/log/auth.log

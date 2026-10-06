@@ -11,6 +11,11 @@
     name: cloudflared
     state: restarted
     daemon_reload: true
+    no_block: true
+  # no_block: true — see "Enable and start cloudflared daemon" in
+  # tasks/configure.yml: the unit is Type=notify, and the role checks the
+  # tunnel's /ready endpoint afterwards instead of blocking on the restart.
+  #
   # Restarting cloudflared drops the outbound tunnel connection to Cloudflare
   # and immediately re-establishes it. In-flight requests through the tunnel
   # will be dropped; Cloudflare retries automatically for transient errors.

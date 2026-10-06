@@ -489,15 +489,14 @@ AcceptEnv LANG LC_*
 
 {% if tailscale_ssh | bool %}
 # --- Tailscale SSH note -------------------------------------------------------
-# tailscale_ssh is enabled in group_vars/all.yml . When a client connects via
-# the Tailscale interface (tailscale0), Tailscale's daemon intercepts the
-# connection and handles authentication using your Tailscale identity provider
-# (Google, GitHub, etc.) and ACL policy — instead of the SSH key + TOTP flow
-# above.
+# tailscale_ssh is enabled (group_vars/all/advanced.yml). tailscaled runs its
+# OWN SSH server on port 22 of this host's tailnet IP (100.x.x.x) and
+# authenticates those connections with your Tailscale identity provider and
+# tailnet ACL policy — they never reach this sshd, so the key + TOTP flow
+# above, fail2ban and sshd's login records do NOT apply to them.
 #
-# Standard SSH key + TOTP authentication still applies for connections arriving
-# on the public interface (i.e. not via Tailscale). This config makes no
-# changes for Tailscale — the tailscale role manages the Tailscale daemon
-# configuration. This comment is here as a reminder that two SSH auth paths
-# exist when Tailscale SSH is active.
+# This sshd still serves ssh_port on every interface (including the tailnet IP
+# when ssh_port is not 22) with full key + TOTP authentication. This config
+# makes no changes for Tailscale — the tailscale role manages the daemon. The
+# comment is a reminder that two SSH auth paths exist while it is enabled.
 {% endif %}

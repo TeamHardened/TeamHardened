@@ -1,6 +1,6 @@
 # Role: gui
 
-Installs an optional **XFCE desktop environment** with remote access via xrdp (recommended), SSH X11 forwarding, or TigerVNC. Disabled by default.
+Installs an optional **XFCE desktop environment** with remote access via xrdp (RDP, recommended) or SSH X11 forwarding. Disabled by default. Remote desktop is RDP on every supported distribution ([TigerVNC was removed](#tigervnc-was-removed)).
 
 > **Rocky Linux / AlmaLinux 10 get a different stack.** RHEL 10 removed the X.Org and TigerVNC servers, and EPEL 10 has no XFCE desktop, LightDM or xrdp packages. On those hosts the role installs RHEL 10's own supported remote desktop instead: **GNOME with gnome-remote-desktop**, serving RDP through the GDM login screen. Only `gui_remote_access: xrdp` (meaning "RDP") is accepted there. See [Rocky Linux / AlmaLinux 10: GNOME remote login](#rocky-linux--almalinux-10-gnome-remote-login). Everything else in this README describes the XFCE stack used on Debian 13, Ubuntu 26.04 and openSUSE Leap 16.0 , which is unchanged.
 
@@ -17,7 +17,7 @@ It is **not** useful for general server administration if your team is comfortab
 ## What this role installs
 
 - XFCE 4 desktop environment (individual component packages, not the metapackage — see the [Security model](#security-model) for why)
-- xrdp (or TigerVNC or X11 forwarding — controlled by `gui_remote_access`)
+- xrdp (or X11 forwarding — controlled by `gui_remote_access`)
 - D-Bus and polkit (required by XFCE; already present on most systems via systemd)
 
 ## What this role explicitly disables after installing
@@ -39,7 +39,7 @@ On Rocky/AlmaLinux 10 (GNOME), `accounts-daemon` and `colord` are left running. 
 
 ## Enabling this role
 
-1. Set `gui_enabled: true` in `group_vars/all.yml`
+1. Set `gui_enabled: true` in `group_vars/all/features.yml`
 2. Choose a remote access method (`gui_remote_access: xrdp` is recommended)
 3. Set up Tailscale (`tailscale_enabled: true`) — see [Connecting remotely](#connecting-remotely)
 4. Run the playbook: `ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass`
@@ -94,18 +94,22 @@ Requires an X server on your workstation:
 - macOS: install [XQuartz 🡽](https://www.xquartz.org/)
 - Windows: install VcXsrv or Xming
 
-### TigerVNC
+### TigerVNC was removed
 
-VNC is less recommended than RDP. Always use an SSH tunnel or Tailscale — never expose raw VNC to the internet.
+Earlier versions offered `gui_remote_access: tigervnc`. It never worked (two of its templates were never committed), Rocky/AlmaLinux 10 ship no TigerVNC server at all, and VNC's own password authentication is weak (DES-based, at most 8 significant characters, a separate password from the Linux account). RDP covers the same need on every supported distribution with TLS and normal PAM logins, so it is now the only remote desktop protocol this role sets up. Setting `gui_remote_access: tigervnc` stops the play with an explanation.
 
-```bash
-# SSH tunnel
-ssh -L 5901:localhost:5901 admin1@your-server
-# Connect VNC client to localhost:5901
+If you really need VNC, set it up yourself outside this role and keep it off the network:
 
-# Each admin must set a VNC password once (after SSH-ing in):
-vncpasswd
-```
+1. Configure the VNC server to listen on localhost only (TigerVNC: the `localhost` option in its configuration file).
+2. Do not open its port (5900 + display number) in UFW.
+3. Reach it through SSH, which adds key + TOTP authentication and encryption:
+
+   ```bash
+   ssh -L 5901:localhost:5901 admin1@your-server
+   # Then point the VNC client at localhost:5901
+   ```
+
+**Leftovers from manual experiments:** the role's removal path (`gui_enabled: false`) does not touch TigerVNC. If you installed it by hand, remove it yourself (Debian/Ubuntu: `sudo apt purge tigervnc-standalone-server tigervnc-xorg-extension`; openSUSE: `sudo zypper remove tigervnc`) and delete any UFW rule you added for it (`sudo ufw status numbered`, then `sudo ufw delete <number>`).
 
 ## Variables
 
@@ -113,21 +117,20 @@ vncpasswd
 |---|---|---|
 | `gui_enabled` | `false` | Enable the GUI role |
 | `gui_desktop` | `xfce` | Desktop environment (`xfce` only in v1) |
-| `gui_remote_access` | `xrdp` | Remote access method: `xrdp`, `x11`, `tigervnc` |
+| `gui_remote_access` | `xrdp` | Remote access method: `xrdp` (RDP; the only value on Rocky/AlmaLinux 10) or `x11` (SSH X11 forwarding) |
 | `gui_rdp_port` | `3389` | RDP listen port (xrdp, or gnome-remote-desktop on Rocky/AlmaLinux 10) |
 | `gui_rdp_allowed_sources` | `[]` | With `gui_open_remote_port: true`, only these addresses/CIDRs may reach the RDP port (empty = any) |
-| `gui_vnc_port` | `5901` | TigerVNC listen port |
-| `gui_open_remote_port` | `false` | Open RDP/VNC port in UFW (internet-exposed) |
+| `gui_open_remote_port` | `false` | Open the RDP port in UFW (internet-exposed) |
 | `gui_display_manager` | `false` | Install LightDM for physical console access |
 | `gui_x11_forwarding` | `false` | Enable X11Forwarding in sshd_config |
-| `gui_fail2ban_jail` | `true` | Add fail2ban jail for RDP/VNC failures |
+| `gui_fail2ban_jail` | `true` | Add fail2ban jail for RDP (xrdp) login failures |
 | `gui_rdp_channel_clipboard` | `true` | RDP clipboard (copy/paste) |
 | `gui_rdp_channel_drives` | `false` | RDP drive redirection (local disk access) |
 | `gui_rdp_channel_printer` | `false` | RDP printer redirection |
 | `gui_rdp_channel_audio` | `false` | RDP audio redirection |
 | `vault_gui_rdp_username` / `vault_gui_rdp_password` | — | Rocky/AlmaLinux 10 only: RDP gateway credentials, in `vault/secrets.yml` (password ≥ 16 characters) |
 
-On Rocky/AlmaLinux 10 `gui_desktop`, `gui_display_manager`, `gui_vnc_port`, `gui_x11_forwarding` and `gui_fail2ban_jail` have no effect, and the channel toggles are only partly enforceable — see [Channel toggles on Rocky/AlmaLinux 10](#channel-toggles-on-rockyalmalinux-10).
+On Rocky/AlmaLinux 10 `gui_desktop`, `gui_display_manager`, `gui_x11_forwarding` and `gui_fail2ban_jail` have no effect, and the channel toggles are only partly enforceable — see [Channel toggles on Rocky/AlmaLinux 10](#channel-toggles-on-rockyalmalinux-10).
 
 ## Security model
 

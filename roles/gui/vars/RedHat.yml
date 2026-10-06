@@ -12,7 +12,7 @@
 gui_available: true
 
 # Which desktop stack this family uses. main.yml branches on this value:
-#   xfce  — XFCE + xrdp / X11 forwarding / TigerVNC (vars/Debian.yml, Suse.yml)
+#   xfce  — XFCE + xrdp / X11 forwarding (vars/Debian.yml, Suse.yml)
 #   gnome — GNOME + gnome-remote-desktop + GDM remote login (this file)
 gui_stack: gnome
 
@@ -37,7 +37,6 @@ gui_gnome_packages:
 # stack separately so it never removes a desktop this role did not install.
 gui_xfce_packages: []
 gui_xrdp_packages: []
-gui_tigervnc_packages: []
 gui_display_manager_package: gdm
 
 # Services that GNOME's dependencies may enable, re-disabled in
@@ -53,8 +52,6 @@ gui_bloat_services:
   - avahi-daemon
   - bluetooth
   - cups
-
-gui_auth_log: /var/log/secure
 
 # gnome-remote-desktop keeps its state (TLS certificate and key, stored RDP
 # credentials when no TPM is present) under its service account's home

@@ -1041,10 +1041,12 @@
     #    Must run after the firewall role so UFW is active (outbound is already
     #    allowed by default, which is all cloudflared needs).
     #    Always runs: installs when cloudflared_enabled: true, removes the
-    #    package, service and token-bearing unit file when false (the default)
+    #    package, service, unit and token file when false (the default)
     #    so that turning the feature off actually takes the tunnel down.
     #    The role branches internally (two `block:`s), which is why there is
     #    no play-level `when:` here — compare knockd and gui.
+    #    Routes (hostname → local service) are NOT set here: the tunnel is
+    #    remotely managed from the Cloudflare dashboard (see its README).
     # -------------------------------------------------------------------------
     - role: cloudflared
       tags: [cloudflared]

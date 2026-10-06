@@ -442,7 +442,7 @@ monitoring_prometheus_allowed_ips: []
 # WARNING: a desktop environment increases attack surface. Only enable on
 # servers that genuinely require graphical administration.
 # Strongly recommended: use Tailscale for access rather than opening the
-# RDP/VNC port to the public internet. See roles/gui/README.md .
+# RDP port to the public internet. See roles/gui/README.md .
 #
 # Rocky/AlmaLinux 10 install GNOME with gnome-remote-desktop (RDP through the
 # GDM login screen) instead of XFCE + xrdp; only gui_remote_access: xrdp is
@@ -451,7 +451,7 @@ monitoring_prometheus_allowed_ips: []
 # -----------------------------------------------------------------------------
 gui_enabled: false
 
-gui_remote_access: xrdp # xrdp (recommended; RDP on every distro) | x11 | tigervnc
+gui_remote_access: xrdp # xrdp (recommended; RDP on every distro) | x11 (SSH X11 forwarding; not on Rocky/AlmaLinux 10). tigervnc was removed
 gui_open_remote_port: false # Keep false — access via SSH tunnel or Tailscale
 gui_display_manager: false # Only for physical workstations with a local monitor
 
@@ -594,30 +594,19 @@ wazuh_manager_host: ""
 # are opened and the host's public IP never appears in DNS. Cloudflare's edge
 # provides DDoS protection and TLS termination automatically.
 #
-# BunkerWeb WAF integration (recommended):
-#   When bunkerweb_enabled: true, all hostnames listed in bunkerweb_server_names
-#   are automatically routed through BunkerWeb before reaching your containers.
-#   You do NOT need to list those hostnames in cloudflared_ingress — the
-#   cloudflared role reads bunkerweb_server_names directly. BunkerWeb applies
-#   full WAF inspection (ModSecurity CRS, rate limiting, bot filtering) to every
-#   tunnelled request. Real-IP passthrough is configured automatically so
-#   per-IP WAF features see the actual client IP, not the tunnel address.
+# ROUTING IS CONFIGURED IN THE CLOUDFLARE DASHBOARD, NOT HERE. The tunnel is
+# run with its token, which makes it "remotely managed": each public hostname
+# and the local service it reaches is a "published application" route on the
+# tunnel (dashboard: Tunnels → your tunnel → Routes → Add route). This
+# playbook only installs the connector and keeps the token safe.
 #
-#   cloudflared_ingress is only needed for services that are NOT behind
-#   BunkerWeb (e.g. non-HTTP protocols, or services intentionally excluded from
-#   the WAF). Entries here bypass WAF inspection.
+# With bunkerweb_enabled: true, point every web hostname at
+# http://localhost:80 (BunkerWeb) so the WAF inspects it. A hostname pointed
+# straight at a container port BYPASSES the WAF. Real-IP passthrough for
+# BunkerWeb is configured automatically.
 #
 # Create a tunnel at: https://one.dash.cloudflare.com/ → Networks → Tunnels
 # Set vault_cloudflared_tunnel_token in vault/secrets.yml .
 # See roles/cloudflared/README.md for full setup instructions.
 # -----------------------------------------------------------------------------
 cloudflared_enabled: false
-
-cloudflared_ingress: []
-  # Direct-to-service routes (bypass WAF). Use for non-HTTP services or
-  # services intentionally excluded from BunkerWeb. For web services,
-  # list the hostname in bunkerweb_server_names instead (see above).
-  # - hostname: db.example.com
-  #   service: tcp://localhost:5432
-  # - hostname: ssh.example.com
-  #   service: ssh://localhost:22
