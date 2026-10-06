@@ -93,6 +93,11 @@ filter f_auth { facility(auth, authpriv); };
 # but we follow the lower-noise Debian convention on all platforms.
 filter f_not_auth { not facility(auth, authpriv); };
 
+# Kernel messages: firewall drops ([UFW BLOCK], PSAD_BLOCK), OOM kills,
+# segfaults, hardware and module-loading errors. Written to their own file
+# (below) as well as the general log.
+filter f_kern { facility(kern); };
+
 # =============================================================================
 # Local log destinations
 # =============================================================================
@@ -107,6 +112,15 @@ destination d_auth {
 
 destination d_messages {
     file("{{ logging_syslog_messages_path }}");
+};
+
+# /var/log/kern.log on every distribution (Debian's traditional name; RHEL and
+# openSUSE have no separate kernel log by default). Port-scan and firewall
+# detectors — CrowdSec's iptables collection, PSAD, the Wazuh agent — read
+# this file, so it must exist on all families. A kernel-only file is also far
+# smaller than the general log, so those parsers do less work per event.
+destination d_kern {
+    file("/var/log/kern.log");
 };
 
 # =============================================================================
@@ -125,6 +139,13 @@ log {
     source(s_system);
     filter(f_not_auth);
     destination(d_messages);
+};
+
+# Kernel events → kern.log (also in the general log above)
+log {
+    source(s_system);
+    filter(f_kern);
+    destination(d_kern);
 };
 
 # =============================================================================

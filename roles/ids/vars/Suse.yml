@@ -5,7 +5,11 @@
 
 # --- fail2ban ----------------------------------------------------------------
 # fail2ban is available in the standard openSUSE repos.
-ids_fail2ban_package: fail2ban
+# iptables (nftables-backed on Leap 16) is what banaction =
+# iptables-multiport calls; UFW depends on it too.
+ids_fail2ban_packages:
+  - fail2ban
+  - iptables
 ids_fail2ban_service: fail2ban
 # On SUSE, PAM/SSH events are written to /var/log/secure, consistent with
 # RHEL-family behaviour. On Debian/Ubuntu the equivalent is /var/log/auth.log.

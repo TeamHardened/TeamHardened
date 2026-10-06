@@ -2,7 +2,10 @@
 security_scanning_aide_package: aide
 security_scanning_aide_db_path: /var/lib/aide/aide.db
 security_scanning_aide_db_new_path: /var/lib/aide/aide.db.new
-security_scanning_aide_init_command: aide --init
+# Passed explicitly to every aide call for symmetry with Debian, where aide
+# has no built-in default.
+security_scanning_aide_config: /etc/aide.conf
+security_scanning_aide_init_command: aide --config /etc/aide.conf --init
 
 security_scanning_lynis_package: lynis
 security_scanning_rkhunter_package: rkhunter
@@ -13,3 +16,13 @@ security_scanning_clamav_packages:
 security_scanning_freshclam_service: freshclam
 
 security_scanning_logwatch_package: logwatch
+
+# systemd units that install package updates; tasks/aide.yml adds an
+# ExecStartPost drop-in to each so the AIDE baseline is refreshed after
+# updates. Distro updater: the base role's zypper-security-update.timer starts
+# zypper-security-update.service. vendor-package-update.service is the base
+# role's daily upgrade of vendor-repository packages (Docker, Tailscale, ...)
+# on every family.
+security_scanning_aide_updater_units:
+  - zypper-security-update.service
+  - vendor-package-update.service

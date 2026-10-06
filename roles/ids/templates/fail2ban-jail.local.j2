@@ -8,7 +8,7 @@
 # How jails work:
 #   A "jail" watches one or more log files with a regex filter. When a source IP
 #   matches the filter {{ fail2ban_maxretry }} times within {{ fail2ban_findtime }}
-#   seconds, fail2ban inserts a temporary iptables DROP rule banning that IP for
+#   seconds, fail2ban inserts a temporary iptables REJECT rule banning that IP for
 #   {{ fail2ban_bantime }} seconds. Bans are automatically removed when the
 #   bantime expires.
 
@@ -38,10 +38,27 @@ findtime    = {{ fail2ban_findtime }}
 # threshold (3) because SSH brute-force is high-priority.
 maxretry    = {{ fail2ban_maxretry }}
 
-# Ban action: insert an iptables DROP rule for the offending IP.
-# iptables-multiport is used so that a single rule can ban the IP across all
-# ports defined in the jail, not just the specific port where the failure occurred.
+# Ban action: add the offending IP to a per-jail iptables chain (f2b-<jail>)
+# that rejects its traffic. "multiport" lets one rule cover every port listed
+# in the jail's `port =` setting.
+#
+# Why iptables and not banaction = ufw or nftables-multiport:
+#   - UFW itself is an iptables front end and depends on the iptables
+#     package on every supported distribution (the nftables-backed
+#     iptables-nft), so the iptables commands are always present. fail2ban
+#     adds its jump as the FIRST rule of INPUT, ahead of UFW's chains, so a
+#     banned IP is rejected even on ports UFW allows; `ufw reload` leaves
+#     fail2ban's rules in place (checked on Debian 13, Ubuntu 26.04,
+#     Rocky 10 and openSUSE Leap 16; molecule/ids verifies it).
+#   - banaction = ufw shells out to `ufw insert`, which rewrites UFW's saved
+#     rules file on every ban (bans would outlive a fail2ban crash), is slow
+#     under a ban flood, and EPEL's fail2ban does not ship action.d/ufw.conf .
+#   - nftables-multiport needs the `nft` tool, which openSUSE does not
+#     install by default.
+# Set explicitly so a distro default in jail.d/ (EL10's fail2ban-firewalld
+# sets firewallcmd-rich-rules) can never change it.
 banaction   = iptables-multiport
+banaction_allports = iptables-allports
 
 # Logging verbosity.
 logtarget   = /var/log/fail2ban.log
@@ -66,7 +83,7 @@ action      = %(action_)s
               mail-digest[name=%(__name__)s, dest={{ alert_email }}, sender={{ from_email }}]
 {% else %}
 # Email alerting is disabled (fail2ban_send_email is false).
-# Only the ban action (iptables DROP) is applied.
+# Only the ban action (iptables REJECT) is applied.
 action      = %(action_)s
 {% endif %}
 

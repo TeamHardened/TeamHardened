@@ -8,7 +8,18 @@ Installs and schedules a suite of security scanning tools: file integrity monito
 
 Builds a cryptographic hash database of monitored system paths on first install. A daily cron job compares the live filesystem against that baseline and emails the operator if anything has changed. Detects binary replacement (rootkits swapping `ls`, `ps`, `sshd`), config file tampering, and permission changes.
 
-The database is stored at restricted permissions so it cannot be updated without root. The Ansible-managed update script (`/usr/local/sbin/aide-post-update.sh`) is provided for deliberately updating the baseline after legitimate package upgrades.
+The database is stored at restricted permissions so it cannot be updated without root.
+
+**Baseline refresh after updates.** Updates change monitored binaries, so the baseline is rebuilt automatically after every automatic package update. On all four distributions a systemd drop-in (`/etc/systemd/system/<unit>.d/aide-post-update.conf`) runs `/usr/local/sbin/aide-post-update.sh` after the unit that installs updates finishes successfully:
+
+| Distribution | Updater unit (set up by the base role) |
+|---|---|
+| Debian / Ubuntu | `apt-daily-upgrade.service` (unattended-upgrades) |
+| Rocky / AlmaLinux | `dnf-automatic-install.service` |
+| openSUSE Leap | `zypper-security-update.service` |
+| all | `vendor-package-update.service` (Docker, Tailscale and other vendor-repository packages) |
+
+The script runs `aide --update` (5–10 minutes) only when the package database changed after the baseline was written, so daily timer runs that install nothing cost nothing. The differences `aide --update` recorded are kept in `/var/log/aide/aide-update.log`. Trade-off: anything else that changed on disk since the last daily check (`aide_check_hour`, 03:00 by default) is accepted into the new baseline at the same time; the update log keeps the record of what was accepted. Packages you install by hand are reported by the daily check until the next automatic update that changes packages, or until you run the script with `--force`.
 
 ### Lynis — CIS benchmark compliance audit
 
@@ -104,8 +115,8 @@ sudo lynis audit system
 # View the most recent security scan log
 sudo tail -50 /var/log/security-scan.log
 
-# Update the AIDE baseline after legitimate package upgrades
-sudo /usr/local/sbin/aide-post-update.sh
+# Accept deliberate changes (manual package installs, edited configs) into the AIDE baseline
+sudo /usr/local/sbin/aide-post-update.sh --force
 ```
 
 ## Security measures in detail

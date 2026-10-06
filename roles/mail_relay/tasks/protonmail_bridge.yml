@@ -107,12 +107,16 @@
 # Asset name: in auto mode it is looked up in the release's asset list (so a
 # package revision other than "-1" still works); in pinned mode it is built
 # from the version, matching Proton's naming for every 3.x release.
+# Literal dots in the pattern are written [.] rather than backslash escapes:
+# ansible-core unescapes "\\" inside a {% set %} statement but NOT inside a
+# {{ }} expression in the same folded scalar, so a backslash escape silently
+# changes meaning if the pattern is ever moved; [.] means the same everywhere.
 - name: Determine the Proton Mail Bridge package to download
   ansible.builtin.set_fact:
     mail_relay_bridge_asset: >-
-      {%- set pat = ('^protonmail-bridge_' ~ (base_gh_version | regex_escape) ~ '-[0-9]+_amd64\\.deb$')
+      {%- set pat = ('^protonmail-bridge_' ~ (base_gh_version | regex_escape) ~ '-[0-9]+_amd64[.]deb$')
                     if ansible_os_family == 'Debian'
-                    else ('^protonmail-bridge-' ~ (base_gh_version | regex_escape) ~ '-[0-9]+\\.x86_64\\.rpm$') -%}
+                    else ('^protonmail-bridge-' ~ (base_gh_version | regex_escape) ~ '-[0-9]+[.]x86_64[.]rpm$') -%}
       {%- if base_gh_source == 'latest' -%}
         {{ base_gh_release.assets | default([]) | map(attribute='name') | select('match', pat) | first | default('') }}
       {%- elif ansible_os_family == 'Debian' -%}

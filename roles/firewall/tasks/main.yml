@@ -378,10 +378,42 @@
 # service is marked enabled even if the module path differs by distro.
 
 # -----------------------------------------------------------------------------
+# Step 9b: Keep firewalld off (RHEL family and openSUSE)
+#
+# firewalld is the default firewall manager on Rocky/AlmaLinux and openSUSE
+# server installs, and packages can pull it in (EL10's "fail2ban" meta-package
+# does). Two firewall managers on one host do not merge: each installs its
+# own nftables tables, and a packet must pass ALL of them. firewalld's default
+# zone only allows ssh on port 22 (plus cockpit/dhcpv6-client), so if it
+# starts — e.g. after a reboot — every port UFW opened, including a
+# non-default SSH port, is rejected: a lockout. Masking (not just disabling)
+# stops any package or dependency from starting it again.
+#
+# Done AFTER UFW is enabled, so the host is never left without a firewall.
+# To use firewalld instead of UFW you would have to drop the firewall role;
+# `systemctl unmask firewalld` reverses this step.
+# -----------------------------------------------------------------------------
+
+- name: Gather service facts to detect firewalld
+  ansible.builtin.service_facts:
+  when: ansible_os_family in ['RedHat', 'Suse']
+
+- name: Stop, disable and mask firewalld so it cannot override UFW
+  ansible.builtin.systemd:
+    name: firewalld
+    state: stopped
+    enabled: false
+    masked: true
+  when:
+    - ansible_os_family in ['RedHat', 'Suse']
+    - "'firewalld.service' in ansible_facts.services"
+
+# -----------------------------------------------------------------------------
 # Step 10: Enable UFW logging
 #
-# UFW logging writes DROP and REJECT events to the kernel log (kern.log /
-# /var/log/syslog on Debian/Ubuntu; /var/log/messages on RHEL/SUSE).
+# UFW logging writes DROP and REJECT events to the kernel log. The logging
+# role's syslog-ng copies them to /var/log/kern.log on every distribution
+# (and to /var/log/syslog on Debian/Ubuntu, /var/log/messages on RHEL/SUSE).
 #
 # The "low" level logs all blocked packets and rate-limited connections without
 # flooding the log with allowed traffic. This is the minimum required for:

@@ -2,7 +2,10 @@
 security_scanning_aide_package: aide
 security_scanning_aide_db_path: /var/lib/aide/aide.db.gz
 security_scanning_aide_db_new_path: /var/lib/aide/aide.db.new.gz
-security_scanning_aide_init_command: aide --init
+# Passed explicitly to every aide call for symmetry with Debian, where aide
+# has no built-in default.
+security_scanning_aide_config: /etc/aide.conf
+security_scanning_aide_init_command: aide --config /etc/aide.conf --init
 
 security_scanning_lynis_package: lynis
 security_scanning_rkhunter_package: rkhunter
@@ -19,3 +22,13 @@ security_scanning_clamav_packages:
 security_scanning_freshclam_service: clamav-freshclam
 
 security_scanning_logwatch_package: logwatch
+
+# systemd units that install package updates; tasks/aide.yml adds an
+# ExecStartPost drop-in to each so the AIDE baseline is refreshed after
+# updates. Distro updater: the base role enables dnf-automatic-install.timer,
+# which starts dnf-automatic-install.service (NOT dnf-automatic.service).
+# vendor-package-update.service is the base role's daily upgrade of vendor-
+# repository packages (Docker, Tailscale, ...) on every family.
+security_scanning_aide_updater_units:
+  - dnf-automatic-install.service
+  - vendor-package-update.service

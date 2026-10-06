@@ -261,6 +261,10 @@
 #            Missing or malformed → empty → the assert below stops the play;
 #            an unverified binary is never installed.
 #   pinned → the value committed in advanced.yml.
+# Single backslashes (\t, \r) on purpose: inside a {{ }} expression in a
+# folded scalar ansible-core does not unescape "\\", so "[ \\t]" would match
+# a backslash or the letter t instead of a tab, and a CRLF release body would
+# never match. (Checked with ansible-core 2.21.)
 - name: Determine expected cloudflared checksum (openSUSE Leap)
   ansible.builtin.set_fact:
     _cloudflared_asset: "{{ cloudflared_suse_binaries[ansible_architecture] }}"
@@ -268,7 +272,7 @@
       {%- set asset = cloudflared_suse_binaries[ansible_architecture] -%}
       {%- if base_gh_source == 'latest' -%}
         {{ base_gh_release.body | default('')
-           | regex_search('(?m)^' ~ (asset | regex_escape) ~ ':[ \\t]*[0-9a-fA-F]{64}[ \\t\\r]*$') | default('', true)
+           | regex_search('(?m)^' ~ (asset | regex_escape) ~ ':[ \t]*[0-9a-fA-F]{64}[ \t\r]*$') | default('', true)
            | regex_replace('^[^:]*:', '') | trim | lower }}
       {%- else -%}
         {{ (cloudflared_suse_checksum_amd64 if asset.endswith('amd64') else cloudflared_suse_checksum_arm64) | lower }}

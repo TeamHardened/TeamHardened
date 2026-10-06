@@ -5,6 +5,15 @@
 logging_auth_log_path: /var/log/secure
 logging_syslog_messages_path: /var/log/messages
 
+# syslog-ng output files that need a stanza in /etc/logrotate.d/security.
+# /usr/etc/logrotate.d/syslog (syslog-ng package) rotates /var/log/messages
+# but not /var/log/secure or /var/log/kern.log, which this role adds.
+# Never list /var/log/messages here: logrotate would report "duplicate log
+# entry" and skip the distro file entirely.
+logging_logrotate_syslog_paths:
+  - /var/log/secure
+  - /var/log/kern.log
+
 logging_syslog_ng_package: syslog-ng
 logging_syslog_ng_service: syslog-ng
 

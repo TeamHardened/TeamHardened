@@ -356,3 +356,61 @@
     - name: Check the digest timer is enabled
       ansible.builtin.command: systemctl is-enabled samhain-digest.timer
       changed_when: false
+
+- name: Verify — fail2ban bans take effect alongside UFW
+  hosts: all
+  become: true
+  vars:
+    test_ip: 192.0.2.1 # TEST-NET-1 (RFC 5737): never a real client
+  tasks:
+    - name: Gather package facts
+      ansible.builtin.package_facts:
+
+    - name: Assert the EL firewalld integration is gone (fail2ban-server only)
+      ansible.builtin.assert:
+        that:
+          - "'fail2ban-server' in ansible_facts.packages"
+          - "'fail2ban-firewalld' not in ansible_facts.packages"
+          - "'fail2ban' not in ansible_facts.packages"
+        fail_msg: >-
+          The fail2ban meta-package or fail2ban-firewalld is still installed;
+          they pull in firewalld, a second firewall manager next to UFW.
+      when: ansible_os_family == 'RedHat'
+
+    - name: Ban the test address in the sshd jail
+      ansible.builtin.command:
+        cmd: fail2ban-client set sshd banip {{ test_ip }}
+      changed_when: true
+
+    - name: Reload UFW (must not drop fail2ban's rules)
+      ansible.builtin.command:
+        cmd: ufw reload
+      changed_when: true
+
+    - name: Read the INPUT chain and the sshd ban chain
+      ansible.builtin.command:
+        cmd: iptables -S {{ item }}
+      loop: [INPUT, f2b-sshd]
+      register: f2b_chains
+      changed_when: false
+
+    - name: Assert the ban is live in the firewall, ahead of UFW's chains
+      vars:
+        input_rules: "{{ f2b_chains.results[0].stdout_lines | select('match', '^-A INPUT') | list }}"
+      ansible.builtin.assert:
+        that:
+          # The jump to f2b-sshd is the first INPUT rule, so a banned IP is
+          # rejected before UFW's allow rules are consulted.
+          - input_rules | length > 0
+          - "'-j f2b-sshd' in input_rules[0]"
+          - input_rules | select('search', 'ufw-before-input') | list | length > 0
+          - f2b_chains.results[1].stdout is search('-s ' ~ test_ip ~ '/32 -j REJECT')
+        fail_msg: |-
+          fail2ban's ban is not active in the iptables ruleset UFW uses.
+          INPUT: {{ input_rules }}
+          f2b-sshd: {{ f2b_chains.results[1].stdout_lines }}
+
+    - name: Unban the test address
+      ansible.builtin.command:
+        cmd: fail2ban-client set sshd unbanip {{ test_ip }}
+      changed_when: true

@@ -6,7 +6,7 @@
 # different attack surface — running all four is defence-in-depth:
 #
 #   fail2ban  — log-based brute-force protection. Watches auth logs for
-#               repeated failures and inserts temporary iptables DROP rules
+#               repeated failures and inserts temporary iptables REJECT rules
 #               for offending IPs. Stops credential-stuffing attacks.
 #
 #   Suricata  — network intrusion detection (opt-in: suricata_enabled).

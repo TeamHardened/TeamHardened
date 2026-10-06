@@ -10,7 +10,7 @@ Deploys `/etc/logrotate.d/security` — a single drop-in covering every log file
 
 | Log path | Produced by |
 |---|---|
-| `/var/log/auth.log` or `/var/log/secure` | sshd, sudo, PAM (OS-dependent path) |
+| `/var/log/secure`, `/var/log/kern.log` (openSUSE); `/var/log/kern.log` (Rocky/Alma) | syslog-ng (see below) |
 | `/var/log/audit/audit.log` | auditd |
 | `/var/log/aide/aide-check.log` | AIDE integrity checker |
 | `/var/log/security-scan.log` | rkhunter / chkrootkit weekly scan |
@@ -21,7 +21,19 @@ Deploys `/etc/logrotate.d/security` — a single drop-in covering every log file
 | `/var/log/sudo.log` | sudo I/O logging (users role) |
 | `/var/log/docker-updates.log` | Docker auto-update script |
 
-Rotation parameters: **weekly**, **52 rotations** (one year), **compress** + **delaycompress**, **missingok**, **notifempty**. Postrotate scripts send `SIGHUP` to rsyslog, auditd, fail2ban, and clamd so each daemon reopens its log file handle after rotation.
+Rotation parameters: **weekly**, **52 rotations** (one year), **compress** + **delaycompress**, **missingok**, **notifempty**. Postrotate scripts send `SIGHUP` to syslog-ng, auditd, fail2ban, and clamd so each daemon reopens its log file handle after rotation.
+
+**Local syslog files.** syslog-ng (`templates/syslog-ng.conf.j2`) writes three files on every host:
+
+| File | Contents | Rotated by |
+|---|---|---|
+| `/var/log/auth.log` (Debian/Ubuntu) or `/var/log/secure` (Rocky/Alma, openSUSE) | `auth`/`authpriv`: SSH logins, sudo, PAM | distro file, except openSUSE: `security` |
+| `/var/log/syslog` (Debian/Ubuntu) or `/var/log/messages` (Rocky/Alma, openSUSE) | everything else | distro file |
+| `/var/log/kern.log` (all) | `kern` only: UFW/PSAD firewall drops, OOM kills, hardware errors (also copied to the general log) | distro file on Debian/Ubuntu, `security` elsewhere |
+
+`/var/log/kern.log` exists on every family because CrowdSec's iptables port-scan collection, PSAD and the Wazuh agent all read it. RHEL and openSUSE have no kernel-only log by default, so without this file those detectors would watch a file that never appears.
+
+logrotate allows a file in only **one** stanza: a duplicate makes it print "duplicate log entry" and skip the whole later config file, so every log in that file stops rotating. The `security` drop-in therefore lists only the syslog files the distribution's own logrotate file (`/etc/logrotate.d/syslog-ng` on Debian/Ubuntu, `/etc/logrotate.d/syslog` on Rocky/Alma, `/usr/etc/logrotate.d/syslog` on openSUSE) does not already rotate (`logging_logrotate_syslog_paths` in `vars/<family>.yml`). Those distro-managed files keep the distribution's shorter retention (about four weeks; `/var/log/syslog` is 7 daily rotations on Debian/Ubuntu), not 52 weeks; to keep them longer, change `rotate` in that distro file.
 
 ### 2. Remote syslog forwarding (`tasks/remote_syslog.yml`)
 

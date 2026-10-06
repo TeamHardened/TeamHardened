@@ -5,13 +5,14 @@
 #
 # Why a single consolidated drop-in rather than per-role drop-ins?
 # A single file is easier to audit and ensures consistent rotation parameters
-# (frequency, retention, compression) across all security logs. Individual
-# roles may deploy their own logrotate stubs (the security_scanning role does
-# for /var/log/security-scan.log), which is fine — logrotate deduplicates by
-# path and the last matching stanza wins. This consolidated file takes
-# precedence by name-sorting after any per-role files (99-security prefix is
-# not used so per-role stubs still apply their own settings if they exist for
-# paths we do not cover here).
+# (frequency, retention, compression) across all security logs.
+#
+# Every path may appear in only ONE logrotate stanza across all files.
+# logrotate does not merge or override duplicates: it reports "duplicate log
+# entry", skips the whole later config file, and every log in that file stops
+# rotating. That is why the syslog-ng output files are listed per family
+# (logging_logrotate_syslog_paths) — only those the distro's own syslog
+# logrotate file does not already cover.
 #
 # Retention: 52 weekly rotations = one full year of history, satisfying most
 # compliance frameworks (PCI-DSS, SOC 2, ISO 27001 all require ≥ 1 year).

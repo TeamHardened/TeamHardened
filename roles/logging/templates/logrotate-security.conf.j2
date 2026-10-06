@@ -16,14 +16,25 @@
 # preventing repeated service-signal calls that could cause race conditions.
 
 # -------------------------------------------------------------------------
-# Authentication log
-# Records SSH logins, sudo usage, PAM authentication events, and su attempts.
-# This is the primary log for detecting brute-force, privilege escalation,
-# and unauthorised access — it must be retained for the full compliance window.
-# Path differs by OS family: /var/log/auth.log (Debian/Ubuntu) or
-# /var/log/secure (RHEL/SUSE). Resolved at deploy time from vars/.
+# syslog-ng output files the distribution does not rotate itself
+# Paths written by this role's syslog-ng.conf: the auth log (SSH logins,
+# sudo, PAM — primary evidence of brute force and privilege escalation),
+# the general log, and /var/log/kern.log (firewall drops read by CrowdSec,
+# PSAD and Wazuh).
+#
+# Only files the distro's own syslog logrotate file does NOT already cover
+# are listed here (logging_logrotate_syslog_paths in vars/<family>.yml).
+# logrotate refuses a file named in two stanzas: it reports "duplicate log
+# entry" and skips the ENTIRE second config file, so overlapping the distro
+# file would silently stop rotation of /var/log/syslog or /var/log/messages
+# until the disk fills.
+{% if logging_logrotate_syslog_paths | length == 0 %}
+# On this distribution the syslog-ng package's logrotate file already
+# rotates every one of them, so no stanza is needed here.
+{% endif %}
 # -------------------------------------------------------------------------
-{{ logging_auth_log_path }} {
+{% if logging_logrotate_syslog_paths | length > 0 %}
+{{ logging_logrotate_syslog_paths | join('\n') }} {
     {{ log_rotate_frequency }}
     rotate {{ log_rotate_keep }}
     compress
@@ -34,10 +45,11 @@
     postrotate
         # Signal syslog-ng to reopen its log file handles after rotation.
         # Without this, syslog-ng keeps writing to the old (renamed) file
-        # descriptor and the new auth.log / secure file stays empty.
+        # descriptor and the new file stays empty.
         /usr/bin/systemctl kill -s HUP syslog-ng.service 2>/dev/null || true
     endscript
 }
+{% endif %}
 
 # -------------------------------------------------------------------------
 # auditd kernel audit log

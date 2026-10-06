@@ -3,7 +3,7 @@
 # fail2ban — log-based brute-force protection
 #
 # fail2ban monitors log files for repeated authentication failures and inserts
-# temporary iptables DROP rules for offending source IPs. It is especially
+# temporary iptables REJECT rules for offending source IPs. It is especially
 # effective against credential-stuffing bots that hammer the SSH port with
 # password guesses. Even with key-only SSH auth enabled, stopping these bots
 # reduces log noise and prevents them from reaching the PAM stack at all.
@@ -14,9 +14,23 @@
 #     batched digest via /usr/sbin/sendmail (the mail_relay role's Postfix)
 # =============================================================================
 
-- name: Install fail2ban
+# RHEL family only: the "fail2ban" meta-package drags in fail2ban-firewalld
+# and firewalld, a second firewall manager that would start at boot next to
+# UFW (see vars/RedHat.yml). Remove them from hosts that got them from an
+# earlier version of this role; the firewall role also keeps firewalld masked.
+# This runs BEFORE the install below: dnf's clean_requirements_on_remove may
+# take fail2ban-server with the meta-package (it was only a dependency), and
+# the install then puts it back marked as explicitly wanted.
+- name: Remove the firewalld integration pulled in by the fail2ban meta-package
   ansible.builtin.package:
-    name: "{{ ids_fail2ban_package }}"
+    name: "{{ ids_fail2ban_unwanted_packages }}"
+    state: absent
+  when: ids_fail2ban_unwanted_packages is defined
+  notify: Restart fail2ban
+
+- name: Install fail2ban and the iptables tools it bans with
+  ansible.builtin.package:
+    name: "{{ ids_fail2ban_packages }}"
     state: present
 
 # Create the action directory in case it doesn't already exist. The package

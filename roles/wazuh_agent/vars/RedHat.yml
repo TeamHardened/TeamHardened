@@ -30,3 +30,6 @@ wazuh_agent_wazuh_service: wazuh-agent
 
 wazuh_agent_wazuh_auth_log: /var/log/secure
 wazuh_agent_wazuh_package_log: /var/log/dnf.rpm.log
+# General syslog file written by syslog-ng (logging role:
+# logging_syslog_messages_path). Must match, or Wazuh watches a missing file.
+wazuh_agent_wazuh_syslog_log: /var/log/messages

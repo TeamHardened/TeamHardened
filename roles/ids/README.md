@@ -6,7 +6,9 @@ Installs and configures four complementary intrusion detection tools. Each addre
 
 ### fail2ban — log-based brute-force protection
 
-Watches authentication logs for repeated failures and inserts temporary iptables `DROP` rules for offending source IPs. Even with key-only SSH auth enabled (meaning password guesses fail instantly), stopping bots at the firewall level reduces PAM stack load and log noise.
+Watches authentication logs for repeated failures and inserts temporary iptables `REJECT` rules for offending source IPs. Even with key-only SSH auth enabled (meaning password guesses fail instantly), stopping bots at the firewall level reduces PAM stack load and log noise.
+
+Bans use `banaction = iptables-multiport` on every distribution. UFW is itself a front end for iptables (the nftables-backed `iptables-nft`) and depends on it everywhere, so the tools are always present; fail2ban puts its jump to `f2b-<jail>` first in the `INPUT` chain, ahead of UFW's chains, so a banned address is rejected even on ports UFW allows, and `ufw reload` does not remove it. `banaction = ufw` was rejected because it rewrites UFW's saved rules on every ban and EPEL's fail2ban does not ship that action. On Rocky/AlmaLinux the role installs `fail2ban-server`, not the `fail2ban` meta-package, because the meta-package pulls in firewalld (see the [firewall role](../firewall/README.md)). Check a ban with `sudo iptables -S f2b-sshd`.
 
 Ban events are batched into a digest email every `fail2ban_digest_interval_minutes` minutes rather than sending one email per ban — a bot surge triggering hundreds of bans in minutes produces one email, not hundreds.
 

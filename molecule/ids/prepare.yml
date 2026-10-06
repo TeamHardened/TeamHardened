@@ -6,8 +6,13 @@
 #   * create the authentication log fail2ban's sshd jail reads; on a real
 #     host the logging role (syslog-ng) writes it, molecule does not run
 #     that role
-#   * install jq/procps/iptables/logrotate (present on a real host via the
-#     base and logging roles; fail2ban needs iptables to start its jails)
+#   * install jq/procps/logrotate (present on a real host via the base and
+#     logging roles)
+#   * install and enable UFW the way the firewall role does (default deny,
+#     SSH allowed), so verify can prove fail2ban bans take effect alongside it
+#   * Rocky only: install the EL "fail2ban" meta-package, as earlier versions
+#     of the role did, so converge exercises the removal of the firewalld
+#     integration it drags in
 # =============================================================================
 
 - name: Prepare — package caches and log files
@@ -30,9 +35,44 @@
         name:
           - jq
           - procps
-          - iptables
           - logrotate
         state: present
+
+    - name: Enable EPEL (RHEL family — UFW and fail2ban come from EPEL)
+      ansible.builtin.dnf:
+        name: epel-release
+        state: present
+      when: ansible_os_family == 'RedHat'
+
+    - name: Install UFW
+      ansible.builtin.package:
+        name: ufw
+        state: present
+
+    - name: Install the legacy fail2ban meta-package (Rocky — upgrade path)
+      ansible.builtin.dnf:
+        name: fail2ban
+        state: present
+      when: ansible_os_family == 'RedHat'
+
+    # Same first step as the firewall role. EPEL's ufw ships ENABLED=yes in
+    # ufw.conf although nothing is loaded, so rule changes fail with
+    # "problem running" until a reset puts UFW in a consistent state.
+    - name: Reset UFW to a clean baseline
+      ansible.builtin.command: ufw --force reset
+      changed_when: true
+
+    - name: Allow SSH through UFW
+      community.general.ufw:
+        rule: allow
+        port: "22"
+        proto: tcp
+
+    - name: Enable UFW with default deny inbound
+      community.general.ufw:
+        state: enabled
+        default: deny
+        direction: incoming
 
     - name: Create the authentication log fail2ban watches
       ansible.builtin.file:

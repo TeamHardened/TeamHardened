@@ -4,7 +4,13 @@
 # =============================================================================
 
 # --- fail2ban ----------------------------------------------------------------
-ids_fail2ban_package: fail2ban
+# fail2ban bans through iptables (banaction = iptables-multiport, see
+# jail.local). UFW already depends on iptables (nftables-backed iptables-nft
+# on Debian 13 / Ubuntu 26.04); naming it here keeps fail2ban working even
+# if the firewall role's packages change.
+ids_fail2ban_packages:
+  - fail2ban
+  - iptables
 ids_fail2ban_service: fail2ban
 # Path to the authentication log — fail2ban reads this to detect SSH failures.
 # On Debian/Ubuntu, PAM, SSH, and sudo events are written here.

@@ -1,9 +1,10 @@
 #!/bin/bash
 # /usr/local/sbin/aide-post-update.sh
 # Rebuilds the AIDE file integrity baseline after a package update.
-# Called automatically by unattended-upgrades (Debian/Ubuntu) via a dpkg
-# post-invoke hook and by dnf-automatic / zypper (RHEL/SUSE) via a systemd
-# drop-in ExecStartPost directive.
+# Called by a systemd ExecStartPost drop-in on each unit that installs
+# updates (tasks/aide.yml: unattended-upgrades' apt-daily-upgrade.service,
+# dnf-automatic-install.service, zypper-security-update.service and the
+# vendor-package-update.service on every family).
 # Managed by Ansible — do not edit manually.
 #
 # Why: package updates legitimately change monitored binaries (/bin, /sbin,
@@ -11,34 +12,63 @@
 # would fire an integrity violation alert for every updated file — a false
 # positive that trains operators to ignore AIDE emails.
 #
-# aide --update exit codes:
-#   0 — no differences from current baseline (nothing changed)
-#   1 — differences found; new database written to {{ security_scanning_aide_db_new_path }}
-#   2+ — error (config problem, I/O failure, etc.)
-# Both 0 and 1 indicate a new database was successfully generated.
+# aide --update exit codes (aide(1), "EXIT STATUS"):
+#   0      — no differences from the current baseline
+#   1–7    — differences found, as a bit mask: 1 = files added,
+#            2 = files removed, 4 = files changed. A new database was written
+#            to {{ security_scanning_aide_db_new_path }} . After a package update this
+#            is the normal result (usually 4, "changed").
+#   14+    — error (write error, bad config, I/O failure, ...); no usable
+#            new database.
 
 set -uo pipefail
 
 LOG=/var/log/aide/aide-update.log
+DB={{ security_scanning_aide_db_path | quote }}
+DB_NEW={{ security_scanning_aide_db_new_path | quote }}
 mkdir -p "$(dirname "$LOG")"
 
 log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" "$*" | tee -a "$LOG"; }
 
-log "Starting AIDE baseline update after package update..."
+# Package database location: dpkg's status file, or rpm's database directory
+# (/usr/lib/sysimage/rpm on Rocky/Alma 10 and openSUSE Leap 16).
+if [[ -e /var/lib/dpkg/status ]]; then
+    PKGDB=/var/lib/dpkg/status
+else
+    PKGDB=$(rpm --eval '%{_dbpath}')
+fi
+
+# The updater units run daily whether or not anything is installed, and
+# `aide --update` takes 5–10 minutes of disk and CPU. Skip unless the package
+# database changed after the baseline was written, or an admin passed
+# --force to accept a deliberate change (e.g. an edited config file).
+# (Without a baseline there is nothing to update — the playbook's
+# aide --init creates it.)
+if [[ ! -e "$DB" ]]; then
+    log "No AIDE baseline at $DB — nothing to update"
+    exit 0
+fi
+if [[ "${1:-}" != --force ]] \
+   && [[ -z "$(find "$PKGDB" -newer "$DB" -print -quit 2>/dev/null)" ]]; then
+    exit 0
+fi
+
+log "Package database changed since the last baseline — running aide --update..."
 
 AIDE_EXIT=0
-aide --update >> "$LOG" 2>&1 || AIDE_EXIT=$?
+aide --config {{ security_scanning_aide_config | quote }} --update >> "$LOG" 2>&1 || AIDE_EXIT=$?
 
-if [[ $AIDE_EXIT -le 1 ]]; then
-    # Exit 0 (no changes) or 1 (changes recorded) — both mean a new database
-    # was written. Move it into place as the active baseline.
-    if mv "{{ security_scanning_aide_db_new_path }}" "{{ security_scanning_aide_db_path }}" 2>/dev/null; then
+if (( AIDE_EXIT <= 7 )); then
+    # 0 (no changes) or 1–7 (changes recorded) — a new database was written.
+    # Move it into place as the active baseline.
+    if mv "$DB_NEW" "$DB" 2>/dev/null; then
         log "AIDE baseline updated successfully (aide exit: $AIDE_EXIT)"
         logger -t aide-update "AIDE baseline updated after package update"
     else
-        log "NOTE: new database not found at {{ security_scanning_aide_db_new_path }} — baseline unchanged"
+        log "NOTE: new database not found at $DB_NEW — baseline unchanged"
+        logger -t aide-update -p daemon.warning "AIDE update wrote no new database — review $LOG"
     fi
 else
     log "AIDE update FAILED (exit $AIDE_EXIT) — baseline not changed"
-    logger -t aide-update "AIDE baseline update failed (exit $AIDE_EXIT) — review $LOG"
+    logger -t aide-update -p daemon.err "AIDE baseline update failed (exit $AIDE_EXIT) — review $LOG"
 fi

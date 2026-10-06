@@ -75,10 +75,14 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
    admin-writable and Compose interpolates it into `image:`/`volumes:` — a project-admin can
    point `IMAGE=` or a `${DATA}` host path anywhere even with a locked compose file. Document
    the constraint and/or lock `.env` with a separate non-interpolating overrides mechanism.
-4. 🧪 **webhook — `semanage port -a … 443` aborts the play on stock RHEL 9** (443 is already
-   owned by `http_port_t` → "Port already defined", no `failed_when: false`). The boolean tier
-   already permits the connect; drop the port-add tier or make it `failed_when: false`.
-   [selinux.yml:95-104](roles/webhook/tasks/selinux.yml)
+4. ✅ **RESOLVED** — ~~**webhook — `semanage port -a … 443` aborts the play on stock RHEL 9** (443 is already
+   owned by `http_port_t` → "Port already defined", no `failed_when: false`).~~ `sesearch` on
+   Rocky 10 (selinux-policy 42.1.18) and Leap 16 shows stock policy already has an
+   unconditional `allow syslogd_t http_port_t:tcp_socket name_connect` (443 ∈ `http_port_t`),
+   and `syslogd_can_network_connect` exists in neither. The boolean, port-label and
+   custom-module tiers (and `files/syslog-ng-http.{te,pp}`) are gone; `selinux.yml` now runs
+   on RedHat and Suse, removes the redundant `syslog-ng-http` module from older hosts, and
+   warns about webhook URLs on ports outside `http_port_t` instead of relabelling ports.
 5. 🔧 **bunkerweb — `:ro` docker-socket comment is false.** Read-only on the socket *inode*
    does not restrict Docker API verbs; bw-scheduler socket access is root-equivalent. Correct
    the comment and recommend a socket-proxy (restrict to needed verbs).
@@ -121,17 +125,36 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
     `tunnel run --token-file` (cloudflared ≥ 2025.4.0, asserted), so neither the unit nor
     `ps` shows it; a token change restarts the connector; removal deletes the token file
     and legacy update units. Tunnel status comes from the loopback `/ready` endpoint.
-11. 🧪 **detection — kern-facility consumers read a file that is never written.** syslog-ng
-    routes non-auth to `/var/log/syslog`|`messages`; nothing writes `/var/log/kern.log`, yet
-    crowdsec `acquis.yaml` and wazuh `ossec.conf` read it → crowdsec's iptables/port-scan
-    collection is blind on all distros. *Fix:* template those paths from
-    `logging_syslog_messages_path`, or add a kern destination to syslog-ng.
-12. 🔧 **detection — fail2ban `banaction = iptables-multiport` likely no-ops on RHEL/openSUSE**
-    (iptables ensured only by the psad path, which is skipped there). Install the iptables compat
-    package on all families or set `banaction` per-family.
-13. 🧪 **detection — AIDE post-update hook on openSUSE targets `yast2-trans.service`** (a
-    translations package, not an updater) → SUSE AIDE baseline never refreshes after patches.
-    Hook the actual updater or document manual `aide --update`.
+11. ✅ **RESOLVED** — ~~**detection — kern-facility consumers read a file that is never written.**~~
+    syslog-ng (logging role) now also writes `facility(kern)` to `/var/log/kern.log` on every
+    family, so CrowdSec's `acquis.yaml`, PSAD and Wazuh read a real file; Wazuh's general-log
+    path is per family (`/var/log/syslog` vs `/var/log/messages`). Rotation: the
+    `security` logrotate drop-in now lists only syslog files the distro's own logrotate file
+    does not cover (`logging_logrotate_syslog_paths`) — the old auth-log stanza duplicated
+    Debian's/EL's and made logrotate skip the *whole* distro file, so `/var/log/syslog`
+    and `/var/log/messages` never rotated. Checked on Debian 13, Ubuntu 26.04, Rocky 10 and
+    Leap 16 containers (`logrotate -d`: no duplicates, kern.log covered).
+12. ✅ **RESOLVED** — ~~**detection — fail2ban `banaction = iptables-multiport` likely no-ops on RHEL/openSUSE**~~
+    — it doesn't: UFW depends on (nftables-backed) iptables on all four families, fail2ban's
+    `f2b-<jail>` jump lands first in `INPUT` ahead of UFW's chains and survives `ufw reload`
+    (container-tested on all four; `molecule/ids` verify now bans 192.0.2.1 under UFW and
+    checks the rule). `iptables-multiport` kept (rationale in `jail.local`; `banaction =
+    ufw` rejected) and iptables named explicitly in the package list. Real bug found: EL10's
+    `fail2ban` meta-package pulls `fail2ban-firewalld` + firewalld (preset-enabled → starts
+    at boot next to UFW, rejecting a non-22 SSH port). The role now installs
+    `fail2ban-server` and removes the meta/firewalld packages; the firewall role masks
+    firewalld on RedHat/Suse after enabling UFW.
+13. ✅ **RESOLVED** — ~~**detection — AIDE post-update hook on openSUSE targets `yast2-trans.service`**~~
+    — and the RHEL hook targeted `dnf-automatic.service`, which the base role's
+    `dnf-automatic-install.timer` never starts. All four families now use the same
+    `ExecStartPost=-` drop-in on the units that really install updates
+    (`apt-daily-upgrade`, `dnf-automatic-install`, `zypper-security-update`, plus
+    `vendor-package-update` everywhere); the Debian `DPkg::Post-Invoke` hook (ran after
+    every dpkg call) and the dead drop-ins are removed. `aide-post-update.sh` skips unless
+    the package DB changed, takes `--force`, and treats `aide` exit 1–7 (bit mask) as
+    success — it previously rejected the normal post-update result (4). Also fixed on the
+    way: Debian/Ubuntu `aideinit` failed (exit 18) against the root-only `/var/lib/aide`,
+    and Debian's `aide` has no default config, so every call now passes `--config`.
 14. 🧪 **openSUSE — three vendor repos appear broken** (found 2026-10-04 while pinning signing
     keys): Docker CE's `download.docker.com/linux/sles/15` carries only s390x packages, so x86_64
     installs fail; the Trivy (`trivy-repo/rpm/releases/`) and Tailscale (`.../leap/16.0`) repo URLs

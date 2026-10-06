@@ -6,7 +6,23 @@
 # --- fail2ban ----------------------------------------------------------------
 # fail2ban is available in EPEL 10. The EPEL repo must be enabled
 # before this role runs (the firewall role enables EPEL).
-ids_fail2ban_package: fail2ban
+#
+# fail2ban-server, NOT the "fail2ban" meta-package: on EL10 the meta-package
+# also pulls in fail2ban-firewalld, which installs firewalld (enabled by the
+# distro's systemd preset, so it starts at the next boot alongside UFW and
+# applies its own zone rules — e.g. rejecting a non-default SSH port, which
+# locks you out) and sets banaction = firewallcmd-rich-rules in
+# jail.d/00-firewalld.conf . This playbook's firewall is UFW, so fail2ban
+# bans through iptables-nft, the same nftables-backed iptables UFW uses.
+ids_fail2ban_packages:
+  - fail2ban-server
+  - iptables-nft
+# Removed on hosts provisioned by earlier versions of this role (see
+# tasks/fail2ban.yml). Removing fail2ban-firewalld also removes the
+# meta-package, which requires it; fail2ban-server stays installed.
+ids_fail2ban_unwanted_packages:
+  - fail2ban
+  - fail2ban-firewalld
 ids_fail2ban_service: fail2ban
 # On RHEL-family systems, PAM/SSH events are written to /var/log/secure.
 ids_fail2ban_auth_log: /var/log/secure

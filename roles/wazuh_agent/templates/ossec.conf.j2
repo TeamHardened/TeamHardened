@@ -160,16 +160,19 @@
     <location>{{ wazuh_agent_wazuh_package_log }}</location>
   </localfile>
 
-  <!-- Kernel log: hardware errors, iptables drops, OOM events -->
+  <!-- Kernel log: hardware errors, iptables drops, OOM events. The logging
+       role's syslog-ng writes kern-facility messages to /var/log/kern.log on
+       every distribution (RHEL has no kernel-only log by default). -->
   <localfile>
     <log_format>syslog</log_format>
     <location>/var/log/kern.log</location>
   </localfile>
 
-  <!-- Syslog: general system messages -->
+  <!-- Syslog: general system messages (/var/log/syslog on Debian/Ubuntu,
+       /var/log/messages on RHEL — syslog-ng's per-family path) -->
   <localfile>
     <log_format>syslog</log_format>
-    <location>/var/log/syslog</location>
+    <location>{{ wazuh_agent_wazuh_syslog_log }}</location>
   </localfile>
 
   <!-- auditd: syscall audit events (identity changes, privilege escalation,

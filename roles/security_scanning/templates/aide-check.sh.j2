@@ -40,8 +40,10 @@ echo "AIDE integrity check — $TIMESTAMP" > "$REPORT"
 echo "Host: $HOSTNAME_FQDN" >> "$REPORT"
 echo "" >> "$REPORT"
 
-# aide --check exits 0 (no changes), 1 (changes found), or 2+ (error).
-# We treat both exit 1 and exit 2 as conditions that warrant an alert.
+# aide --check exit codes (aide(1), "EXIT STATUS"): 0 = no changes;
+# 1–7 = changes found, as a bit mask (1 added, 2 removed, 4 changed files);
+# 14 and above = error (bad config, I/O failure, ...). Both changes and
+# errors warrant an alert.
 #
 # Two subtle bugs are avoided here:
 #   1. `set -e` would abort the script the instant `aide --check` returns 1
@@ -52,18 +54,18 @@ echo "" >> "$REPORT"
 #      mail/log), not the file. Redirect stdout to the file FIRST, then point
 #      stderr at the same place with `2>&1`, so the full AIDE output is captured.
 AIDE_EXIT=0
-aide --check >> "$REPORT" 2>&1 || AIDE_EXIT=$?
+aide --config {{ security_scanning_aide_config | quote }} --check >> "$REPORT" 2>&1 || AIDE_EXIT=$?
 
 if [[ $AIDE_EXIT -ne 0 ]]; then
     SEVERITY="INTEGRITY VIOLATION"
-    [[ $AIDE_EXIT -ge 2 ]] && SEVERITY="ERROR (exit $AIDE_EXIT)"
+    [[ $AIDE_EXIT -ge 8 ]] && SEVERITY="ERROR (exit $AIDE_EXIT)"
 
     cat <<FOOTER >> "$REPORT"
 
 -----
-To investigate: aide --check 2>&1 | less
-To update the baseline after intentional changes: aide --update
-  then: mv {{ security_scanning_aide_db_new_path }} {{ security_scanning_aide_db_path }}
+To investigate: aide --config {{ security_scanning_aide_config }} --check 2>&1 | less
+To accept intentional changes into the baseline:
+  /usr/local/sbin/aide-post-update.sh --force
 FOOTER
 
     # Emit a one-line syslog notification so the webhook pipeline (syslog-ng)

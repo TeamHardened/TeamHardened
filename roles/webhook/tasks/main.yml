@@ -47,15 +47,17 @@
   notify: Reload syslog-ng
 
 # =============================================================================
-# SELinux (RHEL-family only)
+# SELinux (RHEL-family and openSUSE)
 #
-# syslog-ng's http() destination makes outbound HTTPS connections. On RHEL 10,
-# syslogd_t does not permit outbound TCP by default. The selinux.yml task
-# resolves this automatically (boolean → semanage port → custom .pp fallback).
+# syslog-ng's http() destination makes outbound HTTPS connections from the
+# syslogd_t domain. Stock policy on Rocky/AlmaLinux 10 and openSUSE Leap 16
+# already allows syslogd_t to connect to http_port_t (80/443/8443/...), so
+# selinux.yml only removes a redundant module left by older role versions and
+# warns about webhook URLs on ports the policy does not cover.
 #
 # AppArmor (Debian/Ubuntu): the logging role owns the syslog-ng AppArmor profile
 # as system daemon. The webhook role does not need to modify MAC policy.
 # =============================================================================
-- name: Apply SELinux permission for syslog-ng http() outbound connections
+- name: Check SELinux policy for syslog-ng http() outbound connections
   ansible.builtin.include_tasks: selinux.yml
-  when: ansible_os_family == "RedHat"
+  when: ansible_os_family in ["RedHat", "Suse"]

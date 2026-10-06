@@ -25,6 +25,9 @@ labels:
 # prefix. The crowdsecurity/iptables collection runs the port-scan detection
 # scenarios against these log lines, catching TCP SYN scans, UDP probes, and
 # XMAS/NULL scans that the firewall is already dropping.
+# /var/log/kern.log is written by the logging role's syslog-ng (kern facility
+# only) on every distribution, including RHEL and openSUSE, which have no
+# kernel-only log by default.
 filenames:
   - /var/log/kern.log
 labels:

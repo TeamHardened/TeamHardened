@@ -4,6 +4,13 @@
 logging_auth_log_path: /var/log/auth.log
 logging_syslog_messages_path: /var/log/syslog
 
+# syslog-ng output files that need a stanza in /etc/logrotate.d/security.
+# Empty: the syslog-ng package's /etc/logrotate.d/syslog-ng already rotates
+# /var/log/syslog, /var/log/auth.log and /var/log/kern.log (weekly, 4 kept;
+# syslog daily, 7 kept). Listing any of them again would make logrotate skip
+# that whole file ("duplicate log entry"). Change retention there if needed.
+logging_logrotate_syslog_paths: []
+
 # syslog-ng package. TLS support is built into the core package on Debian —
 # no separate TLS module is needed (unlike rsyslog, which required rsyslog-gnutls).
 logging_syslog_ng_package: syslog-ng

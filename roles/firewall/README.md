@@ -11,7 +11,7 @@ Configures UFW (Uncomplicated Firewall) with a default-deny inbound policy, rate
 5. **Opens ports** from `ufw_allowed_ports` and each `docker_projects[].public_ports`.
 6. **Applies cross-host rules** — auto-generated from `docker_projects[].peer_ports` for each peer host, merged with manual `ufw_cross_host_rules`.
 7. **Blocks ports** in `ufw_blocked_ports` with explicit DENY rules (stronger than simply having no ALLOW rule).
-8. **Enables UFW** and ensures it starts at boot.
+8. **Enables UFW** and ensures it starts at boot, then **masks firewalld** on Rocky/AlmaLinux and openSUSE if it is installed. Two firewall managers stack (a packet must pass both), and firewalld's default zone allows only SSH on port 22, so firewalld starting after a reboot would block every other port UFW opened, including a non-default SSH port. Reverse with `systemctl unmask firewalld` only if you replace UFW.
 9. **Enables logging** at `low` level — required by PSAD for port-scan detection.
 10. **Applies egress allow rules** when `egress_filtering_enabled: true` (from `firewall_egress_allow` in `advanced.yml`).
 11. **Deploys egress block alerting** — a syslog-ng drop-in and daily cron digest for unexpected outbound connections (egress filtering only).

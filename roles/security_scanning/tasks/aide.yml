@@ -39,13 +39,12 @@
   async: 1800
   poll: 30
 
-# On non-Debian systems, aide --init writes to security_scanning_aide_db_new_path and the
-# operator must move it. On Debian, aideinit handles this automatically.
-- name: Move new AIDE database to active path (non-Debian)
+# aide --init writes to security_scanning_aide_db_new_path (database_out in
+# aide.conf); the active baseline is database_in, so move it into place.
+- name: Move new AIDE database to active path
   ansible.builtin.command: "mv {{ security_scanning_aide_db_new_path }} {{ security_scanning_aide_db_path }}"
   when:
     - not security_scanning_aide_db.stat.exists
-    - ansible_os_family != 'Debian'
   changed_when: true
   failed_when: false # safe: the file may already be in place on some distros
 
@@ -90,14 +89,32 @@
     mode: "0644"
 
 # --- Automatic baseline refresh after package updates ------------------------
-# When the system's automatic package updater applies changes, it calls
-# aide-post-update.sh , which runs `aide --update` and moves the new database
-# into place. This keeps the AIDE baseline current so the next scheduled check
-# reports only genuine integrity violations, not expected update changes.
+# Package updates legitimately change monitored binaries. Without refreshing
+# the baseline, the next daily check reports every updated file — a flood of
+# false positives that trains operators to ignore AIDE mail.
 #
-# Note: aide --update takes 5–10 minutes. This adds that time to automatic
-# update operations — acceptable for a security hardening setup where baseline
-# accuracy matters more than update speed.
+# Every family hooks the SAME way: a systemd drop-in adds
+#   ExecStartPost=-/usr/local/sbin/aide-post-update.sh
+# to the units that actually install updates on this playbook's hosts
+# (security_scanning_aide_updater_units in vars/<family>.yml):
+#   Debian/Ubuntu   apt-daily-upgrade.service      (runs unattended-upgrade)
+#   Rocky/Alma      dnf-automatic-install.service  (started by the
+#                   dnf-automatic-install.timer the base role enables)
+#   openSUSE        zypper-security-update.service (base role)
+#   all families    vendor-package-update.service  (base role: Docker,
+#                   Tailscale, CrowdSec, ... from vendor repositories)
+# ExecStartPost runs only after the updater exits successfully; the leading
+# "-" keeps an AIDE problem from marking the updater itself as failed.
+# The script skips the 5–10 minute `aide --update` unless the package
+# database changed since the baseline was written, so a timer run that
+# installed nothing costs nothing.
+#
+# Trade-off: whatever changed on disk since the last daily check is accepted
+# into the new baseline together with the update. The differences `aide
+# --update` saw are kept in /var/log/aide/aide-update.log for review.
+# Packages installed by hand (apt/dnf/zypper outside these units) are not
+# re-baselined until the next updater run that changes packages; until then
+# the daily check reports them, which is the honest result.
 
 - name: Deploy AIDE post-update script
   ansible.builtin.template:
@@ -106,63 +123,70 @@
     owner: root
     group: root
     mode: "0750"
+    validate: bash -n %s
 
-- name: Deploy unattended-upgrades post-invoke hook (Debian/Ubuntu)
-  ansible.builtin.copy:
-    dest: /etc/apt/apt.conf.d/99-aide-post-update
-    content: |
-      // Written by Ansible (security_scanning role).
-      // Rebuild the AIDE baseline after every unattended-upgrades run so that
-      // package updates to monitored binaries do not trigger false-positive
-      // integrity violation alerts.
-      DPkg::Post-Invoke {"/usr/local/sbin/aide-post-update.sh || true";};
-    owner: root
-    group: root
-    mode: "0644"
-  when: ansible_os_family == 'Debian'
-
-- name: Create dnf-automatic systemd drop-in directory (RHEL/Rocky/AlmaLinux)
+- name: Create systemd drop-in directories for the package updater units
   ansible.builtin.file:
-    path: /etc/systemd/system/dnf-automatic.service.d
+    path: "/etc/systemd/system/{{ item }}.d"
     state: directory
     owner: root
     group: root
     mode: "0755"
-  when: ansible_os_family == 'RedHat'
+  loop: "{{ security_scanning_aide_updater_units }}"
 
-- name: Deploy dnf-automatic drop-in to refresh AIDE baseline (RHEL)
+- name: Refresh the AIDE baseline after each package updater run
   ansible.builtin.copy:
-    dest: /etc/systemd/system/dnf-automatic.service.d/aide-post-update.conf
+    dest: "/etc/systemd/system/{{ item }}.d/aide-post-update.conf"
     content: |
       # Written by Ansible (security_scanning role).
-      # Rebuild the AIDE baseline after dnf-automatic applies updates.
+      # Rebuild the AIDE baseline after this unit installs package updates,
+      # so updated binaries are not reported as tampering. The script does
+      # nothing when the package database is unchanged.
       [Service]
-      ExecStartPost=/usr/local/sbin/aide-post-update.sh
+      ExecStartPost=-/usr/local/sbin/aide-post-update.sh
     owner: root
     group: root
     mode: "0644"
-  when: ansible_os_family == 'RedHat'
+  loop: "{{ security_scanning_aide_updater_units }}"
   notify: Reload systemd
 
-- name: Create zypper automatic-update systemd drop-in directory (SUSE)
+# Hooks from earlier versions of this role:
+#   - the apt DPkg::Post-Invoke hook ran a full `aide --update` after EVERY
+#     dpkg call (each playbook apt task, each manual install), not just
+#     after unattended upgrades;
+#   - dnf-automatic.service is not what the base role's
+#     dnf-automatic-install.timer starts, so the RHEL hook never fired;
+#   - yast2-trans.service belongs to a translations package, not an
+#     updater, so the openSUSE hook never fired either.
+- name: Remove obsolete AIDE post-update hooks
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/apt/apt.conf.d/99-aide-post-update
+    - /etc/systemd/system/dnf-automatic.service.d/aide-post-update.conf
+    - /etc/systemd/system/yast2-trans.service.d/aide-post-update.conf
+  notify: Reload systemd
+
+# Remove the drop-in directory the old openSUSE hook created, but only if it
+# is now empty — an admin may have put their own override there.
+- name: Check for the old yast2-trans drop-in directory
+  ansible.builtin.stat:
+    path: /etc/systemd/system/yast2-trans.service.d
+  register: security_scanning_yast2_dir
+
+- name: Find leftover files in the old yast2-trans drop-in directory
+  ansible.builtin.find:
+    paths: /etc/systemd/system/yast2-trans.service.d
+    file_type: any
+    hidden: true
+  register: security_scanning_yast2_dropins
+  when: security_scanning_yast2_dir.stat.isdir | default(false)
+
+- name: Remove the empty yast2-trans drop-in directory
   ansible.builtin.file:
     path: /etc/systemd/system/yast2-trans.service.d
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-  when: ansible_os_family == 'Suse'
-
-- name: Deploy zypper drop-in to refresh AIDE baseline (SUSE)
-  ansible.builtin.copy:
-    dest: /etc/systemd/system/yast2-trans.service.d/aide-post-update.conf
-    content: |
-      # Written by Ansible (security_scanning role).
-      # Rebuild the AIDE baseline after zypper automatic updates.
-      [Service]
-      ExecStartPost=/usr/local/sbin/aide-post-update.sh
-    owner: root
-    group: root
-    mode: "0644"
-  when: ansible_os_family == 'Suse'
-  notify: Reload systemd
+    state: absent
+  when:
+    - security_scanning_yast2_dir.stat.isdir | default(false)
+    - security_scanning_yast2_dropins.matched == 0

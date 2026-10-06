@@ -17,10 +17,7 @@ syslog-ng's built-in `http()` destination driver POST log messages directly from
    - Forwards matching messages to each URL in `webhook_targets` as an HTTP POST with a JSON body
    - Filters by `webhook_min_severity` so low-priority debug messages do not reach webhooks
 
-3. On **RHEL-family hosts only**, resolves the SELinux restriction that prevents `syslogd_t` from making outbound TCP connections. Three approaches are tried in order of preference:
-   - Set the `syslogd_can_network_connect` boolean (`setsebool -P`) — only on policy builds that define it; RHEL 10's `selinux-policy-targeted` (42.x) does not, so Rocky/AlmaLinux 10 use the custom module below
-   - Label port 443 as `syslogd_port_t` via `semanage port -a` — fallback if the boolean exists but 443 is not covered
-   - Install the pre-compiled `syslog-ng-http.pp` policy module — last resort if the boolean is absent entirely
+3. On **SELinux hosts** (Rocky/AlmaLinux 10, openSUSE Leap 16), checks the webhook URLs against what SELinux lets syslog-ng connect to (see [SELinux](#selinux-rockyalmalinux-10-and-opensuse-leap-16) below) and removes a redundant custom policy module installed by older versions of this role.
 
 ## Variables
 
@@ -32,21 +29,27 @@ All variables are set in `group_vars/all.yml`. This role reads them from there; 
 | `webhook_targets` | list of strings | One or more HTTPS webhook URLs to POST to. Slack incoming webhook URLs, Discord webhook URLs, and generic HTTP POST endpoints are all supported. Example: `["https://hooks.slack.com/services/T.../B.../..."]` |
 | `webhook_min_severity` | string | Minimum syslog severity to forward. Accepts standard syslog level names: `emerg`, `alert`, `crit`, `err`, `warning`, `notice`, `info`, `debug`. Default: `warning`. Messages below this level are filtered out before reaching the webhook. |
 
-## SELinux policy module (RHEL/Rocky/AlmaLinux only)
+## SELinux (Rocky/AlmaLinux 10 and openSUSE Leap 16)
 
-The `selinux.yml` task file resolves the SELinux restriction automatically using a three-tier fallback:
+syslog-ng runs confined in the `syslogd_t` SELinux domain, and SELinux decides which TCP ports that domain may connect to. The stock targeted policy on both supported SELinux distributions already contains the rule the `http()` destination needs, unconditionally (no boolean to switch on):
 
-1. **Boolean** (`syslogd_can_network_connect`) — used when the installed policy defines it (it is absent from Rocky/AlmaLinux 10's policy, checked 2026-10-05). Enabled persistently with `setsebool -P`. No manual steps needed.
+```
+$ sesearch -A -s syslogd_t -t http_port_t -c tcp_socket -p name_connect
+allow syslogd_t http_port_t:tcp_socket name_connect;
+$ semanage port -l | grep '^http_port_t *tcp'
+http_port_t    tcp    80, 81, 443, 488, 8008, 8009, 8443, 9000
+```
 
-2. **Port label** (`semanage port -a -t syslogd_port_t -p tcp 443`) — belt-and-suspenders alongside the boolean on older targeted policy versions that ship the boolean but do not cover port 443.
+(Checked 2026-10-05 on Rocky 10 with `selinux-policy-targeted` 42.1.18 and on Leap 16.0 with `selinux-policy-targeted` 20250627. `sesearch` comes from the `setools-console` package, `semanage` from `policycoreutils-python-utils`.)
 
-3. **Custom module** — compiled on the target host at run time from `files/syslog-ng-http.te` using `checkmodule` (from `checkpolicy`) and `semodule_package` (from `policycoreutils`), both in the base RHEL 10 repositories and installed automatically. Used whenever the boolean is absent — which is always the case on Rocky/AlmaLinux 10.
+So webhooks on port 443 (every SaaS endpoint, and any self-hosted one behind a normal reverse proxy) work with no policy change. The role deliberately does **not**:
 
-The type enforcement source (`files/syslog-ng-http.te`) grants `syslogd_t` the `name_connect` permission to `http_port_t` (port 443) — the minimum permission needed, no broader network access. Auditors can read this file without running `semodule`.
+- relabel port 443 — it belongs to `http_port_t`, so `semanage port -a` fails with "already defined", and moving it to another type would break web servers on the host;
+- load a custom module — older versions compiled `syslog-ng-http.pp`, which granted exactly the rule above. The role now removes it (`semodule -r syslog-ng-http`) so there is no local policy to audit.
 
-The `files/syslog-ng-http.pp` file in this role is a placeholder and is not used. The `.pp` is compiled on the target host so it is built against the specific kernel policy version installed there.
+**Self-hosted endpoints on other ports.** A webhook URL with an explicit port outside the list above (for example ntfy on `:8080`, which is `http_cache_port_t`) is denied by SELinux: syslog-ng logs a connection error and the denial appears in `ausearch -m avc -c syslog-ng`. The role prints a warning for such URLs instead of relabelling the port, because changing a port's type is a policy decision that can affect other services. Either publish the endpoint on 443 (preferred) or, if `semanage port -l | grep -w <port>` shows the port is unlabelled, allow it with `semanage port -a -t http_port_t -p tcp <port>`.
 
-For background on custom SELinux policy modules, see the [RHEL 10 Using SELinux guide 🡽](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/html/using_selinux/index).
+For background, see the [RHEL 10 Using SELinux guide 🡽](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/html/using_selinux/index).
 
 ## Security notes
 
