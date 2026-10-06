@@ -18,9 +18,12 @@
 #   Logwatch  — daily log digest email (auth failures, cron, disk, etc.)
 # =============================================================================
 
-- name: Skip security_scanning role (scanning_enabled is false)
-  ansible.builtin.meta: end_host
-  when: not scanning_enabled | bool
+# NOTE: enablement is gated at the play level (playbook.yml: `when:
+# scanning_enabled`), so with scanning_enabled: false no task in this role runs —
+# even with --tags security_scanning. Do not add a `meta: end_host` self-skip here:
+# end_host ends the WHOLE play for the host, silently skipping every
+# later role and post_tasks, not just this role. CI rejects it
+# (ci/check-no-end-host.sh).
 
 - name: Load OS-family-specific variables
   ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"

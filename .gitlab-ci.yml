@@ -120,6 +120,9 @@ ansible-lint:
     - ansible-galaxy collection install -r requirements.yml
   script:
     - ansible-lint
+    # `meta: end_host` inside a role ends the WHOLE play for the host and
+    # silently skips every later role. See ci/check-no-end-host.sh .
+    - bash ci/check-no-end-host.sh
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'

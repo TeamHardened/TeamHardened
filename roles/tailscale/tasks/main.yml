@@ -3,7 +3,7 @@
 # Role: tailscale — WireGuard-based mesh VPN using Tailscale
 #
 # What this role does, in order:
-#   1. Guards on tailscale_enabled — skips the entire role when false
+#   1. (Gated on tailscale_enabled in playbook.yml — the role does not run when false)
 #   2. Loads per-OS-family package and repository variables
 #   3. Installs the Tailscale package and starts the tailscaled daemon
 #   4. Authenticates this host with the tailnet (idempotent — only runs when needed)
@@ -26,16 +26,16 @@
 # =============================================================================
 
 # -----------------------------------------------------------------------------
-# Guard: skip this role entirely when Tailscale is not wanted
+# Guard: this role is a no-op when Tailscale is not wanted
 #
-# Many hosts do not need Tailscale, and this role should be a no-op for them.
-# `meta: end_host` stops processing for the current host only; other hosts in
-# the inventory continue normally. This is the correct mechanism for a
-# per-host feature flag in a multi-host play.
+# Many hosts do not need Tailscale.
 # -----------------------------------------------------------------------------
-- name: Skip Tailscale role (tailscale_enabled is false)
-  ansible.builtin.meta: end_host
-  when: not (tailscale_enabled | bool)
+# NOTE: enablement is gated at the play level (playbook.yml: `when:
+# tailscale_enabled`), so with tailscale_enabled: false no task in this role runs —
+# even with --tags tailscale. Do not add a `meta: end_host` self-skip here:
+# end_host ends the WHOLE play for the host, silently skipping every
+# later role and post_tasks, not just this role. CI rejects it
+# (ci/check-no-end-host.sh).
 
 # -----------------------------------------------------------------------------
 # Load per-OS-family variables

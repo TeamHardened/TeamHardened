@@ -53,8 +53,9 @@ Run all checks in the same order CI does:
 # 1. Configuration conflicts (fastest — run this first)
 python3 ci/conflict-check/check_conflicts.py
 
-# 2. Ansible role linting
+# 2. Ansible role linting, plus the ban on play-ending `meta` tasks in roles
 ansible-lint
+bash ci/check-no-end-host.sh
 
 # 3. YAML structure check
 yamllint .
@@ -157,6 +158,8 @@ Lines marked `WARNING` do not fail CI — they are style notes. Lines marked `ER
 | `risky-file-permissions` | A `file:`, `template:`, or `copy:` task is missing `mode:` | Add `mode: "0644"` (or appropriate value) to the task |
 | `no-changed-when` | A `command:` or `shell:` task has no `changed_when:` | Add `changed_when: <condition>` or `changed_when: false` if the task is read-only |
 | `command-instead-of-module` | Using `shell: systemctl` instead of `ansible.builtin.systemd` | Replace with the appropriate Ansible module |
+
+**Companion check, `ci/check-no-end-host.sh`:** the same CI job also fails if any file under `roles/` contains an `ansible.builtin.meta: end_host` (or `end_play`) task. It looks like "skip the rest of this role", but it ends the whole play for the host: every later role and `post_tasks` are silently skipped while the run still looks green. Run it with `bash ci/check-no-end-host.sh` ; it prints the offending `file:line` . To skip a role, use a `when:` on the role in `playbook.yml` (feature flags), a `block:` with `when:` inside the role (conditions only known at runtime, such as "not packaged on this distribution"), or `ansible.builtin.meta: end_role` , which really stops only the current role. Comments that mention `end_host` are ignored.
 
 ---
 

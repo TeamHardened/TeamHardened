@@ -31,7 +31,7 @@
 - name: Warn that Falco is unavailable on this distribution
   ansible.builtin.debug:
     msg: >-
-      Falco Security does not provide an official package repository for
+      ⚠️  WARNING: Falco Security does not provide an official package repository for
       {{ ansible_distribution }} {{ ansible_distribution_version }}.
       The falco tasks have been skipped. On Kubernetes nodes, consider
       deploying Falco via the official Helm chart (falcosecurity/falco)
@@ -39,8 +39,14 @@
       roles/falco/vars/{{ ansible_os_family }}.yml after a manual install.
   when: not (falco_available | bool)
 
-- name: End play for this host (Falco unavailable)
-  ansible.builtin.meta: end_host
+# end_role (ansible-core >= 2.18) stops only this role; every later role and
+# post_tasks still run. Do NOT use `meta: end_host` here: it ends the ENTIRE
+# play for the host, so an openSUSE host with falco_enabled: true would
+# silently lose wazuh_agent, security scanning, backups and SBOM scanning.
+# The playbook cannot gate on falco_available itself — it is only known after
+# the include_vars above loads the OS-family file.
+- name: Skip the rest of this role (Falco unavailable)
+  ansible.builtin.meta: end_role
   when: not (falco_available | bool)
 
 - name: Install Falco

@@ -15,3 +15,10 @@
   # and immediately re-establishes it. In-flight requests through the tunnel
   # will be dropped; Cloudflare retries automatically for transient errors.
   # The service typically reconnects within a few seconds.
+
+# Make systemd forget the deleted cloudflared.service unit. Without a reload,
+# `systemctl status cloudflared` keeps showing a stale "not-found" unit until
+# the next reboot or daemon-reload.
+- name: Reload systemd after cloudflared removal
+  ansible.builtin.systemd:
+    daemon_reload: true

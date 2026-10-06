@@ -3,13 +3,16 @@
 # Role: cloudflared — Cloudflare Tunnel connector (outbound-only)
 #
 # What this role does, in order:
-#   1. Guards on cloudflared_enabled — if false, removes cloudflared and stops
-#      the service (clean removal path), then ends processing for this host
-#   2. Loads per-OS-family package and repository variables
-#   3. Installs cloudflared from Cloudflare's official repository and
-#      registers the tunnel using the token-based method
-#   4. Writes the ingress config that maps public hostnames to local services
-#   5. Displays tunnel connection status
+#   The role ALWAYS runs (playbook.yml has no `when:` for it) and branches
+#   internally on cloudflared_enabled:
+#   - false: removes cloudflared and stops the service (clean removal path),
+#     then the install branch below is skipped
+#   - true:
+#     1. Loads per-OS-family package and repository variables
+#     2. Installs cloudflared from Cloudflare's official repository and
+#        registers the tunnel using the token-based method
+#     3. Writes the ingress config that maps public hostnames to local services
+#     4. Displays tunnel connection status
 #
 # Why this role exists:
 #   The default firewall posture of this playbook is deny-all inbound. That
@@ -76,12 +79,26 @@
       # cloudflared was never installed. A missing unit is not an error.
 
     - name: Remove cloudflared systemd unit (service uninstall)
-      ansible.builtin.command: cloudflared service uninstall
+      ansible.builtin.command:
+        cmd: cloudflared service uninstall
+        # Only run while the unit written by `service install` still exists.
+        # This keeps the task idempotent: on the many hosts that never had
+        # cloudflared (the default) it is skipped instead of reporting
+        # "changed" on every run.
+        removes: /etc/systemd/system/cloudflared.service
       failed_when: false
-      changed_when: true
       # cloudflared service uninstall removes the systemd unit file written
       # by `service install`. failed_when: false because the command may
       # not exist if the package was already removed.
+
+    # Belt and braces: if the binary was already gone, `service uninstall`
+    # above could not run, and the unit file (which EMBEDS THE TUNNEL TOKEN)
+    # would be left behind. Delete it directly so the token does not linger.
+    - name: Remove leftover cloudflared systemd unit file (contains the tunnel token)
+      ansible.builtin.file:
+        path: /etc/systemd/system/cloudflared.service
+        state: absent
+      notify: Reload systemd after cloudflared removal
 
     - name: Remove cloudflared package (Debian/Ubuntu and RHEL)
       ansible.builtin.package:
@@ -109,41 +126,45 @@
         path: /etc/vendor-packages.d/cloudflared.list
         state: absent
 
-- name: Skip cloudflared role (cloudflared_enabled is false)
-  ansible.builtin.meta: end_host
-  when: not (cloudflared_enabled | bool)
-  # meta: end_host stops processing this role for the current host only.
-  # Other hosts in the inventory continue normally. The removal block above
-  # has already cleaned up; this guard prevents the install tasks below
-  # from running on hosts where cloudflared is disabled.
-
 # -----------------------------------------------------------------------------
-# Load per-OS-family variables
+# Install path: everything below runs only when cloudflared_enabled is true
 #
-# Each vars/ file defines the package name, service name, and repository
-# URLs appropriate for that distribution family. Loading them here keeps
-# the install and configure tasks clean of if/when blocks for every distro.
-# ansible_os_family values: Debian, RedHat, Suse
+# The two paths are explicit `block:`s with opposite `when:`s. Do NOT replace
+# this with a `meta: end_host` "skip": end_host ends the ENTIRE play for the
+# host — every later role (auditd, docker, ids, backup, ...) and post_tasks
+# would be silently skipped on every host without cloudflared. CI rejects it
+# (ci/check-no-end-host.sh).
 # -----------------------------------------------------------------------------
-- name: Load OS-family-specific variables
-  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+- name: Install and configure cloudflared (cloudflared_enabled is true)
+  when: cloudflared_enabled | bool
+  block:
+    # -------------------------------------------------------------------------
+    # Load per-OS-family variables
+    #
+    # Each vars/ file defines the package name, service name, and repository
+    # URLs appropriate for that distribution family. Loading them here keeps
+    # the install and configure tasks clean of if/when blocks for every distro.
+    # ansible_os_family values: Debian, RedHat, Suse
+    # -------------------------------------------------------------------------
+    - name: Load OS-family-specific variables
+      ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
 
-# -----------------------------------------------------------------------------
-# Install cloudflared
-#
-# Installs the cloudflared package from Cloudflare's official repository and
-# registers the tunnel token as a systemd service. See tasks/install.yml for
-# per-distro repository setup details and the token registration step.
-# -----------------------------------------------------------------------------
-- name: Install cloudflared
-  ansible.builtin.include_tasks: install.yml
+    # -------------------------------------------------------------------------
+    # Install cloudflared
+    #
+    # Installs the cloudflared package from Cloudflare's official repository and
+    # registers the tunnel token as a systemd service. See tasks/install.yml for
+    # per-distro repository setup details and the token registration step.
+    # -------------------------------------------------------------------------
+    - name: Install cloudflared
+      ansible.builtin.include_tasks: install.yml
 
-# -----------------------------------------------------------------------------
-# Configure cloudflared
-#
-# Writes the ingress config that maps public hostnames to local services, then
-# verifies the tunnel connector is active. See tasks/configure.yml for the
-# config template, validation step, and status display.
-# -----------------------------------------------------------------------------
-- name: Configure cloudflared
-  ansible.builtin.include_tasks: configure.yml
+    # -------------------------------------------------------------------------
+    # Configure cloudflared
+    #
+    # Writes the ingress config that maps public hostnames to local services, then
+    # verifies the tunnel connector is active. See tasks/configure.yml for the
+    # config template, validation step, and status display.
+    # -------------------------------------------------------------------------
+    - name: Configure cloudflared
+      ansible.builtin.include_tasks: configure.yml

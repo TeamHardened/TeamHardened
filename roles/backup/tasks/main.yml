@@ -11,9 +11,12 @@
 # backed up to an unconfigured destination.
 # =============================================================================
 
-- name: Skip backup role (backup_enabled is false)
-  ansible.builtin.meta: end_host
-  when: not backup_enabled | bool
+# NOTE: enablement is gated at the play level (playbook.yml: `when:
+# backup_enabled`), so with backup_enabled: false no task in this role runs —
+# even with --tags backup. Do not add a `meta: end_host` self-skip here:
+# end_host ends the WHOLE play for the host, silently skipping every
+# later role and post_tasks, not just this role. CI rejects it
+# (ci/check-no-end-host.sh).
 
 - name: Validate backup_restic_repo is set
   ansible.builtin.assert:

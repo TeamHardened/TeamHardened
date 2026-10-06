@@ -1040,11 +1040,14 @@
     #    edge provides DDoS protection and TLS termination automatically.
     #    Must run after the firewall role so UFW is active (outbound is already
     #    allowed by default, which is all cloudflared needs).
-    #    Skipped when cloudflared_enabled: false (default).
+    #    Always runs: installs when cloudflared_enabled: true, removes the
+    #    package, service and token-bearing unit file when false (the default)
+    #    so that turning the feature off actually takes the tunnel down.
+    #    The role branches internally (two `block:`s), which is why there is
+    #    no play-level `when:` here — compare knockd and gui.
     # -------------------------------------------------------------------------
     - role: cloudflared
       tags: [cloudflared]
-      when: cloudflared_enabled | bool
 
     # -------------------------------------------------------------------------
     # 8. WireGuard mesh VPN — self-hosted encrypted peer-to-peer mesh using

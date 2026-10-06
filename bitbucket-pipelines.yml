@@ -112,6 +112,9 @@ pipelines:
           - pip install -r ci/requirements.txt
           - ansible-galaxy collection install -r requirements.yml
           - ansible-lint
+          # `meta: end_host` inside a role ends the WHOLE play for the host and
+          # silently skips every later role. See ci/check-no-end-host.sh .
+          - bash ci/check-no-end-host.sh
 
     # -----------------------------------------------------------------------
     # yamllint

@@ -29,9 +29,12 @@
 # (Snort was replaced by Suricata: no supported release packages Snort.)
 # =============================================================================
 
-- name: Skip ids role (ids_enabled is false)
-  ansible.builtin.meta: end_host
-  when: not ids_enabled | bool
+# NOTE: enablement is gated at the play level (playbook.yml: `when:
+# ids_enabled`), so with ids_enabled: false no task in this role runs —
+# even with --tags ids. Do not add a `meta: end_host` self-skip here:
+# end_host ends the WHOLE play for the host, silently skipping every
+# later role and post_tasks, not just this role. CI rejects it
+# (ci/check-no-end-host.sh).
 
 # Load package names, config paths, and availability flags that differ between
 # distributions. The variable file names match ansible_os_family values:

@@ -12,6 +12,7 @@
 #
 # Jobs:
 #   ansible-lint    — safety profile: risky patterns, bad modules, missing changed_when
+#                     + ci/check-no-end-host.sh (no play-ending meta in roles)
 #   yaml-lint       — YAML structure validation across all .yml files
 #   shellcheck      — static analysis for all bash scripts in packer/scripts/
 #   packer-validate — HCL syntax check for all packer build files
@@ -66,6 +67,11 @@ jobs:
 
       - name: Run ansible-lint
         run: ansible-lint
+
+      # `meta: end_host` inside a role ends the WHOLE play for the host and
+      # silently skips every later role. See ci/check-no-end-host.sh .
+      - name: Ban meta end_host / end_play inside roles
+        run: bash ci/check-no-end-host.sh
 
   # ===========================================================================
   # Job 2: yaml-lint

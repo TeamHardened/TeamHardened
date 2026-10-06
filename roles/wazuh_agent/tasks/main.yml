@@ -21,16 +21,22 @@
 - name: Load OS-family-specific package variables
   ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
 
-- name: Warn and skip — Wazuh has no official package repository for this OS
+- name: Warn that the Wazuh agent is unavailable on this distribution
   ansible.builtin.debug:
     msg: >-
-      Wazuh agent is not available for {{ ansible_distribution }} {{ ansible_distribution_version }}
+      ⚠️  WARNING: Wazuh agent is not available for {{ ansible_distribution }} {{ ansible_distribution_version }}
       (no official package repository). Skipping wazuh_agent role.
       See roles/wazuh_agent/vars/Suse.yml for details.
   when: not wazuh_agent_wazuh_available | bool
 
-- name: End play for this host — Wazuh not available
-  ansible.builtin.meta: end_host
+# end_role (ansible-core >= 2.18) stops only this role; every later role and
+# post_tasks still run. Do NOT use `meta: end_host` here: it ends the ENTIRE
+# play for the host, so an openSUSE host with wazuh_agent_enabled: true would
+# silently lose security scanning, backups and SBOM scanning. The playbook
+# cannot gate on wazuh_agent_wazuh_available itself — it is only known after
+# the include_vars above loads the OS-family file.
+- name: Skip the rest of this role (Wazuh agent unavailable)
+  ansible.builtin.meta: end_role
   when: not wazuh_agent_wazuh_available | bool
 
 - name: Validate wazuh_manager_host is configured

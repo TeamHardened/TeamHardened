@@ -88,10 +88,13 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
    undefined-var failures (dnf-automatic, unattended-upgrades). *Fix:* `tags: always` on the
    fact-derivation pre_tasks (leave the interactive prompts guarded by their `when:`s).
    Two reviewers found this independently. [playbook.yml:31](playbook.yml)
-7. 🔧 **repo-wide — `meta: end_host` misuse in crowdsec/falco/wazuh_agent.** On openSUSE
+7. ✅ **RESOLVED** — ~~**repo-wide — `meta: end_host` misuse in crowdsec/falco/wazuh_agent.** On openSUSE
    (`*_available: false`) with the feature enabled, `end_host` ends the play mid-run, silently
-   dropping fail2ban, AIDE, ClamAV, backups, SBOM. *Fix:* wrap each role body in a
-   `when: *_available` block instead of `end_host`. (logging's instance is already fixed.)
+   dropping fail2ban, AIDE, ClamAV, backups, SBOM.~~ falco and wazuh_agent now use
+   `meta: end_role` (like crowdsec); the flag-only `end_host` self-skips in tailscale,
+   k8s_storage, ids, security_scanning, backup, bunkerweb and sbom_scan were removed (the
+   playbook already gates them); cloudflared runs unconditionally again so its removal path is
+   reachable, branching on two `block:`s. `ci/check-no-end-host.sh` (lint job) bans the pattern.
 8. 🔧 **gui — `gui_remote_access: tigervnc` is broken:** `tigervnc.yml` templates
    `vncserver.users.j2` and `vnc-xstartup.j2`, **neither exists** → runtime failure; and
    removal stops `tigervncserver@` while start uses `vncserver@` (disable silently fails to
@@ -224,7 +227,7 @@ Mermaid source for each is in the saved subagent reports.
   - `vault-example-sync`: every `vault_*` reference exists in `secrets.yml.example` and vice-versa — would have caught the dead swarm block.
   - `vars-consumed`: every `group_vars/all/*` key is used somewhere — catches the 16 monitoring orphans.
   - `role-parity`: every `roles/*` has a README and a playbook entry.
-  - lint ban on `meta: end_host` inside `roles/`.
+  - ~~lint ban on `meta: end_host` inside `roles/`.~~ Done: `ci/check-no-end-host.sh` .
 - **A real SSH login round-trip** in `molecule/ssh` (generate a keypair in prepare, install for
   testadmin, `ssh -o BatchMode=yes … true`) is the gold-standard guard for the PAM lockout — it
   needs a real keypair in the harness (the current converge uses a synthetic key), so it's left as

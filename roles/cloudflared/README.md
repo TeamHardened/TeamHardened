@@ -216,11 +216,14 @@ curl -I https://app.example.com
 
 ## Removal
 
-Set `cloudflared_enabled: false` in `group_vars/all/features.yml` and re-run the playbook. The role will:
+Set `cloudflared_enabled: false` in `group_vars/all/features.yml` and re-run the playbook. The role runs on every host, whether or not cloudflared is enabled, so that disabling it really takes the tunnel down. On a host with cloudflared disabled it will:
 
 1. Stop and disable the `cloudflared` systemd service.
-2. Run `cloudflared service uninstall` to remove the systemd unit.
+2. Run `cloudflared service uninstall` to remove the systemd unit, and delete `/etc/systemd/system/cloudflared.service` if it is still there (that file embeds the tunnel token).
 3. Remove the `cloudflared` package (or binary on openSUSE).
+4. Remove `/etc/vendor-packages.d/cloudflared.list` .
+
+On hosts that never had cloudflared, these steps change nothing.
 
 The `/etc/cloudflared/` directory and config file are intentionally left in place (standard package manager behaviour for config files) so that re-enabling the feature restores previous ingress rules without reconfiguration.
 
