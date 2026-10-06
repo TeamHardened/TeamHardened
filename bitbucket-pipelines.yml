@@ -281,7 +281,7 @@ pipelines:
     # =========================================================================
     # MOLECULE ROLE TESTS (from molecule.yml)
     #
-    # Tests the most security-critical roles (ssh, firewall, mail_relay, ids) against
+    # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui) against
     # Debian 13, Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker
     # containers with systemd.
     #
@@ -302,9 +302,27 @@ pipelines:
     #       protected. Its scenario runs Suricata on live traffic, proves a
     #       broken rule update is rolled back without touching the engine, and
     #       checks the Suricata/Samhain email digests (needs internet).
+    #     - The gui scenario covers the Rocky Linux 10 remote desktop
+    #       (gnome-remote-desktop): real NLA logins with right/wrong
+    #       credentials, TLS, the UFW rule, and the removal path that deletes
+    #       the secrets.
     #
     # parallel: runs all roles simultaneously — equivalent to GitHub Actions'
-    # strategy: matrix with fail-fast: false .
+    # strategy: matrix with fail-fast: false . Each parallel step gets its own
+    # build container and Docker service, so the scenarios do not share
+    # memory; the ids step asks for a bigger one (size: 2x) for Suricata.
+    #
+    # HOW EACH STEP RUNS MOLECULE:
+    #   `molecule test -s <scenario>` from the repository root. Molecule 25+
+    #   finds scenarios by globbing molecule/*/molecule.yml relative to the
+    #   current directory, so running it from inside molecule/<scenario>/
+    #   fails with "glob failed". (A harmless
+    #   "'molecule/default/molecule.yml' glob failed" line still appears:
+    #   this project has no default scenario.) No ANSIBLE_ROLES_PATH or
+    #   ANSIBLE_COLLECTIONS_PATH is needed: Molecule adds <repo>/roles to the
+    #   roles path itself, so the converge playbooks can say `role: ssh` by
+    #   short name, and ansible.cfg's collections_path = ./collections is
+    #   where `ansible-galaxy collection install` put the pinned collections.
     #
     # DOCKER-IN-DOCKER:
     #   Molecule needs to start Docker containers inside the pipeline step.
@@ -322,12 +340,7 @@ pipelines:
             script:
               - pip install -r ci/requirements.txt
               - ansible-galaxy collection install -r requirements.yml
-              - cd molecule/ssh
-              - >-
-                ANSIBLE_ROLES_PATH=../../roles
-                ANSIBLE_COLLECTIONS_PATH=~/.ansible/collections
-                ANSIBLE_FORCE_COLOR=1
-                molecule test
+              - ANSIBLE_FORCE_COLOR=1 molecule test -s ssh
               # molecule test runs: dependency → create → converge → verify → destroy
               # If converge or verify fails, destroy still runs to clean up containers.
 
@@ -342,12 +355,7 @@ pipelines:
             script:
               - pip install -r ci/requirements.txt
               - ansible-galaxy collection install -r requirements.yml
-              - cd molecule/firewall
-              - >-
-                ANSIBLE_ROLES_PATH=../../roles
-                ANSIBLE_COLLECTIONS_PATH=~/.ansible/collections
-                ANSIBLE_FORCE_COLOR=1
-                molecule test
+              - ANSIBLE_FORCE_COLOR=1 molecule test -s firewall
 
         - step:
             name: "Molecule: mail_relay"
@@ -360,12 +368,7 @@ pipelines:
             script:
               - pip install -r ci/requirements.txt
               - ansible-galaxy collection install -r requirements.yml
-              - cd molecule/mail_relay
-              - >-
-                ANSIBLE_ROLES_PATH=../../roles
-                ANSIBLE_COLLECTIONS_PATH=~/.ansible/collections
-                ANSIBLE_FORCE_COLOR=1
-                molecule test
+              - ANSIBLE_FORCE_COLOR=1 molecule test -s mail_relay
 
         - step:
             name: "Molecule: ids"
@@ -380,30 +383,23 @@ pipelines:
             script:
               - pip install -r ci/requirements.txt
               - ansible-galaxy collection install -r requirements.yml
-              - cd molecule/ids
-              - >-
-                ANSIBLE_ROLES_PATH=../../roles
-                ANSIBLE_COLLECTIONS_PATH=~/.ansible/collections
-                ANSIBLE_FORCE_COLOR=1
-                molecule test
+              - ANSIBLE_FORCE_COLOR=1 molecule test -s ids
 
         - step:
             name: "Molecule: gui"
             image: python:3.14.8-slim
+            # 8 GB step with the docker-large service: the default 1 GB docker
+            # service is too small for a ~680 MB GNOME install plus systemd.
+            size: 2x
             caches:
               - pip
               - docker
             services:
-              - docker
+              - docker-large
             script:
               - pip install -r ci/requirements.txt
               - ansible-galaxy collection install -r requirements.yml
-              - cd molecule/gui
-              - >-
-                ANSIBLE_ROLES_PATH=../../roles
-                ANSIBLE_COLLECTIONS_PATH=~/.ansible/collections
-                ANSIBLE_FORCE_COLOR=1
-                molecule test
+              - ANSIBLE_FORCE_COLOR=1 molecule test -s gui
 
   # ===========================================================================
   # BRANCH-SPECIFIC PIPELINES

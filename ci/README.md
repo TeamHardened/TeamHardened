@@ -72,9 +72,9 @@ packer validate -var "linode_token=placeholder" packer/builds/linode.pkr.hcl
 # 7. Secret scan (full git history)
 gitleaks detect --config .gitleaks.toml --source .
 
-# 8. Role unit tests (needs Docker running)
-cd molecule/ssh && molecule test
-cd molecule/firewall && molecule test
+# 8. Role unit tests (needs Docker running; run from the project root)
+molecule test -s ssh
+molecule test -s firewall
 
 # 9. CI image digest watch (needs network access, not Docker)
 ci/check-image-digests.sh check
@@ -324,23 +324,17 @@ For the `firewall` role this means: UFW is active, the default inbound policy is
 docker info
 ```
 
-**How to run (one role at a time):**
+**How to run (one role at a time, from the project root):**
 
 ```bash
 # Test the ssh role
-cd molecule/ssh
-molecule test
+molecule test -s ssh
 
 # Test the firewall role
-cd molecule/firewall
-molecule test
+molecule test -s firewall
 ```
 
-Or from the project root using `ANSIBLE_ROLES_PATH`:
-
-```bash
-ANSIBLE_ROLES_PATH=$(pwd)/roles molecule test --scenario-name ssh
-```
+The other scenarios are `mail_relay`, `ids` and `gui`. Do not `cd` into `molecule/<scenario>/` first: Molecule 25 and later find scenarios relative to the current directory and fail there with `'molecule/*/molecule.yml' glob failed`. See [molecule/README.md](../molecule/README.md#running-molecule) for details.
 
 **What `molecule test` does:** It runs the full lifecycle automatically:
 
@@ -352,19 +346,17 @@ ANSIBLE_ROLES_PATH=$(pwd)/roles molecule test --scenario-name ssh
 **If a step fails, the containers are still destroyed** — you will not be left with orphaned containers. To keep containers running for debugging after a failure, use `molecule converge` followed by `molecule verify` separately:
 
 ```bash
-cd molecule/ssh
-
 # Start containers and apply the role (keep running even if verify fails)
-molecule converge
+molecule converge -s ssh
 
 # Run only the assertions
-molecule verify
+molecule verify -s ssh
 
 # If you want to SSH into the container to investigate
-molecule login --host ssh-debian13
+molecule login -s ssh --host ssh-debian13
 
 # When done, clean up
-molecule destroy
+molecule destroy -s ssh
 ```
 
 **What the output looks like when an assertion fails:**

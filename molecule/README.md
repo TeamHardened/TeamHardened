@@ -217,29 +217,27 @@ Not covered: an actual graphical session. FreeRDP's `/auth-only` stops after NLA
 
 ## Running molecule
 
-**Full test cycle** (create, converge, verify, destroy):
+Always run Molecule from the project root and name the scenario with `-s` (short for `--scenario-name`). Molecule 25 and later find scenarios by looking for `molecule/*/molecule.yml` relative to the current directory, so starting it inside `molecule/ssh/` fails with `'molecule/*/molecule.yml' glob failed`. A `'molecule/default/molecule.yml' glob failed` line at the top of every run is harmless: this project has no `default` scenario. No `ANSIBLE_ROLES_PATH` is needed, because Molecule adds the project's `roles/` directory to the roles path itself.
+
+**Full test cycle** (create, converge, verify, destroy) — exactly what CI runs:
 
 ```bash
-cd molecule/ssh
-molecule test
-
-# or from the project root:
-ANSIBLE_ROLES_PATH=$(pwd)/roles molecule test --scenario-name ssh
+molecule test -s ssh
 ```
+
+The other scenarios are `firewall`, `mail_relay`, `ids` and `gui`.
 
 **Step-by-step for debugging:**
 
 ```bash
-cd molecule/ssh
+# Start containers and apply the role; the containers stay up afterwards
+molecule converge -s ssh
 
-# Start containers and apply the role; keep running even if something fails
-molecule converge
-
-# Run only the assertion playbook
-molecule verify
+# Run only the assertion playbook (repeat as often as you like)
+molecule verify -s ssh
 
 # Open a shell inside the Debian 13 container to investigate manually
-molecule login --host ssh-debian13
+molecule login -s ssh --host ssh-debian13
 
 # Check things manually inside the container, for example:
 #   cat /etc/ssh/sshd_config
@@ -248,16 +246,10 @@ molecule login --host ssh-debian13
 #   ufw status verbose
 
 # When done
-molecule destroy
+molecule destroy -s ssh
 ```
 
-**Running a single task in verify** — if only one assertion is failing and you want faster iteration:
-
-```bash
-# Run verify but skip earlier tasks using Ansible tags
-# (add tags to individual verify tasks first, then use --tags)
-molecule verify -- --tags cipher-check
-```
+**Faster iteration on one failing assertion** — `molecule verify` does not pass extra arguments through to Ansible, so there is no `--tags` shortcut. Keep the containers from `molecule converge -s <scenario>` running and re-run `molecule verify -s <scenario>` after each change; it skips container creation and the role run, so it takes seconds rather than minutes.
 
 ---
 

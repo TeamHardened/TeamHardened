@@ -27,10 +27,9 @@
 # privileged: true and a private cgroup namespace let systemd run as PID 1
 # inside the container (see the platform comment below).
 #
-# Run from the project root:
-#   molecule test --scenario-name gui
-#   # or from the molecule/gui/ directory:
-#   molecule test
+# Run from the project root (Molecule 25+ cannot find scenarios when started
+# inside molecule/gui/ — it fails with "glob failed"):
+#   molecule test -s gui
 # =============================================================================
 
 dependency:

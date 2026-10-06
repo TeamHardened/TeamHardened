@@ -11,10 +11,9 @@
 # privileged: true and a private cgroup namespace let systemd run as PID 1
 # inside each container (see the platform comments below).
 #
-# Run from the project root:
-#   molecule test --scenario-name ssh
-#   # or from the molecule/ssh/ directory:
-#   molecule test
+# Run from the project root (Molecule 25+ cannot find scenarios when started
+# inside molecule/ssh/ — it fails with "glob failed"):
+#   molecule test -s ssh
 # =============================================================================
 
 dependency:

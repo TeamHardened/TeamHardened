@@ -24,7 +24,7 @@
 #
 # molecule.yml — Molecule role testing on every PR and main push
 #
-# Tests the most security-critical roles (ssh, firewall, mail_relay, ids) against Debian 13,
+# Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui) against Debian 13,
 # Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker containers with
 # systemd.
 #
@@ -44,6 +44,9 @@
 #       protected. Its scenario runs Suricata on live traffic, proves a broken
 #       rule update is rolled back without touching the engine, and checks the
 #       Suricata/Samhain email digests (needs internet for the ET Open rules).
+#     - The gui scenario covers the Rocky Linux 10 remote desktop
+#       (gnome-remote-desktop): real NLA logins with right/wrong credentials,
+#       TLS, the UFW rule, and the removal path that deletes the secrets.
 #
 # DOCKER IMAGES:
 #   geerlingguy/docker-*-ansible images are purpose-built for Ansible testing
@@ -53,6 +56,15 @@
 #
 # fail-fast: false — run all roles even if one fails, so you see all breakage
 # in one CI run rather than iterating through failures one at a time.
+#
+# RUNNER MEMORY:
+#   Each matrix entry is a separate job, but unlike GitHub's hosted runners a
+#   self-hosted act_runner runs several jobs on the same machine at once when
+#   its `capacity` setting is above 1. The heavy scenarios are ids (Suricata
+#   takes about 0.5 GB of RAM in each of its three containers) and gui (a
+#   ~680 MB GNOME install in one Rocky Linux 10 container). Give the runner
+#   host about 8 GB of RAM, or set `capacity: 1` in the runner's config.yaml
+#   so the scenarios run one after another.
 # =============================================================================
 
 name: Molecule role tests
@@ -72,7 +84,7 @@ jobs:
       # Run all matrix entries even if one fails — see all failures at once
       fail-fast: false
       matrix:
-        role: [ssh, firewall, mail_relay, ids]
+        role: [ssh, firewall, mail_relay, ids, gui]
     steps:
       - name: Check out repository
         uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -91,17 +103,19 @@ jobs:
         run: ansible-galaxy collection install -r requirements.yml
 
       - name: Run Molecule tests
-        # working-directory points molecule at the scenario directory.
-        # molecule.yml , converge.yml , and verify.yml are all in molecule/<role>/.
-        # ANSIBLE_ROLES_PATH tells Ansible where to find roles/ so the converge
-        # playbook can reference role: ssh and role: firewall by short name.
-        # ANSIBLE_COLLECTIONS_PATH ensures collections installed in the previous
-        # step are found regardless of the working directory change.
-        working-directory: molecule/${{ matrix.role }}
-        run: molecule test
+        # Run from the repository root and name the scenario with -s.
+        # Molecule 25+ finds scenarios by globbing molecule/*/molecule.yml
+        # relative to the current directory, so running it from inside
+        # molecule/<role>/ fails with "glob failed". (A harmless
+        # "'molecule/default/molecule.yml' glob failed" line still appears:
+        # this project has no default scenario.)
+        # No ANSIBLE_ROLES_PATH or ANSIBLE_COLLECTIONS_PATH is needed from the
+        # root: Molecule adds <repo>/roles to the roles path itself, so the
+        # converge playbooks can say `role: ssh` by short name, and
+        # ansible.cfg's collections_path = ./collections is where the previous
+        # step installed the pinned collections.
+        run: molecule test -s ${{ matrix.role }}
         env:
-          ANSIBLE_ROLES_PATH: ${{ github.workspace }}/roles
-          ANSIBLE_COLLECTIONS_PATH: ~/.ansible/collections
           ANSIBLE_FORCE_COLOR: "1"
           # molecule test runs: dependency → create → converge → verify → destroy
           # If converge or verify fails, destroy still runs to clean up containers.

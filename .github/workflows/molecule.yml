@@ -80,17 +80,19 @@ jobs:
         run: ansible-galaxy collection install -r requirements.yml
 
       - name: Run Molecule tests
-        # working-directory points molecule at the scenario directory.
-        # molecule.yml , converge.yml , and verify.yml are all in molecule/<role>/.
-        # ANSIBLE_ROLES_PATH tells Ansible where to find roles/ so the converge
-        # playbook can reference role: ssh and role: firewall by short name.
-        # ANSIBLE_COLLECTIONS_PATH ensures collections installed in the previous
-        # step are found regardless of the working directory change.
-        working-directory: molecule/${{ matrix.role }}
-        run: molecule test
+        # Run from the repository root and name the scenario with -s.
+        # Molecule 25+ finds scenarios by globbing molecule/*/molecule.yml
+        # relative to the current directory, so running it from inside
+        # molecule/<role>/ fails with "glob failed". (A harmless
+        # "'molecule/default/molecule.yml' glob failed" line still appears:
+        # this project has no default scenario.)
+        # No ANSIBLE_ROLES_PATH or ANSIBLE_COLLECTIONS_PATH is needed from the
+        # root: Molecule adds <repo>/roles to the roles path itself, so the
+        # converge playbooks can say `role: ssh` by short name, and
+        # ansible.cfg's collections_path = ./collections is where the previous
+        # step installed the pinned collections.
+        run: molecule test -s ${{ matrix.role }}
         env:
-          ANSIBLE_ROLES_PATH: ${{ github.workspace }}/roles
-          ANSIBLE_COLLECTIONS_PATH: ~/.ansible/collections
           ANSIBLE_FORCE_COLOR: "1"
           # molecule test runs: dependency → create → converge → verify → destroy
           # If converge or verify fails, destroy still runs to clean up containers.

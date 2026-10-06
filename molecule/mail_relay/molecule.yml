@@ -19,10 +19,9 @@
 # privileged: true and a private cgroup namespace let systemd run as PID 1
 # inside each container (see the platform comments below).
 #
-# Run from the project root:
-#   molecule test --scenario-name mail_relay
-#   # or from the molecule/mail_relay/ directory:
-#   molecule test
+# Run from the project root (Molecule 25+ cannot find scenarios when started
+# inside molecule/mail_relay/ — it fails with "glob failed"):
+#   molecule test -s mail_relay
 # =============================================================================
 
 dependency:
