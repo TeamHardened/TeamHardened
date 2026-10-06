@@ -9,7 +9,7 @@
 #   lint.yml           → default pipeline (ansible-lint, yamllint, shellcheck,
 #                        packer-validate, gitleaks secret scan)
 #   config-validate.yml→ default pipeline (conflict-check, packer-fmt-check)
-#   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall, mail_relay, ids)
+#   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall, mail_relay, ids, gui)
 #   security-scan.yml  → branches: main pipeline (Trivy CVE scan, collections audit)
 #   packer-build.yml   → custom pipeline (manual Packer golden image builds)
 #
@@ -381,6 +381,24 @@ pipelines:
               - pip install -r ci/requirements.txt
               - ansible-galaxy collection install -r requirements.yml
               - cd molecule/ids
+              - >-
+                ANSIBLE_ROLES_PATH=../../roles
+                ANSIBLE_COLLECTIONS_PATH=~/.ansible/collections
+                ANSIBLE_FORCE_COLOR=1
+                molecule test
+
+        - step:
+            name: "Molecule: gui"
+            image: python:3.14.8-slim
+            caches:
+              - pip
+              - docker
+            services:
+              - docker
+            script:
+              - pip install -r ci/requirements.txt
+              - ansible-galaxy collection install -r requirements.yml
+              - cd molecule/gui
               - >-
                 ANSIBLE_ROLES_PATH=../../roles
                 ANSIBLE_COLLECTIONS_PATH=~/.ansible/collections

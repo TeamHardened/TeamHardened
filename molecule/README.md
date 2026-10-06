@@ -2,7 +2,7 @@
 
 Molecule is a testing framework for Ansible roles. It spins up throwaway machines, runs your role against them, checks that the role actually did what it was supposed to do, then tears everything down. The whole cycle takes a few minutes and leaves nothing behind.
 
-This project uses Molecule to test the `ssh`, `firewall`, `mail_relay` and `ids` roles — the roles whose failures are most dangerous. A broken `ssh` role could deploy a configuration that looks valid but uses weak ciphers or leaves password authentication on. A broken `firewall` role could leave ports open that should be closed, or close the SSH port before your connection finishes. A broken `mail_relay` role would silently swallow every other role's security alerts, or open an SMTP port. A broken `ids` role leaves a host that looks monitored but detects nothing. None of these failures causes a loud error; all would be silently wrong in production.
+This project uses Molecule to test the `ssh`, `firewall`, `mail_relay`, `ids` and `gui` roles — the roles whose failures are most dangerous. A broken `ssh` role could deploy a configuration that looks valid but uses weak ciphers or leaves password authentication on. A broken `firewall` role could leave ports open that should be closed, or close the SSH port before your connection finishes. A broken `mail_relay` role would silently swallow every other role's security alerts, or open an SMTP port. A broken `ids` role leaves a host that looks monitored but detects nothing. A broken `gui` role could expose a remote desktop that accepts logins without network-level authentication, or leave its private key and stored credentials behind after the desktop is switched off. None of these failures causes a loud error; all would be silently wrong in production.
 
 ---
 
@@ -29,7 +29,7 @@ dependency → create → converge → verify → destroy
 
 **dependency** — installs Ansible Galaxy collections listed in `requirements.yml`. In this project `community.general` and `ansible.posix` are needed because the roles use modules from them, like `community.general.ufw` in the firewall role; `community.docker` is needed by Molecule's own docker driver to start and connect to the test containers.
 
-**create** — starts the test machines. In this project that means launching Docker containers. Three containers start simultaneously, one per supported family that can be tested in Docker: Debian 13, Ubuntu 26.04 and Rocky Linux 10. (openSUSE Leap 16.0 is supported by the playbook but is not part of these scenarios. The `mail_relay` scenario adds a fourth container that acts as a test mail provider.) The containers use images built specifically for Ansible testing (`geerlingguy/docker-*-ansible`) that have Python and sudo pre-installed.
+**create** — starts the test machines. In this project that means launching Docker containers. Three containers start simultaneously, one per supported family that can be tested in Docker: Debian 13, Ubuntu 26.04 and Rocky Linux 10. (openSUSE Leap 16.0 is supported by the playbook but is not part of these scenarios. The `mail_relay` scenario adds a fourth container that acts as a test mail provider. The `gui` scenario uses only the Rocky Linux 10 container.) The containers use images built specifically for Ansible testing (`geerlingguy/docker-*-ansible`) that have Python and sudo pre-installed.
 
 **converge** — runs the Ansible playbook defined in `converge.yml` against the containers. This is where the role being tested actually executes. The converge playbook is not identical to `playbook.yml` — it sets CI-safe variable values and only runs the roles needed for this test.
 
@@ -195,6 +195,23 @@ Converges the role with the real `group_vars/all/*.yml` defaults, overriding onl
 | A binary planted in `/usr/local/bin` is reported in Samhain's log and syslog (`local4`), mailed once by the digest | End-to-end integrity alerting through the relay |
 
 Container caveat: on Docker's overlay filesystem Samhain also reports `subdirectory count != hardlinks` for some directories; that does not happen on a real filesystem.
+
+### `molecule/gui/` — the gui role on Rocky Linux 10 (GNOME + gnome-remote-desktop)
+
+Converges the `firewall` and `gui` roles with `gui_enabled: true`, `gui_open_remote_port: true` and `gui_rdp_allowed_sources: ["10.0.0.0/8"]`, using test gateway credentials from `molecule/gui/vars.yml`. `prepare.yml` installs the FreeRDP client and sets the default target to `multi-user.target`, as on a minimal server. The scenario's `test_sequence` adds `side_effect` after `verify`: `side_effect.yml` re-runs the role with `gui_enabled: false` and checks the removal. The GNOME install is about 700 MB inside the container, so allow a few minutes and about 2 GB of free disk.
+
+| Assertion | Why it matters |
+|---|---|
+| `gnome-remote-desktop` and `gdm` running and enabled; default target `graphical.target` | Remote login needs both, and both are `WantedBy=graphical.target`, so a reboot would otherwise disable it |
+| `grdctl --system status`: RDP enabled, expected port, cert/key paths, a real TLS fingerprint | `grdctl` accepts an unreadable certificate with exit code 0, and the daemon then fails every connection |
+| TLS key owned by `gnome-remote-desktop`, mode `0600` | Anyone who can read the key can impersonate the server |
+| Wrong gateway password → `ERRCONNECT_AUTHENTICATION_FAILED`; right password passes NLA | The gateway check actually guards the login screen |
+| TLS-only and classic-RDP clients → `ERRCONNECT_SECURITY_NEGO_CONNECT_FAILED` | Without NLA the login screen would be shown to unauthenticated clients |
+| UFW: `3389/tcp LIMIT 10.0.0.0/8` and no rule open to Anywhere | Port exposure is source-restricted and rate-limited (the substitute for fail2ban on this stack) |
+| First `auth` rule in `/etc/pam.d/gdm-password` refuses root | Root never logs in remotely |
+| After removal: packages gone, nothing on 3389, key/cert/credentials/`grd.conf`/state file deleted, `multi-user.target` restored, UFW rule gone, `gdm-password` removed with its package (not left as `.rpmsave`) | Switching the feature off must not leave secrets or an open port behind |
+
+Not covered: an actual graphical session. FreeRDP's `/auth-only` stops after NLA, so the GDM login screen, the user login and the handover into GNOME are untested here.
 
 ---
 

@@ -822,16 +822,28 @@ webhook_grouping_window_seconds: 120
 # (only active when gui_enabled: true in features.yml)
 # =============================================================================
 
-gui_desktop: xfce # Only xfce is currently supported
-gui_rdp_port: 3389
+gui_desktop: xfce # Only xfce is currently supported (Rocky/AlmaLinux 10 always use GNOME)
+gui_rdp_port: 3389 # xrdp, or gnome-remote-desktop on Rocky/AlmaLinux 10
+
+# Restrict who may reach the RDP port when gui_open_remote_port: true.
+# Empty = any source (the UFW rule is open to the internet). List addresses or
+# CIDR networks to allow only those, e.g.:
+#   gui_rdp_allowed_sources: ["203.0.113.0/24", "198.51.100.7"]
+# Has no effect while gui_open_remote_port: false (Tailscale / SSH tunnel).
+gui_rdp_allowed_sources: []
 gui_vnc_port: 5901 # Only used when gui_remote_access: tigervnc
 gui_x11_forwarding: false # Enable only when gui_remote_access: x11
 
 # Add a fail2ban jail for RDP/VNC login failures (strongly recommended if
-# gui_open_remote_port: true).
+# gui_open_remote_port: true). XFCE stack only: gnome-remote-desktop on
+# Rocky/AlmaLinux 10 does not log the client address of failed logins, so
+# that stack uses a UFW rate limit instead (see roles/gui/README.md).
 gui_fail2ban_jail: true
 
 # RDP virtual channel controls. Each adds capability but also attack surface.
+# Enforced by xrdp. gnome-remote-desktop (Rocky/AlmaLinux 10) cannot switch
+# clipboard or audio off server-side and has no drive/printer redirection —
+# see roles/gui/README.md, "Channel toggles on Rocky/AlmaLinux 10".
 gui_rdp_channel_clipboard: true # Copy/paste between remote and local machine
 gui_rdp_channel_drives: false # Mount local drives in the remote session
 gui_rdp_channel_printer: false # Print from remote session to local printers

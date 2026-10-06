@@ -2,7 +2,7 @@
 # =============================================================================
 # molecule.yml — Molecule role testing on every PR and main push
 #
-# Tests the most security-critical roles (ssh, firewall, mail_relay, ids) against Debian 13,
+# Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui) against Debian 13,
 # Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker containers with
 # systemd.
 #
@@ -22,6 +22,9 @@
 #       protected. Its scenario runs Suricata on live traffic, proves a broken
 #       rule update is rolled back without touching the engine, and checks the
 #       Suricata/Samhain email digests (needs internet for the ET Open rules).
+#     - The gui scenario covers the Rocky Linux 10 remote desktop
+#       (gnome-remote-desktop): real NLA logins with right/wrong credentials,
+#       TLS, the UFW rule, and the removal path that deletes the secrets.
 #
 # DOCKER IMAGES:
 #   geerlingguy/docker-*-ansible images are purpose-built for Ansible testing
@@ -58,7 +61,7 @@ jobs:
       # Run all matrix entries even if one fails — see all failures at once
       fail-fast: false
       matrix:
-        role: [ssh, firewall, mail_relay, ids]
+        role: [ssh, firewall, mail_relay, ids, gui]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

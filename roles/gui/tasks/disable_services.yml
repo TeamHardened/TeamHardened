@@ -1,8 +1,9 @@
 ---
-# Re-disable services that XFCE package installation may have re-enabled.
+# Re-disable services that desktop package installation may have re-enabled.
 #
 # The base role disabled Avahi, cups, and Bluetooth before the GUI role ran.
-# Installing XFCE packages can re-enable these services — either because the
+# Installing XFCE (or, on Rocky/AlmaLinux 10, GNOME) packages can re-enable
+# these services — either because the
 # packages declare them as Recommends (on Debian, even with install_recommends:
 # false, a dep of a dep may pull them in) or because the package install re-
 # creates disabled unit symlinks. This task is belt-and-suspenders: it
@@ -29,39 +30,51 @@
 # `systemctl --global disable` prevents it from starting in any user session
 # on the system. Servers do not generate meaningful audio; the PulseAudio
 # daemon and socket consume resources and present an unnecessary D-Bus surface.
-- name: Disable PulseAudio globally (servers do not need audio)
-  ansible.builtin.systemd:
-    name: "{{ item }}"
-    enabled: false
-    scope: global
-  loop:
-    - pulseaudio.service
-    - pulseaudio.socket
-  # A missing unit is not an error — it just means PulseAudio isn't installed.
-  failed_when: false
-
+#
 # gvfs (GNOME Virtual File System) auto-mounts removable media, SMB shares,
 # and WebDAV directories on behalf of desktop applications (Thunar file manager
 # uses it). On a server this is unnecessary and the auto-mount behaviour is a
 # risk: a malicious filesystem image could be crafted to exploit gvfs or any
 # library it uses during mount. The user-session gvfs daemons are disabled here.
-- name: Disable gvfs user-session daemons globally
-  ansible.builtin.systemd:
-    name: "{{ item }}"
-    enabled: false
-    scope: global
+#
+# Only units that are actually enabled are disabled: several of these are
+# "static" (no [Install] section) on some distributions, and asking systemd to
+# disable a static unit reports a change on every run without doing anything.
+# The systemd module cannot report a unit's global enablement without trying
+# to change it, hence the read-only systemctl query.
+- name: Check which audio and gvfs user units are enabled globally
+  ansible.builtin.command: systemctl --global is-enabled {{ item }} # noqa: command-instead-of-module
   loop:
+    - pulseaudio.service
+    - pulseaudio.socket
     - gvfs-daemon.service
     - gvfs-metadata.service
     - gvfs-udisks2-volume-monitor.service
     - gvfs-mtp-volume-monitor.service
-  # A missing unit is not an error — it just means gvfs isn't installed.
+  register: gui_user_units_state
+  changed_when: false
+  # A missing unit is not an error — it just means the package isn't installed.
   failed_when: false
 
-# NetworkManager: installing a DE on some distros (especially RHEL-family via
-# EPEL) may pull in NetworkManager as a dependency or recommend. If it starts,
-# it takes over interface management from the static config already in place.
-# Explicitly disable it here to prevent that silent takeover.
+- name: Disable PulseAudio and gvfs user-session daemons globally
+  ansible.builtin.systemd:
+    name: "{{ item.item }}"
+    enabled: false
+    scope: global
+  loop: "{{ gui_user_units_state.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stdout | trim == 'enabled'
+
+# NetworkManager: installing a DE may pull in NetworkManager as a dependency
+# or recommend. If it starts, it takes over interface management from the
+# static config already in place. Explicitly disable it here to prevent that
+# silent takeover.
+#
+# NOT on Rocky/AlmaLinux (RedHat family): there NetworkManager is the only
+# supported network stack (RHEL 10 has no network-scripts) and is what
+# configures the server's interfaces in the first place — stopping it would
+# cut the host off the network, including this Ansible connection.
 - name: Disable NetworkManager if it was installed by XFCE dependencies
   ansible.builtin.service:
     name: NetworkManager
@@ -69,3 +82,4 @@
     enabled: false
   # NetworkManager is not installed on most minimal servers; ignore failures.
   failed_when: false
+  when: ansible_os_family != 'RedHat'

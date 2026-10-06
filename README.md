@@ -558,7 +558,7 @@ The [k8s_storage](roles/k8s_storage/README.md) role installs Longhorn node prere
 
 ### Remote graphical access
 
-The [gui](roles/gui/README.md) role installs an optional XFCE desktop for admins who need a graphical session — disabled by default — with compensating controls for the extra attack surface it introduces.
+The [gui](roles/gui/README.md) role installs an optional XFCE desktop (GNOME with gnome-remote-desktop on Rocky/AlmaLinux 10) for admins who need a graphical session — disabled by default — with compensating controls for the extra attack surface it introduces.
 
 ☐ [Security model — attack surface and compensating controls](roles/gui/README.md#security-model)<br>
 ☐ [RDP virtual channels — clipboard, drive, printer, and audio risk per channel](roles/gui/README.md#rdp-virtual-channels)<br>

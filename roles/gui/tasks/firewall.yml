@@ -2,18 +2,44 @@
 # Open the remote access port in UFW.
 #
 # This task only runs when gui_open_remote_port: true — which exposes the
-# RDP or VNC port to the public internet. The strongly preferred alternative
-# is Tailscale (tailscale_enabled: true) with gui_open_remote_port: false.
+# RDP or VNC port beyond the tailnet / SSH tunnel. The strongly preferred
+# alternative is Tailscale (tailscale_enabled: true) with
+# gui_open_remote_port: false.
+#
+# gui_rdp_allowed_sources (advanced.yml) narrows the RDP rule to listed
+# addresses/networks, e.g. an office range or a jump host. Empty (the
+# default) keeps the rule open to any source, exactly as before the variable
+# existed; ['any'] below is UFW's own spelling of "any source".
 
-- name: Open RDP port in UFW
+- name: Open RDP port in UFW (xrdp)
   community.general.ufw:
     rule: allow
     port: "{{ gui_rdp_port | string }}"
     proto: tcp
+    from_ip: "{{ item }}"
     # The comment is intentionally alarming — it appears in `ufw status` and
-    # serves as a reminder that this port is publicly exposed.
+    # serves as a reminder that this port is exposed.
     comment: "xrdp (RDP) — PUBLIC: use Tailscale instead if possible"
-  when: gui_remote_access == 'xrdp'
+  loop: "{{ gui_rdp_allowed_sources | default([], true) or ['any'] }}"
+  when:
+    - gui_stack == 'xfce'
+    - gui_remote_access == 'xrdp'
+
+# Rocky/AlmaLinux 10 (gnome-remote-desktop): `limit` instead of `allow`.
+# gnome-remote-desktop does not log the client address of a failed login, so
+# fail2ban has nothing to ban on (see README.md). UFW's limit rule is the
+# substitute: it drops new connections from any address that opens 6 or more
+# within 30 seconds. Each RDP login attempt is a new TCP connection, so this
+# caps password guessing per source address without needing logs.
+- name: Open rate-limited RDP port in UFW (gnome-remote-desktop)
+  community.general.ufw:
+    rule: limit
+    port: "{{ gui_rdp_port | string }}"
+    proto: tcp
+    from_ip: "{{ item }}"
+    comment: "gnome-remote-desktop (RDP) — PUBLIC: use Tailscale instead if possible"
+  loop: "{{ gui_rdp_allowed_sources | default([], true) or ['any'] }}"
+  when: gui_stack == 'gnome'
 
 - name: Open VNC port in UFW
   community.general.ufw:
@@ -21,4 +47,6 @@
     port: "{{ gui_vnc_port | string }}"
     proto: tcp
     comment: "TigerVNC — PUBLIC: use SSH tunnel or Tailscale instead"
-  when: gui_remote_access == 'tigervnc'
+  when:
+    - gui_stack == 'xfce'
+    - gui_remote_access == 'tigervnc'

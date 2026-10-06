@@ -1,0 +1,384 @@
+---
+# GNOME desktop + gnome-remote-desktop "remote login" over RDP
+# (Rocky Linux / AlmaLinux 10 — selected when gui_stack == 'gnome').
+#
+# How a connection works (this is RHEL 10's documented headless multi-user
+# setup, see README.md for sources):
+#
+#   1. The RDP client connects to gnome-remote-desktop's *system* daemon
+#      (gnome-remote-desktop.service, running as the unprivileged
+#      gnome-remote-desktop account and confined by SELinux).
+#   2. The daemon only speaks NLA (CredSSP inside TLS). The client must prove
+#      it knows the shared "gateway" credentials stored with
+#      `grdctl --system rdp set-credentials` (vault_gui_rdp_username /
+#      vault_gui_rdp_password) BEFORE any desktop pixels are sent. Wrong
+#      credentials are refused at this step.
+#   3. The daemon asks GDM for a headless login screen and streams it. The
+#      user then logs in with their own Linux account and password (PAM,
+#      /etc/pam.d/gdm-password) — the same per-user check xrdp does.
+#   4. GDM starts the user's GNOME session; a per-user gnome-remote-desktop
+#      instance in that session takes over the connection ("handover", over
+#      RDSTLS with one-time credentials) and the user sees their desktop.
+#
+# So reaching a desktop takes two independent secrets: the gateway password
+# and the user's own password.
+
+# -----------------------------------------------------------------------------
+# Record what this role is about to change
+# -----------------------------------------------------------------------------
+# The removal path (remove.yml) must undo this role's changes without breaking
+# a host where someone installed GNOME by other means (e.g. the "Server with
+# GUI" installer option). So, before installing anything, record which of the
+# GNOME packages were NOT already installed and what the systemd default
+# target was. remove.yml removes only those packages and restores that target.
+
+- name: Gather installed package facts
+  ansible.builtin.package_facts:
+    manager: auto
+
+- name: Check for this role's GNOME RDP state file
+  ansible.builtin.stat:
+    path: "{{ gui_grd_state_file }}"
+  register: gui_grd_state_stat
+
+- name: Read this role's GNOME RDP state file
+  ansible.builtin.slurp:
+    src: "{{ gui_grd_state_file }}"
+  register: gui_grd_state_raw
+  when: gui_grd_state_stat.stat.exists
+
+- name: Read the current systemd default target
+  ansible.builtin.command: systemctl get-default
+  register: gui_grd_default_target
+  changed_when: false
+
+- name: Compute the GNOME RDP state to record
+  ansible.builtin.set_fact:
+    gui_grd_state: >-
+      {{ {
+           'installed_packages': (_old.installed_packages | default([])
+                                  + (gui_gnome_packages | reject('in', ansible_facts.packages) | list))
+                                 | unique | sort,
+           'previous_default_target': _old.previous_default_target
+                                      | default(gui_grd_default_target.stdout | trim),
+           'selinux_port_label': _old.selinux_port_label | default(none),
+         } }}
+  vars:
+    _old: "{{ (gui_grd_state_raw.content | b64decode | from_json) if gui_grd_state_stat.stat.exists else {} }}"
+
+- name: Create the state directory (root-only)
+  ansible.builtin.file:
+    path: "{{ gui_grd_state_file | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Write the GNOME RDP state file
+  ansible.builtin.copy:
+    dest: "{{ gui_grd_state_file }}"
+    content: "{{ gui_grd_state | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+
+# -----------------------------------------------------------------------------
+# Packages
+# -----------------------------------------------------------------------------
+
+# dnf installs "Recommends" (weak dependencies) by default on RHEL. Turning
+# them off here skips ~150 packages GNOME would otherwise drag in (Thunderbolt
+# daemon, Bluetooth, the welcome tour, input-method frameworks...), each of
+# them extra code to patch and, for daemons, extra attack surface.
+- name: Install GNOME, GDM and gnome-remote-desktop (without weak dependencies)
+  ansible.builtin.dnf:
+    name: "{{ gui_gnome_packages }}"
+    state: present
+    install_weak_deps: false
+  register: gui_grd_install
+
+# The packages above add D-Bus policy files that allow the
+# gnome-remote-desktop account to own its bus name and ask GDM for a login
+# screen. The system bus does not pick up new policy files by itself, which is
+# why Red Hat's guide says to reboot after installing. Without this reload the
+# service hangs in "activating" and every connection fails with
+# "AccessDenied: Sender is not authorized" (observed on Rocky 10.2).
+# Reloading re-reads the policy without dropping existing bus connections.
+- name: Reload the D-Bus system bus so the new policy files take effect
+  ansible.builtin.systemd_service:
+    name: dbus
+    state: reloaded
+  when: gui_grd_install is changed
+
+# -----------------------------------------------------------------------------
+# TLS certificate
+# -----------------------------------------------------------------------------
+# All RDP traffic, including the NLA credential exchange, runs inside TLS.
+#
+# Where the key lives, and who can read it: gnome-remote-desktop reads the key
+# itself, as its own unprivileged account (it does not copy it anywhere), and
+# SELinux confines that daemon to files labelled
+# gnome_remote_desktop_var_lib_t. So the key cannot be root-only; the tightest
+# possible setting is: owned by gnome-remote-desktop, mode 0600, inside a
+# chain of 0700 directories under its home — no other account (and no other
+# SELinux domain apart from unconfined admins) can read it.
+
+- name: Create the gnome-remote-desktop certificate directory (0700)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: gnome-remote-desktop
+    group: gnome-remote-desktop
+    mode: "0700"
+  loop:
+    - "{{ gui_grd_home }}/.local"
+    - "{{ gui_grd_home }}/.local/share"
+    - "{{ gui_grd_home }}/.local/share/gnome-remote-desktop"
+    - "{{ gui_grd_cert_dir }}"
+
+# Self-signed is acceptable for Tailscale / SSH-tunnel use: clients pin the
+# fingerprint on first connect (shown in the post-install message). To use a
+# CA-signed certificate instead, see "Replacing the certificate" in README.md .
+# `creates:` makes this idempotent — the certificate is generated only once.
+#
+# POST-QUANTUM STATUS: same as the xrdp path — RSA-4096 is breakable by a
+# future quantum computer, so validity is capped at 730 days to bound the
+# harvest-now-decrypt-later window. See PQC_ROADMAP.md .
+- name: Generate self-signed TLS certificate for gnome-remote-desktop
+  ansible.builtin.command:
+    cmd: >-
+      openssl req -x509 -newkey rsa:4096 -sha256
+      -keyout {{ gui_grd_cert_dir }}/rdp-tls.key
+      -out {{ gui_grd_cert_dir }}/rdp-tls.crt
+      -days 730
+      -nodes
+      -subj "/CN={{ server_hostname }}"
+      -addext "subjectAltName=DNS:{{ server_hostname }}"
+    creates: "{{ gui_grd_cert_dir }}/rdp-tls.crt"
+  notify: Restart gnome-remote-desktop
+
+- name: Set gnome-remote-desktop TLS file ownership and permissions
+  ansible.builtin.file:
+    path: "{{ gui_grd_cert_dir }}/{{ item.name }}"
+    owner: gnome-remote-desktop
+    group: gnome-remote-desktop
+    mode: "{{ item.mode }}"
+  loop:
+    - { name: rdp-tls.crt, mode: "0644" }
+    - { name: rdp-tls.key, mode: "0600" } # private key: service account only
+
+# Files created by root inherit their directory's label, which is normally
+# right, but a copied-in certificate can carry the wrong one (e.g. cert_t from
+# /etc/pki). restorecon resets everything under the daemon's home to the label
+# the policy expects; without it the confined daemon cannot read the key.
+- name: Restore SELinux labels under the gnome-remote-desktop home
+  ansible.builtin.command: restorecon -RFv {{ gui_grd_home }}
+  register: gui_grd_restorecon
+  changed_when: gui_grd_restorecon.stdout | length > 0
+  when: ansible_selinux.status | default('disabled') == 'enabled'
+
+# -----------------------------------------------------------------------------
+# SELinux port label (only for a non-standard gui_rdp_port)
+# -----------------------------------------------------------------------------
+# The stock policy lets the confined daemon bind only to ports labelled
+# gnome_remote_desktop_port_t (3389-3399). Any other port needs a label, or
+# SELinux blocks the bind and the service starts without a listener.
+
+- name: Allow gnome-remote-desktop to bind the non-standard RDP port (SELinux)
+  when:
+    - ansible_selinux.status | default('disabled') == 'enabled'
+    - (gui_rdp_port | int) < gui_grd_selinux_port_range[0] or (gui_rdp_port | int) > gui_grd_selinux_port_range[1]
+  block:
+    - name: Install the SELinux management tools for port labelling
+      ansible.builtin.dnf:
+        name: policycoreutils-python-utils
+        state: present
+
+    - name: Label the RDP port gnome_remote_desktop_port_t
+      community.general.seport:
+        ports: "{{ gui_rdp_port }}"
+        proto: tcp
+        setype: gnome_remote_desktop_port_t
+        state: present
+
+    - name: Record the SELinux port label for the removal path
+      ansible.builtin.copy:
+        dest: "{{ gui_grd_state_file }}"
+        content: "{{ gui_grd_state | combine({'selinux_port_label': gui_rdp_port | int}) | to_nice_json }}\n"
+        owner: root
+        group: root
+        mode: "0600"
+
+# -----------------------------------------------------------------------------
+# gnome-remote-desktop system daemon configuration (grdctl --system)
+# -----------------------------------------------------------------------------
+# grdctl talks to gnome-remote-desktop's configuration service over D-Bus
+# (authorised by polkit for root). It writes the non-secret settings to
+# /etc/gnome-remote-desktop/grd.conf and stores the credentials sealed by the
+# TPM when one is present, otherwise in a 0600 file in the service account's
+# 0700 home. Each setting below is read first and only written when it
+# differs, so re-runs report "ok".
+
+- name: Read the gnome-remote-desktop system configuration
+  ansible.builtin.command: grdctl --system status
+  register: gui_grd_status
+  changed_when: false
+
+- name: Point gnome-remote-desktop at the TLS certificate
+  ansible.builtin.command: grdctl --system rdp set-tls-cert {{ gui_grd_cert_dir }}/rdp-tls.crt
+  when: (gui_grd_cert_dir ~ '/rdp-tls.crt') not in gui_grd_status.stdout
+  changed_when: true
+  notify: Restart gnome-remote-desktop
+
+- name: Point gnome-remote-desktop at the TLS private key
+  ansible.builtin.command: grdctl --system rdp set-tls-key {{ gui_grd_cert_dir }}/rdp-tls.key
+  when: (gui_grd_cert_dir ~ '/rdp-tls.key') not in gui_grd_status.stdout
+  changed_when: true
+  notify: Restart gnome-remote-desktop
+
+# Port negotiation (silently moving to another port when the configured one is
+# busy) is already off for the system daemon and cannot be turned on in its
+# config file, so the server always listens exactly where the firewall rule
+# and any SELinux label expect it.
+- name: Set the RDP listen port
+  ansible.builtin.command: grdctl --system rdp set-port {{ gui_rdp_port }}
+  when: gui_grd_status.stdout is not search('Port:\\s*' ~ gui_rdp_port ~ '\\s*$', multiline=True)
+  changed_when: true
+  notify: Restart gnome-remote-desktop
+
+# Credentials. no_log on every task that can see them: Ansible would otherwise
+# print them on failure and send them to any configured callback / log file.
+- name: Read the stored RDP gateway credentials
+  ansible.builtin.command: grdctl --system status --show-credentials
+  register: gui_grd_creds_status
+  changed_when: false
+  no_log: true
+
+# Passing the password as a grdctl argument would expose it to every local
+# user for the life of the process (/proc/<pid>/cmdline is world-readable).
+# grdctl prompts for it instead when run without arguments, but only on a
+# terminal, so `script` gives it a pseudo-terminal and the values arrive on
+# stdin — never in any process's argument list.
+- name: Store the RDP gateway credentials
+  ansible.builtin.command:
+    cmd: script --quiet --return --command "grdctl --system rdp set-credentials" /dev/null
+    stdin: "{{ vault_gui_rdp_username }}\n{{ vault_gui_rdp_password }}"
+  when: >-
+    gui_grd_creds_status.stdout is not search('Username:\s*' ~ (vault_gui_rdp_username | regex_escape) ~ '\s*$', multiline=True)
+    or gui_grd_creds_status.stdout is not search('Password:\s*' ~ (vault_gui_rdp_password | regex_escape) ~ '\s*$', multiline=True)
+  changed_when: true
+  no_log: true
+  notify: Restart gnome-remote-desktop
+
+- name: Enable the RDP backend of the system daemon
+  ansible.builtin.command: grdctl --system rdp enable
+  when: gui_grd_status.stdout is not search('Status:\s*enabled')
+  changed_when: true
+
+# -----------------------------------------------------------------------------
+# Services
+# -----------------------------------------------------------------------------
+
+# Both units are WantedBy=graphical.target; on a minimal server the default
+# is multi-user.target, so without this they would not start after a reboot.
+- name: Boot into graphical.target (needed for GDM and remote login)
+  ansible.builtin.command: systemctl set-default graphical.target
+  when: gui_grd_default_target.stdout | trim != 'graphical.target'
+  changed_when: true
+
+# GDM provides the login screen that remote users see. If the machine also has
+# a display device, GDM shows a local login screen on its console too — the
+# same exposure as gui_display_manager: true on the XFCE path.
+- name: Enable and start GDM
+  ansible.builtin.systemd_service:
+    name: gdm
+    state: started
+    enabled: true
+
+- name: Enable and start the gnome-remote-desktop system daemon
+  ansible.builtin.systemd_service:
+    name: gnome-remote-desktop
+    state: started
+    enabled: true
+
+# Apply any pending restart now so the checks below see the final state.
+- name: Apply pending gnome-remote-desktop restarts
+  ansible.builtin.meta: flush_handlers
+
+# -----------------------------------------------------------------------------
+# Refuse root at the GDM login screen
+# -----------------------------------------------------------------------------
+# GDM 47 has no AllowRoot option any more. The users role locks root's
+# password, so root cannot authenticate anyway; this PAM rule makes the
+# refusal explicit (and survives users_lock_root_password: false), matching
+# xrdp's AllowRootLogin=false. Inserted at the top so it is evaluated before
+# any rule that could end the auth stack early.
+- name: Refuse root logins at the GDM login screen (PAM)
+  ansible.builtin.blockinfile:
+    path: /etc/pam.d/gdm-password
+    insertbefore: BOF
+    marker: "# {mark} ANSIBLE MANAGED BLOCK (gui role): refuse root"
+    block: |
+      auth        requisite     pam_succeed_if.so user != root quiet_success
+
+# -----------------------------------------------------------------------------
+# Verification — fail loudly rather than leave a half-working remote desktop
+# -----------------------------------------------------------------------------
+
+- name: Re-read the gnome-remote-desktop system configuration
+  ansible.builtin.command: grdctl --system status
+  register: gui_grd_status_final
+  changed_when: false
+
+# grdctl accepts a certificate path it cannot use (it only prints a warning
+# and exits 0); the daemon then shows "TLS fingerprint: (null)" and every
+# client connection fails. Catch that here.
+- name: Verify RDP is enabled with a usable TLS certificate
+  ansible.builtin.assert:
+    that:
+      - gui_grd_status_final.stdout is search('Status:\s*enabled')
+      - gui_grd_status_final.stdout is search('TLS fingerprint:\s*[0-9a-f]{2}:')
+    fail_msg: >-
+      gnome-remote-desktop is not serving RDP with a valid certificate.
+      Check `sudo grdctl --system status`; if "TLS fingerprint" is (null),
+      the daemon cannot read {{ gui_grd_cert_dir }}/rdp-tls.key (wrong owner,
+      mode or SELinux label — see README.md, "Replacing the certificate").
+    quiet: true
+
+- name: Verify the stored RDP credentials match the vault
+  ansible.builtin.command: grdctl --system status --show-credentials
+  register: gui_grd_creds_final
+  changed_when: false
+  failed_when: >-
+    gui_grd_creds_final.rc != 0
+    or gui_grd_creds_final.stdout is not search('Username:\s*' ~ (vault_gui_rdp_username | regex_escape) ~ '\s*$', multiline=True)
+    or gui_grd_creds_final.stdout is not search('Password:\s*' ~ (vault_gui_rdp_password | regex_escape) ~ '\s*$', multiline=True)
+  no_log: true
+
+- name: Wait for the RDP listener
+  ansible.builtin.wait_for:
+    port: "{{ gui_rdp_port | int }}"
+    timeout: 30
+
+# -----------------------------------------------------------------------------
+# RDP channel toggles that gnome-remote-desktop cannot enforce
+# -----------------------------------------------------------------------------
+# gnome-remote-desktop has no server-side switches for virtual channels: the
+# clipboard (including file copy/paste) and audio playback/microphone work
+# whenever the client asks for them. It does not implement drive or printer
+# redirection at all, so those two are always off here. Warn when a toggle
+# asks for something this server cannot guarantee.
+- name: Warn about RDP channel toggles gnome-remote-desktop cannot enforce
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  NOTE: on {{ ansible_distribution }} {{ ansible_distribution_major_version }}
+      gnome-remote-desktop cannot switch off
+      {{ _unenforced | join(' or ') }} on the server; it is available whenever
+      the RDP client requests it. Turn it off in the client instead (see
+      roles/gui/README.md, "Channel toggles on Rocky/AlmaLinux 10").
+      Drive and printer redirection are not implemented, so they are always off.
+  vars:
+    _unenforced: >-
+      {{ (['clipboard'] if not (gui_rdp_channel_clipboard | bool) else [])
+         + (['audio'] if not (gui_rdp_channel_audio | bool) else []) }}
+  when: _unenforced | length > 0

@@ -1,0 +1,119 @@
+---
+# Undo tasks/gnome_rdp.yml (Rocky/AlmaLinux 10). Included from remove.yml
+# when gui_enabled: false.
+#
+# Guided by the state file gnome_rdp.yml writes before it changes anything:
+# only packages this role installed are removed and the systemd default
+# target is restored to what it was. A host with no state file (the GUI was
+# never enabled, or GNOME was installed by other means such as the "Server
+# with GUI" installer option) is left untouched, so this whole file costs one
+# stat on every normal run.
+
+- name: Check for this role's GNOME RDP state file
+  ansible.builtin.stat:
+    path: "{{ gui_grd_state_file }}"
+  register: gui_grd_rm_state_stat
+
+- name: Remove the GNOME remote login set up by this role
+  when: gui_grd_rm_state_stat.stat.exists
+  block:
+    - name: Read this role's GNOME RDP state file
+      ansible.builtin.slurp:
+        src: "{{ gui_grd_state_file }}"
+      register: gui_grd_rm_state_raw
+
+    - name: Parse the GNOME RDP state file
+      ansible.builtin.set_fact:
+        gui_grd_rm_state: "{{ gui_grd_rm_state_raw.content | b64decode | from_json }}"
+
+    - name: Check whether grdctl is installed
+      ansible.builtin.stat:
+        path: /usr/bin/grdctl
+      register: gui_grd_rm_grdctl
+
+    # Disable RDP and wipe the stored gateway credentials first, through the
+    # daemon's own interface, so they are gone even if gnome-remote-desktop
+    # stays installed (because it was installed before this role ran).
+    - name: Disable RDP and clear the stored gateway credentials
+      ansible.builtin.command: "grdctl --system rdp {{ item }}"
+      loop:
+        - disable
+        - clear-credentials
+      changed_when: true
+      failed_when: false
+      when: gui_grd_rm_grdctl.stat.exists
+
+    - name: Stop and disable the gnome-remote-desktop system daemon
+      ansible.builtin.systemd_service:
+        name: gnome-remote-desktop
+        state: stopped
+        enabled: false
+      failed_when: false
+
+    # GDM only if this role installed it — otherwise it belongs to a desktop
+    # someone else set up and stopping it would end their local sessions.
+    - name: Stop and disable GDM (installed by this role)
+      ansible.builtin.systemd_service:
+        name: gdm
+        state: stopped
+        enabled: false
+      failed_when: false
+      when: "'gdm' in gui_grd_rm_state.installed_packages"
+
+    - name: Read the current systemd default target
+      ansible.builtin.command: systemctl get-default
+      register: gui_grd_rm_default_target
+      changed_when: false
+
+    - name: Restore the previous systemd default target
+      ansible.builtin.command: "systemctl set-default {{ gui_grd_rm_state.previous_default_target }}"
+      when:
+        - gui_grd_rm_state.previous_default_target | default('') | length > 0
+        - gui_grd_rm_default_target.stdout | trim != gui_grd_rm_state.previous_default_target
+      changed_when: true
+
+    - name: Remove the root-refusal rule from the GDM PAM stack
+      ansible.builtin.blockinfile:
+        path: /etc/pam.d/gdm-password
+        marker: "# {mark} ANSIBLE MANAGED BLOCK (gui role): refuse root"
+        state: absent
+      failed_when: false # the file is gone if gdm was already removed
+
+    # The certificate, private key and (without a TPM) the stored credentials
+    # live here. Delete them even when the package stays, so no secret this
+    # role placed outlives the feature.
+    - name: Delete gnome-remote-desktop TLS key, certificate, credentials and config
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ gui_grd_home }}/.local/share/gnome-remote-desktop"
+        - /etc/gnome-remote-desktop/grd.conf
+
+    - name: Remove GNOME packages installed by this role
+      ansible.builtin.dnf:
+        name: "{{ gui_grd_rm_state.installed_packages }}"
+        state: absent
+        autoremove: true # also remove dependencies nothing else needs
+      when: gui_grd_rm_state.installed_packages | length > 0
+
+    - name: Remove the SELinux port label added for a non-standard RDP port
+      community.general.seport:
+        ports: "{{ gui_grd_rm_state.selinux_port_label }}"
+        proto: tcp
+        setype: gnome_remote_desktop_port_t
+        state: absent
+      when:
+        - gui_grd_rm_state.selinux_port_label | default(none) is not none
+        - ansible_selinux.status | default('disabled') == 'enabled'
+
+    # Reload the bus so policy files of removed packages stop applying.
+    - name: Reload the D-Bus system bus after package removal
+      ansible.builtin.systemd_service:
+        name: dbus
+        state: reloaded
+
+    - name: Delete the GNOME RDP state file
+      ansible.builtin.file:
+        path: "{{ gui_grd_state_file | dirname }}"
+        state: absent

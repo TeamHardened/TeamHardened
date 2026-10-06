@@ -443,10 +443,15 @@ monitoring_prometheus_allowed_ips: []
 # servers that genuinely require graphical administration.
 # Strongly recommended: use Tailscale for access rather than opening the
 # RDP/VNC port to the public internet. See roles/gui/README.md .
+#
+# Rocky/AlmaLinux 10 install GNOME with gnome-remote-desktop (RDP through the
+# GDM login screen) instead of XFCE + xrdp; only gui_remote_access: xrdp is
+# accepted there, and vault_gui_rdp_username / vault_gui_rdp_password must be
+# set in vault/secrets.yml .
 # -----------------------------------------------------------------------------
 gui_enabled: false
 
-gui_remote_access: xrdp # xrdp (recommended) | x11 | tigervnc
+gui_remote_access: xrdp # xrdp (recommended; RDP on every distro) | x11 | tigervnc
 gui_open_remote_port: false # Keep false — access via SSH tunnel or Tailscale
 gui_display_manager: false # Only for physical workstations with a local monitor
 

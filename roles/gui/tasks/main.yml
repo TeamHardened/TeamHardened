@@ -4,6 +4,12 @@
 # Installs an optional XFCE desktop environment with remote access via xrdp,
 # SSH X11 forwarding, or TigerVNC. Disabled by default (gui_enabled: false).
 #
+# Rocky Linux / AlmaLinux 10 cannot run that stack (RHEL 10 has no X.Org
+# server, TigerVNC server or xrdp), so there the role installs RHEL 10's
+# supported equivalent instead: GNOME with gnome-remote-desktop serving RDP
+# through the GDM login screen (tasks/gnome_rdp.yml). The family's
+# vars/*.yml file sets gui_stack to 'xfce' or 'gnome'; tasks below branch on it.
+#
 # Security model: attack surface is added by installing a GUI stack, but the
 # role compensates by re-disabling all services pulled in as recommends (Avahi,
 # PulseAudio, gvfs, Bluetooth, AccountsService) and enforcing TLS on xrdp with
@@ -27,19 +33,17 @@
 
 # The remainder of this file only executes when gui_enabled: true.
 
-# Some releases do not package the desktop stack at all (gui_available is set
-# per family in vars/*.yml — currently false on Rocky/AlmaLinux 10). Warn and
-# stop this role there rather than failing midway with half a desktop
-# installed. The removal path above still runs when gui_enabled is false.
+# Some releases may not package any supported desktop stack (gui_available
+# is set per family in vars/*.yml — currently true everywhere). Warn and stop
+# this role there rather than failing midway with half a desktop installed.
+# The removal path above still runs when gui_enabled is false.
 - name: Warn that the GUI stack is unavailable on this distribution
   ansible.builtin.debug:
     msg: >-
-      ⚠️  WARNING: gui_enabled is true, but the XFCE desktop and its remote
-      access packages (xrdp, TigerVNC, X.Org, LightDM) are not available for
-      {{ ansible_distribution }} {{ ansible_distribution_version }} (RHEL 10
-      dropped the X.Org and TigerVNC servers; EPEL 10 has no XFCE or xrdp).
-      The gui role has been skipped. Use a Debian 13 or Ubuntu 26.04 host for
-      a remote desktop, or set gui_enabled: false to silence this warning.
+      ⚠️  WARNING: gui_enabled is true, but no supported desktop and remote
+      access stack is packaged for {{ ansible_distribution }}
+      {{ ansible_distribution_version }}. The gui role has been skipped. Set
+      gui_enabled: false to silence this warning.
   when:
     - gui_enabled | bool
     - not (gui_available | bool)
@@ -52,7 +56,7 @@
 
 # Validate configuration before making any changes. Clear error messages are
 # more useful than cryptic failures partway through package installation.
-- name: Validate gui role configuration
+- name: Validate gui role configuration (XFCE stack)
   ansible.builtin.assert:
     that:
       - gui_desktop in ['xfce']
@@ -65,31 +69,86 @@
         gui_remote_access must be xrdp, x11, or tigervnc.
         If gui_remote_access is x11, gui_x11_forwarding must also be true.
         If gui_fail2ban_jail is true, ids_enabled must also be true.
-  when: gui_enabled | bool
+  when:
+    - gui_enabled | bool
+    - gui_stack == 'xfce'
+
+# On Rocky/AlmaLinux 10 only RDP exists: RHEL 10 ships no TigerVNC server and
+# no X.Org server, and there is no XFCE to forward over SSH. Reject the other
+# methods up front with an explanation instead of failing on a missing package.
+- name: Validate remote access method (Rocky/AlmaLinux 10)
+  ansible.builtin.assert:
+    that:
+      - gui_remote_access == 'xrdp'
+    fail_msg: >-
+      gui_remote_access: {{ gui_remote_access }} is not available on
+      {{ ansible_distribution }} {{ ansible_distribution_major_version }}:
+      {{ _reasons[gui_remote_access] | default('unknown method.') }}
+      Set gui_remote_access: xrdp — on this distribution it selects RDP served
+      by gnome-remote-desktop through the GDM login screen (see
+      roles/gui/README.md).
+  vars:
+    _reasons:
+      tigervnc: RHEL 10 removed the TigerVNC server (only the vncviewer client remains).
+      x11: RHEL 10 removed the X.Org server and has no XFCE desktop to forward.
+  when:
+    - gui_enabled | bool
+    - gui_stack == 'gnome'
+
+# The RDP gateway credentials guard the login screen. They are checked at
+# network speed by anyone who can reach the port, so require a long secret,
+# and refuse a newline (grdctl reads username and password as two lines).
+- name: Validate RDP gateway credentials (Rocky/AlmaLinux 10)
+  ansible.builtin.assert:
+    that:
+      - vault_gui_rdp_username is defined
+      - vault_gui_rdp_username | length > 0
+      - vault_gui_rdp_username is not search('[\s:]')
+      - vault_gui_rdp_password is defined
+      - vault_gui_rdp_password | length >= 16
+      - vault_gui_rdp_password is not search('[\r\n]')
+      - "'REPLACE' not in vault_gui_rdp_password"
+    fail_msg: >-
+      gui_enabled is true on {{ ansible_distribution }}
+      {{ ansible_distribution_major_version }}, which needs RDP gateway
+      credentials: set vault_gui_rdp_username (no spaces or colons) and
+      vault_gui_rdp_password (at least 16 characters, no line breaks, not the
+      placeholder) in vault/secrets.yml — see vault/secrets.yml.example .
+    quiet: true
+  no_log: true
+  when:
+    - gui_enabled | bool
+    - gui_stack == 'gnome'
 
 - name: Install XFCE and remote access packages
   ansible.builtin.include_tasks: packages.yml
-  when: gui_enabled | bool
+  when: gui_enabled | bool and gui_stack == 'xfce'
 
-- name: Disable unnecessary services pulled in by XFCE dependencies
+- name: Install and configure GNOME remote login over RDP (Rocky/AlmaLinux 10)
+  ansible.builtin.include_tasks: gnome_rdp.yml
+  when: gui_enabled | bool and gui_stack == 'gnome'
+
+- name: Disable unnecessary services pulled in by desktop dependencies
   ansible.builtin.include_tasks: disable_services.yml
   when: gui_enabled | bool
 
 - name: Configure xrdp
   ansible.builtin.include_tasks: xrdp.yml
-  when: gui_enabled | bool and gui_remote_access == 'xrdp'
+  when: gui_enabled | bool and gui_stack == 'xfce' and gui_remote_access == 'xrdp'
 
 - name: Configure TigerVNC
   ansible.builtin.include_tasks: tigervnc.yml
-  when: gui_enabled | bool and gui_remote_access == 'tigervnc'
+  when: gui_enabled | bool and gui_stack == 'xfce' and gui_remote_access == 'tigervnc'
 
 - name: Configure X11 forwarding requirements
   ansible.builtin.include_tasks: x11_forwarding.yml
-  when: gui_enabled | bool and gui_remote_access == 'x11'
+  when: gui_enabled | bool and gui_stack == 'xfce' and gui_remote_access == 'x11'
 
 - name: Install display manager (physical console access)
   ansible.builtin.include_tasks: display_manager.yml
-  when: gui_enabled | bool and gui_display_manager | bool
+  # On the GNOME stack GDM always runs (remote login needs it); gnome_rdp.yml
+  # manages it, so this LightDM toggle only applies to the XFCE stack.
+  when: gui_enabled | bool and gui_stack == 'xfce' and gui_display_manager | bool
 
 - name: Open remote access port in UFW
   ansible.builtin.include_tasks: firewall.yml
@@ -99,15 +158,17 @@
   ansible.builtin.include_tasks: fail2ban.yml
   when:
     - gui_enabled | bool
+    - gui_stack == 'xfce'
     - gui_fail2ban_jail | bool
     - ids_enabled | default(true) | bool
 
 - name: Apply MAC policy (SELinux / AppArmor) for GUI components
   ansible.builtin.include_tasks: selinux_apparmor.yml
-  when: gui_enabled | bool
+  # The GNOME stack's SELinux handling (labels, port) lives in gnome_rdp.yml .
+  when: gui_enabled | bool and gui_stack == 'xfce'
 
 - name: Show post-install connection instructions
-  when: gui_enabled | bool
+  when: gui_enabled | bool and gui_stack == 'xfce'
   ansible.builtin.debug:
     msg: "{{ post_install_msg }}"
   vars:
@@ -126,3 +187,22 @@
         GUI installed (TigerVNC). Connect via VNC client at <server>:{{ gui_vnc_port }}.
         Use VeNCrypt for encrypted auth. SSH tunnel recommended: ssh -L {{ gui_vnc_port }}:localhost:{{ gui_vnc_port }} <user>@<server>
         REMINDER: Re-initialise the AIDE baseline: sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db{%- endif -%}
+
+- name: Show post-install connection instructions (Rocky/AlmaLinux 10)
+  when: gui_enabled | bool and gui_stack == 'gnome'
+  ansible.builtin.debug:
+    msg:
+      - "GNOME remote login installed. Connect with any RDP client:"
+      - "  Via Tailscale (recommended): <tailscale-ip>:{{ gui_rdp_port }}  (run `tailscale ip` on the server)"
+      - "  Via SSH tunnel: ssh -L {{ gui_rdp_port }}:localhost:{{ gui_rdp_port }} <user>@<server>, then localhost:{{ gui_rdp_port }}"
+      - "Step 1: the client asks for the RDP gateway credentials (vault_gui_rdp_username / vault_gui_rdp_password)."
+      - "Step 2: the GDM login screen appears; log in with your own Linux account and password."
+      - "Verify the certificate on first connect. SHA-256 fingerprint:"
+      - "  {{ (gui_grd_status_final.stdout_lines | select('search', 'TLS fingerprint') | first).split(':', 1)[1] | trim }}"
+      - "No fail2ban jail on this stack: gnome-remote-desktop does not log the client address of failed logins."
+      - "{{ _port_note[gui_open_remote_port | bool] }}"
+      - "REMINDER: Re-initialise the AIDE baseline: sudo aide --init && sudo mv /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz"
+  vars:
+    _port_note:
+      true: "UFW rate-limits new RDP connections per source address (gui_open_remote_port: true)."
+      false: "The RDP port is closed in UFW (gui_open_remote_port: false)."

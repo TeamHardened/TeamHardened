@@ -30,12 +30,16 @@
     enabled: false
   failed_when: false
 
+# XFCE stack only (LightDM). On Rocky/AlmaLinux 10 the display manager is
+# GDM, which may belong to a desktop installed outside this role; the GNOME
+# block below stops it only when this role installed it.
 - name: Stop and disable display manager
   ansible.builtin.systemd:
     name: "{{ gui_display_manager_package }}"
     state: stopped
     enabled: false
   failed_when: false
+  when: gui_stack == 'xfce'
 
 # Remove all packages this role may have installed across all remote access
 # modes, regardless of which mode was active. state: absent on a package that
@@ -52,16 +56,10 @@
     autoremove: true # remove dependencies no longer needed by any other package
   when: ansible_os_family == 'Debian'
 
-- name: Remove GUI packages (RHEL/Rocky/AlmaLinux)
-  ansible.builtin.dnf:
-    name: >-
-      {{ gui_xfce_packages
-         + gui_xrdp_packages
-         + gui_tigervnc_packages
-         + [gui_display_manager_package] }}
-    state: absent
-    autoremove: true
-  when: ansible_os_family == 'RedHat'
+# Rocky/AlmaLinux 10: GNOME + gnome-remote-desktop (see gnome_rdp.yml).
+- name: Remove GNOME remote login (Rocky/AlmaLinux 10)
+  ansible.builtin.include_tasks: remove_gnome_rdp.yml
+  when: gui_stack == 'gnome'
 
 - name: Remove GUI packages (openSUSE)
   community.general.zypper:
@@ -102,22 +100,25 @@
     state: absent
   notify: Reload fail2ban
 
-# Remove UFW rules for both xrdp and VNC ports. Attempt both regardless of
-# which remote access mode was previously active — removing a non-existent
-# rule is a no-op on current UFW versions.
-- name: Remove UFW rule for xrdp port
+# Remove UFW rules for both RDP and VNC ports. Attempt every variant this
+# role can create (allow for xrdp, limit for gnome-remote-desktop; any source
+# or each gui_rdp_allowed_sources entry) regardless of which was active —
+# deleting a rule that does not exist is a no-op.
+- name: Remove UFW rules for the RDP port
   community.general.ufw:
-    rule: allow
+    rule: "{{ item.0 }}"
     port: "{{ gui_rdp_port | string }}"
     proto: tcp
-    state: absent
+    from_ip: "{{ item.1 }}"
+    delete: true
+  loop: "{{ ['allow', 'limit'] | product(['any'] + (gui_rdp_allowed_sources | default([], true))) | list }}"
 
 - name: Remove UFW rule for VNC port
   community.general.ufw:
     rule: allow
     port: "{{ gui_vnc_port | string }}"
     proto: tcp
-    state: absent
+    delete: true
 
 # Re-initialise the AIDE file integrity baseline. Removing XFCE and xrdp
 # packages changes hundreds of tracked files; without a new baseline the next

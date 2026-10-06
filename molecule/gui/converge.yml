@@ -1,0 +1,17 @@
+---
+# =============================================================================
+# molecule/gui/converge.yml — install the EL10 GNOME remote login
+#
+# The firewall role runs first so UFW exists for the gui role's port rule.
+# =============================================================================
+
+- name: Converge — firewall and gui roles (gui_enabled true)
+  hosts: all
+  become: true
+  vars_files:
+    - vars.yml
+  vars:
+    gui_enabled: true
+  roles:
+    - role: firewall
+    - role: gui

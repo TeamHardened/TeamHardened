@@ -1,44 +1,75 @@
 ---
-# OS-specific variables for the gui role on Rocky Linux and AlmaLinux.
+# OS-specific variables for the gui role on Rocky Linux and AlmaLinux 10.
 #
-# NOT AVAILABLE on Rocky Linux / AlmaLinux 10. RHEL 10 removed the X.Org
-# server (only Xwayland remains) and TigerVNC server, and EPEL 10 has no XFCE
-# desktop, LightDM or xrdp builds (checked 2026-10-05). With no package source
-# for the desktop or any of the remote-access methods, the role skips the
-# install with a warning instead of failing part-way through. The package
-# names below are kept for reference (they were correct on EL9 + EPEL 9) and
-# for when EPEL 10 gains these packages; flip gui_available only after
-# confirming every package below installs.
-gui_available: false
+# RHEL 10 removed the X.Org server (only Xwayland remains) and the TigerVNC
+# server, and EPEL 10 has no XFCE desktop, LightDM or xrdp builds (checked
+# 2026-10-05). The XFCE + xrdp stack used on Debian, Ubuntu and openSUSE
+# therefore cannot be installed here. Instead, this family uses RHEL 10's own
+# supported remote-desktop route: the GNOME desktop with gnome-remote-desktop
+# serving RDP in "system" (remote login) mode through the GDM login screen.
+# See tasks/gnome_rdp.yml and the "Rocky Linux / AlmaLinux 10" section of
+# README.md .
+gui_available: true
 
-# Individual component packages are used instead of xfce4 group to prevent
-# the package manager from pulling in unnecessary recommends.
+# Which desktop stack this family uses. main.yml branches on this value:
+#   xfce  — XFCE + xrdp / X11 forwarding / TigerVNC (vars/Debian.yml, Suse.yml)
+#   gnome — GNOME + gnome-remote-desktop + GDM remote login (this file)
+gui_stack: gnome
 
-gui_xfce_packages:
-  - xfce4-session
-  - xfce4-panel
-  - xfce4-terminal
-  - xfce4-screensaver
-  - xfwm4
-  - xfdesktop
-  - Thunar
-  - xorg-x11-server-Xorg # X.Org server for xrdp's Xorg backend
-  - dbus-x11
+# Smallest package set Red Hat documents for multi-user remote login
+# ("gnome-remote-desktop, gdm ... the session, such as the kiosk session or the
+# workstation session, is installed"). Installed with install_weak_deps: false,
+# which skips ~150 packages that dnf would otherwise add as "Recommends"
+# (gnome-tour, gnome-bluetooth, bolt/Thunderbolt, ibus input methods, ...).
+# The RHEL docs also list `freerdp`, but only for its winpr-makecert tool; this
+# role generates the certificate with openssl, so the RDP client stays off the
+# server.
+gui_gnome_packages:
+  - gnome-remote-desktop # RDP server; runs as the unprivileged gnome-remote-desktop user
+  - gdm # login screen; hands each RDP client a headless greeter
+  - gnome-shell # the desktop shell (Wayland compositor via mutter)
+  - gnome-session-wayland-session # the "GNOME" session users log in to
+  - ptyxis # terminal — RHEL 10's default GNOME terminal
+  - openssl # generates the RDP TLS certificate
 
-gui_xrdp_packages:
-  - xrdp
+# The XFCE-path package lists are empty on this family: nothing in them
+# exists on EL10, and the removal path (tasks/remove.yml) handles the GNOME
+# stack separately so it never removes a desktop this role did not install.
+gui_xfce_packages: []
+gui_xrdp_packages: []
+gui_tigervnc_packages: []
+gui_display_manager_package: gdm
 
-gui_tigervnc_packages:
-  - tigervnc-server
-
-gui_display_manager_package: lightdm
-
+# Services that GNOME's dependencies may enable, re-disabled in
+# disable_services.yml . Two are deliberately NOT listed (unlike on the XFCE
+# families):
+#   accounts-daemon — GDM uses AccountsService to look up the user logging in,
+#                     so on this stack it is required rather than bloat.
+#   colord          — colour management; GNOME's settings daemon starts it over
+#                     D-Bus every time a login screen or session starts, so
+#                     stopping it would only last until the next connection.
+#                     It has no network listener.
 gui_bloat_services:
   - avahi-daemon
   - bluetooth
   - cups
-  - colord
-  - accounts-daemon
 
 gui_auth_log: /var/log/secure
-gui_xrdp_log: /var/log/xrdp-sesman.log
+
+# gnome-remote-desktop keeps its state (TLS certificate and key, stored RDP
+# credentials when no TPM is present) under its service account's home
+# directory. The stock SELinux policy labels this tree
+# gnome_remote_desktop_var_lib_t, which the confined daemon may read; it may
+# NOT read cert_t files such as /etc/pki/tls/private/*, so the certificate has
+# to live here (verified with sesearch against selinux-policy 42.1 on Rocky 10.2).
+gui_grd_home: /var/lib/gnome-remote-desktop
+gui_grd_cert_dir: /var/lib/gnome-remote-desktop/.local/share/gnome-remote-desktop/certificates
+
+# Records what this role changed so the removal path can undo exactly that and
+# nothing more (packages it installed, the previous systemd default target).
+# Root-only; contains no secrets.
+gui_grd_state_file: /var/lib/ansible-gui-role/gnome-rdp.json
+
+# TCP ports the stock SELinux policy already labels gnome_remote_desktop_port_t.
+# A gui_rdp_port outside this range gets a port label added in gnome_rdp.yml .
+gui_grd_selinux_port_range: [3389, 3399]

@@ -1,0 +1,95 @@
+---
+# =============================================================================
+# molecule/gui/side_effect.yml — exercise and check the removal path
+#
+# Re-runs the gui role with gui_enabled: false (what an operator does to turn
+# the desktop off) and asserts that the RDP listener, secrets, packages, UFW
+# rule, PAM change and default target are all gone or restored.
+# =============================================================================
+
+- name: Side effect — run the gui role with gui_enabled false
+  hosts: all
+  become: true
+  vars_files:
+    - vars.yml
+  vars:
+    gui_enabled: false
+  roles:
+    - role: gui
+
+- name: Side effect — assert the GNOME remote login was removed
+  hosts: all
+  become: true
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Collect package facts
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Assert the GNOME packages this role installed are gone
+      ansible.builtin.assert:
+        that:
+          - "'gnome-remote-desktop' not in ansible_facts.packages"
+          - "'gdm' not in ansible_facts.packages"
+          - "'gnome-shell' not in ansible_facts.packages"
+        fail_msg: GNOME packages installed by the gui role are still present.
+
+    - name: Assert nothing listens on the RDP port any more
+      ansible.builtin.wait_for:
+        port: "{{ gui_rdp_port | int }}"
+        state: stopped
+        timeout: 10
+
+    - name: Stat secrets and state the role created
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /var/lib/gnome-remote-desktop/.local/share/gnome-remote-desktop
+        - /etc/gnome-remote-desktop/grd.conf
+        - /var/lib/ansible-gui-role
+      register: leftovers
+
+    - name: Assert key, certificate, credentials, config and state file are deleted
+      ansible.builtin.assert:
+        that: leftovers.results | selectattr('stat.exists') | list | length == 0
+        fail_msg: >-
+          Left behind: {{ leftovers.results | selectattr('stat.exists') | map(attribute='item') | list }}.
+          The private key and stored gateway credentials must not outlive the feature.
+
+    - name: Read the systemd default target
+      ansible.builtin.command: systemctl get-default
+      register: default_target
+      changed_when: false
+
+    - name: Assert the default target was restored
+      ansible.builtin.assert:
+        that: default_target.stdout == 'multi-user.target'
+        fail_msg: >-
+          Default target is {{ default_target.stdout }}; prepare.yml set
+          multi-user.target before the role switched it to graphical.target,
+          so removal must restore multi-user.target.
+
+    - name: Read UFW rules
+      ansible.builtin.command: ufw status
+      register: ufw_status
+      changed_when: false
+
+    - name: Assert no RDP rule remains in UFW
+      ansible.builtin.assert:
+        that: ufw_status.stdout is not search(gui_rdp_port ~ '/tcp')
+        fail_msg: |-
+          A UFW rule for {{ gui_rdp_port }}/tcp survived removal:
+          {{ ufw_status.stdout }}
+
+    # The role removes its PAM block before removing gdm, so rpm sees an
+    # unmodified config file and deletes it instead of leaving an .rpmsave .
+    - name: Check for the GDM PAM file (removed with the gdm package)
+      ansible.builtin.stat:
+        path: /etc/pam.d/gdm-password
+      register: gdm_pam
+
+    - name: Assert the GDM PAM file left with its package
+      ansible.builtin.assert:
+        that: not gdm_pam.stat.exists
+        fail_msg: /etc/pam.d/gdm-password still exists after gdm was removed.

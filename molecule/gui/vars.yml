@@ -1,0 +1,47 @@
+---
+# Variables shared by converge.yml and side_effect.yml (the same host must be
+# described identically in both, or the removal path would look for the wrong
+# port / sources).
+
+# --- Firewall role (same minimal baseline as molecule/firewall) ---
+ssh_port: 22
+admin_group: admins
+container_mode: none
+server_hostname: molecule-gui
+server_timezone: UTC
+ufw_allowed_ports:
+  - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
+ufw_blocked_ports: []
+egress_filtering_enabled: false
+tailscale_enabled: false
+cloudflared_enabled: false
+bunkerweb_enabled: false
+webhook_enabled: false
+k8s_storage_enabled: false
+syslog_remote_host: ""
+
+# --- gui role ---
+gui_remote_access: xrdp # selects RDP via gnome-remote-desktop on EL10
+gui_desktop: xfce
+gui_rdp_port: 3389
+gui_vnc_port: 5901
+gui_x11_forwarding: false
+gui_display_manager: false
+# Open the port so the UFW rule (rate-limited, source-restricted) is tested.
+gui_open_remote_port: true
+gui_rdp_allowed_sources: ["10.0.0.0/8"]
+gui_fail2ban_jail: true
+gui_rdp_channel_clipboard: true
+gui_rdp_channel_drives: false
+gui_rdp_channel_printer: false
+gui_rdp_channel_audio: false
+
+# ids is not installed in this scenario (fail2ban is not used by the EL10
+# path anyway); security_scanning (AIDE) neither.
+ids_enabled: false
+aide_enabled: false
+scanning_enabled: false
+
+# Test-only gateway credentials. On a real host these come from vault.
+vault_gui_rdp_username: molecule-gw
+vault_gui_rdp_password: "Molecule-Test-Pass-0123456789"

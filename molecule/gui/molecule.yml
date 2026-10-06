@@ -1,0 +1,90 @@
+---
+# =============================================================================
+# molecule/gui/molecule.yml — Molecule test configuration for the gui role
+#
+# Tests the Rocky Linux 10 code path of the gui role: GNOME + GDM +
+# gnome-remote-desktop serving RDP in system ("remote login") mode. The
+# Debian/Ubuntu/openSUSE XFCE + xrdp path is not part of this scenario.
+#
+# Sequence (see scenario.test_sequence below):
+#   converge     — firewall + gui roles with gui_enabled: true
+#   idempotence  — a second converge must report no changes
+#   verify       — service, listener, TLS, NLA (right/wrong credentials,
+#                  non-NLA clients refused), UFW rule, file permissions
+#   side_effect  — re-runs the gui role with gui_enabled: false and asserts
+#                  the removal path cleaned everything up
+#
+# What a container cannot show: an actual graphical session. The RDP client
+# here (FreeRDP /auth-only) stops right after NLA, so the GDM login screen and
+# the handover into a user session are not exercised — see
+# roles/gui/README.md, "What has and has not been tested".
+#
+# Size: the GNOME install is ~700 MB inside the container; allow a few
+# minutes and ~2 GB free disk. Peak memory stays well under 1 GB.
+#
+# Images: geerlingguy/docker-*-ansible images are purpose-built for Ansible
+# testing inside Docker. They include Python, systemd, and sudo pre-installed.
+# privileged: true and a private cgroup namespace let systemd run as PID 1
+# inside the container (see the platform comment below).
+#
+# Run from the project root:
+#   molecule test --scenario-name gui
+#   # or from the molecule/gui/ directory:
+#   molecule test
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  - name: gui-rockylinux10
+    image: "geerlingguy/docker-rockylinux10-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /usr/lib/systemd/systemd'
+
+provisioner:
+  name: ansible
+  inventory:
+    # Connect as root inside the test container. ansible.cfg's
+    # remote_user = ansible is right for real servers, but the
+    # geerlingguy/docker-*-ansible images have no `ansible` account, and the
+    # community.docker connection plugin honours remote_user (`docker exec -u`).
+    group_vars:
+      all:
+        ansible_user: root
+    host_vars:
+      gui-rockylinux10:
+        ansible_python_interpreter: /usr/bin/python3
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+
+verifier:
+  name: ansible
+
+scenario:
+  # The default sequence plus side_effect after verify, which exercises the
+  # removal path (gui_enabled: false) once the installed state is verified.
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - side_effect
+    - destroy

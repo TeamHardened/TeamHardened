@@ -1,7 +1,8 @@
 ---
-# The GUI stack is packaged for this family (see gui_available in RedHat.yml
-# for the family where it is not).
+# The XFCE + xrdp stack is packaged for this family. (Rocky/AlmaLinux 10 use
+# a GNOME + gnome-remote-desktop stack instead — see vars/RedHat.yml .)
 gui_available: true
+gui_stack: xfce
 
 # OS-specific variables for the gui role on openSUSE Leap.
 #

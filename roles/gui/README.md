@@ -2,7 +2,7 @@
 
 Installs an optional **XFCE desktop environment** with remote access via xrdp (recommended), SSH X11 forwarding, or TigerVNC. Disabled by default.
 
-> **Not available on Rocky Linux / AlmaLinux 10.** RHEL 10 removed the X.Org and TigerVNC servers, and EPEL 10 has no XFCE desktop, LightDM or xrdp packages. On those hosts `gui_enabled: true` prints a warning and the role installs nothing (`gui_available: false` in `vars/RedHat.yml`). Debian 13, Ubuntu 26.04 and openSUSE Leap 16.0 are unaffected.
+> **Rocky Linux / AlmaLinux 10 get a different stack.** RHEL 10 removed the X.Org and TigerVNC servers, and EPEL 10 has no XFCE desktop, LightDM or xrdp packages. On those hosts the role installs RHEL 10's own supported remote desktop instead: **GNOME with gnome-remote-desktop**, serving RDP through the GDM login screen. Only `gui_remote_access: xrdp` (meaning "RDP") is accepted there. See [Rocky Linux / AlmaLinux 10: GNOME remote login](#rocky-linux--almalinux-10-gnome-remote-login). Everything else in this README describes the XFCE stack used on Debian 13, Ubuntu 26.04 and openSUSE Leap 16.0 , which is unchanged.
 
 ## Should I enable this?
 
@@ -33,7 +33,9 @@ XFCE's package dependencies can pull in services the server does not need. This 
 | `accounts-daemon` | AccountsService D-Bus API — broader polkit surface not needed without a login greeter |
 | PulseAudio | Audio — servers do not produce meaningful audio |
 | gvfs daemons | Virtual filesystem for automounting — unnecessary and a potential exploit surface |
-| NetworkManager | May be pulled in by XFCE deps on RHEL; would override static network config |
+| NetworkManager | May be pulled in by XFCE deps; would override static network config. Not touched on Rocky/AlmaLinux, where it is the network stack |
+
+On Rocky/AlmaLinux 10 (GNOME), `accounts-daemon` and `colord` are left running. GDM needs AccountsService to log users in, and GNOME starts colord over D-Bus on every login screen, so stopping it would not last.
 
 ## Enabling this role
 
@@ -112,7 +114,8 @@ vncpasswd
 | `gui_enabled` | `false` | Enable the GUI role |
 | `gui_desktop` | `xfce` | Desktop environment (`xfce` only in v1) |
 | `gui_remote_access` | `xrdp` | Remote access method: `xrdp`, `x11`, `tigervnc` |
-| `gui_rdp_port` | `3389` | xrdp listen port |
+| `gui_rdp_port` | `3389` | RDP listen port (xrdp, or gnome-remote-desktop on Rocky/AlmaLinux 10) |
+| `gui_rdp_allowed_sources` | `[]` | With `gui_open_remote_port: true`, only these addresses/CIDRs may reach the RDP port (empty = any) |
 | `gui_vnc_port` | `5901` | TigerVNC listen port |
 | `gui_open_remote_port` | `false` | Open RDP/VNC port in UFW (internet-exposed) |
 | `gui_display_manager` | `false` | Install LightDM for physical console access |
@@ -122,6 +125,9 @@ vncpasswd
 | `gui_rdp_channel_drives` | `false` | RDP drive redirection (local disk access) |
 | `gui_rdp_channel_printer` | `false` | RDP printer redirection |
 | `gui_rdp_channel_audio` | `false` | RDP audio redirection |
+| `vault_gui_rdp_username` / `vault_gui_rdp_password` | — | Rocky/AlmaLinux 10 only: RDP gateway credentials, in `vault/secrets.yml` (password ≥ 16 characters) |
+
+On Rocky/AlmaLinux 10 `gui_desktop`, `gui_display_manager`, `gui_vnc_port`, `gui_x11_forwarding` and `gui_fail2ban_jail` have no effect, and the channel toggles are only partly enforceable — see [Channel toggles on Rocky/AlmaLinux 10](#channel-toggles-on-rockyalmalinux-10).
 
 ## Security model
 
@@ -184,6 +190,119 @@ sudo rm /etc/xrdp/cert.pem /etc/xrdp/key.pem
 ansible-playbook playbook.yml -i inventory/hosts.ini --tags gui --ask-vault-pass
 ```
 
+## Rocky Linux / AlmaLinux 10: GNOME remote login
+
+RHEL 10 [removed the X.Org server and TigerVNC 🡽](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/html/10.0_release_notes/removed-features) and names **gnome-remote-desktop** (RDP) as their replacement. This role follows Red Hat's documented ["headless server for multiple users" setup 🡽](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/html/administering_rhel_by_using_the_gnome_desktop_environment/remotely-accessing-the-desktop#connecting-to-a-remote-desktop-session-on-a-headless-server-for-multiple-users) ("Remote Login"), automated without any interactive step. The implementation is in `tasks/gnome_rdp.yml` (install) and `tasks/remove_gnome_rdp.yml` (removal).
+
+### How a connection works
+
+1. The RDP client connects to the **gnome-remote-desktop system daemon** (`gnome-remote-desktop.service`, running as the unprivileged `gnome-remote-desktop` account, confined by SELinux).
+2. The daemon accepts **only NLA** (Network Level Authentication: the credential check happens inside TLS before any session starts). The client must present the shared **gateway credentials** (`vault_gui_rdp_username` / `vault_gui_rdp_password`). Wrong credentials are rejected here, and clients that offer only plain TLS or classic RDP encryption are refused before authentication.
+3. The daemon asks **GDM** for a headless login screen and streams it. The user logs in with **their own Linux account and password** (PAM, `/etc/pam.d/gdm-password`).
+4. GDM starts the user's GNOME session and a per-user gnome-remote-desktop instance takes the connection over ("handover").
+
+Reaching a desktop therefore takes two separate secrets: the gateway password and the user's own password. The gateway credentials are not a Linux account, and everyone who uses remote desktop on that host shares them. Rotate them in the vault when someone leaves, then re-run the role.
+
+### What differs from the xrdp stack
+
+| | XFCE + xrdp (Debian, Ubuntu, openSUSE) | GNOME + gnome-remote-desktop (Rocky/AlmaLinux 10) |
+|---|---|---|
+| Desktop | XFCE on Xorg, one X server per connection | GNOME Shell on Wayland, one headless session per user |
+| Login | xrdp login dialog, then PAM | NLA with gateway credentials, then GDM login screen (PAM) |
+| Transport security | TLS 1.2+ (`security_layer=tls`) | NLA only, always over TLS (hard-coded in gnome-remote-desktop) |
+| Display manager | none needed (`gui_display_manager` adds LightDM) | GDM always runs; the host boots into `graphical.target` |
+| Disconnected sessions | killed after 2 minutes | keep running; reconnecting requires both logins again |
+| Brute-force protection | fail2ban jail on xrdp-sesman log | UFW `limit` rule (no fail2ban, see below) |
+| Root login | `AllowRootLogin=false` | PAM rule at the top of `gdm-password` (GDM 47 dropped `AllowRoot`), plus root's password is locked by the users role |
+| Channel toggles | enforced by xrdp | only partly, see below |
+| Install size | ~200 MB | ~700 MB, ~300 packages (with weak dependencies off) |
+
+### Enabling on Rocky/AlmaLinux 10
+
+1. Add the gateway credentials to the vault (`ansible-vault edit vault/secrets.yml`), as shown in `vault/secrets.yml.example`:
+   ```yaml
+   vault_gui_rdp_username: "rdp-gateway"
+   vault_gui_rdp_password: "<output of: openssl rand -base64 24>"
+   ```
+2. Set `gui_enabled: true` and keep `gui_remote_access: xrdp` in `group_vars/all/features.yml`.
+3. Make sure each user who will log in has a Linux password (`sudo passwd <user>`): the GDM login screen checks it, just as xrdp does.
+4. Run the playbook. It prints the certificate's SHA-256 fingerprint. Note it down, so you can check it the first time each client connects.
+5. Re-initialise the AIDE baseline: `sudo aide --init && sudo mv /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz`
+
+### Connecting
+
+Use the Tailscale IP, or an SSH tunnel (`ssh -L 3389:localhost:3389 admin1@your-server`, then connect to `localhost`), exactly as for xrdp. The client first asks for the gateway credentials, then shows the GNOME login screen.
+
+| Client | How |
+|---|---|
+| Windows | `mstsc /v:<host>:3389`. Enter the gateway credentials when prompted. Accept the certificate only if its fingerprint matches |
+| Linux, Remmina | New RDP profile; put the gateway credentials in *Username*/*Password*. Untick *Share clipboard* / audio if you want them off |
+| Linux, FreeRDP 3 | `sdl-freerdp3 /v:<host>:3389 /u:rdp-gateway` (or `xfreerdp3`/`xfreerdp`). Add `-clipboard` and `/audio-mode:2` to keep the clipboard and audio off |
+| macOS | Windows App (formerly Microsoft Remote Desktop) |
+
+### Threat model and controls
+
+| Threat | Control |
+|---|---|
+| Internet scanning / exploitation of the RDP daemon | Port closed by default (`gui_open_remote_port: false`); reach it over Tailscale or an SSH tunnel. If opened: `gui_rdp_allowed_sources` limits who can connect |
+| Password guessing against the gateway | NLA, a vault password of at least 16 characters (checked by the role), and a UFW `limit` rule: an address opening 6+ connections in 30 s is dropped |
+| Password guessing against user accounts | Only reachable after the gateway login. Uses the system's PAM password policy |
+| Credential theft on the wire / man-in-the-middle | Everything runs over TLS. Clients verify the self-signed certificate's fingerprint on first connect, or you install a CA-signed one (below) |
+| Secrets leaking on the server | Gateway credentials are passed to `grdctl` on a pseudo-terminal's stdin, never as command-line arguments (which every local user can read in `/proc`). Every Ansible task that handles them has `no_log`. They are stored sealed by the TPM if there is one, otherwise in a `0600` file in the service account's `0700` home |
+| A compromised daemon | It runs unprivileged as `gnome-remote-desktop` in the SELinux domain `gnome_remote_desktop_t` (stock policy, enforcing). It can bind only `gnome_remote_desktop_port_t` ports (3389-3399) and can read only its own `gnome_remote_desktop_var_lib_t` files |
+| Root logging in remotely | Refused by PAM at the GDM login screen |
+
+**Why there is no fail2ban jail.** fail2ban bans the address it finds in a log line. gnome-remote-desktop (49.3 on Rocky 10.2) logs a failed NLA login as `[com.freerdp.core.transport] - [transport_accept_nla]: client authentication failure`, with no client address, and its RDP session code has no peer-address logging. That leaves fail2ban nothing to ban. The role uses UFW's `limit` rule instead, which counts connections per source address in the kernel. Failed logins at the GDM screen behind the gateway were not examined, because that screen cannot run in the test container. Set `gui_fail2ban_jail` as you like; on this stack it has no effect.
+
+**SELinux.** The stock `selinux-policy-targeted` (42.1 on Rocky 10.2) has a dedicated, enforcing (not permissive) domain for the daemon. That policy is the reason for two design choices. The certificate and key live under `/var/lib/gnome-remote-desktop/` (`gnome_remote_desktop_var_lib_t`), because the daemon may not read `cert_t` files such as `/etc/pki/tls/private/*`. A `gui_rdp_port` outside 3389-3399 needs a port label, so the role adds one with `community.general.seport` and removes it again on removal. The role also runs `restorecon` on the daemon's home. Red Hat's *single-user* headless setup asks for permissive mode. The multi-user system daemon used here does not, and the role never changes SELinux mode.
+
+### Channel toggles on Rocky/AlmaLinux 10
+
+gnome-remote-desktop has no server-side switches for RDP virtual channels. It offers whatever the client asks for. The role prints a notice when a toggle asks for something it cannot enforce.
+
+| Toggle | gnome-remote-desktop behaviour | What to do |
+|---|---|---|
+| `gui_rdp_channel_clipboard` | Clipboard (including file copy/paste) works whenever the client enables it | To keep it off, disable clipboard sharing in the client (`-clipboard`, Remmina *Share clipboard*, mstsc *Local Resources → Clipboard*) |
+| `gui_rdp_channel_audio` | Audio playback and microphone work if the client enables them | Disable in the client (`/audio-mode:2`, mstsc *Local Resources → Remote audio → Do not play*) |
+| `gui_rdp_channel_drives` | Not implemented, so always off | — |
+| `gui_rdp_channel_printer` | Not implemented, so always off | — |
+
+### Replacing the certificate with a CA-signed one
+
+The daemon reads the key itself, as the `gnome-remote-desktop` user, so the key cannot be root-only. The tightest arrangement is the one the role uses: owner `gnome-remote-desktop`, mode `0600`, inside `0700` directories, with the correct SELinux label. To use your own certificate, overwrite the role's two files and keep that arrangement:
+
+```bash
+D=/var/lib/gnome-remote-desktop/.local/share/gnome-remote-desktop/certificates
+sudo install -o gnome-remote-desktop -g gnome-remote-desktop -m 0644 fullchain.pem $D/rdp-tls.crt
+sudo install -o gnome-remote-desktop -g gnome-remote-desktop -m 0600 privkey.pem  $D/rdp-tls.key
+sudo restorecon -RF /var/lib/gnome-remote-desktop
+sudo systemctl restart gnome-remote-desktop
+sudo grdctl --system status    # "TLS fingerprint" must not be (null)
+```
+
+The role only generates a certificate when `rdp-tls.crt` is missing, so later runs keep yours. To rotate the self-signed certificate (every ~2 years, see [Post-quantum cryptography status](#post-quantum-cryptography-status)), delete both files and re-run `--tags gui`.
+
+### Trade-offs
+
+- **Heavier stack.** GNOME Shell, mutter, GDM, PipeWire and their libraries come to about 300 packages and 700 MB, roughly three times the XFCE stack. All of it has to be patched, and AIDE has to track it.
+- **GDM is always running**, and the host boots into `graphical.target`. If the machine has a display device (most VMs do), GDM also shows a login screen on the local console, the same exposure as `gui_display_manager: true` on the XFCE stack.
+- **Wayland.** X11-only applications run through Xwayland. Tools that grab the screen or inject input in X11 style (`xdotool`, some remote-support tools) do not work across applications. That is a security improvement, but it may break workflows.
+- **Shared gateway credentials.** All users share them. They are a gate in front of the per-user login, not a replacement for it.
+- **Sessions persist after disconnect.** Unlike xrdp, a disconnected GNOME session keeps running, and its processes keep using memory. Log out instead of closing the client when you are done.
+- **Weak dependencies are skipped** (`install_weak_deps: false`): there is no ibus (input methods for non-Latin scripts), gnome-tour, Bluetooth or Thunderbolt support. Install them separately if you need them.
+
+### What has and has not been tested
+
+The `molecule/gui/` scenario (Rocky Linux 10 container) converges the role twice (the second run must change nothing). It then checks the running services, `grdctl --system status`, the key's permissions, the listener, and real FreeRDP NLA logins: wrong credentials are rejected, correct ones accepted, and TLS-only and classic-RDP clients refused. It also checks the source-restricted UFW `limit` rule and the PAM root rule. Finally it runs the removal path and checks that packages, secrets, the UFW rule, the PAM change and the default target were all undone. The scenario **cannot** show a graphical session: the test client stops after NLA, so the GDM login screen, the user login and the handover into GNOME have not been exercised in CI. Check those on a real VM after changing this code path.
+
+### Sources
+
+- Red Hat: [RHEL 10 removed features, Desktop 🡽](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/html/10.0_release_notes/removed-features) (X.Org server and TigerVNC removed; gnome-remote-desktop replaces TigerVNC)
+- Red Hat: [Administering RHEL 10 by using the GNOME desktop environment, chapter 1, Remotely accessing the desktop 🡽](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/html/administering_rhel_by_using_the_gnome_desktop_environment/remotely-accessing-the-desktop) (required packages, certificate location, `grdctl --system` steps, `gdm` + `gnome-remote-desktop.service` + `graphical.target`)
+- GNOME: [gnome-remote-desktop README 🡽](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/blob/master/README.md) (remote login via GDM; certificates owned by `gnome-remote-desktop` under its home)
+- GNOME: gnome-remote-desktop 49.3 source, [`grd-settings-system.c` 🡽](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/blob/49.3/src/grd-settings-system.c) (system config keys: `enabled`, `port`, `tls-cert`, `tls-key`) and [`grd-session-rdp.c` 🡽](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/blob/49.3/src/grd-session-rdp.c) (NLA-only security; channels joined on client request)
+- Verified on Rocky Linux 10.2 (gnome-remote-desktop 49.3, gdm 47.0, selinux-policy 42.1): `grdctl --help`, `sesearch` and `semanage` output, the daemon's log lines, and FreeRDP 3.10 connection attempts
+
 ## Removing this role
 
 Set `gui_enabled: false` and re-run the playbook (or `--tags gui`). The role
@@ -191,3 +310,13 @@ automatically removes all XFCE and remote access packages, purges their
 configuration files, withdraws the fail2ban jail, closes any UFW rules that
 were opened for remote access ports, and re-initialises the AIDE file integrity
 baseline so the next scheduled scan does not report false-positive removals.
+
+On Rocky/AlmaLinux 10 the removal is driven by a state file
+(`/var/lib/ansible-gui-role/gnome-rdp.json`) that the role writes before it
+installs anything. The role disables RDP and clears the stored gateway
+credentials through `grdctl`. It deletes the key, certificate, credentials file
+and `grd.conf`, removes the PAM root rule, and restores the previous systemd
+default target. It then removes **only the packages it installed**, plus
+dependencies nothing else needs. A host where GNOME was already installed (for
+example with the "Server with GUI" installer option) keeps its desktop, and a
+host with no state file is not touched at all.

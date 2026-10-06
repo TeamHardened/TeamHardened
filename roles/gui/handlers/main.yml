@@ -24,3 +24,8 @@
     name: apparmor
     state: reloaded
   when: ansible_os_family == 'Debian'
+
+- name: Restart gnome-remote-desktop
+  ansible.builtin.systemd_service:
+    name: gnome-remote-desktop
+    state: restarted

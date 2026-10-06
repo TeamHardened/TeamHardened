@@ -1,0 +1,40 @@
+---
+# =============================================================================
+# molecule/gui/prepare.yml — refresh package caches, load ufw kernel modules,
+# install the RDP test client
+# =============================================================================
+
+- name: Prepare — gui scenario
+  hosts: all
+  become: true
+  tasks:
+    - name: Refresh dnf metadata
+      ansible.builtin.dnf:
+        update_cache: true
+
+    # See molecule/firewall/prepare.yml: ufw needs the host's iptables and
+    # ip6tables filter modules (on WSL2 run `sudo modprobe ip6table_filter`
+    # on the host once).
+    - name: Load iptables/ip6tables filter modules (required by ufw)
+      community.general.modprobe:
+        name: "{{ item }}"
+      loop:
+        - iptable_filter
+        - ip6table_filter
+      failed_when: false
+
+    # FreeRDP's client, used by verify.yml to attempt real NLA logins against
+    # the server. Installed before converge so the gui role does not record it
+    # as one of "its" packages.
+    - name: Install the FreeRDP client for verification
+      ansible.builtin.dnf:
+        name: freerdp
+        state: present
+        install_weak_deps: false
+
+    # A minimal server boots into multi-user.target; the image may not. Start
+    # from that so verify/side_effect can check the role switches to
+    # graphical.target and the removal path switches back.
+    - name: Start from the minimal-server default target
+      ansible.builtin.command: systemctl set-default multi-user.target
+      changed_when: true

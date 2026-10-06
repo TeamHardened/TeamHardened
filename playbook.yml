@@ -1181,8 +1181,9 @@
     # -------------------------------------------------------------------------
     # 20. Desktop GUI — optional XFCE desktop environment for graphical
     #    administration. Access via xrdp (recommended) over Tailscale, or
-    #    SSH X11 forwarding. See roles/gui/README.md for the security
-    #    tradeoffs before enabling.
+    #    SSH X11 forwarding. Rocky/AlmaLinux 10 get GNOME with
+    #    gnome-remote-desktop (RDP via the GDM login screen) instead.
+    #    See roles/gui/README.md for the security tradeoffs before enabling.
     #    Always runs: installs when gui_enabled: true, removes when false.
     #    Must run after ids so the fail2ban drop-in has fail2ban installed.
     # -------------------------------------------------------------------------

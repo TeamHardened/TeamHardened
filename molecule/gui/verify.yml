@@ -1,0 +1,211 @@
+---
+# =============================================================================
+# molecule/gui/verify.yml — assert the EL10 GNOME remote login is secure
+#
+# Assertions cover:
+#   1. gnome-remote-desktop (system daemon) and GDM are active and enabled;
+#      the default target is graphical.target
+#   2. grdctl reports RDP enabled with a valid TLS certificate
+#   3. The TLS private key is readable only by the service account
+#   4. The RDP port is listening
+#   5. NLA is enforced: wrong gateway credentials are rejected, the right
+#      ones are accepted, and clients offering only TLS or classic RDP
+#      security are refused before authentication
+#   6. UFW has a rate-limited, source-restricted rule for the port
+#   7. Root is refused by the GDM PAM stack
+#   8. The state file used by the removal path exists and lists packages
+# =============================================================================
+
+- name: Verify — gui role (Rocky Linux 10, gnome-remote-desktop)
+  hosts: all
+  become: true
+  vars_files:
+    - vars.yml
+  vars:
+    grd_cert_dir: /var/lib/gnome-remote-desktop/.local/share/gnome-remote-desktop/certificates
+    # FreeRDP client in authentication-only mode: runs the connection up to
+    # and including NLA, then disconnects. /cert:ignore because the server
+    # certificate is self-signed and this test is about authentication.
+    xfreerdp_base: >-
+      xfreerdp /v:127.0.0.1:{{ gui_rdp_port }} /cert:ignore /auth-only
+      /log-level:WARN /u:{{ vault_gui_rdp_username }}
+  tasks:
+
+    # -------------------------------------------------------------------------
+    # Services
+    # -------------------------------------------------------------------------
+
+    - name: Collect service facts
+      ansible.builtin.service_facts:
+
+    - name: Assert gnome-remote-desktop and GDM are running and enabled
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['gnome-remote-desktop.service'].state == 'running'
+          - ansible_facts.services['gnome-remote-desktop.service'].status == 'enabled'
+          - ansible_facts.services['gdm.service'].state == 'running'
+          - ansible_facts.services['gdm.service'].status == 'enabled'
+        fail_msg: >-
+          gnome-remote-desktop.service or gdm.service is not running/enabled.
+          Remote login needs both: GDM provides the login screen and the system
+          daemon accepts RDP connections.
+
+    - name: Read the systemd default target
+      ansible.builtin.command: systemctl get-default
+      register: default_target
+      changed_when: false
+
+    - name: Assert the host boots into graphical.target
+      ansible.builtin.assert:
+        that: default_target.stdout == 'graphical.target'
+        fail_msg: >-
+          Default target is {{ default_target.stdout }}. Both GDM and
+          gnome-remote-desktop are WantedBy=graphical.target, so after a reboot
+          remote login would silently stop working.
+
+    # -------------------------------------------------------------------------
+    # grdctl configuration and TLS key
+    # -------------------------------------------------------------------------
+
+    - name: Read grdctl system status
+      ansible.builtin.command: grdctl --system status
+      register: grd_status
+      changed_when: false
+
+    - name: Assert RDP is enabled with a valid TLS certificate and key
+      ansible.builtin.assert:
+        that:
+          - grd_status.stdout is search('Status:\s*enabled')
+          - grd_status.stdout is search('Port:\s*' ~ gui_rdp_port)
+          - grd_status.stdout is search('TLS certificate:\s*' ~ grd_cert_dir ~ '/rdp-tls.crt')
+          - grd_status.stdout is search('TLS key:\s*' ~ grd_cert_dir ~ '/rdp-tls.key')
+          - grd_status.stdout is search('TLS fingerprint:\s*[0-9a-f]{2}:')
+          - grd_status.stdout is search('Username:\s*\(hidden\)')
+        fail_msg: |-
+          grdctl --system status does not show the expected configuration:
+          {{ grd_status.stdout }}
+
+    - name: Stat the TLS private key
+      ansible.builtin.stat:
+        path: "{{ grd_cert_dir }}/rdp-tls.key"
+      register: grd_key
+
+    - name: Assert the TLS private key is readable only by the service account
+      ansible.builtin.assert:
+        that:
+          - grd_key.stat.exists
+          - grd_key.stat.pw_name == 'gnome-remote-desktop'
+          - grd_key.stat.mode == '0600'
+        fail_msg: >-
+          {{ grd_cert_dir }}/rdp-tls.key must be owned by gnome-remote-desktop
+          with mode 0600. Anyone who can read it can impersonate this server
+          to RDP clients and decrypt recorded sessions.
+
+    # -------------------------------------------------------------------------
+    # Listener and authentication
+    # -------------------------------------------------------------------------
+
+    - name: Assert the RDP port is listening
+      ansible.builtin.wait_for:
+        port: "{{ gui_rdp_port | int }}"
+        timeout: 10
+
+    # FreeRDP exit codes: 131 = connection cancelled after successful
+    # /auth-only, 132 = ERRCONNECT_AUTHENTICATION_FAILED,
+    # 133 = ERRCONNECT_SECURITY_NEGO_CONNECT_FAILED.
+    - name: Attempt NLA with a wrong password
+      ansible.builtin.command: "{{ xfreerdp_base }} /p:definitely-wrong-password"
+      register: rdp_wrong
+      changed_when: false
+      failed_when: false
+
+    - name: Attempt NLA with the correct gateway credentials
+      ansible.builtin.command: "{{ xfreerdp_base }} /p:{{ vault_gui_rdp_password }}"
+      register: rdp_right
+      changed_when: false
+      failed_when: false
+
+    - name: Attempt a TLS-only (no NLA) connection
+      ansible.builtin.command: "{{ xfreerdp_base }} /p:{{ vault_gui_rdp_password }} /sec:tls"
+      register: rdp_tls_only
+      changed_when: false
+      failed_when: false
+
+    - name: Attempt a classic RDP-security (RC4) connection
+      ansible.builtin.command: "{{ xfreerdp_base }} /p:{{ vault_gui_rdp_password }} /sec:rdp"
+      register: rdp_classic
+      changed_when: false
+      failed_when: false
+
+    - name: Assert wrong credentials are rejected and correct ones accepted
+      ansible.builtin.assert:
+        that:
+          - "'ERRCONNECT_AUTHENTICATION_FAILED' in rdp_wrong.stderr ~ rdp_wrong.stdout"
+          - "'ERRCONNECT_AUTHENTICATION_FAILED' not in rdp_right.stderr ~ rdp_right.stdout"
+          - "'Authentication only, exit status 1' in rdp_right.stderr ~ rdp_right.stdout"
+        fail_msg: |-
+          NLA did not behave as expected.
+          wrong password (rc={{ rdp_wrong.rc }}): {{ (rdp_wrong.stderr ~ rdp_wrong.stdout)[-600:] }}
+          right password (rc={{ rdp_right.rc }}): {{ (rdp_right.stderr ~ rdp_right.stdout)[-600:] }}
+
+    - name: Assert clients without NLA are refused before authentication
+      ansible.builtin.assert:
+        that:
+          - "'ERRCONNECT_SECURITY_NEGO_CONNECT_FAILED' in rdp_tls_only.stderr ~ rdp_tls_only.stdout"
+          - "'ERRCONNECT_SECURITY_NEGO_CONNECT_FAILED' in rdp_classic.stderr ~ rdp_classic.stdout"
+        fail_msg: >-
+          gnome-remote-desktop accepted a connection without NLA. Without NLA
+          the login screen is shown before the client has authenticated,
+          exposing it to anyone who can reach the port.
+
+    # -------------------------------------------------------------------------
+    # Firewall
+    # -------------------------------------------------------------------------
+
+    - name: Read UFW rules
+      ansible.builtin.command: ufw status
+      register: ufw_status
+      changed_when: false
+
+    - name: Assert the RDP port is rate-limited and limited to the allowed sources
+      ansible.builtin.assert:
+        that:
+          - ufw_status.stdout is search(gui_rdp_port ~ '/tcp\s+LIMIT\s+10\.0\.0\.0/8')
+          - ufw_status.stdout is not search(gui_rdp_port ~ '/tcp\s+(ALLOW|LIMIT)\s+Anywhere')
+        fail_msg: |-
+          Expected "{{ gui_rdp_port }}/tcp LIMIT 10.0.0.0/8" and no rule open to
+          Anywhere. ufw status:
+          {{ ufw_status.stdout }}
+
+    # -------------------------------------------------------------------------
+    # Root refusal and removal bookkeeping
+    # -------------------------------------------------------------------------
+
+    - name: Read the GDM PAM stack
+      ansible.builtin.slurp:
+        src: /etc/pam.d/gdm-password
+      register: gdm_pam
+
+    - name: Assert root is refused before any other auth rule
+      ansible.builtin.assert:
+        that:
+          - >-
+            (gdm_pam.content | b64decode).splitlines()
+            | select('match', '^auth') | first
+            is search('requisite\s+pam_succeed_if.so user != root')
+        fail_msg: >-
+          The first auth rule in /etc/pam.d/gdm-password must refuse root.
+
+    - name: Read the gui role state file
+      ansible.builtin.slurp:
+        src: /var/lib/ansible-gui-role/gnome-rdp.json
+      register: grd_state
+
+    - name: Assert the state file records installed packages and the old target
+      ansible.builtin.assert:
+        that:
+          - "'gnome-remote-desktop' in (grd_state.content | b64decode | from_json).installed_packages"
+          - (grd_state.content | b64decode | from_json).previous_default_target is string
+        fail_msg: >-
+          The state file must list the packages this role installed; the
+          removal path relies on it.
