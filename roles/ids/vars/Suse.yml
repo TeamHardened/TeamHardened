@@ -32,11 +32,7 @@ ids_suricata_available: false # Not in openSUSE Leap 16.0
 ids_psad_package: psad
 ids_psad_service: psad
 ids_psad_conf_path: /etc/psad/psad.conf
-ids_psad_log_path: /var/log/psad.log
 ids_psad_available: false # Not in standard openSUSE Leap repos
-# On SUSE, iptables rules are typically managed via /etc/sysconfig/iptables.
-ids_iptables_rules_v4_path: /etc/sysconfig/iptables
-ids_iptables_persist_package: iptables
 
 # --- Samhain -----------------------------------------------------------------
 # Samhain may be available via OBS (https://build.opensuse.org) under the

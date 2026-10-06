@@ -341,7 +341,10 @@
   ansible.builtin.shell: |
     set -o pipefail
     id=$(systemctl show -p InvocationID --value {{ ids_suricata_service }})
-    journalctl -o cat _SYSTEMD_INVOCATION_ID="$id" | grep -q 'Engine started'
+    # Not `grep -q`: it exits at the first match, journalctl then dies of
+    # SIGPIPE while writing the rest, and pipefail turns that into rc 141 —
+    # a false failure once the unit has logged more after the match.
+    journalctl -o cat _SYSTEMD_INVOCATION_ID="$id" | grep -F 'Engine started' >/dev/null
   args:
     executable: /bin/bash
   register: ids_suricata_engine_started

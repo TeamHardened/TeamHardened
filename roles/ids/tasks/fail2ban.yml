@@ -83,6 +83,18 @@
     state: started
     enabled: true
 
+# The fail2ban package ships /etc/logrotate.d/fail2ban on every supported
+# distribution. Replace it in place (never add a second stanza for
+# /var/log/fail2ban.log elsewhere: logrotate rejects duplicates and skips the
+# whole later file) to keep the ban history for a year.
+- name: Deploy logrotate configuration for the fail2ban log
+  ansible.builtin.template:
+    src: fail2ban-logrotate.j2
+    dest: /etc/logrotate.d/fail2ban
+    owner: root
+    group: root
+    mode: "0644"
+
 # --- Ban digest (batch email) ------------------------------------------------
 # Ban events are written to per-jail queue files by actionban (see the mail
 # action template). A systemd timer flushes and emails all queued bans every

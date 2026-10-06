@@ -93,7 +93,7 @@ filter f_auth { facility(auth, authpriv); };
 # but we follow the lower-noise Debian convention on all platforms.
 filter f_not_auth { not facility(auth, authpriv); };
 
-# Kernel messages: firewall drops ([UFW BLOCK], PSAD_BLOCK), OOM kills,
+# Kernel messages: firewall drops ([UFW BLOCK]), OOM kills,
 # segfaults, hardware and module-loading errors. Written to their own file
 # (below) as well as the general log.
 filter f_kern { facility(kern); };

@@ -12,6 +12,8 @@ Bans use `banaction = iptables-multiport` on every distribution. UFW is itself a
 
 Ban events are batched into a digest email every `fail2ban_digest_interval_minutes` minutes rather than sending one email per ban — a bot surge triggering hundreds of bans in minutes produces one email, not hundreds.
 
+`/var/log/fail2ban.log` (the record of every ban and unban) keeps the playbook's security-log retention (`log_rotate_frequency` × `log_rotate_keep`, one year by default) instead of the package's few weeks: the role replaces the package's `/etc/logrotate.d/fail2ban` in place, so the log is still listed in exactly one logrotate file (see [Log rotation ownership](../logging/README.md#log-rotation-ownership)).
+
 ### Suricata — network intrusion detection (opt-in)
 
 Inspects a copy of the traffic on the server's network interface and matches it against the [Emerging Threats Open 🡽](https://rules.emergingthreats.net/) rule set (~50 000 enabled signatures): exploit payloads against your services, malware command-and-control callbacks from this host, scanner fingerprints, protocol anomalies. **Off by default** (`suricata_enabled: false`) because of its memory footprint (see [Resource use](#resource-use)).
@@ -21,6 +23,13 @@ Suricata replaced Snort, which no supported release packages any more (removed f
 ### PSAD — port-scan detection
 
 Reads UFW (Uncomplicated Firewall) `[UFW BLOCK]` log lines (enabled by the `firewall` role's `low` logging level) and scores them by scan pattern and volume. Auto-inserts iptables `DROP` rules for confirmed scanners. Requires no additional packet capture — it works entirely from existing firewall log entries. **Note:** PSAD is Debian/Ubuntu only; skipped with a warning on RHEL and openSUSE.
+
+How it is configured:
+
+- **Only the settings the playbook needs are changed** in the package's own `/etc/psad/psad.conf` (alert address, host name, subject prefix, alert and auto-block danger levels, block timeout, log source). psad refuses to start unless that file defines every one of its ~170 variables, so the file is never replaced wholesale; each edit is checked with `psad -c <file> -D` before it is written. A `psad.conf` left by an earlier version of this role (a full replacement that was missing required variables, so psad never started) is detected and replaced by the package default first.
+- **Log source:** on systemd hosts psad reads kernel messages straight from the journal (`journalctl -f -k`); `IPT_SYSLOG_FILE` points at `/var/log/kern.log` (written by the logging role's syslog-ng) for `psad -A` and as the fallback.
+- **No extra firewall rules.** UFW's own logging supplies the drop lines, so the role adds no `-j LOG` rules and does **not** install `iptables-persistent`: UFW declares `Breaks: iptables-persistent`, so installing it would remove the firewall. psad's start-up firewall check (`ENABLE_FW_LOGGING_CHECK`) is turned off because it does not recognise UFW's logging chains and would mail a false warning on every start.
+- **Mail:** psad sends with `mail -s` (bsd-mailx), which hands the message to `/usr/sbin/sendmail`, i.e. the [mail_relay](../mail_relay/README.md) role's Postfix null client; Postfix rewrites the `root@host` sender to `from_email`. Subjects carry `alert_email_subject_prefix`.
 
 ### Samhain — host-based integrity monitoring
 

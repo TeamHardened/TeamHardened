@@ -128,17 +128,11 @@
     job: "/usr/local/sbin/weekly-security-scan.sh rootkit >> /var/log/security-scan.log 2>&1"
     state: "{{ 'present' if (rkhunter_enabled or chkrootkit_enabled) else 'absent' }}"
 
-- name: Configure logrotate for security scan log
-  ansible.builtin.copy:
-    dest: /etc/logrotate.d/security-scan
-    content: |
-      /var/log/security-scan.log {
-          weekly
-          rotate 12
-          compress
-          missingok
-          notifempty
-      }
-    owner: root
-    group: root
-    mode: "0644"
+# /var/log/security-scan.log is rotated by the logging role's consolidated
+# /etc/logrotate.d/security drop-in (52 weeks). Earlier versions also wrote
+# a stub here; two stanzas for one file make logrotate skip a whole config
+# file ("duplicate log entry"), so remove it.
+- name: Remove the old security scan logrotate stub
+  ansible.builtin.file:
+    path: /etc/logrotate.d/security-scan
+    state: absent

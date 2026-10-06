@@ -16,6 +16,26 @@
     name: "{{ security_scanning_aide_package }}"
     state: present
 
+# Debian/Ubuntu: the aide package enables its own dailyaidecheck.timer. It
+# runs the check as the unprivileged _aide user, which cannot write to
+# /var/lib/aide (root-only 0700 below, so a compromised _aide account cannot
+# touch the baseline): the job fails every night ("mkdir: cannot create
+# directory '/var/lib/aide/dailyaidecheck': Permission denied") and leaves a
+# failed unit behind. Even when it works it duplicates the check this role
+# schedules and mails through mail(1) instead of the alert pipeline. This
+# role's aide-check.sh is the single source of AIDE alerts, so stop the
+# package's timer and mask it — a mask also survives package upgrades, which
+# would otherwise re-enable the timer. (The package's /etc/cron.daily
+# fallback already exits on systemd hosts.) To use Debian's job instead,
+# unmask it and remove the "AIDE daily integrity check" cron entry.
+- name: Disable the aide package's own daily check timer (Debian/Ubuntu)
+  ansible.builtin.systemd:
+    name: dailyaidecheck.timer
+    enabled: false
+    masked: true
+    state: stopped
+  when: ansible_os_family == 'Debian'
+
 - name: Create AIDE database directory
   ansible.builtin.file:
     path: /var/lib/aide
@@ -73,20 +93,39 @@
     group: root
     mode: "0750"
 
+# Rotation of /var/log/aide/ (aide-check.log, written by the check script
+# above). Rocky/Alma's aide package ships /etc/logrotate.d/aide for
+# /var/log/aide/*.log; Debian/Ubuntu and openSUSE ship none. Writing that
+# same path on every family gives one stanza everywhere: on RHEL it replaces
+# the package's file in place (%config(noreplace) — updates leave ours and
+# save theirs as aide.rpmnew, which logrotate ignores), elsewhere it is new.
+# A second file naming the same log would be a "duplicate log entry", and
+# logrotate would skip that whole file. Retention follows the playbook's
+# security-log setting: integrity alerts are evidence of tampering and may
+# be needed long after the fact.
 - name: Configure logrotate for AIDE logs
   ansible.builtin.copy:
-    dest: /etc/logrotate.d/aide-check
+    dest: /etc/logrotate.d/aide
     content: |
-      /var/log/aide/aide-check.log {
-          weekly
-          rotate 12
+      # Managed by Ansible (security_scanning role) — see roles/security_scanning/tasks/aide.yml
+      /var/log/aide/*.log {
+          {{ log_rotate_frequency }}
+          rotate {{ log_rotate_keep }}
           compress
+          delaycompress
           missingok
           notifempty
       }
     owner: root
     group: root
     mode: "0644"
+
+# Earlier versions wrote the stanza to /etc/logrotate.d/aide-check, which on
+# Rocky/Alma duplicated the package's /etc/logrotate.d/aide glob.
+- name: Remove the old AIDE logrotate file
+  ansible.builtin.file:
+    path: /etc/logrotate.d/aide-check
+    state: absent
 
 # --- Automatic baseline refresh after package updates ------------------------
 # Package updates legitimately change monitored binaries. Without refreshing

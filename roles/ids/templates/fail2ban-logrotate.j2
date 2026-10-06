@@ -1,0 +1,33 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: ids | Template: fail2ban-logrotate.j2
+# Deployed to: /etc/logrotate.d/fail2ban (replaces the package's file at the
+# same path on every supported distribution, so the log is never matched by
+# two stanzas — logrotate would skip a whole config file on a duplicate).
+#
+# /var/log/fail2ban.log records every ban and unban: which IP, which jail,
+# when. It is the evidence trail for a brute-force campaign and is compared
+# with the auth log during an investigation, so it keeps the playbook's
+# security-log retention ({{ log_rotate_frequency }}, {{ log_rotate_keep }} rotations)
+# instead of the package default (4 weeks on Debian/Ubuntu, size-based on
+# openSUSE, logrotate.conf defaults on Rocky/Alma).
+#
+# Package updates: Debian/Ubuntu keep this file (dpkg conffile, upgrades run
+# with --force-confold); RPM keeps it (%config(noreplace) — a changed upstream
+# copy becomes fail2ban.rpmnew, which logrotate ignores). Every playbook run
+# re-applies it.
+
+/var/log/fail2ban.log {
+    {{ log_rotate_frequency }}
+    rotate {{ log_rotate_keep }}
+    compress
+    delaycompress
+    missingok
+    notifempty
+    postrotate
+        # Tell fail2ban to close and reopen its log file; otherwise it keeps
+        # writing bans into the rotated copy. `flushlogs` is fail2ban's own
+        # command for this (a SIGHUP would reload every jail). `|| true`:
+        # fail2ban may be stopped, which is not a rotation error.
+        /usr/bin/fail2ban-client flushlogs >/dev/null 2>&1 || true
+    endscript
+}

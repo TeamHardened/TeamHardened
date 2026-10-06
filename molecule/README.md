@@ -178,9 +178,9 @@ This scenario starts a **fourth container**, `mail-sink`, that plays the externa
 | The queue drains | Nothing is stuck retrying |
 | nullmailer is not installed | Two MTAs would fight over `/usr/sbin/sendmail` |
 
-### `molecule/ids/` — the ids role (Suricata, Samhain, fail2ban)
+### `molecule/ids/` — the ids role (Suricata, Samhain, fail2ban, PSAD)
 
-Converges the role with the real `group_vars/all/*.yml` defaults, overriding only `suricata_enabled: true` (opt-in in production) and `psad_enabled: false`. Suricata captures on the container's `eth0` with `AF_PACKET` (the privileged containers have `CAP_NET_RAW`/`CAP_NET_ADMIN`). The Emerging Threats Open rule set is downloaded for real, so this scenario **needs internet access**. Verify runs one host at a time (`serial: 1`) because every rule test or reload briefly loads a second ~500 MB copy of the rules. No mail is sent: the scripts' `IDS_SENDMAIL_CMD=cat` override prints the message they would hand to `sendmail`.
+Converges the role with the real `group_vars/all/*.yml` defaults, overriding only `suricata_enabled: true` (opt-in in production); PSAD runs with its shipped default (`psad_enabled: true`, Debian/Ubuntu only). Suricata captures on the container's `eth0` with `AF_PACKET` (the privileged containers have `CAP_NET_RAW`/`CAP_NET_ADMIN`). The Emerging Threats Open rule set is downloaded for real, so this scenario **needs internet access**. Verify runs one host at a time (`serial: 1`) because every rule test or reload briefly loads a second ~500 MB copy of the rules. No mail is sent: the scripts' `IDS_SENDMAIL_CMD=cat` override prints the message they would hand to `sendmail`.
 
 | Assertion | Why it matters |
 |---|---|
@@ -192,6 +192,8 @@ Converges the role with the real `group_vars/all/*.yml` defaults, overriding onl
 | A local test rule fires on a DNS query leaving `eth0` and appears in `eve.json`, `fast.log` and the journal with facility `local5` | Proves capture, detection and syslog routing end to end |
 | The alert digest mails the alert (From/To/Subject) once; a second run sends nothing | Digest state prevents resending |
 | Samhain (Debian/Ubuntu): daemon running, baseline present, built-in mailer off, no "Invalid input" config errors | The old config was silently rejected line by line |
+| PSAD (Debian/Ubuntu): `psad.service` running; `psad -D` shows the playbook's alert address, subject prefix, `/var/log/kern.log`, syslog-ng and an expiring level-5 block; UFW still installed, `iptables-persistent` not | psad exits at start when `psad.conf` lacks a required variable; `iptables-persistent` would remove UFW |
+| `logrotate -d /etc/logrotate.conf` reports no configuration error; `/etc/logrotate.d/fail2ban` keeps 52 rotations | A duplicate stanza makes logrotate skip a whole file |
 | A binary planted in `/usr/local/bin` is reported in Samhain's log and syslog (`local4`), mailed once by the digest | End-to-end integrity alerting through the relay |
 
 Container caveat: on Docker's overlay filesystem Samhain also reports `subdirectory count != hardlinks` for some directories; that does not happen on a real filesystem.

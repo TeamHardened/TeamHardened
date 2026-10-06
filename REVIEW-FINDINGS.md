@@ -133,7 +133,9 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
     does not cover (`logging_logrotate_syslog_paths`) — the old auth-log stanza duplicated
     Debian's/EL's and made logrotate skip the *whole* distro file, so `/var/log/syslog`
     and `/var/log/messages` never rotated. Checked on Debian 13, Ubuntu 26.04, Rocky 10 and
-    Leap 16 containers (`logrotate -d`: no duplicates, kern.log covered).
+    Leap 16 containers (`logrotate -d`: no duplicates, kern.log covered). *Superseded
+    2026-10-06:* the logging role now owns the distro's syslog logrotate file itself (52 weeks
+    restored) — see the duplicate-logrotate entry under Medium.
 12. ✅ **RESOLVED** — ~~**detection — fail2ban `banaction = iptables-multiport` likely no-ops on RHEL/openSUSE**~~
     — it doesn't: UFW depends on (nftables-backed) iptables on all four families, fail2ban's
     `f2b-<jail>` jump lands first in `INPUT` ahead of UFW's chains and survives `ufw reload`
@@ -175,6 +177,32 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
 17. ✅ **MOOT after the distro migration** (EL10 ships full `curl`, no `curl-minimal`) — ~~**base — `curl` install fails on Rocky**~~ (`roles/base/vars/RedHat.yml`): Rocky ships
     `curl-minimal`, and `package: name=curl` can't replace it without `allowerasing` (depsolve
     conflict), so the base role stops on a stock Rocky host.
+18. ✅ **RESOLVED** — ~~**ids — PSAD never ran on Debian/Ubuntu, and its prerequisites would have removed UFW.**~~
+    (found 2026-10-06) `psad.yml` used `ansible.posix.iptables`, a module that does not exist,
+    so with the shipped defaults (`ids_enabled`, `psad_enabled: true`) the ids role failed on
+    Debian/Ubuntu as soon as it included `psad.yml`. Behind that: `psad.conf.j2` replaced the
+    whole file but lacked required variables (`CHECK_INTERVAL`, `FW_DATA_FILE`, …), so psad
+    exits at start (confirmed on Debian 13); and the role installed `iptables-persistent`,
+    which UFW declares `Breaks:` — installing it **removes the firewall**. Now: only the needed
+    keys are edited in the package's `psad.conf` (`lineinfile`, `validate: psad -c %s -D`;
+    an old template-written file is detected and restored from the package first), no raw LOG
+    rules / `iptables-persistent` (UFW's logging feeds psad), `IPT_SYSLOG_FILE
+    /var/log/kern.log`, `SYSLOG_DAEMON syslog-ng`, level-5 blocks expire with
+    `psad_block_timeout`, the false start-up "firewall setup warning" check is off. Mail goes
+    `mail -s` → `/usr/sbin/sendmail` → the Postfix relay (sender rewritten to `from_email`),
+    subjects carry `alert_email_subject_prefix`. `molecule/ids` now converges with psad and
+    asserts it runs, its effective config, and that UFW survives.
+    Found on the way: the Suricata "wait for Engine started" task piped `journalctl` into
+    `grep -q` under `pipefail` — a false rc 141 (SIGPIPE) once the journal holds more output;
+    now `grep … >/dev/null`.
+19. 🔧 **docker — `egress.yml` installs `iptables-persistent`, which removes UFW on Debian/Ubuntu.**
+    (found 2026-10-06) `ufw` declares `Breaks: iptables-persistent, netfilter-persistent`
+    (Debian 13 and Ubuntu 26.04), so apt resolves the install by uninstalling UFW — the host's
+    firewall — whenever the DOCKER-USER persistence tasks run; the next firewall-role run would
+    reinstall UFW and remove the package again. Needs a different way to restore DOCKER-USER at
+    boot on Debian/Ubuntu (e.g. a small oneshot unit ordered before `docker.service` that
+    restores only that chain, or UFW's `after.rules`). Not changed: needs a design decision.
+    [egress.yml:148](roles/docker/tasks/egress.yml)
 
 ## Remaining — Medium (condensed)
 
@@ -198,8 +226,41 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
 - 🧪 **auditd — `disp_qos`/`dispatcher` keywords** may be rejected by auditd ≥3.0 (all targets);
   verify and likely delete; add a pre-restart config check.
 - 🔧 **logging — no `validate:` before syslog-ng restart** (a bad template kills all logging);
-  add `validate: 'syslog-ng -s -f %s'`. Duplicate logrotate stanzas cause logrotate to *skip*
-  files (it errors on duplicates, contrary to the "last wins" comment) — drop the role-local stubs.
+  add `validate: 'syslog-ng -s -f %s'`.
+- ✅ ~~**logging — duplicate logrotate stanzas** make logrotate *skip* whole files (it errors on
+  duplicates, contrary to the "last wins" comment) — drop the role-local stubs.~~ Resolved
+  2026-10-06. On a host with the packages installed, `/etc/logrotate.d/security` was being
+  skipped entirely (duplicates of fail2ban's file everywhere, ClamAV's `freshclam.log` on
+  Debian/Ubuntu, Rocky's aide glob), so audit/sudo/lynis/… logs never rotated. One owner per
+  file now (rule in [logging README](roles/logging/README.md#log-rotation-ownership)): package
+  files are replaced in place by the role that installs the package (syslog-ng → logging,
+  fail2ban/Suricata → ids, aide → security_scanning), the `aide-check`/`security-scan` stubs
+  are removed, playbook-only logs stay in `security`. The logging role now owns the distro's
+  syslog logrotate file so auth/syslog/messages/kern keep 52 weeks again; syslog-ng reopens
+  via `syslog-ng-ctl reopen` (the egress log's stanza never signalled syslog-ng — fixed);
+  rsyslog is purged on Debian/Ubuntu. unattended-upgrades now runs dpkg with
+  `--force-confdef --force-confold` — without it, any package whose conffile the playbook
+  edits (`syslog-ng-core`, `fail2ban`, `suricata`, `psad`) was *held back* from security
+  updates whenever it shipped a new default. `post_tasks` dry-run logrotate (`-d`, openSUSE:
+  `logrotate-all`'s file list) and fail the play on any config error. Checked on Debian 13,
+  Ubuntu 26.04, Rocky 10 and Leap 16 containers: dry run clean, `logrotate -f` rotates
+  auth/secure + syslog/messages and syslog-ng writes to the new files.
+- ✅ ~~**security_scanning — Debian's `dailyaidecheck.timer` fails nightly**~~ (found
+  2026-10-06): the aide package enables it; it runs as `_aide` against the root-only
+  `/var/lib/aide` (`mkdir … Permission denied`, confirmed on Debian 13/Ubuntu 26.04) and would
+  duplicate the role's check via `mail(1)`. The role now stops and masks it.
+- 🧪 **auditd — two rotation mechanisms on `audit.log`:** auditd rotates it itself
+  (`max_log_file_action = ROTATE`, `num_logs = 5`) *and* `/etc/logrotate.d/security` rotates it
+  weekly with a SIGHUP, which makes auditd reload its config but not necessarily reopen the
+  file; both rename to `audit.log.1`. Pick one (RHEL guidance: `max_log_file_action = IGNORE`
+  + logrotate postrotate `kill -USR1 auditd`/`service auditd rotate`, or drop the logrotate
+  stanza and size `num_logs` for a year).
+- 🔧 **ids — PSAD sees few packets through UFW's rate-limited logging.** UFW `low` logging is
+  limited to ~3 lines/min (burst 10), while psad's danger levels count packets (DL4 = 1 500,
+  DL5 = 10 000), so auto-block at the default level 5 and mail at level 4 will rarely fire.
+  Options: lower `psad_auto_block_danger_level`/`psad_email_alert_danger_level`, lower psad's
+  DANGER_LEVEL1..5 packet thresholds, or add a higher-rate LOG rule in UFW's `after.rules`
+  (more kernel-log volume). Judgment call, not changed.
 - 🔧 **security_scanning — rkhunter `--propupd` re-baselines every run** (the "stat check" it
   claims doesn't exist) → would whitewash a compromise. Guard on the db file timestamp/marker.
 - ✅ ~~**nullmailer — `remotes` group `mail`** is Debian-specific; on RHEL/openSUSE nullmailer runs

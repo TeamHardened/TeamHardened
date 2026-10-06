@@ -1235,6 +1235,69 @@
       ansible.builtin.systemd:
         daemon_reload: true
 
+    # logrotate accepts each log file in only ONE stanza. A second one (two
+    # roles, or a role and a package, both rotating the same file) makes it
+    # print "duplicate log entry" and skip that WHOLE config file every night,
+    # so every log in it grows until the disk fills — silently, because
+    # nobody reads logrotate's own errors. Several roles and many packages
+    # drop files into /etc/logrotate.d/, so check the combined result here,
+    # after every role has run, with logrotate's dry-run mode (-d: parse and
+    # report, change nothing). Any parse error fails the play. A missing log
+    # file ("stat of ... failed") is only reported: it means a stanza without
+    # `missingok` whose log has not been written yet, and nothing is skipped.
+    # Tagged always so a --tags run of a single role is checked too; skipped
+    # in --check mode, where the roles' new files were not actually written.
+    - name: Check the logrotate configuration for duplicate entries and errors
+      ansible.builtin.shell: |
+        # Nothing to check without logrotate (the logging role installs it).
+        [ -x /usr/sbin/logrotate ] || exit 0
+        if [ -x /usr/sbin/logrotate-all ] && [ ! -e /etc/logrotate.conf ]; then
+          # openSUSE: logrotate.service runs logrotate-all, which builds the
+          # config list itself (/usr/etc/logrotate.conf, then each file in
+          # /etc/logrotate.d/ or, if absent there, /usr/etc/logrotate.d/).
+          # Run that same list in dry-run mode.
+          script=$(sed 's#^exec /usr/sbin/logrotate #exec /usr/sbin/logrotate -d #' /usr/sbin/logrotate-all)
+          case "$script" in
+            *'exec /usr/sbin/logrotate -d '*) ;;
+            *) echo "error: unrecognised /usr/sbin/logrotate-all, cannot dry-run it" ; exit 2 ;;
+          esac
+          sh -c "$script" 2>&1
+        else
+          /usr/sbin/logrotate -d /etc/logrotate.conf 2>&1
+        fi
+      register: _logrotate_check
+      changed_when: false
+      # rc 1 = logrotate reported errors; judged line by line below.
+      failed_when: _logrotate_check.rc not in [0, 1]
+      when: not ansible_check_mode
+      tags: [always]
+
+    - name: Fail on logrotate configuration errors
+      ansible.builtin.assert:
+        that: _logrotate_config_errors | length == 0
+        fail_msg: >-
+          logrotate rejects part of its configuration, so some logs are NOT
+          rotated: {{ _logrotate_config_errors }}. "duplicate log entry for X"
+          means two files in /etc/logrotate.d/ (or /usr/etc/logrotate.d/ on
+          openSUSE) both list X; logrotate skips the whole second file. Keep X
+          in exactly one of them — see "Log rotation ownership" in
+          roles/logging/README.md .
+        quiet: true
+      vars:
+        _logrotate_config_errors: >-
+          {{ _logrotate_check.stdout_lines | select('match', 'error:')
+             | reject('search', 'stat of .* failed: No such file or directory') | list }}
+      when: not ansible_check_mode
+      tags: [always]
+
+    - name: Report logrotate stanzas whose log file does not exist yet
+      ansible.builtin.debug:
+        msg: "{{ _logrotate_check.stdout_lines | select('match', 'error:') | list }}"
+      when:
+        - not ansible_check_mode
+        - _logrotate_check.stdout_lines | select('match', 'error:') | list | length > 0
+      tags: [always]
+
     - name: Display post-install summary
       ansible.builtin.debug:
         msg:

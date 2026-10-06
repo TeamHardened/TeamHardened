@@ -30,12 +30,29 @@
   failed_when: false
 
 # Remove rsyslog on distros where it ships as the default.
-# On openSUSE rsyslog is typically absent; the package task is a safe no-op.
-- name: Remove rsyslog package
+# On openSUSE rsyslog is typically absent, so nothing is done there.
+#
+# Debian/Ubuntu: PURGE, not just remove. A plain remove leaves rsyslog's
+# conffiles behind, among them its logrotate file, which lists the same
+# files syslog-ng writes (/var/log/syslog, auth.log, kern.log). Its postrm
+# renames that file to rsyslog.disabled (ignored by logrotate) today, but a
+# leftover that logrotate did read would be a "duplicate log entry" that
+# disables rotation of a whole config file. Purging deletes them, and also
+# works when rsyslog is already in the removed-but-not-purged ("rc") state.
+- name: Purge rsyslog package (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: rsyslog
+    state: absent
+    purge: true
+  when: ansible_os_family == 'Debian'
+
+# RHEL: rpm deletes rsyslog's unmodified config files on removal; a locally
+# modified one is kept as *.rpmsave, which logrotate ignores.
+- name: Remove rsyslog package (RHEL family)
   ansible.builtin.package:
     name: rsyslog
     state: absent
-  when: ansible_os_family in ['Debian', 'RedHat']
+  when: ansible_os_family == 'RedHat'
 
 # Mask the rsyslog unit so that installing a package that declares rsyslog as
 # a dependency cannot silently re-enable it. Masking survives package upgrades.

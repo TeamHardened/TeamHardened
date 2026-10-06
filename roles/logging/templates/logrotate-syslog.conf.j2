@@ -1,0 +1,56 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: logging | Template: logrotate-syslog.conf.j2
+# Deployed to: {{ logging_syslog_logrotate_file }}
+#
+# Rotation for the files syslog-ng writes (templates/syslog-ng.conf.j2).
+# This file REPLACES the distribution's own syslog logrotate file at the same
+# path, for two reasons:
+#
+#   1. Retention. Distribution defaults keep about four weeks (Debian/Ubuntu
+#      even rotate the general log daily and keep only 7). The auth log is the
+#      primary evidence of brute force and privilege escalation; an intrusion
+#      is often discovered months later, and PCI-DSS 10.7 / SOC 2 / ISO 27001
+#      expect about one year. Here: {{ log_rotate_keep }} {{ log_rotate_frequency }} rotations.
+#
+#   2. One stanza per file. logrotate refuses a file named in two stanzas: it
+#      prints "duplicate log entry" and skips the ENTIRE later config file, so
+#      a second stanza elsewhere would silently stop rotation of every log in
+#      that file until the disk fills. Owning the distro file (instead of
+#      adding our own next to it) keeps each log in exactly one place. The
+#      playbook's post_tasks run `logrotate -d` and fail on any duplicate.
+#
+# Only the files this playbook's syslog-ng configuration writes are listed.
+# The distro file also named legacy files (mail.log, daemon.log, cron,
+# maillog, warn, ...); syslog-ng no longer writes them, so old copies stay
+# as they are and nothing grows.
+#
+# Package updates: see logging_syslog_logrotate_file in
+# roles/logging/vars/{{ ansible_os_family }}.yml — an update never silently
+# brings back the short distro retention, and every playbook run re-applies
+# this file.
+
+{{ logging_auth_log_path }}
+{{ logging_syslog_messages_path }}
+/var/log/kern.log
+{
+    {{ log_rotate_frequency }}
+    rotate {{ log_rotate_keep }}
+    # gzip (xz on openSUSE, set in its logrotate.conf) every archive but the
+    # newest, which stays plain text for a quick look without decompressing.
+    compress
+    delaycompress
+    missingok
+    notifempty
+    # Run postrotate once for all three files, not once per file.
+    sharedscripts
+    postrotate
+        # Make syslog-ng close the renamed files and open new ones. Without
+        # this it keeps writing into the rotated copy (auth.log.1) and the new
+        # auth.log stays empty — fail2ban, CrowdSec and PSAD would then watch
+        # a file that never changes. `syslog-ng-ctl reopen` only reopens
+        # files; SIGHUP (fallback) reloads the whole configuration. No
+        # `|| true`: if syslog-ng cannot be reached, logging is broken and
+        # logrotate.service should fail visibly.
+        /usr/sbin/syslog-ng-ctl reopen >/dev/null 2>&1 || /usr/bin/systemctl kill -s HUP {{ logging_syslog_ng_service }}.service
+    endscript
+}

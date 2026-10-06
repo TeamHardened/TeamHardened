@@ -4,13 +4,14 @@
 logging_auth_log_path: /var/log/secure
 logging_syslog_messages_path: /var/log/messages
 
-# syslog-ng output files that need a stanza in /etc/logrotate.d/security.
-# The syslog-ng package's /etc/logrotate.d/syslog already rotates
-# /var/log/messages and /var/log/secure (logrotate.conf defaults: weekly,
-# 4 kept); listing them again would make logrotate skip that whole file
-# ("duplicate log entry"). kern.log is this role's addition, so we own it.
-logging_logrotate_syslog_paths:
-  - /var/log/kern.log
+# The distribution's own logrotate file for the syslog daemon's output. The
+# role REPLACES it (templates/logrotate-syslog.conf.j2) so the files
+# syslog-ng writes keep 52 weeks of history and are listed in exactly one
+# stanza. Shipped by the EPEL syslog-ng package as %config(noreplace): an
+# upgrade never overwrites our version (a changed upstream copy is saved as
+# /etc/logrotate.d/syslog.rpmnew, which logrotate ignores), and the next
+# playbook run re-applies it either way.
+logging_syslog_logrotate_file: /etc/logrotate.d/syslog
 
 # syslog-ng is in EPEL (already enabled by the firewall role). TLS support is
 # built into the EPEL syslog-ng package — no separate module package is needed.

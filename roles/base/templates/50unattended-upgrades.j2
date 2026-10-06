@@ -57,3 +57,20 @@ Unattended-Upgrade::Automatic-Reboot "false";
 // Write a log entry for every package that is upgraded.
 // Visible at /var/log/unattended-upgrades/unattended-upgrades.log
 Unattended-Upgrade::Verbose "true";
+
+// Keep locally modified configuration files when a security update ships a
+// new default version of one (the new default is saved next to it as
+// *.dpkg-dist for review). This playbook deliberately edits several package
+// conffiles — e.g. syslog-ng's /etc/logrotate.d/syslog-ng (one-year log
+// retention), /etc/logrotate.d/fail2ban and /etc/logrotate.d/suricata.
+// Without these options unattended-upgrades does NOT install an update that
+// changes such a file: it logs "has conffile prompt and needs to be upgraded
+// manually" and leaves the package — and its security fix — held back
+// indefinitely. --force-confdef first takes dpkg's default answer where one
+// exists; --force-confold keeps our version otherwise. The next playbook run
+// re-applies the managed files either way. vendor-package-update.sh (Docker,
+// Tailscale, ...) uses the same two options.
+Dpkg::Options {
+    "--force-confdef";
+    "--force-confold";
+};

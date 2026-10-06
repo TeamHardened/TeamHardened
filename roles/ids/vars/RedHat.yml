@@ -44,13 +44,7 @@ ids_suricata_available: true
 ids_psad_package: psad
 ids_psad_service: psad
 ids_psad_conf_path: /etc/psad/psad.conf
-ids_psad_log_path: /var/log/psad.log
 ids_psad_available: false # Not in EPEL 10
-# On RHEL, iptables rules are persisted via the iptables.service unit. On EL10
-# that unit ships in iptables-nft-services (the old "iptables-services" name
-# survives only as a virtual Provides), using the nftables-backed iptables.
-ids_iptables_rules_v4_path: /etc/sysconfig/iptables
-ids_iptables_persist_package: iptables-nft-services
 
 # --- Samhain -----------------------------------------------------------------
 # Samhain is not in EPEL 10. Download from https://la-samhna.de/samhain/

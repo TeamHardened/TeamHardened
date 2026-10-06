@@ -6,34 +6,63 @@ Manages two concerns: consolidated log rotation for all security-relevant log fi
 
 ### 1. Logrotate (`tasks/logrotate.yml`)
 
-Deploys `/etc/logrotate.d/security` — a single drop-in covering every log file produced by the other roles in this playbook:
+Every security-relevant log keeps **52 weekly rotations** (one year; `log_rotate_frequency` × `log_rotate_keep`), compressed (`compress` + `delaycompress`, so the newest archive stays plain text), with `missingok` and `notifempty`. Two files carry this role's part:
 
-| Log path | Produced by |
+**The syslog files.** syslog-ng (`templates/syslog-ng.conf.j2`) writes three files on every host:
+
+| File | Contents |
 |---|---|
-| `/var/log/secure`, `/var/log/kern.log` (openSUSE); `/var/log/kern.log` (Rocky/Alma) | syslog-ng (see below) |
-| `/var/log/audit/audit.log` | auditd |
-| `/var/log/aide/aide-check.log` | AIDE integrity checker |
-| `/var/log/security-scan.log` | rkhunter / chkrootkit weekly scan |
-| `/var/log/lynis.log`, `/var/log/lynis-cron.log` | Lynis CIS audit |
-| `/var/log/clamav/*.log` | ClamAV malware scanner |
-| `/var/log/logwatch.log` | Logwatch daily digest cron |
-| `/var/log/fail2ban.log` | fail2ban |
-| `/var/log/sudo.log` | sudo I/O logging (users role) |
-| `/var/log/docker-updates.log` | Docker auto-update script |
-
-Rotation parameters: **weekly**, **52 rotations** (one year), **compress** + **delaycompress**, **missingok**, **notifempty**. Postrotate scripts send `SIGHUP` to syslog-ng, auditd, fail2ban, and clamd so each daemon reopens its log file handle after rotation.
-
-**Local syslog files.** syslog-ng (`templates/syslog-ng.conf.j2`) writes three files on every host:
-
-| File | Contents | Rotated by |
-|---|---|---|
-| `/var/log/auth.log` (Debian/Ubuntu) or `/var/log/secure` (Rocky/Alma, openSUSE) | `auth`/`authpriv`: SSH logins, sudo, PAM | distro file, except openSUSE: `security` |
-| `/var/log/syslog` (Debian/Ubuntu) or `/var/log/messages` (Rocky/Alma, openSUSE) | everything else | distro file |
-| `/var/log/kern.log` (all) | `kern` only: UFW/PSAD firewall drops, OOM kills, hardware errors (also copied to the general log) | distro file on Debian/Ubuntu, `security` elsewhere |
+| `/var/log/auth.log` (Debian/Ubuntu) or `/var/log/secure` (Rocky/Alma, openSUSE) | `auth`/`authpriv`: SSH logins, sudo, PAM |
+| `/var/log/syslog` (Debian/Ubuntu) or `/var/log/messages` (Rocky/Alma, openSUSE) | everything else |
+| `/var/log/kern.log` (all) | `kern` only: UFW firewall drops, OOM kills, hardware errors (also copied to the general log) |
 
 `/var/log/kern.log` exists on every family because CrowdSec's iptables port-scan collection, PSAD and the Wazuh agent all read it. RHEL and openSUSE have no kernel-only log by default, so without this file those detectors would watch a file that never appears.
 
-logrotate allows a file in only **one** stanza: a duplicate makes it print "duplicate log entry" and skip the whole later config file, so every log in that file stops rotating. The `security` drop-in therefore lists only the syslog files the distribution's own logrotate file (`/etc/logrotate.d/syslog-ng` on Debian/Ubuntu, `/etc/logrotate.d/syslog` on Rocky/Alma, `/usr/etc/logrotate.d/syslog` on openSUSE) does not already rotate (`logging_logrotate_syslog_paths` in `vars/<family>.yml`). Those distro-managed files keep the distribution's shorter retention (about four weeks; `/var/log/syslog` is 7 daily rotations on Debian/Ubuntu), not 52 weeks; to keep them longer, change `rotate` in that distro file.
+The role **replaces the distribution's own syslog logrotate file** with `templates/logrotate-syslog.conf.j2` (path in `logging_syslog_logrotate_file`, `vars/<family>.yml`). The distribution defaults keep only about four weeks (Debian/Ubuntu rotate `/var/log/syslog` daily and keep 7), far too short for an intrusion discovered months later. After rotating, `syslog-ng-ctl reopen` makes syslog-ng write to the new files (without it, it keeps writing into the renamed `auth.log.1`).
+
+| Distribution | File replaced | What a package update does |
+|---|---|---|
+| Debian / Ubuntu | `/etc/logrotate.d/syslog-ng` (dpkg conffile of `syslog-ng-core`) | keeps ours; unattended-upgrades runs dpkg with `--force-confold` (see the [base role](../base/README.md#9-automatic-security-updates)) |
+| Rocky / AlmaLinux | `/etc/logrotate.d/syslog` (EPEL `syslog-ng`, `%config(noreplace)`) | keeps ours; a changed upstream copy is saved as `syslog.rpmnew`, which logrotate ignores |
+| openSUSE Leap | `/etc/logrotate.d/syslog`, which overrides the vendor `/usr/etc/logrotate.d/syslog` | nothing: no package owns the `/etc` copy |
+
+Every playbook run re-applies the file either way. The distribution files also listed legacy files (`mail.log`, `daemon.log`, `cron`, `maillog`, `warn`, …) that this syslog-ng configuration no longer writes; they are left as they are and do not grow. On Debian/Ubuntu rsyslog is **purged**, not just removed, so its leftover logrotate file (which names the same three files) cannot come back as a duplicate.
+
+**`/etc/logrotate.d/security`** covers the logs that only this playbook creates:
+
+| Log path | Produced by |
+|---|---|
+| `/var/log/audit/audit.log` | auditd |
+| `/var/log/security-scan.log` | rkhunter / chkrootkit weekly scan |
+| `/var/log/lynis.log`, `/var/log/lynis-cron.log` | Lynis CIS audit |
+| `/var/log/logwatch.log` | Logwatch daily digest cron |
+| `/var/log/sudo.log` | sudo I/O logging (users role) |
+| `/var/log/docker-updates.log` | Docker auto-update script |
+| `/var/log/ufw-egress-block.log` | syslog-ng egress drop-in (firewall role) |
+
+Postrotate scripts signal the daemon that keeps each file open (auditd, and syslog-ng for the egress log) so it reopens the new file.
+
+### Log rotation ownership
+
+logrotate accepts each log file in only **one** stanza. A second one makes it print `duplicate log entry` and skip the **whole** later config file, so every log in that file silently stops rotating until the disk fills. With several roles and many packages writing to `/etc/logrotate.d/`, the playbook follows one rule:
+
+- **If a distribution package already ships a logrotate file for a log, that file is the log's only stanza.** Where the playbook needs a year of history, the role that installs the package replaces the file *in place* (same path) and never adds a second one:
+
+  | Log | File | Owner |
+  |---|---|---|
+  | syslog-ng output (above) | the distribution's syslog file | logging |
+  | `/var/log/fail2ban.log` | `/etc/logrotate.d/fail2ban` | [ids](../ids/README.md) |
+  | `/var/log/suricata/*` | `/etc/logrotate.d/suricata` | [ids](../ids/README.md) |
+  | `/var/log/aide/*.log` | `/etc/logrotate.d/aide` (package file on Rocky/Alma, new elsewhere) | [security_scanning](../security_scanning/README.md) |
+
+  ClamAV's `/var/log/clamav/freshclam.log` (Debian/Ubuntu only) keeps the package's own `/etc/logrotate.d/clamav-freshclam` (12 weeks, and it signals freshclam correctly): it records signature downloads, not security events. On Rocky/Alma and openSUSE freshclam logs to the journal.
+- **Everything else** (logs only this playbook creates) is listed once, in `/etc/logrotate.d/security`.
+
+**Checked on every run.** `playbook.yml`'s `post_tasks` run logrotate in dry-run mode (`logrotate -d`; on openSUSE the same file list `logrotate.service` uses) after all roles have deployed their files, and **fail the play** on any configuration error such as a duplicate entry, naming the file and log. A stanza whose log does not exist yet (no `missingok`) is only reported. To check by hand:
+
+```bash
+sudo logrotate -d /etc/logrotate.conf 2>&1 | grep '^error'
+```
 
 ### 2. Remote syslog forwarding (`tasks/remote_syslog.yml`)
 
@@ -44,7 +73,7 @@ Mutual TLS is available (set `syslog_mtls_enabled: true`) for environments where
 ## Security threats addressed
 
 - **Log tampering after compromise**: An attacker who gains root can delete `/var/log/auth.log` and erase all evidence of their intrusion. Forwarding logs to an independent server before they can be tampered with preserves the forensic record.
-- **Log exhaustion attacks**: Without rotation, security tools that write large logs (ClamAV, auditd) can fill the disk, causing services to fail or logging to stop. Rotation with a 1-year cap balances retention against disk safety.
+- **Log exhaustion attacks**: Without rotation, security tools that write large logs (auditd, syslog-ng under a brute-force flood) can fill the disk, causing services to fail or logging to stop. Rotation with a 1-year cap balances retention against disk safety. A duplicate logrotate stanza silently disables rotation of a whole file, which is why ownership is fixed and checked (above).
 - **Man-in-the-middle log interception**: An attacker with network access between the host and the log collector could read or forge log entries in an unencrypted stream. TLS with CA verification prevents both eavesdropping and forgery.
 
 ## Configurable variables (`group_vars/all.yml`)

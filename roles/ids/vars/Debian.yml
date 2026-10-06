@@ -30,13 +30,8 @@ ids_suricata_available: true
 ids_psad_package: psad
 ids_psad_service: psad
 ids_psad_conf_path: /etc/psad/psad.conf
-ids_psad_log_path: /var/log/psad.log
 # psad is in Debian/Ubuntu repos.
 ids_psad_available: true
-# On Debian/Ubuntu, iptables rules are persisted via iptables-save to this path.
-# The iptables-persistent package restores them at boot.
-ids_iptables_rules_v4_path: /etc/iptables/rules.v4
-ids_iptables_persist_package: iptables-persistent
 
 # --- Samhain -----------------------------------------------------------------
 ids_samhain_package: samhain

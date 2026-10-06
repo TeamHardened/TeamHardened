@@ -10,13 +10,36 @@
 # Every path may appear in only ONE logrotate stanza across all files.
 # logrotate does not merge or override duplicates: it reports "duplicate log
 # entry", skips the whole later config file, and every log in that file stops
-# rotating. That is why the syslog-ng output files are listed per family
-# (logging_logrotate_syslog_paths) — only those the distro's own syslog
-# logrotate file does not already cover.
+# rotating. Logs a distribution package already rotates therefore stay in
+# that package's file (replaced in place where we need longer retention, as
+# for syslog-ng below); the security drop-in lists only logs this playbook
+# alone creates. playbook.yml's post_tasks verify the result with
+# `logrotate -d` once every role has deployed its files.
 #
 # Retention: 52 weekly rotations = one full year of history, satisfying most
 # compliance frameworks (PCI-DSS, SOC 2, ISO 27001 all require ≥ 1 year).
 # =============================================================================
+
+# Present on standard installs of every supported distribution, but minimal
+# and cloud images can omit it — and without it nothing below is ever read,
+# so logs grow until the disk fills.
+- name: Install logrotate
+  ansible.builtin.package:
+    name: logrotate
+    state: present
+
+# Replace the distribution's syslog logrotate file (same path, so its stanza
+# is never duplicated) to give the auth, general and kernel logs the same
+# one-year retention as every other security log. The distro default keeps
+# only ~4 weeks — too short to investigate an intrusion found months later.
+# See vars/<family>.yml for how package updates treat this file.
+- name: Take over the distribution's syslog logrotate file
+  ansible.builtin.template:
+    src: logrotate-syslog.conf.j2
+    dest: "{{ logging_syslog_logrotate_file }}"
+    owner: root
+    group: root
+    mode: "0644"
 
 - name: Deploy consolidated logrotate drop-in for security logs
   ansible.builtin.template:

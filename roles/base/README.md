@@ -133,6 +133,18 @@ deliberate operator decision. Email notifications are sent through the
 Controlled by `unattended_upgrades_reboot` and `unattended_upgrades_email`
 in `group_vars/all.yml`.
 
+**Locally changed configuration files are kept (Debian/Ubuntu).** The
+playbook edits several files that packages ship as dpkg "conffiles" (for
+example syslog-ng's `/etc/logrotate.d/syslog-ng`, fail2ban's and Suricata's
+logrotate files, `/etc/psad/psad.conf`). When a security update brings a new
+default version of such a file, dpkg would normally ask which one to keep;
+unattended-upgrades cannot answer and instead **skips that package** ("has
+conffile prompt and needs to be upgraded manually"), leaving its security
+fix uninstalled. `50unattended-upgrades` therefore passes
+`--force-confdef --force-confold` to dpkg: the local version is kept and the
+new default is saved next to it as `*.dpkg-dist` for review. The next
+playbook run re-applies the managed files anyway.
+
 These mechanisms only see **distro** packages. Software from vendor
 repositories is handled by the next section.
 
