@@ -83,7 +83,7 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
    does not restrict Docker API verbs; bw-scheduler socket access is root-equivalent. Correct
    the comment and recommend a socket-proxy (restrict to needed verbs).
    [docker-compose.yml.j2:156-163](roles/bunkerweb/templates/docker-compose.yml.j2)
-6. 🔧 **cross-cutting — `--tags <role>` / `--tags bootstrap` break: `pre_tasks` derive
+6. ✅ **RESOLVED (88d3b24)** — ~~**cross-cutting — `--tags <role>` / `--tags bootstrap` break:~~ `pre_tasks` derive
    `alert_email`/`alert_email_ops` but carry no `tags: always`,** so targeted runs hit
    undefined-var failures (dnf-automatic, unattended-upgrades). *Fix:* `tags: always` on the
    fact-derivation pre_tasks (leave the interactive prompts guarded by their `when:`s).
@@ -133,7 +133,7 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
     disabled; `alert_email_subject_prefix` re-prompts while it equals the shipped default
     `"[SERVER]"` because the accepted answer isn't saved; and the SSH-key placeholder test
     (`search('@workstation')`) treats a real key commented `user@workstation…` as a placeholder.
-17. 🔧 **base — `curl` install fails on Rocky** (`roles/base/vars/RedHat.yml`): Rocky ships
+17. ✅ **MOOT after the distro migration** (EL10 ships full `curl`, no `curl-minimal`) — ~~**base — `curl` install fails on Rocky**~~ (`roles/base/vars/RedHat.yml`): Rocky ships
     `curl-minimal`, and `package: name=curl` can't replace it without `allowerasing` (depsolve
     conflict), so the base role stops on a stock Rocky host.
 
