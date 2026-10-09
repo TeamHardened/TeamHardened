@@ -7,7 +7,7 @@
 # size, link count) of every monitored file; the daemon then re-checks those
 # files on a schedule and logs any difference.
 #
-# Why Samhain complements network-based detection (Suricata, PSAD):
+# Why Samhain complements network-based detection (Suricata, CrowdSec):
 #   Network tools see attacks in transit. Samhain sees the aftermath — the
 #   attacker's footprint on disk after they got in: a replaced sshd, a new
 #   line in /etc/passwd, a modified sudoers file. None of these appear in

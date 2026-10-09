@@ -157,8 +157,9 @@ backup_stop_compose: false
 # Firewall — egress filtering
 # =============================================================================
 
-# UFW blocked ports — explicit DENY rules. Also suppresses Docker auto-discovery
-# for these ports even if they appear in a compose file.
+# UFW blocked ports — explicit DENY rules for host services. For containers,
+# a HOST port listed here gets no UFW route rule even if a compose file
+# publishes it, so the docker role's DOCKER-USER block drops it.
 ufw_blocked_ports: []
 # - { port: "9000", proto: tcp, comment: "Internal API — loopback only" }
 
@@ -182,8 +183,10 @@ ufw_blocked_ports: []
 #   process: longhorn        — k8s_storage_mode: longhorn    (per inventory peer)
 #
 # Container egress is declared per-project via egress_ports on each
-# docker_projects entry in features.yml, and is applied to the DOCKER-USER
-# iptables chain by the docker role (not UFW).
+# docker_projects entry in features.yml (plus process: docker_user entries
+# below). The docker role writes it into its UFW-owned DOCKER-USER block in
+# /etc/ufw/after.rules, so UFW restores it at boot. A docker_user entry with
+# port: "any" turns container egress filtering off (Mode A).
 #
 # IMPORTANT — Safe adoption: leave egress_filtering_enabled: false until you
 # have verified your auto-generated rules are complete. A missing rule silently
@@ -330,7 +333,6 @@ fail2ban_enabled: true
 # small VPS. Skipped with a warning on openSUSE (not packaged there).
 # (Replaces Snort, which no supported release packages any more.)
 suricata_enabled: false
-psad_enabled: true # Skipped automatically on RHEL/SUSE
 samhain_enabled: true # Skipped automatically on RHEL/SUSE
 
 # --- fail2ban ----------------------------------------------------------------
@@ -364,18 +366,6 @@ suricata_digest_interval_minutes: 15
 # Rule IDs (sids) to keep disabled across rule updates — for rules that keep
 # firing on legitimate traffic. Example: [2013028, 2210044]
 suricata_disabled_sids: []
-
-# --- PSAD --------------------------------------------------------------------
-# Danger level that triggers automatic IP blocking (1–5).
-# 5 = high volume required before auto-blocking (lower false positives).
-psad_auto_block_danger_level: 5
-
-# Minimum danger level for email alert.
-# 4 = 1500 dropped packets (deliberate scan). 1 = any drop cluster (very chatty).
-psad_email_alert_danger_level: 4
-
-# Seconds to keep an auto-blocked IP. 0 = permanent until `psad --flush`.
-psad_block_timeout: 86400
 
 # --- Samhain -----------------------------------------------------------------
 # Email a digest of Samhain events through the mail relay (samhain-digest
@@ -429,8 +419,18 @@ falco_custom_rules: []
 # auditd
 # =============================================================================
 
-auditd_max_log_file_mb: 50 # Max size per log file before rotation
-auditd_num_logs: 5 # Rotated log files to retain (50 MB × 5 = 250 MB)
+# Audit log rotation is done by auditd itself, by size (there is no logrotate
+# stanza for audit.log). History kept = max_log_file × num_logs:
+#   50 MiB × 75 files = 3 750 MiB ≈ 52 weeks at ~10 MiB of audit records/day
+# (assumed for a small server; this rule set logs every root command, so busy
+# hosts produce more). auditd does not compress — reserve the full total on
+# /var. To size for your host, after a week of normal use run
+#   sudo ls -l --time-style=+%F /var/log/audit/
+# work out MiB per day, then set auditd_num_logs = MiB/day × 365 / 50
+# (2–999). Raising it never deletes anything; lowering it deletes the oldest
+# files at the next rotation.
+auditd_max_log_file_mb: 50 # Max size per log file before auditd rotates it
+auditd_num_logs: 75 # Log files kept, including the active one (50 MiB × 75 ≈ 3.7 GiB)
 
 # Action when disk is completely full.
 # ROTATE = overwrite oldest (keeps auditing running)
@@ -438,9 +438,15 @@ auditd_num_logs: 5 # Rotated log files to retain (50 MB × 5 = 250 MB)
 # HALT = halt system (compliance extreme; almost never appropriate for servers)
 auditd_disk_full_action: ROTATE
 
-# Alert threshold (MiB of free space). Email sent when this is crossed.
-# Set above total audit log size to allow time to react.
-auditd_space_left_mb: 75
+# Free space on the /var/log/audit filesystem (MiB) at which auditd emails a
+# warning to root (redirected to alert_email by the mail relay) — early enough
+# to clean up before anything breaks.
+auditd_space_left_mb: 1024
+
+# Free space (MiB) at which auditd stops writing audit records so it cannot
+# fill the disk completely (audit gap until resumed — restart auditd after
+# freeing space). Must be lower than auditd_space_left_mb.
+auditd_admin_space_left_mb: 256
 
 # auditd rule groups — escape hatches (default true = fully audited).
 # These are visibility/forensics toggles, not access controls: disabling one

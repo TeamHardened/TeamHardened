@@ -10,6 +10,8 @@
 #     logging roles)
 #   * install and enable UFW the way the firewall role does (default deny,
 #     SSH allowed), so verify can prove fail2ban bans take effect alongside it
+#   * Debian/Ubuntu only: install and start psad, as earlier versions of the
+#     role did, so converge exercises its removal
 #   * Rocky only: install the EL "fail2ban" meta-package, as earlier versions
 #     of the role did, so converge exercises the removal of the firewalld
 #     integration it drags in
@@ -49,6 +51,12 @@
         name: ufw
         state: present
 
+    - name: Install psad the way earlier versions of the role did (Debian/Ubuntu — upgrade path)
+      ansible.builtin.apt:
+        name: psad
+        state: present
+      when: ansible_os_family == 'Debian'
+
     - name: Install the legacy fail2ban meta-package (Rocky — upgrade path)
       ansible.builtin.dnf:
         name: fail2ban
@@ -83,3 +91,12 @@
         mode: "0640"
         modification_time: preserve
         access_time: preserve
+
+    # psad creates these chains the first time it auto-blocks a scanner;
+    # create one by hand so converge proves the leftover-chain cleanup.
+    - name: Create a psad auto-block chain as psad would (Debian/Ubuntu — upgrade path)
+      ansible.builtin.shell: |
+        iptables -N PSAD_BLOCK_INPUT 2>/dev/null || true
+        iptables -C INPUT -j PSAD_BLOCK_INPUT 2>/dev/null || iptables -I INPUT -j PSAD_BLOCK_INPUT
+      changed_when: true
+      when: ansible_os_family == 'Debian'

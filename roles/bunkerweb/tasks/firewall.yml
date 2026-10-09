@@ -2,13 +2,29 @@
 # =============================================================================
 # UFW rules for BunkerWeb.
 #
-# Public ports (80, 443): open unconditionally — required for Let's Encrypt
+# Public ports (80, 443): allowed unconditionally — required for Let's Encrypt
 # ACME HTTP-01 challenges (80) and WAF-protected production traffic (443).
 #
+# WHY ROUTE RULES FOR CONTAINER PORTS 8080/8443:
+#   BunkerWeb runs in a container that publishes host 80 → container 8080 and
+#   host 443 → container 8443 (templates/docker-compose.yml.j2). Docker
+#   rewrites (DNATs) those connections to the container before the firewall
+#   filters them, so they pass the FORWARD chain, not INPUT. The docker role
+#   hands that traffic to UFW (roles/docker/tasks/ufw_docker.yml): a
+#   published port is reachable only if a UFW ROUTE rule allows its CONTAINER
+#   port. A plain `ufw allow 80` (INPUT) would have no effect on it.
+#   If you change the port mapping in the compose template, change the
+#   container ports here too, or the site becomes unreachable.
+#
+# Earlier versions added `ufw allow 80/tcp` and `443/tcp` (INPUT) instead.
+# Those rules are left in place (they open nothing — no host process
+# listens on 80/443 — and ufw_allowed_ports may own the same rule); remove
+# them by hand after checking `sudo ufw status numbered` if you like.
+#
 # Admin UI port: NEVER opened on the public interface.
-# The compose template binds the UI to 127.0.0.1, and Docker's iptables rules
-# honour that binding — it will not be reachable from the public internet.
-# The UFW rule below is belt-and-suspenders confirmation of that intent.
+# The compose template binds the UI to 127.0.0.1, so Docker only DNATs
+# connections addressed to the host's loopback — it is not reachable from
+# the network, and host processes (SSH tunnel) reach it via OUTPUT.
 #
 # When tailscale_enabled and bunkerweb_ui_open_on_tailscale, the UI port is
 # opened on the tailscale0 interface only. The tailscale0 interface requires
@@ -19,21 +35,23 @@
 # HTTP — required for Let's Encrypt ACME HTTP-01 challenges and for redirecting
 # plain-HTTP visitors to HTTPS. Without this, cert issuance fails and any user
 # with a http:// bookmark gets a connection timeout.
-- name: Open HTTP port 80 in UFW (Let's Encrypt challenges and HTTP→HTTPS redirect)
+- name: Allow HTTP to BunkerWeb in UFW (route rule, host 80 → container 8080)
   community.general.ufw:
     rule: allow
-    port: "80"
+    route: true
     proto: tcp
-    comment: "BunkerWeb — HTTP (Let's Encrypt ACME + HTTP→HTTPS redirect)"
+    to_port: "8080"
+    comment: "BunkerWeb — HTTP, host port 80 (Let's Encrypt ACME + HTTP→HTTPS redirect)"
 
 # HTTPS — all WAF-protected production traffic. ModSecurity CRS, rate limiting,
 # bot filtering, and all other BunkerWeb security features apply at this port.
-- name: Open HTTPS port 443 in UFW (WAF-protected production traffic)
+- name: Allow HTTPS to BunkerWeb in UFW (route rule, host 443 → container 8443)
   community.general.ufw:
     rule: allow
-    port: "443"
+    route: true
     proto: tcp
-    comment: "BunkerWeb — HTTPS (WAF-protected, TLS terminated by BunkerWeb)"
+    to_port: "8443"
+    comment: "BunkerWeb — HTTPS, host port 443 (WAF-protected, TLS terminated by BunkerWeb)"
 
 # BunkerWeb UI — Tailscale-only access. The port is bound to 127.0.0.1 in the
 # compose file so Docker's iptables rules never expose it publicly. This UFW

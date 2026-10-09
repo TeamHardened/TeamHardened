@@ -3,7 +3,8 @@
 # Role: firewall — UFW default-deny firewall with rate-limited SSH
 #
 # What this role does, in order:
-#   1. Installs UFW on all four target distributions
+#   1. Installs UFW on all four target distributions, and removes legacy
+#      iptables persistence services that conflict with it
 #   2. Resets UFW to a clean state (first run only — skipped if already active)
 #   3. Sets default policies: deny inbound, allow outbound, deny routed
 #   4. Allows SSH with rate limiting BEFORE enabling UFW (lockout safety)
@@ -13,7 +14,7 @@
 #      for each peer host, merged with manual ufw_cross_host_rules
 #   7. Blocks ports listed in ufw_blocked_ports with explicit DENY rules
 #   8. Enables UFW and ensures it starts at boot
-#   9. Enables UFW logging at the "low" level (required by PSAD for port-scan detection)
+#   9. Enables UFW logging at the "low" level (feeds CrowdSec port-scan detection)
 #  10. Displays the resulting ruleset
 #
 # Tagged: bootstrap — safe to run in isolation on a fresh server.
@@ -61,6 +62,18 @@
     name: ufw
     state: present
   when: ansible_os_family == 'Suse'
+
+# -----------------------------------------------------------------------------
+# Step 1b: Remove iptables persistence services that fight UFW
+#
+# Earlier versions of the docker role installed iptables-persistent
+# (Debian/Ubuntu — removes UFW), iptables-nft-services (RHEL — conflicts
+# with ufw.service and flushes all rules when stopped) or a custom
+# iptables-restore unit (openSUSE). UFW must be the only firewall manager.
+# -----------------------------------------------------------------------------
+
+- name: Remove legacy iptables persistence that conflicts with UFW
+  ansible.builtin.include_tasks: legacy_iptables_persistence.yml
 
 # -----------------------------------------------------------------------------
 # Step 2: Reset to a clean state (first run only)
@@ -115,8 +128,10 @@
 #                     to the host could route traffic through it to pivot into
 #                     internal networks or use the server as a stepping stone
 #                     for attacks on third parties (making forensic attribution
-#                     harder). Docker's overlay networking manages its own
-#                     iptables FORWARD rules independently of UFW.
+#                     harder). Container traffic is handled separately: the
+#                     docker role hands it to UFW through the DOCKER-USER
+#                     chain, where published ports need a `ufw route allow`
+#                     rule (see roles/docker/README.md).
 # -----------------------------------------------------------------------------
 
 - name: Set UFW default policy — deny all inbound
@@ -145,8 +160,10 @@
     direction: routed
     policy: deny
 # Prevents this host from becoming an unintentional router or traffic relay.
-# Docker manages its own FORWARD rules directly via iptables, bypassing UFW's
-# routed chain, so container networking is not affected by this policy.
+# Container networking is not broken by this policy: Docker's FORWARD jumps
+# (DOCKER-USER, then Docker's own chains) come before UFW's routed chains.
+# Published container ports are instead governed by UFW route rules, which
+# the docker role's DOCKER-USER block consults (roles/docker/tasks/ufw_docker.yml).
 
 # -----------------------------------------------------------------------------
 # Step 4: Allow SSH BEFORE enabling UFW
@@ -306,23 +323,21 @@
 #   visible: `ufw status` shows this port is deliberately blocked, not just
 #   accidentally ungoverned.
 #
-# IMPORTANT — Docker bypass caveat:
-#   UFW DENY rules apply to the INPUT chain. Docker published ports bypass INPUT
-#   via the DOCKER chain (DNAT rules inserted by dockerd). Therefore these rules
-#   block host-level access (e.g. direct connections to the host IP on a service
-#   that is not containerised) but cannot override Docker's own iptables rules
-#   for published container ports. The primary value of ufw_blocked_ports in the
-#   Docker context is that mode_compose.yml skips opening a
-#   UFW ALLOW rule for any port in this list — keeping `ufw status` truthful and
-#   preventing defence-in-depth regression if Docker's iptables rules are flushed.
+# Docker published ports:
+#   These DENY rules live in the INPUT chain and cover host services. A port
+#   published by a container is rewritten (DNAT) to the container before
+#   filtering and passes FORWARD instead, where the docker role's DOCKER-USER
+#   block hands it to UFW route rules and drops it unless one allows it. For
+#   containers, ufw_blocked_ports therefore works by OMISSION: mode_compose.yml
+#   creates no route rule for a blocked host port, so DOCKER-USER drops it.
+#   (Caveat: route rules match the container port; see mode_compose.yml.)
 # -----------------------------------------------------------------------------
 
-# Threat model: an explicit DENY closes a specific gap that a bare
-# default-deny policy cannot — Docker publishes container ports via its own
-# DNAT rules in the DOCKER chain, which are evaluated independently of UFW's
-# default policy. Without this rule, a port listed here as "must stay closed"
-# could still be opened by Docker (or a future role) with no UFW-level
-# safety net to catch it.
+# Threat model: an explicit DENY documents and enforces "this port must stay
+# closed" for host services even if a later role or an operator adds an
+# ALLOW for it, and its [blocked] comment keeps `ufw status` truthful. For
+# container ports the same list keeps the docker role from creating a route
+# rule (see above).
 - name: Block ports listed in ufw_blocked_ports (explicit DENY)
   community.general.ufw:
     rule: deny
@@ -341,12 +356,12 @@
   ansible.builtin.debug:
     msg: >-
       🚨 DANGER: firewall_port_blocking_enabled is false. Ports listed in
-      ufw_blocked_ports will NOT receive explicit DENY rules. If Docker (or
-      any other service) publishes one of those ports via its own iptables
-      rules, UFW's default-deny policy will NOT stop it, because Docker's
-      DNAT rules bypass UFW's INPUT chain entirely. Re-enable unless you have
-      no ports listed in ufw_blocked_ports or are enforcing that closure by
-      another means.
+      ufw_blocked_ports will NOT receive explicit DENY rules, so a host
+      service on one of those ports is closed only by the default-deny policy
+      and opens as soon as anything adds an ALLOW for it. (Container ports in
+      the list still get no route rule from the docker role.) Re-enable
+      unless you have no ports listed in ufw_blocked_ports or are enforcing
+      that closure by another means.
   when: not (firewall_port_blocking_enabled | default(true) | bool)
 
 # -----------------------------------------------------------------------------
@@ -407,6 +422,11 @@
   when:
     - ansible_os_family in ['RedHat', 'Suse']
     - "'firewalld.service' in ansible_facts.services"
+    # A unit that is only REFERENCED (e.g. iptables.service declares
+    # Conflicts=firewalld.service) is listed with status "not-found" although
+    # firewalld is not installed; systemd cannot stop or mask what is not
+    # there, so skip it.
+    - ansible_facts.services['firewalld.service'].status | default('') != 'not-found'
 
 # -----------------------------------------------------------------------------
 # Step 10: Enable UFW logging
@@ -418,9 +438,9 @@
 # The "low" level logs all blocked packets and rate-limited connections without
 # flooding the log with allowed traffic. This is the minimum required for:
 #
-#   PSAD (Port Scan Attack Detector): PSAD reads iptables DROP log lines to
-#   detect port-scan patterns. Without UFW logging, PSAD has no data to work
-#   with and cannot identify scanners or trigger auto-blocks.
+#   Port-scan detection: CrowdSec's crowdsecurity/iptables collection (crowdsec
+#   role) reads these "[UFW BLOCK]" lines from /var/log/kern.log to spot scan
+#   patterns and ban the scanner. Without UFW logging it has nothing to read.
 #
 #   Forensics: After an incident, DROP logs provide evidence of which IPs
 #   probed the host, which ports they targeted, and when. This information is
@@ -431,7 +451,7 @@
 # Threat model: logging does not change what traffic is allowed or blocked —
 # it only determines whether blocked-packet events are recorded. Disabling it
 # does not open any port or weaken any rule; it removes the evidence trail
-# that PSAD and incident response depend on to detect and investigate
+# that CrowdSec and incident response depend on to detect and investigate
 # port scans and blocked attack attempts.
 - name: Enable UFW logging at 'low' level
   community.general.ufw:
@@ -439,14 +459,14 @@
   when: firewall_logging_enabled | default(true) | bool
   # "low" logs blocked packets (DROP/REJECT) and rate-limited events.
   # "medium" additionally logs allowed packets — too verbose for most hosts.
-  # PSAD requires at minimum "low" to receive DROP log entries.
+  # CrowdSec's iptables collection needs at least "low" to see DROP entries.
 
 - name: Warn that UFW logging is disabled
   ansible.builtin.debug:
     msg: >-
       ⚠️  WARNING: firewall_logging_enabled is false. UFW will not write
-      blocked-packet (DROP/REJECT) events to the kernel log. PSAD relies on
-      these log lines to detect port scans and will have no data to act on.
+      blocked-packet (DROP/REJECT) events to the kernel log. CrowdSec's
+      port-scan detection relies on these log lines and will have no data.
       Incident response will also lack a record of which IPs probed the host
       and when. This does not change what traffic is allowed or blocked — it
       only removes visibility into blocked traffic.
@@ -471,8 +491,8 @@
 # Step 11: Apply egress (outbound) allow rules
 #
 # Only active when egress_filtering_enabled: true. Applies UFW out rules from
-# firewall_egress_allow (excluding docker_user entries, which are applied to
-# the DOCKER-USER iptables chain by the docker role after dockerd starts).
+# firewall_egress_allow (excluding docker_user entries, which the docker role
+# writes into its UFW-owned DOCKER-USER block in /etc/ufw/after.rules).
 # Also auto-injects per-peer rules for Tailscale, Kubernetes, and Longhorn
 # when those features are enabled.
 # -----------------------------------------------------------------------------

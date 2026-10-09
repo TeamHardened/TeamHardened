@@ -69,7 +69,11 @@
     state: directory
     owner: root
     group: docker-projects
-    mode: "02775"
+    # Symbolic mode with capital X: directories get 2775 (setgid keeps new
+    # files in the group), files keep or lose their execute bit as committed
+    # — a numeric 02775 made every FILE executable, which git reports as a
+    # local modification, so the next run's clone/update step failed.
+    mode: "u=rwX,g=rwXs,o=rX"
     recurse: true
   loop: "{{ docker_projects | rejectattr('name', 'in', docker_scoped_project_names) | list }}"
   loop_control:
@@ -101,7 +105,11 @@
     state: directory
     owner: root
     group: "docker-project-{{ item.name }}"
-    mode: "02775"
+    # Symbolic mode with capital X: directories get 2775 (setgid keeps new
+    # files in the group), files keep or lose their execute bit as committed
+    # — a numeric 02775 made every FILE executable, which git reports as a
+    # local modification, so the next run's clone/update step failed.
+    mode: "u=rwX,g=rwXs,o=rX"
     recurse: true
   loop: "{{ users_projects_with_admins }}"
   loop_control:

@@ -20,7 +20,7 @@ All verified against code, logic-tested where it was access-control-sensitive, a
 | Sev | Role | Finding | File |
 |---|---|---|---|
 | 🔴 Critical | ssh | TOTP PAM stack used `auth required pam_google_authenticator` + `required pam_deny` → `required` does not short-circuit, so `pam_deny` failed **every** login even with a correct code (total lockout when TOTP enabled). Changed to `sufficient`. | [pam_sshd.j2](roles/ssh/templates/pam_sshd.j2) |
-| 🔴 Critical | docker | Egress **Mode B** had no `ESTABLISHED,RELATED` return rule before the catch-all `DROP`; DOCKER-USER is bidirectional, so reply packets were blackholed — breaking published-port inbound *and* allowed egress. Added a conntrack RETURN. | [egress.yml](roles/docker/tasks/egress.yml) |
+| 🔴 Critical | docker | Egress **Mode B** had no `ESTABLISHED,RELATED` return rule before the catch-all `DROP`; DOCKER-USER is bidirectional, so reply packets were blackholed — breaking published-port inbound *and* allowed egress. Added a conntrack RETURN. (Since moved into UFW's `after.rules`, see #19.) | [ufw-docker-after.rules.j2](roles/docker/templates/ufw-docker-after.rules.j2) |
 | 🟠 High | docker | `users_superusers \| default(admin_users)` added project-admins **and** suspended users to the root-equivalent `docker` group on `--tags docker` runs. Replaced with a defensive recompute of active superusers only. | [main.yml](roles/docker/tasks/main.yml) |
 | 🟠 High | users | Documented `suspended: "<date>"` did **not** suspend (code matched only boolean `true`) — a departing admin stayed a full superuser. Switched to truthiness-based categorization. | [main.yml](roles/users/tasks/main.yml) |
 | 🟠 High | users | `systemctl status` in the project-admin sudoers is a pager→root-shell escape (`!sh` in `less`). Removed `status` (it needs no root). | [sudoers_admins.j2](roles/users/templates/sudoers_admins.j2) |
@@ -177,7 +177,8 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
 17. ✅ **MOOT after the distro migration** (EL10 ships full `curl`, no `curl-minimal`) — ~~**base — `curl` install fails on Rocky**~~ (`roles/base/vars/RedHat.yml`): Rocky ships
     `curl-minimal`, and `package: name=curl` can't replace it without `allowerasing` (depsolve
     conflict), so the base role stops on a stock Rocky host.
-18. ✅ **RESOLVED** — ~~**ids — PSAD never ran on Debian/Ubuntu, and its prerequisites would have removed UFW.**~~
+18. ✅ **RESOLVED, then SUPERSEDED** (2026-10-06: psad was removed entirely, see the PSAD
+    item under Medium) — ~~**ids — PSAD never ran on Debian/Ubuntu, and its prerequisites would have removed UFW.**~~
     (found 2026-10-06) `psad.yml` used `ansible.posix.iptables`, a module that does not exist,
     so with the shipped defaults (`ids_enabled`, `psad_enabled: true`) the ids role failed on
     Debian/Ubuntu as soon as it included `psad.yml`. Behind that: `psad.conf.j2` replaced the
@@ -195,14 +196,30 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
     Found on the way: the Suricata "wait for Engine started" task piped `journalctl` into
     `grep -q` under `pipefail` — a false rc 141 (SIGPIPE) once the journal holds more output;
     now `grep … >/dev/null`.
-19. 🔧 **docker — `egress.yml` installs `iptables-persistent`, which removes UFW on Debian/Ubuntu.**
-    (found 2026-10-06) `ufw` declares `Breaks: iptables-persistent, netfilter-persistent`
-    (Debian 13 and Ubuntu 26.04), so apt resolves the install by uninstalling UFW — the host's
-    firewall — whenever the DOCKER-USER persistence tasks run; the next firewall-role run would
-    reinstall UFW and remove the package again. Needs a different way to restore DOCKER-USER at
-    boot on Debian/Ubuntu (e.g. a small oneshot unit ordered before `docker.service` that
-    restores only that chain, or UFW's `after.rules`). Not changed: needs a design decision.
-    [egress.yml:148](roles/docker/tasks/egress.yml)
+19. ✅ **RESOLVED** (2026-10-06) — ~~**docker — `egress.yml` installs `iptables-persistent`, which removes UFW on Debian/Ubuntu.**~~
+    `ufw` declares `Breaks: iptables-persistent, netfilter-persistent`, so the DOCKER-USER
+    persistence tasks uninstalled the host firewall; on RHEL `iptables-nft-services` conflicts
+    with EPEL's `ufw.service` (whichever starts second stops the other, and stopping
+    iptables.service flushes every table). Now the ufw-docker approach on all four distros:
+    the docker role writes a managed block into `/etc/ufw/after.rules`/`after6.rules` that
+    declares and fills `DOCKER-USER`, so UFW restores it at boot and on `ufw reload` (the
+    declaration flushes the chain first, no duplicates) and dockerd leaves it alone. Published
+    ports (conntrack state `DNAT`) are handed to `ufw-user-forward`; the compose port discovery
+    and bunkerweb create `ufw route allow … port <container port>` rules, `ufw_blocked_ports`
+    gets none, everything else is logged and dropped. Container egress Mode B (allow-list) lives
+    in the same block. No private-source RETURNs (unlike upstream). The firewall role removes
+    the old persistence (`iptables-persistent` purge; `iptables-nft-services` removed with its
+    flushing stop action neutralised by a runtime drop-in; the openSUSE restore unit). New
+    `molecule/docker` scenario (Docker in Docker, Debian 13 + Rocky 10; Leap 16 checked by
+    hand) proves inbound/blocked/loopback/egress behaviour across `ufw reload`, Docker and UFW
+    restarts and both boot orders. [ufw_docker.yml](roles/docker/tasks/ufw_docker.yml),
+    [docker README](roles/docker/README.md#container-traffic-and-ufw)
+    Found on the way (fixed): the compose auto-update script template contained bash's
+    array-length expansion, whose `{#` opens a Jinja2 comment, so compose mode failed to deploy;
+    the recursive `mode: "02775"` on project directories made every file executable, which git
+    reports as a local modification, so the second run's clone/update step failed (now
+    `u=rwX,g=rwXs,o=rX`); the firewall role tried to mask a `firewalld.service` that systemd
+    only lists as `not-found` (referenced by iptables.service's `Conflicts=`) and failed.
 
 ## Remaining — Medium (condensed)
 
@@ -216,8 +233,20 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
   add `Defaults:%<sudo_group> !targetpw`.
 - 🔧 **firewall — no rule reconciliation:** removing a port from config leaves the old ALLOW live
   (rules only ever added). Document the `ufw delete` procedure or add an opt-in prune.
-- 🧪 **firewall — egress alerting on first run:** templates into `/etc/syslog-ng/conf.d/` before
+- 🔧 **firewall — egress alerting on first run:** templates into `/etc/syslog-ng/conf.d/` before
   the logging role installs syslog-ng → fails on a fresh host if `egress_filtering_enabled: true`.
+  Confirmed 2026-10-06 in `molecule/docker` (also `/etc/cron.daily` missing on a minimal Rocky
+  without cronie), and the drop-in reads `source(s_system)`, which only the logging role's
+  `syslog-ng.conf` defines, so the reload fails before the logging role has run. The scenario
+  pre-installs syslog-ng and cron and defines `s_system` to work around it.
+- 🔧 **firewall — egress auto-rules are not idempotent:** `package_repos`, `clamav_updates` and
+  `rkhunter_updates` (and others on tcp/443) are the same UFW rule (`allow out 443/tcp`) with
+  different comments, so each run rewrites the comment back and forth (always "changed").
+  Deduplicate by port/proto/dest before applying, merging comments.
+- 🔧 **docker — "Set group ownership on standard project directories" always reports changed:**
+  the git update rewrites `.git/FETCH_HEAD` each run, so the recursive mode/group fix-up changes
+  it again. Blocks an idempotence step in `molecule/docker`. Exclude `.git` or fix modes only
+  on clone/change.
 - 🔧 **firewall — webhook egress derivation misses `mattermost`/other types** → those targets get
   no egress rule and are silently blocked under egress filtering.
 - 🧪 **auditd — `open`-only unauthorized-access rules are dead** (modern libc uses `openat`); and
@@ -249,18 +278,25 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
   2026-10-06): the aide package enables it; it runs as `_aide` against the root-only
   `/var/lib/aide` (`mkdir … Permission denied`, confirmed on Debian 13/Ubuntu 26.04) and would
   duplicate the role's check via `mail(1)`. The role now stops and masks it.
-- 🧪 **auditd — two rotation mechanisms on `audit.log`:** auditd rotates it itself
+- ✅ **RESOLVED** (2026-10-06: auditd is the only rotator — the logrotate stanza is gone from the
+  template and removed from existing hosts; `num_logs` defaults to 75 × 50 MiB ≈ 52 weeks at an
+  assumed ~10 MiB/day, documented in the [auditd README](roles/auditd/README.md#audit-log-rotation-and-retention);
+  `space_left` 1024 MiB emails via Postfix's local sendmail, `admin_space_left` 256 MiB suspends)
+  — ~~**auditd — two rotation mechanisms on `audit.log`:** auditd rotates it itself
   (`max_log_file_action = ROTATE`, `num_logs = 5`) *and* `/etc/logrotate.d/security` rotates it
   weekly with a SIGHUP, which makes auditd reload its config but not necessarily reopen the
   file; both rename to `audit.log.1`. Pick one (RHEL guidance: `max_log_file_action = IGNORE`
   + logrotate postrotate `kill -USR1 auditd`/`service auditd rotate`, or drop the logrotate
-  stanza and size `num_logs` for a year).
-- 🔧 **ids — PSAD sees few packets through UFW's rate-limited logging.** UFW `low` logging is
+  stanza and size `num_logs` for a year).~~
+- ✅ **RESOLVED** (2026-10-06: psad removed — tasks, variables, docs, molecule; existing hosts
+  get its blocks flushed, the service stopped and the package purged; leftover `psad_*`
+  variables warn. Port scans: CrowdSec's `crowdsecurity/iptables` collection (when
+  `crowdsec_enabled`), Suricata when enabled) — ~~**ids — PSAD sees few packets through UFW's rate-limited logging.** UFW `low` logging is
   limited to ~3 lines/min (burst 10), while psad's danger levels count packets (DL4 = 1 500,
   DL5 = 10 000), so auto-block at the default level 5 and mail at level 4 will rarely fire.
   Options: lower `psad_auto_block_danger_level`/`psad_email_alert_danger_level`, lower psad's
   DANGER_LEVEL1..5 packet thresholds, or add a higher-rate LOG rule in UFW's `after.rules`
-  (more kernel-log volume). Judgment call, not changed.
+  (more kernel-log volume). Judgment call, not changed.~~
 - 🔧 **security_scanning — rkhunter `--propupd` re-baselines every run** (the "stat check" it
   claims doesn't exist) → would whitewash a compromise. Guard on the db file timestamp/marker.
 - ✅ ~~**nullmailer — `remotes` group `mail`** is Debian-specific; on RHEL/openSUSE nullmailer runs
@@ -299,8 +335,8 @@ GitHub renders ```mermaid``` blocks natively. Highest-value ones by role:
   boxed, everything after gated on firewall+mail being live, `*` marking off-by-default roles.
 - **Defense-in-depth funnel for one SSH connection** (main README) — knockd → UFW limit →
   MaxAuthTries → key+TOTP → AllowGroups → fail2ban/CrowdSec → auditd trail.
-- **DOCKER-USER Mode A vs Mode B packet flow** (docker README) — makes the bidirectional-chain
-  bug (now fixed) visually obvious.
+- ✅ ~~**DOCKER-USER Mode A vs Mode B packet flow** (docker README)~~ — added as the
+  [Container traffic and UFW](roles/docker/README.md#container-traffic-and-ufw) diagram.
 - **project-admin vs superuser access matrix** over project dirs (docker README).
 - **Remote-access decision tree** (shared, linked from knockd/tailscale/wireguard/cloudflared) —
   the biggest cross-role doc gap: when to pick knockd vs tailscale vs wireguard vs cloudflared.

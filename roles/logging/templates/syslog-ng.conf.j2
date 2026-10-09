@@ -116,7 +116,7 @@ destination d_messages {
 
 # /var/log/kern.log on every distribution (Debian's traditional name; RHEL and
 # openSUSE have no separate kernel log by default). Port-scan and firewall
-# detectors — CrowdSec's iptables collection, PSAD, the Wazuh agent — read
+# detectors — CrowdSec's iptables collection, the Wazuh agent — read
 # this file, so it must exist on all families. A kernel-only file is also far
 # smaller than the general log, so those parsers do less work per event.
 destination d_kern {

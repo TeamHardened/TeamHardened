@@ -29,7 +29,7 @@ dependency → create → converge → verify → destroy
 
 **dependency** — installs Ansible Galaxy collections listed in `requirements.yml`. In this project `community.general` and `ansible.posix` are needed because the roles use modules from them, like `community.general.ufw` in the firewall role; `community.docker` is needed by Molecule's own docker driver to start and connect to the test containers.
 
-**create** — starts the test machines. In this project that means launching Docker containers. Three containers start simultaneously, one per supported family that can be tested in Docker: Debian 13, Ubuntu 26.04 and Rocky Linux 10. (openSUSE Leap 16.0 is supported by the playbook but is not part of these scenarios. The `mail_relay` scenario adds a fourth container that acts as a test mail provider. The `gui` scenario uses only the Rocky Linux 10 container.) The containers use images built specifically for Ansible testing (`geerlingguy/docker-*-ansible`) that have Python and sudo pre-installed.
+**create** — starts the test machines. In this project that means launching Docker containers. Three containers start simultaneously, one per supported family that can be tested in Docker: Debian 13, Ubuntu 26.04 and Rocky Linux 10. (openSUSE Leap 16.0 is supported by the playbook but is not part of these scenarios. The `mail_relay` scenario adds a fourth container that acts as a test mail provider. The `gui` scenario uses only the Rocky Linux 10 container, the `docker` scenario only Debian 13 and Rocky Linux 10.) The containers use images built specifically for Ansible testing (`geerlingguy/docker-*-ansible`) that have Python and sudo pre-installed.
 
 **converge** — runs the Ansible playbook defined in `converge.yml` against the containers. This is where the role being tested actually executes. The converge playbook is not identical to `playbook.yml` — it sets CI-safe variable values and only runs the roles needed for this test.
 
@@ -178,9 +178,9 @@ This scenario starts a **fourth container**, `mail-sink`, that plays the externa
 | The queue drains | Nothing is stuck retrying |
 | nullmailer is not installed | Two MTAs would fight over `/usr/sbin/sendmail` |
 
-### `molecule/ids/` — the ids role (Suricata, Samhain, fail2ban, PSAD)
+### `molecule/ids/` — the ids role (Suricata, Samhain, fail2ban)
 
-Converges the role with the real `group_vars/all/*.yml` defaults, overriding only `suricata_enabled: true` (opt-in in production); PSAD runs with its shipped default (`psad_enabled: true`, Debian/Ubuntu only). Suricata captures on the container's `eth0` with `AF_PACKET` (the privileged containers have `CAP_NET_RAW`/`CAP_NET_ADMIN`). The Emerging Threats Open rule set is downloaded for real, so this scenario **needs internet access**. Verify runs one host at a time (`serial: 1`) because every rule test or reload briefly loads a second ~500 MB copy of the rules. No mail is sent: the scripts' `IDS_SENDMAIL_CMD=cat` override prints the message they would hand to `sendmail`.
+Converges the role with the real `group_vars/all/*.yml` defaults, overriding only `suricata_enabled: true` (opt-in in production). On Debian/Ubuntu, prepare installs psad the way earlier versions of the role did, so converge exercises its removal. Suricata captures on the container's `eth0` with `AF_PACKET` (the privileged containers have `CAP_NET_RAW`/`CAP_NET_ADMIN`). The Emerging Threats Open rule set is downloaded for real, so this scenario **needs internet access**. Verify runs one host at a time (`serial: 1`) because every rule test or reload briefly loads a second ~500 MB copy of the rules. No mail is sent: the scripts' `IDS_SENDMAIL_CMD=cat` override prints the message they would hand to `sendmail`.
 
 | Assertion | Why it matters |
 |---|---|
@@ -192,7 +192,7 @@ Converges the role with the real `group_vars/all/*.yml` defaults, overriding onl
 | A local test rule fires on a DNS query leaving `eth0` and appears in `eve.json`, `fast.log` and the journal with facility `local5` | Proves capture, detection and syslog routing end to end |
 | The alert digest mails the alert (From/To/Subject) once; a second run sends nothing | Digest state prevents resending |
 | Samhain (Debian/Ubuntu): daemon running, baseline present, built-in mailer off, no "Invalid input" config errors | The old config was silently rejected line by line |
-| PSAD (Debian/Ubuntu): `psad.service` running; `psad -D` shows the playbook's alert address, subject prefix, `/var/log/kern.log`, syslog-ng and an expiring level-5 block; UFW still installed, `iptables-persistent` not | psad exits at start when `psad.conf` lacks a required variable; `iptables-persistent` would remove UFW |
+| PSAD removal (Debian/Ubuntu): psad purged, no `PSAD_BLOCK` chains left; UFW still installed, `iptables-persistent` not | psad was removed (blind behind UFW's rate-limited logging); `iptables-persistent` would remove UFW |
 | `logrotate -d /etc/logrotate.conf` reports no configuration error; `/etc/logrotate.d/fail2ban` keeps 52 rotations | A duplicate stanza makes logrotate skip a whole file |
 | A binary planted in `/usr/local/bin` is reported in Samhain's log and syslog (`local4`), mailed once by the digest | End-to-end integrity alerting through the relay |
 
@@ -215,6 +215,22 @@ Converges the `firewall` and `gui` roles with `gui_enabled: true`, `gui_open_rem
 
 Not covered: an actual graphical session. FreeRDP's `/auth-only` stops after NLA, so the GDM login screen, the user login and the handover into GNOME are untested here.
 
+### `molecule/docker/` — container traffic and UFW (firewall + docker roles)
+
+Runs Docker *inside* the Debian 13 and Rocky Linux 10 test containers ("Docker in Docker": privileged systemd containers, `/var/lib/docker` on a tmpfs because overlay2 cannot stack on the outer overlay filesystem). Converges the `firewall` and `docker` roles with `egress_filtering_enabled: true` (host default-deny outbound **and** the container allow-list, Mode B, with one allowed port, tcp/4443) and a Compose project from a local git repository that publishes `8081:80`, `127.0.0.1:8090:80` and `9100:81`, with 9100 in `ufw_blocked_ports`. The two hosts are each other's "internet": each runs HTTP listeners on tcp/4443 and tcp/4444 and curls the other's published ports. `prepare.yml` first installs what earlier versions of the docker role used to persist DOCKER-USER (`iptables-persistent` on Debian; on Rocky `iptables-nft-services`, enabled and active), so converge exercises the safe removal. Needs internet access (Docker CE packages, the busybox image). There is no idempotence step yet, see the comment in `molecule.yml`.
+
+| Assertion | Why it matters |
+|---|---|
+| UFW installed and active; `iptables-persistent` purged (Debian); `iptables-nft-services` removed while UFW's and Docker's live chains are still loaded (Rocky) | The old persistence removed UFW on Debian; on Rocky its stop action flushes every table |
+| Docker's jump to `DOCKER-USER` is the first `FORWARD` rule; the chain holds the UFW block (IPv4 and IPv6) exactly once | UFW owns the chain, with no duplicates after reloads |
+| Peer reaches published port 8081; not 9100 (`ufw_blocked_ports`), not the loopback-only 8090 | Published ports follow UFW, a blocked port really is closed |
+| With the route rule for container port 80 deleted, 8081 is unreachable; restored, it works | The route rule, not Docker, opens the port |
+| The host itself reaches its loopback-published 8090 (with host egress filtering on) | Local reverse proxies / `cloudflared` → `localhost` keep working |
+| A container reaches peer tcp/4443 (reply received) but not tcp/4444, while the host itself does reach tcp/4444 | Container egress allow-list works, replies pass, and the drop is the container filter |
+| All of the above again after: route rule restore, `ufw reload`, `systemctl restart docker`, `systemctl restart ufw`, and two boot replays (ruleset flushed, then UFW → Docker, and Docker → UFW) | The rules survive every restart order a real host goes through |
+
+Not covered: the `[UFW DOCKER BLOCK]` / `[UFW DOCKER EGRESS BLOCK]` log lines (the kernel does not log netfilter `LOG` rules from a container's network namespace by default) and openSUSE Leap 16 (no systemd test image; checked by hand with the same rendered block).
+
 ---
 
 ## Running molecule
@@ -227,7 +243,7 @@ Always run Molecule from the project root and name the scenario with `-s` (short
 molecule test -s ssh
 ```
 
-The other scenarios are `firewall`, `mail_relay`, `ids` and `gui`.
+The other scenarios are `firewall`, `mail_relay`, `ids`, `gui` and `docker`.
 
 **Step-by-step for debugging:**
 
@@ -288,7 +304,7 @@ Keep the `fail_msg` specific: name the setting, explain what it controls, and sa
 Some things can only be verified on a real host:
 
 - **SELinux and AppArmor enforcement** — containers share the host kernel's MAC policy (or have none). An Ansible task that sets an SELinux boolean will run inside a container, but SELinux is not actually enforcing anything. Testing that the right SELinux contexts are applied requires a real VM running with SELinux in enforcing mode.
-- **UFW and iptables interacting with Docker** — Docker modifies iptables rules directly, bypassing UFW's INPUT chain for containers. The firewall role's Docker-specific rules (`DOCKER-USER` chain entries) cannot be verified by checking UFW status alone. This requires a host with Docker actually running.
+- **Firewall log lines from containers' netfilter rules** — the kernel only logs `LOG` rules in the host's own network namespace by default, so UFW's `[UFW BLOCK]` lines (and the docker role's `[UFW DOCKER …]` lines) do not appear in the test containers. Traffic behaviour itself, including UFW with Docker, is tested for real by `molecule/docker/`.
 - **Network-level firewall behaviour** — an assertion that checks `ufw status` confirms the rules are registered. It does not confirm that a TCP connection to a closed port is actually refused. That requires a real network test from outside the host.
 
 For these cases, the attack-surface scripts in `ci/attack-surface/` are designed to be run against a real host after provisioning. See [ci/README.md](../ci/README.md) for how to use them.

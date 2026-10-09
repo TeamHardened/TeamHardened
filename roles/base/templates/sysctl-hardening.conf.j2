@@ -58,7 +58,7 @@ net.ipv6.conf.default.accept_source_route = 0
 # Log packets with impossible ("martian") source addresses.
 # Martian packets — e.g. packets arriving on the external interface with a
 # source of 127.0.0.1 — indicate IP spoofing or severe network misconfiguration.
-# Logging them provides evidence for intrusion detection and PSAD analysis.
+# Logging them provides evidence for intrusion detection (CrowdSec, remote syslog).
 net.ipv4.conf.all.log_martians = 1
 net.ipv4.conf.default.log_martians = 1
 

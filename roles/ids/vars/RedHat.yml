@@ -37,15 +37,6 @@ ids_suricata_bin: /usr/sbin/suricata
 ids_suricata_update_bin: /usr/sbin/suricata-update
 ids_suricata_available: true
 
-# --- PSAD --------------------------------------------------------------------
-# PSAD is not in EPEL 10 (its last EPEL build was for EL7). It can be built from source at
-# https://cipherdyne.org/psad/ but that is outside this role's scope.
-# Set ids_psad_available: true and add a repo manually if you need PSAD on RHEL.
-ids_psad_package: psad
-ids_psad_service: psad
-ids_psad_conf_path: /etc/psad/psad.conf
-ids_psad_available: false # Not in EPEL 10
-
 # --- Samhain -----------------------------------------------------------------
 # Samhain is not in EPEL 10. Download from https://la-samhna.de/samhain/
 # and build from source if required. Skipped here to avoid playbook failure.

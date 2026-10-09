@@ -1,0 +1,146 @@
+---
+# =============================================================================
+# molecule/docker/prepare.yml — make the containers look like an existing host
+#
+#   * refresh package caches and load the netfilter modules UFW needs
+#   * create a local git repository holding the test Compose project
+#     (docker_projects[].repo is cloned by the docker role)
+#   * upgrade path — install what earlier versions of the docker role used to
+#     persist DOCKER-USER, so converge proves it is removed safely:
+#       Debian: iptables-persistent (its "Breaks" with ufw removed UFW)
+#       Rocky:  iptables-nft-services, enabled and ACTIVE — removing the
+#               package stops iptables.service, whose stop action flushes
+#               every table unless the firewall role neutralises it first
+# =============================================================================
+
+- name: Prepare — packages, test project, legacy persistence
+  hosts: all
+  become: true
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_os_family == 'Debian'
+
+    - name: Refresh dnf metadata (RHEL family)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_os_family == 'RedHat'
+
+    # See molecule/firewall/prepare.yml: on hosts whose module tree is not
+    # visible in containers (WSL2), load these on the host once.
+    - name: Load iptables/ip6tables filter modules (required by ufw)
+      community.general.modprobe:
+        name: "{{ item }}"
+      loop: [iptable_filter, ip6table_filter, br_netfilter]
+      failed_when: false
+
+    - name: Enable EPEL (Rocky — syslog-ng comes from EPEL)
+      ansible.builtin.dnf:
+        name: epel-release
+        state: present
+      when: ansible_os_family == 'RedHat'
+
+    # acl (setfacl), cron and syslog-ng: on a real host the base and logging
+    # roles install them. syslog-ng: the firewall
+    # role's egress alerting (egress_filtering_enabled) drops a file into
+    # /etc/syslog-ng/conf.d and reloads it.
+    - name: Install git, syslog-ng and the test helpers
+      ansible.builtin.package:
+        name: [git, curl, python3, syslog-ng, acl, "{{ 'cron' if ansible_os_family == 'Debian' else 'cronie' }}"]
+        state: present
+
+    # The firewall role's egress alert drop-in reads from source s_system,
+    # which the logging role's syslog-ng.conf defines (not the distro's).
+    # A private socket nothing writes to: a second system() or internal()
+    # source would clash with the distribution's own source.
+    - name: Define the logging role's syslog-ng source name for the egress drop-in
+      ansible.builtin.copy:
+        dest: /etc/syslog-ng/conf.d/00-molecule-s_system.conf
+        mode: "0644"
+        content: |
+          source s_system { unix-dgram("/run/molecule-s_system.sock"); };
+
+    - name: Create the test Compose project directory
+      ansible.builtin.file:
+        path: /srv/webtest
+        state: directory
+        mode: "0755"
+
+    # web:     host 8081 → container 80  — public, gets a UFW route rule
+    #          127.0.0.1:8090 → 80       — loopback only, never exposed
+    # blocked: host 9100 → container 81  — listed in ufw_blocked_ports
+    - name: Write the test Compose file
+      ansible.builtin.copy:
+        dest: /srv/webtest/docker-compose.yml
+        mode: "0644"
+        content: |
+          services:
+            web:
+              image: busybox:1.37
+              command: ["sh", "-c", "mkdir -p /www && echo web-ok > /www/index.html && exec httpd -f -p 80 -h /www"]
+              restart: unless-stopped
+              ports:
+                - "8081:80"
+                - "127.0.0.1:8090:80"
+            blocked:
+              image: busybox:1.37
+              command: ["sh", "-c", "mkdir -p /www && echo blocked-ok > /www/index.html && exec httpd -f -p 81 -h /www"]
+              restart: unless-stopped
+              ports:
+                - "9100:81"
+
+    - name: Commit the test project to a local git repository
+      ansible.builtin.shell: |
+        set -e
+        cd /srv/webtest
+        [ -d .git ] && exit 0
+        git init -q -b main
+        git -c user.name=molecule -c user.email=molecule@test add docker-compose.yml
+        git -c user.name=molecule -c user.email=molecule@test commit -q -m "test project"
+        echo created
+      register: git_init
+      changed_when: "'created' in git_init.stdout"
+
+    - name: Install iptables-persistent the way earlier versions did (Debian — upgrade path)
+      ansible.builtin.apt:
+        name: iptables-persistent
+        state: present
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+      when: ansible_os_family == 'Debian'
+
+    # The base role installs it (vendor package holds use dnf versionlock).
+    - name: Install the dnf versionlock plugin (Rocky)
+      ansible.builtin.dnf:
+        name: python3-dnf-plugin-versionlock
+        state: present
+      when: ansible_os_family == 'RedHat'
+
+    - name: Install iptables-nft-services the way earlier versions did (Rocky — upgrade path)
+      ansible.builtin.dnf:
+        name: iptables-nft-services
+        state: present
+      when: ansible_os_family == 'RedHat'
+
+    # What the old role's `service iptables save` left behind: a snapshot of
+    # the live ruleset (here: empty, ACCEPT) that iptables.service restores.
+    - name: Write a saved iptables snapshot (Rocky — upgrade path)
+      ansible.builtin.copy:
+        dest: /etc/sysconfig/iptables
+        mode: "0600"
+        content: |
+          *filter
+          :INPUT ACCEPT [0:0]
+          :FORWARD ACCEPT [0:0]
+          :OUTPUT ACCEPT [0:0]
+          COMMIT
+      when: ansible_os_family == 'RedHat'
+
+    - name: Enable and start iptables.service (Rocky — so its stop action would flush)
+      ansible.builtin.systemd:
+        name: iptables
+        state: started
+        enabled: true
+      when: ansible_os_family == 'RedHat'

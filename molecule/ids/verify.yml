@@ -415,65 +415,43 @@
         cmd: fail2ban-client set sshd unbanip {{ test_ip }}
       changed_when: true
 
-- name: Verify — PSAD port-scan detection (Debian/Ubuntu)
+- name: Verify — PSAD removed (Debian/Ubuntu upgrade path)
   hosts: all
   become: true
   tasks:
-    # psad is only packaged for Debian/Ubuntu (ids_psad_available); on Rocky
-    # the role prints a warning and skips it.
-    - name: Check PSAD on the families that ship it
+    # prepare.yml installed psad the way earlier versions of the role did;
+    # the role must purge it (it is blind behind UFW's rate-limited logging).
+    - name: Check psad removal on the families that used to get it
       when: ansible_os_family == 'Debian'
       block:
-        - name: Gather service facts
-          ansible.builtin.service_facts:
-
-        - name: Assert psad is running
-          ansible.builtin.assert:
-            that: ansible_facts.services['psad.service'].state == 'running'
-            fail_msg: >-
-              psad.service is not running. psad exits at start when psad.conf
-              lacks a variable it requires — see `journalctl -u psad`
-              (molecule login --host {{ inventory_hostname }}).
-
-        - name: Read psad's status and effective configuration
-          ansible.builtin.shell: |
-            set -o pipefail
-            psad --Status | head -n 20
-            echo ---
-            psad -D | grep -E '^ +(IPT_SYSLOG_FILE|SYSLOG_DAEMON|MAIL_ALERT_PREFIX|ENABLE_AUTO_IDS|AUTO_BLOCK_DL5_TIMEOUT) '
-          args:
-            executable: /bin/bash
-          register: psad_status
+        - name: Read package state of psad, UFW and iptables-persistent
+          ansible.builtin.command:
+            argv: [dpkg-query, -W, "-f=${Package} ${db:Status-Abbrev}\n", ufw, psad, iptables-persistent]
+          register: ufw_pkgs
           changed_when: false
-
-        - name: Assert psad uses the playbook's settings
-          ansible.builtin.assert:
-            that:
-              - psad_status.stdout is search('psad \(pid')
-              # psad -D redacts EMAIL_ADDRESSES; --Status shows it.
-              - psad_status.stdout is search('Alert email address\(es\):\s+ops@molecule\.test')
-              - psad_status.stdout is search('IPT_SYSLOG_FILE +/var/log/kern\.log')
-              - psad_status.stdout is search('SYSLOG_DAEMON +syslog-ng')
-              - psad_status.stdout is search('MAIL_ALERT_PREFIX +\[MOLECULE\] \[psad-alert\]')
-              - psad_status.stdout is search('AUTO_BLOCK_DL5_TIMEOUT +[1-9]')
-            fail_msg: "{{ psad_status.stdout_lines }}"
+          # rc 1 when a package is unknown to dpkg — the good case for psad
+          # (after purge) and iptables-persistent.
+          failed_when: ufw_pkgs.rc > 1
 
         # iptables-persistent cannot coexist with UFW: installing it removes
         # the firewall. Guard against it coming back.
-        - name: Check UFW is still installed and iptables-persistent is not
-          ansible.builtin.command:
-            argv: [dpkg-query, -W, "-f=${Package} ${db:Status-Abbrev}\n", ufw, iptables-persistent]
-          register: ufw_pkgs
-          changed_when: false
-          # rc 1 when iptables-persistent is unknown to dpkg — the good case.
-          failed_when: ufw_pkgs.rc > 1
-
-        - name: Assert UFW survived the PSAD install
+        - name: Assert psad is purged, UFW installed and iptables-persistent absent
           ansible.builtin.assert:
             that:
               - ufw_pkgs.stdout_lines | select('match', 'ufw ii') | list | length == 1
+              - ufw_pkgs.stdout_lines | select('match', 'psad i') | list | length == 0
               - ufw_pkgs.stdout_lines | select('match', 'iptables-persistent ii') | list | length == 0
             fail_msg: "dpkg status: {{ ufw_pkgs.stdout_lines }}"
+
+        - name: Check no psad chains are left in the firewall
+          ansible.builtin.command: iptables -S
+          register: ipt_rules
+          changed_when: false
+
+        - name: Assert no PSAD_BLOCK chains remain
+          ansible.builtin.assert:
+            that: ipt_rules.stdout is not search('PSAD_BLOCK')
+            fail_msg: "{{ ipt_rules.stdout_lines | select('search', 'PSAD') | list }}"
 
 - name: Verify — package logrotate files the role replaces
   hosts: all

@@ -1,0 +1,71 @@
+{#- ==========================================================================
+    ufw-docker-after.rules.j2 — the block the docker role inserts at the end
+    of /etc/ufw/after.rules (IPv4, ufw_docker_family "4") and
+    /etc/ufw/after6.rules (IPv6, ufw_docker_family "6").
+
+    Based on the ufw-docker approach (https://github.com/chaifeng/ufw-docker):
+    UFW owns the DOCKER-USER chain, so the rules are restored by ufw.service at
+    every boot and on every `ufw reload`, and Docker never touches them.
+    Differences from upstream ufw-docker, all deliberate:
+      * Inbound is gated on conntrack state DNAT (= "a published port"),
+        not on private destination ranges, so UFW route rules can open only
+        ports Docker actually publishes.
+      * No RETURN for private SOURCE ranges: upstream lets any client in
+        10/8, 172.16/12 or 192.168/16 reach every published port, which on a
+        cloud VPC or LAN means "no firewall". Here every client needs a route
+        rule.
+      * No "-i docker0 -o docker0 -j ACCEPT": an ACCEPT here would bypass
+        Docker's own icc=false isolation; RETURN lets Docker decide.
+      * Optional container egress allow-list (egress_filtering_enabled).
+    Every line is explained in roles/docker/tasks/ufw_docker.yml and
+    roles/docker/README.md ("Container traffic and UFW").
+    ========================================================================== -#}
+{%- set p = 'ufw6' if ufw_docker_family == '6' else 'ufw' -%}
+{%- set bridges_in = ['-i docker0', '-i br-+'] -%}
+# UFW owns DOCKER-USER (docker role). Do not edit between the markers;
+# change group_vars and re-run the playbook. See roles/docker/README.md .
+*filter
+:{{ p }}-user-forward - [0:0]
+:{{ p }}-docker-logging-deny - [0:0]
+:{{ p }}-docker-egress - [0:0]
+:{{ p }}-docker-egress-deny - [0:0]
+:DOCKER-USER - [0:0]
+# 1. Replies to connections that were already allowed (both directions).
+-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+-A DOCKER-USER -m conntrack --ctstate INVALID -j DROP
+# 2. NEW connections to a published container port (Docker DNATed them).
+#    UFW route rules decide; anything they do not ACCEPT is logged + dropped.
+-A DOCKER-USER -m conntrack --ctstate DNAT -j {{ p }}-user-forward
+-A DOCKER-USER -m conntrack --ctstate DNAT -j {{ p }}-docker-logging-deny
+# 3. Container-to-container traffic between Docker bridges: Docker's own
+#    isolation rules (icc, separate networks) decide.
+{% for i in bridges_in %}
+-A DOCKER-USER {{ i }} -o docker0 -j RETURN
+-A DOCKER-USER {{ i }} -o br-+ -j RETURN
+{% endfor %}
+{% if ufw_docker_egress_restricted | bool %}
+# 4. Containers opening NEW outbound connections: only the allow-list below.
+{% for i in bridges_in %}
+-A DOCKER-USER {{ i }} -j {{ p }}-docker-egress
+{% endfor %}
+{% for r in ufw_docker_egress_rules %}
+{%   set dest = r.dest | string %}
+{%   if dest == 'any' or (ufw_docker_family == '6') == (':' in dest) %}
+{%     for proto in (['tcp', 'udp'] if r.proto == 'any' else [r.proto]) %}
+-A {{ p }}-docker-egress -p {{ proto }}{{ (' -d ' ~ dest) if dest != 'any' else '' }} -m {{ proto }} --dport {{ r.port }} -m comment --comment "{{ r.comment | regex_replace('[^A-Za-z0-9 ._:/+()-]', '') | truncate(200, true, '') }}" -j RETURN
+{%     endfor %}
+{%   endif %}
+{% endfor %}
+-A {{ p }}-docker-egress -j {{ p }}-docker-egress-deny
+-A {{ p }}-docker-egress-deny -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW DOCKER EGRESS BLOCK] "
+-A {{ p }}-docker-egress-deny -j DROP
+{% else %}
+# 4. Container egress is not restricted (egress_filtering_enabled is false,
+#    or a docker_user entry allows port "any"): Docker's own rules apply.
+{% endif %}
+# 5. Everything else (including routed traffic that has nothing to do with
+#    Docker) continues to Docker's chains and then UFW's own FORWARD rules.
+-A DOCKER-USER -j RETURN
+-A {{ p }}-docker-logging-deny -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW DOCKER BLOCK] "
+-A {{ p }}-docker-logging-deny -j DROP
+COMMIT

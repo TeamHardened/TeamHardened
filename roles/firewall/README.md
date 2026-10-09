@@ -4,15 +4,15 @@ Configures UFW (Uncomplicated Firewall) with a default-deny inbound policy, rate
 
 ## What it does
 
-1. **Installs UFW** on all four supported distributions (apt on Debian/Ubuntu, EPEL+dnf on RHEL, zypper on openSUSE).
+1. **Installs UFW** on all four supported distributions (apt on Debian/Ubuntu, EPEL+dnf on RHEL, zypper on openSUSE), and **removes iptables persistence services that fight it**, left by earlier versions of the docker role: `iptables-persistent`/`netfilter-persistent` (Debian/Ubuntu, whose install removed UFW), `iptables-nft-services` (RHEL, conflicts with `ufw.service` and flushes every table when stopped; its stop action is neutralised first so the live rules survive the removal) and the custom `iptables-restore.service` (openSUSE).
 2. **Resets to a clean baseline** on first run (skipped if UFW is already active, to avoid discarding rules set by earlier roles in the same play).
-3. **Sets default policies** — deny all inbound, deny all routed/forwarded traffic. Outbound defaults to allow unless `egress_filtering_enabled: true`.
+3. **Sets default policies** — deny all inbound, deny all routed/forwarded traffic. Outbound defaults to allow unless `egress_filtering_enabled: true`. (Container traffic is handled by the docker role's UFW-owned `DOCKER-USER` chain, see below.)
 4. **Rate-limits SSH** before enabling UFW — prevents lockout and stops automated brute-force without requiring fail2ban. Skipped when `port_knocking_enabled: true`.
 5. **Opens ports** from `ufw_allowed_ports` and each `docker_projects[].public_ports`.
 6. **Applies cross-host rules** — auto-generated from `docker_projects[].peer_ports` for each peer host, merged with manual `ufw_cross_host_rules`.
 7. **Blocks ports** in `ufw_blocked_ports` with explicit DENY rules (stronger than simply having no ALLOW rule).
 8. **Enables UFW** and ensures it starts at boot, then **masks firewalld** on Rocky/AlmaLinux and openSUSE if it is installed. Two firewall managers stack (a packet must pass both), and firewalld's default zone allows only SSH on port 22, so firewalld starting after a reboot would block every other port UFW opened, including a non-default SSH port. Reverse with `systemctl unmask firewalld` only if you replace UFW.
-9. **Enables logging** at `low` level — required by PSAD for port-scan detection.
+9. **Enables logging** at `low` level — feeds CrowdSec's port-scan detection and incident response.
 10. **Applies egress allow rules** when `egress_filtering_enabled: true` (from `firewall_egress_allow` in `advanced.yml`).
 11. **Deploys egress block alerting** — a syslog-ng drop-in and daily cron digest for unexpected outbound connections (egress filtering only).
 
@@ -22,32 +22,38 @@ Configures UFW (Uncomplicated Firewall) with a default-deny inbound policy, rate
 |---|---|
 | Internet-exposed services that didn't intend to be | Default-deny inbound — services are unreachable unless explicitly opened |
 | SSH brute-force and credential-stuffing | `ufw limit` drops connections exceeding 6/30s per source IP before fail2ban fires |
-| Docker publishing ports that bypass UFW | `ufw_blocked_ports` uses explicit DENY rules; `docker_projects[].public_ports` is the source of truth for container internet exposure |
+| Docker publishing ports behind the firewall's back | The docker role makes UFW the owner of Docker's `DOCKER-USER` chain: a published port is reachable only with a UFW route rule (created per published port by the docker role, never for ports in `ufw_blocked_ports`) |
 | Host acting as a network relay | Default-deny routed policy blocks all forwarded traffic |
-| Port scanners building a target map | UFW logging at `low` feeds PSAD, which auto-blocks detected scanners |
+| Port scanners building a target map | Default deny shows them nothing; UFW logging at `low` feeds CrowdSec's `crowdsecurity/iptables` collection (crowdsec role), which bans detected scanners |
 | Compromised host exfiltrating data | Egress filtering (optional) limits outbound to a whitelisted destination set |
 
 ## Port rule sources
 
-UFW rules are derived from four sources, merged at runtime:
+UFW rules are derived from these sources, merged at runtime:
 
-| Source | Purpose |
-|---|---|
-| `ufw_allowed_ports` | Manual allow rules — internet-facing host services (the SSH port is **always skipped** here; see below) |
-| `docker_projects[].public_ports` | Per-project internet-facing ports (HTTP, HTTPS) |
-| `docker_projects[].peer_ports` | Per-project source-IP-restricted ports (replication, admin APIs) |
-| `ufw_cross_host_rules` | Manual source-IP rules for services not auto-generated |
+| Source | Chain | Purpose |
+|---|---|---|
+| `ufw_allowed_ports` | INPUT | Manual allow rules — internet-facing host services (the SSH port is **always skipped** here; see below) |
+| `docker_projects[].public_ports` | INPUT | Per-project ports for services that listen on the host itself (`network_mode: host`) |
+| `docker_projects[].peer_ports` | INPUT | Per-project source-IP-restricted ports (replication, admin APIs) |
+| `ufw_cross_host_rules` | INPUT | Manual source-IP rules for services not auto-generated |
+| Ports published in compose files (docker role) | route (FORWARD) | One `ufw route allow` rule per published **container** port |
 
 ```mermaid
 flowchart TD
     L["ssh_port: LIMIT rule<br/>(sole owner - rate-limited)"] --> INPUT
     W["ufw_allowed_ports<br/>(ssh_port always skipped)"] --> INPUT
-    P["docker_projects public_ports"] --> INPUT
+    P["docker_projects public_ports<br/>(host-network services)"] --> INPUT
     X["peer_ports + ufw_cross_host_rules<br/>(source-IP restricted)"] --> INPUT
     D["ufw_blocked_ports: DENY"] --> INPUT
-    INPUT["iptables INPUT (via UFW)"] --> POL["default: deny in / allow out / deny routed"]
-    C["Docker published ports"] -. "DNAT bypasses INPUT/UFW" .-> FWD["FORWARD / DOCKER chain"]
+    INPUT["INPUT (UFW): traffic to the host itself"] --> POL["default: deny in / allow out / deny routed"]
+    C["Published container port<br/>(Docker DNATs it to the container)"] --> DU["FORWARD → DOCKER-USER<br/>(owned by UFW, docker role)"]
+    R["ufw route allow … port &lt;container port&gt;<br/>(docker role; none for ufw_blocked_ports)"] --> DU
+    DU -->|"route rule matches"| CT["container"]
+    DU -->|"no route rule"| DROP["logged + dropped"]
 ```
+
+Published container ports never pass `INPUT`: Docker rewrites them to the container's address first, so they cross `FORWARD`. The docker role therefore makes UFW the owner of Docker's `DOCKER-USER` chain (a block in `/etc/ufw/after.rules`) and allows each published port with a **route** rule naming the container port. See [Container traffic and UFW](../docker/README.md#container-traffic-and-ufw) for the full design, the container egress allow-list and restart behaviour.
 
 > **Why the SSH port is special.** UFW identifies a rule by its `(port/proto/source)` tuple — **not** by its action. A plain `allow` and a `limit` for the same tuple are the *same rule*; the last one written wins. If `ufw_allowed_ports` emitted an `allow` for the SSH port, it would silently replace the rate-limit (`limit`) rule, disabling brute-force throttling. The whitelist therefore always skips `ssh_port`, leaving the rate-limit task (or knockd, when port knocking is enabled) as the rule's sole owner. To grant an unthrottled trusted client, add a **source-scoped** rule via `ufw_cross_host_rules` — a different tuple that coexists with the LIMIT rule.
 
@@ -62,17 +68,17 @@ flowchart TD
 | `egress_filtering_enabled` | `advanced.yml` | Enable default-deny outbound + whitelist |
 | `firewall_egress_allow` | `advanced.yml` | Outbound allow rules when egress filtering is on |
 | `port_knocking_enabled` | `features.yml` | Skip public SSH rule (knockd role manages SSH access) |
-| `docker_projects` | `features.yml` | Compose projects; `public_ports` and `peer_ports` drive UFW rules |
+| `docker_projects` | `features.yml` | Compose projects; `public_ports` and `peer_ports` drive UFW INPUT rules (published ports get route rules from the docker role) |
 | `firewall_port_whitelist_enabled` | `advanced.yml` | Default `true`. Opens ports listed in `ufw_allowed_ports`. Disabling withholds public access but never widens it (fails closed) |
 | `firewall_peer_restrictions_enabled` | `advanced.yml` | Default `true`. Applies cross-host rules from `docker_projects[].peer_ports` and `ufw_cross_host_rules`. Disabling removes peer access, not exposure |
-| `firewall_port_blocking_enabled` | `advanced.yml` | Default `true`. Applies explicit DENY rules from `ufw_blocked_ports`. Disabling removes the safety net against Docker publishing a blocked port |
-| `firewall_logging_enabled` | `advanced.yml` | Default `true`. Enables UFW logging at `low` level. Disabling removes PSAD/forensic visibility only — does not change what traffic is allowed |
+| `firewall_port_blocking_enabled` | `advanced.yml` | Default `true`. Applies explicit DENY rules from `ufw_blocked_ports` (host services). Container ports in the list get no route rule either way |
+| `firewall_logging_enabled` | `advanced.yml` | Default `true`. Enables UFW logging at `low` level. Disabling removes CrowdSec/forensic visibility only — does not change what traffic is allowed |
 
 ## Egress filtering
 
 With `egress_filtering_enabled: true` the outbound default changes from allow to deny. The role auto-injects rules for DNS, NTP, SMTP, package repositories, and configured service endpoints. **Populate `firewall_egress_allow` before enabling** — missing rules silently break package manager access, DNS resolution, and NTP synchronisation.
 
-An egress block alert is written to `/var/log/ufw-egress-block.log` and emailed daily when unexpected outbound connections are dropped.
+An egress block alert is written to `/var/log/ufw-egress-block.log` and emailed daily when unexpected outbound connections are dropped, from the host (`[UFW BLOCK]`) or from a container (`[UFW DOCKER EGRESS BLOCK]`, the docker role's container allow-list).
 
 ## Bootstrap safety
 
@@ -154,11 +160,11 @@ The measures are applied in the order listed. Expand each to read what it does a
 <details id="explicit-port-blocking">
 <summary><strong>Explicit port blocking</strong></summary>
 
-> **Ports in ufw_blocked_ports receive explicit DENY rules so Docker can never accidentally publish them.**
+> **Ports in ufw_blocked_ports stay closed, for host services and for container ports alike.**
 >
-> Docker manipulates iptables directly to publish container ports, bypassing UFW's rules. A port in `ufw_blocked_ports` gets an explicit `DENY` rule in the UFW `before` chain — evaluated before Docker's NAT rules. This is the correct way to prevent Docker from accidentally opening a port you intend to keep closed, because Docker's iptables rules cannot override rules in the `ufw-before-forward` chain.
+> For services on the host, a port in `ufw_blocked_ports` gets an explicit `DENY` rule (INPUT), so it stays closed even if something later adds an `ALLOW` for it, and `ufw status` shows the intent. Container ports are different: Docker rewrites a published port to the container before filtering, so it crosses `FORWARD`, never `INPUT`, and an INPUT `DENY` cannot touch it. There the list works by omission. The docker role creates no route rule for a blocked host port, and its UFW-owned `DOCKER-USER` chain drops every published port without one (see [Container traffic and UFW](../docker/README.md#container-traffic-and-ufw), including the caveat for two host ports that share a container port).
 >
-> Controlled by `firewall_port_blocking_enabled` (default `true`). Disabling it removes this safety net: a port listed in `ufw_blocked_ports` will no longer get an explicit DENY, so Docker (or a future role) could still publish it with nothing at the UFW level to stop it.
+> Controlled by `firewall_port_blocking_enabled` (default `true`). Disabling it removes the explicit DENY for host services. A blocked container port still gets no route rule.
 
 </details>
 
@@ -174,9 +180,9 @@ The measures are applied in the order listed. Expand each to read what it does a
 <details id="container-egress-restriction">
 <summary><strong>Container egress restriction</strong></summary>
 
-> **Limits what external destinations each Docker container can reach via dedicated iptables rules.**
+> **Limits what external destinations Docker containers can reach, through the UFW-owned DOCKER-USER chain.**
 >
-> Docker containers run with outbound network access by default. The `egress_ports` field on each `docker_projects[]` entry generates rules in the `DOCKER-USER` iptables chain (evaluated before Docker's own NAT rules) that restrict what ports and protocols each project's containers can use. A web application container that only needs to reach a database and an SMTP relay should not be able to initiate connections to arbitrary internet addresses.
+> Docker containers run with outbound network access by default, and their traffic crosses `FORWARD`, so UFW's outbound policy (OUTPUT) does not apply to them. With `egress_filtering_enabled: true`, the `egress_ports` of every `docker_projects[]` entry (plus `process: docker_user` entries) form an allow-list in the docker role's block in `/etc/ufw/after.rules`: new container connections to anything else are logged and dropped, and UFW restores the list at every boot. A web application container that only needs to reach an SMTP relay should not be able to connect to arbitrary internet addresses. Details: [Container egress](../docker/README.md#container-egress-mode-a--mode-b).
 
 </details>
 
@@ -185,9 +191,9 @@ The measures are applied in the order listed. Expand each to read what it does a
 
 > **Records blocked packets to the kernel log so port-scan detection can analyze them.**
 >
-> UFW logging writes a `[UFW BLOCK]` line to the kernel log for every dropped packet. By itself this is just visibility. In combination with PSAD (which reads these lines and scores them for scan patterns), it becomes active port-scan detection. Without UFW logging, PSAD has no data to work with. Logging is set to "low" (only blocked traffic, not allowed traffic) to avoid filling disks during normal operation.
+> UFW logging writes a `[UFW BLOCK]` line to the kernel log for dropped packets (rate-limited to about 3 per minute at `low`). By itself this is just visibility. With the crowdsec role, its `crowdsecurity/iptables` collection reads these lines from `/var/log/kern.log` and bans scanners. Logging is set to "low" (only blocked traffic, not allowed traffic) to avoid filling disks during normal operation. (PSAD used to read these lines too; it was removed because its packet-count thresholds never trigger on rate-limited logging, see the [ids role](../ids/README.md#psad--removed).)
 >
-> Controlled by `firewall_logging_enabled` (default `true`). Disabling it does not change what traffic is allowed or blocked — it only removes the log lines PSAD and incident response depend on for visibility into blocked traffic.
+> Controlled by `firewall_logging_enabled` (default `true`). Disabling it does not change what traffic is allowed or blocked — it only removes the log lines CrowdSec and incident response depend on for visibility into blocked traffic.
 >
 > [Read more 🡽](https://ubuntu.com/server/docs/security-firewall)
 

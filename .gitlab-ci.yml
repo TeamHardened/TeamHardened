@@ -8,7 +8,7 @@
 #   lint.yml           -> lint stage (ansible-lint, yamllint, shellcheck,
 #                                     packer-validate, gitleaks)
 #   config-validate.yml -> validate stage (conflict-check, packer-fmt-check)
-#   molecule.yml       -> test stage (molecule tests for ssh, firewall, mail_relay, ids and gui roles)
+#   molecule.yml       -> test stage (molecule tests for ssh, firewall, mail_relay, ids, gui and docker roles)
 #   security-scan.yml  -> scan stage (trivy CVE scan, collections audit)
 #   packer-build.yml   -> build stage (Linode and Hetzner golden image builds)
 #
@@ -330,6 +330,10 @@ packer-fmt-check:
 #     - The gui scenario covers the Rocky Linux 10 remote desktop
 #       (gnome-remote-desktop): real NLA logins with right/wrong credentials,
 #       TLS, the UFW rule, and the removal path that deletes the secrets.
+#     - The docker scenario runs Docker inside the Debian 13 and Rocky 10
+#       containers and proves UFW owns Docker's DOCKER-USER chain: published
+#       ports need a UFW route rule, blocked ports stay shut, containers reach
+#       only allowed egress ports, across UFW/Docker restarts and boot order.
 #
 # DOCKER IMAGES:
 #   geerlingguy/docker-*-ansible images are purpose-built for Ansible testing
@@ -351,7 +355,7 @@ packer-fmt-check:
 # =============================================================================
 
 # ---------------------------------------------------------------------------
-# Job: molecule tests (ssh, firewall, mail_relay, ids and gui roles)
+# Job: molecule tests (ssh, firewall, mail_relay, ids, gui and docker roles)
 # ---------------------------------------------------------------------------
 molecule:
   stage: test
@@ -369,7 +373,7 @@ molecule:
     - docker:29.8.2-dind
   parallel:
     matrix:
-      - ROLE: [ssh, firewall, mail_relay, ids, gui]
+      - ROLE: [ssh, firewall, mail_relay, ids, gui, docker]
   before_script:
     - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml

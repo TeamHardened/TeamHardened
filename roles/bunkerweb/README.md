@@ -19,7 +19,7 @@ Deploys [BunkerWeb 🡽](https://www.bunkerweb.io/) — an NGINX-based Web Appli
 
 - `container_mode: compose` — the role fails validation if `container_mode` is not `compose`
 - At least one entry in `bunkerweb_server_names` that resolves to this host's public IP
-- Port 80 and 443 open in UFW (added automatically by this role)
+- Ports 80 and 443 reachable through UFW (added automatically by this role). BunkerWeb is a container that publishes host 80 → container 8080 and host 443 → container 8443, and the [docker role](../docker/README.md#container-traffic-and-ufw) hands container traffic to UFW, so the role adds UFW **route** rules for the container ports: `ufw route allow proto tcp to any port 8080` and `… port 8443` (route rules are matched after Docker rewrites the destination, so they name the container port). A plain `ufw allow 80` would not affect a container. If you change the port mapping in `templates/docker-compose.yml.j2` , change `tasks/firewall.yml` too.
 - mail_relay role configured (for Let's Encrypt expiry notifications)
 
 ## Variables

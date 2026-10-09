@@ -16,7 +16,7 @@ Every security-relevant log keeps **52 weekly rotations** (one year; `log_rotate
 | `/var/log/syslog` (Debian/Ubuntu) or `/var/log/messages` (Rocky/Alma, openSUSE) | everything else |
 | `/var/log/kern.log` (all) | `kern` only: UFW firewall drops, OOM kills, hardware errors (also copied to the general log) |
 
-`/var/log/kern.log` exists on every family because CrowdSec's iptables port-scan collection, PSAD and the Wazuh agent all read it. RHEL and openSUSE have no kernel-only log by default, so without this file those detectors would watch a file that never appears.
+`/var/log/kern.log` exists on every family because CrowdSec's iptables port-scan collection and the Wazuh agent read it. RHEL and openSUSE have no kernel-only log by default, so without this file those detectors would watch a file that never appears.
 
 The role **replaces the distribution's own syslog logrotate file** with `templates/logrotate-syslog.conf.j2` (path in `logging_syslog_logrotate_file`, `vars/<family>.yml`). The distribution defaults keep only about four weeks (Debian/Ubuntu rotate `/var/log/syslog` daily and keep 7), far too short for an intrusion discovered months later. After rotating, `syslog-ng-ctl reopen` makes syslog-ng write to the new files (without it, it keeps writing into the renamed `auth.log.1`).
 
@@ -32,7 +32,6 @@ Every playbook run re-applies the file either way. The distribution files also l
 
 | Log path | Produced by |
 |---|---|
-| `/var/log/audit/audit.log` | auditd |
 | `/var/log/security-scan.log` | rkhunter / chkrootkit weekly scan |
 | `/var/log/lynis.log`, `/var/log/lynis-cron.log` | Lynis CIS audit |
 | `/var/log/logwatch.log` | Logwatch daily digest cron |
@@ -40,7 +39,7 @@ Every playbook run re-applies the file either way. The distribution files also l
 | `/var/log/docker-updates.log` | Docker auto-update script |
 | `/var/log/ufw-egress-block.log` | syslog-ng egress drop-in (firewall role) |
 
-Postrotate scripts signal the daemon that keeps each file open (auditd, and syslog-ng for the egress log) so it reopens the new file.
+Postrotate scripts signal the daemon that keeps each file open (syslog-ng for the egress log) so it reopens the new file. `/var/log/audit/audit.log` is deliberately **not** in this file: auditd rotates it itself, by size (see the [auditd role](../auditd/README.md#audit-log-rotation-and-retention)), and two rotators on one file would race.
 
 ### Log rotation ownership
 

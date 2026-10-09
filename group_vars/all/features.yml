@@ -10,13 +10,19 @@
 # -----------------------------------------------------------------------------
 # Docker Compose projects (container_mode: compose)
 #
-# List git-hosted Compose projects to clone and manage. Two optional fields
-# drive automatic UFW rules — docker_projects is the single source of truth
-# for all firewall needs of a Compose project:
+# List git-hosted Compose projects to clone and manage. docker_projects is
+# the single source of truth for all firewall needs of a Compose project:
 #
-#   public_ports     — opened to the public internet (e.g. HTTP 80 / HTTPS 443
-#                      for a web server). Only use for services that genuinely
-#                      need internet-facing access.
+#   (published ports) — every port the compose file publishes on a non-
+#                      loopback address ("8080:80") is allowed automatically
+#                      with a UFW ROUTE rule for its container port (80);
+#                      Docker rewrites the destination before UFW filters it.
+#                      Bind a port to 127.0.0.1 to keep it local, or list its
+#                      host port in ufw_blocked_ports to keep it closed.
+#
+#   public_ports     — host-level INPUT rules, for services that listen on the
+#                      host itself (network_mode: host) and genuinely need
+#                      internet-facing access. Not needed for published ports.
 #
 #   peer_ports       — opened only to peer hosts in this Ansible play, using
 #                      each peer's VPN IP (WireGuard → Tailscale → LAN IP).
@@ -27,11 +33,14 @@
 #                      Each entry: {port, proto (default: tcp), comment}
 #
 #   egress_ports     — outbound connections this project's containers initiate
-#                      to external hosts (written to the DOCKER-USER iptables
-#                      chain). Only takes effect when egress_filtering_enabled:
-#                      true in advanced.yml. Omit or leave [] to inherit the
-#                      global docker_user catch-all from firewall_egress_allow.
-#                      Each entry: {port, proto, dest (default: any), comment}
+#                      to external hosts (the docker role's UFW-owned
+#                      DOCKER-USER allow-list). Only takes effect when
+#                      egress_filtering_enabled: true in advanced.yml. The
+#                      list is shared by all containers (DOCKER-USER sees IP
+#                      addresses, not projects). Include udp+tcp/53 if the
+#                      containers resolve external names.
+#                      Each entry: {port, proto (tcp|udp|any), dest (default:
+#                      any; an IP or CIDR, never a host name), comment}
 #
 # All fields are optional. Omit or leave empty for services that need no new
 # firewall rules (e.g. services reached exclusively via SSH tunnel).

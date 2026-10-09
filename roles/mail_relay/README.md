@@ -298,7 +298,6 @@ When a message finally expires, the bounce notice goes to `from_email` through t
 ### Known limitations
 
 - **Samhain (Debian/Ubuntu)** has its own built-in SMTP client and cannot use `sendmail` . With no SMTP listener to hand its mail to, it tries to deliver directly to the recipient's mail exchanger on port 25, which most providers and cloud networks block. Its events also go to syslog, which the webhook role and remote syslog forward.
-- **psad (Debian/Ubuntu)** sends with `mail -s` . It uses only the `-s` option, which every `mail(1)` implementation agrees on, and the Debian package installs a `mail` command itself.
 - **unattended-upgrades (Debian/Ubuntu)** chooses between `sendmail` and `mail` on its own; both reach Postfix.
 
 ### Bridge updates and package verification

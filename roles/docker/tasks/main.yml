@@ -391,6 +391,20 @@
   when: not (docker_daemon_hardening_enabled | default(true) | bool)
 
 # =============================================================================
+# Container traffic and UFW
+# Docker writes its own iptables rules, and published ports bypass UFW's
+# normal (INPUT) rules. UFW is made the owner of Docker's DOCKER-USER chain
+# so published ports need a UFW route rule and the optional container egress
+# allow-list is enforced — and restored by UFW at every boot. Done before
+# this role starts any container (mode_*.yml), so none runs without these
+# rules; the order relative to dockerd itself does not matter. Details:
+# ufw_docker.yml and roles/docker/README.md ("Container traffic and UFW").
+# =============================================================================
+
+- name: Hand container traffic to UFW (DOCKER-USER block in UFW's after.rules)
+  ansible.builtin.include_tasks: ufw_docker.yml
+
+# =============================================================================
 # Enable Docker and set up groups
 # =============================================================================
 
@@ -471,14 +485,3 @@
 
 - name: "Configure container orchestration mode: {{ container_mode }}"
   ansible.builtin.include_tasks: "mode_{{ container_mode }}.yml"
-
-# Apply DOCKER-USER iptables chain rules for container egress filtering.
-# Must run after dockerd is started (mode_*.yml starts it) so the DOCKER-USER
-# chain exists. Skipped for kubernetes mode — pod egress is managed via
-# NetworkPolicy enforced by the CNI plugin, not the DOCKER-USER chain.
-# Only active when egress_filtering_enabled: true.
-- name: Apply Docker container egress rules (DOCKER-USER chain)
-  ansible.builtin.include_tasks: egress.yml
-  when:
-    - egress_filtering_enabled | bool
-    - container_mode != 'kubernetes'

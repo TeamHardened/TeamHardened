@@ -1,0 +1,85 @@
+---
+# =============================================================================
+# molecule/docker/checks.yml — the traffic checks, repeated after every
+# reload / restart in verify.yml . `phase` names the step for messages.
+# Runs on host A; `peer` / `peer_ip` / `my_ip` are set by verify.yml .
+# =============================================================================
+
+- name: "[{{ phase }}] Read DOCKER-USER and FORWARD"
+  ansible.builtin.shell: |
+    set -o pipefail
+    iptables -S FORWARD | head -n 3
+    echo ---
+    iptables -S DOCKER-USER
+    echo ---
+    ip6tables -S DOCKER-USER
+  args:
+    executable: /bin/bash
+  register: chk_chains
+  changed_when: false
+  # Docker may still be (re)creating its chains right after a restart.
+  retries: 10
+  delay: 2
+  until: chk_chains.rc == 0 and '-A FORWARD -j DOCKER-USER' in chk_chains.stdout
+
+- name: "[{{ phase }}] Assert UFW owns DOCKER-USER (IPv4 and IPv6), exactly once"
+  ansible.builtin.assert:
+    that:
+      # Docker's jump to DOCKER-USER is the first FORWARD rule
+      - (chk_chains.stdout_lines | select('match', '^-A FORWARD') | first) == '-A FORWARD -j DOCKER-USER'
+      - chk_chains.stdout is search('-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN')
+      - chk_chains.stdout is search('-A DOCKER-USER -m conntrack --ctstate DNAT -j ufw-user-forward')
+      - chk_chains.stdout is search('-A DOCKER-USER -m conntrack --ctstate DNAT -j ufw6-user-forward')
+      - chk_chains.stdout is search('-A DOCKER-USER -i br-\+ -j ufw-docker-egress')
+      # no duplicates after reloads / restarts
+      - chk_chains.stdout_lines | select('search', 'ctstate DNAT -j ufw-user-forward') | list | length == 1
+    fail_msg: "{{ chk_chains.stdout_lines }}"
+
+- name: "[{{ phase }}] Published port 8081 is reachable from the peer (route rule for container port 80)"
+  ansible.builtin.command: curl -sS -m 5 http://{{ my_ip }}:8081/
+  delegate_to: "{{ peer }}"
+  register: chk_pub
+  changed_when: false
+  retries: 10
+  delay: 3
+  until: chk_pub.rc == 0 and 'web-ok' in chk_pub.stdout
+
+- name: "[{{ phase }}] Blocked published port 9100 is NOT reachable from the peer"
+  ansible.builtin.command: curl -sS -m 4 http://{{ my_ip }}:9100/
+  delegate_to: "{{ peer }}"
+  register: chk_blocked
+  changed_when: false
+  failed_when: chk_blocked.rc == 0
+
+- name: "[{{ phase }}] Loopback-published port 8090 works from the host itself"
+  ansible.builtin.command: curl -sS -m 5 http://127.0.0.1:8090/
+  register: chk_lo
+  changed_when: false
+  failed_when: "'web-ok' not in chk_lo.stdout"
+
+- name: "[{{ phase }}] Loopback-published port 8090 is NOT reachable from the peer"
+  ansible.builtin.command: curl -sS -m 4 http://{{ my_ip }}:8090/
+  delegate_to: "{{ peer }}"
+  register: chk_lo_peer
+  changed_when: false
+  failed_when: chk_lo_peer.rc == 0
+
+- name: "[{{ phase }}] A container reaches the allowed egress port (peer tcp/4443) and gets the reply"
+  ansible.builtin.command: docker exec webtest-web-1 wget -q -T 5 -O - http://{{ peer_ip }}:4443/
+  register: chk_egress_ok
+  changed_when: false
+  retries: 5
+  delay: 3
+  until: chk_egress_ok.rc == 0 and 'egress-4443' in chk_egress_ok.stdout
+
+- name: "[{{ phase }}] A container cannot reach a port that is not allowed (peer tcp/4444)"
+  ansible.builtin.command: docker exec webtest-web-1 wget -q -T 4 -O - http://{{ peer_ip }}:4444/
+  register: chk_egress_denied
+  changed_when: false
+  failed_when: chk_egress_denied.rc == 0
+
+- name: "[{{ phase }}] The host itself still reaches peer tcp/4444 (host egress rule — proves the drop above is the container filter)"
+  ansible.builtin.command: curl -sS -m 5 http://{{ peer_ip }}:4444/
+  register: chk_host_egress
+  changed_when: false
+  failed_when: "'egress-4444' not in chk_host_egress.stdout"

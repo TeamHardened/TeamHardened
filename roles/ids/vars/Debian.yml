@@ -26,13 +26,6 @@ ids_suricata_bin: /usr/bin/suricata
 ids_suricata_update_bin: /usr/bin/suricata-update
 ids_suricata_available: true
 
-# --- PSAD --------------------------------------------------------------------
-ids_psad_package: psad
-ids_psad_service: psad
-ids_psad_conf_path: /etc/psad/psad.conf
-# psad is in Debian/Ubuntu repos.
-ids_psad_available: true
-
 # --- Samhain -----------------------------------------------------------------
 ids_samhain_package: samhain
 ids_samhain_service: samhain

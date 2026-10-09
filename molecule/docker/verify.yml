@@ -1,0 +1,209 @@
+---
+# =============================================================================
+# molecule/docker/verify.yml — UFW owns DOCKER-USER, on Debian and Rocky
+#
+# The hosts serve each other: each runs small HTTP listeners on tcp/4443
+# (in the containers' egress allow-list) and tcp/4444 (not in it), and each
+# curls the other's published ports. The traffic checks (checks.yml) run
+# once after converge and again after every disruption, one host at a time
+# (serial: 1) so the peer is always stable.
+# =============================================================================
+
+- name: Verify — gather facts and start the peer test listeners
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Create the listener content
+      ansible.builtin.shell: |
+        for p in 4443 4444; do
+          mkdir -p /srv/listen-$p && echo "egress-$p" > /srv/listen-$p/index.html
+        done
+      changed_when: false
+
+    - name: Start HTTP listeners on tcp/4443 and tcp/4444
+      ansible.builtin.command: >-
+        systemd-run --unit=test-listen-{{ item }} --collect
+        python3 -m http.server {{ item }} --directory /srv/listen-{{ item }}
+      loop: [4443, 4444]
+      register: listen
+      changed_when: listen.rc == 0
+      failed_when: listen.rc != 0 and 'already' not in listen.stderr
+
+- name: Verify — packages and legacy persistence
+  hosts: all
+  become: true
+  tasks:
+    - name: Read UFW status
+      ansible.builtin.command: ufw status verbose
+      register: ufw_status
+      changed_when: false
+
+    - name: Assert UFW is active, routed deny, and the route rule for container port 80 exists
+      ansible.builtin.assert:
+        that:
+          - "ufw_status.stdout is search('Status: active')"
+          - ufw_status.stdout is search('deny \(routed\)')
+          - ufw_status.stdout is search('80/tcp\s+ALLOW FWD\s+Anywhere')
+          # no route rule for the blocked service's container port 81
+          - ufw_status.stdout is not search('81/tcp\s+ALLOW FWD')
+        fail_msg: "{{ ufw_status.stdout_lines }}"
+
+    - name: Read package state (Debian)
+      ansible.builtin.command:
+        argv: [dpkg-query, -W, "-f=${Package} ${db:Status-Abbrev}\n", ufw, iptables-persistent, netfilter-persistent]
+      register: deb_pkgs
+      changed_when: false
+      failed_when: deb_pkgs.rc > 1
+      when: ansible_os_family == 'Debian'
+
+    - name: Assert UFW installed and iptables-persistent gone (Debian)
+      ansible.builtin.assert:
+        that:
+          - deb_pkgs.stdout_lines | select('match', 'ufw ii') | list | length == 1
+          - deb_pkgs.stdout_lines | select('match', '(iptables|netfilter)-persistent i') | list | length == 0
+        fail_msg: "{{ deb_pkgs.stdout_lines }}"
+      when: ansible_os_family == 'Debian'
+
+    - name: Read package state and live chains (Rocky)
+      ansible.builtin.shell: |
+        rpm -q iptables-nft-services || true
+        echo ---
+        iptables -S INPUT
+        echo ---
+        iptables -t nat -S DOCKER | head -n 3
+      register: el_state
+      changed_when: false
+      when: ansible_os_family == 'RedHat'
+
+    # Removing the package stopped iptables.service; had its stop action run,
+    # UFW's and Docker's live rules would be gone.
+    - name: Assert iptables-nft-services removed without flushing UFW or Docker (Rocky)
+      ansible.builtin.assert:
+        that:
+          - el_state.stdout is search('not installed')
+          - el_state.stdout is search('-A INPUT -j ufw-before-input')
+          - el_state.stdout is search('-N DOCKER')
+        fail_msg: "{{ el_state.stdout_lines }}"
+      when: ansible_os_family == 'RedHat'
+
+    - name: Assert the managed block is in after.rules and after6.rules
+      ansible.builtin.command: grep -c "ANSIBLE MANAGED BLOCK — docker role" /etc/ufw/after.rules /etc/ufw/after6.rules
+      register: blocks
+      changed_when: false
+      failed_when: blocks.stdout_lines | map('regex_replace', '^.*:', '') | map('int') | list != [2, 2]
+
+- name: Verify — traffic, then survival of reloads and restarts (one host at a time)
+  hosts: all
+  become: true
+  serial: 1
+  vars:
+    peer: "{{ (groups['all'] | difference([inventory_hostname])) | first }}"
+    peer_ip: "{{ hostvars[peer].ansible_default_ipv4.address }}"
+    my_ip: "{{ ansible_default_ipv4.address }}"
+  tasks:
+    - name: Checks after converge
+      ansible.builtin.include_tasks: checks.yml
+      vars:
+        phase: converge
+
+    # The route rule is what opens the port: without it the published port
+    # is dropped by DOCKER-USER.
+    - name: Delete the route rule for container port 80
+      ansible.builtin.command: ufw route delete allow proto tcp to any port 80
+      changed_when: true
+
+    - name: Published port 8081 is NOT reachable without the route rule
+      ansible.builtin.command: curl -sS -m 4 http://{{ my_ip }}:8081/
+      delegate_to: "{{ peer }}"
+      register: no_route
+      changed_when: false
+      failed_when: no_route.rc == 0
+
+    - name: Restore the route rule
+      ansible.builtin.command: >-
+        ufw route allow proto tcp to any port 80
+        comment 'Compose: webtest/web (host port 8081)'
+      changed_when: true
+
+    - name: Checks after restoring the route rule
+      ansible.builtin.include_tasks: checks.yml
+      vars:
+        phase: route rule restored
+
+    - name: ufw reload
+      ansible.builtin.command: ufw reload
+      changed_when: true
+
+    - name: Checks after ufw reload
+      ansible.builtin.include_tasks: checks.yml
+      vars:
+        phase: ufw reload
+
+    - name: Restart Docker
+      ansible.builtin.systemd:
+        name: docker
+        state: restarted
+
+    - name: Checks after systemctl restart docker
+      ansible.builtin.include_tasks: checks.yml
+      vars:
+        phase: restart docker
+
+    - name: Restart UFW
+      ansible.builtin.systemd:
+        name: ufw
+        state: restarted
+
+    - name: Checks after systemctl restart ufw
+      ansible.builtin.include_tasks: checks.yml
+      vars:
+        phase: restart ufw
+
+    # Boot equivalent: empty ruleset, then the services in boot order (UFW
+    # before the network, dockerd after it, then the project unit, which
+    # Requires= docker and is stopped with it), and again with Docker and
+    # the containers up before UFW.
+    - name: Replay a boot — UFW first, then Docker
+      ansible.builtin.shell: |
+        set -e
+        systemctl stop docker.service docker.socket ufw.service
+        nft flush ruleset
+        systemctl reset-failed docker.service docker.socket || true
+        systemctl start ufw.service
+        systemctl start docker.service
+        systemctl start docker-project-webtest.service
+      changed_when: true
+
+    - name: Checks after boot replay (UFW, then Docker)
+      ansible.builtin.include_tasks: checks.yml
+      vars:
+        phase: boot ufw→docker
+
+    - name: Replay a boot — Docker first, then UFW
+      ansible.builtin.shell: |
+        set -e
+        systemctl stop docker.service docker.socket ufw.service
+        nft flush ruleset
+        systemctl reset-failed docker.service docker.socket || true
+        systemctl start docker.service
+        systemctl start docker-project-webtest.service
+        systemctl start ufw.service
+      changed_when: true
+
+    - name: Checks after boot replay (Docker, then UFW)
+      ansible.builtin.include_tasks: checks.yml
+      vars:
+        phase: boot docker→ufw
+
+- name: Verify — after.rules holds exactly one managed block
+  hosts: all
+  become: true
+  tasks:
+    # blockinfile must not append a second copy on re-runs: UFW's own
+    # *filter section plus exactly one managed section.
+    - name: Assert after.rules is still vendor file + one block
+      ansible.builtin.command: grep -c "^\*filter" /etc/ufw/after.rules
+      register: filters
+      changed_when: false
+      failed_when: filters.stdout | int != 2

@@ -2,8 +2,8 @@
 # =============================================================================
 # Role: ids — layered intrusion detection
 #
-# Installs and configures four complementary IDS tools. Each addresses a
-# different attack surface — running all four is defence-in-depth:
+# Installs and configures three complementary IDS tools. Each addresses a
+# different attack surface — running all three is defence-in-depth:
 #
 #   fail2ban  — log-based brute-force protection. Watches auth logs for
 #               repeated failures and inserts temporary iptables REJECT rules
@@ -14,11 +14,6 @@
 #               Open rule set. Detects exploits, malware C2 callbacks, and
 #               reconnaissance tools in real time. Alert only — never blocks.
 #
-#   PSAD      — port-scan detection. Reads iptables DROP log lines and scores
-#               them by scan pattern and volume. Auto-blocks confirmed scanners.
-#               Leverages the firewall's default-deny: every blocked packet is
-#               evidence of a probe.
-#
 #   Samhain   — host-based integrity monitoring. Builds a cryptographic baseline
 #               of system files, then alerts on unexpected changes. Also monitors
 #               login events, SUID/SGID binaries, open ports, and processes.
@@ -27,6 +22,9 @@
 # All tools route email alerts through the mail_relay role (Postfix,
 # `sendmail -t`) to alert_email, batched into digests to avoid alert floods.
 # (Snort was replaced by Suricata: no supported release packages Snort.)
+# (PSAD was removed: behind UFW's rate-limited logging it never saw enough
+#  packets to alert. Port scans are detected by CrowdSec's iptables collection
+#  and Suricata — see psad_removal.yml.)
 # =============================================================================
 
 # NOTE: enablement is gated at the play level (playbook.yml: `when:
@@ -59,6 +57,10 @@
     - { name: snort_enabled, hint: "Snort was replaced by Suricata — use suricata_enabled (default false)." }
     - { name: snort_home_net, hint: "Renamed to suricata_home_net (group_vars/all/features.yml)." }
     - { name: snort_interface, hint: "Renamed to suricata_interface (group_vars/all/advanced.yml)." }
+    - { name: psad_enabled, hint: "PSAD was removed (blind behind UFW's rate-limited logging); port scans are detected by CrowdSec and Suricata." }
+    - { name: psad_auto_block_danger_level, hint: "PSAD was removed; CrowdSec's iptables collection blocks scanners instead." }
+    - { name: psad_email_alert_danger_level, hint: "PSAD was removed; CrowdSec's iptables collection detects scanners instead." }
+    - { name: psad_block_timeout, hint: "PSAD was removed; CrowdSec decisions control block duration instead." }
   loop_control:
     label: "{{ item.name }}"
   when: lookup('ansible.builtin.vars', item.name, default='__unset__') != '__unset__'
@@ -85,26 +87,10 @@
     - suricata_enabled | bool
     - not (ids_suricata_available | bool)
 
-# PSAD availability is distribution-dependent (see vars/*.yml).
-# ids_psad_available is false on RHEL and SUSE where PSAD is not in EPEL/OBS.
-- name: Configure PSAD port-scan detection
-  ansible.builtin.include_tasks: psad.yml
-  when:
-    - psad_enabled | bool
-    - ids_psad_available | bool
-
-- name: Warn that PSAD is unavailable on this distribution
-  ansible.builtin.debug:
-    msg: >-
-      PSAD is not available in the standard package repositories for
-      {{ ansible_distribution }} {{ ansible_distribution_version }}.
-      The psad tasks have been skipped. To enable PSAD manually:
-        1. Build PSAD from source: https://cipherdyne.org/psad/
-        2. Set ids_psad_available: true in roles/ids/vars/{{ ansible_os_family }}.yml.
-        3. Re-run the playbook with --tags ids.
-  when:
-    - psad_enabled | bool
-    - not (ids_psad_available | bool)
+# Remove PSAD from hosts provisioned by an earlier version of this role
+# (no-op elsewhere). Runs regardless of the per-tool toggles.
+- name: Remove PSAD left by earlier versions of this role
+  ansible.builtin.include_tasks: psad_removal.yml
 
 # Samhain availability is distribution-dependent (see vars/*.yml).
 # ids_samhain_available is false on RHEL and SUSE where Samhain is not packaged.
@@ -132,7 +118,6 @@
 # (roles/logging/templates/syslog-ng-remote.conf.j2):
 #   fail2ban  → auth (via /var/log/auth.log / /var/log/secure)
 #   Suricata  → local5 (one JSON line per alert, program "suricata")
-#   PSAD      → daemon facility (daemon.warn/err are forwarded)
 #   Samhain   → local4 (warn and above)
 # No additional syslog configuration is required when the logging role runs.
 - name: Note on remote syslog integration

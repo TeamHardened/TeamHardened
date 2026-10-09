@@ -5,7 +5,7 @@ Installs the Linux Audit daemon, deploys a comprehensive set of hardening rules,
 ## What it does
 
 1. **Installs** `auditd` and the audisp plugins package (package names differ by distribution — see `vars/`).
-2. **Deploys `auditd.conf`** — configures log rotation, maximum log file size, and what to do when disk space is exhausted (`SUSPEND` action keeps the system running rather than halting, while still alerting).
+2. **Deploys `auditd.conf`** — auditd rotates `audit.log` itself by size (about a year of history by default, see [Audit log rotation and retention](#audit-log-rotation-and-retention)), emails a warning when the disk runs low, and suspends logging (rather than halting the host) when it is nearly full.
 3. **Deploys hardening audit rules** (`/etc/audit/rules.d/hardening.rules`) — loaded via `augenrules --load` for a live reload without a full daemon restart.
 4. **Configures audisp-syslog** — forwards all audit events to rsyslog (facility `LOG_LOCAL6`), which the `logging` role optionally forwards off-host over TLS.
 5. **Enables and starts auditd** — using the systemd module (not service) because RHEL-family systemd has special auditd signal handling.
@@ -80,6 +80,32 @@ operational flexibility of a toggle.
 | `auditd_conf_file` | Path to `auditd.conf` |
 | `auditd_rules_file` | Path to the hardening rules file in `rules.d/` |
 | `auditd_has_augenrules` | Whether `augenrules` is available (falls back to `auditctl -R`) |
+
+## Audit log rotation and retention
+
+auditd is the **only** rotator of `/var/log/audit/audit.log` (`max_log_file_action = ROTATE`). There is no logrotate stanza for it: two programs rotating one file race each other (logrotate renames `audit.log.1` while auditd renumbers its files), which loses or overwrites history, and auditd rotates safely between records. Earlier versions also had a logrotate stanza in `/etc/logrotate.d/security`; the role removes it on existing hosts. Old logrotate archives (`audit.log.N.gz`) are left in place as evidence (auditd ignores them), so delete them by hand once you no longer need them.
+
+Rotation is by **size**, so retention in days depends on how many audit records the host produces:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `auditd_max_log_file_mb` | `50` | Size of each file before auditd starts a new one |
+| `auditd_num_logs` | `75` | Files kept, including the active `audit.log` (2–999); the oldest is deleted when a new one starts |
+| `auditd_space_left_mb` | `1024` | Free space (MiB) on the filesystem holding `/var/log/audit` at which auditd emails a warning |
+| `auditd_admin_space_left_mb` | `256` | Free space (MiB) at which auditd **suspends** logging so it cannot fill the disk (must be below `auditd_space_left_mb`) |
+| `auditd_disk_full_action` | `ROTATE` | What auditd does if the disk is completely full anyway |
+
+**Sizing assumption.** 50 MiB × 75 files ≈ 3.7 GiB, which is the playbook's 52-week retention target **if the host writes about 10 MiB of audit records per day**, a typical small server with these rules (every root command is recorded, so cron jobs, timers, the scanning roles and container health checks dominate). auditd does not compress its files, so reserve the whole total on `/var`. To size it for your host, let it run a normal week, then:
+
+```bash
+sudo ls -l --time-style=+%F /var/log/audit/   # file dates show how fast 50 MiB fills up
+# MiB per day = 50 / days per file
+# auditd_num_logs = MiB per day × 365 / auditd_max_log_file_mb   (round up, max 999)
+```
+
+Raising `auditd_num_logs` never deletes anything. Lowering it deletes the oldest files at the next rotation. If the disk cannot hold a year, keep a shorter local window and rely on the remote copy (`audisp-syslog` → [remote syslog](../logging/README.md#remote-syslog-over-tls)).
+
+**Low-disk alerts.** `space_left_action = email` makes auditd pipe a message to `/usr/lib/sendmail`, which is Postfix's local `sendmail` program on every supported distribution. That is not an SMTP connection, so it works with the [mail_relay](../mail_relay/README.md) role's null client even though Postfix listens on no port: the message is queued on disk and relayed, and `root` is redirected to `alert_email`. auditd also writes each warning to syslog, which is forwarded off-host. At `auditd_admin_space_left_mb` auditd stops writing records (an audit gap) until space is freed and `sudo systemctl restart auditd` is run (or the host reboots). That is better than filling the disk to 100 % and breaking databases, updates and logins. The email at `auditd_space_left_mb` is there so you never reach this point.
 
 ## Remote log forwarding
 

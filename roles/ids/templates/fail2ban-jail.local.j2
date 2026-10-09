@@ -164,11 +164,13 @@ filter      = pam-generic
 logpath     = {{ ids_fail2ban_auth_log }}
 
 # =============================================================================
-# [portscan] — port scan detection (disabled — PSAD handles this)
+# [portscan] — port scan detection (disabled by default)
 #
-# PSAD provides superior port-scan detection by correlating iptables DROP log
-# entries. Enable this jail only if the psad role is disabled.
+# Port scans are detected by CrowdSec's crowdsecurity/iptables collection
+# (crowdsec role, reads UFW's drop lines in /var/log/kern.log) and by Suricata
+# when enabled. fail2ban ships no "portscan" filter, so enabling this jail
+# would also need a custom filter.d/portscan.conf matching UFW's
+# "[UFW BLOCK]" lines — prefer CrowdSec.
 # =============================================================================
 [portscan]
-# PSAD handles port-scan detection more accurately.
 enabled     = false

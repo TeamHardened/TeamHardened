@@ -1,0 +1,85 @@
+---
+# =============================================================================
+# molecule/docker/molecule.yml — container traffic and UFW (docker role)
+#
+# Runs Docker inside the test containers ("Docker in Docker") on Debian 13
+# and Rocky Linux 10, converges the firewall and docker roles with container
+# egress filtering on (Mode B) and a Compose project that publishes ports,
+# then proves that UFW owns the DOCKER-USER chain: published ports need a UFW
+# route rule, ufw_blocked_ports really closes a port, a container can reach
+# only the allowed egress port, and all of it survives `ufw reload`, Docker
+# and UFW restarts in either order (a boot replays UFW then Docker). The two
+# hosts act as each other's "internet" for the egress and inbound tests.
+#
+# privileged: true + a private cgroup namespace let systemd run as PID 1 and
+# dockerd manage its own containers (see molecule/firewall/molecule.yml for
+# the cgroup recipe). /var/lib/docker is a tmpfs: Docker's overlay2 storage
+# driver cannot stack on the outer container's overlay filesystem.
+#
+# Needs internet access (Docker CE packages, the busybox image).
+# Run from the project root:
+#   molecule test -s docker
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  - name: docker-debian13
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
+    tmpfs:
+      - /var/lib/docker:rw,exec,size=1g
+
+  - name: docker-rockylinux10
+    image: "geerlingguy/docker-rockylinux10-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /usr/lib/systemd/systemd'
+    tmpfs:
+      - /var/lib/docker:rw,exec,size=1g
+
+provisioner:
+  name: ansible
+  inventory:
+    # Connect as root inside the test containers (the images have no
+    # `ansible` account; see molecule/firewall/molecule.yml).
+    group_vars:
+      all:
+        ansible_user: root
+    host_vars:
+      docker-debian13:
+        ansible_python_interpreter: /usr/bin/python3
+      docker-rockylinux10:
+        ansible_python_interpreter: /usr/bin/python3
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+
+verifier:
+  name: ansible
+
+# No idempotence step (yet). The tasks this scenario is about (the DOCKER-USER
+# block, the UFW reload, the route rules) report no change on a second run,
+# but one older task always does: docker's "Set group ownership on standard
+# project directories" — the git update rewrites .git/FETCH_HEAD on every
+# run, so the recursive mode fix always changes something (REVIEW-FINDINGS.md).
+# Add idempotence back once that is fixed.
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - verify
+    - destroy

@@ -9,9 +9,10 @@ Installs Docker CE, hardens the Docker daemon, and configures the host for one o
 3. Installs Docker CE, CLI, containerd, BuildKit, and the Compose plugin
 4. Installs `container-selinux` on SELinux distros (required for Docker to run under SELinux enforcing mode)
 5. Deploys a hardened `/etc/docker/daemon.json`
-6. Enables and starts the Docker daemon
-7. Creates the `docker-projects` group and adds admin users to the `docker` group
-8. Delegates to a mode-specific sub-task file based on `container_mode`
+6. Hands container traffic to UFW: writes a managed block into `/etc/ufw/after.rules` and `after6.rules` that makes UFW the owner of Docker's `DOCKER-USER` chain (published ports need a UFW route rule; optional container egress allow-list); see [Container traffic and UFW](#container-traffic-and-ufw)
+7. Enables and starts the Docker daemon
+8. Creates the `docker-projects` group and adds admin users to the `docker` group
+9. Delegates to a mode-specific sub-task file based on `container_mode` (in `compose` mode this includes UFW route rules for every published port)
 
 ## Supported distributions
 
@@ -28,7 +29,7 @@ Set `container_mode` in `group_vars/all.yml` or pass it on the command line (`-e
 
 ### `compose` — Standalone Docker Compose host
 
-Clones each project listed in `docker_projects` into `docker_projects_dir`, creates a systemd service per project (`docker-project-<name>.service`), and sets up a periodic auto-update timer (`docker-auto-update.timer`) that pulls new images and rolls back on health-check failure.
+Clones each project listed in `docker_projects` into `docker_projects_dir`, creates a systemd service per project (`docker-project-<name>.service`), and sets up a periodic auto-update timer (`docker-auto-update.timer`) that pulls new images and rolls back on health-check failure. Every port a compose file publishes on a non-loopback address gets a UFW route rule (see [Published ports](#published-ports)).
 
 ### `none` — Docker only
 
@@ -49,7 +50,7 @@ All modes receive these settings:
 | `icc` | `false` (default) | Disables inter-container communication on the default bridge network. Containers that need to communicate must use named networks, which forces explicit network design and limits lateral movement. Controlled by `docker_disable_icc` — see below |
 | `default-ulimits.nofile` | `65536` | Raises the open-file descriptor limit for containers. Databases and web servers routinely exhaust the kernel default of 1024 |
 | `storage-driver` | `overlay2` | Recommended driver for all modern kernels; efficient copy-on-write layering |
-| `iptables` | `true` | Allows Docker to manage its own iptables rules for NAT and port forwarding |
+| `iptables` | `true` (`false` in `kubernetes` mode) | Allows Docker to manage its own iptables rules for NAT and port forwarding. UFW controls what those rules let through (see [Container traffic and UFW](#container-traffic-and-ufw)) |
 
 The three settings marked "(default)" above are individually toggle-able (see
 [Daemon hardening toggles](#daemon-hardening-toggles-all-modes) below) because
@@ -86,7 +87,13 @@ docker_projects:
     compose_file: docker-compose.yml    # Compose file relative to project dir
     update_enabled: true                # Include in auto-update cycle
     rollback_wait_seconds: 30           # Seconds to wait before health check
+    egress_ports:                       # Container egress allow-list (egress_filtering_enabled only)
+      - { port: 443, proto: tcp, dest: any, comment: "HTTPS APIs" }
+    public_ports: []                    # Host INPUT rules — only for network_mode: host services
+    peer_ports: []                      # Source-restricted INPUT rules (firewall role)
 ```
+
+Published ports need no entry here: they are read from the compose file (see [Published ports](#published-ports)).
 
 ### Daemon hardening variables (all modes)
 
@@ -111,6 +118,94 @@ to its own upstream default for it. Disabling any of these does **not** skip
 
 Disabling any of these logs an Ansible warning (🚨 for `no-new-privileges`,
 ⚠️ for the other two) on every run so the relaxed setting isn't forgotten.
+
+## Container traffic and UFW
+
+**UFW decides which published container ports are reachable and, optionally, where containers may connect. Docker does not get to open ports behind the firewall's back.**
+
+### The problem
+
+Docker writes its own iptables rules. Publishing a port (`"8080:80"`) creates a DNAT rule: a packet to host port 8080 is rewritten to `<container IP>:80` *before* the firewall filters it, and then crosses the `FORWARD` chain, not `INPUT`. UFW's ordinary rules (`ufw allow 8080`) live in `INPUT`, so out of the box UFW neither opens nor closes published ports. Every published port is reachable from the internet, whatever `ufw status` says. This is the most common Docker firewall mistake.
+
+### The design
+
+The role follows the [ufw-docker 🡽](https://github.com/chaifeng/ufw-docker) approach. Docker always sends forwarded traffic through a chain reserved for the administrator, `DOCKER-USER`, first, and never flushes it. The role adds a block (between `# BEGIN/END ANSIBLE MANAGED BLOCK — docker role` markers) at the end of `/etc/ufw/after.rules` and `/etc/ufw/after6.rules` that declares and fills `DOCKER-USER`. The rest of each file stays as the package ships it. From then on **UFW owns the chain**: it loads it at boot and on every `ufw reload`, and Docker leaves its contents alone.
+
+```mermaid
+flowchart TD
+    IN["Packet in FORWARD<br/>(after Docker's DNAT)"] --> DU["DOCKER-USER (owned by UFW)"]
+    DU -->|"reply: ESTABLISHED / RELATED"| RET["RETURN → Docker's own chains"]
+    DU -->|"NEW, to a published port (ctstate DNAT)"| UF["ufw-user-forward<br/>(ufw route allow … rules)"]
+    UF -->|"route rule matches container port"| ACC["ACCEPT → container"]
+    UF -->|"no rule"| DENY["[UFW DOCKER BLOCK] log + DROP"]
+    DU -->|"container ↔ container"| RET
+    DU -->|"NEW from a container (in on docker0 / br-*)"| EG{"egress filtering<br/>Mode B?"}
+    EG -->|"no (Mode A)"| RET
+    EG -->|"yes: port in allow-list"| RET
+    EG -->|"yes: not listed"| EDENY["[UFW DOCKER EGRESS BLOCK] log + DROP"]
+```
+
+Changes from upstream ufw-docker, all deliberate:
+
+- **Inbound is matched by conntrack state `DNAT`** ("this is a published port"), not by private destination ranges, so route rules can only open ports Docker actually publishes.
+- **No free pass for private source addresses.** Upstream returns everything from `10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16`, so on a cloud VPC or a LAN any neighbour reaches every published port. Here every client needs a route rule.
+- **No `ACCEPT` for container-to-container traffic.** An `ACCEPT` would bypass Docker's own `icc: false` isolation, so the block returns that traffic to Docker instead.
+- **Optional container egress allow-list** in the same block.
+
+The role must run after the firewall role (UFW installed); it stops with an explanation otherwise. In `kubernetes` mode Docker does not manage iptables (`iptables: false`), so the block is removed and the CNI plugin's NetworkPolicy governs pod traffic.
+
+### Published ports
+
+In `compose` mode the role reads every project's normalised compose file (`docker compose config --format json`) and adds, for each port published on a non-loopback address, a UFW **route** rule for the **container** port:
+
+```bash
+# "8080:80" in the compose file becomes:
+sudo ufw route allow proto tcp from any to any port 80 comment 'Compose: my-app/web (host port 8080)'
+```
+
+Route rules are evaluated after Docker's DNAT, when the packet already carries the container's address and port, so they name the container port (80), never the host port (8080). This follows ufw-docker's documentation. One consequence: a route rule for container port 80 admits *every* published port that maps to a container port 80, on any container.
+
+- **Loopback-bound ports** (`"127.0.0.1:8090:80"`) get no rule and stay unreachable from the network. Processes on the host reach them through `OUTPUT`, which `DOCKER-USER` never sees, so a local reverse proxy or `cloudflared` → `http://localhost:…` keeps working (tested with host egress filtering on).
+- **`ufw_blocked_ports`** (matched on the *host* port and protocol): no route rule is created, so `DOCKER-USER` drops the port. The block is enforced, not just documented. If a blocked host port shares its container port with an allowed one, the role prints a ⚠️ warning, because the allowed port's route rule also admits it. Bind such a port to `127.0.0.1` instead.
+- **Ports Docker picks at random** (`"80"` with no host port) and projects whose compose file cannot be normalised (missing environment variables) get no rule, so they stay closed.
+- Rules for ports later removed from a compose file are **not** deleted automatically: `sudo ufw route delete allow proto tcp to any port <n>` .
+- Upgrading: earlier versions added plain `ufw allow <host port>` INPUT rules ("Compose: …"). They never governed the container and open nothing, so they are left in place (UFW identifies rules by port, so deleting them automatically could remove another role's rule for the same port). Remove them by hand after checking `sudo ufw status numbered`.
+
+Other roles that publish container ports add their own route rules (for example [bunkerweb](../bunkerweb/README.md) for container ports 8080/8443 behind host ports 80/443).
+
+### Container egress (Mode A / Mode B)
+
+Only when `egress_filtering_enabled: true` (`advanced.yml`). The allow-list is built from every `docker_projects[].egress_ports` entry plus every `firewall_egress_allow` entry with `process: docker_user`, and is shared by all containers (`DOCKER-USER` sees IP addresses, not projects).
+
+| Mode | When | Effect |
+|---|---|---|
+| A — allow all | egress filtering off, or any entry has `port: "any"` | Container egress is not restricted (Docker's defaults) |
+| B — allow-list | otherwise | NEW connections from containers (in on `docker0` or `br-*`) are allowed only to the listed `proto`/`port`/`dest`; everything else is logged as `[UFW DOCKER EGRESS BLOCK]` (picked up by the firewall role's egress digest) and dropped. Replies always pass (the `ESTABLISHED,RELATED` rule comes first). |
+
+Entry fields: `port` (number or range `8000:8100`), `proto` (`tcp`, `udp` or `any` for both), `dest` (`any`, or an IP address / CIDR, never a host name), `comment`. Host names are rejected because UFW loads these rules at boot before DNS works, and a name would stop UFW from starting. Containers' DNS lookups also pass through this filter (Docker's embedded resolver forwards them from the container's network), so list `udp`+`tcp`/53 when containers resolve external names.
+
+### Restarts and reboots
+
+Tested on Debian 13 and Rocky Linux 10 (molecule scenario `docker`) and openSUSE Leap 16 (by hand) with Docker 29 and UFW 0.35/0.36:
+
+| Event | What happens to `DOCKER-USER` |
+|---|---|
+| Boot | `ufw.service` starts before the network and creates the chain; dockerd starts later, keeps the contents and puts its jump in front of `FORWARD` |
+| Docker started before UFW | dockerd creates an empty chain; UFW fills it when it starts |
+| `systemctl restart docker` | dockerd rebuilds its own chains and leaves `DOCKER-USER` untouched |
+| `ufw reload` / `systemctl restart ufw` | the `:DOCKER-USER` declaration flushes the chain before refilling it, so rules never pile up; Docker's jump stays |
+| `ufw disable` | published ports become **unreachable** (the chain still drops DNATed traffic and the route rules are unloaded): fail-closed |
+
+No persistence package is involved. Earlier versions saved the chain with `iptables-persistent` (Debian/Ubuntu: `ufw` declares `Breaks: iptables-persistent`, so installing it **removed UFW**), `iptables-nft-services` (RHEL: conflicts with `ufw.service` and flushes all rules when stopped) or a custom restore unit (openSUSE). The [firewall role](../firewall/README.md) removes them from existing hosts without flushing the live rules.
+
+### Verification
+
+```bash
+sudo iptables -S DOCKER-USER                 # the UFW-owned chain (ip6tables -S DOCKER-USER for IPv6)
+sudo ufw status | grep FWD                   # route rules = published container ports allowed
+sudo grep -A3 'BEGIN ANSIBLE MANAGED BLOCK' /etc/ufw/after.rules
+sudo journalctl -k | grep 'UFW DOCKER'       # blocked inbound / container egress attempts
+```
 
 ## ACL note
 

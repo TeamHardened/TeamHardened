@@ -11,10 +11,11 @@
 # Reference: man auditd.conf(5)
 #
 # Variables controlled in group_vars/all.yml:
-#   auditd_max_log_file_mb   — MiB per log file before rotation
-#   auditd_num_logs          — number of rotated files to keep
-#   auditd_space_left_mb     — disk-space threshold that triggers a warning
-#   auditd_disk_full_action  — what to do when the disk is completely full
+#   auditd_max_log_file_mb       — MiB per log file before rotation
+#   auditd_num_logs              — number of log files to keep (retention)
+#   auditd_space_left_mb         — free-space threshold that emails a warning
+#   auditd_admin_space_left_mb   — lower threshold at which logging suspends
+#   auditd_disk_full_action      — what to do when the disk is completely full
 
 # =============================================================================
 # Event source settings
@@ -85,23 +86,40 @@ priority_boost = 4
 # Log rotation
 # =============================================================================
 
+# auditd is the ONLY thing that rotates /var/log/audit/audit.log . There is
+# deliberately no logrotate stanza for it: two rotators on one file fight
+# (logrotate renames audit.log.1 while auditd is also renaming its numbered
+# files, so files are skipped, overwritten or rotated twice), and auditd's
+# own rotation is the one that is safe — it rotates between records, with no
+# window where records go to a renamed file.
+#
+# Retention is SIZE-based: auditd keeps num_logs files of max_log_file MiB
+# each (audit.log plus audit.log.1 … audit.log.<num_logs-1>), deleting the
+# oldest when a new one starts. Days of history = total size / daily volume.
+#
+# Defaults: {{ auditd_max_log_file_mb }} MiB × {{ auditd_num_logs }} files = {{ (auditd_max_log_file_mb | int) * (auditd_num_logs | int) }} MiB of audit history.
+# Sized for the playbook's 52-week retention target on a typical small
+# server, ASSUMING about 10 MiB of audit records per day (this rule set logs
+# every root command, so cron jobs, timers, scans and container health checks
+# dominate). auditd does not compress its files, so plan disk space for the
+# full total. Measure the real rate after a week and adjust
+# auditd_num_logs in group_vars/all/advanced.yml — see roles/auditd/README.md
+# ("Audit log rotation and retention").
+
 # Maximum size in MiB of each individual audit log file before auditd rotates
 # it. When audit.log reaches this size, it is renamed to audit.log.1 and a
-# new audit.log is opened. Keeping files small makes search tools faster and
-# limits how much data is lost if a single file is corrupted.
+# new audit.log is opened. Keeping files moderate makes ausearch faster and
+# limits how much is lost if a single file is corrupted.
 max_log_file = {{ auditd_max_log_file_mb }}
 
-# Number of rotated log files to keep. With 5 files at 50 MiB each, auditd
-# retains up to 250 MiB of audit history before the oldest file is overwritten.
-# The logrotate role (which runs after auditd) also rotates audit logs weekly
-# with 52-week retention — this is a safety net for within-week rotation.
+# Number of log files to keep, including the active audit.log (2–999).
 num_logs = {{ auditd_num_logs }}
 
 # Action when a log file reaches max_log_file:
-#   ROTATE    — rotate immediately (current behaviour matches logrotate's weekly)
+#   ROTATE    — start a new file and delete the oldest beyond num_logs
 #   SUSPEND   — stop writing logs (dangerous: silent audit gap)
 #   SYSLOG    — log a warning via syslog but keep writing (fills disk)
-#   KEEP_LOGS — keep all rotated files indefinitely (fills disk)
+#   KEEP_LOGS — rotate but never delete (unbounded growth — fills disk)
 #
 # ROTATE is the only safe production choice — it bounds disk usage and ensures
 # continuous logging without manual intervention.
@@ -112,9 +130,10 @@ max_log_file_action = ROTATE
 # =============================================================================
 
 # MiB of free space on the audit partition that triggers space_left_action.
-# At this threshold, auditd sends a warning before the disk becomes full.
-# Set slightly above the total size of all audit log files so you have time
-# to react before logging stops.
+# At this threshold auditd emails a warning (and writes a syslog line, which
+# the logging role forwards off-host) while there is still room to react —
+# the disk is usually filling for a reason other than the audit log, whose
+# own size is bounded by max_log_file × num_logs above.
 space_left = {{ auditd_space_left_mb }}
 
 # Action when free space falls below space_left:
@@ -122,9 +141,16 @@ space_left = {{ auditd_space_left_mb }}
 #   SYSLOG — log a warning via syslog (useful if mail is not configured yet).
 #   SUSPEND / HALT — stop logging (dangerous: creates audit gap).
 #
-# "email" makes auditd run /usr/lib/sendmail (Postfix's sendmail command on
-# every supported distribution), and the mail_relay role relays the message
-# to the external SMTP provider configured in group_vars/all/quickstart.yml .
+# "email" makes auditd pipe a complete message (To/From/Subject) to
+# /usr/lib/sendmail — Postfix's sendmail command on every supported
+# distribution. It is a local program, not an SMTP connection, so it works
+# with the mail_relay role's null client, which has no listening port:
+# Postfix queues the message on disk and relays it to the external SMTP
+# provider configured in group_vars/all/quickstart.yml . (On a fresh host
+# auditd starts before the mail_relay role installs Postfix; auditd then
+# only logs "Email option is specified but /usr/lib/sendmail doesn't seem
+# executable" and still starts. It looks the program up again when an alert
+# fires, so alerts work once Postfix is installed.)
 space_left_action = email
 
 # verify_email = yes makes auditd check, at startup, that the domain part of
@@ -138,11 +164,14 @@ verify_email = yes
 # external mailboxes.
 action_mail_acct = root
 
-# admin_space_left is a second, lower threshold (MiB) — a last-resort warning
-# that the disk is critically close to full. At this point auditd should be
-# suspending operations rather than continuing to write and risk filling the
-# disk completely, which would affect other system processes.
-admin_space_left = 50
+# admin_space_left is a second, lower threshold (MiB) — the disk is critically
+# close to full. SUSPEND stops writing audit records (auditd keeps running and
+# logs the reason to syslog) so the audit log cannot push the disk to 100%
+# and break databases, package updates and logins. It creates an audit gap
+# until space is freed and auditd is resumed (`sudo systemctl restart auditd`
+# or a reboot); the email at space_left above is the warning that should
+# prevent ever getting here. Must be lower than space_left.
+admin_space_left = {{ auditd_admin_space_left_mb }}
 admin_space_left_action = SUSPEND
 
 # Action when the audit partition is completely full:

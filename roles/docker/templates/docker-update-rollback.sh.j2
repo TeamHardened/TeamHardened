@@ -457,7 +457,10 @@ update_project() {
 
     done <<< "$services_ordered"
 
-    if [[ "$abort" -eq 0 && "${#updated_services[@]}" -gt 0 ]]; then
+    # Not the usual array-length expansion: its "{" + "#" opens a Jinja2
+    # comment, so this template failed to render. Service names are never
+    # empty strings, so "any element" is the same test as "count > 0".
+    if [[ "$abort" -eq 0 && -n "${updated_services[*]}" ]]; then
         log "  $name fully updated and healthy (services: ${updated_services[*]})"
         local update_ok_msg
         update_ok_msg=$(printf 'Project %s updated successfully and is healthy.\nServices updated: %s\nTime: %s\nServer: %s\nLog: %s\n' \

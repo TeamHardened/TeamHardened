@@ -1,6 +1,6 @@
 # Role: ids
 
-Installs and configures four complementary intrusion detection tools. Each addresses a different attack surface — running them together is defence-in-depth. Controlled by `ids_enabled` in `advanced.yml`; individual tools have their own flags.
+Installs and configures three complementary intrusion detection tools. Each addresses a different attack surface — running them together is defence-in-depth. Controlled by `ids_enabled` in `advanced.yml`; individual tools have their own flags.
 
 ## Tools
 
@@ -20,16 +20,9 @@ Inspects a copy of the traffic on the server's network interface and matches it 
 
 Suricata replaced Snort, which no supported release packages any more (removed from Debian 13 and Ubuntu 26.04, never in EPEL 10 or openSUSE Leap).
 
-### PSAD — port-scan detection
+### PSAD — removed
 
-Reads UFW (Uncomplicated Firewall) `[UFW BLOCK]` log lines (enabled by the `firewall` role's `low` logging level) and scores them by scan pattern and volume. Auto-inserts iptables `DROP` rules for confirmed scanners. Requires no additional packet capture — it works entirely from existing firewall log entries. **Note:** PSAD is Debian/Ubuntu only; skipped with a warning on RHEL and openSUSE.
-
-How it is configured:
-
-- **Only the settings the playbook needs are changed** in the package's own `/etc/psad/psad.conf` (alert address, host name, subject prefix, alert and auto-block danger levels, block timeout, log source). psad refuses to start unless that file defines every one of its ~170 variables, so the file is never replaced wholesale; each edit is checked with `psad -c <file> -D` before it is written. A `psad.conf` left by an earlier version of this role (a full replacement that was missing required variables, so psad never started) is detected and replaced by the package default first.
-- **Log source:** on systemd hosts psad reads kernel messages straight from the journal (`journalctl -f -k`); `IPT_SYSLOG_FILE` points at `/var/log/kern.log` (written by the logging role's syslog-ng) for `psad -A` and as the fallback.
-- **No extra firewall rules.** UFW's own logging supplies the drop lines, so the role adds no `-j LOG` rules and does **not** install `iptables-persistent`: UFW declares `Breaks: iptables-persistent`, so installing it would remove the firewall. psad's start-up firewall check (`ENABLE_FW_LOGGING_CHECK`) is turned off because it does not recognise UFW's logging chains and would mail a false warning on every start.
-- **Mail:** psad sends with `mail -s` (bsd-mailx), which hands the message to `/usr/sbin/sendmail`, i.e. the [mail_relay](../mail_relay/README.md) role's Postfix null client; Postfix rewrites the `root@host` sender to `from_email`. Subjects carry `alert_email_subject_prefix`.
+PSAD (Port Scan Attack Detector) was removed because it is blind behind UFW: UFW's `low` logging is rate-limited to about 3 `[UFW BLOCK]` lines per minute, while psad's danger levels count 1 500–10 000 dropped packets, so no real scan ever reached an alert or block. Port scans are detected by [CrowdSec](../crowdsec/README.md)'s `crowdsecurity/iptables` collection (reads `/var/log/kern.log`; set `crowdsec_enabled: true`, not available on openSUSE), by Suricata when enabled, and brute force by fail2ban. With neither CrowdSec nor Suricata enabled, scans are only blocked by UFW's default deny and recorded as `[UFW BLOCK]` lines. On hosts provisioned by an earlier version, the role flushes psad's blocks, stops it and purges the package (`/var/log/psad` is kept as evidence); a leftover `psad_*` variable triggers a warning.
 
 ### Samhain — host-based integrity monitoring
 
@@ -42,7 +35,7 @@ Builds a cryptographic baseline of system binaries, libraries, boot files and se
 | SSH credential-stuffing and brute-force | fail2ban |
 | Slow/distributed brute-force staying under per-IP thresholds | CrowdSec (separate role, uses heuristics across sources) |
 | Exploit attempts against exposed services, malware C2 callbacks | Suricata |
-| Port scanning as a precursor to targeting | PSAD |
+| Port scanning as a precursor to targeting | CrowdSec (`crowdsecurity/iptables` collection on UFW's drop log, separate role); Suricata scan signatures when enabled |
 | File tampering after a successful intrusion | Samhain |
 | Persistence via modified binaries or config files | Samhain |
 
@@ -53,7 +46,6 @@ Builds a cryptographic baseline of system binaries, libraries, boot files and se
 | fail2ban | `/var/log/fail2ban.log` | `auth` | digest every `fail2ban_digest_interval_minutes` |
 | Suricata | `/var/log/suricata/fast.log`, `eve.json` | `local5`, program `suricata`, one JSON line per alert | digest of priority 1–`suricata_email_max_priority` every `suricata_digest_interval_minutes` |
 | Suricata rule updates | journal of `suricata-rules-update` | `daemon` (`err` on failure) | on failure |
-| PSAD | `/var/log/psad/` | `daemon` (`daemon.warn`, `daemon.err`) | PSAD's own |
 | Samhain | `/var/log/samhain/samhain.log` (signed) | `local4` (warn and above) | digest of severity ≥ `samhain_email_severity` every `samhain_digest_interval_minutes` |
 
 All email goes through `/usr/sbin/sendmail -t -i` to the [mail_relay](../mail_relay/README.md) role's Postfix. The webhook role (when enabled) sends one aggregated chat notification per grouping window for Suricata alerts at the email priority threshold, and one per failed rule update.
@@ -66,7 +58,7 @@ All email goes through `/usr/sbin/sendmail -t -i` to the [mail_relay](../mail_re
 
 Suricata reads a **copy** of each packet through `AF_PACKET` on the default-route interface (or `suricata_interface`). It never sits in the forwarding path: a bad rule, an overload or a crash can only cost alerts, never connectivity.
 
-An inline IPS (NFQUEUE or AF_PACKET copy-mode `ips`) would *drop* packets matching `drop` rules. One false positive there can cut off legitimate traffic — including the SSH session you would need to fix it — and an overloaded IPS adds latency to every connection. Blocking on this host is left to fail2ban, CrowdSec and PSAD, which act on narrower, well-understood evidence. Switching to IPS mode is deliberately not offered by this role.
+An inline IPS (NFQUEUE or AF_PACKET copy-mode `ips`) would *drop* packets matching `drop` rules. One false positive there can cut off legitimate traffic — including the SSH session you would need to fix it — and an overloaded IPS adds latency to every connection. Blocking on this host is left to fail2ban and CrowdSec, which act on narrower, well-understood evidence. Switching to IPS mode is deliberately not offered by this role.
 
 ### HOME_NET and interface
 
@@ -146,13 +138,12 @@ Find the rule ID in the digest (`[1:<sid>:<rev>]`) and add it to `suricata_disab
 | `suricata_email_max_priority` | Mail (and webhook) alerts with rule priority 1..N (default: `2`) |
 | `suricata_digest_interval_minutes` | Suricata digest interval (default: `15`) |
 | `suricata_disabled_sids` | Rule IDs kept disabled across updates (default: `[]`) |
-| `psad_enabled` | Enable PSAD port-scan detection (default: `true`) |
 | `samhain_enabled` | Enable Samhain host integrity monitoring (default: `true`) |
 | `samhain_email_alerts` | Email the Samhain digest through the mail relay (default: `true`; `false` = log only). Samhain's built-in mailer is always off. |
 | `samhain_email_severity` | Lowest Samhain severity **name** that is emailed (default: `crit`) |
 | `samhain_digest_interval_minutes` | Samhain digest interval (default: `15`) |
 
-All variables are defined in `group_vars/all/` (quickstart, features, or advanced). Retired variables (`snort_enabled`, `snort_home_net`, `snort_interface`) trigger a warning if still set.
+All variables are defined in `group_vars/all/` (quickstart, features, or advanced). Retired variables (`snort_enabled`, `snort_home_net`, `snort_interface`, and the `psad_*` settings) trigger a warning if still set.
 
 ## Distribution availability
 
@@ -160,7 +151,6 @@ All variables are defined in `group_vars/all/` (quickstart, features, or advance
 |---|---|---|---|
 | fail2ban | yes | yes (EPEL) | yes |
 | Suricata | yes — Debian main 7.0.x, Ubuntu universe 8.0.x | yes — EPEL 10, 8.0.x | no (warn + skip) |
-| PSAD | yes | no (warn + skip) | no (warn + skip) |
 | Samhain | yes | no (warn + skip) | no (warn + skip) |
 
 EPEL is enabled with the `epel-release` package from the distribution's signed extras repository; dnf verifies EPEL packages against the EPEL GPG key it installs.
@@ -185,9 +175,6 @@ sudo tail /var/log/suricata/fast.log
 sudo journalctl -u suricata-rules-update -n 20
 # Harmless test alert (ET rule 2100498, "GPL ATTACK_RESPONSE id check returned root"):
 curl -s http://testmynids.org/uid/index.html
-
-# PSAD — show scan detection status and top scanners
-sudo psad --Status
 
 # Samhain — daemon state, recent events, verify the signed log
 sudo systemctl status samhain
@@ -223,11 +210,3 @@ fail2ban and CrowdSec detect attacks by looking at logs — they see the result 
 Attackers who gain root typically replace binaries, add accounts or loosen authentication so they can come back. Samhain checksums these files and reports any change hourly, by syslog (forwarded off-host before an attacker can erase it) and by email digest through the mail relay.
 
 [Read more 🡽](https://la-samhna.de/samhain/)
-
-### PSAD port-scan detection and auto-blocking
-
-**Reads UFW drop logs and automatically blocks IPs that are actively scanning for open ports.**
-
-Port scanning is typically the first step in a targeted attack — the attacker probes which services are running before choosing an exploit. PSAD reads the `[UFW BLOCK]` entries that the firewall writes for every dropped packet, scores them by pattern and volume (distributed scans, specific dangerous port combinations), and automatically inserts iptables `DROP` rules for confirmed scanners. This works entirely from existing firewall logs — no additional packet capture overhead.
-
-[Read more 🡽](https://www.cipherdyne.org/psad/)

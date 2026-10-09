@@ -1141,7 +1141,7 @@
       when: crowdsec_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 16. IDS — fail2ban, Suricata (opt-in), PSAD, Samhain. Complementary
+    # 16. IDS — fail2ban, Suricata (opt-in), Samhain. Complementary
     #    layers of intrusion detection. All alert via the mail relay. Skipped when
     #    ids_enabled: false. Enabled by default.
     # -------------------------------------------------------------------------

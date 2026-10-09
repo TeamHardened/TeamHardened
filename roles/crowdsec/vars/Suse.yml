@@ -3,7 +3,7 @@
 #
 # CrowdSec does not provide an official zypper/OBS repository for openSUSE.
 # crowdsec_available: false causes tasks/main.yml to emit a warning and skip
-# installation, consistent with how roles/ids handles Suricata/PSAD/Samhain on
+# installation, consistent with how roles/ids handles Suricata/Samhain on
 # distributions where they are not packaged.
 
 crowdsec_available: false

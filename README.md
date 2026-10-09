@@ -342,7 +342,7 @@ If you are new to server administration or security, this section introduces the
 >
 > **Monitoring** detects threats as they happen; **audit trails** record what happened for post-incident investigation; **accountability** ties every action to a specific person. All three must be in place *before* an incident — you cannot retroactively create logs for events that were never recorded.
 >
-> - **Real-time monitoring:** [Falco](roles/falco/README.md#falco-ebpf-runtime-monitoring) watches system calls for post-exploitation behaviour, [fail2ban](roles/ids/README.md#fail2ban-ssh-brute-force-banning) and [CrowdSec](roles/crowdsec/README.md#crowdsec-collaborative-ids-with-firewall-bouncer) ban attacking IPs, [PSAD](roles/ids/README.md#psad-port-scan-detection-and-auto-blocking) blocks port scanners, [AIDE](roles/security_scanning/README.md#aide-cryptographic-file-integrity-monitoring) alerts on unexpected file changes, [Wazuh](roles/wazuh_agent/README.md#wazuh-hids-agent-enrollment) correlates events across hosts, and [webhook alerts](roles/webhook/README.md#webhook-alerts-to-slack-discord-or-mattermost) deliver critical events to team chat.
+> - **Real-time monitoring:** [Falco](roles/falco/README.md#falco-ebpf-runtime-monitoring) watches system calls for post-exploitation behaviour, [fail2ban](roles/ids/README.md#fail2ban-ssh-brute-force-banning) and [CrowdSec](roles/crowdsec/README.md#crowdsec-collaborative-ids-with-firewall-bouncer) ban attacking IPs, [AIDE](roles/security_scanning/README.md#aide-cryptographic-file-integrity-monitoring) alerts on unexpected file changes, [Wazuh](roles/wazuh_agent/README.md#wazuh-hids-agent-enrollment) correlates events across hosts, and [webhook alerts](roles/webhook/README.md#webhook-alerts-to-slack-discord-or-mattermost) deliver critical events to team chat.
 > - **Audit trails:** kernel-level [audit logging](#audit-logging) records identity file changes, privilege escalation, root commands, SSH access, cron changes, and kernel module loading — records a compromised application cannot suppress. [Audit rule immutability](roles/auditd/README.md#audit-rule-immutability--e-2) and [one year of local retention](roles/logging/README.md#one-year-of-local-log-retention) keep the trail intact.
 > - **Accountability:** shared accounts destroy it. [Named admin accounts](roles/users/README.md#named-admin-accounts-with-fixed-uids), [root login disabled](roles/ssh/README.md#root-login-disabled), and [SSH key fingerprints in logs](roles/ssh/README.md#verbose-ssh-logging-with-key-fingerprints) ensure every action traces to a specific human.
 > - **Off-host forwarding:** [remote syslog over TLS](roles/logging/README.md#remote-syslog-over-tls) and [Wazuh log forwarding](roles/wazuh_agent/README.md#centralized-authentication-and-audit-log-forwarding) keep independent copies — logs that only exist on the compromised host are logs the attacker controls.
@@ -468,13 +468,12 @@ The [auditd](roles/auditd/README.md) role records security-relevant events at th
 
 ### Intrusion detection
 
-The [crowdsec](roles/crowdsec/README.md) role provides behavioural attack detection backed by community threat intelligence, and the [ids](roles/ids/README.md) role adds complementary detectors (fail2ban brute-force banning, Samhain file integrity monitoring, PSAD port-scan blocking and, opt-in, Suricata network intrusion detection).
+The [crowdsec](roles/crowdsec/README.md) role provides behavioural attack detection backed by community threat intelligence, and the [ids](roles/ids/README.md) role adds complementary detectors (fail2ban brute-force banning, Samhain file integrity monitoring and, opt-in, Suricata network intrusion detection).
 
 ☐ [CrowdSec collaborative IDS with firewall bouncer](roles/crowdsec/README.md#crowdsec-collaborative-ids-with-firewall-bouncer)<br>
 ☑ [fail2ban SSH brute-force banning](roles/ids/README.md#fail2ban-ssh-brute-force-banning)<br>
 ☐ [Suricata network intrusion detection](roles/ids/README.md#suricata-network-intrusion-detection) — passive IDS with daily, validated Emerging Threats rule updates (opt-in)<br>
-☑ [Samhain host integrity monitoring](roles/ids/README.md#samhain-host-integrity-monitoring)<br>
-☑ [PSAD port-scan detection and auto-blocking](roles/ids/README.md#psad-port-scan-detection-and-auto-blocking)
+☑ [Samhain host integrity monitoring](roles/ids/README.md#samhain-host-integrity-monitoring)
 
 ### Runtime security
 

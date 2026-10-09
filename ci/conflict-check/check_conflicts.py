@@ -218,8 +218,8 @@ RULES = [
     # SEC001 — IDS disabled
     #
     # ids_enabled: false skips fail2ban (brute-force banning), Suricata
-    # (network IDS, opt-in), PSAD (port-scan detection), and Samhain (file
-    # integrity monitoring). All four layers are disabled simultaneously. A server without these tools
+    # (network IDS, opt-in), and Samhain (file
+    # integrity monitoring). All three layers are disabled simultaneously. A server without these tools
     # cannot detect or respond to active attacks in progress.
     # -------------------------------------------------------------------------
     {
@@ -228,7 +228,7 @@ RULES = [
         "check": lambda v: not v.get("ids_enabled", True),
         "message": "ids_enabled: false — intrusion detection is off",
         "remediation": (
-            "fail2ban, Suricata, PSAD, and Samhain are disabled. Recommended for "
+            "fail2ban, Suricata and Samhain are disabled. Recommended for "
             "production servers. Enable ids_enabled: true in features.yml."
         ),
     },

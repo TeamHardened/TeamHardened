@@ -7,8 +7,6 @@
 # below (as role parameters, which take precedence over vars_files).
 #
 #   suricata_enabled: true — opt-in in production, the point of this test
-#   psad_enabled: true     — the shipped default; PSAD installs on
-#                            Debian/Ubuntu only (skipped with a warning on Rocky)
 #   alert_email etc.       — playbook.yml derives these from admin_users in
 #                            pre_tasks, which molecule does not run
 # =============================================================================
@@ -31,6 +29,5 @@
         ids_enabled: true
         fail2ban_enabled: true
         suricata_enabled: true
-        psad_enabled: true
         samhain_enabled: true
         syslog_remote_host: ""

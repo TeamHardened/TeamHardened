@@ -14,6 +14,25 @@
 # be overwritten on the next playbook run.
 # =============================================================================
 
+# Catch impossible rotation/disk settings before auditd sees them. auditd
+# only warns about most of these and then behaves unexpectedly (e.g. with
+# num_logs < 2 it never rotates, so audit.log grows until the disk fills).
+- name: Validate auditd rotation and disk-space settings
+  ansible.builtin.assert:
+    that:
+      - auditd_max_log_file_mb | int >= 1
+      - auditd_num_logs | int >= 2
+      - auditd_num_logs | int <= 999
+      - auditd_space_left_mb | int > auditd_admin_space_left_mb | int
+      - auditd_admin_space_left_mb | int >= 1
+    fail_msg: >-
+      Invalid auditd settings in group_vars/all/advanced.yml:
+      auditd_max_log_file_mb={{ auditd_max_log_file_mb }} (must be ≥ 1),
+      auditd_num_logs={{ auditd_num_logs }} (must be 2–999),
+      auditd_space_left_mb={{ auditd_space_left_mb }} must be greater than
+      auditd_admin_space_left_mb={{ auditd_admin_space_left_mb }} (≥ 1).
+    quiet: true
+
 # Deploy the auditd daemon configuration file.
 # Mode 0640 (owner root, group root, world-no-access) matches the default
 # permission that the auditd package sets. The file contains paths and
@@ -214,3 +233,24 @@
       you read this message, confirm that was intentional and time-boxed,
       then re-enable it.
   when: not (auditd_immutable_enabled | default(true) | bool)
+
+# -----------------------------------------------------------------------------
+# audit.log is rotated by auditd only (max_log_file_action = ROTATE).
+# Earlier versions of the playbook ALSO rotated it with logrotate (a stanza in
+# /etc/logrotate.d/security, written by the logging role). Two rotators on one
+# file race each other and can skip or overwrite rotated files, so remove that
+# stanza on existing hosts. The logging role's template no longer contains it,
+# so this is a no-op once the logging role has run; it is here so that
+# `--tags auditd` alone also fixes an existing host.
+# -----------------------------------------------------------------------------
+- name: Remove the old logrotate stanza for audit.log (auditd rotates it itself)
+  ansible.builtin.replace:
+    path: /etc/logrotate.d/security
+    # The stanza the logging role used to write, plus its comment header.
+    regexp: '(?ms)^# -+\n# auditd kernel audit log\n.*?^/var/log/audit/audit\.log \{.*?^\}\n\n?'
+    replace: ""
+  failed_when: false # the file does not exist when the logging role never ran
+
+# Old logrotate archives (audit.log.N.gz) are left in place on purpose: they
+# are audit evidence. auditd ignores .gz files, so they are no longer
+# rotated — delete them by hand once they are older than you need to keep.

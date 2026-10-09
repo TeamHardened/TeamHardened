@@ -46,7 +46,7 @@
     postrotate
         # Make syslog-ng close the renamed files and open new ones. Without
         # this it keeps writing into the rotated copy (auth.log.1) and the new
-        # auth.log stays empty — fail2ban, CrowdSec and PSAD would then watch
+        # auth.log stays empty — fail2ban and CrowdSec would then watch
         # a file that never changes. `syslog-ng-ctl reopen` only reopens
         # files; SIGHUP (fallback) reloads the whole configuration. No
         # `|| true`: if syslog-ng cannot be reached, logging is broken and

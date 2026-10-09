@@ -27,8 +27,11 @@ filter f_ufw_egress_block {
     # Match iptables LOG entries written by UFW's default-deny outbound policy.
     # UFW logs at the kern facility. The [UFW BLOCK] tag is injected by UFW's
     # iptables LOG rule prefix. Outbound blocks have IN= empty and OUT= non-empty.
+    # [UFW DOCKER EGRESS BLOCK] is the docker role's container egress
+    # allow-list (DOCKER-USER, egress Mode B): a container tried to connect
+    # somewhere that is not allowed. Those lines have IN=<docker bridge>.
     facility(kern) and
-    message("[UFW BLOCK]") and
+    (message("[UFW BLOCK]") or message("[UFW DOCKER EGRESS BLOCK]")) and
     match("OUT=[^ ]" value("MESSAGE") type("pcre"));
 };
 

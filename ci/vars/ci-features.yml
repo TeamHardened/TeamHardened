@@ -36,7 +36,7 @@ backup_enabled: false
 # Disable webhook alerting — requires real webhook URLs
 webhook_enabled: false
 
-# Disable IDS (fail2ban, Suricata, PSAD, Samhain) — these work in CI but are
+# Disable IDS (fail2ban, Suricata, Samhain) — these work in CI but are
 # excluded from the bootstrap-only scenario to keep test scope minimal
 ids_enabled: false
 

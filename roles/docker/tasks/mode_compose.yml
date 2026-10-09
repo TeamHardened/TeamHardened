@@ -7,7 +7,8 @@
 #   1. Clones project repos and sets shared directory ownership (project_repos.yml)
 #   2. Deploys auto-update + rollback script and per-project systemd services
 #      (compose_project_services.yml)
-#   3. Discovers published ports from each compose file and opens them in UFW
+#   3. Discovers published ports from each compose file and allows them with
+#      UFW route rules (container traffic is handed to UFW — ufw_docker.yml)
 #
 # If docker_projects is empty, only the shared directory and auto-update
 # infrastructure are created. Projects can be added later by updating
@@ -21,41 +22,51 @@
   ansible.builtin.include_tasks: compose_project_services.yml
 
 # =============================================================================
-# Firewall: discover published ports from compose files and open them in UFW
+# Firewall: discover published ports from compose files and allow them in UFW
 #
-# BACKGROUND — Docker and UFW interact in a non-obvious way:
-#   Docker modifies iptables directly (iptables: true in daemon.json). For
-#   published ports, Docker inserts DNAT rules in the DOCKER chain that bypass
-#   UFW's INPUT chain, so ports are reachable without an explicit UFW rule.
+# BACKGROUND — how published ports reach a container:
+#   A published port ("8080:80") is a DNAT rule written by Docker: the packet
+#   to host port 8080 is rewritten to <container IP>:80 and then travels the
+#   FORWARD chain, never INPUT — so ordinary `ufw allow 8080` rules (INPUT)
+#   neither open nor close it. This role makes UFW the owner of Docker's
+#   DOCKER-USER chain (ufw_docker.yml): every NEW connection to a published
+#   port is handed to UFW's route rules and dropped unless one allows it.
 #
-# WHY ADD UFW RULES ANYWAY:
-#   1. Auditability — `ufw status` shows intended exposure. Without these
-#      rules, an operator sees a port reachable from outside but no entry in
-#      the firewall, which looks like a misconfiguration or a breach.
-#   2. Defence in depth — if Docker stops or its iptables rules are flushed
-#      (kernel update, `iptables -F`), UFW continues to enforce the policy.
+# WHAT IS CREATED:
+#   For each published port, a UFW ROUTE rule for the CONTAINER port:
+#     ufw route allow proto tcp from any to any port 80
+#   Route rules are evaluated after Docker's DNAT, when the packet already
+#   carries the container's address and port, so they must name the
+#   container port (80), not the host port (8080). Consequence: a route rule
+#   for container port 80 admits every published port that maps to a
+#   container port 80 (see the ufw_blocked_ports warning below).
+#
+# WHAT IS SKIPPED:
+#   - ports with no `published` value (container-only, or an ephemeral host
+#     port Docker picks at random — those stay blocked by DOCKER-USER)
+#   - ports bound to 127.0.0.1 or ::1 (deliberately loopback-only; host
+#     processes reach them through OUTPUT, which DOCKER-USER never sees)
+#   - ports listed in ufw_blocked_ports (matched on HOST port + protocol):
+#     with no route rule, DOCKER-USER drops them — the block is enforced,
+#     not just documented
 #
 # HOW PORT DISCOVERY WORKS:
 #   `docker compose config --format json` normalises the compose file — it
 #   resolves environment variables, override files, and all port string formats
 #   (short "8080:80/tcp", long dict, ranges) into a consistent JSON structure
-#   where every port is a dict with `published`, `protocol`, and `host_ip`.
-#   We filter out:
-#     - ports with no `published` value (container-only, not on the host network)
-#     - ports bound to 127.0.0.1 or ::1 (deliberately loopback-only)
-#   Everything else is intended to be reachable from outside and gets a UFW rule.
+#   where every port is a dict with `published`, `target`, `protocol` and
+#   `host_ip`.
 #
 # If a compose file references env vars that are not present on the server,
 # the config command exits non-zero. Those projects are skipped with a warning
 # rather than failing the playbook — the operator can re-run --tags docker
-# after the env vars are in place.
+# after the env vars are in place. Until then their ports stay closed.
 #
 # Requires Docker Compose plugin v2.17+ for `--format json` support.
 # All target distros receive Docker CE 25+ which bundles Compose v2.24+.
 # =============================================================================
 
 # Step 1: Normalise each compose file into JSON.
-# --format json was added in Compose v2.17 and is reliable on Docker CE 25+.
 # failed_when: false lets projects with missing env vars be skipped rather
 # than aborting the entire playbook run.
 - name: Normalise compose files to JSON (discover published ports)
@@ -78,8 +89,8 @@
   ansible.builtin.debug:
     msg: >-
       Could not normalise compose file for project '{{ item.item.name }}'
-      (exit {{ item.rc }}). Its ports will not be opened in UFW.
-      Fix any missing environment variables, then re-run --tags docker.
+      (exit {{ item.rc }}). Its published ports get no UFW route rule and stay
+      unreachable. Fix any missing environment variables, then re-run --tags docker.
   loop: "{{ docker_compose_configs.results | default([]) }}"
   loop_control:
     label: "{{ item.item.name }}"
@@ -90,12 +101,13 @@
 # Step 2: Extract published ports from every successfully-normalised config.
 # The normalised JSON has services[name].ports as a list of dicts:
 #   { published: "8080", target: 80, protocol: "tcp", host_ip: "", mode: "ingress" }
-# published is the host-side port; host_ip is empty for 0.0.0.0 (all interfaces).
-# We skip ports with no published value (container-internal only) and ports
-# explicitly bound to the loopback address (intentionally not public).
+# published is the host-side port, target the container port; host_ip is
+# empty for 0.0.0.0 (all interfaces). Every published, non-loopback port is
+# collected with a `blocked` flag (ufw_blocked_ports, matched on host port
+# AND protocol so blocking 9000/tcp does not suppress 9000/udp).
 - name: Extract published ports from normalised compose configs
   ansible.builtin.set_fact:
-    docker_compose_published_ports: >-
+    docker_compose_ports_all: >-
       {%- set _blocked = ufw_blocked_ports | default([]) -%}
       {%- set ns = namespace(ports=[]) -%}
       {%- for result in docker_compose_configs.results | default([]) -%}
@@ -104,21 +116,17 @@
           {%- for svc_name, svc in (config.services | default({})).items() -%}
             {%- for port in (svc.ports | default([])) -%}
               {%- set published = port.published | default('') | string -%}
+              {%- set target    = port.target    | default('') | string -%}
               {%- set host_ip   = port.host_ip   | default('') -%}
               {%- set proto     = port.protocol  | default('tcp') -%}
-              {%- set _is_blocked = _blocked | selectattr('port', 'equalto', published)
-                                             | selectattr('proto', 'equalto', proto)
-                                             | list | length > 0 -%}
-              {# Skip loopback-only ports (deliberately not reachable from outside)
-                 and ports explicitly listed in ufw_blocked_ports. The blocked check
-                 matches on both port number and protocol so that, e.g., blocking
-                 9000/tcp does not accidentally suppress 9000/udp. #}
-              {%- if published != ''
-                  and host_ip not in ['127.0.0.1', '::1']
-                  and not _is_blocked -%}
+              {%- if published != '' and target != '' and host_ip not in ['127.0.0.1', '::1'] -%}
                 {%- set _ = ns.ports.append({
                   'port':    published,
+                  'target':  target,
                   'proto':   proto,
+                  'blocked': _blocked | selectattr('port', 'equalto', published)
+                                      | selectattr('proto', 'equalto', proto)
+                                      | list | length > 0,
                   'comment': result.item.name ~ '/' ~ svc_name
                 }) -%}
               {%- endif -%}
@@ -127,20 +135,58 @@
         {%- endif -%}
       {%- endfor -%}
       {{ ns.ports }}
+    docker_compose_published_ports: []
   when: docker_projects | length > 0
 
-# Step 3: Open a UFW rule for each discovered port.
-# community.general.ufw is idempotent — applying the same rule twice is a no-op.
-# The comment ties each rule back to the project/service that publishes the port,
-# making `ufw status` output self-documenting.
-- name: Open UFW for ports discovered in compose files
-  community.general.ufw:
-    rule: allow
-    port: "{{ item.port | string }}"
-    proto: "{{ item.proto }}"
-    comment: "Compose: {{ item.comment }}"
-    state: enabled
-  loop: "{{ docker_compose_published_ports | default([]) }}"
+- name: Select the published ports to allow (not in ufw_blocked_ports)
+  ansible.builtin.set_fact:
+    docker_compose_published_ports: "{{ docker_compose_ports_all | rejectattr('blocked') | list }}"
+  when: docker_projects | length > 0
+
+# A route rule matches the CONTAINER port, so if a blocked host port and an
+# allowed host port both map to the same container port/protocol, the
+# allowed one's route rule also admits the blocked one. Say so loudly
+# instead of silently leaving the "blocked" port open.
+- name: Warn when a blocked published port shares its container port with an allowed one
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: host port {{ item.port }}/{{ item.proto }} ({{ item.comment }})
+      is in ufw_blocked_ports, but another published port also maps to
+      container port {{ item.target }}/{{ item.proto }}, and UFW route rules
+      match the container port. The route rule for that port therefore ALSO
+      lets traffic to host port {{ item.port }} through. Bind the blocked port
+      to 127.0.0.1 in the compose file (or change its container port) to
+      really close it.
+  loop: >-
+    {{ docker_compose_ports_all | default([]) | selectattr('blocked')
+       | selectattr('target', 'in', docker_compose_published_ports | map(attribute='target') | list)
+       | list }}
   loop_control:
     label: "{{ item.comment }}:{{ item.port }}"
+  when: docker_projects | length > 0
+
+# Step 3: Allow each discovered port with a UFW route rule for its container
+# port. community.general.ufw is idempotent. The comment ties each rule to
+# the project/service and host port, so `ufw status` stays self-documenting.
+# Rules for ports removed from a compose file are NOT deleted automatically;
+# remove them with `sudo ufw route delete allow proto <p> to any port <n>`.
+- name: Allow published compose ports with UFW route rules (container port)
+  community.general.ufw:
+    rule: allow
+    route: true
+    proto: "{{ item.proto }}"
+    to_port: "{{ item.target | string }}"
+    comment: "Compose: {{ item.comment }} (host port {{ item.port }})"
+  loop: "{{ docker_compose_published_ports | default([]) }}"
+  loop_control:
+    label: "{{ item.comment }}:{{ item.port }}->{{ item.target }}/{{ item.proto }}"
   when: docker_compose_published_ports | default([]) | length > 0
+
+# Upgrade path: earlier versions added a plain INPUT rule
+# (`ufw allow <host port>`, comment "Compose: ...") for each published port.
+# It is left in place on purpose: it never governed the container (Docker's
+# DNAT happens before INPUT), so it opens nothing, and deleting it
+# automatically could remove a rule another role owns for the same port —
+# UFW identifies rules by port/proto, not by comment or action (deleting
+# "allow 22/tcp" would delete SSH's rate-limit rule). Remove stale ones by
+# hand after checking `sudo ufw status numbered`.

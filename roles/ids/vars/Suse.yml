@@ -25,15 +25,6 @@ ids_suricata_bin: /usr/sbin/suricata
 ids_suricata_update_bin: /usr/bin/suricata-update
 ids_suricata_available: false # Not in openSUSE Leap 16.0
 
-# --- PSAD --------------------------------------------------------------------
-# PSAD is not in the standard openSUSE repos. It may be available via OBS.
-# Check https://build.opensuse.org and set ids_psad_available: true if you add
-# the OBS repo manually.
-ids_psad_package: psad
-ids_psad_service: psad
-ids_psad_conf_path: /etc/psad/psad.conf
-ids_psad_available: false # Not in standard openSUSE Leap repos
-
 # --- Samhain -----------------------------------------------------------------
 # Samhain may be available via OBS (https://build.opensuse.org) under the
 # security repository. Check availability for your specific Leap version.

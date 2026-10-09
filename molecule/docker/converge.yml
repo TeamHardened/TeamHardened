@@ -1,0 +1,67 @@
+---
+# =============================================================================
+# molecule/docker/converge.yml — firewall + docker roles, container egress
+# filtering on (Mode B) and a Compose project with published ports
+#
+# The real group_vars/all/*.yml files are loaded; only what the test needs is
+# overridden (as role parameters, which take precedence over vars_files):
+#   egress_filtering_enabled: true — host default-deny outbound AND the
+#       container allow-list (Mode B) with one allowed port, tcp/4443
+#   ufw_allowed_ports / firewall_egress_allow — the two hosts serve test
+#       ports to each other (each is the other's "internet")
+#   ufw_blocked_ports: 9100 — published by the test project, must stay shut
+# =============================================================================
+
+- name: Converge — firewall and docker roles
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  vars:
+    test_vars: &test_vars
+      ssh_port: 22
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      from_email: alerts@molecule.test
+      alert_email: ops@molecule.test
+      container_mode: compose
+      port_knocking_enabled: false
+      tailscale_enabled: false
+      cloudflared_enabled: false
+      wireguard_enabled: false
+      webhook_enabled: false
+      ids_enabled: false
+      syslog_remote_host: ""
+      # Off so the host egress rules contain no duplicate tcp/443 entries:
+      # the firewall role's package_repos, clamav_updates and rkhunter_updates
+      # auto-rules are the same UFW rule with different comments, which
+      # rewrites the comment on every run (not idempotent; see
+      # REVIEW-FINDINGS.md).
+      scanning_enabled: false
+      egress_filtering_enabled: true
+      ufw_allowed_ports:
+        - { port: "22", proto: tcp, comment: "SSH" }
+        - { port: "4443", proto: tcp, comment: "test: egress target (allowed)" }
+        - { port: "4444", proto: tcp, comment: "test: egress target (not allowed)" }
+      ufw_blocked_ports:
+        - { port: "9100", proto: tcp, comment: "test: published but blocked" }
+      # Host processes (the verify client) talk to the peer's test ports.
+      firewall_egress_allow:
+        - { process: test_client, proto: tcp, port: "8081", dest: any, comment: "test: published port" }
+        - { process: test_client, proto: tcp, port: "9100", dest: any, comment: "test: blocked port" }
+        - { process: test_client, proto: tcp, port: "4443", dest: any, comment: "test: egress target" }
+        - { process: test_client, proto: tcp, port: "4444", dest: any, comment: "test: egress target" }
+      docker_projects:
+        - name: webtest
+          repo: "file:///srv/webtest"
+          branch: main
+          update_enabled: false
+          egress_ports:
+            - { port: 4443, proto: tcp, dest: any, comment: "test: the one allowed egress port" }
+
+  roles:
+    - role: firewall
+      vars: *test_vars
+    - role: docker
+      vars: *test_vars

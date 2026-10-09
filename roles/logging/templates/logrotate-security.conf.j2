@@ -17,6 +17,9 @@
 #       /var/log/fail2ban.log     -> /etc/logrotate.d/fail2ban (ids role)
 #       /var/log/aide/*.log       -> /etc/logrotate.d/aide (security_scanning)
 #       /var/log/suricata/*       -> /etc/logrotate.d/suricata (ids role)
+#   * /var/log/audit/audit.log is rotated by auditd itself, by size
+#     (max_log_file_action = ROTATE in auditd.conf, auditd role), never by
+#     logrotate: two rotators on one file race and lose or overwrite files.
 #     ClamAV's freshclam.log (Debian/Ubuntu only) keeps the package's own
 #     /etc/logrotate.d/clamav-freshclam (12 weeks): it records signature
 #     downloads, not security events, and the package file also signals
@@ -36,28 +39,6 @@
 #
 # sharedscripts: postrotate runs once even when multiple paths match the glob,
 # preventing repeated service-signal calls that could cause race conditions.
-
-# -------------------------------------------------------------------------
-# auditd kernel audit log
-# Contains a record of every syscall captured by audit rules — privilege
-# changes, file access, network configuration, module loading, and more.
-# auditd writes exclusively to this file; it must be signalled to reopen
-# after rotation so audit records are not lost between rotations.
-# -------------------------------------------------------------------------
-/var/log/audit/audit.log {
-    {{ log_rotate_frequency }}
-    rotate {{ log_rotate_keep }}
-    compress
-    delaycompress
-    missingok
-    notifempty
-    sharedscripts
-    postrotate
-        # SIGHUP causes auditd to close and reopen its log file, ensuring
-        # audit records flow into the new file immediately after rotation.
-        /usr/bin/systemctl kill -s HUP auditd.service 2>/dev/null || true
-    endscript
-}
 
 # -------------------------------------------------------------------------
 # Weekly security scan log

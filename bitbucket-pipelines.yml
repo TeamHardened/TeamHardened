@@ -9,7 +9,7 @@
 #   lint.yml           → default pipeline (ansible-lint, yamllint, shellcheck,
 #                        packer-validate, gitleaks secret scan)
 #   config-validate.yml→ default pipeline (conflict-check, packer-fmt-check)
-#   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall, mail_relay, ids, gui)
+#   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall, mail_relay, ids, gui, docker)
 #   security-scan.yml  → branches: main pipeline (Trivy CVE scan, collections audit)
 #   packer-build.yml   → custom pipeline (manual Packer golden image builds)
 #
@@ -284,7 +284,7 @@ pipelines:
     # =========================================================================
     # MOLECULE ROLE TESTS (from molecule.yml)
     #
-    # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui) against
+    # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker) against
     # Debian 13, Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker
     # containers with systemd.
     #
@@ -309,11 +309,16 @@ pipelines:
     #       (gnome-remote-desktop): real NLA logins with right/wrong
     #       credentials, TLS, the UFW rule, and the removal path that deletes
     #       the secrets.
+    #     - The docker scenario runs Docker inside the Debian 13 and Rocky 10
+    #       containers and proves UFW owns Docker's DOCKER-USER chain:
+    #       published ports need a UFW route rule, blocked ports stay shut,
+    #       containers reach only allowed egress ports, across UFW/Docker
+    #       restarts and boot order.
     #
     # parallel: runs all roles simultaneously — equivalent to GitHub Actions'
     # strategy: matrix with fail-fast: false . Each parallel step gets its own
     # build container and Docker service, so the scenarios do not share
-    # memory; the ids step asks for a bigger one (size: 2x) for Suricata.
+    # memory; the ids, gui and docker steps ask for a bigger one (size: 2x).
     #
     # HOW EACH STEP RUNS MOLECULE:
     #   `molecule test -s <scenario>` from the repository root. Molecule 25+
@@ -403,6 +408,22 @@ pipelines:
               - pip install -r ci/requirements.txt
               - ansible-galaxy collection install -r requirements.yml
               - ANSIBLE_FORCE_COLOR=1 molecule test -s gui
+
+        - step:
+            name: "Molecule: docker"
+            image: python:3.14.8-slim
+            # 8 GB step with the docker-large service: two test containers
+            # each run their own dockerd and containers (Docker in Docker).
+            size: 2x
+            caches:
+              - pip
+              - docker
+            services:
+              - docker-large
+            script:
+              - pip install -r ci/requirements.txt
+              - ansible-galaxy collection install -r requirements.yml
+              - ANSIBLE_FORCE_COLOR=1 molecule test -s docker
 
   # ===========================================================================
   # BRANCH-SPECIFIC PIPELINES

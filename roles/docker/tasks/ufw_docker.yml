@@ -1,0 +1,195 @@
+---
+# =============================================================================
+# Role: docker | Task: ufw_docker.yml
+# Hands container traffic to UFW: UFW owns the DOCKER-USER chain (the
+# "ufw-docker" approach, https://github.com/chaifeng/ufw-docker), so
+#   - inbound connections to published container ports are governed by UFW
+#     ROUTE rules (`ufw route allow ...`), not silently opened by Docker;
+#   - the optional container egress allow-list (egress_filtering_enabled)
+#     lives in the same UFW-owned block;
+#   - UFW restores all of it at boot and on every `ufw reload`, with no
+#     extra persistence package.
+#
+# THE PROBLEM THIS SOLVES
+#   Docker writes its own iptables rules. A published port ("8080:80") is a
+#   DNAT rule in the nat table: the packet is rewritten to the container's
+#   address and then travels the FORWARD chain, never INPUT. UFW's normal
+#   rules ("ufw allow 8080") live in INPUT, so by default UFW neither opens
+#   nor closes published ports — every published port is reachable from the
+#   internet, whatever `ufw status` says. Docker's documented hook for
+#   admin rules is the DOCKER-USER chain: dockerd jumps to it first in
+#   FORWARD and never flushes it.
+#
+# HOW
+#   We add a block to /etc/ufw/after.rules (and after6.rules for IPv6) that
+#   declares DOCKER-USER and fills it (templates/ufw-docker-after.rules.j2):
+#     1. ESTABLISHED/RELATED → RETURN (replies; must come first, because
+#        DOCKER-USER sees both directions of every flow).
+#     2. conntrack state DNAT (a NEW connection to a published port) → jump
+#        to ufw-user-forward, where `ufw route allow` rules ACCEPT it;
+#        everything else is logged ("[UFW DOCKER BLOCK]") and dropped.
+#     3. container ↔ container across Docker bridges → RETURN (Docker's own
+#        icc / network isolation decides).
+#     4. Mode B egress only: NEW connections from containers (in on docker0 or
+#        br-*) → per-port allow-list, then logged ("[UFW DOCKER EGRESS
+#        BLOCK]") drop.
+#     5. everything else → RETURN to Docker's chains / UFW's FORWARD rules.
+#
+# WHY UFW AND NOT A PERSISTENCE PACKAGE (iptables-persistent etc.)
+#   Earlier versions wrote DOCKER-USER with the iptables module and saved
+#   it with iptables-persistent (Debian/Ubuntu), iptables-services (RHEL) or
+#   a custom restore unit (openSUSE). On Debian/Ubuntu the ufw package
+#   declares "Breaks: iptables-persistent", so installing it REMOVED UFW —
+#   the host firewall vanished whenever egress filtering was on; on RHEL
+#   ufw.service and iptables.service conflict. UFW already restores
+#   after.rules at boot on every distribution, so it is the one owner (the
+#   firewall role removes the old packages:
+#   roles/firewall/tasks/legacy_iptables_persistence.yml).
+#
+# BOOT / RESTART ORDERING (verified on Docker 29 with UFW 0.36):
+#   - Boot: ufw.service starts before the network (Before=network-pre.target),
+#     dockerd after it. UFW creates DOCKER-USER with our rules; dockerd finds
+#     the chain, keeps its contents and adds its FORWARD jump in front.
+#   - `systemctl restart docker`: dockerd recreates its own chains but leaves
+#     DOCKER-USER untouched.
+#   - `ufw reload` / `systemctl restart ufw`: the ":DOCKER-USER" line in
+#     after.rules flushes the chain before refilling it, so rules are never
+#     duplicated; UFW does not touch Docker's FORWARD jump. Docker started
+#     before UFW also works: dockerd creates an empty DOCKER-USER, UFW fills it.
+#   - `ufw disable`: published ports become UNREACHABLE (DOCKER-USER still
+#     drops DNATed traffic, and the route rules are gone). Fail-closed.
+#
+# Skipped for container_mode: kubernetes (daemon.json sets iptables: false
+# there; the CNI plugin owns the data plane) — the block is removed instead.
+# =============================================================================
+
+# UFW is installed and enabled by the firewall role (bootstrap). Without it
+# there is no after.rules to own DOCKER-USER, and containers would be
+# published straight to the internet.
+# (after.rules alone is not proof: it survives as a leftover conffile when
+# apt removed UFW, as iptables-persistent used to make it do.)
+- name: Check that UFW is installed (firewall role)
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: [/usr/sbin/ufw, /etc/ufw/after.rules]
+  register: docker_ufw_files
+
+- name: Require UFW before Docker manages container traffic
+  ansible.builtin.assert:
+    that: docker_ufw_files.results | map(attribute='stat.exists') | min
+    fail_msg: >-
+      UFW is not installed (/usr/sbin/ufw or /etc/ufw/after.rules missing).
+      The docker role hands container traffic to UFW (DOCKER-USER chain);
+      without UFW, every published container port would be reachable from
+      the internet. Run the firewall role first: --tags firewall,docker
+    quiet: true
+
+# -----------------------------------------------------------------------------
+# Container egress allow-list (Mode A / Mode B)
+#
+# Sources, merged: every docker_projects[].egress_ports entry plus every
+# firewall_egress_allow entry with process: docker_user. The allow-list is
+# global (any container may use any listed port): DOCKER-USER sees IP
+# addresses, not Compose projects.
+#   Mode A — any entry has port: "any" (or egress filtering is off):
+#            container egress is not restricted.
+#   Mode B — otherwise: only listed proto/port(/dest) pairs, everything else
+#            dropped and logged. Note that containers' DNS lookups also leave
+#            through this filter (Docker's embedded resolver forwards from the
+#            container's network), so list udp+tcp/53 when containers resolve
+#            external names.
+# -----------------------------------------------------------------------------
+
+- name: Collect container egress rules from docker_projects[].egress_ports and docker_user entries
+  ansible.builtin.set_fact:
+    docker_egress_rules: >-
+      {%- set rules = [] -%}
+      {%- for project in docker_projects | default([]) -%}
+        {%- for ep in project.egress_ports | default([]) -%}
+          {%- set _ = rules.append({
+            'proto': ep.proto | default('tcp') | string | lower,
+            'port': ep.port | string,
+            'dest': ep.dest | default('any') | string,
+            'comment': project.name ~ ' - ' ~ (ep.comment | default(ep.port | string))
+          }) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {%- for e in firewall_egress_allow | default([]) | selectattr('process', 'equalto', 'docker_user') -%}
+        {%- set _ = rules.append({
+          'proto': e.proto | default('tcp') | string | lower,
+          'port': e.port | string,
+          'dest': e.dest | default('any') | string,
+          'comment': 'docker_user - ' ~ (e.comment | default(e.port | string))
+        }) -%}
+      {%- endfor -%}
+      {{ rules }}
+
+- name: Determine whether container egress is restricted (Mode B)
+  ansible.builtin.set_fact:
+    docker_egress_restricted: >-
+      {{ (egress_filtering_enabled | bool)
+         and (docker_egress_rules | selectattr('port', 'equalto', 'any') | list | length == 0) }}
+
+# The rules are loaded by UFW at boot, before the network (and DNS) is up, so
+# a host NAME as dest would make iptables-restore fail and UFW would not
+# start at all. Only addresses/CIDRs are accepted; ports must be numbers or
+# ranges ("8000:8100"), protocols tcp, udp or any (= both).
+- name: Validate container egress rules (Mode B)
+  ansible.builtin.assert:
+    that:
+      - item.proto in ['tcp', 'udp', 'any']
+      - item.port is match('^[0-9]{1,5}(:[0-9]{1,5})?$')
+      - item.dest == 'any' or item.dest is match('^[0-9.]+(/[0-9]{1,2})?$') or item.dest is match('^[0-9A-Fa-f:]+(/[0-9]{1,3})?$')
+    fail_msg: >-
+      Invalid container egress rule {{ item }}: proto must be tcp, udp or any;
+      port a number or range like 8000:8100; dest "any" or an IP address /
+      CIDR (no host names — UFW loads these rules at boot before DNS works,
+      and a name would stop UFW from starting).
+    quiet: true
+  loop: "{{ docker_egress_rules }}"
+  loop_control:
+    label: "{{ item.comment }}"
+  when: docker_egress_restricted | bool
+
+# -----------------------------------------------------------------------------
+# Write the UFW-owned DOCKER-USER block
+#
+# blockinfile keeps the rest of UFW's after.rules exactly as the package
+# ships it, so package updates of after.rules still apply cleanly (dpkg/rpm
+# see a locally modified conffile, keep it, and the block stays). The block is
+# its own "*filter ... COMMIT" section after UFW's, as in upstream ufw-docker.
+# -----------------------------------------------------------------------------
+
+- name: Hand container traffic to UFW in after.rules / after6.rules (DOCKER-USER)
+  ansible.builtin.blockinfile:
+    path: "/etc/ufw/{{ item.file }}"
+    marker: "# {mark} ANSIBLE MANAGED BLOCK — docker role: UFW owns DOCKER-USER"
+    insertafter: EOF
+    block: >-
+      {{ lookup('ansible.builtin.template', 'ufw-docker-after.rules.j2',
+                template_vars={'ufw_docker_family': item.family,
+                               'ufw_docker_egress_restricted': docker_egress_restricted,
+                               'ufw_docker_egress_rules': docker_egress_rules}) }}
+    state: "{{ 'absent' if container_mode == 'kubernetes' else 'present' }}"
+    owner: root
+    group: root
+    mode: "0640"
+  loop:
+    - { file: after.rules, family: "4" }
+    - { file: after6.rules, family: "6" }
+  loop_control:
+    label: "{{ item.file }}"
+  register: docker_ufw_after_block
+
+# Apply now (not in a handler) so the rules are live before the first
+# container starts later in this role. `ufw reload` re-reads after*.rules
+# atomically per table; it is a no-op ("Firewall not enabled") when UFW is
+# inactive. Docker started before UFW is fine — UFW refills DOCKER-USER.
+- name: Reload UFW so it loads the DOCKER-USER block
+  ansible.builtin.command: ufw reload
+  changed_when: true
+  when: docker_ufw_after_block is changed
+
+# A container_mode switch to kubernetes removes the block above; the
+# DOCKER-USER chain itself then belongs to nothing (dockerd runs with
+# iptables: false) and disappears at the next reboot.

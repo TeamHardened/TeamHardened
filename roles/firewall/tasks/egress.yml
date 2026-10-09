@@ -24,9 +24,10 @@
 #   longhorn        — k8s_storage_mode: longhorn (per inventory peer)
 #
 # docker_user entries in firewall_egress_allow are intentionally skipped here —
-# they are written to the DOCKER-USER iptables chain by roles/docker/tasks/
-# egress.yml after dockerd has started (UFW's outgoing deny does not affect
-# container traffic, which travels via the FORWARD chain, not OUTPUT).
+# the docker role writes them into its UFW-owned DOCKER-USER block in
+# /etc/ufw/after.rules (roles/docker/tasks/ufw_docker.yml). UFW's outgoing
+# deny does not affect container traffic, which travels via the FORWARD
+# chain, not OUTPUT.
 #
 # Called from main.yml when egress_filtering_enabled: true.
 # =============================================================================
@@ -49,7 +50,7 @@
     comment: "Egress: loopback"
 
 # Apply all entries from firewall_egress_allow, skipping docker_user entries
-# (those go to the DOCKER-USER iptables chain, not UFW).
+# (those are container rules: the docker role's DOCKER-USER block).
 # dest: "any" is passed as omit so UFW generates "to any" rather than
 # "to any to any", which produces a cleaner `ufw status` display.
 - name: Apply host egress allow rules from firewall_egress_allow

@@ -40,7 +40,7 @@ and suppresses log spam from bogus ICMP errors.
 
 **IP routing** — Disables acceptance of ICMP redirects (MITM prevention),
 source-routed packets (topology bypassing), and enables strict reverse-path
-filtering (anti-spoofing). Logs "martian" packets for PSAD analysis.
+filtering (anti-spoofing). Logs "martian" packets as evidence of spoofing.
 
 **TCP hardening** — Enables SYN cookies (SYN flood DoS mitigation) and
 RFC 1337 protection (TIME_WAIT assassination prevention).
@@ -136,7 +136,7 @@ in `group_vars/all.yml`.
 **Locally changed configuration files are kept (Debian/Ubuntu).** The
 playbook edits several files that packages ship as dpkg "conffiles" (for
 example syslog-ng's `/etc/logrotate.d/syslog-ng`, fail2ban's and Suricata's
-logrotate files, `/etc/psad/psad.conf`). When a security update brings a new
+logrotate files). When a security update brings a new
 default version of such a file, dpkg would normally ask which one to keep;
 unattended-upgrades cannot answer and instead **skips that package** ("has
 conffile prompt and needs to be upgraded manually"), leaving its security
@@ -530,7 +530,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 
 > **Logs packets with impossible source addresses to surface IP spoofing attempts in audit trails.**
 >
-> "Martian" packets have source addresses that cannot legitimately exist on the network — private addresses arriving from the public internet, broadcast addresses as source IPs, loopback addresses from external interfaces. They indicate either misconfigured equipment or active IP spoofing. `log_martians=1` records these in the kernel log, where they appear in UFW logs and can be picked up by PSAD and syslog forwarding.
+> "Martian" packets have source addresses that cannot legitimately exist on the network — private addresses arriving from the public internet, broadcast addresses as source IPs, loopback addresses from external interfaces. They indicate either misconfigured equipment or active IP spoofing. `log_martians=1` records these in the kernel log, where they appear in UFW logs and can be picked up by CrowdSec and syslog forwarding.
 >
 > [Read more 🡽](https://docs.kernel.org/admin-guide/sysctl/net.html)
 

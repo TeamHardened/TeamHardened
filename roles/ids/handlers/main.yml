@@ -30,12 +30,6 @@
     state: restarted
   listen: Restart suricata
 
-- name: Restart psad
-  ansible.builtin.service:
-    name: "{{ ids_psad_service }}"
-    state: restarted
-  listen: Restart psad
-
 - name: Restart samhain
   ansible.builtin.service:
     name: "{{ ids_samhain_service }}"
