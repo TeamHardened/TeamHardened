@@ -30,7 +30,23 @@
 # chain, not OUTPUT.
 #
 # Called from main.yml when egress_filtering_enabled: true.
+#
+# HOW the rules are applied: every task below only ADDS a candidate rule
+# (proto, port, destination, comment) to firewall_egress_candidates. The last
+# two tasks merge candidates that are the same UFW rule and apply each
+# distinct rule once. Several services legitimately need the same rule —
+# package updates, ClamAV, rkhunter, Suricata and Tailscale all need
+# "allow out 443/tcp to any" — and UFW treats those as ONE rule whose comment
+# is the only difference. Applied one by one, each task rewrote that single
+# rule's comment to its own text, so every run reported "changed" (and the
+# rule only ever named the last service). Merged, the rule carries all the
+# reasons, e.g. "Egress: package repositories; ClamAV freshclam signature
+# updates [auto:clamav_updates,package_repos]", and a re-run changes nothing.
 # =============================================================================
+
+- name: Start the list of egress rule candidates
+  ansible.builtin.set_fact:
+    firewall_egress_candidates: []
 
 # Resolve the effective storage mode. When k8s_storage_mode is explicitly set in
 # group_vars/all.yml it is used as-is. When unset, we default to 'longhorn'
@@ -49,18 +65,13 @@
     interface: lo
     comment: "Egress: loopback"
 
-# Apply all entries from firewall_egress_allow, skipping docker_user entries
+# Collect all entries from firewall_egress_allow, skipping docker_user entries
 # (those are container rules: the docker role's DOCKER-USER block).
-# dest: "any" is passed as omit so UFW generates "to any" rather than
-# "to any to any", which produces a cleaner `ufw status` display.
-- name: Apply host egress allow rules from firewall_egress_allow
-  community.general.ufw:
-    rule: allow
-    direction: out
-    port: "{{ item.port | string }}"
-    proto: "{{ item.proto }}"
-    to_ip: "{{ item.dest if item.dest != 'any' else omit }}"
-    comment: "Egress: {{ item.comment }}"
+- name: Collect host egress allow rules from firewall_egress_allow
+  ansible.builtin.set_fact:
+    firewall_egress_candidates: >-
+      {{ firewall_egress_candidates + [{'proto': item.proto, 'port': item.port | string,
+           'dest': item.dest | default('any'), 'comment': item.comment, 'tag': ''}] }}
   loop: "{{ firewall_egress_allow | selectattr('process', '!=', 'docker_user') | list }}"
   loop_control:
     label: "{{ item.process }}/{{ item.proto }}/{{ item.port }}"
@@ -69,13 +80,11 @@
 # names for package updates, SMTP relay destinations, and every other
 # auto-injected egress target. Without DNS egress, all name-based rules
 # that reference hostnames (e.g. smtp.gmail.com) silently fail.
-- name: Auto-add DNS egress rules (always required with egress filtering)
-  community.general.ufw:
-    rule: allow
-    direction: out
-    port: "{{ item.port | string }}"
-    proto: "{{ item.proto }}"
-    comment: "Egress: {{ item.comment }} [auto:dns]"
+- name: Collect DNS egress rules (always required with egress filtering)
+  ansible.builtin.set_fact:
+    firewall_egress_candidates: >-
+      {{ firewall_egress_candidates + [{'proto': item.proto, 'port': item.port | string,
+           'dest': 'any', 'comment': item.comment, 'tag': 'dns'}] }}
   loop:
     - { proto: udp, port: 53, comment: "DNS resolution" }
     - { proto: tcp, port: 53, comment: "DNS/TCP fallback for large responses" }
@@ -83,24 +92,20 @@
 
 # NTP — always required. Without time sync the host's clock drifts, breaking
 # TLS certificate validation, audit log timestamps, and Kerberos/TOTP auth.
-- name: Auto-add NTP egress rule (always required with egress filtering)
-  community.general.ufw:
-    rule: allow
-    direction: out
-    port: "123"
-    proto: udp
-    comment: "Egress: time sync (NTP) [auto:ntp]"
+- name: Collect NTP egress rule (always required with egress filtering)
+  ansible.builtin.set_fact:
+    firewall_egress_candidates: >-
+      {{ firewall_egress_candidates + [{'proto': 'udp', 'port': '123',
+           'dest': 'any', 'comment': 'time sync (NTP)', 'tag': 'ntp'}] }}
   when: (firewall_egress_allow | selectattr('process', 'equalto', 'ntp') | list | length) == 0
 
 # Package repositories — always required. Blocking HTTP/HTTPS out prevents
 # apt/dnf/zypper from fetching updates and security patches.
-- name: Auto-add package repository egress rules (always required with egress filtering)
-  community.general.ufw:
-    rule: allow
-    direction: out
-    port: "{{ item | string }}"
-    proto: tcp
-    comment: "Egress: package repositories [auto:package_repos]"
+- name: Collect package repository egress rules (always required with egress filtering)
+  ansible.builtin.set_fact:
+    firewall_egress_candidates: >-
+      {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': item | string,
+           'dest': 'any', 'comment': 'package repositories', 'tag': 'package_repos'}] }}
   loop:
     - 80
     - 443
@@ -122,7 +127,7 @@
 # localhost (no outbound UFW rule needed for that leg) — but the Bridge itself
 # is a native host process (systemd service) that connects to Proton's API
 # servers over HTTPS, which does need an outbound rule (see block below).
-- name: Auto-add SMTP relay egress rules (derived from alert_smtp_provider)
+- name: Collect SMTP relay egress rule (derived from alert_smtp_provider)
   when:
     - alert_smtp_provider != 'protonmail'
     - (firewall_egress_allow | selectattr('process', 'equalto', 'smtp_relay') | list | length) == 0
@@ -143,41 +148,34 @@
              else alert_smtp_host if alert_smtp_provider == 'custom'
              else '' }}
 
-    - name: Add SMTP relay egress UFW rule
-      community.general.ufw:
-        rule: allow
-        direction: out
-        port: "{{ firewall_smtp_egress_port | string }}"
-        proto: tcp
-        to_ip: "{{ firewall_smtp_egress_dest if firewall_smtp_egress_dest | length > 0 else omit }}"
-        comment: "Egress: mail relay SMTP ({{ alert_smtp_provider }}) [auto:smtp_relay]"
+    - name: Collect SMTP relay egress rule
+      ansible.builtin.set_fact:
+        firewall_egress_candidates: >-
+          {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': firewall_smtp_egress_port | string,
+               'dest': firewall_smtp_egress_dest, 'comment': 'mail relay SMTP (' ~ alert_smtp_provider ~ ')',
+               'tag': 'smtp_relay'}] }}
       when: firewall_smtp_egress_dest | length > 0
 
 # Proton Mail Bridge is a native host process (systemd service, not a container)
 # that connects to Proton's API servers over HTTPS to relay mail. Its outbound
 # TCP 443 goes through UFW's OUTPUT chain and must be explicitly allowed.
 # Postfix→Bridge traffic is loopback-only and already covered above.
-- name: Auto-add Proton Mail Bridge egress rule (alert_smtp_provider=protonmail)
-  community.general.ufw:
-    rule: allow
-    direction: out
-    port: "443"
-    proto: tcp
-    comment: "Egress: Proton Mail Bridge → Proton API [auto:protonmail_bridge]"
+- name: Collect Proton Mail Bridge egress rule (alert_smtp_provider=protonmail)
+  ansible.builtin.set_fact:
+    firewall_egress_candidates: >-
+      {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': '443',
+           'dest': 'any', 'comment': 'Proton Mail Bridge → Proton API', 'tag': 'protonmail_bridge'}] }}
   when:
     - alert_smtp_provider == 'protonmail'
     - (firewall_egress_allow | selectattr('process', 'equalto', 'protonmail_bridge') | list | length) == 0
 
 # syslog-ng remote TLS forwarding — when syslog_remote_host is configured,
 # TCP 6514 (or syslog_remote_port) must be open to that specific host.
-- name: Auto-add remote syslog TLS egress rule (from syslog_remote_host)
-  community.general.ufw:
-    rule: allow
-    direction: out
-    port: "{{ syslog_remote_port | string }}"
-    proto: tcp
-    to_ip: "{{ syslog_remote_host }}"
-    comment: "Egress: remote syslog TLS → {{ syslog_remote_host }} [auto:syslog_remote]"
+- name: Collect remote syslog TLS egress rule (from syslog_remote_host)
+  ansible.builtin.set_fact:
+    firewall_egress_candidates: >-
+      {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': syslog_remote_port | string,
+           'dest': syslog_remote_host, 'comment': 'remote syslog TLS → ' ~ syslog_remote_host, 'tag': 'syslog_remote'}] }}
   when:
     - syslog_remote_host | default('') | length > 0
     - (firewall_egress_allow | selectattr('process', 'equalto', 'syslog_remote') | list | length) == 0
@@ -191,7 +189,7 @@
 # If any generic target is present, a single dest:any rule covers all targets.
 # UFW resolves hostnames to IPs at rule-apply time; re-run the playbook if
 # a provider's IPs change (Slack and Discord use Cloudflare/Akamai CDNs).
-- name: Auto-add webhook HTTPS egress rules (webhook_enabled=true)
+- name: Collect webhook HTTPS egress rules (webhook_enabled=true)
   when:
     - webhook_enabled | bool
     - webhook_targets | length > 0
@@ -207,26 +205,21 @@
                  + ((webhook_targets | selectattr('type', 'equalto', 'discord') | list | length > 0) | ternary(['discord.com'], []))
                ) }}
 
-    - name: Add webhook HTTPS egress UFW rule per destination
-      community.general.ufw:
-        rule: allow
-        direction: out
-        port: "443"
-        proto: tcp
-        to_ip: "{{ item if item != 'any' else omit }}"
-        comment: "Egress: webhook HTTPS → {{ item }} [auto:webhook]"
+    - name: Collect webhook HTTPS egress rule per destination
+      ansible.builtin.set_fact:
+        firewall_egress_candidates: >-
+          {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': '443',
+               'dest': item, 'comment': 'webhook HTTPS → ' ~ item, 'tag': 'webhook'}] }}
       loop: "{{ firewall_webhook_egress_dests }}"
 
 # freshclam fetches ClamAV virus database updates from database.clamav.net
 # via HTTPS. Without this rule, signatures go stale and clamdscan silently
 # reports an outdated database.
-- name: Auto-add ClamAV freshclam egress rule (clamav_enabled=true)
-  community.general.ufw:
-    rule: allow
-    direction: out
-    port: "443"
-    proto: tcp
-    comment: "Egress: ClamAV freshclam signature updates [auto:clamav_updates]"
+- name: Collect ClamAV freshclam egress rule (clamav_enabled=true)
+  ansible.builtin.set_fact:
+    firewall_egress_candidates: >-
+      {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': '443',
+           'dest': 'any', 'comment': 'ClamAV freshclam signature updates', 'tag': 'clamav_updates'}] }}
   when:
     - clamav_enabled | bool
     - scanning_enabled | bool
@@ -235,13 +228,11 @@
 # rkhunter --update fetches its hash database from rkhunter.sourceforge.net
 # via HTTPS. Database updates are typically run weekly via cron; this rule
 # ensures the update cronjob is not silently blocked.
-- name: Auto-add rkhunter database update egress rule (rkhunter_enabled=true)
-  community.general.ufw:
-    rule: allow
-    direction: out
-    port: "443"
-    proto: tcp
-    comment: "Egress: rkhunter database updates [auto:rkhunter_updates]"
+- name: Collect rkhunter database update egress rule (rkhunter_enabled=true)
+  ansible.builtin.set_fact:
+    firewall_egress_candidates: >-
+      {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': '443',
+           'dest': 'any', 'comment': 'rkhunter database updates', 'tag': 'rkhunter_updates'}] }}
   when:
     - rkhunter_enabled | bool
     - scanning_enabled | bool
@@ -252,13 +243,11 @@
 # www.openinfosecfoundation.org) over HTTPS. Without this rule the IDS keeps
 # running on ever-older signatures; suricata-rules-update.sh emails a
 # failure notice when the download fails.
-- name: Auto-add Suricata rule download egress rule (suricata_enabled=true)
-  community.general.ufw:
-    rule: allow
-    direction: out
-    port: "443"
-    proto: tcp
-    comment: "Egress: Suricata ET Open rule updates [auto:suricata_rules]"
+- name: Collect Suricata rule download egress rule (suricata_enabled=true)
+  ansible.builtin.set_fact:
+    firewall_egress_candidates: >-
+      {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': '443',
+           'dest': 'any', 'comment': 'Suricata ET Open rule updates', 'tag': 'suricata_rules'}] }}
   when:
     - ids_enabled | default(false) | bool
     - suricata_enabled | default(false) | bool
@@ -270,13 +259,11 @@
 # no fixed external endpoint IP — they roam. WireGuard's cryptographic
 # handshake rejects unknown peers at the kernel level before any data flows,
 # so opening the port to any destination does not reduce security.
-- name: Auto-add WireGuard egress rule (wireguard_enabled=true)
-  community.general.ufw:
-    rule: allow
-    direction: out
-    port: "{{ wireguard_port | string }}"
-    proto: udp
-    comment: "Egress: WireGuard mesh peers [auto:wireguard]"
+- name: Collect WireGuard egress rule (wireguard_enabled=true)
+  ansible.builtin.set_fact:
+    firewall_egress_candidates: >-
+      {{ firewall_egress_candidates + [{'proto': 'udp', 'port': wireguard_port | string,
+           'dest': 'any', 'comment': 'WireGuard mesh peers', 'tag': 'wireguard'}] }}
   when:
     - wireguard_enabled | bool
     - (firewall_egress_allow | selectattr('process', 'equalto', 'wireguard') | list | length) == 0
@@ -284,13 +271,11 @@
 # Tailscale requires:
 #   UDP 41641 — WireGuard peer traffic (direct or via DERP relay)
 #   TCP 443   — coordination server (login.tailscale.com)
-- name: Auto-add Tailscale egress rules (tailscale_enabled=true)
-  community.general.ufw:
-    rule: allow
-    direction: out
-    port: "{{ item.port | string }}"
-    proto: "{{ item.proto }}"
-    comment: "Egress: {{ item.comment }} [auto:tailscale]"
+- name: Collect Tailscale egress rules (tailscale_enabled=true)
+  ansible.builtin.set_fact:
+    firewall_egress_candidates: >-
+      {{ firewall_egress_candidates + [{'proto': item.proto, 'port': item.port | string,
+           'dest': 'any', 'comment': item.comment, 'tag': 'tailscale'}] }}
   loop:
     - { proto: udp, port: 41641, comment: "Tailscale WireGuard peers" }
     - { proto: tcp, port: 443, comment: "Tailscale coordination server" }
@@ -303,13 +288,11 @@
 #             and tunnel management traffic
 #   UDP 443 — QUIC transport for tunnel data traffic (preferred over TCP 443
 #             when available; cloudflared falls back to TCP if UDP is blocked)
-- name: Auto-add cloudflared egress rules (cloudflared_enabled=true)
-  community.general.ufw:
-    rule: allow
-    direction: out
-    port: "443"
-    proto: "{{ item }}"
-    comment: "Egress: cloudflared → Cloudflare edge [auto:cloudflared]"
+- name: Collect cloudflared egress rules (cloudflared_enabled=true)
+  ansible.builtin.set_fact:
+    firewall_egress_candidates: >-
+      {{ firewall_egress_candidates + [{'proto': item, 'port': '443',
+           'dest': 'any', 'comment': 'cloudflared → Cloudflare edge', 'tag': 'cloudflared'}] }}
   loop:
     - tcp
     - udp
@@ -327,14 +310,11 @@
 #   UDP 8472  — VXLAN overlay for Flannel/Cilium VXLAN mode (CNI-dependent)
 # Rules are scoped to inventory peer IPs. Calico BGP (TCP 179) or Cilium
 # WireGuard (UDP 51871) can be added manually to firewall_egress_allow if used.
-- name: Auto-add Kubernetes egress rules per inventory peer (container_mode=kubernetes)
-  community.general.ufw:
-    rule: allow
-    direction: out
-    port: "{{ item.1.port | string }}"
-    proto: "{{ item.1.proto }}"
-    to_ip: "{{ hostvars[item.0]['ansible_host'] | default(item.0) }}"
-    comment: "Egress: {{ item.1.comment }} → {{ item.0 }} [auto:kubernetes]"
+- name: Collect Kubernetes egress rules per inventory peer (container_mode=kubernetes)
+  ansible.builtin.set_fact:
+    firewall_egress_candidates: >-
+      {{ firewall_egress_candidates + [{'proto': item.1.proto, 'port': item.1.port | string,
+           'dest': hostvars[item.0]['ansible_host'] | default(item.0), 'comment': item.1.comment ~ ' → ' ~ item.0, 'tag': 'kubernetes'}] }}
   loop: >-
     {{ (groups['all'] | reject('equalto', inventory_hostname) | list)
        | product([
@@ -355,14 +335,11 @@
 # Rules are scoped to inventory peer IPs.
 # The Longhorn UI (also port 9500) is typically accessed via a NodePort or
 # kubectl port-forward — no separate public UFW rule is needed.
-- name: Auto-add Longhorn egress rules per inventory peer (k8s_storage_mode=longhorn)
-  community.general.ufw:
-    rule: allow
-    direction: out
-    port: "{{ item.1.port | string }}"
-    proto: tcp
-    to_ip: "{{ hostvars[item.0]['ansible_host'] | default(item.0) }}"
-    comment: "Egress: {{ item.1.comment }} → {{ item.0 }} [auto:longhorn]"
+- name: Collect Longhorn egress rules per inventory peer (k8s_storage_mode=longhorn)
+  ansible.builtin.set_fact:
+    firewall_egress_candidates: >-
+      {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': item.1.port | string,
+           'dest': hostvars[item.0]['ansible_host'] | default(item.0), 'comment': item.1.comment ~ ' → ' ~ item.0, 'tag': 'longhorn'}] }}
   loop: >-
     {{ (groups['all'] | reject('equalto', inventory_hostname) | list)
        | product([
@@ -377,3 +354,45 @@
     - k8s_storage_enabled | bool
     - firewall_effective_k8s_storage_mode == 'longhorn'
     - (firewall_egress_allow | selectattr('process', 'equalto', 'longhorn') | list | length) == 0
+
+# =============================================================================
+# Merge and apply
+# =============================================================================
+
+# One entry per distinct UFW rule, keyed by (proto, port, destination) — the
+# fields UFW itself uses to tell rules apart. groupby sorts by that key, so
+# the merged list (and every comment) comes out identical on every run, which
+# keeps the apply step below idempotent. Comments are joined in a stable
+# order, duplicates dropped; the [auto:...] tag lists every service that
+# asked for the rule, so `ufw status` still explains why it exists.
+- name: Merge egress rule candidates that are the same UFW rule
+  ansible.builtin.set_fact:
+    firewall_egress_rules: >-
+      {%- set ns = namespace(rules=[]) -%}
+      {%- for key, group in firewall_egress_candidates | groupby('proto') -%}
+        {%- for port_key, by_port in group | groupby('port') -%}
+          {%- for dest_key, same in by_port | groupby('dest') -%}
+            {%- set comments = same | map(attribute='comment') | unique | list -%}
+            {%- set tags = same | map(attribute='tag') | select | unique | sort | list -%}
+            {%- set ns.rules = ns.rules + [{
+                  'proto': key, 'port': port_key, 'dest': dest_key,
+                  'comment': 'Egress: ' ~ (comments | join('; '))
+                             ~ ((' [auto:' ~ (tags | join(',')) ~ ']') if tags | length > 0 else '')}] -%}
+          {%- endfor -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ ns.rules }}
+
+# dest: "any" is passed as omit so UFW generates "to any" rather than
+# "to any to any", which produces a cleaner `ufw status` display.
+- name: Apply host egress allow rules
+  community.general.ufw:
+    rule: allow
+    direction: out
+    port: "{{ item.port }}"
+    proto: "{{ item.proto }}"
+    to_ip: "{{ item.dest if item.dest != 'any' else omit }}"
+    comment: "{{ item.comment }}"
+  loop: "{{ firewall_egress_rules }}"
+  loop_control:
+    label: "{{ item.proto }}/{{ item.port }} → {{ item.dest }}"

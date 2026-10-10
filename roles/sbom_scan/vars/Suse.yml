@@ -1,28 +1,33 @@
 ---
-# Package repository configuration for openSUSE Leap.
+# Package configuration for openSUSE Leap.
 #
-# Trivy packages for openSUSE are distributed via the same RPM repository used
-# by RHEL/Rocky. The signing key is verified against the pinned fingerprint
-# below and imported into the RPM database before the repository is added;
-# zypper is then told not to auto-import any key from the network.
-
-sbom_scan_trivy_suse_repo_url: https://aquasecurity.github.io/trivy-repo/rpm/releases/
-
-# Trivy's RPM signing key (ASCII-armored). Same key as the RHEL repository.
-sbom_scan_trivy_gpg_url: https://aquasecurity.github.io/trivy-repo/rpm/public.key
-
-# Expected fingerprint of the PRIMARY key in the file at sbom_scan_trivy_gpg_url.
-# The play fails before the repository is added if the downloaded key does
-# not match exactly (see "Repository signing key verification" in the role
-# README). Vendor fact, not a setting.
-#   uid:     trivy-repo <oss@aquasec.com>, expires 2029-04-15
-#   source:  https://github.com/aquasecurity/trivy/discussions/10549
-#   checked: 2026-10-04
-sbom_scan_trivy_gpg_fingerprints:
-  - 825AD9036F7C850E6A6FED4935B8ACA44FD9CA9F
-
-# Root-owned staging file the key is downloaded to, verified in, and imported
-# from into the RPM database.
-sbom_scan_trivy_gpg_download_path: /var/cache/repo-signing-keys/trivy.asc
+# openSUSE Leap 16 installs Trivy from its OWN distribution repository
+# (repo-oss), not from Aqua Security's RPM repository. Aqua's repository
+# cannot be used by zypper (checked 2026-10-09):
+#   - its repomd.xml is unsigned, which zypper rejects by default; and
+#   - its package entries point at get.trivy.dev through an xml:base
+#     attribute that dnf honours but zypper ignores, so zypper requests the
+#     RPM from the GitHub Pages site and gets a 404.
+#
+# Security properties of the distro route:
+#   - The package is built from source by openSUSE and signed with the
+#     openSUSE build key the system already trusts; zypper verifies it.
+#     A malicious upstream release pushed through Aqua's own pipeline (as
+#     happened with v0.69.4, see tasks/install.yml) does not reach openSUSE
+#     hosts automatically — it would have to pass openSUSE packaging first.
+#   - Fixes arrive as openSUSE patches, installed by the base role's
+#     zypper-security-update timer. standalone_tools_update_policy and
+#     trivy_version therefore do NOT apply to Trivy on openSUSE.
+#   - The vulnerability DATABASE is still downloaded by Trivy itself and
+#     refreshed on every scan, so findings stay current even though the
+#     scanner binary may trail Aqua's newest release by a few versions.
+#
+# sbom_scan_trivy_from_vendor_repo: false makes tasks/install.yml skip the
+# signing-key verification and repository setup.
+sbom_scan_trivy_from_vendor_repo: false
 
 sbom_scan_trivy_package: trivy
+
+# Alias of the (non-working) Aqua zypper repository older versions of this
+# role added. Removed on existing hosts so zypper stops refreshing it.
+sbom_scan_trivy_legacy_zypper_repo: trivy

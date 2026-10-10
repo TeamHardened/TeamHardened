@@ -23,12 +23,23 @@ alert_smtp_host: "{{ alert_smtp_host }}"
 alert_smtp_port: {{ alert_smtp_port }}
 alert_smtp_tls: "{{ alert_smtp_tls }}"
 {% endif %}
+{% if alert_email_subject_prefix != "[SERVER]" %}
+alert_email_subject_prefix: {{ alert_email_subject_prefix | to_json }}
+{% endif %}
+{% if fail2ban_ignoreip != "127.0.0.1/8 ::1" %}
+fail2ban_ignoreip: {{ fail2ban_ignoreip | to_json }}
+{% endif %}
+{% if fail2ban_ignoreip_declined | default([]) | length > 0 %}
+{# Controller IPs whose "add to fail2ban_ignoreip?" prompt was answered
+   "skip"; the prompt is not repeated for them. #}
+fail2ban_ignoreip_declined: {{ fail2ban_ignoreip_declined | unique | to_json }}
+{% endif %}
 {% if container_mode is defined %}
 container_mode: "{{ container_mode }}"
 {% endif %}
 {% set _active = admin_users | rejectattr('suspended', 'string') | list %}
 {% if _active | rejectattr('name', 'match', '^(admin\d+|former-admin)$') | list | length > 0
-   or _active | rejectattr('ssh_public_key', 'search', '@workstation') | list | length > 0 %}
+   or _active | rejectattr('ssh_public_key', 'search', _ssh_placeholder_key_re) | list | length > 0 %}
 {# indent(2, first=True): every line of the list, including the first "- " item
    line, must sit two spaces under "admin_users:"; without first=True the
    first item started at column 0 while its keys were at column 4, which is

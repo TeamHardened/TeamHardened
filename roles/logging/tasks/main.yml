@@ -31,6 +31,12 @@
 - name: Install and configure syslog-ng
   ansible.builtin.include_tasks: syslog_ng.yml
 
+# Needs syslog-ng and its s_system source from the step above, which is why
+# it is here and not in the firewall role (see egress_alert.yml).
+- name: Deploy egress block alerting (egress filtering only)
+  ansible.builtin.include_tasks: egress_alert.yml
+  when: egress_filtering_enabled | default(false) | bool
+
 - name: Configure logrotate for security-relevant logs
   ansible.builtin.include_tasks: logrotate.yml
 

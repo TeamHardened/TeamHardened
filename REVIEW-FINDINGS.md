@@ -157,23 +157,44 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
     success — it previously rejected the normal post-update result (4). Also fixed on the
     way: Debian/Ubuntu `aideinit` failed (exit 18) against the root-only `/var/lib/aide`,
     and Debian's `aide` has no default config, so every call now passes `--config`.
-14. 🧪 **openSUSE — three vendor repos appear broken** (found 2026-10-04 while pinning signing
-    keys): Docker CE's `download.docker.com/linux/sles/15` carries only s390x packages, so x86_64
-    installs fail; the Trivy (`trivy-repo/rpm/releases/`) and Tailscale (`.../leap/16.0`) repo URLs
-    lack `$basearch` and their `repodata` returns 404. Verify on a Leap 16 host and switch to the
-    vendors' current openSUSE instructions (Docker: the distro's own `docker` package).
+14. ✅ **RESOLVED** (2026-10-09) — ~~**openSUSE — three vendor repos appear broken**~~ (found
+    2026-10-04 while pinning signing keys). Confirmed in an `opensuse/leap:16.0` container:
+    `download.docker.com/linux/sles/15/` lists only `s390x/`; Tailscale's metadata lives under
+    `.../leap/16.0/$basearch/`; Aqua's RPM repo is unusable by zypper even with `$basearch`
+    (unsigned `repomd.xml`, and package locations use an `xml:base` redirect to `get.trivy.dev`
+    that zypper ignores → 404). Now: **Docker** comes from openSUSE's own `docker` +
+    `docker-compose` (Compose v2 CLI plugin) + `docker-buildx` (`docker_from_vendor_repo: false`
+    skips the key/repo steps; the stale `docker-ce-stable` repo, Docker CE packages and
+    `/etc/vendor-packages.d/docker.list` are removed; `daemon.json` keeps the package default
+    `"selinux-enabled": true`); **Trivy** comes from openSUSE's `trivy` package
+    (`standalone_tools_update_policy`/`trivy_version` do not apply there; the broken `trivy` repo
+    is removed); **Tailscale** keeps its vendor repo with the fingerprint-verified key, URL fixed
+    to `.../leap/<ver>/$basearch`. Proven on Leap 16 (x86_64): firewall + docker + Tailscale and
+    Trivy installs converge, `docker run`/`docker compose up` work, `tailscale 1.104.1` (signed
+    by the pinned key `458CA832957F5868`), `trivy 0.74.0`, `docker 29.4.0-ce`, Compose 2.33.1;
+    planted legacy repos are migrated; third run reports `changed=0`.
 15. 🔧 **ansible-core deprecations ahead of 2.24/2.25:** `ansible_os_family` (and other top-level
     `ansible_*` fact variables, used project-wide) stop working in 2.24, so switch to
     `ansible_facts['os_family']`; `ansible.builtin.apt_repository` is removed in 2.25, so use
     `deb822_repository`.
-16. 🔧 **pre_tasks — three prompts re-ask on configured setups** (found 2026-10-05; prompts now run
-    on targeted runs too): the fail2ban `ignoreip` prompt fires on every run whenever the
-    controller IP isn't a *substring* of `fail2ban_ignoreip` — so a configured CIDR
-    (`10.0.0.0/8`, Tailscale `100.64.0.0/10`) never matches and `10.0.0.1` falsely matches
-    `10.0.0.10` — its answer isn't saved to `z_saved.yml`, and it fires even with fail2ban
-    disabled; `alert_email_subject_prefix` re-prompts while it equals the shipped default
-    `"[SERVER]"` because the accepted answer isn't saved; and the SSH-key placeholder test
-    (`search('@workstation')`) treats a real key commented `user@workstation…` as a placeholder.
+16. ✅ **RESOLVED** (2026-10-09) — ~~**pre_tasks — three prompts re-ask on configured setups**~~
+    (found 2026-10-05): the fail2ban `ignoreip` prompt fired on every run whenever the
+    controller IP wasn't a *substring* of `fail2ban_ignoreip` — so a configured CIDR
+    (`10.0.0.0/8`, Tailscale `100.64.0.0/10`) never matched and `10.0.0.1` falsely matched
+    `10.0.0.10` — its answer wasn't saved to `z_saved.yml`, and it fired even with fail2ban
+    disabled; `alert_email_subject_prefix` re-prompted while it equalled the shipped default
+    `"[SERVER]"` because the accepted answer wasn't saved; and the SSH-key placeholder test
+    (`search('@workstation')`) treated a real key commented `user@workstation…` as a placeholder.
+    Now: membership is computed on the controller with Python's stdlib `ipaddress` (IPv4/IPv6,
+    networks, host names never match; no new collection or `netaddr` pin), the check runs only
+    with `ids_enabled` and `fail2ban_enabled`, and the prompt runs before the save so
+    `fail2ban_ignoreip` is persisted; a "skip" answer is saved as `fail2ban_ignoreip_declined`
+    so it is not asked again. The prefix is persisted. Placeholder keys are recognised by their
+    truncated `AAAA...` body (no real key contains `.`), shared with `z_saved.yml.j2`. Tested
+    against a Debian 13 container: 10.0.0.5 / 100.101.102.103 covered → no prompt; 10.0.0.1 vs
+    `10.0.0.10` → prompts, "skip" saved and not re-asked; IPv6 prompt → answer saved; fail2ban or
+    ids disabled → check skipped; `[WEB01]` prefix saved and not re-asked; a real key commented
+    `alice@workstation-laptop` is kept, the shipped key still prompts.
 17. ✅ **MOOT after the distro migration** (EL10 ships full `curl`, no `curl-minimal`) — ~~**base — `curl` install fails on Rocky**~~ (`roles/base/vars/RedHat.yml`): Rocky ships
     `curl-minimal`, and `package: name=curl` can't replace it without `allowerasing` (depsolve
     conflict), so the base role stops on a stock Rocky host.
@@ -233,20 +254,37 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
   add `Defaults:%<sudo_group> !targetpw`.
 - 🔧 **firewall — no rule reconciliation:** removing a port from config leaves the old ALLOW live
   (rules only ever added). Document the `ufw delete` procedure or add an opt-in prune.
-- 🔧 **firewall — egress alerting on first run:** templates into `/etc/syslog-ng/conf.d/` before
+- ✅ ~~**firewall — egress alerting on first run:** templates into `/etc/syslog-ng/conf.d/` before
   the logging role installs syslog-ng → fails on a fresh host if `egress_filtering_enabled: true`.
   Confirmed 2026-10-06 in `molecule/docker` (also `/etc/cron.daily` missing on a minimal Rocky
   without cronie), and the drop-in reads `source(s_system)`, which only the logging role's
   `syslog-ng.conf` defines, so the reload fails before the logging role has run. The scenario
-  pre-installs syslog-ng and cron and defines `s_system` to work around it.
-- 🔧 **firewall — egress auto-rules are not idempotent:** `package_repos`, `clamav_updates` and
+  pre-installs syslog-ng and cron and defines `s_system` to work around it.~~ Resolved
+  2026-10-09: the drop-in, the block log and the digest moved to the logging role
+  (`tasks/egress_alert.yml`, gated on `egress_filtering_enabled`, right after syslog-ng is
+  configured); the digest is now a systemd timer (`ufw-egress-alert.timer`, daily,
+  `Persistent=true`) instead of `/etc/cron.daily` (no cron daemon on minimal hosts — the old
+  script is removed so digests aren't doubled); the firewall role warns when egress filtering is
+  on but `logging_enabled: false`. `molecule/docker` now converges firewall → logging → docker
+  on hosts without syslog-ng or cron (workaround removed).
+- ✅ ~~**firewall — egress auto-rules are not idempotent:** `package_repos`, `clamav_updates` and
   `rkhunter_updates` (and others on tcp/443) are the same UFW rule (`allow out 443/tcp`) with
   different comments, so each run rewrites the comment back and forth (always "changed").
-  Deduplicate by port/proto/dest before applying, merging comments.
-- 🔧 **docker — "Set group ownership on standard project directories" always reports changed:**
+  Deduplicate by port/proto/dest before applying, merging comments.~~ Resolved 2026-10-09:
+  `egress.yml` collects candidates, merges them by (proto, port, dest) with `groupby` (stable
+  order, comments joined, `[auto:a,b]` tags) and applies each distinct rule once.
+  `molecule/docker` runs with `scanning_enabled` at its default and an idempotence step.
+- ✅ ~~**docker — "Set group ownership on standard project directories" always reports changed:**
   the git update rewrites `.git/FETCH_HEAD` each run, so the recursive mode/group fix-up changes
   it again. Blocks an idempotence step in `molecule/docker`. Exclude `.git` or fix modes only
-  on clone/change.
+  on clone/change.~~ Resolved 2026-10-09. Root cause: the symbolic mode `g=rwXs` put setgid on
+  every FILE, and git rewrites FETCH_HEAD without it. Now one `find`/`chown -c -h`/`chmod -c`
+  pass per project: directories 2775, files `u=rwX,g=rwX,o=rX,g-s`, `changed_when` on actual
+  changes. Also fixed on the way: `file` with `recurse` followed symlinks (a committed link to
+  e.g. `/etc/sudoers` would have had its target re-owned and made group-writable), and for
+  projects with `project_admins` the recursive pass and the "compose file root-owned" task
+  flipped the compose file's group/mode every run (it is now left out of the recursive pass on
+  production hosts). `.git` keeps the same group-writable treatment as before.
 - 🔧 **firewall — webhook egress derivation misses `mattermost`/other types** → those targets get
   no egress rule and are silently blocked under egress filtering.
 - 🧪 **auditd — `open`-only unauthorized-access rules are dead** (modern libc uses `openat`); and

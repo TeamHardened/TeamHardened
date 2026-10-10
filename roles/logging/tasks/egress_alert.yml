@@ -1,0 +1,81 @@
+---
+# =============================================================================
+# Egress block alerting (only with egress_filtering_enabled: true)
+#
+# When the firewall role switches UFW's outbound policy to deny, every blocked
+# connection attempt is logged by the kernel as "[UFW BLOCK]" (host) or
+# "[UFW DOCKER EGRESS BLOCK]" (a container, docker role). A compromised
+# process "phoning home" to an attacker's server shows up exactly here, so the
+# blocks are worth reading — but only if someone is told about them:
+#   /etc/syslog-ng/conf.d/70-egress-alert.conf — picks those kernel lines out
+#     of the system log and writes them to /var/log/ufw-egress-block.log
+#     (the webhook role's 90-webhook.conf sends them on individually);
+#   ufw-egress-alert.timer — emails a daily digest of new entries.
+#
+# WHY this lives in the logging role, not the firewall role: the drop-in
+# reads from source s_system, which only this role's syslog-ng.conf defines,
+# and syslog-ng itself is installed by this role. The firewall role runs
+# earlier in the play, so deploying it there failed on every fresh host
+# (no /etc/syslog-ng/conf.d yet, and a reload with an undefined source).
+# Here it is deployed right after syslog-ng is installed and configured.
+# =============================================================================
+
+- name: Deploy syslog-ng egress block alert conf.d drop-in
+  ansible.builtin.template:
+    src: syslog-ng-egress-alert.conf.j2
+    dest: /etc/syslog-ng/conf.d/70-egress-alert.conf
+    owner: root
+    group: root
+    mode: "0640"
+  notify: Reload syslog-ng
+
+- name: Ensure /var/log/ufw-egress-block.log exists with correct permissions
+  ansible.builtin.file:
+    path: /var/log/ufw-egress-block.log
+    state: touch
+    owner: root
+    group: "{{ logging_syslog_group }}"
+    mode: "0640"
+    modification_time: preserve
+    access_time: preserve
+  # 0640 root:<logging_syslog_group> (root on every family; openSUSE has no adm group) — the log reveals which destinations this host tried to
+  # reach (internal services, partners); only admins should read it.
+
+- name: Deploy daily egress block email digest script
+  ansible.builtin.template:
+    src: ufw-egress-alert.sh.j2
+    dest: /usr/local/sbin/ufw-egress-alert.sh
+    owner: root
+    group: root
+    mode: "0750"
+
+# A systemd timer rather than /etc/cron.daily: minimal Rocky/AlmaLinux and
+# openSUSE installs ship no cron daemon, and a script in a cron.daily
+# directory that nothing runs fails silently — exactly the kind of missing
+# alert nobody notices. Persistent=true catches up a run missed while the
+# host was off.
+- name: Deploy egress block digest systemd units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - ufw-egress-alert.service
+    - ufw-egress-alert.timer
+
+- name: Enable the daily egress block digest timer
+  ansible.builtin.systemd:
+    name: ufw-egress-alert.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+
+# Earlier versions deployed the digest as a cron.daily script (from the
+# firewall role). It is replaced by the timer above; leaving it would send
+# every digest twice on hosts that do run cron.
+- name: Remove the old cron.daily egress digest
+  ansible.builtin.file:
+    path: /etc/cron.daily/ufw-egress-alert
+    state: absent

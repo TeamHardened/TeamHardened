@@ -1,6 +1,6 @@
 # Role: logging
 
-Manages two concerns: consolidated log rotation for all security-relevant log files, and optional TLS-encrypted forwarding of security syslog messages to a remote log collector.
+Manages three concerns: consolidated log rotation for all security-relevant log files, optional TLS-encrypted forwarding of security syslog messages to a remote log collector, and (with egress filtering) alerts about blocked outbound connections.
 
 ## What it does
 
@@ -37,7 +37,7 @@ Every playbook run re-applies the file either way. The distribution files also l
 | `/var/log/logwatch.log` | Logwatch daily digest cron |
 | `/var/log/sudo.log` | sudo I/O logging (users role) |
 | `/var/log/docker-updates.log` | Docker auto-update script |
-| `/var/log/ufw-egress-block.log` | syslog-ng egress drop-in (firewall role) |
+| `/var/log/ufw-egress-block.log` | syslog-ng egress drop-in ([egress block alerting](#3-egress-block-alerting-tasksegress_alertyml)) |
 
 Postrotate scripts signal the daemon that keeps each file open (syslog-ng for the egress log) so it reopens the new file. `/var/log/audit/audit.log` is deliberately **not** in this file: auditd rotates it itself, by size (see the [auditd role](../auditd/README.md#audit-log-rotation-and-retention)), and two rotators on one file would race.
 
@@ -68,6 +68,15 @@ sudo logrotate -d /etc/logrotate.conf 2>&1 | grep '^error'
 When `syslog_remote_host` is set, installs the rsyslog GnuTLS driver and deploys `/etc/rsyslog.d/99-remote.conf`. Only security-relevant syslog facilities are forwarded (auth, kern, daemon.warn/err, local6 for auditd, local4 for Samhain, local5 for Suricata). Messages are encrypted with TLS; the CA certificate you provide is used to verify the server. If the server is unreachable, rsyslog queues messages to a disk queue and replays them when connectivity returns.
 
 Mutual TLS is available (set `syslog_mtls_enabled: true`) for environments where the log collector authenticates clients by certificate.
+
+### 3. Egress block alerting (`tasks/egress_alert.yml`)
+
+Only with `egress_filtering_enabled: true` (the firewall role then denies outbound traffic by default). Malware that has landed on a host usually tries to "phone home" to its operator's server first; with egress filtering that attempt is blocked, and this step makes sure someone hears about it:
+
+- `/etc/syslog-ng/conf.d/70-egress-alert.conf` picks the kernel's `[UFW BLOCK]` (host) and `[UFW DOCKER EGRESS BLOCK]` (container, docker role) lines for outbound traffic out of the system log and writes protocol, port and destination to `/var/log/ufw-egress-block.log` (root:adm 0640). The [webhook role](../webhook/README.md) forwards the same events individually.
+- `ufw-egress-alert.timer` runs `/usr/local/sbin/ufw-egress-alert.sh` once a day and emails a digest of the entries added since the last run to `alert_email` .
+
+It lives in this role rather than the firewall role because the drop-in needs syslog-ng and the `s_system` source this role's `syslog-ng.conf` defines; the firewall role runs earlier and failed on a fresh host when it deployed the file itself. The digest runs from a systemd timer (`Persistent=true` , so a day missed while the host was off is caught up at boot) instead of `/etc/cron.daily` , because minimal Rocky/AlmaLinux and openSUSE installs have no cron daemon and the script would silently never run. Hosts that had the old `/etc/cron.daily/ufw-egress-alert` get it removed, so digests are not sent twice. With `logging_enabled: false` none of this is deployed and the firewall role prints a warning.
 
 ## Security threats addressed
 

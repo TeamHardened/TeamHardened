@@ -3,14 +3,22 @@
 #
 # Tailscale provides a zypper-compatible repository for openSUSE Leap.
 # The repository URL includes the full distribution version (e.g. "16.0")
-# so it resolves to the correct package set. The signing key is verified
-# against the pinned fingerprint below and imported into the RPM database
-# before the repository is added; zypper is told not to auto-import keys.
+# and the CPU architecture, so it resolves to the correct package set. The
+# signing key is verified against the pinned fingerprint below and imported
+# into the RPM database before the repository is added; zypper is told not
+# to auto-import keys.
 
-# Base URL for Tailscale's openSUSE Leap repository.
-# ansible_distribution_version (e.g. "16.0") selects the correct repo.
+# Base URL for Tailscale's openSUSE Leap repository — the baseurl of
+# Tailscale's published
+# https://pkgs.tailscale.com/stable/opensuse/leap/<version>/tailscale.repo
+# (written here rather than downloading that .repo file, which is itself
+# unverified and could point baseurl/gpgkey anywhere).
+# ansible_distribution_version (e.g. "16.0") selects the release; $basearch
+# is expanded by zypper at refresh time (x86_64 or aarch64). The metadata
+# lives one level down, in the per-architecture directory — the bare
+# version directory has no repodata/ and returns 404.
 tailscale_suse_repo_url: >-
-  https://pkgs.tailscale.com/stable/opensuse/leap/{{ ansible_distribution_version }}
+  https://pkgs.tailscale.com/stable/opensuse/leap/{{ ansible_distribution_version }}/$basearch
 
 # Tailscale's signing key, ASCII-armored (rpm_key requires armored keys).
 tailscale_gpg_url: >-

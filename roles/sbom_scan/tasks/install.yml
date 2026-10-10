@@ -3,8 +3,10 @@
 # tasks/install.yml — Add the Trivy repository and install the trivy package
 #
 # Trivy (by Aqua Security) ships native packages for Debian/Ubuntu (apt) and
-# RHEL/openSUSE (dnf/zypper via the RPM repository). Using the official package
-# repository is preferred over downloading a binary directly:
+# RHEL (dnf via the RPM repository). openSUSE Leap installs openSUSE's own
+# trivy package instead, because Aqua's RPM repository does not work with
+# zypper (see vars/Suse.yml). Using a signed package repository is preferred
+# over downloading a binary directly:
 #   - GPG signatures are verified before installation
 #   - Idempotent: no-op when the package is already at the correct version
 #
@@ -43,16 +45,18 @@
     state: present
   when: ansible_os_family == 'Debian'
 
-- name: Install gpg prerequisite (RHEL/SUSE)
-  ansible.builtin.package:
-    name: "{{ 'gpg2' if ansible_os_family == 'Suse' else 'gnupg2' }}"
+- name: Install gpg prerequisite (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: gnupg2
     state: present
-  when: ansible_os_family in ['RedHat', 'Suse']
+  when: ansible_os_family == 'RedHat'
   # gpg reads the downloaded key's fingerprint below. It ships with the base
-  # system on RHEL and openSUSE; listed explicitly for reproducibility.
+  # system on RHEL; listed explicitly for reproducibility.
 
 # -----------------------------------------------------------------------------
-# Repository signing key verification (all distribution families)
+# Repository signing key verification (Debian/Ubuntu and RHEL family; skipped
+# on openSUSE, whose distro package is signed by the already-trusted openSUSE
+# key — sbom_scan_trivy_from_vendor_repo: false)
 #
 # THREAT: every package from the Trivy repository is trusted because it is
 # signed by Aqua Security's GPG key. Downloading "whatever key is at the URL"
@@ -76,6 +80,7 @@
     group: root
     mode: "0755"
   check_mode: false
+  when: sbom_scan_trivy_from_vendor_repo | bool
   # Root-owned (not world-writable /tmp) so no local user can swap the staged
   # file between download and verification.
   # check_mode: false — creating this empty cache directory is harmless, and
@@ -90,6 +95,7 @@
     owner: root
     group: root
     mode: "0644"
+  when: sbom_scan_trivy_from_vendor_repo | bool
   # force: true re-checks the vendor key on every run (reports "changed" only
   # when its content differs), so a key swapped after first provisioning or a
   # legitimate rotation is noticed. Nothing trusts the staging file.
@@ -103,6 +109,7 @@
     executable: /bin/bash
   register: _sbom_scan_trivy_gpg_primary_fprs
   changed_when: false
+  when: sbom_scan_trivy_from_vendor_repo | bool
   # `gpg --show-keys` parses the file without importing it anywhere. Each
   # "pub" (primary key) line is followed by an "fpr" line whose 10th field is
   # the full fingerprint. Subkeys are only trusted if the primary key signed
@@ -129,7 +136,9 @@
       fingerprint (see roles/sbom_scan/README.md, "Repository signing key
       verification").
     success_msg: "Trivy signing key fingerprint verified: {{ sbom_scan_trivy_gpg_fingerprints | join(', ') }}"
-  when: _sbom_scan_trivy_gpg_primary_fprs is not skipped
+  when:
+    - sbom_scan_trivy_from_vendor_repo | bool
+    - _sbom_scan_trivy_gpg_primary_fprs is not skipped
 
 # -----------------------------------------------------------------------------
 # Debian / Ubuntu
@@ -190,15 +199,15 @@
   # would let dnf fetch and auto-import whatever key the URL serves the first
   # time it meets a package signed by an unknown key.
 
-- name: Import verified Trivy key into the RPM database (RHEL/SUSE)
+- name: Import verified Trivy key into the RPM database (RHEL/Rocky/AlmaLinux)
   ansible.builtin.rpm_key:
     key: "{{ sbom_scan_trivy_gpg_download_path }}"
     fingerprint: "{{ sbom_scan_trivy_gpg_fingerprints }}"
     state: present
   when:
-    - ansible_os_family in ['RedHat', 'Suse']
+    - ansible_os_family == 'RedHat'
     - _sbom_scan_trivy_gpg_primary_fprs is not skipped
-  # dnf and zypper trust keys in the RPM database. rpm_key's fingerprint:
+  # dnf trusts keys in the RPM database. rpm_key's fingerprint:
   # parameter re-checks the key natively before importing (defence in depth).
 
 - name: Add Trivy YUM/DNF repository (RHEL/Rocky/AlmaLinux)
@@ -220,18 +229,32 @@
 # openSUSE Leap
 # -----------------------------------------------------------------------------
 
-- name: Add Trivy zypper repository (openSUSE Leap)
+- name: Remove the Aqua Trivy zypper repository added by older versions of this role (openSUSE Leap)
   community.general.zypper_repository:
-    name: trivy
-    repo: "{{ sbom_scan_trivy_suse_repo_url }}"
-    state: present
-    auto_import_keys: false
-    runrefresh: true
+    name: "{{ sbom_scan_trivy_legacy_zypper_repo }}"
+    state: absent
   when: ansible_os_family == 'Suse'
-  # auto_import_keys: false — the verified Trivy key is already in the RPM
-  # database (imported above). If the repository were signed by a different,
-  # unknown key, zypper fails instead of silently trusting a key fetched from
-  # the network.
+  # That repository never worked with zypper (unsigned metadata, package URLs
+  # zypper cannot resolve — see vars/Suse.yml). Removing it stops zypper from
+  # refreshing a third-party source that supplies nothing.
+
+- name: Unregister Trivy from vendor package updates (openSUSE Leap)
+  ansible.builtin.file:
+    path: "/etc/vendor-packages.d/{{ item }}sbom_scan.list"
+    state: absent
+  loop: ["", "auto/", "pinned-always/"]
+  when: ansible_os_family == 'Suse'
+  # openSUSE's trivy package is patched by the base role's
+  # zypper-security-update timer like any other distro package.
+
+- name: Install trivy from the distribution (openSUSE Leap)
+  community.general.zypper:
+    name: "{{ sbom_scan_trivy_package }}"
+    state: present
+  when: not (sbom_scan_trivy_from_vendor_repo | bool)
+  # Signed by openSUSE and verified by zypper; updated through openSUSE
+  # security patches. standalone_tools_update_policy / trivy_version do not
+  # apply here (see vars/Suse.yml).
 
 # -----------------------------------------------------------------------------
 # Install trivy (all distributions)
@@ -257,6 +280,7 @@
       {{ {sbom_scan_trivy_package: trivy_version | string}
          if (trivy_version | default('') | string | length > 0) else {} }}
     base_vendor_versions_var: trivy_version
+  when: sbom_scan_trivy_from_vendor_repo | bool
   # Shared pin/hold logic (roles/base/tasks/vendor_package.yml):
   #   auto   → install if missing, release any hold, register in
   #            /etc/vendor-packages.d/auto/sbom_scan.list (daily upgrade).

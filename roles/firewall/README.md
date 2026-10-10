@@ -14,7 +14,7 @@ Configures UFW (Uncomplicated Firewall) with a default-deny inbound policy, rate
 8. **Enables UFW** and ensures it starts at boot, then **masks firewalld** on Rocky/AlmaLinux and openSUSE if it is installed. Two firewall managers stack (a packet must pass both), and firewalld's default zone allows only SSH on port 22, so firewalld starting after a reboot would block every other port UFW opened, including a non-default SSH port. Reverse with `systemctl unmask firewalld` only if you replace UFW.
 9. **Enables logging** at `low` level — feeds CrowdSec's port-scan detection and incident response.
 10. **Applies egress allow rules** when `egress_filtering_enabled: true` (from `firewall_egress_allow` in `advanced.yml`).
-11. **Deploys egress block alerting** — a syslog-ng drop-in and daily cron digest for unexpected outbound connections (egress filtering only).
+11. **Egress block alerting** is deployed by the [logging role](../logging/README.md#3-egress-block-alerting-tasksegress_alertyml) (it needs syslog-ng, which that role installs later in the play); this role only warns when egress filtering is on but `logging_enabled: false` , because then blocks go unreported.
 
 ## Security threats addressed
 
@@ -78,7 +78,9 @@ Published container ports never pass `INPUT`: Docker rewrites them to the contai
 
 With `egress_filtering_enabled: true` the outbound default changes from allow to deny. The role auto-injects rules for DNS, NTP, SMTP, package repositories, and configured service endpoints. **Populate `firewall_egress_allow` before enabling** — missing rules silently break package manager access, DNS resolution, and NTP synchronisation.
 
-An egress block alert is written to `/var/log/ufw-egress-block.log` and emailed daily when unexpected outbound connections are dropped, from the host (`[UFW BLOCK]`) or from a container (`[UFW DOCKER EGRESS BLOCK]`, the docker role's container allow-list).
+An egress block alert is written to `/var/log/ufw-egress-block.log` and emailed daily when unexpected outbound connections are dropped, from the host (`[UFW BLOCK]`) or from a container (`[UFW DOCKER EGRESS BLOCK]`, the docker role's container allow-list). The [logging role](../logging/README.md#3-egress-block-alerting-tasksegress_alertyml) sets this up.
+
+Several services often need the same rule (package updates, ClamAV, rkhunter, Suricata and Tailscale all need `allow out 443/tcp`). UFW tells rules apart only by protocol, port and destination, so the role merges such entries into one rule whose comment names every reason, e.g. `Egress: package repositories; ClamAV freshclam signature updates [auto:clamav_updates,package_repos]` . Applying them one by one made each service overwrite the shared rule's comment, so every run reported a change.
 
 ## Bootstrap safety
 

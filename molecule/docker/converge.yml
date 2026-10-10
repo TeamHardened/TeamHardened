@@ -1,7 +1,7 @@
 ---
 # =============================================================================
-# molecule/docker/converge.yml — firewall + docker roles, container egress
-# filtering on (Mode B) and a Compose project with published ports
+# molecule/docker/converge.yml — firewall + logging + docker roles, container
+# egress filtering on (Mode B) and a Compose project with published ports
 #
 # The real group_vars/all/*.yml files are loaded; only what the test needs is
 # overridden (as role parameters, which take precedence over vars_files):
@@ -10,9 +10,16 @@
 #   ufw_allowed_ports / firewall_egress_allow — the two hosts serve test
 #       ports to each other (each is the other's "internet")
 #   ufw_blocked_ports: 9100 — published by the test project, must stay shut
+#
+# The logging role runs between them, in playbook order, on a host without
+# syslog-ng: it deploys the egress block alerting (syslog-ng drop-in + digest
+# timer), which used to fail on fresh hosts when the firewall role did it.
+# scanning_enabled stays at its default (true), so the firewall role merges
+# the package_repos, clamav_updates and rkhunter_updates tcp/443 rules into
+# one — the idempotence step proves that merge is stable.
 # =============================================================================
 
-- name: Converge — firewall and docker roles
+- name: Converge — firewall, logging and docker roles
   hosts: all
   become: true
   vars_files:
@@ -33,12 +40,6 @@
       webhook_enabled: false
       ids_enabled: false
       syslog_remote_host: ""
-      # Off so the host egress rules contain no duplicate tcp/443 entries:
-      # the firewall role's package_repos, clamav_updates and rkhunter_updates
-      # auto-rules are the same UFW rule with different comments, which
-      # rewrites the comment on every run (not idempotent; see
-      # REVIEW-FINDINGS.md).
-      scanning_enabled: false
       egress_filtering_enabled: true
       ufw_allowed_ports:
         - { port: "22", proto: tcp, comment: "SSH" }
@@ -62,6 +63,8 @@
 
   roles:
     - role: firewall
+      vars: *test_vars
+    - role: logging
       vars: *test_vars
     - role: docker
       vars: *test_vars

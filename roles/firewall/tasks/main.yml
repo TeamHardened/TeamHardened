@@ -501,49 +501,24 @@
   when: egress_filtering_enabled | bool
 
 # -----------------------------------------------------------------------------
-# Step 12: Deploy egress block alerting (syslog-ng conf.d + daily cron)
+# Step 12: Egress block alerting
 #
-# Only active when egress_filtering_enabled: true — when the outbound default
-# is allow-all there are no [UFW BLOCK] egress events to detect.
-#
-# Two alert channels are deployed:
-#   /etc/syslog-ng/conf.d/70-egress-alert.conf — writes structured log entries
-#     to /var/log/ufw-egress-block.log and feeds the webhook role's filter.
-#   /etc/cron.daily/ufw-egress-alert — emails a digest of new entries daily.
+# The syslog-ng drop-in and the daily digest that report blocked outbound
+# connections are deployed by the LOGGING role (roles/logging/tasks/
+# egress_alert.yml): they need syslog-ng and its s_system source, which the
+# logging role installs later in the play. Doing it here failed on every
+# fresh host. Without the logging role there is nothing to alert with, so
+# say so instead of silently dropping every block.
 # -----------------------------------------------------------------------------
-- name: Deploy syslog-ng egress block alert conf.d drop-in
-  ansible.builtin.template:
-    src: syslog-ng-egress-alert.conf.j2
-    dest: /etc/syslog-ng/conf.d/70-egress-alert.conf
-    owner: root
-    group: root
-    mode: "0640"
-  notify: Reload syslog-ng
-  when: egress_filtering_enabled | bool
-
-- name: Ensure /var/log/ufw-egress-block.log exists with correct permissions
-  ansible.builtin.file:
-    path: /var/log/ufw-egress-block.log
-    state: touch
-    owner: root
-    group: adm
-    mode: "0640"
-    modification_time: preserve
-    access_time: preserve
-  when: egress_filtering_enabled | bool
-
-- name: Ensure /var/lib/ufw-egress-alert.stamp directory exists
-  ansible.builtin.file:
-    path: /var/lib
-    state: directory
-    mode: "0755" # the universal default for /var/lib; explicit for lint clarity
-  when: egress_filtering_enabled | bool
-
-- name: Deploy daily egress block email digest cron script
-  ansible.builtin.template:
-    src: ufw-egress-alert.sh.j2
-    dest: /etc/cron.daily/ufw-egress-alert
-    owner: root
-    group: root
-    mode: "0750"
-  when: egress_filtering_enabled | bool
+- name: Warn that egress blocks are not alerted on without the logging role
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: egress_filtering_enabled is true but logging_enabled is
+      false. Outbound connections are still blocked, but nobody is told:
+      the block log (/var/log/ufw-egress-block.log) and its daily email
+      digest are set up by the logging role. Set logging_enabled: true to
+      be alerted when a process on this host tries to reach a destination
+      that is not allowed (a typical sign of compromise).
+  when:
+    - egress_filtering_enabled | bool
+    - not (logging_enabled | default(true) | bool)

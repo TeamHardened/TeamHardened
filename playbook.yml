@@ -41,7 +41,8 @@
     #
     # This is safe to run every time: each interactive prompt is guarded by a
     # `when:` that only fires while its value is still a placeholder or default
-    # (or, for fail2ban_ignoreip, while your controller IP is missing from it).
+    # (or, for fail2ban_ignoreip, while fail2ban is enabled and your controller
+    # IP is not covered by it).
     # Setting those values in group_vars/all/quickstart.yml — or answering once,
     # which saves most answers to group_vars/all/z_saved.yml — silences them.
     # Do not use `--skip-tags always`: it would skip this block and reintroduce
@@ -557,13 +558,25 @@
         # SSH key authentication is the only login method after hardening runs.
         # Collect the set of active admin users still carrying the example key so
         # the remaining tasks have a stable list to loop over.
+        #
+        # The shipped example keys (quickstart.yml , MULTI_ADMIN.md) are
+        # deliberately truncated: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... admin1@workstation".
+        # A real key's base64 body never contains "." , so "key type, then
+        # base64 ending in ..." identifies every example key and nothing else.
+        # (Matching the "@workstation" comment instead flagged real keys
+        # generated with `ssh-keygen -C you@workstation` as placeholders and
+        # asked for them again on every run.) The pattern is shared with
+        # templates/z_saved.yml.j2 , which uses it to decide what to save.
         - name: Find admin_users still carrying the placeholder SSH public key
           ansible.builtin.set_fact:
+            _ssh_placeholder_key_re: "{{ _placeholder_re }}"
             _ssh_placeholder_users: >-
               {{ admin_users
                  | rejectattr('suspended', 'string')
-                 | selectattr('ssh_public_key', 'search', '@workstation')
+                 | selectattr('ssh_public_key', 'search', _placeholder_re)
                  | list }}
+          vars:
+            _placeholder_re: '^\S+\s+[A-Za-z0-9+/=]*\.\.\.(\s|$)'
 
         # Prompt once per placeholder user. Keys are long but copy-pasteable, so a
         # pause prompt is workable. Running the full playbook with a locked-out admin
@@ -861,6 +874,130 @@
               container_mode must be one of: compose, kubernetes, none.
               Got: '{{ container_mode }}'
 
+        # Detect when the Ansible controller's IP is not covered by fail2ban_ignoreip.
+        # SSH_CONNECTION contains "src_ip src_port dst_ip dst_port" — the first field
+        # is the IP address this playbook is connecting from. If that IP is not in the
+        # ignore list, repeated playbook runs or failed SSH key attempts during
+        # development can trigger a ban that locks the operator out.
+        #
+        # The variable is not always present: ansible_env is gathered with
+        # become: true, and sudo's env_reset may strip SSH_CONNECTION (SSH_CLIENT,
+        # "src_ip src_port dst_port", is tried as a fallback). Local, container
+        # and Packer runs have no SSH session at all. When neither is available,
+        # _controller_ip is left empty and the ignore-list check is skipped
+        # rather than crashing the whole run on an undefined attribute.
+        #
+        # The whole check runs only when fail2ban is deployed (ids_enabled and
+        # fail2ban_enabled); without fail2ban there is nothing to be banned by.
+        - name: Extract controller IP from SSH connection
+          ansible.builtin.set_fact:
+            _controller_ip: >-
+              {{ (ansible_env | default({})).SSH_CONNECTION
+                 | default((ansible_env | default({})).SSH_CLIENT | default(''))
+                 | split | first | default('') }}
+            _fail2ban_active: "{{ (ids_enabled | default(true) | bool) and (fail2ban_enabled | default(true) | bool) }}"
+
+        - name: Note that controller IP could not be detected
+          ansible.builtin.debug:
+            msg: >-
+              Could not detect the controller IP (no SSH_CONNECTION/SSH_CLIENT in
+              the remote environment). Skipping the fail2ban_ignoreip check. If you
+              manage this host over SSH, make sure your workstation IP is listed
+              in fail2ban_ignoreip (group_vars/all/quickstart.yml) to avoid a ban.
+          when:
+            - _fail2ban_active | bool
+            - _controller_ip | length == 0
+
+        # fail2ban_ignoreip is a space-separated list of addresses AND networks
+        # ("127.0.0.1/8 ::1 10.0.0.0/8 100.64.0.0/10"), so a plain substring
+        # test is wrong both ways: 10.0.0.5 is never "found" inside 10.0.0.0/8,
+        # and 10.0.0.1 is falsely "found" inside 10.0.0.10. Proper membership
+        # needs real IP arithmetic (IPv4 and IPv6). Ansible's ipaddr filter
+        # would need two extra controller dependencies (the ansible.utils
+        # collection and the netaddr library); Python's standard-library
+        # ipaddress module, run by the same interpreter that runs Ansible on
+        # the controller, needs nothing new. Values are passed as arguments,
+        # never pasted into the code, so no entry can inject Python. Entries
+        # that are not an IP or network (fail2ban also accepts host names)
+        # simply do not match. Prints "covered", "missing" or "invalid".
+        - name: Check whether the controller IP is covered by fail2ban_ignoreip
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - -c
+              - |
+                import ipaddress, sys
+                try:
+                    ip = ipaddress.ip_address(sys.argv[1])
+                except ValueError:
+                    print("invalid"); sys.exit(0)
+                for entry in sys.argv[2].split():
+                    try:
+                        if ip in ipaddress.ip_network(entry, strict=False):
+                            print("covered"); sys.exit(0)
+                    except ValueError:
+                        pass
+                print("missing")
+              - "{{ _controller_ip }}"
+              - "{{ fail2ban_ignoreip }}"
+          register: _controller_ip_check
+          changed_when: false
+          check_mode: false # read-only computation; needed to decide on the prompt
+          delegate_to: localhost
+          become: false
+          when:
+            - _fail2ban_active | bool
+            - _controller_ip | length > 0
+
+        # fail2ban_ignoreip_declined: controller IPs whose prompt was answered
+        # "skip" (saved to z_saved.yml), so a deliberate "no" is not asked again.
+        - name: Decide whether to offer adding the controller IP to fail2ban_ignoreip
+          ansible.builtin.set_fact:
+            _controller_ip_missing: >-
+              {{ (_controller_ip_check.stdout | default('')) == 'missing'
+                 and _controller_ip not in (fail2ban_ignoreip_declined | default([])) }}
+
+        - name: Build suggested fail2ban_ignoreip with controller IP appended
+          ansible.builtin.set_fact:
+            _suggested_ignoreip: "{{ fail2ban_ignoreip }} {{ _controller_ip }}"
+          when: _controller_ip_missing | bool
+
+        - name: Prompt to add controller IP to fail2ban_ignoreip
+          ansible.builtin.pause:
+            prompt: |2
+
+              Your workstation IP ({{ _controller_ip }}) is not in fail2ban_ignoreip.
+
+              Without it, repeated failed SSH attempts from your workstation (wrong
+              key, typo, playbook interruption) can trigger a ban and lock you out —
+              especially dangerous right after hardening is first applied.
+
+              Press Enter to accept the value below, edit it in-line, or type "skip"
+              to leave fail2ban_ignoreip unchanged (you will not be asked again for
+              this IP; remove it from fail2ban_ignoreip_declined in
+              group_vars/all/z_saved.yml to be asked again).
+
+              fail2ban_ignoreip [{{ _suggested_ignoreip }}]
+          register: _ignoreip_input
+          when: _controller_ip_missing | bool
+
+        - name: Apply fail2ban_ignoreip from prompt
+          ansible.builtin.set_fact:
+            fail2ban_ignoreip: >-
+              {{ _ignoreip_input.user_input | trim
+                 if _ignoreip_input.user_input | default('') | trim | length > 0
+                 else _suggested_ignoreip }}
+          when:
+            - _controller_ip_missing | bool
+            - (_ignoreip_input.user_input | default('') | trim | lower) != 'skip'
+
+        - name: Remember a declined controller IP so the prompt is not repeated
+          ansible.builtin.set_fact:
+            fail2ban_ignoreip_declined: "{{ (fail2ban_ignoreip_declined | default([])) + [_controller_ip] }}"
+          when:
+            - _controller_ip_missing | bool
+            - (_ignoreip_input.user_input | default('') | trim | lower) == 'skip'
+
         # Write all collected values back to the controller so re-runs skip the
         # prompts. z_saved.yml is loaded last (alphabetically after quickstart.yml)
         # and overrides its placeholder defaults. Only non-placeholder values are
@@ -903,81 +1040,6 @@
               {%- else -%}
                 {{ ansible_host }}
               {%- endif -%}
-
-        # Detect when the Ansible controller's IP is missing from fail2ban_ignoreip.
-        # SSH_CONNECTION contains "src_ip src_port dst_ip dst_port" — the first field
-        # is the IP address this playbook is connecting from. If that IP is not in the
-        # ignore list, repeated playbook runs or failed SSH key attempts during
-        # development can trigger a ban that locks the operator out.
-        #
-        # The variable is not always present: ansible_env is gathered with
-        # become: true, and sudo's env_reset may strip SSH_CONNECTION (SSH_CLIENT,
-        # "src_ip src_port dst_port", is tried as a fallback). Local, container
-        # and Packer runs have no SSH session at all. When neither is available,
-        # _controller_ip is left empty and the ignore-list check is skipped
-        # rather than crashing the whole run on an undefined attribute.
-        - name: Extract controller IP from SSH connection
-          ansible.builtin.set_fact:
-            _controller_ip: >-
-              {{ (ansible_env | default({})).SSH_CONNECTION
-                 | default((ansible_env | default({})).SSH_CLIENT | default(''))
-                 | split | first | default('') }}
-
-        - name: Note that controller IP could not be detected
-          ansible.builtin.debug:
-            msg: >-
-              Could not detect the controller IP (no SSH_CONNECTION/SSH_CLIENT in
-              the remote environment). Skipping the fail2ban_ignoreip check. If you
-              manage this host over SSH, make sure your workstation IP is listed
-              in fail2ban_ignoreip (group_vars/all/quickstart.yml) to avoid a ban.
-          when: _controller_ip | length == 0
-
-        - name: Check if controller IP is in fail2ban_ignoreip
-          ansible.builtin.set_fact:
-            _controller_ip_missing: "{{ _controller_ip | length > 0 and _controller_ip not in fail2ban_ignoreip }}"
-
-        - name: Build suggested fail2ban_ignoreip with controller IP appended
-          ansible.builtin.set_fact:
-            _suggested_ignoreip: "{{ fail2ban_ignoreip }} {{ _controller_ip }}"
-          when: _controller_ip_missing | bool
-
-        - name: Prompt to add controller IP to fail2ban_ignoreip
-          ansible.builtin.pause:
-            prompt: |2
-
-              Your workstation IP ({{ _controller_ip }}) is not in fail2ban_ignoreip.
-
-              Without it, repeated failed SSH attempts from your workstation (wrong
-              key, typo, playbook interruption) can trigger a ban and lock you out —
-              especially dangerous right after hardening is first applied.
-
-              Press Enter to accept the value below, edit it in-line, or type "skip"
-              to leave fail2ban_ignoreip unchanged.
-
-              fail2ban_ignoreip [{{ _suggested_ignoreip }}]
-          register: _ignoreip_input
-          when: _controller_ip_missing | bool
-
-        - name: Apply fail2ban_ignoreip from prompt
-          ansible.builtin.set_fact:
-            fail2ban_ignoreip: >-
-              {{ _ignoreip_input.user_input | trim
-                 if _ignoreip_input.user_input | default('') | trim | length > 0
-                 else _suggested_ignoreip }}
-          when:
-            - _controller_ip_missing | bool
-            - (_ignoreip_input.user_input | default('') | trim | lower) != 'skip'
-
-        - name: Remind to persist fail2ban_ignoreip change
-          ansible.builtin.debug:
-            msg:
-              - "fail2ban_ignoreip set to: {{ fail2ban_ignoreip }}"
-              - ""
-              - "To make this permanent, update group_vars/all/quickstart.yml :"
-              - '  fail2ban_ignoreip: "{{ fail2ban_ignoreip }}"'
-          when:
-            - _controller_ip_missing | bool
-            - (_ignoreip_input.user_input | default('') | trim | lower) != 'skip'
 
   roles:
     # -------------------------------------------------------------------------

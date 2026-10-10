@@ -3,6 +3,11 @@
 # ansible_distribution is used to build distro-specific URLs (e.g. "ubuntu",
 # "debian") because Docker maintains separate repos per distribution.
 
+# Docker CE comes from Docker's own repository (signing key pinned and
+# verified in tasks/main.yml). openSUSE uses its distro package instead
+# (see vars/Suse.yml).
+docker_from_vendor_repo: true
+
 docker_packages:
   - docker-ce
   - docker-ce-cli

@@ -39,4 +39,9 @@ sbom_scan_trivy_repo_line: >-
   deb [signed-by=/usr/share/keyrings/trivy-archive-keyring.gpg]
   https://aquasecurity.github.io/trivy-repo/deb generic main
 
+# Trivy comes from Aqua Security's own repository (signing key pinned and
+# verified in tasks/install.yml). openSUSE uses its distro package instead
+# (see vars/Suse.yml).
+sbom_scan_trivy_from_vendor_repo: true
+
 sbom_scan_trivy_package: trivy

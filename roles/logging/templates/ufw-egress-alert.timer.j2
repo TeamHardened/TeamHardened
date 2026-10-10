@@ -1,0 +1,16 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: logging | Template: ufw-egress-alert.timer.j2
+[Unit]
+Description=Daily digest of UFW-blocked outbound connections
+
+[Timer]
+# Once a day, like the cron.daily job it replaces.
+OnCalendar=daily
+# Spread hosts over an hour so a fleet does not mail at the same second.
+RandomizedDelaySec=1h
+# Run once at the next boot if the host was off at the scheduled time, so a
+# day's blocked connections are never skipped.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

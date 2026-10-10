@@ -124,10 +124,10 @@
 
 # -------------------------------------------------------------------------
 # UFW blocked egress log
-# Written by syslog-ng's 70-egress-alert.conf drop-in (deployed by the
-# firewall role) when egress_filtering_enabled: true. Each line records a
+# Written by syslog-ng's 70-egress-alert.conf drop-in (deployed by this
+# role) when egress_filtering_enabled: true. Each line records a
 # blocked outbound connection attempt with timestamp, protocol, destination
-# port, and destination IP. The daily cron script ufw-egress-alert.sh emails
+# port, and destination IP. The daily ufw-egress-alert.timer job emails
 # a digest of new entries and tracks its position via a stamp file, so
 # rotation does not cause re-alerting of already-processed lines.
 # -------------------------------------------------------------------------
@@ -139,10 +139,10 @@
     missingok
     notifempty
     postrotate
-        # Reset the stamp file so the next cron run re-baselines against the
+        # Reset the stamp file so the next digest run re-baselines against the
         # new (empty) log rather than an out-of-date line count.
         rm -f /var/lib/ufw-egress-alert.stamp
-        # syslog-ng writes this file (firewall role's conf.d drop-in) and
+        # syslog-ng writes this file (70-egress-alert.conf drop-in) and
         # keeps it open: make it reopen, or new blocks would keep landing in
         # the rotated copy and never be alerted on.
         /usr/sbin/syslog-ng-ctl reopen >/dev/null 2>&1 || /usr/bin/systemctl kill -s HUP {{ logging_syslog_ng_service }}.service

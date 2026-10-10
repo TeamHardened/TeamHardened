@@ -46,6 +46,16 @@
     "nofile": { "Name": "nofile", "Hard": 65536, "Soft": 65536 }
   },
   "storage-driver": "overlay2",
+{% if ansible_os_family == 'Suse' %}
+  {# selinux-enabled: true — label every container with its own SELinux    #}
+  {# context (container_t + unique MCS categories), so a process escaping    #}
+  {# its container is still confined by SELinux and cannot read other       #}
+  {# containers' or the host's files. openSUSE's docker package ships this   #}
+  {# in its default daemon.json; this template replaces that file, so the   #}
+  {# setting is carried over here. (Docker CE on RHEL leaves it off by       #}
+  {# default.)                                                               #}
+  "selinux-enabled": true,
+{% endif %}
   {#
     kubernetes mode: set iptables=false so Docker does not manage iptables rules.
     The CNI plugin (Calico, Cilium, Flannel, etc.) must own the iptables data

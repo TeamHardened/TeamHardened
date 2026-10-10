@@ -59,25 +59,74 @@
     docker_scoped_project_names: "{{ users_projects_with_admins | map(attribute='name') | list }}"
 
 # =============================================================================
-# Directory ownership — standard projects (no project_admins)
-# All superusers have access via docker-projects group.
+# Directory ownership and permissions — all projects
+#
+# Owner root, group docker-projects (standard projects: all superusers) or
+# docker-project-<name> (projects with project_admins: only the assigned
+# project-admins; superusers keep access through the ACLs further down).
+#   directories  rwxrwsr-x (2775) — setgid makes files created later inherit
+#                the project group, so group members can collaborate without
+#                sudo or chgrp
+#   files        group read/write, never world-writable, execute bit as
+#                committed (capital X), never setgid
+#
+# WHY find + chown/chmod instead of ansible.builtin.file with recurse: true —
+#   * file's symbolic mode cannot tell directories from files, so the setgid
+#     bit meant for directories ("g=rwXs") was also put on every FILE. git
+#     rewrites .git/FETCH_HEAD (and any file a pull changes) without that
+#     bit, so the next run "fixed" it again: the task reported "changed" on
+#     every run, defeating idempotence checks and hiding real changes.
+#   * file with recurse follows symbolic links. A symlink committed to a
+#     project repository (e.g. pointing at /etc/sudoers) would have had its
+#     TARGET re-owned to the project group and made group-writable — a
+#     privilege escalation for anyone who can push to the repository.
+#     chown -h and find (which never follows links) change only the link.
+#   * chown -c / chmod -c print a line only for what they actually changed,
+#     which gives an exact changed_when.
+# A numeric mode for files is not an option either: 02775 on every FILE made
+# them executable, which git reports as a local modification, so the next
+# run's clone/update step failed.
+#
+# Compose file of a project with project_admins on a production host: left
+# out here, because the next task makes it root:root 0644 (see there). Fixing
+# it up here as well would flip its group and mode back and forth each run.
 # =============================================================================
 
-- name: Set group ownership on standard project directories (docker-projects)
-  ansible.builtin.file:
-    path: "{{ docker_projects_dir }}/{{ item.name }}"
-    state: directory
-    owner: root
-    group: docker-projects
-    # Symbolic mode with capital X: directories get 2775 (setgid keeps new
-    # files in the group), files keep or lose their execute bit as committed
-    # — a numeric 02775 made every FILE executable, which git reports as a
-    # local modification, so the next run's clone/update step failed.
-    mode: "u=rwX,g=rwXs,o=rX"
-    recurse: true
-  loop: "{{ docker_projects | rejectattr('name', 'in', docker_scoped_project_names) | list }}"
+- name: Set ownership and permissions on project directories
+  ansible.builtin.shell: |
+    set -euo pipefail
+    dir={{ (docker_projects_dir ~ '/' ~ item.name) | quote }}
+    grp={{ _project_group | quote }}
+    skip={{ _protected_compose | quote }}
+    # List entries (optionally only one type), leaving out the protected
+    # compose file; -path "" never matches when there is none. find never
+    # follows symbolic links, and chown -h changes a link, not its target.
+    walk() { find "$dir" -path "$skip" -prune -o "$@" -print0; }
+    walk | xargs -0r chown -c -h root:"$grp" --
+    walk -type d | xargs -0r chmod -c 2775 --
+    walk -type f | xargs -0r chmod -c u=rwX,g=rwX,o=rX,g-s --
+  args:
+    executable: /bin/bash
+  vars:
+    _project_group: >-
+      {{ ('docker-project-' ~ item.name) if item.name in docker_scoped_project_names
+         else 'docker-projects' }}
+    _protected_compose: >-
+      {{ (docker_projects_dir ~ '/' ~ item.name ~ '/' ~ (item.compose_file | default('docker-compose.yml')))
+         if (item.name in docker_scoped_project_names
+             and not (unsafe_dev_server | default(false) | bool))
+         else '' }}
+  register: _docker_project_perms
+  changed_when: _docker_project_perms.stdout | length > 0
+  loop: "{{ docker_projects }}"
   loop_control:
     label: "{{ item.name }}"
+  when: docker_projects | length > 0
+
+# =============================================================================
+# ACLs — standard projects (no project_admins)
+# All superusers have access via docker-projects group.
+# =============================================================================
 
 - name: Set default ACL for docker-projects group on standard project directories
   ansible.posix.acl:
@@ -93,28 +142,11 @@
     label: "{{ item.name }}"
 
 # =============================================================================
-# Directory ownership — scoped projects (have project_admins)
+# ACLs — scoped projects (have project_admins)
 # Per-project group for project-admins; docker-projects group preserved for
 # superuser access. Compose files are root-owned read-only to prevent
 # project-admins from escalating privileges via compose file edits.
 # =============================================================================
-
-- name: Set group ownership on scoped project directories (per-project group)
-  ansible.builtin.file:
-    path: "{{ docker_projects_dir }}/{{ item.name }}"
-    state: directory
-    owner: root
-    group: "docker-project-{{ item.name }}"
-    # Symbolic mode with capital X: directories get 2775 (setgid keeps new
-    # files in the group), files keep or lose their execute bit as committed
-    # — a numeric 02775 made every FILE executable, which git reports as a
-    # local modification, so the next run's clone/update step failed.
-    mode: "u=rwX,g=rwXs,o=rX"
-    recurse: true
-  loop: "{{ users_projects_with_admins }}"
-  loop_control:
-    label: "{{ item.name }}"
-  when: users_projects_with_admins | length > 0
 
 - name: Set default ACL for per-project group on scoped project directories
   ansible.posix.acl:

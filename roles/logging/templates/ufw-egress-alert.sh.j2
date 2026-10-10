@@ -1,10 +1,11 @@
 #!/bin/bash
 # Managed by Ansible — do not edit manually. Changes will be overwritten.
-# Role: firewall | Template: ufw-egress-alert.sh.j2
-# Deployed to: /etc/cron.daily/ufw-egress-alert
+# Role: logging | Template: ufw-egress-alert.sh.j2
+# Deployed to: /usr/local/sbin/ufw-egress-alert.sh
 #
 # Emails a digest of UFW-blocked outbound connections that have accumulated
-# since the last run. Runs daily via cron. Immediate per-event webhook alerts
+# since the last run. Runs daily via ufw-egress-alert.timer (a systemd timer,
+# so no cron daemon is needed — minimal installs often have none). Immediate per-event webhook alerts
 # are handled separately by syslog-ng (90-webhook.conf).
 #
 # Each log entry format (written by 70-egress-alert.conf):

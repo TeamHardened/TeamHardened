@@ -536,6 +536,9 @@ unattended_upgrades_reboot_time: "04:00"
 # timers, and each enabled vendor role registers its package names in
 # /etc/vendor-packages.d/<role>.list . Only the listed packages are ever
 # touched. See roles/base/README.md ("Vendor package updates") for details.
+# On openSUSE, Docker comes from the distribution repository (Docker publishes
+# no x86_64/aarch64 SLES packages), so it is a normal distro package there:
+# patched by `zypper patch`, not by this mechanism, and needs no pin.
 #
 #   auto   (default) — listed packages are upgraded daily (vendor_packages_update_schedule)
 #                      and an email lists each upgrade (old → new version).
@@ -599,7 +602,8 @@ vendor_packages_check_schedule: "Mon *-*-* 07:30:00"
 # =============================================================================
 
 # Tools this playbook installs OUTSIDE the distro and the vendor-package
-# mechanism above: Trivy (from Aqua's repository), and binaries downloaded
+# mechanism above: Trivy (from Aqua's repository; on openSUSE the distro's
+# own trivy package, which this policy does not affect), and binaries downloaded
 # from the vendors' GitHub releases — kube-bench, Proton Mail Bridge, and
 # cloudflared on openSUSE (Cloudflare has no zypper repository). Independent
 # of vendor_packages_update_policy.
@@ -617,7 +621,7 @@ vendor_packages_check_schedule: "Mon *-*-* 07:30:00"
 #                    GitHub is unreachable the installed version is kept.
 #   pinned           — install exactly the versions below and never move them:
 #            Trivy:  installed at trivy_version and held (apt-mark hold /
-#                    dnf versionlock / zypper addlock); a weekly email lists
+#                    dnf versionlock); a weekly email lists
 #                    newer versions.
 #            GitHub tools: the pinned version, verified against the SHA256
 #                    committed below; each run prints a ⚠️ notice when a newer

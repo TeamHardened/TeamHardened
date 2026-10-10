@@ -36,31 +36,14 @@
       loop: [iptable_filter, ip6table_filter, br_netfilter]
       failed_when: false
 
-    - name: Enable EPEL (Rocky — syslog-ng comes from EPEL)
-      ansible.builtin.dnf:
-        name: epel-release
-        state: present
-      when: ansible_os_family == 'RedHat'
-
-    # acl (setfacl), cron and syslog-ng: on a real host the base and logging
-    # roles install them. syslog-ng: the firewall
-    # role's egress alerting (egress_filtering_enabled) drops a file into
-    # /etc/syslog-ng/conf.d and reloads it.
-    - name: Install git, syslog-ng and the test helpers
+    # acl (setfacl): on a real host the base role installs it. syslog-ng and
+    # cron are deliberately NOT pre-installed: converge runs the logging role
+    # after the firewall role, as the real play does, which proves that egress
+    # alerting (egress_filtering_enabled) deploys in one pass on a fresh host.
+    - name: Install git and the test helpers
       ansible.builtin.package:
-        name: [git, curl, python3, syslog-ng, acl, "{{ 'cron' if ansible_os_family == 'Debian' else 'cronie' }}"]
+        name: [git, curl, python3, acl]
         state: present
-
-    # The firewall role's egress alert drop-in reads from source s_system,
-    # which the logging role's syslog-ng.conf defines (not the distro's).
-    # A private socket nothing writes to: a second system() or internal()
-    # source would clash with the distribution's own source.
-    - name: Define the logging role's syslog-ng source name for the egress drop-in
-      ansible.builtin.copy:
-        dest: /etc/syslog-ng/conf.d/00-molecule-s_system.conf
-        mode: "0644"
-        content: |
-          source s_system { unix-dgram("/run/molecule-s_system.sock"); };
 
     - name: Create the test Compose project directory
       ansible.builtin.file:

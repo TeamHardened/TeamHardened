@@ -1,12 +1,12 @@
 # Role: docker
 
-Installs Docker CE, hardens the Docker daemon, and configures the host for one of three orchestration modes controlled by the `container_mode` variable: `compose`, `kubernetes`, or `none`.
+Installs Docker (Docker CE from Docker's own repository; openSUSE's own `docker` package on openSUSE Leap), hardens the Docker daemon, and configures the host for one of three orchestration modes controlled by the `container_mode` variable: `compose`, `kubernetes`, or `none`.
 
 ## What this role does
 
-1. Removes legacy Docker packages that conflict with Docker CE
-2. Adds Docker's official package repository (per-distro)
-3. Installs Docker CE, CLI, containerd, BuildKit, and the Compose plugin
+1. Removes legacy Docker packages that conflict with the Docker build this role installs
+2. Adds Docker's official package repository, after verifying its signing key (Debian/Ubuntu and RHEL family; see [openSUSE](#opensuse-the-distributions-docker-package))
+3. Installs the Docker engine, CLI, containerd, BuildKit, and the Compose plugin
 4. Installs `container-selinux` on SELinux distros (required for Docker to run under SELinux enforcing mode)
 5. Deploys a hardened `/etc/docker/daemon.json`
 6. Hands container traffic to UFW: writes a managed block into `/etc/ufw/after.rules` and `after6.rules` that makes UFW the owner of Docker's `DOCKER-USER` chain (published ports need a UFW route rule; optional container egress allow-list); see [Container traffic and UFW](#container-traffic-and-ufw)
@@ -21,7 +21,11 @@ Installs Docker CE, hardens the Docker daemon, and configures the host for one o
 | Debian 13 "Trixie" | Debian | AppArmor |
 | Ubuntu Server 26.04 LTS | Debian | AppArmor |
 | Rocky Linux 10 / AlmaLinux 10 | RedHat | SELinux, requires `container-selinux` |
-| openSUSE Leap 16.0 | Suse | SELinux, requires `container-selinux` |
+| openSUSE Leap 16.0 | Suse | SELinux, requires `container-selinux` ; Docker from the distribution repository |
+
+### openSUSE: the distribution's Docker package
+
+Docker, Inc. publishes no x86_64 or aarch64 packages for SLES/openSUSE (its `download.docker.com/linux/sles` repository carries only s390x builds), so on openSUSE Leap this role installs openSUSE's own packages from the standard `repo-oss` repository: `docker` (engine and CLI), `docker-compose` (the Compose **v2** CLI plugin, so `docker compose …` works exactly as on the other distributions) and `docker-buildx` . They are signed with the openSUSE key the system already trusts, so no extra vendor key is downloaded or pinned, and no third-party repository is added. Security fixes arrive as openSUSE patches through the base role's daily `zypper-security-update` timer; `vendor_packages_update_policy` does not apply to them. The hardened `daemon.json` , the UFW integration and every `container_mode` work the same; `daemon.json` additionally keeps `"selinux-enabled": true` (the openSUSE package's default), so each container runs in its own SELinux context. On hosts provisioned by an earlier version of this role, the Docker CE repository (`docker-ce-stable`) and any Docker CE packages are removed.
 
 ## Deployment modes
 
@@ -221,6 +225,8 @@ See `PQC_ROADMAP.md` at the repository root.
 
 ## Package updates
 
+On openSUSE, Docker is a distribution package and is updated with the other openSUSE security patches (see [above](#opensuse-the-distributions-docker-package)); this section applies to Debian/Ubuntu and the RHEL family.
+
 Docker CE (`docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin`) is installed from Docker's own repository, which the distro's automatic security updates never touch. The role therefore registers these packages in `/etc/vendor-packages.d/docker.list` , and the base role's [vendor package update mechanism](../base/README.md#10-vendor-package-updates) keeps them patched according to `vendor_packages_update_policy` : by default (`auto`) they are upgraded daily and you get an email listing `old → new`; with `pinned` they are installed at the exact version in `vendor_package_versions` , held, and a weekly email tells you when a newer release exists. The linked section explains how to pin a fleet and how to bump a pin.
 
 Auto-upgrading the engine does not interrupt your workloads: `daemon.json` sets `"live-restore": true` , so running containers keep running while `dockerd` and `containerd` restart.
@@ -231,12 +237,12 @@ Auto-upgrading the engine does not interrupt your workloads: `daemon.json` sets 
 
 **Pins the fingerprint of Docker's package signing key and stops the play if the downloaded key does not match.**
 
-Every package from the Docker repository is trusted because it is signed with Docker's GPG key. Downloading that key and trusting whatever arrives ("trust on first download") means anyone who can tamper with the download (a compromised web server or CDN, a DNS hijack, a TLS-intercepting proxy) could substitute their own key and push malicious packages that install as root. This role downloads the key to `/var/cache/repo-signing-keys/docker.asc` , checks that its primary-key fingerprint(s) exactly match `docker_gpg_fingerprints` in `vars/<Family>.yml` , and only then installs it (the apt keyring at `/etc/apt/keyrings/docker.gpg` , or `/etc/pki/rpm-gpg/RPM-GPG-KEY-docker-ce` plus the RPM database on RHEL (the RPM database only on openSUSE)) and adds the repository. The match is exact, so a key file with an extra key appended also fails. RHEL repositories point `gpgkey=` at the verified local file rather than a URL, so dnf never imports a key straight from the network, and zypper is told not to auto-import keys.
+Every package from the Docker repository is trusted because it is signed with Docker's GPG key. Downloading that key and trusting whatever arrives ("trust on first download") means anyone who can tamper with the download (a compromised web server or CDN, a DNS hijack, a TLS-intercepting proxy) could substitute their own key and push malicious packages that install as root. This role downloads the key to `/var/cache/repo-signing-keys/docker.asc` , checks that its primary-key fingerprint(s) exactly match `docker_gpg_fingerprints` in `vars/<Family>.yml` , and only then installs it (the apt keyring at `/etc/apt/keyrings/docker.gpg` , or `/etc/pki/rpm-gpg/RPM-GPG-KEY-docker-ce` plus the RPM database on RHEL) and adds the repository. The match is exact, so a key file with an extra key appended also fails. RHEL repositories point `gpgkey=` at the verified local file rather than a URL, so dnf never imports a key straight from the network. openSUSE uses no Docker repository, so there is no key to verify there.
 
 | Family | Pinned fingerprint | Key | Corroborated by |
 |---|---|---|---|
 | Debian / Ubuntu | `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88` | Docker Release (CE deb), no expiry | previously printed in Docker's Debian/Ubuntu install docs; the current page no longer shows it |
-| RHEL / Rocky / Alma, openSUSE | `060A 61C5 1B55 8A7F 742B 77AA C52F EB6B 621E 9F35` | Docker Release (CE rpm), no expiry | [Docker CentOS install docs 🡽](https://docs.docker.com/engine/install/centos/) |
+| RHEL / Rocky / Alma | `060A 61C5 1B55 8A7F 742B 77AA C52F EB6B 621E 9F35` | Docker Release (CE rpm), no expiry | [Docker CentOS install docs 🡽](https://docs.docker.com/engine/install/centos/) |
 
 **If the vendor rotates its key,** the play stops with a `SECURITY CHECK FAILED` message before anything is installed. Do not copy the new fingerprint from the error message, since that is exactly what an attacker would want. Inspect the downloaded key with `gpg --show-keys /var/cache/repo-signing-keys/docker.asc` , confirm the fingerprint against [Docker's install documentation 🡽](https://docs.docker.com/engine/install/) , then update `docker_gpg_fingerprints` in each affected `vars/<Family>.yml` file.
 

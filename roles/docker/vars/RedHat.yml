@@ -4,6 +4,11 @@
 # works on RHEL 10 derivatives (the baseurl's $releasever resolves to "10"
 # on Rocky/AlmaLinux 10, selecting download.docker.com/linux/centos/10/).
 
+# Docker CE comes from Docker's own repository (signing key pinned and
+# verified in tasks/main.yml). openSUSE uses its distro package instead
+# (see vars/Suse.yml).
+docker_from_vendor_repo: true
+
 docker_packages:
   - docker-ce
   - docker-ce-cli

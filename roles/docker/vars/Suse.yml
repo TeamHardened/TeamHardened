@@ -1,38 +1,47 @@
 ---
-# Package names and repository configuration for SUSE/openSUSE.
-# Docker provides SLES-compatible packages; openSUSE Leap 16.0 (which is
-# based on SLES 16) is compatible with this repository.
+# Package names for SUSE/openSUSE.
+#
+# openSUSE Leap 16 installs Docker from its OWN distribution repository
+# (repo-oss), not from download.docker.com. Docker, Inc. publishes no
+# x86_64/aarch64 packages for SLES/openSUSE: download.docker.com/linux/sles/15/
+# carries only s390x builds (checked 2026-10-09), and Docker's install
+# documentation tells openSUSE users to use the distribution package.
+#
+# Security properties of the distro route:
+#   - Packages are signed by the openSUSE build key already trusted by the
+#     base system, and zypper verifies every package (gpgcheck) — no extra
+#     vendor key to download, pin and verify, and no third-party repository
+#     whose compromise could push code that runs as root.
+#   - Security fixes arrive as openSUSE patches, so the base role's
+#     zypper-security-update timer installs them like any other distro
+#     update (they are not "vendor packages" and are not registered in
+#     /etc/vendor-packages.d/).
+#   - The Compose v2 plugin is packaged as docker-compose (it installs
+#     /usr/lib/docker/cli-plugins/docker-compose, so `docker compose ...`
+#     works exactly as with Docker CE's docker-compose-plugin; this is NOT
+#     the legacy Python docker-compose v1).
+#
+# docker_from_vendor_repo: false makes tasks/main.yml skip the signing-key
+# verification and repository setup and install docker_packages with zypper.
+docker_from_vendor_repo: false
 
 docker_packages:
+  - docker # engine + CLI (pulls in containerd and runc)
+  - docker-compose # Compose v2 CLI plugin (`docker compose`)
+  - docker-buildx # BuildKit CLI plugin (`docker buildx`)
+
+# Packages from Docker's own repository, removed so only one Docker build is
+# installed. Earlier versions of this role added download.docker.com's SLES
+# repository (only usable on s390x); podman-docker provides a `docker` shim
+# that would shadow the real binary.
+docker_old_packages:
   - docker-ce
   - docker-ce-cli
   - containerd.io
   - docker-buildx-plugin
   - docker-compose-plugin
+  - podman-docker
 
-docker_old_packages:
-  - docker
-  - docker-compose
-
-# Docker's repo file for SLES. The zypper_repository module accepts a URL to
-# a .repo file and will parse the baseurl and GPG key from it automatically.
-docker_repo_url: "https://download.docker.com/linux/sles/docker-ce.repo"
-
-# URL for Docker's GPG signing key.
-docker_gpg_url: "https://download.docker.com/linux/sles/gpg"
-
-# Expected fingerprint of the PRIMARY key in the file at docker_gpg_url.
-# Docker signs its SLES packages with the same "CE rpm" key as its
-# CentOS/RHEL packages. The play fails before the repository is added if the
-# downloaded key does not match exactly (see "Repository signing key
-# verification" in the role README).
-#   uid:     Docker Release (CE rpm) <docker@docker.com>, no expiry
-#   source:  https://docs.docker.com/engine/install/centos/ (same key; the
-#            downloaded sles/gpg file is byte-identical to centos/gpg)
-#   checked: 2026-10-04
-docker_gpg_fingerprints:
-  - 060A61C51B558A7F742B77AAC52FEB6B621E9F35
-
-# Root-owned staging file the key is downloaded to, verified in, and imported
-# from into the RPM database.
-docker_gpg_download_path: /var/cache/repo-signing-keys/docker.asc
+# Alias of the Docker CE zypper repository older versions of this role added.
+# Removed on existing hosts so zypper no longer trusts or refreshes it.
+docker_legacy_zypper_repo: docker-ce-stable

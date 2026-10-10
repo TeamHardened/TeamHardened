@@ -16,7 +16,8 @@
 
 # Load per-OS package names and repository URLs. Each family has a vars/ file
 # (Debian.yml , RedHat.yml , Suse.yml) that defines docker_packages,
-# docker_old_packages, docker_repo_url, and docker_gpg_url.
+# docker_old_packages and docker_from_vendor_repo, plus the repository and
+# signing-key settings where Docker's own repository is used.
 - name: Load OS-family-specific variables
   ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
 
@@ -24,7 +25,9 @@
 # Remove old / conflicting packages
 # Legacy package names (docker.io, docker-compose standalone) conflict with
 # Docker CE. Podman ships pre-installed on RHEL and must be removed because
-# it provides a docker shim that shadows the real Docker binary.
+# it provides a docker shim that shadows the real Docker binary. On openSUSE
+# the list is the reverse: Docker CE packages from download.docker.com are
+# removed in favour of the distribution's own docker package.
 # =============================================================================
 
 - name: Remove old Docker packages (Debian/Ubuntu)
@@ -69,20 +72,39 @@
     state: present
   when: ansible_os_family == 'RedHat'
 
-- name: Install Docker prerequisites (SUSE/openSUSE)
-  community.general.zypper:
-    name:
-      - ca-certificates
-      - curl
-      - gpg2
-    state: present
+# openSUSE needs no prerequisites: its docker package comes from the
+# distribution repository, signed by a key the system already trusts.
+
+- name: Remove the Docker CE zypper repository added by older versions of this role (SUSE/openSUSE)
+  community.general.zypper_repository:
+    name: "{{ docker_legacy_zypper_repo }}"
+    state: absent
   when: ansible_os_family == 'Suse'
+  # download.docker.com only serves s390x packages for SLES, so the repository
+  # never worked on x86_64/aarch64. Removing it stops zypper refreshing (and
+  # trusting) a third-party source that no longer supplies anything.
+
+- name: Unregister Docker from vendor package updates (SUSE/openSUSE)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/vendor-packages.d/docker.list
+    - /etc/vendor-packages.d/auto/docker.list
+    - /etc/vendor-packages.d/pinned-always/docker.list
+  when: ansible_os_family == 'Suse'
+  # The distro docker package is patched by the base role's
+  # zypper-security-update timer; a stale list naming docker-ce would make
+  # the vendor updater chase packages that are no longer installed.
 
 # =============================================================================
-# Repository setup
-# Docker CE is not in any distribution's default repos. We add Docker's own
+# Repository setup (Debian/Ubuntu and RHEL family)
+# Docker CE is not in these distributions' default repos. We add Docker's own
 # package repository so we receive upstream releases and security patches
 # directly from Docker, Inc. rather than waiting for distro packaging.
+# openSUSE (docker_from_vendor_repo: false) skips this whole section: Docker
+# publishes no x86_64/aarch64 SLES packages, and the distro's own docker
+# package is current and signed by openSUSE (see vars/Suse.yml).
 # =============================================================================
 
 # -----------------------------------------------------------------------------
@@ -117,6 +139,7 @@
     group: root
     mode: "0755"
   check_mode: false
+  when: docker_from_vendor_repo | bool
   # A root-owned directory (not world-writable /tmp) so no local user can
   # pre-create or swap the staged key file between download and verification.
   # check_mode: false — creating this empty cache directory is harmless, and
@@ -131,6 +154,7 @@
     owner: root
     group: root
     mode: "0644"
+  when: docker_from_vendor_repo | bool
   # force: true re-downloads on every run but only reports "changed" when the
   # content differs. Re-checking each run means a key swapped on the vendor
   # side after first provisioning is still caught, and a legitimate key
@@ -146,6 +170,7 @@
     executable: /bin/bash
   register: _docker_gpg_primary_fprs
   changed_when: false
+  when: docker_from_vendor_repo | bool
   # `gpg --show-keys` only parses the file; it does not import anything into
   # any keyring. --with-colons gives machine-readable output: each "pub"
   # (primary key) line is followed by an "fpr" line whose 10th field is the
@@ -177,7 +202,9 @@
       new fingerprint from an official Docker source (see
       roles/docker/README.md, "Repository signing key verification").
     success_msg: "Docker signing key fingerprint verified: {{ docker_gpg_fingerprints | join(', ') }}"
-  when: _docker_gpg_primary_fprs is not skipped
+  when:
+    - docker_from_vendor_repo | bool
+    - _docker_gpg_primary_fprs is not skipped
 
 - name: Ensure apt keyrings directory exists (Debian/Ubuntu)
   ansible.builtin.file:
@@ -231,19 +258,17 @@
   # URL serves the first time it meets a package signed by an unknown key —
   # exactly the substitution this verification exists to prevent.
 
-- name: Import verified Docker key into the RPM database (RHEL/SUSE)
+- name: Import verified Docker key into the RPM database (RHEL/Rocky/AlmaLinux)
   ansible.builtin.rpm_key:
     key: "{{ docker_gpg_download_path }}"
     fingerprint: "{{ docker_gpg_fingerprints }}"
     state: present
   when:
-    - ansible_os_family in ['RedHat', 'Suse']
+    - ansible_os_family == 'RedHat'
     - _docker_gpg_primary_fprs is not skipped
-  # dnf and zypper trust keys stored in the RPM database. rpm_key's
-  # fingerprint: parameter re-checks the key natively before importing it
-  # (defence in depth on top of the assert above). Pre-importing also means
-  # zypper never needs to auto-import a key from the network (see
-  # auto_import_keys: false below).
+  # dnf trusts keys stored in the RPM database. rpm_key's fingerprint:
+  # parameter re-checks the key natively before importing it (defence in
+  # depth on top of the assert above).
 
 # The repo entry pins downloads to Docker's signed repository for this
 # specific distribution and release (e.g. ubuntu/noble). The signed-by=
@@ -272,19 +297,6 @@
   when: ansible_os_family == 'RedHat'
   # gpgcheck: true — dnf refuses any package not signed by a trusted key.
   # gpgkey points at the locally verified key file (see above), never a URL.
-
-- name: Add Docker zypper repository (SUSE/openSUSE)
-  community.general.zypper_repository:
-    name: docker-ce-stable
-    repo: "{{ docker_repo_url }}"
-    state: present
-    auto_import_keys: false
-    runrefresh: true
-  when: ansible_os_family == 'Suse'
-  # auto_import_keys: false — the verified Docker key is already in the RPM
-  # database (imported above), so zypper has nothing to import. If the
-  # repository were ever signed by a different, unknown key, zypper fails
-  # instead of silently trusting a key fetched from the network.
 
 # =============================================================================
 # Install container-selinux (SELinux distros only)
@@ -321,6 +333,17 @@
   vars:
     base_vendor_list_name: docker
     base_vendor_packages: "{{ docker_packages }}"
+  when: docker_from_vendor_repo | bool
+
+# openSUSE: the distribution's docker, docker-compose (Compose v2 CLI plugin)
+# and docker-buildx packages. They are ordinary distro packages, so
+# vendor_packages_update_policy does not apply: the base role's
+# zypper-security-update timer installs openSUSE's Docker security patches.
+- name: Install Docker and the Compose plugin from the distribution (SUSE/openSUSE)
+  community.general.zypper:
+    name: "{{ docker_packages }}"
+    state: present
+  when: not (docker_from_vendor_repo | bool)
 
 # =============================================================================
 # Daemon hardening

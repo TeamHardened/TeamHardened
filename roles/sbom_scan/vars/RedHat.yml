@@ -29,4 +29,9 @@ sbom_scan_trivy_gpg_download_path: /var/cache/repo-signing-keys/trivy.asc
 # Where the verified key is installed for the repository's gpgkey=.
 sbom_scan_trivy_gpg_path: /etc/pki/rpm-gpg/RPM-GPG-KEY-trivy
 
+# Trivy comes from Aqua Security's own repository (signing key pinned and
+# verified in tasks/install.yml). openSUSE uses its distro package instead
+# (see vars/Suse.yml).
+sbom_scan_trivy_from_vendor_repo: true
+
 sbom_scan_trivy_package: trivy

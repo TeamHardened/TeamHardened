@@ -1,9 +1,9 @@
 # Managed by Ansible — do not edit manually. Changes will be overwritten.
-# Role: firewall | Template: syslog-ng-egress-alert.conf.j2
+# Role: logging | Template: syslog-ng-egress-alert.conf.j2
 # Deployed to: /etc/syslog-ng/conf.d/70-egress-alert.conf
 #
 # Detects UFW-blocked outbound packets and writes a structured log entry to
-# /var/log/ufw-egress-block.log. A daily cron script (ufw-egress-alert.sh)
+# /var/log/ufw-egress-block.log. A daily systemd timer (ufw-egress-alert.sh)
 # emails a digest of new entries to {{ alert_email }}.
 #
 # Webhook delivery of individual events is handled separately by the webhook
@@ -58,7 +58,7 @@ destination d_ufw_egress_block_log {
     file(
         "/var/log/ufw-egress-block.log"
         owner("root")
-        group("adm")
+        group("{{ logging_syslog_group }}")
         perm(0640)
         # Format: ISO timestamp | PROTO port DEST_PORT → DST | match against
         # firewall_egress_allow (process column) to identify the service.

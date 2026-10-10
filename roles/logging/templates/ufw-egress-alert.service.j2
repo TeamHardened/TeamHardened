@@ -1,0 +1,14 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: logging | Template: ufw-egress-alert.service.j2
+[Unit]
+Description=Email a digest of UFW-blocked outbound connections
+# No ordering on postfix.service is needed: sendmail only drops the message
+# into Postfix's on-disk queue, which works even while Postfix is restarting.
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ufw-egress-alert.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ufw-egress-alert

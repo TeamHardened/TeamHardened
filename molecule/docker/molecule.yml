@@ -3,10 +3,10 @@
 # molecule/docker/molecule.yml — container traffic and UFW (docker role)
 #
 # Runs Docker inside the test containers ("Docker in Docker") on Debian 13
-# and Rocky Linux 10, converges the firewall and docker roles with container
-# egress filtering on (Mode B) and a Compose project that publishes ports,
-# then proves that UFW owns the DOCKER-USER chain: published ports need a UFW
-# route rule, ufw_blocked_ports really closes a port, a container can reach
+# and Rocky Linux 10, converges the firewall, logging and docker roles with
+# container egress filtering on (Mode B) and a Compose project that publishes
+# ports, then proves that UFW owns the DOCKER-USER chain: published ports
+# need a UFW route rule, ufw_blocked_ports really closes a port, a container can reach
 # only the allowed egress port, and all of it survives `ufw reload`, Docker
 # and UFW restarts in either order (a boot replays UFW then Docker). The two
 # hosts act as each other's "internet" for the egress and inbound tests.
@@ -67,12 +67,10 @@ provisioner:
 verifier:
   name: ansible
 
-# No idempotence step (yet). The tasks this scenario is about (the DOCKER-USER
-# block, the UFW reload, the route rules) report no change on a second run,
-# but one older task always does: docker's "Set group ownership on standard
-# project directories" — the git update rewrites .git/FETCH_HEAD on every
-# run, so the recursive mode fix always changes something (REVIEW-FINDINGS.md).
-# Add idempotence back once that is fixed.
+# idempotence: a second converge must report no change. It guards the
+# firewall role's merged egress rules (several services share tcp/443) and
+# the docker role's project-directory permission fix-up (git rewrites
+# .git/FETCH_HEAD on every update), both of which used to flap.
 scenario:
   test_sequence:
     - dependency
@@ -81,5 +79,6 @@ scenario:
     - create
     - prepare
     - converge
+    - idempotence
     - verify
     - destroy

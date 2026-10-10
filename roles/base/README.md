@@ -152,7 +152,8 @@ repositories is handled by the next section.
 
 **The gap.** Docker, Tailscale, CrowdSec, Falco, cloudflared and the Wazuh
 agent come from their vendors' own repositories (download.docker.com,
-pkgs.tailscale.com, and so on). None of the distro updaters above touch them:
+pkgs.tailscale.com, and so on; on openSUSE, Docker and Trivy are distro
+packages instead and follow the distro updater). None of the distro updaters above touch them:
 unattended-upgrades only allows the distro's `-security` origins,
 dnf-automatic only applies packages that carry a security advisory (vendor
 repositories publish none), and `zypper patch` only applies distro patches.
