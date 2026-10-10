@@ -1,0 +1,91 @@
+---
+# =============================================================================
+# Role: firewall | Task: prune.yml
+# Delete playbook-created UFW rules that are no longer configured.
+#
+# Called ONCE per host from playbook.yml post_tasks, after every role has run
+# (include_role tasks_from: prune). Not part of main.yml on purpose: roles
+# later in the play (knockd, tailscale, wireguard, docker, gui) add their own
+# rules, so a prune inside the firewall role would delete those rules before
+# their roles had a chance to record them.
+#
+# Why: UFW rules were only ever added. Removing a port from ufw_allowed_ports,
+# a peer from the inventory or a published port from a compose file left the
+# ALLOW rule live, and the configuration no longer showed it — an opening
+# nobody knows about is exactly what an attacker scans for.
+#
+# How:
+#   1. Every rule this playbook creates ends its comment with "[managed]",
+#      and the role that creates it records it in a fact named
+#      <role>_ufw_managed_rules (firewall_, tailscale_, wireguard_, docker_,
+#      gui_...): {comment, port, proto, from, to}; missing fields mean "any".
+#   2. `ufw show added` lists the rules UFW has saved, one per line, in
+#      command form ("ufw allow 80/tcp comment '... [managed]'").
+#   3. A line whose comment ends in "[managed]" but matches no recorded rule
+#      (same comment, port, protocol, source and destination) is stale and is
+#      deleted with `ufw [route] delete <rule>` (IPv4 and IPv6 copies alike).
+#
+# Never deleted: rules WITHOUT the marker — anything added by hand, fail2ban
+# and knockd's per-IP rules, BunkerWeb's rules and the SSH rate-limit rule.
+# playbook.yml only includes this file on a full run (no --tags/--skip-tags):
+# on a partial run the roles that did not run recorded nothing, and their
+# still-wanted rules would look stale.
+# =============================================================================
+
+# Read-only, so it runs in --check mode too and the stale list is shown.
+- name: List the UFW rules that are saved on this host
+  ansible.builtin.command: ufw show added
+  register: firewall_prune_show_added
+  changed_when: false
+  check_mode: false
+
+# Normalise both sides the same way: a missing field means "any", a /32 or
+# /128 suffix is dropped (UFW prints single addresses without it).
+- name: Find managed UFW rules that are no longer configured
+  ansible.builtin.set_fact:
+    firewall_prune_stale_rules: >-
+      {%- set ns = namespace(wanted=[], stale=[]) -%}
+      {%- for fact in query('ansible.builtin.varnames', '^[a-z0-9_]+_ufw_managed_rules$') -%}
+        {%- for r in lookup('ansible.builtin.vars', fact) -%}
+          {%- set ns.wanted = ns.wanted + [[
+                r.comment,
+                (r.port | default('any', true)) | string,
+                r.proto | default('any', true),
+                (r['from'] | default('any', true)) | regex_replace('/(32|128)$', ''),
+                (r.to | default('any', true)) | regex_replace('/(32|128)$', '')] | join('|')] -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {%- for line in firewall_prune_show_added.stdout_lines
+            if line is match("^ufw .* comment '.*\[managed\]'$") -%}
+        {%- set comment = line | regex_replace("^.* comment '(.*)'$", '\\1') -%}
+        {%- set spec = line | regex_replace(" comment '.*'$", '') | regex_replace('^ufw ', '') -%}
+        {%- set port = (spec | regex_search(' port (\\S+)', '\\1')
+                        or spec | regex_search(' (\\d[\\d:,]*)(/\\w+)?$', '\\1')
+                        or ['any']) | first -%}
+        {%- set proto = (spec | regex_search(' proto (\\S+)', '\\1')
+                         or spec | regex_search('/(\\w+)$', '\\1')
+                         or ['any']) | first -%}
+        {%- set src = (spec | regex_search(' from (\\S+)', '\\1') or ['any']) | first -%}
+        {%- set dst = (spec | regex_search(' to (\\S+)', '\\1') or ['any']) | first -%}
+        {%- set key = [comment, port, proto, src | regex_replace('/(32|128)$', ''),
+                       dst | regex_replace('/(32|128)$', '')] | join('|') -%}
+        {%- if key not in ns.wanted -%}
+          {%- set ns.stale = ns.stale + [{'spec': spec, 'comment': comment}] -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ ns.stale }}
+
+# `ufw delete allow 80/tcp` (or `ufw route delete allow ...` for route
+# rules) removes the rule exactly as `ufw show added` printed it. The comment
+# is not part of UFW's rule identity, so it is left off. The command module
+# skips this in --check mode; the list above shows what would go.
+- name: Delete managed UFW rules that are no longer configured
+  ansible.builtin.command:
+    argv: >-
+      {{ ['ufw', 'route', 'delete'] + (item.spec | regex_replace('^route ', '')).split(' ')
+         if item.spec is match('route ')
+         else ['ufw', 'delete'] + item.spec.split(' ') }}
+  loop: "{{ firewall_prune_stale_rules }}"
+  loop_control:
+    label: "{{ item.spec }}  # {{ item.comment }}"
+  changed_when: true

@@ -63,7 +63,10 @@
         exit 1
       fi
 
-      AUTHFILE="$HOME/.google_authenticator"
+      # The PAM module looks for the secret in the home directory from the
+      # passwd entry, so use that rather than $HOME (which sudo/su may not
+      # have reset to this account's home).
+      AUTHFILE="$(getent passwd "$(id -un)" | cut -d: -f6)/.google_authenticator"
       if [ -f "$AUTHFILE" ]; then
         echo "WARNING: $AUTHFILE already exists for $(whoami)."
         echo "Re-running will overwrite the existing TOTP secret."
@@ -80,7 +83,13 @@
       echo "compatible TOTP app. Then enter the first 6-digit code to confirm."
       echo
 
-      google-authenticator -t -d -f -r 3 -R 30 -w 3
+      google-authenticator -t -d -f -r 3 -R 30 -w 3 -s "$AUTHFILE"
+
+      # The PAM module (running as this user, see /etc/pam.d/sshd) refuses a
+      # secret file that is not owned by this account or that anyone else
+      # can read. This script runs as the admin, so the file is theirs;
+      # make sure the mode is owner-only as well.
+      chmod 0400 "$AUTHFILE"
 
       echo
       echo "TOTP enrollment complete for $(whoami)."
@@ -90,6 +99,7 @@
 
 # Display a prominent reminder in the Ansible run output so the operator
 # does not forget to have each admin enroll TOTP before nullok is removed.
+# Shown only while unenrolled logins are still allowed.
 - name: Remind admins to enroll TOTP
   ansible.builtin.debug:
     msg:
@@ -99,7 +109,8 @@
       - "  sudo -u <username> /usr/local/sbin/setup-totp.sh"
       - "Or have each admin run it themselves after first login:"
       - "  /usr/local/sbin/setup-totp.sh"
-      - "Until TOTP is enrolled, the nullok PAM option allows login"
-      - "without a TOTP code. Remove nullok from pam_sshd.j2 and"
-      - "re-run --tags ssh after all admins have enrolled."
+      - "Until an admin enrolls, they log in with the SSH key alone"
+      - "(ssh_totp_allow_unenrolled: true). Once all admins have"
+      - "enrolled, set it to false in advanced.yml and re-run --tags ssh."
       - "============================================================"
+  when: ssh_totp_allow_unenrolled | default(true) | bool

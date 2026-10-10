@@ -51,9 +51,22 @@
     src: "{{ item.src }}"
     port: "{{ item.port | string }}"
     proto: "{{ item.proto | default('tcp') }}"
-    comment: "{{ item.comment | default(item.port | string) }}"
+    comment: "{{ item.comment | default(item.port | string) }} [managed]"
     state: enabled
   loop: "{{ firewall_merged_cross_host_rules }}"
   loop_control:
     label: "{{ item.src }} → {{ item.port }}/{{ item.proto | default('tcp') }}"
   when: firewall_merged_cross_host_rules | length > 0
+
+# Recorded for the prune step (see "Managed-rule bookkeeping" in main.yml):
+# a peer that leaves the inventory or a port removed from peer_ports /
+# ufw_cross_host_rules loses its rule on the next full run.
+- name: Record the cross-host rules as managed
+  ansible.builtin.set_fact:
+    firewall_ufw_managed_rules: >-
+      {{ firewall_ufw_managed_rules + [{'from': item.src, 'port': item.port | string,
+           'proto': item.proto | default('tcp'),
+           'comment': item.comment | default(item.port | string) ~ ' [managed]'}] }}
+  loop: "{{ firewall_merged_cross_host_rules }}"
+  loop_control:
+    label: "{{ item.src }} → {{ item.port }}/{{ item.proto | default('tcp') }}"

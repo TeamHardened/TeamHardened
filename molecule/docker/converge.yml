@@ -68,3 +68,21 @@
       vars: *test_vars
     - role: docker
       vars: *test_vars
+
+  # The firewall prune step, as playbook.yml post_tasks runs it. Every rule
+  # above (inbound, egress, compose route rules) is recorded as wanted, so it
+  # must delete nothing — the idempotence step would catch a rule that is
+  # pruned and re-added on every run.
+  post_tasks:
+    - name: Delete playbook-created firewall rules that are no longer configured
+      ansible.builtin.include_role:
+        name: firewall
+        tasks_from: prune
+
+    - name: Assert the prune step found nothing to delete
+      ansible.builtin.assert:
+        that: firewall_prune_stale_rules | length == 0
+        fail_msg: >-
+          The prune step wanted to delete rules this converge just created:
+          {{ firewall_prune_stale_rules }}. Their <role>_ufw_managed_rules
+          record does not match what UFW saved (comment, port, proto, from, to).

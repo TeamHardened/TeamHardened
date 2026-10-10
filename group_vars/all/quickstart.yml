@@ -73,6 +73,11 @@ ssh_port: 22
 #     all       — security events plus operational notices: package upgrade
 #                 reports, Docker update summaries, Logwatch digests
 #
+# preserved_groups — optional list of extra groups this admin was added to
+#   outside the playbook (e.g. [systemd-journal]) that must survive playbook
+#   runs. The playbook sets every admin's groups exactly by role and removes
+#   any other group; see users_preserved_groups in advanced.yml .
+#
 # ssh_public_key — paste the full contents of ~/.ssh/id_ed25519.pub (or the
 #   equivalent for your key type). Valid key types:
 #     ssh-ed25519          (recommended)

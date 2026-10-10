@@ -1297,6 +1297,27 @@
       ansible.builtin.systemd:
         daemon_reload: true
 
+    # Delete UFW rules this playbook created earlier (comment ends in
+    # "[managed]") that no role asked for in this run: a port removed from
+    # the config, a feature switched off, a peer gone from the inventory.
+    # Without it, rules are only ever added and a removed port stays open.
+    # It runs here, after EVERY role, because roles later in the play
+    # (knockd, tailscale, wireguard, docker, gui) record their own rules —
+    # a prune inside the firewall role would delete theirs first.
+    # Full runs only: with --tags or --skip-tags some roles did not run and
+    # recorded nothing, so their rules would wrongly look stale. Hand-made
+    # rules (no marker) are never touched. See roles/firewall/README.md .
+    - name: Delete playbook-created firewall rules that are no longer configured
+      ansible.builtin.include_role:
+        name: firewall
+        tasks_from: prune
+      when:
+        - firewall_prune_enabled | default(true) | bool
+        - ansible_run_tags == ['all']
+        - ansible_skip_tags | length == 0
+        # The firewall role ran in this play (it starts the managed list).
+        - firewall_ufw_managed_rules is defined
+
     # logrotate accepts each log file in only ONE stanza. A second one (two
     # roles, or a role and a package, both rotating the same file) makes it
     # print "duplicate log entry" and skip that WHOLE config file every night,

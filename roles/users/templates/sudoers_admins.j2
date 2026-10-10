@@ -22,6 +22,22 @@ Defaults:%{{ users_sudo_group }}    logfile=/var/log/sudo.log
 Defaults:%{{ users_sudo_group }}    iolog_dir=/var/log/sudo-io/%{user}
 Defaults:%{{ users_sudo_group }}    log_host
 {% endif %}
+{% if ansible_facts.os_family == 'Suse' %}
+
+# openSUSE's stock sudoers (/usr/etc/sudoers) sets "Defaults targetpw": sudo
+# asks for the password of the TARGET user (root), not the caller's own. The
+# users role locks root's password, so with targetpw no password can ever
+# succeed and superusers could not use sudo at all. !targetpw restores the
+# normal behaviour for the sudo group: each admin authenticates with their
+# OWN password, which also keeps sudo attributable to a named person instead
+# of a shared root secret.
+#
+# The stock file also has "ALL ALL=(ALL) ALL" (any local account may run
+# anything as any user IF it knows that user's password — like su). It is
+# left alone: with root's password locked it can never authenticate as root,
+# and for other target users it grants nothing that su would not.
+Defaults:%{{ users_sudo_group }}    !targetpw
+{% endif %}
 
 %{{ users_sudo_group }}    ALL=(ALL:ALL) ALL
 {% set _pa_names = users_project_admins | default([]) | map(attribute='name') | list -%}

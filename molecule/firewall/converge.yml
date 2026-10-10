@@ -2,9 +2,11 @@
 # =============================================================================
 # molecule/firewall/converge.yml — provision the firewall role test container
 #
-# Runs only the firewall role. All feature flags that affect UFW rule
-# generation are explicitly disabled so the verify playbook can assert a
-# known-good minimal ruleset (SSH only, no BunkerWeb ports, no egress rules).
+# Runs only the firewall role (plus its prune step). All feature flags that
+# affect UFW rule generation are explicitly disabled so the verify playbook
+# can assert a known-good minimal ruleset (SSH only, no BunkerWeb ports, no
+# egress rules). One extra test port (8443) is opened here and taken out of
+# the configuration again by side_effect.yml to exercise rule pruning.
 #
 # Individual scenario variations (e.g. bunkerweb_enabled: true) can be tested
 # by adding separate molecule scenarios when that feature coverage is needed.
@@ -24,6 +26,9 @@
     # --- UFW configuration ---
     ufw_allowed_ports:
       - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
+      # Removed again by side_effect.yml, which then checks the prune step
+      # deleted its rule.
+      - { port: "8443", proto: tcp, comment: "test: removed by side_effect" }
     ufw_blocked_ports: []
 
     # --- Egress filtering off — allows package installs in containers ---
@@ -45,3 +50,11 @@
 
   roles:
     - role: firewall
+
+  # The prune step, as playbook.yml post_tasks runs it. In this converge it
+  # must delete nothing; the idempotence step proves it does not flap.
+  post_tasks:
+    - name: Delete playbook-created firewall rules that are no longer configured
+      ansible.builtin.include_role:
+        name: firewall
+        tasks_from: prune

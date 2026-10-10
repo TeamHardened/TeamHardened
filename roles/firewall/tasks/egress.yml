@@ -63,7 +63,11 @@
     rule: allow
     direction: out
     interface: lo
-    comment: "Egress: loopback"
+    comment: "Egress: loopback [managed]"
+
+- name: Record the loopback egress rule as managed
+  ansible.builtin.set_fact:
+    firewall_ufw_managed_rules: "{{ firewall_ufw_managed_rules + [{'comment': 'Egress: loopback [managed]'}] }}"
 
 # Collect all entries from firewall_egress_allow, skipping docker_user entries
 # (those are container rules: the docker role's DOCKER-USER block).
@@ -127,6 +131,24 @@
 # localhost (no outbound UFW rule needed for that leg) — but the Bridge itself
 # is a native host process (systemd service) that connects to Proton's API
 # servers over HTTPS, which does need an outbound rule (see block below).
+#
+# UFW rules take IP addresses only — a hostname such as smtp.gmail.com is
+# rejected ("Bad destination address") — and a provider's SMTP host resolves
+# to different addresses by region and over time. So the destination is:
+#   gmail    — the ranges Google publishes as its own (goog.json) minus every
+#              range it leases to Google Cloud customers (cloud.json), so a
+#              compromised host cannot reach an attacker's rented GCP VM on
+#              the SMTP port.
+#   outlook  — the ranges Microsoft publishes for Exchange Online client
+#              access on that port (Microsoft 365 endpoints web service).
+#   custom   — alert_smtp_host itself when it is an IP address.
+# Both lists are downloaded on the controller on every run, validated and
+# size-checked (tasks below); a run that cannot get a valid list keeps the
+# rules it created last time. Ranges the provider drops from its list are
+# deleted by the prune step (playbook.yml post_tasks).
+# fastmail and a custom HOSTNAME: no authoritative list exists; the rule
+# names the hostname as before, which UFW rejects — see REVIEW-FINDINGS.md
+# ("SMTP relay egress rule names a hostname") for the open decision.
 - name: Collect SMTP relay egress rule (derived from alert_smtp_provider)
   when:
     - alert_smtp_provider != 'protonmail'
@@ -148,13 +170,166 @@
              else alert_smtp_host if alert_smtp_provider == 'custom'
              else '' }}
 
+    # --- Published ranges (gmail, outlook) -----------------------------------
+    # Fetched once per play on the controller (run_once + delegate_to
+    # localhost): the managed hosts may already be egress-filtered, and one
+    # download serves every host. The filters (filter_plugins/smtp_egress.py)
+    # reject anything that is not a valid CIDR, and the asserts reject a list
+    # that is suspiciously short (an error page, a truncated download) — so
+    # a bad download can never shrink the rule set to nothing.
+    - name: Download and validate the provider's published SMTP ranges
+      when: alert_smtp_provider in ['gmail', 'outlook']
+      block:
+        - name: Download Google's published IP ranges (goog.json, cloud.json)
+          ansible.builtin.uri:
+            url: "{{ item }}"
+            return_content: true
+            timeout: 30
+          loop:
+            - https://www.gstatic.com/ipranges/goog.json
+            - https://www.gstatic.com/ipranges/cloud.json
+          register: firewall_smtp_google_lists
+          delegate_to: localhost
+          become: false
+          run_once: true
+          check_mode: false
+          when: alert_smtp_provider == 'gmail'
+
+        - name: Download Microsoft 365's published endpoints (Exchange Online)
+          ansible.builtin.uri:
+            # clientrequestid is required by the service; any fixed GUID works.
+            url: "https://endpoints.office.com/endpoints/worldwide?clientrequestid=b10c5ed1-bad1-445f-b386-b919946339a7"
+            return_content: true
+            timeout: 30
+          register: firewall_smtp_m365_list
+          delegate_to: localhost
+          become: false
+          run_once: true
+          check_mode: false
+          when: alert_smtp_provider == 'outlook'
+
+        # gmail: Google's own, non-Cloud prefixes (whole goog.json prefixes
+        # that contain no Cloud customer range: about 100 rules instead of
+        # ~400 for the exact subtraction), plus — should the SMTP host ever
+        # resolve outside them — the exact goog-minus-cloud prefix holding
+        # each of its current addresses.
+        - name: Compute the Google SMTP egress prefixes
+          ansible.builtin.set_fact:
+            firewall_smtp_egress_prefixes: >-
+              {{ _owned | ensure_covered(_pool, firewall_smtp_egress_dest | resolve_addresses) }}
+          vars:
+            _goog: "{{ firewall_smtp_google_lists.results[0].json }}"
+            _cloud: "{{ firewall_smtp_google_lists.results[1].json }}"
+            _owned: "{{ _goog | google_owned_prefixes(_cloud) }}"
+            _pool: "{{ _goog | google_non_cloud_prefixes(_cloud) }}"
+          when: alert_smtp_provider == 'gmail'
+
+        - name: Compute the Microsoft 365 SMTP egress prefixes
+          ansible.builtin.set_fact:
+            firewall_smtp_egress_prefixes: >-
+              {{ firewall_smtp_m365_list.json | m365_smtp_prefixes(firewall_smtp_egress_port) }}
+          when: alert_smtp_provider == 'outlook'
+
+        - name: Sanity-check the size of the published range list
+          ansible.builtin.assert:
+            that:
+              - firewall_smtp_egress_prefixes | length >= (20 if alert_smtp_provider == 'gmail' else 5)
+              - firewall_smtp_egress_prefixes | length <= 2000
+            fail_msg: >-
+              The {{ alert_smtp_provider }} range list has
+              {{ firewall_smtp_egress_prefixes | length }} prefixes — outside the
+              plausible size, so it is treated as a bad download.
+            quiet: true
+
+      rescue:
+        - name: Note that no valid published range list is available this run
+          ansible.builtin.set_fact:
+            firewall_smtp_egress_prefixes: []
+            firewall_smtp_ranges_failed: true
+
+    - name: Report SMTP host addresses outside the published ranges
+      ansible.builtin.debug:
+        msg: >-
+          ⚠️  WARNING: {{ firewall_smtp_egress_dest }} currently resolves to
+          {{ _uncovered | join(', ') }}, outside the ranges {{ alert_smtp_provider }}
+          publishes. Mail sent via those addresses will be BLOCKED by egress
+          filtering until the provider's list includes them. Check the provider's
+          list, or add a manual 'smtp_relay' entry to firewall_egress_allow.
+      vars:
+        _uncovered: >-
+          {{ firewall_smtp_egress_dest | resolve_addresses
+             | uncovered_addresses(firewall_smtp_egress_prefixes) }}
+      when:
+        - alert_smtp_provider in ['gmail', 'outlook']
+        - not (firewall_smtp_ranges_failed | default(false))
+        - _uncovered | length > 0
+
+    # --- Fallback: keep last run's rules ----------------------------------
+    # Without a valid list this run, re-record the SMTP rules the playbook
+    # created last time (read back from UFW) so they stay — and the prune step
+    # does not delete them. Mail keeps flowing on the last known-good ranges.
+    - name: Read the SMTP egress rules from the previous run
+      ansible.builtin.command: ufw show added
+      register: firewall_smtp_previous
+      changed_when: false
+      check_mode: false
+      when: firewall_smtp_ranges_failed | default(false)
+
+    - name: Keep the previous SMTP egress ranges
+      ansible.builtin.set_fact:
+        firewall_smtp_egress_prefixes: >-
+          {{ firewall_smtp_previous.stdout_lines
+             | select('search', ("comment 'Egress: mail relay SMTP (" ~ alert_smtp_provider ~ ", published ranges)") | regex_escape)
+             | select('search', ' to [^ ]+ port ')
+             | map('split', ' to ') | map(attribute=1)
+             | map('split', ' ') | map('first') | list }}
+      when: firewall_smtp_ranges_failed | default(false)
+
+    - name: Warn that the published SMTP ranges could not be refreshed
+      ansible.builtin.debug:
+        msg: >-
+          ⚠️  WARNING: the {{ alert_smtp_provider }} SMTP range list could not be
+          downloaded or failed validation on this run. Keeping the
+          {{ firewall_smtp_egress_prefixes | length }} ranges from the previous
+          run; they are refreshed on the next run that can download the list.
+      when:
+        - firewall_smtp_ranges_failed | default(false)
+        - firewall_smtp_egress_prefixes | length > 0
+
+    # No list now and none from before (first run): there is no safe set of
+    # addresses to allow, and silently blocking every security alert is worse
+    # than stopping here.
+    - name: Stop when there is no SMTP range list at all
+      ansible.builtin.fail:
+        msg: >-
+          Egress filtering is on and alert_smtp_provider is
+          {{ alert_smtp_provider }}, but its published IP range list could not
+          be downloaded or validated, and no ranges exist from an earlier run.
+          Without them every alert email would be blocked. Re-run when the
+          controller can reach the provider's list, or add a manual
+          'smtp_relay' entry to firewall_egress_allow (advanced.yml).
+      when:
+        - firewall_smtp_ranges_failed | default(false)
+        - firewall_smtp_egress_prefixes | length == 0
+
+    - name: Collect SMTP relay egress rules for the published ranges
+      ansible.builtin.set_fact:
+        firewall_egress_candidates: >-
+          {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': firewall_smtp_egress_port | string,
+               'dest': item, 'comment': 'mail relay SMTP (' ~ alert_smtp_provider ~ ', published ranges)',
+               'tag': 'smtp_relay'}] }}
+      loop: "{{ firewall_smtp_egress_prefixes }}"
+      when: alert_smtp_provider in ['gmail', 'outlook']
+
     - name: Collect SMTP relay egress rule
       ansible.builtin.set_fact:
         firewall_egress_candidates: >-
           {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': firewall_smtp_egress_port | string,
                'dest': firewall_smtp_egress_dest, 'comment': 'mail relay SMTP (' ~ alert_smtp_provider ~ ')',
                'tag': 'smtp_relay'}] }}
-      when: firewall_smtp_egress_dest | length > 0
+      when:
+        - alert_smtp_provider not in ['gmail', 'outlook']
+        - firewall_smtp_egress_dest | length > 0
 
 # Proton Mail Bridge is a native host process (systemd service, not a container)
 # that connects to Proton's API servers over HTTPS to relay mail. Its outbound
@@ -180,37 +355,48 @@
     - syslog_remote_host | default('') | length > 0
     - (firewall_egress_allow | selectattr('process', 'equalto', 'syslog_remote') | list | length) == 0
 
-# syslog-ng webhook http() destination makes outbound HTTPS (TCP 443) calls
-# to Slack/Discord/generic endpoints. Destinations are derived from the type
-# field of each webhook_targets entry:
-#   slack   → hooks.slack.com
-#   discord → discord.com
-#   generic → any  (hostname not known at deploy time)
-# If any generic target is present, a single dest:any rule covers all targets.
-# UFW resolves hostnames to IPs at rule-apply time; re-run the playbook if
-# a provider's IPs change (Slack and Discord use Cloudflare/Akamai CDNs).
+# syslog-ng's webhook http() destinations make outbound HTTP(S) calls to every
+# entry in webhook_targets. The rule is derived from each target's URL, the
+# same way for EVERY type (slack, discord, mattermost, generic, and any type
+# added later), so no target can end up without an egress rule and be
+# silently blocked:
+#   port — the URL's explicit port, else 443 for https:// and 80 for http://.
+#          Self-hosted receivers often listen elsewhere (Mattermost's default
+#          is 8065), so the port must come from the URL, not the type.
+#   dest — the URL's host when it is an IP address; otherwise "any".
+# UFW rules cannot name a host: UFW accepts only IP addresses and rejects a
+# hostname ("Bad destination address"), and resolving one here would pin
+# rules to CDN addresses that change without notice (Slack and Discord sit
+# behind Cloudflare/Akamai). A hostname target therefore opens its port to
+# any destination; the rule comment records which host it is for. Put an IP
+# in the URL (or a manual 'webhook' entry in firewall_egress_allow) to scope
+# the rule to one destination.
 - name: Collect webhook HTTPS egress rules (webhook_enabled=true)
   when:
     - webhook_enabled | bool
     - webhook_targets | length > 0
     - (firewall_egress_allow | selectattr('process', 'equalto', 'webhook') | list | length) == 0
   block:
-    - name: Derive webhook egress destinations from webhook_targets types
-      ansible.builtin.set_fact:
-        firewall_webhook_egress_dests: >-
-          {{ (webhook_targets | selectattr('type', 'equalto', 'generic') | list | length > 0)
-             | ternary(
-                 ['any'],
-                 ((webhook_targets | selectattr('type', 'equalto', 'slack')   | list | length > 0) | ternary(['hooks.slack.com'], []))
-                 + ((webhook_targets | selectattr('type', 'equalto', 'discord') | list | length > 0) | ternary(['discord.com'], []))
-               ) }}
-
-    - name: Collect webhook HTTPS egress rule per destination
+    # One candidate per target; targets that share port and destination
+    # (e.g. Slack and Discord, both 443 to any) are merged into one rule by
+    # the merge step at the end of this file.
+    - name: Collect webhook egress rule per webhook_targets entry
       ansible.builtin.set_fact:
         firewall_egress_candidates: >-
-          {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': '443',
-               'dest': item, 'comment': 'webhook HTTPS → ' ~ item, 'tag': 'webhook'}] }}
-      loop: "{{ firewall_webhook_egress_dests }}"
+          {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': _port | string,
+               'dest': _host if _host_is_ip else 'any',
+               'comment': 'webhook (' ~ (item.type | default('generic')) ~ ') → ' ~ _host ~ ':' ~ _port,
+               'tag': 'webhook'}] }}
+      vars:
+        _scheme: "{{ item.url | urlsplit('scheme') | lower }}"
+        _host: "{{ item.url | urlsplit('hostname') }}"
+        _port: "{{ item.url | urlsplit('port') or (80 if _scheme == 'http' else 443) }}"
+        # IPv4 dotted quad, or any IPv6 literal (urlsplit drops the [ ]).
+        _host_is_ip: "{{ _host is match('^[0-9]{1,3}([.][0-9]{1,3}){3}$') or ':' in _host }}"
+      loop: "{{ webhook_targets }}"
+      loop_control:
+        label: "{{ item.name | default(item.type | default('generic')) }}"
+      no_log: true # the URL carries the webhook's secret token
 
 # freshclam fetches ClamAV virus database updates from database.clamav.net
 # via HTTPS. Without this rule, signatures go stale and clamdscan silently
@@ -392,7 +578,16 @@
     port: "{{ item.port }}"
     proto: "{{ item.proto }}"
     to_ip: "{{ item.dest if item.dest != 'any' else omit }}"
-    comment: "{{ item.comment }}"
+    comment: "{{ item.comment }} [managed]"
+  loop: "{{ firewall_egress_rules }}"
+  loop_control:
+    label: "{{ item.proto }}/{{ item.port }} → {{ item.dest }}"
+
+- name: Record the egress rules as managed
+  ansible.builtin.set_fact:
+    firewall_ufw_managed_rules: >-
+      {{ firewall_ufw_managed_rules + [{'port': item.port, 'proto': item.proto, 'to': item.dest,
+           'comment': item.comment ~ ' [managed]'}] }}
   loop: "{{ firewall_egress_rules }}"
   loop_control:
     label: "{{ item.proto }}/{{ item.port }} → {{ item.dest }}"

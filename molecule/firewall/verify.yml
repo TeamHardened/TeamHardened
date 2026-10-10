@@ -11,6 +11,8 @@
 #   3. UFW default routed/forwarded policy is deny
 #   4. SSH port (22) is allowed inbound
 #   5. Ports 80 and 443 are NOT open (BunkerWeb is disabled in this scenario)
+#   6. Rule pruning: the port side_effect.yml removed from the config is
+#      closed; hand-made and still-recorded rules and SSH are kept
 # =============================================================================
 
 - name: Verify — firewall role security assertions
@@ -125,6 +127,25 @@
           outside the expected code path, or a feature flag is not being respected.
           An unexpected open port expands the attack surface without a corresponding
           service to justify it.
+
+    # -------------------------------------------------------------------------
+    # Rule pruning (side_effect.yml removed 8443 from ufw_allowed_ports)
+    # -------------------------------------------------------------------------
+
+    - name: Assert the removed port's rule was pruned and the others kept
+      ansible.builtin.assert:
+        that:
+          - "'8443/tcp' not in ufw_numbered.stdout"
+          - "'2222/tcp' in ufw_numbered.stdout"
+          - "'9999/tcp' in ufw_numbered.stdout"
+          - "ufw_status.stdout is regex('22/tcp\\s+LIMIT')"
+        fail_msg: >-
+          After 8443 was removed from ufw_allowed_ports, the prune step should
+          have deleted its [managed] rule and kept the hand-made 2222 rule, the
+          9999 rule another role recorded, and the SSH rule. A removed port
+          that stays open is an opening nobody knows about; a pruned rule that
+          was still wanted (or a deleted SSH rule) breaks access.
+          {{ ufw_numbered.stdout }}
 
     # -------------------------------------------------------------------------
     # UFW service persistence

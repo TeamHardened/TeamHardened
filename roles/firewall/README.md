@@ -14,7 +14,8 @@ Configures UFW (Uncomplicated Firewall) with a default-deny inbound policy, rate
 8. **Enables UFW** and ensures it starts at boot, then **masks firewalld** on Rocky/AlmaLinux and openSUSE if it is installed. Two firewall managers stack (a packet must pass both), and firewalld's default zone allows only SSH on port 22, so firewalld starting after a reboot would block every other port UFW opened, including a non-default SSH port. Reverse with `systemctl unmask firewalld` only if you replace UFW.
 9. **Enables logging** at `low` level — feeds CrowdSec's port-scan detection and incident response.
 10. **Applies egress allow rules** when `egress_filtering_enabled: true` (from `firewall_egress_allow` in `advanced.yml`).
-11. **Egress block alerting** is deployed by the [logging role](../logging/README.md#3-egress-block-alerting-tasksegress_alertyml) (it needs syslog-ng, which that role installs later in the play); this role only warns when egress filtering is on but `logging_enabled: false` , because then blocks go unreported.
+11. **Records every rule it creates** so the [prune step](#rule-pruning) at the end of the play can delete playbook-created rules that are no longer configured.
+12. **Egress block alerting** is deployed by the [logging role](../logging/README.md#3-egress-block-alerting-tasksegress_alertyml) (it needs syslog-ng, which that role installs later in the play); this role only warns when egress filtering is on but `logging_enabled: false` , because then blocks go unreported.
 
 ## Security threats addressed
 
@@ -26,6 +27,7 @@ Configures UFW (Uncomplicated Firewall) with a default-deny inbound policy, rate
 | Host acting as a network relay | Default-deny routed policy blocks all forwarded traffic |
 | Port scanners building a target map | Default deny shows them nothing; UFW logging at `low` feeds CrowdSec's `crowdsecurity/iptables` collection (crowdsec role), which bans detected scanners |
 | Compromised host exfiltrating data | Egress filtering (optional) limits outbound to a whitelisted destination set |
+| Forgotten openings — a port removed from the config but still open | [Rule pruning](#rule-pruning) deletes every playbook-created rule that is no longer configured |
 
 ## Port rule sources
 
@@ -73,6 +75,7 @@ Published container ports never pass `INPUT`: Docker rewrites them to the contai
 | `firewall_peer_restrictions_enabled` | `advanced.yml` | Default `true`. Applies cross-host rules from `docker_projects[].peer_ports` and `ufw_cross_host_rules`. Disabling removes peer access, not exposure |
 | `firewall_port_blocking_enabled` | `advanced.yml` | Default `true`. Applies explicit DENY rules from `ufw_blocked_ports` (host services). Container ports in the list get no route rule either way |
 | `firewall_logging_enabled` | `advanced.yml` | Default `true`. Enables UFW logging at `low` level. Disabling removes CrowdSec/forensic visibility only — does not change what traffic is allowed |
+| `firewall_prune_enabled` | `advanced.yml` | Default `true`. Deletes playbook-created (`[managed]`) rules that are no longer configured, at the end of every full run. `false` = rules are only ever added; see [Rule pruning](#rule-pruning) |
 
 ## Egress filtering
 
@@ -81,6 +84,50 @@ With `egress_filtering_enabled: true` the outbound default changes from allow to
 An egress block alert is written to `/var/log/ufw-egress-block.log` and emailed daily when unexpected outbound connections are dropped, from the host (`[UFW BLOCK]`) or from a container (`[UFW DOCKER EGRESS BLOCK]`, the docker role's container allow-list). The [logging role](../logging/README.md#3-egress-block-alerting-tasksegress_alertyml) sets this up.
 
 Several services often need the same rule (package updates, ClamAV, rkhunter, Suricata and Tailscale all need `allow out 443/tcp`). UFW tells rules apart only by protocol, port and destination, so the role merges such entries into one rule whose comment names every reason, e.g. `Egress: package repositories; ClamAV freshclam signature updates [auto:clamav_updates,package_repos]` . Applying them one by one made each service overwrite the shared rule's comment, so every run reported a change.
+
+### SMTP relay
+
+UFW rules take IP addresses, never hostnames, and a provider's SMTP host resolves to different addresses by region and over time. So the mail relay's egress rule (SMTP port only) is limited to the address ranges the provider itself publishes, downloaded on the controller on every run:
+
+| `alert_smtp_provider` | Destination | Source |
+|---|---|---|
+| `gmail` (port 587) | Google's own ranges: every prefix of [goog.json 🡽](https://www.gstatic.com/ipranges/goog.json) that contains no Google Cloud customer range from [cloud.json 🡽](https://www.gstatic.com/ipranges/cloud.json) (about 95 prefixes) | Google |
+| `outlook` (port 587) | The Exchange Online rows listing port 587 in the [Microsoft 365 endpoints web service 🡽](https://learn.microsoft.com/en-us/microsoft-365/enterprise/microsoft-365-ip-web-service) (about 27 prefixes) | Microsoft |
+| `custom` with an IP address | exactly that address | — |
+| `protonmail` | none needed (Postfix talks to the local Bridge; the Bridge's HTTPS has its own rule) | — |
+| `fastmail`, `custom` with a hostname | the hostname, which UFW rejects — **open issue**, see REVIEW-FINDINGS.md | — |
+
+Why not the whole of goog.json: it also lists the ranges Google leases to Google Cloud customers, so an attacker could rent a VM there and receive on the SMTP port from a compromised host. Keeping only goog.json prefixes that contain no customer range gives ~95 rules instead of the ~400 of an exact subtraction; if the SMTP host ever resolves outside them, the exact goog-minus-cloud prefix holding that address is added on that run.
+
+Safety: both lists are validated (every entry must be a valid CIDR) and size-checked (a short list is treated as a broken download). If the download or validation fails, the run keeps the rules it created last time (read back from UFW) and warns; on a first run with no previous rules it stops with an explanation rather than block every alert silently. Ranges the provider drops are deleted by [rule pruning](#rule-pruning). A warning is printed when the SMTP host currently resolves outside the published ranges. Cost: each UFW rule takes 1–2 s per run to check, so `gmail` adds a couple of minutes to every run with egress filtering on.
+
+### Webhook targets
+
+With `webhook_enabled: true` every `webhook_targets` entry gets an egress rule derived from its **URL**, whatever its `type` (`slack`, `discord`, `mattermost`, `generic` or any other): the port is the URL's explicit port, else 443 for `https://` and 80 for `http://` (a self-hosted Mattermost often listens on 8065), and the destination is the URL's host if it is an IP address, otherwise `any`. UFW accepts only IP addresses in rules and rejects hostnames ("Bad destination address"), and resolving a hostname at deploy time would pin the rule to CDN addresses that change without notice, so a hostname target opens its port to any destination; the rule comment names the host. Earlier versions derived the rule from the type only: Slack and Discord rules named a hostname (which UFW rejects, failing the run), and Mattermost or any other type got no rule at all and was silently blocked. Use an IP address in the URL, or a manual `process: webhook` entry in `firewall_egress_allow`, to scope the rule to one destination.
+
+## Rule pruning
+
+UFW rules used to be **only ever added**. Removing a port from `ufw_allowed_ports`, a peer from the inventory, a published port from a compose file or switching a feature off left the old ALLOW rule live — an opening that no longer appears anywhere in the configuration, which is exactly what an attacker's port scan finds and an operator's review misses.
+
+Every rule this playbook creates now ends its comment with the marker **`[managed]`**, e.g. `HTTP [managed]` or `Egress: DNS resolution [auto:dns] [managed]`. The role that creates a rule also records it in a fact named `<role>_ufw_managed_rules` (`firewall_`, `tailscale_`, `wireguard_`, `docker_`, `gui_`). After **every** role has run, `playbook.yml` `post_tasks` runs [`tasks/prune.yml`](tasks/prune.yml):
+
+1. `ufw show added` lists the rules UFW has saved.
+2. A rule whose comment ends in `[managed]` but that no role recorded in this run (same comment, port, protocol, source and destination) is stale.
+3. Each stale rule is deleted with `ufw delete …` (or `ufw route delete …`), IPv4 and IPv6 copies alike.
+
+It runs at the end of the play, not inside this role, because roles later in the play (knockd, tailscale, wireguard, docker, gui) add their own rules: a prune here would delete theirs before they had been recorded.
+
+**Never deleted:**
+
+- Rules **without** the marker: anything you added by hand, fail2ban's and knockd's per-IP rules, BunkerWeb's rules.
+- The **SSH rate-limit rule** — it deliberately carries no marker. Deleting it by mistake (e.g. after editing `ssh_port` before sshd has moved) would lock every admin out; `change-ssh-port.yml` and the knockd role manage it.
+- Anything on a **partial run**. The prune only runs on a full `ansible-playbook playbook.yml` without `--tags` or `--skip-tags`: on a partial run (including `--tags bootstrap`) the roles that did not run recorded nothing, and their still-wanted rules would look stale.
+
+`--check --diff` lists the rules it would delete (the "Delete managed UFW rules" task shows each one) without deleting them.
+
+**Upgrading:** the first full run after this change adds `[managed]` to the comments of the rules the current configuration creates. Rules from ports you had *already* removed before upgrading carry no marker and stay — find them with `sudo ufw status numbered` and remove them with `sudo ufw delete <number>`.
+
+**Opting out:** `firewall_prune_enabled: false` in `advanced.yml` keeps the old add-only behaviour; you then delete stale rules by hand as above.
 
 ## Bootstrap safety
 

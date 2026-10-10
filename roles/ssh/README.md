@@ -45,7 +45,21 @@ flowchart TD
 
 An attacker needs **both** the admin's private key file **and** physical access to their TOTP device.
 
-> **PAM control flow.** The keyboard-interactive step is evaluated by `/etc/pam.d/sshd`, where `pam_google_authenticator` is declared `sufficient` (not `required`), followed by `required pam_deny.so`. This matters: PAM `required` modules do not short-circuit on success, so `required` + a trailing `pam_deny` would fail *every* login even with a correct code. `sufficient` returns success before `pam_deny` is reached; a wrong code falls through to `pam_deny` and fails closed. The `nullok` option lets an admin who has not yet enrolled TOTP through on key alone during the bootstrap window (see [TOTP enrollment](#totp-enrollment)).
+> **PAM control flow.** The keyboard-interactive step is evaluated by `/etc/pam.d/sshd`: `auth required pam_google_authenticator.so nullok`, then `auth required pam_permit.so` — the pattern documented upstream. A correct code succeeds; a wrong code fails, and because `required` failures are remembered to the end of the stack, `pam_permit` cannot rescue it. An admin who has not enrolled yet (no `~/.google_authenticator`) makes the module return `PAM_IGNORE` under `nullok` — not success — and `pam_permit` supplies the success, so they get in on their key alone during the bootstrap window (see [TOTP enrollment](#totp-enrollment)). Earlier versions used `sufficient` + `pam_deny`: `PAM_IGNORE` fell through to `pam_deny`, so every unenrolled admin was locked out; they also passed `user=root`, which makes the module accept only a root-owned secret file and refused every enrolled admin too.
+>
+> The secret file is created by the admin with `setup-totp.sh` (owned by them, mode `0400`); the module reads it as that user and rejects it if anyone else owns or can read it. Trade-off, as upstream: the TOTP seed is readable by the admin's own processes, so malware running as that admin could copy it. The second factor still stops a stolen SSH key from being used on another machine, which is its purpose.
+
+### Account and session stacks
+
+Only the **auth** phase of `/etc/pam.d/sshd` is replaced. The **account** and **session** phases mirror each distribution's own stock `/etc/pam.d/sshd`, so the template has one branch per family (comments in [`templates/pam_sshd.j2`](templates/pam_sshd.j2) explain every line kept or dropped):
+
+| Family | Includes (as in the stock file) | Notes |
+|---|---|---|
+| Debian / Ubuntu | `common-account`, `common-session` | `pam_selinux` close/open kept (no-ops under AppArmor); `pam_mail` dropped (no local mail delivery); locale from `/etc/default/locale` |
+| RHEL / Rocky / AlmaLinux | `password-auth` (the authselect profile for *remote* logins, not `system-auth`), `postlogin` | `pam_sepermit`, `pam_selinux` close/open around the session, `pam_namespace` |
+| openSUSE | `common-account` / `common-session` + `postlogin-*` (pam-config) | openSUSE has no `system-auth`; earlier versions included it, which broke the account and session phases there. `pam_limits` added (not in the stock stack) so the base role's core-dump ban applies |
+
+On every family the session stack runs **`pam_loginuid`** (required), which records the admin's UID as the session's kernel *audit UID*. It is inherited by everything the session starts and is not changed by `sudo` or `su`, so auditd attributes `root` actions to the admin who logged in (`ausearch -ua <uid>`); without it every SSH session's audit UID is unset (`4294967295`) and the auditd role's per-admin rules see nothing. `pam_keyinit force revoke` (optional) gives each session its own kernel keyring and revokes it at logout, and `pam_motd` shows the base role's `/etc/motd` (sshd's own `PrintMotd` is off).
 
 ## Variables
 
@@ -55,6 +69,7 @@ All variables are defined in `group_vars/all.yml`. No defaults are set in this r
 |---|---|
 | `ssh_port` | Port sshd listens on. Default: `22`. See `group_vars/all.yml` for how to change it after bootstrap. |
 | `admin_group` | Group whose members are allowed to connect via SSH. Default: `admins`. The `users` role creates this group and adds all active admins to it before this role runs. |
+| `ssh_totp_allow_unenrolled` | Default `true` (in `advanced.yml`). While `true`, an admin with no `~/.google_authenticator` yet logs in with the SSH key alone (PAM `nullok`) — the bootstrap window. Set `false` once every admin has run `setup-totp.sh`; a missing secret file then means no login. |
 | `tailscale_ssh` | Default `false`. When `true`, `tailscaled` answers SSH on port 22 of the tailnet IP with its own server, so those logins skip this role's key + TOTP 2FA (see [Tailscale SSH](../tailscale/README.md#tailscale-ssh)). This role only adds a reminder comment to `sshd_config`; the sshd config itself does not change. |
 
 ### Escape-hatch variables (all default `true` — hardened)
@@ -89,7 +104,7 @@ Each `vars/<Family>.yml` file provides:
 
 ## TOTP enrollment
 
-After the role runs, each admin must enroll their phone as a TOTP device **before the nullok option is removed from the PAM config**:
+After the role runs, each admin must enroll their phone as a TOTP device **before `ssh_totp_allow_unenrolled` is set to `false`**:
 
 ```bash
 # Run as each admin user (not as root):
@@ -98,13 +113,13 @@ After the role runs, each admin must enroll their phone as a TOTP device **befor
 
 The script displays a QR code. Scan it with Google Authenticator, Authy, or any RFC (Request for Comments) 6238-compatible TOTP app. Save the emergency scratch codes in a password manager.
 
-Once **all** admins have enrolled, remove `nullok` from `roles/ssh/templates/pam_sshd.j2` and re-run:
+Once **all** admins have enrolled, set `ssh_totp_allow_unenrolled: false` in `group_vars/all/advanced.yml` (this drops `nullok` from the PAM line) and re-run:
 
 ```bash
 ansible-playbook playbook.yml --tags ssh --ask-vault-pass
 ```
 
-Until `nullok` is removed, an admin who has not enrolled TOTP can log in with only their SSH key — this is intentional for the bootstrap period.
+Until then, an admin who has not enrolled TOTP can log in with only their SSH key — this is intentional for the bootstrap period. The script writes `~/.google_authenticator` in the home directory from the account's passwd entry, owned by the admin with mode `0400`; do not `chown` it to root (the module would refuse it).
 
 ## Bootstrap safety
 
@@ -128,7 +143,7 @@ Note that this breaks `ssh -L` tunnels used to access internal services like Pro
 
 **AgentForwarding** is disabled (`ssh_disable_agent_forwarding: true`) because a compromised server could use a forwarded agent to authenticate to other servers. If you need agent forwarding for a specific workflow, prefer a `Match` block scoped to specific users or source IPs over flipping `ssh_disable_agent_forwarding` to `false` globally.
 
-**nullok in PAM** — Allows login without TOTP for users who have not enrolled. Intentional during the bootstrap period. Remove it once all admins have enrolled TOTP.
+**nullok in PAM** — Allows login without TOTP for users who have not enrolled. Intentional during the bootstrap period. Turn it off with `ssh_totp_allow_unenrolled: false` once all admins have enrolled TOTP.
 
 ## Post-quantum cryptography status
 

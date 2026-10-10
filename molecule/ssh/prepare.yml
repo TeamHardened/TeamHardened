@@ -1,10 +1,16 @@
 ---
 # =============================================================================
-# molecule/ssh/prepare.yml — refresh package caches before converge
+# molecule/ssh/prepare.yml — refresh package caches, create a test keypair
 #
 # The real playbook.yml refreshes package metadata in pre_tasks; molecule runs
 # roles directly, so a fresh test container starts with an empty/stale package
 # cache. Without this, apt fails with "No package matching 'openssh-server'".
+#
+# It also generates a throwaway ed25519 keypair inside each container
+# (/root/molecule_testadmin_key). converge.yml installs its public half for
+# testadmin and verify.yml logs in over localhost with the private half — an
+# end-to-end check of sshd_config AND the PAM stack (/etc/pam.d/sshd), which
+# file asserts alone cannot prove works.
 # =============================================================================
 
 - name: Prepare — refresh package caches
@@ -21,3 +27,15 @@
       ansible.builtin.dnf:
         update_cache: true
       when: ansible_facts.os_family == 'RedHat'
+
+    # The SSH client for the login round-trip in verify.yml (the server
+    # package comes from the ssh role itself).
+    - name: Install the OpenSSH client
+      ansible.builtin.package:
+        name: "{{ 'openssh-client' if ansible_facts.os_family == 'Debian' else 'openssh-clients' }}"
+        state: present
+
+    - name: Generate a throwaway SSH keypair for testadmin
+      ansible.builtin.command:
+        cmd: ssh-keygen -q -t ed25519 -N '' -C testadmin@molecule -f /root/molecule_testadmin_key
+        creates: /root/molecule_testadmin_key

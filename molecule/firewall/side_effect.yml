@@ -1,0 +1,76 @@
+---
+# =============================================================================
+# molecule/firewall/side_effect.yml — rule pruning (roles/firewall/tasks/prune.yml)
+#
+# Simulates an operator who removes a port from ufw_allowed_ports, plus two
+# rules the prune step must leave alone:
+#   8443/tcp — opened by converge, now gone from ufw_allowed_ports → deleted
+#   2222/tcp — added by hand, no [managed] marker               → kept
+#   9999/tcp — carries [managed] and is recorded by "another role" in a
+#              <role>_ufw_managed_rules fact, as tailscale/docker/gui do → kept
+# Then it runs the role and the prune step a second time and asserts the
+# prune finds nothing left to delete (idempotent). verify.yml checks the
+# resulting rule set.
+# =============================================================================
+
+- name: Side effect — remove a port from the configuration and prune
+  hosts: all
+  become: true
+  vars:
+    ssh_port: 22
+    admin_group: admins
+    container_mode: none
+    server_hostname: molecule-test
+    server_timezone: UTC
+    # 8443 is gone from the list (converge.yml opened it).
+    ufw_allowed_ports:
+      - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
+    ufw_blocked_ports: []
+    egress_filtering_enabled: false
+    tailscale_enabled: false
+    cloudflared_enabled: false
+    bunkerweb_enabled: false
+    webhook_enabled: false
+    ids_enabled: false
+    k8s_storage_enabled: false
+    syslog_remote_host: ""
+  tasks:
+    - name: Add a rule by hand (no [managed] marker)
+      ansible.builtin.command: ufw allow 2222/tcp comment 'manual rule'
+      changed_when: true
+
+    - name: Add a managed rule that another role records
+      ansible.builtin.command: ufw allow 9999/tcp comment 'other role [managed]'
+      changed_when: true
+
+    - name: Record it the way another role would
+      ansible.builtin.set_fact:
+        molecule_ufw_managed_rules:
+          - { port: "9999", proto: tcp, comment: "other role [managed]" }
+
+    - name: Run the firewall role with the shorter port list
+      ansible.builtin.include_role:
+        name: firewall
+
+    - name: Prune
+      ansible.builtin.include_role:
+        name: firewall
+        tasks_from: prune
+
+    - name: Assert the prune step selected only the removed port
+      ansible.builtin.assert:
+        that:
+          - firewall_prune_stale_rules | map(attribute='spec') | list == ['allow 8443/tcp']
+        fail_msg: >-
+          The prune step chose {{ firewall_prune_stale_rules }} for deletion;
+          expected only the 8443/tcp rule removed from ufw_allowed_ports.
+
+    - name: Prune again (must find nothing)
+      ansible.builtin.include_role:
+        name: firewall
+        tasks_from: prune
+
+    - name: Assert the second prune is a no-op
+      ansible.builtin.assert:
+        that: firewall_prune_stale_rules | length == 0
+        fail_msg: "A second prune still found stale rules: {{ firewall_prune_stale_rules }}"

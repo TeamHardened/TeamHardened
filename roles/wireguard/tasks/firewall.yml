@@ -12,7 +12,7 @@
     rule: allow
     port: "{{ wireguard_port | string }}"
     proto: udp
-    comment: "WireGuard mesh — peer handshake port (unknown peers are silently discarded)"
+    comment: "WireGuard mesh — peer handshake port (unknown peers are silently discarded) [managed]"
 
 # Trust all traffic arriving on the wg0 interface. Every packet on wg0 has
 # been authenticated and decrypted by the WireGuard kernel module using the
@@ -28,4 +28,17 @@
     rule: allow
     interface: wg0
     direction: in
-    comment: "WireGuard mesh — kernel-authenticated, encrypted peer traffic only"
+    comment: "WireGuard mesh — kernel-authenticated, encrypted peer traffic only [managed]"
+
+# The two rules above carry the [managed] comment marker. Recording them here
+# tells the firewall role's prune step (playbook.yml post_tasks) to keep them;
+# when wireguard_enabled is turned off (or wireguard_port changes) the stale
+# rule is deleted on the next full run. Keep the comments identical to the
+# tasks above. See roles/firewall/README.md#rule-pruning .
+- name: Record the WireGuard UFW rules as managed by the playbook
+  ansible.builtin.set_fact:
+    wireguard_ufw_managed_rules:
+      - port: "{{ wireguard_port | string }}"
+        proto: udp
+        comment: "WireGuard mesh — peer handshake port (unknown peers are silently discarded) [managed]"
+      - comment: "WireGuard mesh — kernel-authenticated, encrypted peer traffic only [managed]"

@@ -168,19 +168,29 @@
 # Step 3: Allow each discovered port with a UFW route rule for its container
 # port. community.general.ufw is idempotent. The comment ties each rule to
 # the project/service and host port, so `ufw status` stays self-documenting.
-# Rules for ports removed from a compose file are NOT deleted automatically;
-# remove them with `sudo ufw route delete allow proto <p> to any port <n>`.
+# The [managed] marker plus the record task below let the firewall role's
+# prune step (playbook.yml post_tasks) delete the rule once the port is gone
+# from the compose file, the project is removed, or container_mode changes.
 - name: Allow published compose ports with UFW route rules (container port)
   community.general.ufw:
     rule: allow
     route: true
     proto: "{{ item.proto }}"
     to_port: "{{ item.target | string }}"
-    comment: "Compose: {{ item.comment }} (host port {{ item.port }})"
+    comment: "Compose: {{ item.comment }} (host port {{ item.port }}) [managed]"
   loop: "{{ docker_compose_published_ports | default([]) }}"
   loop_control:
     label: "{{ item.comment }}:{{ item.port }}->{{ item.target }}/{{ item.proto }}"
   when: docker_compose_published_ports | default([]) | length > 0
+
+- name: Record the compose route rules as managed by the playbook
+  ansible.builtin.set_fact:
+    docker_ufw_managed_rules: >-
+      {{ docker_ufw_managed_rules | default([]) + [{'port': item.target | string, 'proto': item.proto,
+           'comment': 'Compose: ' ~ item.comment ~ ' (host port ' ~ item.port ~ ') [managed]'}] }}
+  loop: "{{ docker_compose_published_ports | default([]) }}"
+  loop_control:
+    label: "{{ item.comment }}:{{ item.port }}->{{ item.target }}/{{ item.proto }}"
 
 # Upgrade path: earlier versions added a plain INPUT rule
 # (`ufw allow <host port>`, comment "Compose: ...") for each published port.

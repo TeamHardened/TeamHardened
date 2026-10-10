@@ -19,7 +19,7 @@
     from_ip: "{{ item }}"
     # The comment is intentionally alarming — it appears in `ufw status` and
     # serves as a reminder that this port is exposed.
-    comment: "xrdp (RDP) — PUBLIC: use Tailscale instead if possible"
+    comment: "xrdp (RDP) — PUBLIC: use Tailscale instead if possible [managed]"
   loop: "{{ gui_rdp_allowed_sources | default([], true) or ['any'] }}"
   when:
     - gui_stack == 'xfce'
@@ -37,6 +37,23 @@
     port: "{{ gui_rdp_port | string }}"
     proto: tcp
     from_ip: "{{ item }}"
-    comment: "gnome-remote-desktop (RDP) — PUBLIC: use Tailscale instead if possible"
+    comment: "gnome-remote-desktop (RDP) — PUBLIC: use Tailscale instead if possible [managed]"
   loop: "{{ gui_rdp_allowed_sources | default([], true) or ['any'] }}"
   when: gui_stack == 'gnome'
+
+# Both rules carry the [managed] comment marker. Recording the ones this run
+# wants tells the firewall role's prune step (playbook.yml post_tasks) to keep
+# them; a source removed from gui_rdp_allowed_sources, or an old rule left
+# after gui_rdp_port changed, is deleted on the next full run. Keep the
+# comments identical to the tasks above. See roles/firewall/README.md#rule-pruning .
+- name: Record the RDP UFW rules as managed by the playbook
+  ansible.builtin.set_fact:
+    gui_ufw_managed_rules: >-
+      {{ (gui_rdp_allowed_sources | default([], true) or ['any'])
+         | map('community.general.dict_kv', 'from')
+         | map('combine', {'port': gui_rdp_port | string, 'proto': 'tcp',
+                           'comment': _comment ~ ' — PUBLIC: use Tailscale instead if possible [managed]'})
+         | list }}
+  vars:
+    _comment: "{{ 'gnome-remote-desktop (RDP)' if gui_stack == 'gnome' else 'xrdp (RDP)' }}"
+  when: gui_stack == 'gnome' or (gui_stack == 'xfce' and gui_remote_access == 'xrdp')

@@ -252,19 +252,78 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
     reports as a local modification, so the second run's clone/update step failed (now
     `u=rwX,g=rwXs,o=rX`); the firewall role tried to mask a `firewalld.service` that systemd
     only lists as `not-found` (referenced by iptables.service's `Conflicts=`) and failed.
+20. ✅ ~~**ssh — key + TOTP login fails for EVERY admin (found 2026-10-10).** The new login round-trip in `molecule/ssh` fails on Debian 13, Ubuntu 26.04
+    and Rocky 10 (and Leap 16 by hand), "Permission denied (keyboard-interactive)", on both
+    paths: (a) **not enrolled** — with `nullok` and no secret file pam_google_authenticator
+    returns `PAM_IGNORE`, not success (documented upstream: "nullok causes this module to say
+    IGNORE … at least one other module must have said SUCCESS"); `sufficient` ignores it and
+    `pam_deny` fails the stack, so fresh admins cannot log in; (b) **enrolled** —
+    `user=root` makes the module require the secret file to be owned by root ("Secret file …
+    must be owned by user id 0"), but `setup-totp.sh` creates it owned by the admin, so
+    enrolled admins are rejected too. Tested fix (all four distros, `/proc/self/loginuid`
+    correct): drop `user=root` (the module then reads the file as the user, its default) and
+    use upstream's documented stack `auth required pam_google_authenticator.so nullok` +
+    `auth required pam_permit.so` (wrong code → fail, correct code → success, not enrolled
+    → success via nullok). Dropping only `user=root` (keeping `sufficient` + `pam_deny`)
+    fixes enrolled admins but still locks out unenrolled ones. Not applied: the
+    `sufficient` + `pam_deny` structure is pinned by an earlier lockout fix and the
+    verify assertion. Until decided, `molecule test -s ssh` fails at the login step.~~
+    Resolved 2026-10-10 (user decision): `auth required pam_google_authenticator.so nullok` +
+    `auth required pam_permit.so`, no `user=root`, no `secret=` (default `~/.google_authenticator`
+    from passwd); secrets stay owned by the admin (mode 0400, upstream default — trade-off
+    documented). The earlier High fix (commit c94bc90, `required` → `sufficient` + `pam_deny`)
+    was itself incorrect: it only moved the lockout from everyone to unenrolled admins, and
+    `user=root` locked out the enrolled ones. `nullok` is now `ssh_totp_allow_unenrolled`
+    (advanced.yml, default true) instead of a template edit; `setup-totp.sh` writes the file
+    in the passwd home and forces 0400. `molecule/ssh` enrolls with the real `setup-totp.sh`
+    and logs in over SSH: correct code accepted, wrong code refused, not enrolled accepted
+    (nullok), loginuid set — passes on Debian 13, Ubuntu 26.04, Rocky 10; Leap 16 checked by
+    hand with the same playbooks.
 
 ## Remaining — Medium (condensed)
 
-- 🔧 **users — group membership never revoked** for non-suspended users (`append: true`);
-  demoting a superuser leaves stale sudo/docker groups. Document or compute exact `groups:`.
-- 🔧 **users — `/etc/project-admins.json` is world-readable 0644** (leaks admin/project map); 0640 suffices.
-- 🧪 **ssh — SUSE PAM breakage:** `account/session include system-auth` doesn't exist on openSUSE
+- ✅ ~~**users — group membership never revoked** for non-suspended users (`append: true`);
+  demoting a superuser leaves stale sudo/docker groups. Document or compute exact `groups:`.~~
+  Resolved 2026-10-10: the users role computes each active admin's full supplementary group
+  list (admins; superuser: sudo/wheel, docker-projects, docker; project-admin: their
+  `docker-project-<name>` groups, + docker on `unsafe_dev_server`) and applies it with
+  `append: false`. It is now the single owner of memberships: it creates the `docker` group
+  (and `wheel` where minimal Leap lacks it) and the docker role no longer adds members.
+  Out-of-band groups survive only via `users_preserved_groups` / per-admin `preserved_groups`
+  (kept if already a member, never granted; playbook-managed groups are rejected there).
+  Checked on Debian 13, Rocky 10 and Leap 16: superuser → project-admin and removal from a
+  project shrink the groups, an allow-listed manual group survives, an unlisted one is
+  removed, a third run reports no change.
+- ✅ ~~**users — `/etc/project-admins.json` is world-readable 0644** (leaks admin/project map); 0640 suffices.~~
+  Resolved 2026-10-10: `0640 root:root`; its only reader, `notify-project-admins.sh`, runs as
+  root (root systemd units / root scripts).
+- ✅ ~~**ssh — SUSE PAM breakage:** `account/session include system-auth` doesn't exist on openSUSE
   (uses `common-account`/`common-session`); and `pam_loginuid.so` was dropped from the session
-  stack → breaks auditd per-admin attribution. Add a Suse branch + restore `pam_loginuid`.
-- 🧪 **users — openSUSE `Defaults targetpw` + locked root password** can make sudo unusable;
-  add `Defaults:%<sudo_group> !targetpw`.
-- 🔧 **firewall — no rule reconciliation:** removing a port from config leaves the old ALLOW live
-  (rules only ever added). Document the `ufw delete` procedure or add an opt-in prune.
+  stack → breaks auditd per-admin attribution. Add a Suse branch + restore `pam_loginuid`.~~
+  Resolved 2026-10-10: account/session phases of `pam_sshd.j2` now mirror each family's stock
+  `/etc/pam.d/sshd` (Debian/Ubuntu common-*; RHEL `password-auth` + `postlogin` with
+  `pam_sepermit`, `pam_selinux` close/open, `pam_namespace`; openSUSE common-* + `postlogin-*`),
+  with `pam_loginuid`, `pam_keyinit` and `pam_motd` restored everywhere; the auth phase is
+  unchanged. `molecule/ssh` gained a pam_loginuid assertion, `sshd -t`, and a real SSH login
+  round-trip (throwaway keypair; enrolled-TOTP and nullok paths). With the auth phase
+  temporarily patched (see High 20), logins on all four
+  distributions succeed with `/proc/self/loginuid` = the admin's UID.
+- ✅ ~~**users — openSUSE `Defaults targetpw` + locked root password** can make sudo unusable;
+  add `Defaults:%<sudo_group> !targetpw`.~~ Resolved 2026-10-10: Leap 16 still ships
+  `Defaults targetpw` + `ALL ALL=(ALL) ALL` in `/usr/etc/sudoers`; the sudoers fragment adds
+  `Defaults:%wheel !targetpw` on Suse. Verified on Leap 16: without it a superuser's sudo
+  fails (root password asked, root locked), with it sudo works with the admin's own password.
+- ✅ ~~**firewall — no rule reconciliation:** removing a port from config leaves the old ALLOW live
+  (rules only ever added). Document the `ufw delete` procedure or add an opt-in prune.~~
+  Resolved 2026-10-10: every playbook-created rule comment ends in `[managed]`
+  (firewall, tailscale, wireguard, gui, docker compose route rules) and each role records its
+  rules in `<role>_ufw_managed_rules`; `playbook.yml` post_tasks run `firewall/tasks/prune.yml`
+  on full runs only (no `--tags`/`--skip-tags`), which deletes `[managed]` rules from
+  `ufw show added` that nobody recorded. Unmarked rules (manual, fail2ban, knockd, BunkerWeb,
+  the SSH rule) are never touched. `firewall_prune_enabled` (default true) opts out.
+  `molecule/firewall` side_effect: removed port pruned, manual and still-recorded rules
+  kept, second prune a no-op; `molecule/docker` runs the prune in converge (idempotence
+  proves nothing wanted is pruned).
 - ✅ ~~**firewall — egress alerting on first run:** templates into `/etc/syslog-ng/conf.d/` before
   the logging role installs syslog-ng → fails on a fresh host if `egress_filtering_enabled: true`.
   Confirmed 2026-10-06 in `molecule/docker` (also `/etc/cron.daily` missing on a minimal Rocky
@@ -296,8 +355,27 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
   projects with `project_admins` the recursive pass and the "compose file root-owned" task
   flipped the compose file's group/mode every run (it is now left out of the recursive pass on
   production hosts). `.git` keeps the same group-writable treatment as before.
-- 🔧 **firewall — webhook egress derivation misses `mattermost`/other types** → those targets get
-  no egress rule and are silently blocked under egress filtering.
+- ✅ ~~**firewall — webhook egress derivation misses `mattermost`/other types** → those targets get
+  no egress rule and are silently blocked under egress filtering.~~ Resolved 2026-10-10: the
+  rule is derived from each target's URL for every type (port: explicit, else 443/80 by
+  scheme; dest: the host if it is an IP literal, else `any`). Also fixed: Slack/Discord rules
+  named a hostname, which UFW rejects ("Bad destination address") — the run failed. Checked on
+  Leap 16 with slack/discord/mattermost:8065/generic IP:8080/IPv6 targets.
+- 🔧 **firewall — SMTP relay egress rule names a hostname** (found 2026-10-10): for
+  `alert_smtp_provider` gmail/outlook/fastmail (and `custom` with a hostname) `egress.yml` passes
+  `smtp.gmail.com` etc. as `to_ip`; UFW rejects hostnames ("Bad destination address"), so the
+  run fails whenever `egress_filtering_enabled: true`. The `firewall_egress_allow` example in
+  advanced.yml used a hostname too (now an IP). **Partly resolved 2026-10-10:** `gmail` and
+  `outlook` now get rules for the provider-published ranges (goog.json minus any prefix
+  overlapping cloud.json, ~95 prefixes; Microsoft 365 endpoints Exchange rows with port 587,
+  27 prefixes), refreshed each run on the controller, validated, size-checked, last-good
+  rules kept on download failure (see firewall README "SMTP relay"). `custom` with an IP was
+  already exact. **Still open:** `fastmail` (no published submission-host list — its SPF
+  `spf.messagingengine.com` lists outbound MTAs 103.168.172.128/27 etc., not
+  smtp.fastmail.com's 103.168.172.45/.60) and `custom` with a hostname. Options: SMTP port to
+  `any`, or deploy-time DNS resolution (pins addresses that may change).
+- 🔧 **ssh — `PrintLastLog` is unsupported on openSUSE Leap 16's sshd** (found 2026-10-10):
+  `sshd -t` warns "Unsupported option PrintLastLog" (built without lastlog); harmless but noisy.
 - 🧪 **auditd — `open`-only unauthorized-access rules are dead** (modern libc uses `openat`); and
   `privileged-commands` key is shadowed by an earlier `root-commands` rule. Update to CIS-style
   `creat,open,openat,truncate` and reorder.

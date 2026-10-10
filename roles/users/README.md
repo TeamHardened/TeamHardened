@@ -4,15 +4,16 @@ Manages the full lifecycle of administrator accounts: creation, SSH key deployme
 
 ## What it does
 
-1. **Creates groups** — `admin_group`, `docker_projects_group`, and per-project groups (`docker-project-<name>`) for projects that declare `project_admins` .
+1. **Creates groups** — `admin_group`, `docker_projects_group`, `docker` (before Docker is installed), the OS sudo group when the distribution lacks it (minimal openSUSE has no `wheel`), and per-project groups (`docker-project-<name>`) for projects that declare `project_admins` .
 2. **Validates** — asserts UIDs are present and unique, role values are valid, and `project_admins` entries reference real `admin_users` names.
-3. **Creates superuser accounts** — fixed UID, `/bin/bash` shell, and membership in `admin_group`, `docker_projects_group`, and the OS sudo group. Superusers get full sudo and docker group membership (added by the docker role).
-4. **Creates project-admin accounts** — fixed UID, `/bin/bash` shell, and membership in `admin_group` (for SSH access) plus per-project groups for each project that lists them. Project-admins do **not** get the docker-projects group, the OS sudo group, or docker group membership.
-4. **Installs SSH keys** — using `exclusive: true`, which removes any key not listed in the playbook. Key rotation takes effect the next time the playbook runs.
-5. **Suspends departing admins** — sets shell to `/sbin/nologin`, locks the password, clears all supplementary groups, and removes `authorized_keys`. The account is preserved (not deleted) to maintain UID-based file ownership in audit logs.
-6. **Locks the root password** — forces all privilege escalation through `sudo`.
-7. **Deploys a sudoers fragment** — validated with `visudo -cf` before placement. Enables full I/O logging for all sudo sessions.
-8. **Deploys an admin shell profile** — `/etc/profile.d/admin-env.sh` sets a restrictive umask and history settings for all admin logins.
+3. **Creates superuser accounts** — fixed UID, `/bin/bash` shell, and membership in `admin_group`, `docker_projects_group`, the OS sudo group and `docker` (this role creates the `docker` group before Docker is installed).
+4. **Creates project-admin accounts** — fixed UID, `/bin/bash` shell, and membership in `admin_group` (for SSH access) plus per-project groups for each project that lists them. Project-admins do **not** get the docker-projects group, the OS sudo group, or docker group membership (except on [dev servers](#dev-servers)).
+5. **Sets group membership exactly** — every active admin ends up in exactly the groups their role grants, plus any [preserved groups](#exact-group-membership) they already belong to. Demotions and removals from a project take effect on the next run.
+6. **Installs SSH keys** — using `exclusive: true`, which removes any key not listed in the playbook. Key rotation takes effect the next time the playbook runs.
+7. **Suspends departing admins** — sets shell to `/sbin/nologin`, locks the password, clears all supplementary groups, and removes `authorized_keys`. The account is preserved (not deleted) to maintain UID-based file ownership in audit logs.
+8. **Locks the root password** — forces all privilege escalation through `sudo`.
+9. **Deploys a sudoers fragment** — validated with `visudo -cf` before placement. Enables full I/O logging for all sudo sessions. On openSUSE it also sets `Defaults:%wheel !targetpw`: Leap's stock sudoers has `Defaults targetpw` (sudo asks for the *target user's* — root's — password), and with root's password locked by step 8 no superuser could use sudo at all. With `!targetpw` each admin authenticates with their own password, which also keeps sudo attributable to a person. The stock `ALL ALL=(ALL) ALL` rule is left alone: it only lets a user who knows the target's password act as that user (like `su`), and root's password is locked.
+10. **Deploys an admin shell profile** — `/etc/profile.d/admin-env.sh` sets a restrictive umask and history settings for all admin logins.
 
 ## Security threats addressed
 
@@ -24,6 +25,7 @@ Manages the full lifecycle of administrator accounts: creation, SSH key deployme
 | UID reuse granting access to old files | UIDs are validated unique and never reassigned — suspension preserves the account |
 | Sudo config syntax error locking out admins | `visudo -cf` validates the template before placement |
 | Privilege escalation without attribution | Every sudo session logged to `/var/log/sudo-io/` with full I/O replay |
+| Demoted admin keeps sudo/docker access | Group membership is set exactly (`append: false`) — groups the role no longer grants are removed on the next run |
 
 ## Account suspension procedure
 
@@ -52,6 +54,7 @@ All variables are defined in `group_vars/all/quickstart.yml`.
 | `docker_projects_group` | Group for Compose project directory access. Default: `docker-projects`. |
 | `users_exclusive_authorized_keys` | 🚨 Whether `authorized_keys` installation removes any key not listed in `admin_users`. Default: `true`. Set `false` only if another tool also manages keys on this host — manually-added and stale keys will then persist across runs instead of being revoked. |
 | `users_lock_root_password` | 🚨 Whether the root account's password is locked, forcing all privilege escalation through logged `sudo`. Default: `true`. Set `false` only if something outside this playbook depends on direct root password authentication. |
+| `users_preserved_groups` | Groups (not granted by this playbook) that any admin may keep if they are already a member, e.g. `[systemd-journal]`. Defined in `group_vars/all/advanced.yml` . Default: `[]`. See [Exact group membership](#exact-group-membership). |
 | `users_sudo_session_logging_enabled` | ⚠️ Whether sudo sessions are fully recorded (`log_input`/`log_output`/`iolog_dir`) for replay with `sudoreplay`. Default: `true`. Does not affect sudo access itself — only the I/O transcript. Set `false` to reduce disk usage under `/var/log/sudo-io/` if session replay isn't needed. |
 
 ### admin_users entry fields
@@ -67,12 +70,13 @@ All variables are defined in `group_vars/all/quickstart.yml`.
 | `suspended` | no | ISO date the account was suspended. Presence of any truthy value triggers suspension. |
 | `email` | no | Alert delivery address. Omit to receive no email alerts. |
 | `alert_level` | no | `security` (IDS/malware/FIM alerts) or `all` (security + operational). |
+| `preserved_groups` | no | Groups added to this admin outside the playbook that must survive playbook runs (kept if already a member, never granted). |
 
 ## User roles
 
 ### Superuser (default)
 
-Full access to the host. Members of the OS sudo group (`sudo`/`wheel`), the `docker-projects` group, and the `docker` group (added by the docker role). Can run any command via sudo, manage any Docker container directly, and access all project directories.
+Full access to the host. Members of the OS sudo group (`sudo`/`wheel`), the `docker-projects` group, and the `docker` group. Can run any command via sudo, manage any Docker container directly, and access all project directories.
 
 ### Project-admin
 
@@ -101,6 +105,36 @@ Project-admins cannot:
 | Scoped systemctl sudo | not needed | assigned services only | not needed (has docker group) |
 | Run `docker compose` directly | yes | no | **yes** |
 | Git pull/push in project dir | yes | yes | yes |
+
+## Exact group membership
+
+The role computes each active admin's complete supplementary group list on every run and applies it with `append: false`:
+
+| Admin | Groups |
+|---|---|
+| Superuser | `admin_group`, `sudo` (Debian/Ubuntu) or `wheel` (RHEL/SUSE), `docker_projects_group`, `docker` |
+| Project-admin | `admin_group`, `docker-project-<name>` for each project listing them in `project_admins` |
+| Project-admin on a dev server | as above, plus `docker` |
+| Anyone | plus each group in `users_preserved_groups` or their own `preserved_groups` that they already belong to |
+
+Any other supplementary group is removed. That is what makes revocation work: demoting a superuser to project-admin removes `sudo`/`wheel`, `docker` and `docker-projects`, and taking someone out of a project's `project_admins` removes `docker-project-<name>`. With additive membership (`append: true`, the old behaviour) those groups stayed forever, so a "demoted" admin silently kept root-equivalent access.
+
+**Trade-off:** a group you add by hand (`usermod -aG systemd-journal alice`) or that a package adds is also removed on the next run. To keep it, list it in `users_preserved_groups` (every admin) or in that admin's `preserved_groups`:
+
+```yaml
+# group_vars/all/advanced.yml
+users_preserved_groups: [systemd-journal]
+
+# group_vars/all/quickstart.yml
+admin_users:
+  - name: alice
+    uid: 1001
+    preserved_groups: [dialout]
+```
+
+A preserved group is only *kept*, never *granted* — add the admin to it once by hand. Groups the playbook grants by role (`admin_group`, `docker_projects_group`, `sudo`, `wheel`, `docker`, `docker-project-*`) are rejected in these lists: preserving them would undo a demotion. Suspended admins are unaffected by all of this — they are removed from every supplementary group.
+
+Group changes apply to new login sessions. An admin who is logged in while being demoted keeps the old groups in that session's processes until they log out, so end their sessions (`loginctl terminate-user <name>`) when revoking access urgently.
 
 ## Dev servers
 
@@ -138,7 +172,7 @@ Admin accounts must exist before the `ssh` role sets `AllowGroups {{ admin_group
 ```bash
 # --- Superuser checks ---
 
-# Confirm a superuser has the expected groups (admins, docker-projects, sudo/wheel)
+# Confirm a superuser has the expected groups (admins, docker-projects, sudo/wheel, docker)
 id alice
 
 # Confirm unrestricted sudo

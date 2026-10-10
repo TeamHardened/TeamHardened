@@ -15,6 +15,9 @@
 #   7. No CBC-mode ciphers (vulnerable to POODLE/BEAST)
 #   8. Admin group and user exist
 #   9. .ssh directory has correct permissions (0700 required by StrictModes)
+#  10. PAM stack: required TOTP + pam_permit, pam_loginuid, sshd -t passes
+#  11. Real logins as testadmin over localhost succeed (enrolled TOTP and
+#      nullok paths) and the session's audit UID is testadmin's UID
 # =============================================================================
 
 - name: Verify — ssh role security assertions
@@ -196,14 +199,15 @@
           means a drop-in or Match block is overriding the role's template.
 
     # -------------------------------------------------------------------------
-    # PAM stack — regression guard for the TOTP lockout bug.
-    #
-    # The keyboard-interactive step (AuthenticationMethods above) is validated
-    # by /etc/pam.d/sshd. pam_google_authenticator MUST be "sufficient": with
-    # "required", the PAM auth stack does not short-circuit on success, so the
-    # trailing "required pam_deny.so" would fail EVERY login even with a correct
-    # TOTP code — locking out all key+TOTP access. This assert fails loudly if
-    # the control flag ever regresses to "required".
+    # PAM stack — the shape of the TOTP step. The login round-trips further
+    # down prove it WORKS; these asserts say why it fails if it ever changes:
+    #   - "required pam_google_authenticator" + "required pam_permit" is the
+    #     upstream pattern: a wrong code stays a failure, a not-enrolled user
+    #     (PAM_IGNORE under nullok) is let in by pam_permit.
+    #   - "sufficient" + "pam_deny" (an earlier version) refuses every
+    #     not-enrolled admin; "required" + "pam_deny" refuses everyone.
+    #   - "user=root" makes the module accept only ROOT-owned secret files,
+    #     but setup-totp.sh creates them owned by the admin.
     # -------------------------------------------------------------------------
 
     - name: Read deployed PAM sshd stack
@@ -215,16 +219,189 @@
       ansible.builtin.set_fact:
         pam_sshd: "{{ pam_sshd_b64.content | b64decode }}"
 
-    - name: Assert TOTP PAM module is present and 'sufficient' (not 'required')
+    - name: Assert the TOTP auth stack is required TOTP + pam_permit
       ansible.builtin.assert:
         that:
-          - "'pam_google_authenticator.so' in pam_sshd"
-          - >-
-            pam_sshd | regex_search('auth\\s+sufficient\\s+pam_google_authenticator\\.so') is not none
-          - >-
-            pam_sshd | regex_search('auth\\s+required\\s+pam_google_authenticator\\.so') is none
+          - pam_sshd | regex_search('(?m)^auth\\s+required\\s+pam_google_authenticator\\.so\\s+nullok\\s*$') is not none
+          - pam_sshd | regex_search('(?m)^auth\\s+required\\s+pam_permit\\.so\\s*$') is not none
+          - pam_sshd | regex_search('(?m)^auth\\s+\\S+\\s+pam_deny\\.so') is none
+          - pam_sshd | regex_search('(?m)^auth\\s.*user=root') is none
         fail_msg: >-
-          /etc/pam.d/sshd does not use 'auth sufficient pam_google_authenticator.so'.
-          If the control flag is 'required', the trailing 'required pam_deny.so'
-          makes the keyboard-interactive stack ALWAYS fail — no admin can log in
-          with key+TOTP. See roles/ssh/templates/pam_sshd.j2.
+          /etc/pam.d/sshd's auth phase is not 'required pam_google_authenticator.so
+          nullok' followed by 'required pam_permit.so' (without user=root).
+          'sufficient'/'pam_deny' locks out admins who have not enrolled TOTP,
+          and user=root rejects every admin-owned secret file. See
+          roles/ssh/templates/pam_sshd.j2.
+
+    # pam_loginuid records the logged-in admin as the session's audit UID
+    # (auid), which survives sudo/su. Without it auditd attributes every
+    # privileged action to "unset" (4294967295) instead of the admin.
+    - name: Assert pam_loginuid is in the session stack
+      ansible.builtin.assert:
+        that:
+          - pam_sshd | regex_search('(?m)^session\\s+required\\s+pam_loginuid\\.so') is not none
+        fail_msg: >-
+          /etc/pam.d/sshd has no 'session required pam_loginuid.so'. SSH sessions
+          then run with an unset audit UID, so auditd cannot attribute actions
+          (including those run through sudo) to the admin who logged in.
+
+    - name: Validate the full sshd configuration (sshd -t)
+      ansible.builtin.command: sshd -t
+      changed_when: false
+
+    # -------------------------------------------------------------------------
+    # End-to-end login — the only check that proves sshd_config, AllowGroups,
+    # authorized_keys AND every line of the PAM stack (auth, account, session)
+    # work together. A PAM include that does not exist on this distribution,
+    # a wrong TOTP control flag or a secret file the module refuses to read
+    # fails here even when every file assert above passes.
+    #
+    # testadmin enrolls with the real /usr/local/sbin/setup-totp.sh (so the
+    # file's owner and mode are exactly what admins get); the random secret
+    # is then swapped for a fixed test secret so the code can be computed
+    # here and fed to ssh through SSH_ASKPASS (no terminal needed). Logins:
+    #   enrolled, correct code → must succeed
+    #   enrolled, wrong code   → must be refused (the second factor works)
+    #   not enrolled (nullok)  → must succeed (bootstrap window)
+    # Successful logins print /proc/self/loginuid and the UID: equal values
+    # prove pam_loginuid ran (unset would be 4294967295).
+    # -------------------------------------------------------------------------
+
+    - name: Install a TOTP code generator for SSH_ASKPASS
+      ansible.builtin.copy:
+        dest: /root/molecule_totp_askpass
+        mode: "0700"
+        content: |
+          #!/usr/bin/python3
+          # RFC 6238 TOTP (SHA-1, 30 s, 6 digits) for the fixed test secret.
+          # TOTP_OFFSET (time steps) produces a deliberately wrong code.
+          import base64, hashlib, hmac, os, struct, time
+          key = base64.b32decode("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
+          step = int(time.time()) // 30 + int(os.environ.get("TOTP_OFFSET", "0"))
+          mac = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()
+          off = mac[-1] & 15
+          print("%06d" % ((struct.unpack(">I", mac[off:off + 4])[0] & 0x7FFFFFFF) % 1000000))
+
+    # google-authenticator asks for a first code to confirm the app works;
+    # "-1" skips that check (there is no phone in CI).
+    - name: Enroll testadmin with setup-totp.sh, as an admin would
+      ansible.builtin.shell: |
+        set -e
+        printf -- '-1\n' | su - testadmin -c /usr/local/sbin/setup-totp.sh
+      changed_when: true
+
+    - name: Check the secret file setup-totp.sh created
+      ansible.builtin.stat:
+        path: /home/testadmin/.google_authenticator
+      register: totp_secret_stat
+
+    - name: Assert the secret file is owned by the admin, mode 0400
+      ansible.builtin.assert:
+        that:
+          - totp_secret_stat.stat.exists
+          - totp_secret_stat.stat.pw_name == 'testadmin'
+          - totp_secret_stat.stat.mode == '0400'
+        fail_msg: >-
+          setup-totp.sh left {{ totp_secret_stat.stat }}; the PAM module only
+          accepts a secret file owned by the admin and readable by no one else.
+
+    # Done as testadmin so the file keeps its owner (sed -i writes a new file).
+    - name: Replace the random secret with the fixed test secret
+      ansible.builtin.shell: |
+        set -e
+        su - testadmin -c 'chmod 0600 ~/.google_authenticator &&
+          sed -i "1s/.*/JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP/" ~/.google_authenticator &&
+          chmod 0400 ~/.google_authenticator'
+      changed_when: true
+
+    - name: Log in as testadmin over SSH (key + correct TOTP code)
+      ansible.builtin.command:
+        argv: &ssh_login_argv
+          - setsid
+          - ssh
+          - -i
+          - /root/molecule_testadmin_key
+          - -p
+          - "{{ ssh_port }}"
+          - -o
+          - StrictHostKeyChecking=no
+          - -o
+          - UserKnownHostsFile=/dev/null
+          - -o
+          - LogLevel=ERROR
+          - -o
+          - ConnectTimeout=10
+          - -o
+          - NumberOfPasswordPrompts=1
+          - testadmin@127.0.0.1
+          - cat /proc/self/loginuid; echo; id -u
+        stdin: ""
+      environment: &ssh_login_env
+        SSH_ASKPASS: /root/molecule_totp_askpass
+        SSH_ASKPASS_REQUIRE: force
+        DISPLAY: ":0"
+      register: ssh_login_enrolled
+      changed_when: false
+      failed_when: false
+
+    - name: Try to log in as testadmin with a wrong TOTP code
+      ansible.builtin.command:
+        argv: *ssh_login_argv
+        stdin: ""
+      environment:
+        <<: *ssh_login_env
+        TOTP_OFFSET: "1000"
+      register: ssh_login_wrong
+      changed_when: false
+      failed_when: false
+
+    - name: Remove testadmin's TOTP enrollment (back to a fresh admin)
+      ansible.builtin.file:
+        path: /home/testadmin/.google_authenticator
+        state: absent
+
+    # sshd penalises a source address for a while after a failed login
+    # (PerSourcePenalties) — the wrong-code attempt above is one.
+    - name: Wait out sshd's per-source penalty
+      ansible.builtin.pause:
+        seconds: 8
+
+    - name: Log in as testadmin over SSH (key only, nullok TOTP path)
+      ansible.builtin.command:
+        argv: *ssh_login_argv
+        stdin: ""
+      environment: *ssh_login_env
+      register: ssh_login_nullok
+      changed_when: false
+      failed_when: false
+
+    - name: Assert both valid SSH logins succeeded with the audit UID set
+      ansible.builtin.assert:
+        that:
+          - item.result.rc == 0
+          - item.result.stdout_lines | length == 2
+          - item.result.stdout_lines[0] == item.result.stdout_lines[1]
+        fail_msg: >-
+          SSH login as testadmin ({{ item.path }}) failed or the session's
+          audit UID is wrong (rc={{ item.result.rc }},
+          stdout={{ item.result.stdout_lines }}, stderr={{ item.result.stderr }}).
+          rc != 0 means sshd or the PAM stack rejects a valid login — admins
+          in that state are locked out; check /etc/pam.d/sshd and journalctl
+          (pam_google_authenticator logs why it refused). A loginuid of
+          4294967295 means pam_loginuid did not run.
+      loop:
+        - { path: "enrolled: key + TOTP code", result: "{{ ssh_login_enrolled }}" }
+        - { path: "not enrolled: key + nullok", result: "{{ ssh_login_nullok }}" }
+      loop_control:
+        label: "{{ item.path }}"
+
+    - name: Assert the wrong TOTP code was refused
+      ansible.builtin.assert:
+        that:
+          - ssh_login_wrong.rc == 255
+          - ssh_login_wrong.stdout_lines | length == 0
+        fail_msg: >-
+          A login with the right SSH key but a WRONG TOTP code was not refused
+          (rc={{ ssh_login_wrong.rc }}, stdout={{ ssh_login_wrong.stdout_lines }}).
+          The second factor is not enforced — check that the TOTP module is
+          'required' in /etc/pam.d/sshd.

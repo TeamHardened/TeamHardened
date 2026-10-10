@@ -8,52 +8,67 @@
 #   2. Keyboard-interactive (TOTP code) — sshd calls into this PAM stack
 #      when the AuthenticationMethods "keyboard-interactive" step runs.
 #      pam_google_authenticator prompts for the 6-digit TOTP code and
-#      validates it against ~/.google_authenticator.
+#      validates it against the admin's ~/.google_authenticator.
 #
 # The sshd_config AuthenticationMethods directive enforces that BOTH steps
 # must succeed — passing the key check but failing TOTP (or vice-versa)
 # results in a rejected connection.
-#
-# nullok: allows login WITHOUT a TOTP code for users who have not yet run
-# google-authenticator to create their ~/.google_authenticator file. This
-# prevents locking out admins immediately after provisioning. Once all admins
-# have enrolled TOTP, remove "nullok" and re-run:
-#   ansible-playbook playbook.yml --tags ssh
-#
-# IMPORTANT: While nullok is present, an admin without TOTP enrolled can log in
-# with only their SSH key. This is intentional for the bootstrap period but
-# should be treated as a temporary posture, not a permanent configuration.
 
 {% if ssh_totp_enabled | default(true) | bool %}
-# --- Keyboard-interactive auth: TOTP only ------------------------------------
-# CONTROL FLAG — why "sufficient" and not "required":
-# In a PAM auth stack, "required" modules do NOT short-circuit — every module
-# in the stack is evaluated and the final result is failure if ANY required
-# module failed. So "required pam_google_authenticator" followed by
-# "required pam_deny" would ALWAYS fail (pam_deny always denies), locking out
-# every login even when the TOTP code is correct. "sufficient" is the correct
-# flag: on success it short-circuits and returns PAM_SUCCESS *before* pam_deny
-# is reached; on failure (wrong code) it is ignored and control falls through
-# to pam_deny, which fails the stack closed.
+# --- Keyboard-interactive auth: TOTP -----------------------------------------
+# The stack is upstream's documented pattern (google-authenticator-libpam
+# README): the TOTP module "required", then "required pam_permit".
 #
-# nullok (see header): a user with no ~/.google_authenticator yet still gets a
-# PAM_SUCCESS from this module, so "sufficient" lets them in during bootstrap.
+#   correct code   → module SUCCESS, pam_permit SUCCESS          → login
+#   wrong code     → module FAILS; "required" records the failure
+#                    and the stack still fails after pam_permit   → refused
+#   not enrolled   → only with nullok: module returns PAM_IGNORE
+#   (no secret)      (not SUCCESS); an ignored module does not
+#                    decide anything, pam_permit supplies SUCCESS → login
 #
-# user=root: the PAM module runs as root so it can read any user's
-# ~/.google_authenticator file without requiring that file to be world-readable.
+# Why not "sufficient" + "required pam_deny" (what this file used before):
+# "sufficient" does turn a correct code into success, but PAM_IGNORE under
+# a "sufficient" flag is skipped, control falls through to pam_deny, and the
+# login is refused. Every admin who had not enrolled yet was locked out — the
+# opposite of what nullok is for. (Before that, "required" + "required
+# pam_deny" refused every login, because pam_deny always fails.) pam_permit
+# is safe here precisely because "required" never short-circuits: a failed
+# TOTP check stays a failure no matter what follows.
 #
-# forward_pass is NOT used here — we do not want to pass any typed characters
-# to subsequent modules as a password, since password auth is disabled.
-auth    sufficient  pam_google_authenticator.so \
-                    nullok \
-                    secret=/home/${USER}/.google_authenticator \
-                    user=root
+# Where the secret lives: ~/.google_authenticator, created by the admin
+# with /usr/local/sbin/setup-totp.sh (google-authenticator), owned by the
+# admin, mode 0400. Without a "user=" option the module switches to the
+# logging-in user before touching the file and refuses it unless it is owned
+# by that user and not readable by anyone else — so another admin cannot
+# read or plant it. (An earlier "user=root" made the module demand a
+# ROOT-owned file, so every enrolled admin was refused too.) The module also
+# writes back to the file (rate limiting, used-code list), which needs the
+# admin's own write access to their home directory.
+# No "secret=" option: the default is ~/.google_authenticator in the home
+# directory from the passwd entry, which stays right even for an account
+# whose home is not /home/<name>.
+# Trade-off (upstream's default): the TOTP seed is readable by the admin's
+# own processes — malware running as that admin could copy it. The factor
+# still protects against a stolen SSH key used from ANOTHER machine, which is
+# what it is for; protecting the seed from the admin's own session would
+# need a root-owned secret store and a root-run enrollment process.
+#
+# nullok — accept a login with no ~/.google_authenticator yet (the bootstrap
+# window right after provisioning; key-only for that admin until they run
+# setup-totp.sh). A file that exists but is unreadable or invalid is NOT
+# treated as "not enrolled": the module asks for a code and fails. Once
+# every admin has enrolled, set ssh_totp_allow_unenrolled: false
+# (group_vars/all/advanced.yml) and re-run --tags ssh; from then on an admin
+# without a secret file cannot log in at all.
+#
+# forward_pass is NOT used — typed characters must not be passed on to other
+# modules as a password; password authentication is disabled.
+auth    required    pam_google_authenticator.so{{ ' nullok' if ssh_totp_allow_unenrolled | default(true) | bool else '' }}
 
-# Deny anything that did not satisfy the sufficient TOTP check above. Reached
-# only when pam_google_authenticator failed (wrong/expired code); it also
-# blocks any password-auth module that might be added below. Belt-and-suspenders
-# with PasswordAuthentication no in sshd_config.
-auth    required    pam_deny.so
+# Supplies the SUCCESS the stack needs when the module above returned
+# PAM_IGNORE (nullok, not enrolled). It cannot override a FAILED TOTP check:
+# "required" failures are remembered until the end of the stack.
+auth    required    pam_permit.so
 {% else %}
 # --- Keyboard-interactive auth: disabled (ssh_totp_enabled: false) ----------
 # 🚨 TOTP second-factor is disabled. sshd_config's AuthenticationMethods is
@@ -65,7 +80,33 @@ auth    required    pam_deny.so
 auth    required    pam_deny.so
 {% endif %}
 
-# --- Account checks -----------------------------------------------------------
+# --- Account and session stacks ----------------------------------------------
+# Everything below mirrors the distribution's own stock /etc/pam.d/sshd for
+# the account and session phases; only the auth phase above is replaced. The
+# stock files differ per family, so each family gets its own branch. Lines of
+# the stock file that are deliberately left out are listed with the reason.
+#
+# Not included on any family: the stock "auth" includes (common-auth /
+# password-auth: password checks — replaced by TOTP above) and the "password"
+# phase (changing a password over SSH — password authentication is disabled,
+# so sshd never needs it; PAM falls back to /etc/pam.d/other, which denies).
+#
+# pam_loginuid (session, required, on every family) — writes the user's UID
+# to /proc/self/loginuid, the kernel's "audit UID" (auid). The auid is
+# inherited by every process of the session and does NOT change on sudo or
+# su, so auditd can attribute "root ran X" to the admin who logged in
+# (ausearch -ua <uid>). Without it every SSH session runs with auid unset
+# (4294967295) and the auditd role's per-admin attribution and its
+# auid>=1000 rules see nothing. "required": a session whose auid cannot be
+# recorded is refused rather than allowed in untraceable.
+#
+# pam_keyinit (session, optional) — gives the session its own kernel session
+# keyring and revokes it at logout ("force revoke"), so secrets cached in the
+# kernel keyring (Kerberos tickets, ecryptfs keys) are not shared with or
+# left behind for other sessions of the same user.
+{% if ansible_facts.os_family == 'Debian' %}
+
+# Debian / Ubuntu ----------------------------------------------------------------
 
 # Reject logins when /etc/nologin exists. This file is created by shutdown(8)
 # during system shutdown and by some maintenance scripts to prevent new logins
@@ -73,25 +114,109 @@ auth    required    pam_deny.so
 account required    pam_nologin.so
 
 # Standard account validity checks: expiry date, account locked status, etc.
-# Uses the OS-appropriate include file for Debian/Ubuntu vs RHEL/SUSE.
-{% if ansible_facts.os_family == 'Debian' %}
 @include common-account
-{% else %}
-account include     system-auth
-{% endif %}
 
-# --- Session setup ------------------------------------------------------------
+# pam_selinux close/open bracket the session modules so that only modules
+# AFTER "open" run in the user's SELinux context. Debian/Ubuntu use AppArmor,
+# so these are no-ops (module_unknown=ignore / SELinux disabled); kept as in
+# the stock file so the stack stays correct if SELinux is ever enabled.
+session [success=ok ignore=ignore module_unknown=ignore default=bad]    pam_selinux.so close
+session required    pam_loginuid.so
+session optional    pam_keyinit.so force revoke
 
-# Set resource limits (ulimit) for the login session from /etc/security/limits.conf .
-# This prevents a single session from consuming unlimited memory or file descriptors.
+# Session modules: systemd login session (pam_systemd), umask, etc.
+@include common-session
+
+# Message of the day: the base role's /etc/motd (authorized-use notice) and
+# the scripts in /etc/update-motd.d/. sshd_config has "PrintMotd no", so PAM
+# is the only place it is shown.
+session optional    pam_motd.so motd=/run/motd.dynamic
+session optional    pam_motd.so noupdate
+
+# Dropped from the stock file: pam_mail ("You have new mail") — this host
+# does no local mail delivery (mail_relay is a send-only null client).
+
+# Resource limits (ulimit) from limits.conf and limits.d/ — includes the base
+# role's core-dump ban (no-core-dumps.conf) and stops a single session from
+# consuming unlimited processes, memory or file descriptors.
 session required    pam_limits.so
 
-# Set environment variables from /etc/environment and /etc/security/pam_env.conf .
+# Environment from /etc/environment and /etc/security/pam_env.conf, then the
+# system locale.
 session required    pam_env.so
+session required    pam_env.so envfile=/etc/default/locale
 
-# Session modules: mount user namespaces, run session scripts, etc.
-{% if ansible_facts.os_family == 'Debian' %}
-@include common-session
-{% else %}
-session include     system-auth
+session [success=ok ignore=ignore module_unknown=ignore default=bad]    pam_selinux.so open
+{% elif ansible_facts.os_family == 'RedHat' %}
+
+# RHEL / Rocky / AlmaLinux ----------------------------------------------------------
+# The stock file includes password-auth (the authselect profile for REMOTE
+# logins), not system-auth (local console logins, which may add fingerprint
+# or smart-card modules); mirrored here.
+
+# SELinux per-user login restrictions (/etc/security/sepermit.conf) — e.g.
+# confine a user to a single session or refuse them while SELinux enforces.
+account required    pam_sepermit.so
+
+# Reject logins when /etc/nologin exists (created by shutdown(8)).
+account required    pam_nologin.so
+
+# Standard account validity checks: expiry date, account locked status, etc.
+account include     password-auth
+
+# pam_selinux close must be the first session rule and open must only be
+# followed by modules that should run in the user's SELinux context: they
+# switch the session into the user's SELinux role (e.g. unconfined_u or a
+# confined staff_u/user_u), which SELinux-based user confinement relies on.
+session required    pam_selinux.so close
+session required    pam_loginuid.so
+session required    pam_selinux.so open env_params
+
+# Polyinstantiated directories (/etc/security/namespace.conf), e.g. a private
+# /tmp per user — inert until configured, kept as in the stock file.
+session required    pam_namespace.so
+session optional    pam_keyinit.so force revoke
+
+# Message of the day: the base role's /etc/motd (authorized-use notice).
+# sshd_config has "PrintMotd no", so PAM is the only place it is shown.
+session optional    pam_motd.so
+
+# password-auth's session part: resource limits (pam_limits), the systemd
+# login session (pam_systemd) and pam_unix session logging.
+session include     password-auth
+
+# Last-login / failed-login summary and umask (authselect's postlogin).
+session include     postlogin
+{% elif ansible_facts.os_family == 'Suse' %}
+
+# openSUSE -------------------------------------------------------------------------
+# openSUSE has no system-auth/password-auth; its pam-config files are the
+# common-* set, plus empty postlogin-* hooks for local additions. The vendor
+# copies live in /usr/lib/pam.d/ (PAM searches /etc/pam.d/ first, then there).
+
+# Reject logins when /etc/nologin exists (created by shutdown(8)).
+account requisite   pam_nologin.so
+
+# Standard account validity checks: expiry date, account locked status, etc.
+account substack    common-account
+account include     postlogin-account
+
+session required    pam_loginuid.so
+session optional    pam_keyinit.so force revoke
+
+# Session modules: systemd login session (pam_systemd), pam_unix session
+# logging, umask, environment.
+session substack    common-session
+session include     postlogin-session
+
+# Resource limits (ulimit) from limits.conf and limits.d/ — not in openSUSE's
+# stock sshd stack, added because the base role's core-dump ban
+# (/etc/security/limits.d/no-core-dumps.conf) only takes effect through
+# pam_limits: core dumps of root processes can contain password hashes and
+# keys, readable by whoever can read the dump.
+session required    pam_limits.so
+
+# Message of the day: the base role's /etc/motd (authorized-use notice).
+# sshd_config has "PrintMotd no", so PAM is the only place it is shown.
+session optional    pam_motd.so
 {% endif %}

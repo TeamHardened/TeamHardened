@@ -149,6 +149,8 @@ This approach — reading and checking the actual deployed file — is more reli
 | `testadmin` user exists | The users role created the expected account |
 | `~/.ssh` is mode `0700` | sshd's `StrictModes` refuses `authorized_keys` in directories with wider permissions |
 | `authorized_keys` is mode `0600` | A group-writable `authorized_keys` lets group members add their own keys |
+| TOTP step is `required pam_google_authenticator nullok` + `required pam_permit` (no `user=root`), `pam_loginuid` is in the session stack, `sshd -t` passes | `sufficient` + `pam_deny` locks out admins who have not enrolled, `user=root` rejects every admin-owned secret; without `pam_loginuid` auditd cannot attribute actions to the admin who logged in |
+| Real SSH logins as `testadmin` over localhost: enrolled with `setup-totp.sh` (file owned by the admin, `0400`) + correct code succeeds, a wrong code is refused, not enrolled (`nullok`) succeeds; successful sessions have `/proc/self/loginuid` = the admin's UID | The only check that proves `sshd_config` and every PAM phase work together; `prepare.yml` creates a throwaway keypair, and the code comes from a fixed test secret through `SSH_ASKPASS` |
 
 ### `molecule/firewall/` — the firewall role
 
@@ -161,6 +163,7 @@ This approach — reading and checking the actual deployed file — is more reli
 | Port 80 is NOT open | Port 80 should only be opened by the BunkerWeb role — not by the firewall role itself |
 | Port 443 is NOT open | Same reasoning as port 80 |
 | UFW systemd unit is enabled | Firewall rules must survive a reboot |
+| After `side_effect.yml` removes port 8443 from `ufw_allowed_ports`: its rule is gone, while a hand-made rule, a `[managed]` rule another role still records and the SSH LIMIT rule remain; a second prune deletes nothing | [Rule pruning](../roles/firewall/README.md#rule-pruning) must close removed ports without touching anything it does not own |
 
 ### `molecule/mail_relay/` — the mail_relay role
 

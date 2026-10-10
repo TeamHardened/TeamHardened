@@ -9,7 +9,8 @@
 # Manages three states for every entry in admin_users:
 #
 #   Active (suspended omitted or false):
-#     - Account exists with fixed UID, login shell, role-appropriate groups
+#     - Account exists with fixed UID, login shell, and EXACTLY the
+#       role-appropriate groups (demotions revoke old groups)
 #     - SSH authorized_keys installed in exclusive mode (unlisted keys removed)
 #
 #   Suspended (suspended: true):
@@ -183,10 +184,117 @@
   when: users_projects_with_admins | length > 0
 
 # =============================================================================
-# Active accounts — superusers
-# Full access: admin group, docker-projects group, OS sudo group.
-# append: true preserves docker group membership added by the docker role.
+# Active accounts — exact supplementary group membership
+#
+# This role is the single source of truth for which groups an active admin
+# belongs to. Each run computes the complete list and sets it with
+# append: false, so the account ends up in exactly these groups and no others:
+#
+#   every active admin   admin_group (SSH AllowGroups)
+#   superuser            + the OS sudo group (sudo / wheel), docker_projects_group,
+#                          and docker
+#   project-admin        + docker-project-<name> for each project listing them
+#                          in project_admins; + docker only when
+#                          unsafe_dev_server is true for this host
+#   anyone               + groups named in users_preserved_groups or their own
+#                          preserved_groups field, IF they are already a member
+#
+# Why exact (append: false) rather than additive (append: true): with append
+# the playbook can only ever ADD groups. Demoting a superuser to project-admin,
+# or removing someone from a project's project_admins, would silently leave
+# them in sudo/wheel, docker (root-equivalent) or the old project's group —
+# the access the operator believes they revoked stays live. Exact membership
+# makes a demotion take effect on the next run, like a key rotation does.
+#
+# The trade-off: any group added by hand (usermod -aG) or by a package is
+# removed too. Name such groups in users_preserved_groups (all admins) or an
+# admin's preserved_groups to keep them; see roles/users/README.md .
 # =============================================================================
+
+# Pre-create the docker group so the users role can put superusers in it on
+# the very first run, before the docker role installs Docker. The Docker
+# packages on every supported family create the group only if it is missing,
+# so they adopt this one (system: true matches the GID range they would use).
+# The docker role no longer touches group membership at all — two roles
+# managing the same memberships, one additive and one exact, would undo each
+# other's work on every run.
+# openSUSE Leap 16 minimal installs (and its container image) have no wheel
+# group until the system-group-wheel package is installed; superusers could
+# then not be put in it and the account task fails. Debian/Ubuntu always
+# ship "sudo" and RHEL always ships "wheel", so this is a no-op there.
+- name: Ensure the OS sudo group exists ({{ users_sudo_group }})
+  ansible.builtin.group:
+    name: "{{ users_sudo_group }}"
+    system: true
+    state: present
+
+- name: Create docker group
+  ansible.builtin.group:
+    name: docker
+    system: true
+    state: present
+
+# The allow-list exists for groups the playbook does not manage (e.g. adm or
+# systemd-journal for reading logs, a hardware group). It must never be able
+# to keep a privilege that this role revokes on demotion — otherwise
+# preserving "sudo" or "docker" would silently undo the demotion.
+- name: Assert preserved groups do not include playbook-managed groups
+  ansible.builtin.assert:
+    that:
+      - item is string
+      - item not in users_managed_groups
+      - not (item is match('docker-project-'))
+    fail_msg: >-
+      '{{ item }}' is listed in users_preserved_groups or an admin's
+      preserved_groups, but it is a group this playbook grants by role
+      ({{ users_managed_groups | join(', ') }}, docker-project-*). Grant it by
+      changing the admin's role or a project's project_admins instead.
+    quiet: true
+  loop: >-
+    {{ (users_preserved_groups | default([]))
+       + (users_active_users | selectattr('preserved_groups', 'defined')
+          | map(attribute='preserved_groups') | flatten) }}
+  vars:
+    users_managed_groups:
+      - "{{ admin_group }}"
+      - "{{ docker_projects_group }}"
+      - sudo
+      - wheel
+      - docker
+
+# getent sets ansible_facts.getent_group: {name: [password, gid, "user1,user2"]}.
+# Read-only, so it also works in --check mode.
+- name: Read current group memberships
+  ansible.builtin.getent:
+    database: group
+
+- name: Compute each active admin's supplementary groups
+  ansible.builtin.set_fact:
+    users_admin_groups: "{{ users_admin_groups | default({}) | combine({item.name: _groups | unique}) }}"
+  vars:
+    _is_superuser: "{{ item.name in (users_superusers | map(attribute='name')) }}"
+    _project_groups: >-
+      {{ docker_projects | default([])
+         | selectattr('project_admins', 'defined')
+         | selectattr('project_admins', 'contains', item.name)
+         | map(attribute='name') | map('regex_replace', '^', 'docker-project-') | list }}
+    # Groups that currently list this user as a member. The member field is a
+    # comma-separated string, so match the name as a whole list element.
+    _current_groups: >-
+      {{ ansible_facts.getent_group | dict2items
+         | selectattr('value.2', 'regex', '(^|,)' ~ (item.name | regex_escape) ~ '(,|$)')
+         | map(attribute='key') | list }}
+    _preserved_groups: >-
+      {{ ((users_preserved_groups | default([])) + (item.preserved_groups | default([])))
+         | select('in', _current_groups) | list }}
+    _groups: >-
+      {{ [admin_group]
+         + ([users_sudo_group, docker_projects_group, 'docker'] if _is_superuser else _project_groups)
+         + (['docker'] if (not _is_superuser and unsafe_dev_server | default(false) | bool) else [])
+         + _preserved_groups }}
+  loop: "{{ users_active_users }}"
+  loop_control:
+    label: "{{ item.name }}"
 
 # Named admin accounts with fixed UIDs are the foundation of every other
 # control in this role (suspension, sudo attribution, per-project access) —
@@ -196,52 +304,21 @@
 # ending up with zero working admin logins once the ssh/firewall roles
 # restrict access to admin_group members. This is intentionally NOT exposed
 # as a toggle.
-- name: Create active superuser accounts
+- name: Create active admin accounts with exact group membership
   ansible.builtin.user:
     name: "{{ item.name }}"
     uid: "{{ item.uid }}"
     comment: "{{ item.comment | default('') }}"
-    groups:
-      - "{{ admin_group }}"
-      - "{{ docker_projects_group }}"
-      - "{{ users_sudo_group }}"
-    append: true
+    groups: "{{ users_admin_groups[item.name] }}"
+    # append: false — remove every supplementary group not in the computed
+    # list (see the section comment above). The primary group is unaffected.
+    append: false
     shell: /bin/bash
     state: present
     create_home: true
-  loop: "{{ users_superusers }}"
+  loop: "{{ users_active_users }}"
   loop_control:
-    label: "{{ item.name }}"
-
-# =============================================================================
-# Active accounts — project-admins
-# Limited access: admin group (for SSH via AllowGroups) plus per-project
-# groups for each project that lists them. NOT in docker-projects (no
-# blanket project access), NOT in the OS sudo group (no unrestricted sudo),
-# and NOT in the docker group (no direct Docker socket access — added later
-# by the docker role for superusers only).
-# =============================================================================
-
-- name: Create active project-admin accounts
-  ansible.builtin.user:
-    name: "{{ item.name }}"
-    uid: "{{ item.uid }}"
-    comment: "{{ item.comment | default('') }}"
-    groups: >-
-      {%- set project_groups = [] -%}
-      {%- for project in docker_projects | default([]) -%}
-        {%- if item.name in (project.project_admins | default([])) -%}
-          {%- set _ = project_groups.append('docker-project-' ~ project.name) -%}
-        {%- endif -%}
-      {%- endfor -%}
-      {{ [admin_group] + project_groups }}
-    append: true
-    shell: /bin/bash
-    state: present
-    create_home: true
-  loop: "{{ users_project_admins }}"
-  loop_control:
-    label: "{{ item.name }}"
+    label: "{{ item.name }}: {{ users_admin_groups[item.name] | join(', ') }}"
 
 # exclusive: true removes any keys in authorized_keys that are not in this
 # list. This ensures a key rotation (removing an old key from admin_users)
@@ -429,7 +506,12 @@
     dest: /etc/project-admins.json
     owner: root
     group: root
-    mode: "0644"
+    # 0640, not world-readable: the file maps every project to its admins'
+    # email addresses — a ready-made target list for phishing or for picking
+    # which account to attack to reach a given project. Its only reader is
+    # notify-project-admins.sh, which runs as root (from root systemd units
+    # and root scripts), so no other account needs to read it.
+    mode: "0640"
 
 - name: Deploy project-admin notification helper script
   ansible.builtin.template:

@@ -203,7 +203,8 @@ firewall_egress_allow: []
 # Add entries here only to override auto-injection or allow a custom outbound
 # service not covered by any feature flag. Using the same process name as an
 # auto-injected rule suppresses that rule entirely in favour of this entry.
-# - { process: my_service, proto: tcp, port: 8443, dest: api.example.com, comment: "Custom API" }
+# dest must be an IP address or network (or "any"): UFW rejects hostnames.
+# - { process: my_service, proto: tcp, port: 8443, dest: 203.0.113.10, comment: "Custom API" }
 
 # Firewall — escape hatches for otherwise-mandatory inbound controls
 # (default true = hardened). Note: the default-deny inbound policy itself has
@@ -215,6 +216,15 @@ firewall_port_whitelist_enabled: true # ufw_allowed_ports; disabling fails close
 firewall_peer_restrictions_enabled: true # cross-host peer_ports rules; disabling removes granted peer access, nothing more exposed
 firewall_port_blocking_enabled: true # ufw_blocked_ports explicit DENY safety net against Docker DNAT publishing a port
 firewall_logging_enabled: true # UFW logging at 'low' level; visibility only, never changes what's allowed/blocked
+
+# Delete playbook-created UFW rules (comment ends in "[managed]") that are no
+# longer in the configuration — e.g. a port removed from ufw_allowed_ports, a
+# feature switched off, a peer gone from the inventory. Runs at the end of
+# every FULL playbook run (never with --tags/--skip-tags). Rules without the
+# marker (added by hand, fail2ban, knockd, the SSH rule) are never touched.
+# false = rules are only ever added; a removed port stays OPEN until you run
+# `sudo ufw delete ...` yourself. See roles/firewall/README.md#rule-pruning .
+firewall_prune_enabled: true
 
 # =============================================================================
 # Security scanning
@@ -720,6 +730,11 @@ cloudflared_icmp_proxy_enabled: false
 # =============================================================================
 
 ssh_totp_enabled: true # mandatory key+TOTP two-factor auth
+# While true, an admin who has not enrolled TOTP yet (no ~/.google_authenticator)
+# logs in with the SSH key alone — the bootstrap window after provisioning
+# (PAM "nullok"). Set false once every admin has run setup-totp.sh, then
+# re-run --tags ssh: from then on a missing secret file means no login.
+ssh_totp_allow_unenrolled: true
 ssh_disable_password_authentication: true # blocks SSH password/credential-stuffing attacks
 ssh_disable_root_login: true # blocks direct root SSH login
 ssh_modern_host_keys_only: true # Ed25519/ECDSA-384 host keys only (no legacy RSA/DSA)
@@ -741,6 +756,19 @@ ssh_login_banner_enabled: true # pre-login legal warning banner
 users_exclusive_authorized_keys: true # prevents keys added outside Ansible's control from persisting
 users_lock_root_password: true # prevents root password brute-force/reuse
 users_sudo_session_logging_enabled: true # sudo I/O session recording for forensics
+
+# Supplementary groups an admin may keep although this playbook does not grant
+# them. The users role sets each active admin's group list EXACTLY (admins,
+# sudo/wheel, docker, docker-projects, docker-project-<name> — by role), so a
+# demotion or removal from a project revokes the old groups on the next run.
+# Any other group is removed too — including one added by hand with
+# `usermod -aG` or by a package — unless it is named here (applies to every
+# admin) or in that admin's own preserved_groups list (quickstart.yml).
+# A listed group is only KEPT, never granted: add the admin to it once by
+# hand. Playbook-managed groups (admin_group, docker_projects_group, sudo,
+# wheel, docker, docker-project-*) are rejected here — they follow the role.
+users_preserved_groups: []
+# - systemd-journal   # e.g. read the full journal without sudo
 
 # =============================================================================
 # Port knocking — advanced options

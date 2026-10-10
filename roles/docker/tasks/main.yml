@@ -447,59 +447,13 @@
     name: docker-projects
     state: present
 
-# Defensively recompute the superuser list if the users role has not run in
-# this play (e.g. --tags docker without --tags users). Falling back to the raw
-# admin_users list would be a privilege-escalation bug: it would add
-# project-admins AND suspended users to the docker group (= host root). We
-# reproduce the users role's filtering here — active, superuser-role entries
-# only — so the fallback is safe. The users_ prefix is deliberate: this is the
-# users role's shared fact, recomputed identically as a fallback.
-# Four disjoint buckets, unioned: {suspended key absent, suspended key falsy}
-# × {role key absent, role present but not 'project-admin'}. This is exactly
-# "active AND superuser", matching the users role's two-step categorisation.
-- name: Compute superusers (if not already set by the users role) # noqa: var-naming[no-role-prefix]
-  ansible.builtin.set_fact:
-    users_superusers: >-
-      {{ (admin_users | rejectattr('suspended', 'defined')
-            | rejectattr('role', 'defined') | list)
-         + (admin_users | rejectattr('suspended', 'defined')
-            | selectattr('role', 'defined')
-            | rejectattr('role', 'equalto', 'project-admin') | list)
-         + (admin_users | selectattr('suspended', 'defined') | rejectattr('suspended')
-            | rejectattr('role', 'defined') | list)
-         + (admin_users | selectattr('suspended', 'defined') | rejectattr('suspended')
-            | selectattr('role', 'defined')
-            | rejectattr('role', 'equalto', 'project-admin') | list) }}
-  when: users_superusers is not defined
-
-# Superusers need docker group membership to run Docker commands without
-# sudo. Membership in the docker group is equivalent to root access on the
-# host — on production hosts, project-admins are excluded and manage their
-# projects exclusively through scoped systemctl sudo rules.
-- name: Add superusers to docker group
-  ansible.builtin.user:
-    name: "{{ item.name }}"
-    groups: docker
-    append: true
-  loop: "{{ users_superusers | default([]) }}"
-  loop_control:
-    label: "{{ item.name }}"
-
-# On dev servers (unsafe_dev_server: true in inventory), project-admins also get
-# docker group membership so they can run docker compose and build images
-# directly without sudo. This is root-equivalent access — it is intentional
-# on dev servers and must never be enabled on production hosts.
-- name: Add project-admins to docker group (dev server only)
-  ansible.builtin.user:
-    name: "{{ item.name }}"
-    groups: docker
-    append: true
-  loop: "{{ users_project_admins | default([]) }}"
-  loop_control:
-    label: "{{ item.name }}"
-  when:
-    - unsafe_dev_server | default(false) | bool
-    - users_project_admins | default([]) | length > 0
+# docker group MEMBERSHIP is not managed here. The users role creates the
+# docker group and sets each admin's complete group list (superusers always;
+# project-admins only when unsafe_dev_server is true), with append: false so
+# a demotion actually removes docker access. Adding members here as well
+# would fight that: an additive grant from this role would be stripped by the
+# users role on the next run, or worse, re-grant docker (= host root) to a
+# demoted admin on a --tags docker run. See roles/users/README.md .
 
 # =============================================================================
 # Mode-specific configuration

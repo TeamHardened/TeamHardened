@@ -16,12 +16,34 @@
 #   8. Enables UFW and ensures it starts at boot
 #   9. Enables UFW logging at the "low" level (feeds CrowdSec port-scan detection)
 #  10. Displays the resulting ruleset
+#  11. Records every rule it created in firewall_ufw_managed_rules, so the
+#      prune step (tasks/prune.yml, run from playbook.yml post_tasks) can
+#      delete playbook-created rules that are no longer configured
 #
 # Tagged: bootstrap — safe to run in isolation on a fresh server.
 # Running --tags bootstrap runs only the first four roles (base, users, ssh,
 # firewall) so that SSH access and the firewall are in place before the more
 # aggressive hardening roles execute.
 # =============================================================================
+
+# -----------------------------------------------------------------------------
+# Managed-rule bookkeeping
+#
+# Every UFW rule this playbook creates carries the marker "[managed]" at the
+# end of its comment, and the role that creates it records it in a fact named
+# <role>_ufw_managed_rules (here: firewall_ufw_managed_rules). After every
+# role has run, tasks/prune.yml (called from playbook.yml post_tasks) deletes
+# each [managed] rule that no role recorded in this run — i.e. one whose port
+# was removed from the configuration or whose feature was switched off.
+# Without this, rules were only ever ADDED: removing a port from
+# ufw_allowed_ports left it open forever, invisible in the config. Rules
+# without the marker (added by hand, by fail2ban/knockd, or the SSH rule)
+# are never touched. See roles/firewall/README.md#rule-pruning .
+# -----------------------------------------------------------------------------
+
+- name: Start this run's list of managed firewall rules
+  ansible.builtin.set_fact:
+    firewall_ufw_managed_rules: []
 
 # -----------------------------------------------------------------------------
 # Step 1: Install UFW
@@ -186,6 +208,9 @@
     rule: limit
     port: "{{ ssh_port | string }}"
     proto: tcp
+    # No [managed] marker: the SSH rule is never pruned. Deleting it by
+    # mistake (e.g. after editing ssh_port before sshd has moved) would lock
+    # every admin out; change-ssh-port.yml and the knockd role own it instead.
     comment: "SSH (rate-limited — auto-bans IPs exceeding 6 connections/30s)"
   when: not (port_knocking_enabled | default(false) | bool)
   # Skipped when port_knocking_enabled: true — the knockd role manages SSH
@@ -220,7 +245,7 @@
     rule: allow
     port: "{{ item.port | string }}"
     proto: "{{ item.proto | default('tcp') }}"
-    comment: "{{ item.comment | default(item.port | string) }}"
+    comment: "{{ item.comment | default(item.port | string) }} [managed]"
     state: enabled
   loop: "{{ ufw_allowed_ports }}"
   loop_control:
@@ -239,6 +264,20 @@
   #
   # community.general.ufw is idempotent: re-running with the same rule is a
   # no-op. Adding a duplicate rule does not create duplicate iptables entries.
+
+# Same list, same filter and same values as the task above — anything
+# recorded here is kept by the prune step, anything left out is deleted.
+- name: Record the public port rules as managed
+  ansible.builtin.set_fact:
+    firewall_ufw_managed_rules: >-
+      {{ firewall_ufw_managed_rules + [{'port': item.port | string, 'proto': item.proto | default('tcp'),
+           'comment': item.comment | default(item.port | string) ~ ' [managed]'}] }}
+  loop: "{{ ufw_allowed_ports }}"
+  loop_control:
+    label: "{{ item.comment | default(item.port | string) }}"
+  when:
+    - firewall_port_whitelist_enabled | default(true) | bool
+    - item.port | string != ssh_port | string
 
 - name: Warn that the public port whitelist is disabled
   ansible.builtin.debug:
@@ -268,8 +307,20 @@
     rule: allow
     port: "{{ item.1.port | string }}"
     proto: "{{ item.1.proto | default('tcp') }}"
-    comment: "{{ item.0.name }} — {{ item.1.comment | default(item.1.port | string) }}"
+    comment: "{{ item.0.name }} — {{ item.1.comment | default(item.1.port | string) }} [managed]"
     state: enabled
+  loop: >-
+    {{ docker_projects | default([])
+       | selectattr('public_ports', 'defined')
+       | subelements('public_ports') }}
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1.port }}/{{ item.1.proto | default('tcp') }}"
+
+- name: Record the docker_projects public port rules as managed
+  ansible.builtin.set_fact:
+    firewall_ufw_managed_rules: >-
+      {{ firewall_ufw_managed_rules + [{'port': item.1.port | string, 'proto': item.1.proto | default('tcp'),
+           'comment': item.0.name ~ ' — ' ~ item.1.comment | default(item.1.port | string) ~ ' [managed]'}] }}
   loop: >-
     {{ docker_projects | default([])
        | selectattr('public_ports', 'defined')
@@ -343,7 +394,7 @@
     rule: deny
     port: "{{ item.port | string }}"
     proto: "{{ item.proto | default('tcp') }}"
-    comment: "{{ item.comment | default(item.port | string) }} [blocked]"
+    comment: "{{ item.comment | default(item.port | string) }} [blocked] [managed]"
     state: enabled
   loop: "{{ ufw_blocked_ports }}"
   loop_control:
@@ -351,6 +402,16 @@
   when: firewall_port_blocking_enabled | default(true) | bool
   # community.general.ufw is idempotent — re-running with the same DENY rule is
   # a no-op and does not create duplicate iptables entries.
+
+- name: Record the explicit DENY rules as managed
+  ansible.builtin.set_fact:
+    firewall_ufw_managed_rules: >-
+      {{ firewall_ufw_managed_rules + [{'port': item.port | string, 'proto': item.proto | default('tcp'),
+           'comment': item.comment | default(item.port | string) ~ ' [blocked] [managed]'}] }}
+  loop: "{{ ufw_blocked_ports }}"
+  loop_control:
+    label: "{{ item.comment | default(item.port | string) }}"
+  when: firewall_port_blocking_enabled | default(true) | bool
 
 - name: Warn that explicit port blocking is disabled
   ansible.builtin.debug:
