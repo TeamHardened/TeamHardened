@@ -21,7 +21,8 @@
 #   Trivy 0.69.4-0.69.6. There is no Dependabot here: bump by hand (resolve
 #   the release tag's commit SHA through the GitHub API) or with Renovate.
 #   Image tags in matrices are also recorded in ci/image-digests.lock and
-#   checked by ci/check-image-digests.sh (see ci/README.md).
+#   checked by ci/check-image-digests.sh , which also verifies the cosign
+#   signature of images whose publisher signs them (see ci/README.md).
 # =============================================================================
 #
 # security-scan.yml — weekly CVE scanning for container images and collections

@@ -18,17 +18,38 @@
 #   different digest under the same tag. The tags stay human-readable in the
 #   CI files; the lockfile is the tamper alarm.
 #
+# SIGNED IMAGES (cosign):
+#   Some publishers sign every image they release with Sigstore cosign: their
+#   release pipeline gets a short-lived certificate that names WHO built the
+#   image (for GitHub Actions: the repository, workflow file and git ref) and
+#   signs the image digest with it. A lockfile entry can carry that expected
+#   identity (see the lockfile header for the format). For such an image:
+#     - the approved digest's signature is verified on every `check`, so a
+#       lockfile entry that the publisher never signed fails;
+#     - a CHANGED digest is accepted (reported, but not failed) only if its
+#       signature verifies against the same identity, i.e. the publisher's own
+#       release pipeline rebuilt that tag. An attacker who can push to the
+#       registry but can't run the publisher's release workflow can't produce
+#       that signature, so a stolen registry password alone no longer works;
+#     - `update` refuses to record a digest whose signature doesn't verify.
+#   Unsigned images (most of them today) keep the plain digest comparison.
+#
 # MODES:
 #   check  (default)  Compare every image:tag used in the CI files against the
 #                     lockfile. Exit codes:
-#                       0  all digests match
-#                       1  a tag's digest CHANGED (possible republished tag)
+#                       0  all digests match (or a signed image's changed
+#                          digest is a VERIFIED rebuild — reported, not failed)
+#                       1  a tag's digest CHANGED without a valid signature
+#                          (possible republished tag), or a signed image's
+#                          approved digest no longer verifies
 #                       2  lockfile out of sync (image missing from the
 #                          lockfile, or a lockfile entry no longer used)
-#                       3  a digest could not be resolved (network/registry
-#                          problem — NOT evidence of tampering)
+#                       3  a digest or signature could not be fetched
+#                          (network/registry problem — NOT evidence of
+#                          tampering)
 #                     When several problems occur, the most serious code wins
-#                     (1, then 2, then 3).
+#                     (1, then 2, then 3). 64 = usage/setup error (e.g.
+#                     malformed lockfile, cosign not installed).
 #   update [image:tag ...]
 #                     Rewrite the lockfile with the digests the registries
 #                     serve right now. With arguments, only those entries are
@@ -37,12 +58,16 @@
 #                     you bump a tag — and commit the lockfile in the same
 #                     commit as the tag bump, explaining why in the message.
 #                     Running it to "make the warning go away" defeats the
-#                     whole check.
+#                     whole check. Signing policies (the cosign-* fields) are
+#                     kept as they are; `update` never invents or drops one.
 #   list              Print the image:tag references found in the CI files.
 #
-# REQUIREMENTS: bash 4+, curl, sha256sum, grep, sed, sort. Docker is NOT
-#   required; digests are read from the registry's v2 HTTP API. If the API
+# REQUIREMENTS: bash 4+, curl, sha256sum, grep, sed, awk, sort, timeout. Docker
+#   is NOT required; digests are read from the registry's v2 HTTP API. If the API
 #   approach fails and `docker buildx` is available, it is used as a fallback.
+#   `cosign` (https://github.com/sigstore/cosign) is required only when the
+#   lockfile has a signed image; install a pinned, checksum-verified release
+#   as described in ci/README.md .
 #
 # SCOPE: CI pipeline images only (GitHub, Bitbucket, GitLab, Forgejo, Gitea
 #   configs). Molecule test images and docs/ compose examples are out of
@@ -217,17 +242,128 @@ resolve_digest() {
   return 1
 }
 
-# Load the lockfile into the associative array LOCK (image:tag -> digest).
-declare -A LOCK=()
+# Load the lockfile into associative arrays keyed by image:tag:
+#   LOCK      approved digest
+#   SIG_ID    cosign certificate identity regexp ({tag} not yet substituted)
+#   SIG_ISS   cosign OIDC issuer
+#   SIG_SHA   optional git commit the signing workflow must have run on
+# SIG_ID/SIG_ISS/SIG_SHA are empty for unsigned images.
+declare -A LOCK=() SIG_ID=() SIG_ISS=() SIG_SHA=()
 load_lock() {
   [[ -f "$LOCKFILE" ]] || return 0
-  local ref digest
-  while read -r ref digest _; do
+  local ref digest field key value
+  local -a extra
+  while read -r ref digest extra_line; do
     [[ -z "$ref" || "$ref" == \#* ]] && continue
     [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
       || die "malformed lockfile line for ${ref}: '${digest}' is not a sha256 digest"
     LOCK["$ref"]="$digest"
+    read -r -a extra <<<"${extra_line:-}"
+    for field in "${extra[@]}"; do
+      key="${field%%=*}"; value="${field#*=}"
+      [[ "$field" == *=* && -n "$value" ]] \
+        || die "malformed lockfile field for ${ref}: '${field}' (expected key=value)"
+      case "$key" in
+        cosign-identity-regexp) SIG_ID["$ref"]="$value" ;;
+        cosign-oidc-issuer)     SIG_ISS["$ref"]="$value" ;;
+        cosign-github-workflow-sha)
+          [[ "$value" =~ ^[0-9a-f]{40}$ ]] \
+            || die "malformed lockfile field for ${ref}: ${key} must be a 40-character commit SHA"
+          SIG_SHA["$ref"]="$value" ;;
+        *) die "unknown lockfile field for ${ref}: '${key}'" ;;
+      esac
+    done
+    # A half-specified policy would silently verify less than intended.
+    if [[ -n "${SIG_ID[$ref]:-}${SIG_ISS[$ref]:-}${SIG_SHA[$ref]:-}" ]] \
+        && [[ -z "${SIG_ID[$ref]:-}" || -z "${SIG_ISS[$ref]:-}" ]]; then
+      die "lockfile entry ${ref} needs both cosign-identity-regexp= and cosign-oidc-issuer="
+    fi
   done <"$LOCKFILE"
+}
+
+# The signing policy of one entry, as it is written in the lockfile.
+sig_fields() {
+  local ref="$1" out=""
+  [[ -n "${SIG_ID[$ref]:-}" ]] || return 0
+  out=" cosign-identity-regexp=${SIG_ID[$ref]} cosign-oidc-issuer=${SIG_ISS[$ref]}"
+  [[ -n "${SIG_SHA[$ref]:-}" ]] && out+=" cosign-github-workflow-sha=${SIG_SHA[$ref]}"
+  printf '%s' "$out"
+}
+
+COSIGN_CHECKED=0
+require_cosign() {
+  (( COSIGN_CHECKED )) && return 0
+  command -v cosign >/dev/null 2>&1 || die "cosign is required to verify the signed images in \
+${LOCKFILE#"${ROOT}"/} but is not installed. Install a pinned, checksum-verified \
+release as described in ci/README.md (section 9)."
+  command -v timeout >/dev/null 2>&1 || die "timeout (coreutils) is required"
+  COSIGN_CHECKED=1
+}
+
+# -----------------------------------------------------------------------------
+# verify_signature — check that image@digest carries a valid cosign signature
+# from the identity recorded for image:tag in the lockfile.
+#
+# What cosign checks: the signature covers exactly this digest; the signing
+# certificate was issued by Sigstore's public CA (Fulcio) to the expected
+# identity (workflow + git ref) via the expected OIDC issuer (GitHub Actions);
+# and the signing event is recorded in the public transparency log (Rekor),
+# so a signature can't be made quietly. The optional commit SHA additionally
+# requires that the workflow ran on that exact commit: a release tag that was
+# force-pushed to different source code (how the March 2026 Trivy attackers
+# published their releases) fails here even though the workflow is genuine.
+#
+# Returns 0 = verified, 1 = verification FAILED (treat as tampering),
+# 2 = could not check (network/registry/timeout; NOT evidence of tampering).
+# cosign's output is saved in VERIFY_LOG for the caller to show.
+# -----------------------------------------------------------------------------
+VERIFY_LOG=""
+verify_signature() {
+  local ref="$1" digest="$2" tag re rc
+  require_cosign
+  tag="${ref##*:}"
+  # {tag} in the lockfile stands for this entry's tag, with the regexp
+  # metacharacter '.' escaped (tags may only contain [A-Za-z0-9._-]).
+  re="${SIG_ID[$ref]//\{tag\}/${tag//./\\.}}"
+  local args=(verify
+    --certificate-identity-regexp "$re"
+    --certificate-oidc-issuer "${SIG_ISS[$ref]}")
+  [[ -n "${SIG_SHA[$ref]:-}" ]] && args+=(--certificate-github-workflow-sha "${SIG_SHA[$ref]}")
+  VERIFY_LOG="${TMPDIR_WORK}/cosign.log"
+  # Verify the digest, never the tag: the tag could move between our digest
+  # lookup and cosign's, so we'd verify something other than what we compare.
+  rc=0
+  # DOCKER_CONFIG points at an empty, throwaway directory: the CI images are
+  # public, so cosign needs no registry credentials. This keeps the check
+  # independent of the local Docker client setup (e.g. a broken credential
+  # helper such as Docker Desktop's under WSL) and ensures the operator's
+  # registry credentials are never offered during verification.
+  mkdir -p "${TMPDIR_WORK}/cosign-docker-config"
+  DOCKER_CONFIG="${TMPDIR_WORK}/cosign-docker-config" \
+    timeout 180 cosign "${args[@]}" "${ref%:*}@${digest}" >"$VERIFY_LOG" 2>&1 || rc=$?
+  (( rc == 0 )) && return 0
+  # Fail closed: only clearly transport-level or local-environment errors count
+  # as "could not check"; anything else (no signature, wrong identity, bad
+  # certificate, wrong commit) is a verification failure.
+  if (( rc == 124 )) || grep -qiE 'dial tcp|i/o timeout|connection (refused|reset)|no such host|TLS handshake timeout|context deadline exceeded|TOOMANYREQUESTS|429 Too Many Requests|unexpected status code 5[0-9][0-9]|Service Unavailable|Bad Gateway|error getting credentials' "$VERIFY_LOG"; then
+    return 2
+  fi
+  return 1
+}
+
+# Print the interesting lines of cosign's output, indented.
+show_verify_log() {
+  [[ -n "$VERIFY_LOG" && -f "$VERIFY_LOG" ]] || return 0
+  # Drop the JSON payload and blank lines, and de-duplicate (cosign repeats
+  # its error once per signature it tried).
+  grep -vE '^\[\{"critical"|^[[:space:]]*$' "$VERIFY_LOG" \
+    | sed -E 's/^(Error: |error during command execution: )+//' \
+    | awk '!seen[$0]++' | sed 's/^/      cosign: /' | head -n 12
+}
+
+sig_policy_text() {
+  local ref="$1" tag="${1##*:}"
+  echo "identity ~ ${SIG_ID[$ref]//\{tag\}/${tag//./\\.}} (issuer ${SIG_ISS[$ref]}${SIG_SHA[$ref]:+, commit ${SIG_SHA[$ref]}})"
 }
 
 write_lock() {
@@ -238,14 +374,31 @@ write_lock() {
 # =============================================================================
 # image-digests.lock — approved sha256 digest for every CI image tag
 #
-# GENERATED by `ci/check-image-digests.sh update`; do not edit by hand.
+# Digests are WRITTEN by `ci/check-image-digests.sh update`; never edit a
+# digest by hand. The cosign-* fields (signing policy) are the only part
+# maintainers edit by hand, and `update` keeps them as they are.
 #
-# Each line is "<image:tag> <digest>": the multi-arch index (manifest list)
-# digest the tag pointed to when a maintainer last reviewed it. The CI files
-# keep readable tags; ci/check-image-digests.sh compares the digest each tag
-# resolves to TODAY against this file and fails loudly if a tag was
-# republished with different content (the technique used against Trivy
-# images in March 2026, CVE-2026-33634).
+# Each line is "<image:tag> <digest> [signing policy]":
+#   <digest>  the multi-arch index (manifest list) digest the tag pointed to
+#             when a maintainer last reviewed it. ci/check-image-digests.sh
+#             compares the digest each tag resolves to TODAY against it and
+#             fails loudly if a tag was republished with different content
+#             (the technique used against Trivy images in March 2026,
+#             CVE-2026-33634).
+#   signing policy (optional, only for images the publisher signs with
+#             cosign), space-separated key=value fields, no spaces inside:
+#     cosign-identity-regexp=<RE2 regexp>  who must have signed: the signing
+#             certificate's identity (for GitHub Actions, the workflow URL and
+#             git ref). Anchor it with ^...$ ; {tag} is replaced by this
+#             line's tag with '.' escaped, so the policy survives tag bumps.
+#     cosign-oidc-issuer=<url>  who vouched for that identity
+#             (https://token.actions.githubusercontent.com for GitHub Actions).
+#     cosign-github-workflow-sha=<40 hex>  optional: the exact source commit
+#             the release workflow must have built from. Change it (by hand,
+#             from the publisher's release tag) whenever you bump the tag.
+#   With a policy, the approved digest must verify on every check, and a
+#   changed digest is accepted only if its signature verifies too (reported
+#   as a VERIFIED rebuild, not a failure).
 #
 # A change to this file is a security decision: review it like code, and say
 # in the commit message why the new digest is trustworthy (tag bump, or a
@@ -253,7 +406,7 @@ write_lock() {
 # =============================================================================
 EOF
     for ref in "${!entries[@]}"; do
-      printf '%s %s\n' "$ref" "${entries[$ref]}"
+      printf '%s %s%s\n' "$ref" "${entries[$ref]}" "$(sig_fields "$ref")"
     done | LC_ALL=C sort
   } >"$tmp"
   mv "$tmp" "$LOCKFILE"
@@ -271,9 +424,27 @@ warn_changed() {
   this tag are now running an image no maintainer has reviewed. This is
   exactly how the March 2026 Trivy compromise worked (CVE-2026-33634):
   attackers re-pushed existing tags with credential-stealing images.
+EOF
+  if [[ -n "${SIG_ID[$ref]:-}" ]]; then
+    cat <<EOF
+
+  ⚠️  This publisher SIGNS its images, and the new content's signature did
+  NOT verify against the approved signer:
+    $(sig_policy_text "$ref")
+  A genuine rebuild by the publisher's release pipeline would carry a valid
+  signature (cosign's reason is above), so treat this as tampering until
+  proven otherwise. \`update\` will refuse to record this digest.
+  The only innocent explanation is that the publisher changed HOW it signs
+  (renamed release workflow, re-tagged a release to a new commit). Confirm
+  that in its release notes or security advisories, then correct the
+  cosign-* fields of this lockfile line by hand in a reviewed commit.
+EOF
+  else
+    cat <<EOF
 
   It may also be harmless: Docker Official Images (python, ubuntu, ...) are
-  routinely rebuilt under the same tag to pick up base-OS security fixes.
+  routinely rebuilt under the same tag to pick up base-OS security fixes,
+  and they are not signed, so a human has to tell the two apart.
   Don't guess, investigate before accepting:
     1. Inspect the new image: docker buildx imagetools inspect ${ref}
        (creation date, platforms, provenance/SBOM attestations if published).
@@ -284,6 +455,9 @@ warn_changed() {
     3. Only if the change is explained and legitimate, accept it with
        ci/check-image-digests.sh update ${ref}
        and commit ci/image-digests.lock with a message explaining why.
+EOF
+  fi
+  cat <<EOF
   If it is NOT explained: stop using the tag, pin the last good digest
   instead (${ref%:*}@${old}),
   rotate any secrets the affected jobs could read, and tell the vendor.
@@ -294,7 +468,7 @@ cmd_list() { extract_images; }
 
 cmd_check() {
   load_lock
-  local images=() ref digest rc_changed=0 rc_sync=0 rc_unresolved=0
+  local images=() ref digest rc_changed=0 rc_sync=0 rc_unresolved=0 vrc n_rebuilt=0
   mapfile -t images < <(extract_images)
   declare -A used=()
 
@@ -311,10 +485,73 @@ cmd_check() {
       rc_unresolved=1
       continue
     fi
+    if [[ -z "${SIG_ID[$ref]:-}" ]]; then
+      # Unsigned image: the digest comparison is the only check available.
+      if [[ "$digest" == "${LOCK[$ref]}" ]]; then
+        echo "OK          ${ref} ${digest}"
+      else
+        echo "CHANGED     ${ref}"
+        warn_changed "$ref" "${LOCK[$ref]}" "$digest"
+        rc_changed=1
+      fi
+      continue
+    fi
+
+    # Signed image. First re-verify the APPROVED digest: an entry the
+    # publisher never signed (or a policy that no longer matches) must fail,
+    # otherwise the policy could be wrong and nobody would notice until the
+    # day it is needed.
+    vrc=0; verify_signature "$ref" "${LOCK[$ref]}" || vrc=$?
+    if (( vrc == 2 )); then
+      echo "UNRESOLVED  ${ref} — could not fetch the signature of the approved digest"
+      show_verify_log
+      rc_unresolved=1
+      continue
+    elif (( vrc == 1 )); then
+      echo "BAD-SIG     ${ref} ${LOCK[$ref]}"
+      show_verify_log
+      cat <<EOF
+
+⚠️  The APPROVED digest of ${ref} has no valid signature from
+    $(sig_policy_text "$ref")
+  Either the signing policy in ci/image-digests.lock is wrong (check the
+  publisher's verification docs and fix it), or the digest was approved
+  without being verified. Do not trust this image until that is resolved.
+EOF
+      rc_changed=1
+      continue
+    fi
+
     if [[ "$digest" == "${LOCK[$ref]}" ]]; then
-      echo "OK          ${ref} ${digest}"
+      echo "OK          ${ref} ${digest} (signature verified)"
+      show_verify_log
+      continue
+    fi
+
+    # Same tag, new content: accept it only if the publisher's release
+    # pipeline signed it.
+    vrc=0; verify_signature "$ref" "$digest" || vrc=$?
+    if (( vrc == 0 )); then
+      echo "REBUILT     ${ref} ${LOCK[$ref]} -> ${digest} (CHANGED but signature VERIFIED)"
+      show_verify_log
+      cat <<EOF
+    The publisher's own release pipeline re-signed this tag:
+      $(sig_policy_text "$ref")
+    Not a failure. Record it when convenient, in its own commit:
+      ci/check-image-digests.sh update ${ref}
+EOF
+      # Surface it in the GitHub Actions run summary, so a verified rebuild
+      # is still seen by a human even though the job passes.
+      [[ -n "${GITHUB_ACTIONS:-}" ]] && \
+        echo "::warning title=Verified image rebuild::${ref} now points to ${digest} (signed by the publisher). Record it with: ci/check-image-digests.sh update ${ref}"
+      n_rebuilt=$(( n_rebuilt + 1 ))
+    elif (( vrc == 2 )); then
+      echo "UNRESOLVED  ${ref} — digest changed, and its signature could not be fetched"
+      show_verify_log
+      rc_unresolved=1
     else
       echo "CHANGED     ${ref}"
+      show_verify_log
       warn_changed "$ref" "${LOCK[$ref]}" "$digest"
       rc_changed=1
     fi
@@ -350,12 +587,16 @@ EOF
   if (( rc_changed )); then return 1; fi
   if (( rc_sync )); then return 2; fi
   if (( rc_unresolved )); then return 3; fi
-  echo "All CI image tags still point to their approved digests."
+  if (( n_rebuilt )); then
+    echo "All CI image tags are approved; ${n_rebuilt} signed image(s) were rebuilt by their publisher (signature verified, see REBUILT above)."
+  else
+    echo "All CI image tags still point to their approved digests."
+  fi
 }
 
 cmd_update() {
   load_lock
-  local images=() ref digest failed=0
+  local images=() ref old digest failed=0 badsig=0 vrc
   mapfile -t images < <(extract_images)
   declare -A selected=() new=()
   for ref in "$@"; do selected["$ref"]=1; done
@@ -366,10 +607,39 @@ cmd_update() {
       new["$ref"]="${LOCK[$ref]}"
       continue
     fi
+    # A tag bump of a signed image must not silently drop its signing policy.
+    # The policy lives on the old tag's line; make the maintainer move it on
+    # purpose (and refresh the commit SHA, which differs per release).
+    if [[ -z "${LOCK[$ref]:-}" ]]; then
+      for old in "${!SIG_ID[@]}"; do
+        if [[ "${old%:*}" == "${ref%:*}" ]]; then
+          die "${ref%:*} has a signing policy on its ${old} line. For a tag bump, edit that
+       lockfile line by hand: change ${old} to ${ref} and, if it has
+       cosign-github-workflow-sha=, set it to the commit of the new release tag
+       (e.g. git ls-remote <publisher repo> refs/tags/<tag>). Then re-run update."
+        fi
+      done
+    fi
     if ! digest="$(resolve_digest "$ref")"; then
       echo "UNRESOLVED  ${ref} — could not read its digest; lockfile NOT written" >&2
       failed=1
       continue
+    fi
+    # Never record an unsigned or wrongly signed digest for a signed image.
+    if [[ -n "${SIG_ID[$ref]:-}" ]]; then
+      vrc=0; verify_signature "$ref" "$digest" || vrc=$?
+      if (( vrc == 2 )); then
+        echo "UNRESOLVED  ${ref} — could not fetch its signature; lockfile NOT written" >&2
+        show_verify_log >&2
+        failed=1
+        continue
+      elif (( vrc == 1 )); then
+        echo "BAD-SIG     ${ref} ${digest} — signature does NOT verify against $(sig_policy_text "$ref")" >&2
+        show_verify_log >&2
+        badsig=1
+        continue
+      fi
+      echo "VERIFIED    ${ref} ${digest} signed by $(sig_policy_text "$ref")"
     fi
     new["$ref"]="$digest"
     if [[ -z "${LOCK[$ref]:-}" ]]; then
@@ -380,13 +650,15 @@ cmd_update() {
       echo "UNCHANGED   ${ref} ${digest}"
     fi
   done
+  (( badsig == 0 )) || die "a signed image's new digest failed signature verification; lockfile NOT written.
+       Investigate it as described under \"Image digest watch\" in ci/README.md ."
+  (( failed == 0 )) || die "some digests or signatures could not be fetched; refusing to write a partial lockfile"
   for ref in "$@"; do
     [[ -n "${new[$ref]:-}" ]] || die "${ref} is not used by any CI file (see: $0 list)"
   done
   for ref in "${!LOCK[@]}"; do
     [[ -n "${new[$ref]:-}" ]] || echo "REMOVED     ${ref} (no longer used in CI)"
   done
-  (( failed == 0 )) || die "some digests could not be resolved; refusing to write a partial lockfile"
 
   write_lock new
   echo "Wrote ${LOCKFILE#"${ROOT}"/} (${#new[@]} entries). Review with: git diff ci/image-digests.lock"

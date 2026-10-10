@@ -57,7 +57,12 @@
 #   reading the release notes (Renovate can automate it). A tag can still be
 #   republished with new content, so ci/check-image-digests.sh records each
 #   tag's digest in ci/image-digests.lock and fails loudly when one changes.
-#   Update that lockfile in the same commit whenever you bump a tag here.
+#   For images the publisher signs with cosign (aquasec/trivy) it also
+#   verifies the signature, and accepts a changed digest only when the
+#   publisher's release pipeline signed it. Update that lockfile in the same
+#   commit whenever you bump a tag here. The python and docker (dind) images
+#   stay on unsigned Docker Official Images: see "Signed images" in
+#   ci/README.md for why.
 # =============================================================================
 
 # ---------------------------------------------------------------------------

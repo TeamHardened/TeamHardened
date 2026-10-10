@@ -23,6 +23,13 @@
 #     `version:` input and the scanned image list in security-scan.yml, and
 #     the setup-packer `version:` inputs. Dependabot's docker ecosystems only
 #     read Dockerfiles and compose files, not workflow steps.
+#   - The cosign version: Dependabot bumps the sigstore/cosign-installer
+#     action's SHA, but not its `cosign-release:` input in
+#     image-digest-watch.yml , nor COSIGN_VERSION/COSIGN_SHA256 in
+#     bitbucket-pipelines.yml and ci/README.md . Keep all three on the same
+#     release (sha256 from that release's cosign_checksums.txt).
+#   - ci/image-digests.lock (CI image digests and signing policies): see
+#     "Image digest watch" in ci/README.md .
 #   - bitbucket-pipelines.yml: Bitbucket has no built-in Dependabot. Renovate
 #     can update it (it understands bitbucket-pipelines.yml); otherwise bump
 #     its image tags by hand.

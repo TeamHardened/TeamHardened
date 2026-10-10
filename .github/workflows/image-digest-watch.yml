@@ -11,6 +11,12 @@
 #   pointed to when a maintainer approved it; ci/check-image-digests.sh
 #   compares that with what the registry serves today.
 #
+#   For images whose publisher signs them with Sigstore cosign (currently
+#   aquasec/trivy), the lockfile also names the expected signer, and the
+#   script verifies that signature with cosign: a changed digest that the
+#   publisher's release pipeline signed is reported as a verified rebuild and
+#   does not fail the job; an unsigned or wrongly signed change does.
+#
 # WHEN IT RUNS:
 #   schedule      weekly. A republished tag fails this job, and GitHub emails
 #                 a failed-run notification (scheduled runs notify the user who
@@ -67,8 +73,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install cosign
+        # cosign verifies the publisher signatures recorded in the lockfile.
+        # The installer action checks the downloaded cosign binary against a
+        # hash and signature built into the action, so a tampered download
+        # fails here. cosign-release is pinned to an exact version, never
+        # the action's moving default.
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: "v3.1.3"
+
       - name: Compare image tag digests with ci/image-digests.lock
-        # Exit 1 = a tag's content changed (investigate before accepting),
-        # 2 = lockfile out of sync with the CI files, 3 = a registry could not
-        # be reached (not evidence of tampering; re-run the job).
+        # Exit 1 = a tag's content changed without a valid publisher
+        # signature (investigate before accepting), 2 = lockfile out of sync
+        # with the CI files, 3 = a registry or signature could not be fetched
+        # (not evidence of tampering; re-run the job). A signed image rebuilt
+        # by its publisher exits 0 and adds a warning to the run summary.
         run: ci/check-image-digests.sh check

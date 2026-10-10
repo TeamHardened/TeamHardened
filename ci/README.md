@@ -43,6 +43,25 @@ For Packer validation:
 brew tap hashicorp/tap && brew install hashicorp/tap/packer
 ```
 
+For the image digest watch's signature checks ([cosign 🡽](https://github.com/sigstore/cosign), only needed for `ci/check-image-digests.sh`):
+
+```bash
+# Linux x86_64: an exact release, checked against the sha256 published in
+# that release's cosign_checksums.txt BEFORE the binary is made executable.
+# (arm64: use cosign-linux-arm64 and its line from cosign_checksums.txt.)
+COSIGN_VERSION=v3.1.3
+COSIGN_SHA256=4629c757b7618056f8ddd7e2625ae9fdd94c0372a65049520bc7d9df9efc7f71
+curl -fsSLo /tmp/cosign "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
+echo "${COSIGN_SHA256}  /tmp/cosign" | sha256sum -c - \
+  && install -m 0755 /tmp/cosign ~/.local/bin/cosign
+rm -f /tmp/cosign
+cosign version
+# macOS:
+brew install cosign
+```
+
+Pin the version so every maintainer and CI verify signatures with the same tool, and check the hash so a tampered download is never run. The CI copies use the same version (`.github/workflows/image-digest-watch.yml` and `bitbucket-pipelines.yml`); bump them together.
+
 ---
 
 ## Quick reference
@@ -412,7 +431,7 @@ If the diff shows new SUID binaries, investigate each one. A package install sid
 
 **What it checks:** Every container image the CI pipelines run is pinned to an exact version tag (`python:3.14.8-slim`, `aquasec/trivy:0.75.0`, ...). An exact tag is much safer than `latest`, but a tag is still only a name: whoever controls the image repository can push different content under the same name. That is how the March 2026 Trivy compromise reached people who had "pinned" a tag: attackers holding Aqua Security's publishing credentials re-pushed existing tags with credential-stealing images ([GHSA-69fq-xp46-6x23 🡽](https://github.com/advisories/GHSA-69fq-xp46-6x23)).
 
-The content behind a tag is identified by its sha256 **digest**, which can't be faked. `ci/image-digests.lock` records, for every `image:tag` used in any CI file (GitHub workflows including matrix image lists, `bitbucket-pipelines.yml` , `.gitlab-ci.yml` , `.forgejo/workflows/` and `.gitea/workflows/`), the multi-arch digest that tag pointed to when a maintainer approved it. The script asks each registry which digest the tag points to today and compares. It reads the registry's HTTP API with `curl`, so Docker isn't needed (it falls back to `docker buildx imagetools` if the API lookup fails and Docker is installed).
+The content behind a tag is identified by its sha256 **digest**, which can't be faked. `ci/image-digests.lock` records, for every `image:tag` used in any CI file (GitHub workflows including matrix image lists, `bitbucket-pipelines.yml` , `.gitlab-ci.yml` , `.forgejo/workflows/` and `.gitea/workflows/`), the multi-arch digest that tag pointed to when a maintainer approved it. The script asks each registry which digest the tag points to today and compares. It reads the registry's HTTP API with `curl`, so Docker isn't needed (it falls back to `docker buildx imagetools` if the API lookup fails and Docker is installed). For images whose publisher signs them, it also checks the signature with `cosign` (see [Signed images](#signed-images) below).
 
 **How to run:**
 
@@ -425,10 +444,11 @@ ci/check-image-digests.sh list      # show which image:tag references it found
 
 | Code | Meaning | What to do |
 |---|---|---|
-| `0` | Every tag still points to its approved digest | Nothing |
-| `1` | ⚠️ A tag's digest **changed**: same name, different content | Investigate (below) before accepting |
+| `0` | Every tag still points to its approved digest, or a signed image's digest changed and the new content carries the publisher's valid signature (`REBUILT ... signature VERIFIED`) | Nothing urgent; record a verified rebuild with `update <image:tag>` in its own commit |
+| `1` | ⚠️ A tag's digest **changed** without a valid publisher signature (same name, different content), or a signed image's *approved* digest no longer verifies (`BAD-SIG`) | Investigate (below) before accepting |
 | `2` | Lockfile out of sync: an image in CI has no entry, or an entry is no longer used | Run `update` in the commit that changed the tag |
-| `3` | A digest could not be resolved (network error, registry outage, rate limit, deleted tag) | Not evidence of tampering; re-run later |
+| `3` | A digest or signature could not be fetched (network error, registry outage, rate limit, deleted tag) | Not evidence of tampering; re-run later |
+| `64` | Setup error: malformed lockfile line, or `cosign` missing while the lockfile has a signed image | Fix the lockfile line, or install cosign ([Prerequisites](#prerequisites)) |
 
 **When it reports a changed digest:** don't accept it blindly. A change can be harmless: Docker Official Images (`python`, `ubuntu`, `docker`) are routinely rebuilt under the same tag to pick up base-OS security fixes, so expect occasional alerts for those. A republished tag from a vendor that normally never rebuilds releases (Trivy, gitleaks, Packer, BunkerWeb) deserves much more suspicion. To investigate:
 
@@ -441,13 +461,51 @@ ci/check-image-digests.sh list      # show which image:tag references it found
    ```
 4. If it is **not** explained: stop using the tag (pin the last good digest as `image@sha256:...`), rotate any secrets the affected CI jobs could read, and report it to the vendor.
 
-**Bumping an image tag on purpose:** change the tag in the CI files, then run `ci/check-image-digests.sh update` (no arguments refreshes every entry, adds new images and drops unused ones) and commit the lockfile in the same commit. Review `git diff ci/image-digests.lock` before committing: every changed line should be a tag you meant to change. `update` labels any entry whose tag stayed the same but whose digest changed as `⚠️ ACCEPTED`. If you see that for an image you didn't touch, stop and investigate it as above. Never run `update` just to make a failing check pass.
+**Bumping an image tag on purpose:** change the tag in the CI files, then run `ci/check-image-digests.sh update` (no arguments refreshes every entry, adds new images and drops unused ones) and commit the lockfile in the same commit. Review `git diff ci/image-digests.lock` before committing: every changed line should be a tag you meant to change. `update` labels any entry whose tag stayed the same but whose digest changed as `⚠️ ACCEPTED`. If you see that for an image you didn't touch, stop and investigate it as above. Never run `update` just to make a failing check pass. For a signed image, the tag bump needs one extra hand edit, described under [Signed images](#signed-images).
+
+#### Signed images
+
+**Why signatures help:** a digest only tells you the content changed, not *who* changed it, so every legitimate rebuild of an unsigned image needs a human to investigate. Some publishers sign each image with [Sigstore cosign 🡽](https://github.com/sigstore/cosign) from their release pipeline. The signing certificate names the exact pipeline that built the image (for GitHub Actions: repository, workflow file, git ref and commit), is issued by Sigstore's public certificate authority, and is logged in a public transparency log. Someone who steals the publisher's *registry password* can push new content under the tag, but can't produce that signature without also running the publisher's release workflow. For those images the lockfile line carries a signing policy, and the script:
+
+- verifies the **approved** digest's signature on every `check` (a wrong policy, or a digest approved without verification, fails as `BAD-SIG`);
+- accepts a **changed** digest only if its signature verifies against the same policy, reporting it as `REBUILT ... (CHANGED but signature VERIFIED)` with exit code `0` (on GitHub it also adds a warning to the run summary, so a person still sees it);
+- treats a changed digest whose signature is missing or from anyone else as tampering (exit `1`, the full ⚠️ warning), and `update` refuses to record it.
+
+A lockfile line for a signed image looks like this (one line in the file; the field format is documented in the lockfile header):
+
+```text
+aquasec/trivy:0.75.0 sha256:af6a...5daa
+  cosign-identity-regexp=^https://github\.com/aquasecurity/trivy/\.github/workflows/reusable-release\.yaml@refs/tags/v{tag}$
+  cosign-oidc-issuer=https://token.actions.githubusercontent.com
+  cosign-github-workflow-sha=591e9799316a602e703f0b484f6c6d7b234ec8f3
+```
+
+`{tag}` stands for the line's own tag, so only a signature made by Trivy's release workflow *for that release tag* is accepted. `cosign-github-workflow-sha` goes one step further and requires the workflow to have built from that exact source commit (`git ls-remote https://github.com/aquasecurity/trivy refs/tags/v0.75.0`). That closes the gap the March 2026 Trivy attackers used: they pushed release tags pointing to their own code, which ran the genuine release workflow. With the commit pinned, a tag that is moved to different code fails verification even though Aqua's workflow signed it.
+
+**What a verified rebuild does NOT prove:** that the publisher's release pipeline itself wasn't compromised. If an attacker could run Aqua's release workflow on the approved commit (for example through a poisoned build dependency), the result would verify. That is why a verified rebuild is still reported, and why you record it with `update` in a commit of its own rather than letting it pass silently forever.
+
+**Bumping a signed image's tag:** `update` never invents or drops a signing policy, so a tag bump of a signed image is refused until you move the policy yourself. Change the tag in the CI files, edit that image's lockfile line by hand (change the old tag to the new one and set `cosign-github-workflow-sha` to the new release tag's commit), then run `ci/check-image-digests.sh update <image:new-tag>`. It verifies the new digest's signature before writing it; the `⚠️ ACCEPTED` label it prints is expected here, because the line still held the old tag's digest.
+
+**Which CI images are signed (checked October 2026):**
+
+| Image | Signed? | Status |
+|---|---|---|
+| `aquasec/trivy` | Yes, keyless cosign from `aquasecurity/trivy`'s `reusable-release.yaml` workflow ([Trivy signature verification 🡽](https://trivy.dev/docs/dev/getting-started/signature-verification/)) | Verified by policy |
+| `python` (`-slim`), `docker` (`-dind`) | No: Docker Official Images publish no cosign signature (their build attestations are unsigned) | Digest watch only (see below) |
+| `zricethezav/gitleaks`, `koalaman/shellcheck-alpine`, `hashicorp/packer`, `bunkerity/bunkerweb` | No signature found (`cosign tree` shows none) | Digest watch only |
+
+**Why python and dind stay on Docker Official Images:** the signed alternatives don't fit this project's rules today.
+
+- [Docker Hardened Images 🡽](https://docs.docker.com/dhi/how-to/verify/) (`dhi.io/python`, `dhi.io/docker`) are free, exactly tagged and signed, but `dhi.io` rejects anonymous pulls: every CI platform would need a Docker Hub account's access token stored as a secret, and verifying their signatures also needs a login to Docker's Scout registry. If you are willing to store such a token, they are the best candidate.
+- [Chainguard Images 🡽](https://edu.chainguard.dev/chainguard/chainguard-images/how-to-use/verifying-chainguard-images-and-metadata-signatures-with-cosign/) (`cgr.dev/chainguard/python`, `cgr.dev/chainguard/docker-dind`) are signed and anonymously pullable, but the free tier only publishes `latest` and `latest-dev`. Exact version tags need a paid plan, and a floating tag breaks the exact-tag rule above (the Python version could jump overnight).
+
+So their rebuilds still need the manual investigation above. Revisit this when a publisher of these images offers anonymous, exactly tagged, signed images.
 
 **When it runs automatically:**
 
 - **On pull requests** that touch any CI file, the lockfile or the script (`.github/workflows/image-digest-watch.yml`). A tag bump without a lockfile update fails review with exit code `2`.
 - **Weekly** (Mondays 05:30 UTC, before the CVE scan) in the same GitHub workflow, and as the first step of Bitbucket's `security-scan-scheduled` custom pipeline. Notification is the platform's normal failed-run email: GitHub emails the user who last edited the workflow's `cron:` line, Bitbucket emails according to your notification settings. There is no separate alerting channel.
-- GitLab, Forgejo and Gitea copies don't run it (to keep those files small); their headers point here. Add `ci/check-image-digests.sh check` to a scheduled job there if you use one of those platforms. It needs bash, curl and network access.
+- GitLab, Forgejo and Gitea copies don't run it (to keep those files small); their headers point here. Add `ci/check-image-digests.sh check` to a scheduled job there if you use one of those platforms. It needs bash, curl, network access and cosign: on Forgejo/Gitea use `https://github.com/sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2` with `cosign-release: "v3.1.3"` (as in the GitHub workflow); on GitLab copy the checksum-verified download from Bitbucket's `Image digest watch` step.
 
 > **No remote yet?** Until this repository is published to a CI platform, nothing runs on a schedule. Run `ci/check-image-digests.sh check` by hand (for example before each release, or from a weekly cron job on your workstation).
 
@@ -486,6 +544,6 @@ You do not need to run everything manually before every commit. The CI pipeline 
 | Every Monday 05:30 UTC | Image digest watch (fails if a pinned image tag was republished) |
 | Every Monday 06:00 UTC | Trivy CVE scan of container images, Galaxy collection version audit |
 
-Every third-party action in `.github/workflows/` is pinned to a full commit SHA (with the release in a trailing comment), which a hijacked upstream tag cannot repoint (as happened in the March 2026 Trivy compromise, [GHSA-69fq-xp46-6x23 🡽](https://github.com/advisories/GHSA-69fq-xp46-6x23)), and every container image in the CI files uses an exact version tag rather than `latest` . The Forgejo and Gitea copies pin the same way, using full `https://github.com/...` action URLs so the runner can't resolve them against a different action host. Dependabot (`.github/dependabot.yml`) proposes the GitHub bumps as reviewable weekly PRs; Bitbucket, GitLab, Forgejo and Gitea pins are bumped by hand (or with Renovate). Because a tag can be republished, the [image digest watch](#9-image-digest-watch-check-image-digestssh) also checks that each image tag still points to its approved digest.
+Every third-party action in `.github/workflows/` is pinned to a full commit SHA (with the release in a trailing comment), which a hijacked upstream tag cannot repoint (as happened in the March 2026 Trivy compromise, [GHSA-69fq-xp46-6x23 🡽](https://github.com/advisories/GHSA-69fq-xp46-6x23)), and every container image in the CI files uses an exact version tag rather than `latest` . The Forgejo and Gitea copies pin the same way, using full `https://github.com/...` action URLs so the runner can't resolve them against a different action host. Dependabot (`.github/dependabot.yml`) proposes the GitHub bumps as reviewable weekly PRs; Bitbucket, GitLab, Forgejo and Gitea pins are bumped by hand (or with Renovate). Because a tag can be republished, the [image digest watch](#9-image-digest-watch-check-image-digestssh) also checks that each image tag still points to its approved digest, and for images whose publisher signs them with cosign (currently Trivy) that the content carries the publisher's signature.
 
 Findings from the weekly CVE scan appear in **GitHub → Security → Code scanning alerts** — no action needed unless a CRITICAL or HIGH CVE is found in a container image used by the playbook.
