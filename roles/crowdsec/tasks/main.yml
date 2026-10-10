@@ -22,17 +22,17 @@
 # =============================================================================
 
 - name: Load OS-family-specific variables
-  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
 - name: Warn that CrowdSec is unavailable on this distribution
   ansible.builtin.debug:
     msg: >-
       CrowdSec does not provide an official package repository for
-      {{ ansible_distribution }} {{ ansible_distribution_version }}.
+      {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}.
       The crowdsec tasks have been skipped. To enable CrowdSec manually,
       build from source (https://github.com/crowdsecurity/crowdsec) or
       use the static binary release, then set crowdsec_available: true
-      in roles/crowdsec/vars/{{ ansible_os_family }}.yml and re-run
+      in roles/crowdsec/vars/{{ ansible_facts.os_family }}.yml and re-run
       with --tags crowdsec.
   when: not (crowdsec_available | bool)
 

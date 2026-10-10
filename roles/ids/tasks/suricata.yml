@@ -37,7 +37,7 @@
   ansible.builtin.dnf:
     name: epel-release
     state: present
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 - name: Install Suricata and suricata-update
   ansible.builtin.package:
@@ -57,28 +57,28 @@
           else suricata_home_net.split(',')) | map('trim') | select | list
          if (suricata_home_net | default('') | length > 0)
          else (['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7']
-               + (ansible_all_ipv4_addresses | default([])
+               + (ansible_facts.all_ipv4_addresses | default([])
                   | reject('match', '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.)')
                   | map('regex_replace', '$', '/32') | list)
-               + (ansible_all_ipv6_addresses | default([])
+               + (ansible_facts.all_ipv6_addresses | default([])
                   | reject('match', '^(fe80:|f[cd][0-9a-f]{2}:|::1$)')
                   | map('regex_replace', '$', '/128') | list)) }}
     # The interface carrying the default route sees all internet-facing
     # traffic. Watching the wrong interface means silence, not errors.
     ids_suricata_iface: >-
       {{ suricata_interface if suricata_interface | default('') | length > 0
-         else (ansible_default_ipv4.interface
-               | default(ansible_default_ipv6.interface | default(''))) }}
+         else (ansible_facts.default_ipv4.interface
+               | default(ansible_facts.default_ipv6.interface | default(''))) }}
 
 - name: Check that a network interface to monitor was found
   ansible.builtin.assert:
     that:
       - ids_suricata_iface | length > 0
-      - ids_suricata_iface in ansible_interfaces
+      - ids_suricata_iface in ansible_facts.interfaces
     fail_msg: >-
       Suricata needs a network interface to watch, but
       "{{ ids_suricata_iface }}" is empty or does not exist on this host
-      (interfaces: {{ ansible_interfaces | join(', ') }}). Set
+      (interfaces: {{ ansible_facts.interfaces | join(', ') }}). Set
       suricata_interface in group_vars/all/advanced.yml .
     quiet: true
 

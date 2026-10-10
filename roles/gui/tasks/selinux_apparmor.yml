@@ -11,7 +11,7 @@
 
 - name: Apply SELinux configuration for xrdp
   when:
-    - ansible_os_family in ['RedHat', 'Suse']
+    - ansible_facts.os_family in ['RedHat', 'Suse']
     - gui_remote_access == 'xrdp'
   block:
     # xrdp's EPEL package on RHEL ships its own SELinux policy module. Check
@@ -73,7 +73,7 @@
 
 - name: Apply AppArmor configuration for xrdp
   when:
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
     - gui_remote_access == 'xrdp'
   block:
     # Debian and Ubuntu ship AppArmor profiles for xrdp and xrdp-sesman

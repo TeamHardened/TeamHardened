@@ -117,7 +117,7 @@ sudo apt remove crowdsec crowdsec-firewall-bouncer-iptables   # Debian/Ubuntu
 sudo dnf remove crowdsec crowdsec-firewall-bouncer-iptables   # RHEL
 
 # Remove repository
-sudo rm /etc/apt/sources.list.d/crowdsec.list                 # Debian/Ubuntu
+sudo rm /etc/apt/sources.list.d/crowdsec.sources              # Debian/Ubuntu
 sudo rm /etc/yum.repos.d/crowdsec.repo                        # RHEL
 
 # Remove digest timer

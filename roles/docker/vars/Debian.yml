@@ -1,6 +1,6 @@
 ---
 # Package names and repository configuration for Debian and Ubuntu.
-# ansible_distribution is used to build distro-specific URLs (e.g. "ubuntu",
+# ansible_facts.distribution is used to build distro-specific URLs (e.g. "ubuntu",
 # "debian") because Docker maintains separate repos per distribution.
 
 # Docker CE comes from Docker's own repository (signing key pinned and
@@ -25,12 +25,12 @@ docker_old_packages:
   - docker-compose # Old standalone binary replaced by the plugin
 
 # URL of Docker's APT repository for this distribution.
-# ansible_distribution_release (e.g. "trixie", "resolute") selects the
+# ansible_facts.distribution_release (e.g. "trixie", "resolute") selects the
 # correct suite within the repo.
-docker_repo_url: "https://download.docker.com/linux/{{ ansible_distribution | lower }}"
+docker_repo_url: "https://download.docker.com/linux/{{ ansible_facts.distribution | lower }}"
 
 # URL for Docker's GPG signing key (ASCII-armored format).
-docker_gpg_url: "https://download.docker.com/linux/{{ ansible_distribution | lower }}/gpg"
+docker_gpg_url: "https://download.docker.com/linux/{{ ansible_facts.distribution | lower }}/gpg"
 
 # Expected fingerprint of the PRIMARY key in the file at docker_gpg_url.
 # The play fails before the repository is added if the downloaded key does
@@ -57,5 +57,5 @@ docker_gpg_staging_path: /var/cache/repo-signing-keys/docker.gpg
 
 # Where the verified, dearmored key is installed. /etc/apt/keyrings/ is the
 # Debian-recommended location for locally managed keys; apt trusts it only
-# for repositories whose entry names it via signed-by=.
+# for repositories whose .sources entry names it in Signed-By:.
 docker_gpg_path: "/etc/apt/keyrings/docker.gpg"

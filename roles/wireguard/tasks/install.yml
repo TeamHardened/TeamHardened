@@ -8,7 +8,7 @@
     name: "{{ wireguard_package }}"
     state: present
     update_cache: false
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 # EPEL is already enabled by the firewall role, but the dnf module is idempotent
 # so enabling it again is a no-op if it is already present.
@@ -16,19 +16,19 @@
   ansible.builtin.dnf:
     name: epel-release
     state: present
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 - name: Install wireguard-tools (RHEL/Rocky/AlmaLinux — from EPEL)
   ansible.builtin.dnf:
     name: "{{ wireguard_package }}"
     state: present
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 - name: Install wireguard-tools (openSUSE Leap — from oss repository)
   community.general.zypper:
     name: "{{ wireguard_package }}"
     state: present
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
 
 # SELinux on RHEL maps /etc/wireguard to the etc_t context, which wg-quick
 # can read. Restore the context after any key file creation to ensure SELinux
@@ -37,6 +37,6 @@
   ansible.builtin.command: restorecon -Rv /etc/wireguard
   register: wireguard_wg_restorecon
   changed_when: wireguard_wg_restorecon.stdout | length > 0
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
   # Run after package install so the policy ships before we touch the directory.
   # The task is repeated in keys.yml after key generation for the same reason.

@@ -55,7 +55,7 @@
       register: deb_pkgs
       changed_when: false
       failed_when: deb_pkgs.rc > 1
-      when: ansible_os_family == 'Debian'
+      when: ansible_facts.os_family == 'Debian'
 
     - name: Assert UFW installed and iptables-persistent gone (Debian)
       ansible.builtin.assert:
@@ -63,7 +63,7 @@
           - deb_pkgs.stdout_lines | select('match', 'ufw ii') | list | length == 1
           - deb_pkgs.stdout_lines | select('match', '(iptables|netfilter)-persistent i') | list | length == 0
         fail_msg: "{{ deb_pkgs.stdout_lines }}"
-      when: ansible_os_family == 'Debian'
+      when: ansible_facts.os_family == 'Debian'
 
     - name: Read package state and live chains (Rocky)
       ansible.builtin.shell: |
@@ -74,7 +74,7 @@
         iptables -t nat -S DOCKER | head -n 3
       register: el_state
       changed_when: false
-      when: ansible_os_family == 'RedHat'
+      when: ansible_facts.os_family == 'RedHat'
 
     # Removing the package stopped iptables.service; had its stop action run,
     # UFW's and Docker's live rules would be gone.
@@ -85,7 +85,7 @@
           - el_state.stdout is search('-A INPUT -j ufw-before-input')
           - el_state.stdout is search('-N DOCKER')
         fail_msg: "{{ el_state.stdout_lines }}"
-      when: ansible_os_family == 'RedHat'
+      when: ansible_facts.os_family == 'RedHat'
 
     - name: Assert the managed block is in after.rules and after6.rules
       ansible.builtin.command: grep -c "ANSIBLE MANAGED BLOCK — docker role" /etc/ufw/after.rules /etc/ufw/after6.rules
@@ -99,8 +99,8 @@
   serial: 1
   vars:
     peer: "{{ (groups['all'] | difference([inventory_hostname])) | first }}"
-    peer_ip: "{{ hostvars[peer].ansible_default_ipv4.address }}"
-    my_ip: "{{ ansible_default_ipv4.address }}"
+    peer_ip: "{{ hostvars[peer].ansible_facts.default_ipv4.address }}"
+    my_ip: "{{ ansible_facts.default_ipv4.address }}"
   tasks:
     - name: Checks after converge
       ansible.builtin.include_tasks: checks.yml

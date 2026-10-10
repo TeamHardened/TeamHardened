@@ -11,7 +11,7 @@
 crowdsec_available: true
 
 # Packagecloud GPG key — used to verify package signatures.
-# apt's signed-by= mechanism binds this key to this repository only, so a
+# apt's Signed-By: mechanism binds this key to this repository only, so a
 # compromise of CrowdSec's signing key cannot affect other apt sources.
 crowdsec_gpg_url: "https://packagecloud.io/crowdsec/crowdsec/gpgkey"
 # Expected fingerprint of the PRIMARY key in the file at crowdsec_gpg_url.
@@ -36,15 +36,15 @@ crowdsec_gpg_staging_path: /var/cache/repo-signing-keys/crowdsec.gpg
 # Where the verified, dearmored keyring is installed.
 crowdsec_gpg_path: "/usr/share/keyrings/crowdsec-archive-keyring.gpg"
 
-# APT repository line — the same "any any" suite CrowdSec's own installer
+# APT repository, written to /etc/apt/sources.list.d/crowdsec.sources
+# (deb822 format, see roles/base/tasks/apt_vendor_repo.yml) — the same "any any" suite CrowdSec's own installer
 # (https://install.crowdsec.net) configures. It carries the same package
 # builds as the old per-codename suites (statically linked Go binaries), and
 # its InRelease is signed by a subkey of the key pinned above, so the
-# signed-by= binding still applies unchanged.
-crowdsec_repo_line: >-
-  deb [signed-by={{ crowdsec_gpg_path }}]
-  https://packagecloud.io/crowdsec/crowdsec/any/
-  any main
+# Signed-By: binding still applies unchanged.
+crowdsec_repo_uri: https://packagecloud.io/crowdsec/crowdsec/any/
+crowdsec_repo_suite: any
+crowdsec_repo_components: [main]
 
 # Engine package and iptables firewall bouncer.
 # The iptables bouncer works on Debian 13 / Ubuntu 26.04 even though the system's iptables

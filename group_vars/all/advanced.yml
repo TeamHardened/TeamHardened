@@ -760,7 +760,7 @@ port_knocking_seq_timeout: 15
 port_knocking_autoclose_seconds: 30
 
 # Network interface knockd listens on. Leave empty to auto-detect from
-# ansible_default_ipv4.interface. Override when the host has multiple interfaces
+# ansible_facts.default_ipv4.interface. Override when the host has multiple interfaces
 # and public internet traffic arrives on a non-default one (e.g., "eth1").
 port_knocking_interface: ""
 

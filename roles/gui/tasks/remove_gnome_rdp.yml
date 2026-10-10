@@ -105,7 +105,7 @@
         state: absent
       when:
         - gui_grd_rm_state.selinux_port_label | default(none) is not none
-        - ansible_selinux.status | default('disabled') == 'enabled'
+        - ansible_facts.selinux.status | default('disabled') == 'enabled'
 
     # Reload the bus so policy files of removed packages stop applying.
     - name: Reload the D-Bus system bus after package removal

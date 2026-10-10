@@ -32,9 +32,9 @@
     alert_recipients:
       - ops1@molecule.test
       - ops2@molecule.test
-    map_type: "{{ 'hash' if ansible_os_family == 'Debian' else 'lmdb' }}"
-    map_file: "/etc/postfix/sasl_passwd.{{ 'db' if ansible_os_family == 'Debian' else 'lmdb' }}"
-    marker: "molecule-{{ inventory_hostname }}-{{ ansible_date_time.epoch }}"
+    map_type: "{{ 'hash' if ansible_facts.os_family == 'Debian' else 'lmdb' }}"
+    map_file: "/etc/postfix/sasl_passwd.{{ 'db' if ansible_facts.os_family == 'Debian' else 'lmdb' }}"
+    marker: "molecule-{{ inventory_hostname }}-{{ ansible_facts.date_time.epoch }}"
   tasks:
 
     # -------------------------------------------------------------------------

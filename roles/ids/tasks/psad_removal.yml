@@ -51,13 +51,13 @@
         name: psad
         state: absent
         purge: true
-      when: ansible_os_family == 'Debian'
+      when: ansible_facts.os_family == 'Debian'
 
     - name: Remove the psad package (RHEL/SUSE — only if it was built locally)
       ansible.builtin.package:
         name: psad
         state: absent
-      when: ansible_os_family != 'Debian'
+      when: ansible_facts.os_family != 'Debian'
 
 # psad creates PSAD_BLOCK_INPUT/OUTPUT/FORWARD chains (with jumps from the
 # built-in chains) the first time it blocks someone. They live only in the

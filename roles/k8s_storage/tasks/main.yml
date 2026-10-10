@@ -39,7 +39,7 @@
     state: present
   when:
     - k8s_storage_effective_mode == 'longhorn'
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
 
 - name: Install Longhorn node prerequisites (RHEL/Rocky/AlmaLinux)
   ansible.builtin.dnf:
@@ -49,7 +49,7 @@
     state: present
   when:
     - k8s_storage_effective_mode == 'longhorn'
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
 
 - name: Install Longhorn node prerequisites (SUSE/openSUSE)
   community.general.zypper:
@@ -59,7 +59,7 @@
     state: present
   when:
     - k8s_storage_effective_mode == 'longhorn'
-    - ansible_os_family == 'Suse'
+    - ansible_facts.os_family == 'Suse'
 
 # iscsid must be running so Longhorn Engine can attach volumes. Without it,
 # Longhorn creates volumes successfully but they cannot be attached to pods.

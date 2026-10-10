@@ -26,17 +26,17 @@
 # =============================================================================
 
 - name: Load OS-family-specific variables
-  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
 - name: Warn that Falco is unavailable on this distribution
   ansible.builtin.debug:
     msg: >-
       ⚠️  WARNING: Falco Security does not provide an official package repository for
-      {{ ansible_distribution }} {{ ansible_distribution_version }}.
+      {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}.
       The falco tasks have been skipped. On Kubernetes nodes, consider
       deploying Falco via the official Helm chart (falcosecurity/falco)
       which is distribution-agnostic. Set falco_available: true in
-      roles/falco/vars/{{ ansible_os_family }}.yml after a manual install.
+      roles/falco/vars/{{ ansible_facts.os_family }}.yml after a manual install.
   when: not (falco_available | bool)
 
 # end_role (ansible-core >= 2.18) stops only this role; every later role and

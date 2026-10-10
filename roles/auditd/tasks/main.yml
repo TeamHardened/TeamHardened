@@ -25,10 +25,10 @@
 # =============================================================================
 
 # Load distribution-specific variables (package names, config paths, service
-# name). The vars/ directory contains one file per ansible_os_family value.
+# name). The vars/ directory contains one file per ansible_facts.os_family value.
 # This pattern keeps the task files family-agnostic.
 - name: Load OS-family-specific variables
-  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
 - name: Install auditd packages
   ansible.builtin.include_tasks: install.yml

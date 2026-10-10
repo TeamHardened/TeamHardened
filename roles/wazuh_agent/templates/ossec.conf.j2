@@ -21,7 +21,7 @@
          This makes enrollment fully idempotent — no manual agent-auth needed. -->
     <enrollment>
       <enabled>yes</enabled>
-      <agent_name>{{ ansible_hostname }}</agent_name>
+      <agent_name>{{ ansible_facts.hostname }}</agent_name>
 {% if wazuh_agent_groups | length > 0 %}
       <!-- Agent groups control which shared agent.conf policies the manager
            pushes to this host. Groups are created/managed on the manager. -->

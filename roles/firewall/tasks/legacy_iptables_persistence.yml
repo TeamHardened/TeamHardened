@@ -43,7 +43,7 @@
   # these (leaving them in dpkg's "rc" state, config files only), which
   # package_facts does not list; purge clears that too and is a no-op when
   # they were never installed.
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 # --- RHEL family -------------------------------------------------------------
 # Removing iptables-nft-services runs its RPM scriptlet, which stops
@@ -63,7 +63,7 @@
     mode: "0755"
   loop: [iptables, ip6tables]
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - "'iptables-nft-services' in ansible_facts.packages"
 
 - name: Neutralise the flushing stop action of iptables.service before removal (RHEL)
@@ -79,7 +79,7 @@
       ExecStop=
   loop: [iptables, ip6tables]
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - "'iptables-nft-services' in ansible_facts.packages"
 
 # The RPM scriptlet stops the units with `systemctl --no-reload`, so systemd
@@ -88,7 +88,7 @@
   ansible.builtin.systemd:
     daemon_reload: true
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - "'iptables-nft-services' in ansible_facts.packages"
 
 - name: Remove iptables-nft-services (RHEL — conflicts with ufw.service)
@@ -96,7 +96,7 @@
     name: iptables-nft-services
     state: absent
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - "'iptables-nft-services' in ansible_facts.packages"
 
 - name: Remove the temporary iptables.service drop-ins (RHEL)
@@ -104,7 +104,7 @@
     path: "/run/systemd/system/{{ item }}.service.d"
     state: absent
   loop: [iptables, ip6tables]
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 # The saved snapshot is useless without the service, and misleading: it
 # looks like a ruleset that is in force.
@@ -113,7 +113,7 @@
     path: "/etc/sysconfig/{{ item }}"
     state: absent
   loop: [iptables, ip6tables, iptables.save, ip6tables.save]
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 # --- openSUSE ----------------------------------------------------------------
 # The custom unit is a oneshot with no stop action, so stopping it is safe.
@@ -122,7 +122,7 @@
   ansible.builtin.stat:
     path: /etc/systemd/system/iptables-restore.service
   register: firewall_legacy_restore_unit
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
 
 - name: Disable the legacy iptables-restore unit (openSUSE)
   ansible.builtin.systemd:
@@ -130,7 +130,7 @@
     enabled: false
     state: stopped
   when:
-    - ansible_os_family == 'Suse'
+    - ansible_facts.os_family == 'Suse'
     - firewall_legacy_restore_unit.stat.exists
 
 - name: Remove the legacy iptables-restore unit and its snapshot (openSUSE)
@@ -141,11 +141,11 @@
     - /etc/systemd/system/iptables-restore.service
     - /etc/iptables/rules.v4
   register: firewall_legacy_restore_removed
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
 
 - name: Reload systemd after removing the legacy unit (openSUSE)
   ansible.builtin.systemd:
     daemon_reload: true
   when:
-    - ansible_os_family == 'Suse'
+    - ansible_facts.os_family == 'Suse'
     - firewall_legacy_restore_removed is changed

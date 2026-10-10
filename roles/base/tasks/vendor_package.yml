@@ -126,7 +126,7 @@
         {%- set pin = base_vendor_pins[pkg] | string -%}
         {%- set inst = (ansible_facts.packages[pkg] | default([{}])) | first -%}
         {%- if inst.version is defined -%}
-          {%- if ansible_os_family == 'Debian' -%}
+          {%- if ansible_facts.os_family == 'Debian' -%}
             {%- set full = inst.version | regex_replace('^[0-9]+:', '') -%}
             {%- set upstream = full | regex_replace('-[^-]*$', '') -%}
           {%- else -%}
@@ -182,7 +182,7 @@
     state: absent
   when:
     - base_vendor_pinned | bool
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - base_vendor_state.mismatched | length > 0
 
 - name: List zypper locks
@@ -190,7 +190,7 @@
   register: base_vendor_zypper_locks
   changed_when: false
   check_mode: false # read-only; needed to decide what to lock/unlock in --check runs
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
 
 - name: Release zypper lock on vendor packages being re-pinned for {{ base_vendor_list_name }}
   ansible.builtin.command: zypper --non-interactive removelock {{ item }}
@@ -198,7 +198,7 @@
   changed_when: true
   when:
     - base_vendor_pinned | bool
-    - ansible_os_family == 'Suse'
+    - ansible_facts.os_family == 'Suse'
     - base_vendor_zypper_locks.stdout is search('\|\s*' ~ (item | regex_escape) ~ '\s*\|')
 
 # --- Install --------------------------------------------------------------------
@@ -222,7 +222,7 @@
   check_mode: false # read-only query of the local apt index
   when:
     - base_vendor_pinned | bool
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
     - base_vendor_state.mismatched | length > 0
 
 - name: Resolve exact apt version strings for pinned vendor packages for {{ base_vendor_list_name }}
@@ -243,7 +243,7 @@
       {{ {'specs': ns.specs, 'missing': ns.missing} }}
   when:
     - base_vendor_pinned | bool
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
     - base_vendor_state.mismatched | length > 0
 
 - name: Fail when a pinned vendor package version is not in the repository for {{ base_vendor_list_name }}
@@ -258,7 +258,7 @@
       keeps ONLY the newest one); pick one that is listed.
   when:
     - base_vendor_pinned | bool
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
     - base_vendor_state.mismatched | length > 0
 
 - name: Install pinned vendor package versions (Debian/Ubuntu) for {{ base_vendor_list_name }}
@@ -269,7 +269,7 @@
   register: base_vendor_install_apt
   when:
     - base_vendor_pinned | bool
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
     - base_vendor_state.mismatched | length > 0
 
 # dnf matches "name-VERSION" against any epoch and release, so the upstream
@@ -281,7 +281,7 @@
   register: base_vendor_install_dnf
   when:
     - base_vendor_pinned | bool
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - base_vendor_state.mismatched | length > 0
 
 - name: Install pinned vendor package versions (openSUSE) for {{ base_vendor_list_name }}
@@ -291,7 +291,7 @@
   register: base_vendor_install_zypper
   when:
     - base_vendor_pinned | bool
-    - ansible_os_family == 'Suse'
+    - ansible_facts.os_family == 'Suse'
     - base_vendor_state.mismatched | length > 0
 
 - name: Record whether vendor packages changed for {{ base_vendor_list_name }}
@@ -307,20 +307,20 @@
     name: "{{ item }}"
     selection: "{{ 'hold' if base_vendor_pinned | bool else 'install' }}"
   loop: "{{ base_vendor_packages }}"
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 - name: Hold or release vendor packages (RHEL/Rocky/AlmaLinux) for {{ base_vendor_list_name }}
   community.general.dnf_versionlock:
     name: "{{ base_vendor_packages }}"
     state: "{{ 'present' if base_vendor_pinned | bool else 'absent' }}"
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 - name: Lock pinned vendor packages (openSUSE) for {{ base_vendor_list_name }}
   ansible.builtin.command: zypper --non-interactive addlock {{ item }}
   loop: "{{ base_vendor_packages }}"
   changed_when: true
   when:
-    - ansible_os_family == 'Suse'
+    - ansible_facts.os_family == 'Suse'
     - base_vendor_pinned | bool
     # Locked before and not unlocked above for a re-pin → nothing to do.
     - (base_vendor_zypper_locks.stdout is not search('\|\s*' ~ (item | regex_escape) ~ '\s*\|'))
@@ -331,7 +331,7 @@
   loop: "{{ base_vendor_packages }}"
   changed_when: true
   when:
-    - ansible_os_family == 'Suse'
+    - ansible_facts.os_family == 'Suse'
     - not (base_vendor_pinned | bool)
     - base_vendor_zypper_locks.stdout is search('\|\s*' ~ (item | regex_escape) ~ '\s*\|')
 

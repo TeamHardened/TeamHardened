@@ -25,12 +25,12 @@
       ansible.builtin.apt:
         update_cache: true
         cache_valid_time: 3600
-      when: ansible_os_family == 'Debian'
+      when: ansible_facts.os_family == 'Debian'
 
     - name: Refresh dnf metadata (RHEL family)
       ansible.builtin.dnf:
         update_cache: true
-      when: ansible_os_family == 'RedHat'
+      when: ansible_facts.os_family == 'RedHat'
 
     - name: Install test helpers
       ansible.builtin.package:
@@ -44,7 +44,7 @@
       ansible.builtin.dnf:
         name: epel-release
         state: present
-      when: ansible_os_family == 'RedHat'
+      when: ansible_facts.os_family == 'RedHat'
 
     - name: Install UFW
       ansible.builtin.package:
@@ -55,13 +55,13 @@
       ansible.builtin.apt:
         name: psad
         state: present
-      when: ansible_os_family == 'Debian'
+      when: ansible_facts.os_family == 'Debian'
 
     - name: Install the legacy fail2ban meta-package (Rocky — upgrade path)
       ansible.builtin.dnf:
         name: fail2ban
         state: present
-      when: ansible_os_family == 'RedHat'
+      when: ansible_facts.os_family == 'RedHat'
 
     # Same first step as the firewall role. EPEL's ufw ships ENABLED=yes in
     # ufw.conf although nothing is loaded, so rule changes fail with
@@ -84,7 +84,7 @@
 
     - name: Create the authentication log fail2ban watches
       ansible.builtin.file:
-        path: "{{ '/var/log/auth.log' if ansible_os_family == 'Debian' else '/var/log/secure' }}"
+        path: "{{ '/var/log/auth.log' if ansible_facts.os_family == 'Debian' else '/var/log/secure' }}"
         state: touch
         owner: root
         group: root
@@ -99,4 +99,4 @@
         iptables -N PSAD_BLOCK_INPUT 2>/dev/null || true
         iptables -C INPUT -j PSAD_BLOCK_INPUT 2>/dev/null || iptables -I INPUT -j PSAD_BLOCK_INPUT
       changed_when: true
-      when: ansible_os_family == 'Debian'
+      when: ansible_facts.os_family == 'Debian'

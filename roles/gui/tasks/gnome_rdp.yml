@@ -175,7 +175,7 @@
   ansible.builtin.command: restorecon -RFv {{ gui_grd_home }}
   register: gui_grd_restorecon
   changed_when: gui_grd_restorecon.stdout | length > 0
-  when: ansible_selinux.status | default('disabled') == 'enabled'
+  when: ansible_facts.selinux.status | default('disabled') == 'enabled'
 
 # -----------------------------------------------------------------------------
 # SELinux port label (only for a non-standard gui_rdp_port)
@@ -186,7 +186,7 @@
 
 - name: Allow gnome-remote-desktop to bind the non-standard RDP port (SELinux)
   when:
-    - ansible_selinux.status | default('disabled') == 'enabled'
+    - ansible_facts.selinux.status | default('disabled') == 'enabled'
     - (gui_rdp_port | int) < gui_grd_selinux_port_range[0] or (gui_rdp_port | int) > gui_grd_selinux_port_range[1]
   block:
     - name: Install the SELinux management tools for port labelling
@@ -371,7 +371,7 @@
 - name: Warn about RDP channel toggles gnome-remote-desktop cannot enforce
   ansible.builtin.debug:
     msg: >-
-      ⚠️  NOTE: on {{ ansible_distribution }} {{ ansible_distribution_major_version }}
+      ⚠️  NOTE: on {{ ansible_facts.distribution }} {{ ansible_facts.distribution_major_version }}
       gnome-remote-desktop cannot switch off
       {{ _unenforced | join(' or ') }} on the server; it is available whenever
       the RDP client requests it. Turn it off in the client instead (see

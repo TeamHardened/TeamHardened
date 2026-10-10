@@ -28,7 +28,7 @@
   ansible.builtin.apt:
     name: "{{ base_unattended_package }}"
     state: present
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 # 20auto-upgrades sets two APT::Periodic switches that activate the mechanism:
 #   Update-Package-Lists "1" — run `apt-get update` daily to refresh the index
@@ -45,7 +45,7 @@
     owner: root
     group: root
     mode: "0644"
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 - name: Configure unattended-upgrades policy (Debian/Ubuntu)
   ansible.builtin.template:
@@ -54,7 +54,7 @@
     owner: root
     group: root
     mode: "0644"
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 - name: Enable and start unattended-upgrades service (Debian/Ubuntu)
   ansible.builtin.systemd:
@@ -62,7 +62,7 @@
     state: started
     enabled: true
     daemon_reload: true
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 # --- RHEL / Rocky / AlmaLinux ------------------------------------------------
 
@@ -70,7 +70,7 @@
   ansible.builtin.dnf:
     name: "{{ base_auto_upgrade_package }}"
     state: present
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 - name: Configure dnf-automatic policy (RHEL/Rocky/AlmaLinux)
   ansible.builtin.template:
@@ -79,7 +79,7 @@
     owner: root
     group: root
     mode: "0644"
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 - name: Enable and start dnf-automatic-install timer (RHEL/Rocky/AlmaLinux)
   ansible.builtin.systemd:
@@ -87,7 +87,7 @@
     state: started
     enabled: true
     daemon_reload: true
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 # --- openSUSE Leap ------------------------------------------------------------
 
@@ -124,7 +124,7 @@
     owner: root
     group: root
     mode: "0750"
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
 
 - name: Create systemd service for zypper security updates (openSUSE)
   ansible.builtin.copy:
@@ -143,7 +143,7 @@
     owner: root
     group: root
     mode: "0644"
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
   notify: Reload systemd daemon
 
 - name: Create systemd timer for zypper security updates (openSUSE)
@@ -166,7 +166,7 @@
     owner: root
     group: root
     mode: "0644"
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
   notify: Reload systemd daemon
 
 - name: Enable and start zypper-security-update timer (openSUSE)
@@ -175,4 +175,4 @@
     state: started
     enabled: true
     daemon_reload: true
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'

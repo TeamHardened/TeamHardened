@@ -44,7 +44,7 @@
     name: rsyslog
     state: absent
     purge: true
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 # RHEL: rpm deletes rsyslog's unmodified config files on removal; a locally
 # modified one is kept as *.rpmsave, which logrotate ignores.
@@ -52,7 +52,7 @@
   ansible.builtin.package:
     name: rsyslog
     state: absent
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 # Mask the rsyslog unit so that installing a package that declares rsyslog as
 # a dependency cannot silently re-enable it. Masking survives package upgrades.

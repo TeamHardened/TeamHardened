@@ -21,12 +21,12 @@
       ansible.builtin.apt:
         update_cache: true
         cache_valid_time: 3600
-      when: ansible_os_family == 'Debian'
+      when: ansible_facts.os_family == 'Debian'
 
     - name: Refresh dnf metadata (RHEL family)
       ansible.builtin.dnf:
         update_cache: true
-      when: ansible_os_family == 'RedHat'
+      when: ansible_facts.os_family == 'RedHat'
 
     # See molecule/firewall/prepare.yml: on hosts whose module tree is not
     # visible in containers (WSL2), load these on the host once.
@@ -92,20 +92,20 @@
         state: present
       environment:
         DEBIAN_FRONTEND: noninteractive
-      when: ansible_os_family == 'Debian'
+      when: ansible_facts.os_family == 'Debian'
 
     # The base role installs it (vendor package holds use dnf versionlock).
     - name: Install the dnf versionlock plugin (Rocky)
       ansible.builtin.dnf:
         name: python3-dnf-plugin-versionlock
         state: present
-      when: ansible_os_family == 'RedHat'
+      when: ansible_facts.os_family == 'RedHat'
 
     - name: Install iptables-nft-services the way earlier versions did (Rocky — upgrade path)
       ansible.builtin.dnf:
         name: iptables-nft-services
         state: present
-      when: ansible_os_family == 'RedHat'
+      when: ansible_facts.os_family == 'RedHat'
 
     # What the old role's `service iptables save` left behind: a snapshot of
     # the live ruleset (here: empty, ACCEPT) that iptables.service restores.
@@ -119,11 +119,11 @@
           :FORWARD ACCEPT [0:0]
           :OUTPUT ACCEPT [0:0]
           COMMIT
-      when: ansible_os_family == 'RedHat'
+      when: ansible_facts.os_family == 'RedHat'
 
     - name: Enable and start iptables.service (Rocky — so its stop action would flush)
       ansible.builtin.systemd:
         name: iptables
         state: started
         enabled: true
-      when: ansible_os_family == 'RedHat'
+      when: ansible_facts.os_family == 'RedHat'

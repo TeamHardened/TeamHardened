@@ -74,7 +74,7 @@ account required    pam_nologin.so
 
 # Standard account validity checks: expiry date, account locked status, etc.
 # Uses the OS-appropriate include file for Debian/Ubuntu vs RHEL/SUSE.
-{% if ansible_os_family == 'Debian' %}
+{% if ansible_facts.os_family == 'Debian' %}
 @include common-account
 {% else %}
 account include     system-auth
@@ -90,7 +90,7 @@ session required    pam_limits.so
 session required    pam_env.so
 
 # Session modules: mount user namespaces, run session scripts, etc.
-{% if ansible_os_family == 'Debian' %}
+{% if ansible_facts.os_family == 'Debian' %}
 @include common-session
 {% else %}
 session include     system-auth

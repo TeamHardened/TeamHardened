@@ -15,12 +15,12 @@
       ansible.builtin.apt:
         update_cache: true
         cache_valid_time: 3600
-      when: ansible_os_family == 'Debian'
+      when: ansible_facts.os_family == 'Debian'
 
     - name: Refresh dnf metadata (RHEL family)
       ansible.builtin.dnf:
         update_cache: true
-      when: ansible_os_family == 'RedHat'
+      when: ansible_facts.os_family == 'RedHat'
 
     # ufw initialises both iptables and ip6tables filter tables. The test
     # containers share the host kernel, so the ip6table_filter module must be

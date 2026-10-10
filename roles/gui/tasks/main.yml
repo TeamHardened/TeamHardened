@@ -24,7 +24,7 @@
 # =============================================================================
 
 - name: Load OS-family-specific variables
-  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
 # When the GUI is disabled, remove all packages and configuration this role
 # may have previously deployed. Safe to run on servers where the GUI was never
@@ -43,8 +43,8 @@
   ansible.builtin.debug:
     msg: >-
       ⚠️  WARNING: gui_enabled is true, but no supported desktop and remote
-      access stack is packaged for {{ ansible_distribution }}
-      {{ ansible_distribution_version }}. The gui role has been skipped. Set
+      access stack is packaged for {{ ansible_facts.distribution }}
+      {{ ansible_facts.distribution_version }}. The gui role has been skipped. Set
       gui_enabled: false to silence this warning.
   when:
     - gui_enabled | bool
@@ -105,7 +105,7 @@
       - gui_remote_access == 'xrdp'
     fail_msg: >-
       gui_remote_access: {{ gui_remote_access }} is not available on
-      {{ ansible_distribution }} {{ ansible_distribution_major_version }}:
+      {{ ansible_facts.distribution }} {{ ansible_facts.distribution_major_version }}:
       {{ _reasons[gui_remote_access] | default('unknown method.') }}
       Set gui_remote_access: xrdp — on this distribution it selects RDP served
       by gnome-remote-desktop through the GDM login screen (see
@@ -131,8 +131,8 @@
       - vault_gui_rdp_password is not search('[\r\n]')
       - "'REPLACE' not in vault_gui_rdp_password"
     fail_msg: >-
-      gui_enabled is true on {{ ansible_distribution }}
-      {{ ansible_distribution_major_version }}, which needs RDP gateway
+      gui_enabled is true on {{ ansible_facts.distribution }}
+      {{ ansible_facts.distribution_major_version }}, which needs RDP gateway
       credentials: set vault_gui_rdp_username (no spaces or colons) and
       vault_gui_rdp_password (at least 16 characters, no line breaks, not the
       placeholder) in vault/secrets.yml — see vault/secrets.yml.example .
@@ -193,7 +193,7 @@
     post_install_msg: >-
       {%- if gui_remote_access == 'xrdp' -%}
         GUI installed. Connect via RDP:
-        - Via Tailscale (recommended): rdp://{{ ansible_default_ipv4.address }}:{{ gui_rdp_port }}
+        - Via Tailscale (recommended): rdp://{{ ansible_facts.default_ipv4.address }}:{{ gui_rdp_port }}
           (use the Tailscale IP — run `tailscale ip` on the server)
         - Via SSH tunnel: ssh -L {{ gui_rdp_port }}:localhost:{{ gui_rdp_port }} <user>@<server>, then rdp://localhost:{{ gui_rdp_port }}
         REMINDER: Re-initialise the AIDE baseline after enabling the GUI role:

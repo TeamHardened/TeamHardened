@@ -97,7 +97,7 @@ Refer to [Falco's rule authoring guide 🡽](https://falco.org/docs/rules/append
 
 ```bash
 sudo systemctl disable --now falco-modern-bpf
-sudo apt remove falco && sudo rm /etc/apt/sources.list.d/falco.list  # Debian/Ubuntu
+sudo apt remove falco && sudo rm /etc/apt/sources.list.d/falco.sources # Debian/Ubuntu
 sudo dnf remove falco && sudo rm /etc/yum.repos.d/falcosecurity.repo # RHEL
 ```
 

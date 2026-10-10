@@ -23,13 +23,13 @@
       - curl
       - gpg
     state: present
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 - name: Install gpg prerequisite (RHEL/Rocky/AlmaLinux)
   ansible.builtin.dnf:
     name: gnupg2
     state: present
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
   # gpg reads the downloaded key's fingerprint below. It ships with the base
   # system on RHEL; listed explicitly for reproducibility.
 
@@ -100,7 +100,7 @@
     fail_msg: >-
       SECURITY CHECK FAILED: the key downloaded from {{ crowdsec_gpg_url }}
       has primary key fingerprint(s) {{ _crowdsec_gpg_primary_fprs.stdout_lines }},
-      but roles/crowdsec/vars/{{ ansible_os_family }}.yml pins
+      but roles/crowdsec/vars/{{ ansible_facts.os_family }}.yml pins
       {{ crowdsec_gpg_fingerprints }}. Nothing has been installed from this
       repository. Either CrowdSec rotated its signing key, or the download was
       tampered with — trusting a substituted key would let an attacker
@@ -117,7 +117,7 @@
     cmd: gpg --batch --yes --dearmor --output {{ crowdsec_gpg_staging_path }} {{ crowdsec_gpg_download_path }}
   changed_when: false
   when:
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
     - _crowdsec_gpg_primary_fprs is not skipped
   # The key is served ASCII-armored; apt's signed-by= expects binary (.gpg)
   # format. --dearmor only converts the format of the verified file. The
@@ -133,20 +133,25 @@
     group: root
     mode: "0644"
   when:
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
     - _crowdsec_gpg_primary_fprs is not skipped
   # Copying (rather than `creates:`) replaces a keyring left by an older,
   # unverified run if it differs from the verified key.
 
+# Writes /etc/apt/sources.list.d/crowdsec.sources (deb822), removes the
+# crowdsec.list written by older runs, and refreshes the apt index when the
+# entry changes. Its Signed-By: field binds this repository to the key above.
 - name: Add CrowdSec apt repository (Debian/Ubuntu)
-  ansible.builtin.apt_repository:
-    repo: "{{ crowdsec_repo_line }}"
-    filename: crowdsec
-    state: present
-    update_cache: true
-  when: ansible_os_family == 'Debian'
-  # apt_repository writes /etc/apt/sources.list.d/crowdsec.list and runs
-  # apt-get update automatically when the repo entry changes.
+  ansible.builtin.import_role:
+    name: base
+    tasks_from: apt_vendor_repo.yml
+  vars:
+    base_apt_repo_name: crowdsec
+    base_apt_repo_uris: "{{ crowdsec_repo_uri }}"
+    base_apt_repo_suites: ["{{ crowdsec_repo_suite }}"]
+    base_apt_repo_components: "{{ crowdsec_repo_components }}"
+    base_apt_repo_signed_by: "{{ crowdsec_gpg_path }}"
+  when: ansible_facts.os_family == 'Debian'
 
 # -----------------------------------------------------------------------------
 # RHEL / Rocky Linux / AlmaLinux
@@ -161,7 +166,7 @@
     group: root
     mode: "0644"
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - _crowdsec_gpg_primary_fprs is not skipped
   # The repository's gpgkey= points at this LOCAL verified file. A gpgkey= URL
   # would let dnf fetch and auto-import whatever key the URL serves the first
@@ -173,7 +178,7 @@
     fingerprint: "{{ crowdsec_gpg_fingerprints }}"
     state: present
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - _crowdsec_gpg_primary_fprs is not skipped
   # dnf and zypper trust keys in the RPM database. rpm_key's fingerprint:
   # parameter re-checks the key natively before importing (defence in depth)
@@ -195,7 +200,7 @@
     owner: root
     group: root
     mode: "0644"
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 - name: Read primary key fingerprints of the downloaded CrowdSec RPM archive key (RHEL/Rocky/AlmaLinux)
   ansible.builtin.shell: |
@@ -206,7 +211,7 @@
     executable: /bin/bash
   register: _crowdsec_rpm_gpg_primary_fprs
   changed_when: false
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
   # Same parsing as for the packagecloud key above: primary keys only.
 
 - name: Verify CrowdSec RPM archive key matches the pinned fingerprint (RHEL/Rocky/AlmaLinux)
@@ -237,7 +242,7 @@
     group: root
     mode: "0644"
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - _crowdsec_rpm_gpg_primary_fprs is not skipped
 
 - name: Import verified CrowdSec RPM archive key into the RPM database (RHEL/Rocky/AlmaLinux)
@@ -246,7 +251,7 @@
     fingerprint: "{{ crowdsec_rpm_gpg_fingerprints }}"
     state: present
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - _crowdsec_rpm_gpg_primary_fprs is not skipped
 
 - name: Add CrowdSec DNF repository (RHEL/Rocky/AlmaLinux)
@@ -261,7 +266,7 @@
     repo_gpgcheck: false
     sslverify: true
     enabled: true
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
   # gpgkey lists the two locally verified key files (packagecloud key and
   # CrowdSec RPM archive key, as packagecloud's own rpm_any .repo file does, minus
   # the expired third key), never a URL.

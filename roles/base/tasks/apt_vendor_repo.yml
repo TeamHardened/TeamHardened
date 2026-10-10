@@ -1,0 +1,86 @@
+---
+# =============================================================================
+# apt_vendor_repo.yml — add one vendor APT repository as a deb822 .sources
+# file, bound to a keyring the calling role has ALREADY verified.
+#
+# Shared by every role that adds a vendor repository on Debian/Ubuntu
+# (docker, tailscale, crowdsec, falco, cloudflared, wazuh_agent, sbom_scan):
+#
+#   - name: Add Docker apt repository (Debian/Ubuntu)
+#     ansible.builtin.import_role:
+#       name: base
+#       tasks_from: apt_vendor_repo.yml
+#     vars:
+#       base_apt_repo_name: docker                     # → sources.list.d/docker.sources
+#       base_apt_repo_uris: "{{ docker_repo_url }}"
+#       base_apt_repo_suites: ["{{ ansible_facts.distribution_release }}"]
+#       base_apt_repo_components: [stable]
+#       base_apt_repo_signed_by: "{{ docker_gpg_path }}"   # verified keyring FILE
+#       # Optional — restrict to these architectures (default: all apt knows):
+#       # base_apt_repo_architectures: [amd64]
+#     when: ansible_facts.os_family == 'Debian'
+#
+# Why deb822 (.sources) instead of a one-line .list entry:
+#   ansible.builtin.apt_repository (which wrote .list files) is removed in
+#   ansible-core 2.25. deb822 is also the format Debian 13 and Ubuntu 24.04+
+#   use for their own sources (debian.sources / ubuntu.sources), and apt
+#   reads both formats side by side.
+#
+# Why signed_by must be the PATH of the verified keyring:
+#   deb822_repository can download a key itself when signed_by is a URL. That
+#   would install whatever the vendor's server (or anyone who can tamper with
+#   it) serves, skipping the fingerprint check the calling role performs. The
+#   callers therefore pass the keyring file they installed AFTER verifying
+#   its fingerprint; the module only writes "Signed-By: <path>", so apt
+#   accepts packages from this repository only when signed by that key — and
+#   that key is trusted for this repository only.
+#
+# import_role (static) rather than include_role: the imported tasks inherit
+# the calling role's tags and when: conditions, so `--tags docker` runs them.
+# =============================================================================
+
+# deb822_repository is written in Python and parses .sources files with the
+# python3-debian library (Debian's own parser). base_essential_packages
+# installs it; this task also covers a `--tags <role>` run on a host that was
+# provisioned before the library was added to that list.
+- name: Install python3-debian for deb822 repository management
+  ansible.builtin.apt:
+    name: python3-debian
+    state: present
+  # check_mode: false — the deb822_repository module needs this library even to
+  # *simulate* its change, so without it a `--check` dry run fails on any host
+  # that has not had one real run. Installing a parsing library from the
+  # distribution's own signed repository is harmless and makes dry runs work.
+  check_mode: false
+
+- name: Add vendor apt repository as a deb822 .sources file for {{ base_apt_repo_name }}
+  ansible.builtin.deb822_repository:
+    name: "{{ base_apt_repo_name }}"
+    types: [deb]
+    uris: "{{ base_apt_repo_uris }}"
+    suites: "{{ base_apt_repo_suites }}"
+    components: "{{ base_apt_repo_components }}"
+    architectures: "{{ base_apt_repo_architectures | default(omit) }}"
+    signed_by: "{{ base_apt_repo_signed_by }}"
+    state: present
+  register: _base_apt_repo_sources
+
+# Before this playbook moved to deb822, the same repository was written to a
+# one-line /etc/apt/sources.list.d/<name>.list file. Leaving it in place would
+# define the repository twice, and apt warns ("Target Packages ... is
+# configured multiple times") on every update — or refuses to run when the
+# two entries disagree on Signed-By. Removing the old file is a no-op on new
+# hosts.
+- name: Remove legacy one-line .list entry for {{ base_apt_repo_name }}
+  ansible.builtin.file:
+    path: "/etc/apt/sources.list.d/{{ base_apt_repo_name }}.list"
+    state: absent
+  register: _base_apt_repo_legacy
+
+# deb822_repository does not refresh the package index (apt_repository did,
+# via update_cache). Without this, the package install that follows would not
+# find the vendor's packages on the first run.
+- name: Refresh apt package index after repository change for {{ base_apt_repo_name }}
+  ansible.builtin.apt:
+    update_cache: true
+  when: _base_apt_repo_sources is changed or _base_apt_repo_legacy is changed

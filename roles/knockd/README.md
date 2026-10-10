@@ -41,7 +41,7 @@ Consider using **Tailscale** (`tailscale_enabled: true`) as a higher-assurance a
 |---|---|---|
 | `port_knocking_seq_timeout` | `15` | Seconds to complete the sequence. All three ports must be knocked within this window. |
 | `port_knocking_autoclose_seconds` | `30` | Seconds before the per-IP UFW rule is automatically revoked. Set to `0` to disable auto-close (requires manual reverse knock to close). |
-| `port_knocking_interface` | `""` | Network interface to monitor. Empty string auto-detects from `ansible_default_ipv4.interface`. Override for multi-homed servers. |
+| `port_knocking_interface` | `""` | Network interface to monitor. Empty string auto-detects from `ansible_facts.default_ipv4.interface`. Override for multi-homed servers. |
 
 ## Choosing a sequence
 

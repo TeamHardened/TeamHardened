@@ -63,6 +63,11 @@ provisioner:
         ansible_python_interpreter: /usr/bin/python3
   env:
     ANSIBLE_FORCE_COLOR: "1"
+    # Molecule runs ansible-playbook with its own generated config, not the
+    # project's ansible.cfg, so fact injection is switched off here too: a
+    # top-level fact variable (ansible_os_family) left anywhere fails the
+    # scenario instead of breaking in ansible-core 2.24.
+    ANSIBLE_INJECT_FACT_VARS: "False"
 
 verifier:
   name: ansible

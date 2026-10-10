@@ -35,10 +35,10 @@
 # (ci/check-no-end-host.sh).
 
 # Load package names, config paths, and availability flags that differ between
-# distributions. The variable file names match ansible_os_family values:
+# distributions. The variable file names match ansible_facts.os_family values:
 # Debian (covers both Debian and Ubuntu), RedHat, Suse.
 - name: Load OS-family-specific variables
-  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
 # fail2ban is available on all four target distributions and should always
 # be enabled when ids_enabled is true. It is the first line of defence
@@ -77,11 +77,11 @@
   ansible.builtin.debug:
     msg: >-
       ⚠️  WARNING: suricata_enabled is true, but Suricata is not available in
-      the standard package repositories for {{ ansible_distribution }}
-      {{ ansible_distribution_version }}. The Suricata tasks have been
+      the standard package repositories for {{ ansible_facts.distribution }}
+      {{ ansible_facts.distribution_version }}. The Suricata tasks have been
       skipped and this host has no network intrusion detection. To add it
       manually, install Suricata from a repository you trust, set
-      ids_suricata_available: true in roles/ids/vars/{{ ansible_os_family }}.yml
+      ids_suricata_available: true in roles/ids/vars/{{ ansible_facts.os_family }}.yml
       and re-run the playbook with --tags ids.
   when:
     - suricata_enabled | bool
@@ -104,10 +104,10 @@
   ansible.builtin.debug:
     msg: >-
       Samhain is not available in the standard package repositories for
-      {{ ansible_distribution }} {{ ansible_distribution_version }}.
+      {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}.
       The samhain tasks have been skipped. To enable Samhain manually:
         1. Download and build from source: https://la-samhna.de/samhain/
-        2. Set ids_samhain_available: true in roles/ids/vars/{{ ansible_os_family }}.yml.
+        2. Set ids_samhain_available: true in roles/ids/vars/{{ ansible_facts.os_family }}.yml.
         3. Re-run the playbook with --tags ids.
   when:
     - samhain_enabled | bool

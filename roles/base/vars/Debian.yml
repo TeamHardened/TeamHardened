@@ -36,6 +36,8 @@ base_essential_packages:
   - libpam-pwquality # PAM password quality enforcement module
   - acl # setfacl / getfacl for filesystem ACLs
   - apt-transport-https
+  - python3-debian # deb822 parser that Ansible's deb822_repository module needs
+                   # to write the vendor repositories' .sources files
 
 base_disable_services:
   - avahi-daemon # mDNS/DNS-SD discovery: unnecessary on a server, leaks

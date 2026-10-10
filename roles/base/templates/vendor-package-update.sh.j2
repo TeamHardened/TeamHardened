@@ -44,7 +44,7 @@ umask 027
 
 # --- Settings rendered by Ansible --------------------------------------------
 POLICY="{{ vendor_packages_update_policy | default('auto') }}"
-PKG_FAMILY="{{ ansible_os_family }}"
+PKG_FAMILY="{{ ansible_facts.os_family }}"
 HOST_FQDN="{{ server_hostname }}"
 MAIL_FROM="{{ from_email }}"
 # Empty when no admin has alert_level: all. "root" is then redirected to the

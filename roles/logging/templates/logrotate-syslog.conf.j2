@@ -25,7 +25,7 @@
 # as they are and nothing grows.
 #
 # Package updates: see logging_syslog_logrotate_file in
-# roles/logging/vars/{{ ansible_os_family }}.yml — an update never silently
+# roles/logging/vars/{{ ansible_facts.os_family }}.yml — an update never silently
 # brings back the short distro retention, and every playbook run re-applies
 # this file.
 

@@ -25,7 +25,9 @@ The playbook is designed to provision any of the following distributions:
 
 **Release check:** `playbook.yml` pre_tasks ("Verify supported distribution") fail on any release not in this table, with upgrade/rebuild instructions, unless `allow_unsupported_distro: true` (`group_vars/all/advanced.yml`) downgrades it to a warning. When adding or dropping a release, update this table, the README table, that check's `_supported_releases` map, and the Molecule platforms together.
 
-**MAC strategy:** Roles detect the target OS family and apply SELinux hardening (RHEL/SUSE) or AppArmor hardening (Debian/Ubuntu) accordingly. No role should hardcode a specific MAC system. Use `ansible_os_family` and `ansible_distribution` facts to branch where behavior differs between families.
+**MAC strategy:** Roles detect the target OS family and apply SELinux hardening (RHEL/SUSE) or AppArmor hardening (Debian/Ubuntu) accordingly. No role should hardcode a specific MAC system. Use the `ansible_facts.os_family` and `ansible_facts.distribution` facts to branch where behavior differs between families.
+
+**Facts:** Always read gathered facts through `ansible_facts` (`ansible_facts.os_family`, `ansible_facts.distribution_version`, `ansible_facts.default_ipv4`, `ansible_facts.env`, …), never the top-level `ansible_os_family`-style variables, which ansible-core 2.24 stops injecting. `ansible.cfg` sets `inject_facts_as_vars = False` (and every Molecule scenario sets `ANSIBLE_INJECT_FACT_VARS: "False"`), so a stray top-level fact fails as an undefined variable. Connection and magic variables (`ansible_host`, `ansible_port`, `ansible_user`, `ansible_check_mode`, `ansible_play_hosts`, …) are not facts and keep their names.
 
 ## Commands
 

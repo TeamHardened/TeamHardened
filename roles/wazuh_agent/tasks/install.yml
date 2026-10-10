@@ -20,13 +20,13 @@
       - curl
       - gpg
     state: present
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 - name: Install gpg prerequisite (RHEL/Rocky/AlmaLinux)
   ansible.builtin.dnf:
     name: gnupg2
     state: present
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
   # gpg reads the downloaded key's fingerprint below. It ships with the base
   # system on RHEL; listed explicitly for reproducibility.
 
@@ -97,7 +97,7 @@
     fail_msg: >-
       SECURITY CHECK FAILED: the key downloaded from {{ wazuh_agent_wazuh_gpg_url }}
       has primary key fingerprint(s) {{ _wazuh_agent_wazuh_gpg_primary_fprs.stdout_lines }},
-      but roles/wazuh_agent/vars/{{ ansible_os_family }}.yml pins
+      but roles/wazuh_agent/vars/{{ ansible_facts.os_family }}.yml pins
       {{ wazuh_agent_wazuh_gpg_fingerprints }}. Nothing has been installed from this
       repository. Either Wazuh rotated its signing key, or the download was
       tampered with — trusting a substituted key would let an attacker
@@ -114,7 +114,7 @@
     cmd: gpg --batch --yes --dearmor --output {{ wazuh_agent_wazuh_gpg_staging_path }} {{ wazuh_agent_wazuh_gpg_download_path }}
   changed_when: false
   when:
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
     - _wazuh_agent_wazuh_gpg_primary_fprs is not skipped
   # The key is served ASCII-armored; apt's signed-by= expects binary (.gpg)
   # format. --dearmor only converts the format of the verified file. The
@@ -130,18 +130,25 @@
     group: root
     mode: "0644"
   when:
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
     - _wazuh_agent_wazuh_gpg_primary_fprs is not skipped
   # Copying (rather than `creates:`) replaces a keyring left by an older,
   # unverified run if it differs from the verified key.
 
+# Writes /etc/apt/sources.list.d/wazuh.sources (deb822), removes the
+# wazuh.list written by older runs, and refreshes the apt index when the
+# entry changes. Its Signed-By: field binds this repository to the key above.
 - name: Add Wazuh apt repository (Debian/Ubuntu)
-  ansible.builtin.apt_repository:
-    repo: "{{ wazuh_agent_wazuh_repo_line }}"
-    filename: wazuh
-    state: present
-    update_cache: true
-  when: ansible_os_family == 'Debian'
+  ansible.builtin.import_role:
+    name: base
+    tasks_from: apt_vendor_repo.yml
+  vars:
+    base_apt_repo_name: wazuh
+    base_apt_repo_uris: "{{ wazuh_agent_wazuh_repo_uri }}"
+    base_apt_repo_suites: ["{{ wazuh_agent_wazuh_repo_suite }}"]
+    base_apt_repo_components: "{{ wazuh_agent_wazuh_repo_components }}"
+    base_apt_repo_signed_by: "{{ wazuh_agent_wazuh_gpg_path }}"
+  when: ansible_facts.os_family == 'Debian'
 
 # -----------------------------------------------------------------------------
 # RHEL / Rocky Linux / AlmaLinux
@@ -156,7 +163,7 @@
     group: root
     mode: "0644"
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - _wazuh_agent_wazuh_gpg_primary_fprs is not skipped
   # The repository's gpgkey= points at this LOCAL verified file. A gpgkey= URL
   # would let dnf fetch and auto-import whatever key the URL serves the first
@@ -168,7 +175,7 @@
     fingerprint: "{{ wazuh_agent_wazuh_gpg_fingerprints }}"
     state: present
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - _wazuh_agent_wazuh_gpg_primary_fprs is not skipped
   # dnf and zypper trust keys in the RPM database. rpm_key's fingerprint:
   # parameter re-checks the key natively before importing (defence in depth)
@@ -183,7 +190,7 @@
     gpgkey: "file://{{ wazuh_agent_wazuh_gpg_path }}"
     repo_gpgcheck: false
     enabled: true
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
   # gpgcheck: true — dnf refuses packages not signed by the verified key.
   # gpgkey points at the locally verified key file, never a URL.
 

@@ -50,7 +50,7 @@
     state: absent
     purge: true # remove package config files from /etc alongside binaries
     autoremove: true # remove dependencies no longer needed by any other package
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 # Rocky/AlmaLinux 10: GNOME + gnome-remote-desktop (see gnome_rdp.yml).
 - name: Remove GNOME remote login (Rocky/AlmaLinux 10)
@@ -65,7 +65,7 @@
          + [gui_display_manager_package] }}
     state: absent
     clean_deps: true # remove dependencies no longer needed by any other package
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
 
 # Remove configuration files deployed by this role's templates.
 - name: Remove xrdp configuration files
@@ -85,7 +85,7 @@
     state: absent
   loop: "{{ gui_apparmor_profiles }}"
   when:
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
     - gui_apparmor_profiles is defined
 
 # Remove fail2ban jail for remote access brute-force protection.
@@ -121,7 +121,7 @@
     path: "{{ _aide_db_path }}"
   register: _gui_remove_aide_db
   vars:
-    _aide_db_path: "{{ '/var/lib/aide/aide.db.gz' if ansible_os_family == 'RedHat' else '/var/lib/aide/aide.db' }}"
+    _aide_db_path: "{{ '/var/lib/aide/aide.db.gz' if ansible_facts.os_family == 'RedHat' else '/var/lib/aide/aide.db' }}"
   when:
     - aide_enabled | bool
     - scanning_enabled | bool
@@ -129,7 +129,7 @@
 - name: Re-initialise AIDE baseline (may take several minutes)
   ansible.builtin.command: "{{ _aide_init_cmd }}"
   vars:
-    _aide_init_cmd: "{{ 'aideinit --yes' if ansible_os_family == 'Debian' else 'aide --init' }}"
+    _aide_init_cmd: "{{ 'aideinit --yes' if ansible_facts.os_family == 'Debian' else 'aide --init' }}"
   when:
     - aide_enabled | bool
     - scanning_enabled | bool
@@ -143,12 +143,12 @@
 - name: Activate new AIDE database (non-Debian)
   ansible.builtin.command: "mv {{ _aide_db_new_path }} {{ _aide_db_path }}"
   vars:
-    _aide_db_path: "{{ '/var/lib/aide/aide.db.gz' if ansible_os_family == 'RedHat' else '/var/lib/aide/aide.db' }}"
-    _aide_db_new_path: "{{ '/var/lib/aide/aide.db.new.gz' if ansible_os_family == 'RedHat' else '/var/lib/aide/aide.db.new' }}"
+    _aide_db_path: "{{ '/var/lib/aide/aide.db.gz' if ansible_facts.os_family == 'RedHat' else '/var/lib/aide/aide.db' }}"
+    _aide_db_new_path: "{{ '/var/lib/aide/aide.db.new.gz' if ansible_facts.os_family == 'RedHat' else '/var/lib/aide/aide.db.new' }}"
   when:
     - aide_enabled | bool
     - scanning_enabled | bool
     - _gui_remove_aide_db.stat.exists
-    - ansible_os_family != 'Debian'
+    - ansible_facts.os_family != 'Debian'
   changed_when: true
   failed_when: false

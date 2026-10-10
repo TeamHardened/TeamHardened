@@ -31,7 +31,7 @@
 # (ci/check-no-end-host.sh).
 
 - name: Load OS-family-specific variables
-  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
 - name: Install trivy
   ansible.builtin.include_tasks: install.yml

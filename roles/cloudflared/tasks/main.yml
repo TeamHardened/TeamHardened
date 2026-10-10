@@ -129,7 +129,7 @@
       ansible.builtin.file:
         path: /usr/local/bin/cloudflared
         state: absent
-      when: ansible_os_family == 'Suse'
+      when: ansible_facts.os_family == 'Suse'
       # On openSUSE the binary was installed manually by get_url; the package
       # module task above is a no-op. We remove the binary explicitly here.
 
@@ -159,10 +159,10 @@
     # Each vars/ file defines the package name, service name, and repository
     # URLs appropriate for that distribution family. Loading them here keeps
     # the install and configure tasks clean of if/when blocks for every distro.
-    # ansible_os_family values: Debian, RedHat, Suse
+    # ansible_facts.os_family values: Debian, RedHat, Suse
     # -------------------------------------------------------------------------
     - name: Load OS-family-specific variables
-      ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+      ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
     # -------------------------------------------------------------------------
     # Install cloudflared

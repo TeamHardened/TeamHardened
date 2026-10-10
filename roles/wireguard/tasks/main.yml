@@ -47,7 +47,7 @@
   # quiet: true suppresses the "ok" line on success — only failures are shown.
 
 - name: Load OS-family-specific variables
-  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
 # =============================================================================
 # Phase 1 — install tools and generate keypairs on every host

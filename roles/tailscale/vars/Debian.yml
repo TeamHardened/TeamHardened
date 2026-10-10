@@ -3,7 +3,7 @@
 #
 # Tailscale maintains separate repos per distribution and release codename
 # (e.g. debian/trixie, ubuntu/resolute). The GPG key and repo URL are
-# constructed from ansible_distribution and ansible_distribution_release
+# constructed from ansible_facts.distribution and ansible_facts.distribution_release
 # facts so a single vars file covers all Debian-family targets.
 
 # Tailscale's GPG key in binary (.gpg) format.
@@ -12,7 +12,7 @@
 # Tailscale apt repository; without it, apt will reject repository metadata
 # with a "NO_PUBKEY" error.
 tailscale_gpg_url: >-
-  https://pkgs.tailscale.com/stable/{{ ansible_distribution | lower }}/{{ ansible_distribution_release }}.noarmor.gpg
+  https://pkgs.tailscale.com/stable/{{ ansible_facts.distribution | lower }}/{{ ansible_facts.distribution_release }}.noarmor.gpg
 
 # Expected fingerprint of the PRIMARY key in the file at tailscale_gpg_url.
 # The play fails before the repository is added if the downloaded key does
@@ -35,18 +35,18 @@ tailscale_gpg_fingerprints:
 tailscale_gpg_download_path: /var/cache/repo-signing-keys/tailscale.gpg
 
 # Where to install the verified GPG key. The /usr/share/keyrings/ directory is the
-# Debian-standard location for third-party repository keys. The signed-by=
-# clause in the apt repo entry references this path so apt enforces that all
+# Debian-standard location for third-party repository keys. The Signed-By:
+# field of the apt .sources entry references this path so apt enforces that all
 # packages from this repo are signed by Tailscale's key.
 tailscale_gpg_path: /usr/share/keyrings/tailscale-archive-keyring.gpg
 
-# APT repo line for /etc/apt/sources.list.d/tailscale.list.
-# ansible_distribution_release (e.g. "trixie", "resolute") selects the
-# correct suite. The signed-by= clause binds the repo to the key above.
-tailscale_repo_line: >-
-  deb [signed-by={{ tailscale_gpg_path }}]
-  https://pkgs.tailscale.com/stable/{{ ansible_distribution | lower }}
-  {{ ansible_distribution_release }} main
+# APT repository written to /etc/apt/sources.list.d/tailscale.sources
+# (deb822 format, see roles/base/tasks/apt_vendor_repo.yml).
+# ansible_facts.distribution_release (e.g. "trixie", "resolute") selects the
+# correct suite. Its Signed-By: field binds the repo to the key above.
+tailscale_repo_uri: "https://pkgs.tailscale.com/stable/{{ ansible_facts.distribution | lower }}"
+tailscale_repo_suite: "{{ ansible_facts.distribution_release }}"
+tailscale_repo_components: [main]
 
 tailscale_package: tailscale
 tailscale_service: tailscaled

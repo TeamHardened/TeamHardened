@@ -41,7 +41,7 @@
     update_cache: false
   when:
     - port_knocking_enabled | bool
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
 
 # EPEL is enabled by the firewall role for RHEL/Rocky/AlmaLinux.
 # EPEL 10 splits the package: 'knock' is only the client (/usr/bin/knock),
@@ -54,7 +54,7 @@
     state: present
   when:
     - port_knocking_enabled | bool
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
 
 # On openSUSE, knockd may require the 'security:tools' OBS repository if it is
 # not present in the standard oss/non-oss channels. If this task fails, add
@@ -67,7 +67,7 @@
     state: present
   when:
     - port_knocking_enabled | bool
-    - ansible_os_family == 'Suse'
+    - ansible_facts.os_family == 'Suse'
 
 - name: Deploy knockd configuration
   ansible.builtin.template:
@@ -93,7 +93,7 @@
   notify: Restart knockd
   when:
     - port_knocking_enabled | bool
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
 
 # ORDER MATTERS — start knockd BEFORE removing the public SSH rules. If the
 # public rule were deleted first and knockd then failed to start (bad interface,

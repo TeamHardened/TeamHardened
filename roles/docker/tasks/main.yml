@@ -3,9 +3,9 @@
 # Role: docker — Docker CE installation, daemon hardening, mode configuration
 #
 # Supported distributions:
-#   Debian 13, Ubuntu 26.04 LTS  (ansible_os_family: Debian)
-#   Rocky Linux 10, AlmaLinux 10 (ansible_os_family: RedHat)
-#   openSUSE Leap 16.0           (ansible_os_family: Suse)
+#   Debian 13, Ubuntu 26.04 LTS  (ansible_facts.os_family: Debian)
+#   Rocky Linux 10, AlmaLinux 10 (ansible_facts.os_family: RedHat)
+#   openSUSE Leap 16.0           (ansible_facts.os_family: Suse)
 #
 # After installing Docker CE (common to all modes), this role delegates to a
 # mode-specific sub-task file controlled by the container_mode variable:
@@ -19,7 +19,7 @@
 # docker_old_packages and docker_from_vendor_repo, plus the repository and
 # signing-key settings where Docker's own repository is used.
 - name: Load OS-family-specific variables
-  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
 # =============================================================================
 # Remove old / conflicting packages
@@ -35,19 +35,19 @@
     name: "{{ docker_old_packages }}"
     state: absent
     purge: true
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 - name: Remove old Docker packages (RHEL/Rocky/AlmaLinux)
   ansible.builtin.dnf:
     name: "{{ docker_old_packages }}"
     state: absent
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 - name: Remove old Docker packages (SUSE/openSUSE)
   community.general.zypper:
     name: "{{ docker_old_packages }}"
     state: absent
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
 
 # =============================================================================
 # Install prerequisites
@@ -61,7 +61,7 @@
       - curl
       - gnupg
     state: present
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 - name: Install Docker prerequisites (RHEL/Rocky/AlmaLinux)
   ansible.builtin.dnf:
@@ -70,7 +70,7 @@
       - curl
       - gnupg2
     state: present
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 # openSUSE needs no prerequisites: its docker package comes from the
 # distribution repository, signed by a key the system already trusts.
@@ -79,7 +79,7 @@
   community.general.zypper_repository:
     name: "{{ docker_legacy_zypper_repo }}"
     state: absent
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
   # download.docker.com only serves s390x packages for SLES, so the repository
   # never worked on x86_64/aarch64. Removing it stops zypper refreshing (and
   # trusting) a third-party source that no longer supplies anything.
@@ -92,7 +92,7 @@
     - /etc/vendor-packages.d/docker.list
     - /etc/vendor-packages.d/auto/docker.list
     - /etc/vendor-packages.d/pinned-always/docker.list
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
   # The distro docker package is patched by the base role's
   # zypper-security-update timer; a stale list naming docker-ce would make
   # the vendor updater chase packages that are no longer installed.
@@ -190,7 +190,7 @@
     fail_msg: >-
       SECURITY CHECK FAILED: the key downloaded from {{ docker_gpg_url }} has
       primary key fingerprint(s) {{ _docker_gpg_primary_fprs.stdout_lines }},
-      but roles/docker/vars/{{ ansible_os_family }}.yml pins
+      but roles/docker/vars/{{ ansible_facts.os_family }}.yml pins
       {{ docker_gpg_fingerprints }}. Nothing has been installed from this
       repository. Either Docker rotated its signing key, or the download was
       tampered with (compromised server, DNS hijack or TLS interception) —
@@ -213,14 +213,14 @@
     owner: root
     group: root
     mode: "0755"
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 - name: Convert verified Docker key to binary keyring format (Debian/Ubuntu)
   ansible.builtin.command:
     cmd: gpg --batch --yes --dearmor --output {{ docker_gpg_staging_path }} {{ docker_gpg_download_path }}
   changed_when: false
   when:
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
     - _docker_gpg_primary_fprs is not skipped
   # Docker serves an ASCII-armored key; apt's signed-by= expects binary
   # (.gpg) format. --dearmor is a pure format conversion of the file that was
@@ -237,7 +237,7 @@
     group: root
     mode: "0644"
   when:
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
     - _docker_gpg_primary_fprs is not skipped
   # Copying (rather than `creates:`) means a keyring installed by an older,
   # unverified run is replaced with the verified key if they differ.
@@ -251,7 +251,7 @@
     group: root
     mode: "0644"
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - _docker_gpg_primary_fprs is not skipped
   # The repository's gpgkey= points at this LOCAL file (file://...), not at
   # the vendor URL. Otherwise dnf would fetch and auto-import whatever key the
@@ -264,27 +264,30 @@
     fingerprint: "{{ docker_gpg_fingerprints }}"
     state: present
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - _docker_gpg_primary_fprs is not skipped
   # dnf trusts keys stored in the RPM database. rpm_key's fingerprint:
   # parameter re-checks the key natively before importing it (defence in
   # depth on top of the assert above).
 
 # The repo entry pins downloads to Docker's signed repository for this
-# specific distribution and release (e.g. ubuntu/noble). The signed-by=
-# clause ensures apt verifies package signatures against the key we just
-# installed — unsigned packages from this repo will be rejected.
+# specific distribution and release (e.g. debian/trixie), written to
+# /etc/apt/sources.list.d/docker.sources (deb822; the docker.list written by
+# older runs is removed). Its Signed-By: field ensures apt verifies package
+# signatures against the key we just installed — unsigned packages from this
+# repo will be rejected.
 - name: Add Docker apt repository (Debian/Ubuntu)
-  ansible.builtin.apt_repository:
-    repo: >-
-      deb [arch={{ 'amd64' if ansible_architecture == 'x86_64' else 'arm64' }}
-      signed-by={{ docker_gpg_path }}]
-      {{ docker_repo_url }}
-      {{ ansible_distribution_release }} stable
-    filename: docker
-    state: present
-    update_cache: true
-  when: ansible_os_family == 'Debian'
+  ansible.builtin.import_role:
+    name: base
+    tasks_from: apt_vendor_repo.yml
+  vars:
+    base_apt_repo_name: docker
+    base_apt_repo_uris: "{{ docker_repo_url }}"
+    base_apt_repo_suites: ["{{ ansible_facts.distribution_release }}"]
+    base_apt_repo_components: [stable]
+    base_apt_repo_architectures: ["{{ 'amd64' if ansible_facts.architecture == 'x86_64' else 'arm64' }}"]
+    base_apt_repo_signed_by: "{{ docker_gpg_path }}"
+  when: ansible_facts.os_family == 'Debian'
 
 - name: Add Docker YUM repository (RHEL/Rocky/AlmaLinux)
   ansible.builtin.yum_repository:
@@ -294,7 +297,7 @@
     gpgcheck: true
     gpgkey: "file://{{ docker_gpg_path }}"
     enabled: true
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
   # gpgcheck: true — dnf refuses any package not signed by a trusted key.
   # gpgkey points at the locally verified key file (see above), never a URL.
 
@@ -310,7 +313,7 @@
   ansible.builtin.package:
     name: container-selinux
     state: present
-  when: ansible_os_family in ['RedHat', 'Suse']
+  when: ansible_facts.os_family in ['RedHat', 'Suse']
 
 # =============================================================================
 # Install Docker CE

@@ -15,25 +15,25 @@
   ansible.builtin.apt:
     name: "{{ security_scanning_lynis_package }}"
     state: present
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 - name: Enable EPEL (required for Lynis on RHEL/Rocky/AlmaLinux)
   ansible.builtin.dnf:
     name: epel-release
     state: present
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 - name: Install Lynis (RHEL/Rocky/AlmaLinux)
   ansible.builtin.dnf:
     name: "{{ security_scanning_lynis_package }}"
     state: present
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 - name: Install Lynis (SUSE/openSUSE)
   community.general.zypper:
     name: "{{ security_scanning_lynis_package }}"
     state: present
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
 
 - name: Schedule monthly Lynis audit (cron)
   ansible.builtin.cron:

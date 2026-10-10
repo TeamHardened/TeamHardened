@@ -120,7 +120,7 @@
 
 - name: Determine kube-bench architecture suffix
   ansible.builtin.set_fact:
-    security_scanning_kb_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_architecture] | default('unsupported') }}"
+    security_scanning_kb_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts.architecture] | default('unsupported') }}"
   # kube-bench release assets use 'amd64' and 'arm64' naming; Ansible facts
   # use 'x86_64' and 'aarch64'. Map between the two.
 
@@ -129,7 +129,7 @@
     that: security_scanning_kb_arch != 'unsupported'
     fail_msg: >-
       kube-bench is installed for x86_64 and aarch64 only (this host:
-      {{ ansible_architecture }}). Set kube_bench_enabled: false, or add the
+      {{ ansible_facts.architecture }}). Set kube_bench_enabled: false, or add the
       architecture and its pinned checksum to this task file.
     quiet: true
   when: base_gh_needs_install | bool

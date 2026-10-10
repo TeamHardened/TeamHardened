@@ -42,7 +42,7 @@ inet_interfaces = loopback-only
 # IP versions used for the outbound connection. "all" only when this host has
 # an IPv6 default route; otherwise IPv4 only, so Postfix never wastes a retry
 # cycle on an AAAA address it cannot reach.
-inet_protocols = {{ 'all' if (ansible_default_ipv6 | default({}) | length > 0) else 'ipv4' }}
+inet_protocols = {{ 'all' if (ansible_facts.default_ipv6 | default({}) | length > 0) else 'ipv4' }}
 
 # =============================================================================
 # No local delivery
@@ -196,12 +196,12 @@ notify_classes = resource, software
 {% if mail_relay_distro_settings | length > 0 %}
 
 # =============================================================================
-# {{ ansible_distribution }} packaging settings
+# {{ ansible_facts.distribution }} packaging settings
 # =============================================================================
 
 # The distribution's own main.cf sets these to values that differ from
 # Postfix's compiled-in defaults; this file replaces that main.cf, so they are
-# carried over here (see roles/mail_relay/vars/{{ ansible_os_family }}.yml).
+# carried over here (see roles/mail_relay/vars/{{ ansible_facts.os_family }}.yml).
 {% for key, value in mail_relay_distro_settings.items() %}
 {{ key }} = {{ value }}
 {% endfor %}

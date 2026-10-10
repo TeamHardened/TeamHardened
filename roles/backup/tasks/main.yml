@@ -29,7 +29,7 @@
         S3:     s3:s3.amazonaws.com/bucket-name
 
 - name: Load OS-family-specific variables
-  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
 - name: Install Restic and configure backup directory
   ansible.builtin.include_tasks: packages.yml

@@ -67,15 +67,15 @@
 
 - name: Fail on an unsupported architecture for Proton Mail Bridge
   ansible.builtin.assert:
-    that: ansible_architecture == 'x86_64'
+    that: ansible_facts.architecture == 'x86_64'
     fail_msg: >-
       Proton publishes Proton Mail Bridge packages for x86_64 only (this host:
-      {{ ansible_architecture }}). Choose another alert_smtp_provider.
+      {{ ansible_facts.architecture }}). Choose another alert_smtp_provider.
     quiet: true
 
 - name: Install gpg prerequisites for Proton Mail Bridge verification
   ansible.builtin.package:
-    name: "{{ {'Debian': ['gpg', 'gpgv'], 'Suse': ['gpg2']}[ansible_os_family] | default(['gnupg2']) }}"
+    name: "{{ {'Debian': ['gpg', 'gpgv'], 'Suse': ['gpg2']}[ansible_facts.os_family] | default(['gnupg2']) }}"
     state: present
   # gpg reads the key fingerprint; gpgv verifies the detached signatures.
 
@@ -115,17 +115,17 @@
   ansible.builtin.set_fact:
     mail_relay_bridge_asset: >-
       {%- set pat = ('^protonmail-bridge_' ~ (base_gh_version | regex_escape) ~ '-[0-9]+_amd64[.]deb$')
-                    if ansible_os_family == 'Debian'
+                    if ansible_facts.os_family == 'Debian'
                     else ('^protonmail-bridge-' ~ (base_gh_version | regex_escape) ~ '-[0-9]+[.]x86_64[.]rpm$') -%}
       {%- if base_gh_source == 'latest' -%}
         {{ base_gh_release.assets | default([]) | map(attribute='name') | select('match', pat) | first | default('') }}
-      {%- elif ansible_os_family == 'Debian' -%}
+      {%- elif ansible_facts.os_family == 'Debian' -%}
         protonmail-bridge_{{ base_gh_version }}-1_amd64.deb
       {%- else -%}
         protonmail-bridge-{{ base_gh_version }}-1.x86_64.rpm
       {%- endif -%}
     mail_relay_bridge_pinned_sha256: >-
-      {{ protonmail_bridge_checksum_deb if ansible_os_family == 'Debian' else protonmail_bridge_checksum_rpm }}
+      {{ protonmail_bridge_checksum_deb if ansible_facts.os_family == 'Debian' else protonmail_bridge_checksum_rpm }}
   when: base_gh_needs_install | bool
 
 - name: Fail when the Proton Mail Bridge release has no package for this distribution
@@ -133,7 +133,7 @@
     that: mail_relay_bridge_asset | length > 0
     fail_msg: >-
       Proton Mail Bridge {{ base_gh_version }} has no
-      {{ 'amd64 .deb' if ansible_os_family == 'Debian' else 'x86_64 .rpm' }} asset
+      {{ 'amd64 .deb' if ansible_facts.os_family == 'Debian' else 'x86_64 .rpm' }} asset
       (https://github.com/ProtonMail/proton-bridge/releases/tag/v{{ base_gh_version }}).
       Nothing was installed. Pin a release that has one with
       standalone_tools_update_policy: pinned and protonmail_bridge_version.
@@ -271,7 +271,7 @@
     state: present
   notify: Restart Proton Mail Bridge
   when:
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
     - base_gh_needs_install | bool
     - mail_relay_bridge_gpgv is not skipped
 
@@ -284,7 +284,7 @@
     fingerprint: "{{ mail_relay_bridge_gpg_fingerprints }}"
     state: present
   when:
-    - ansible_os_family in ['RedHat', 'Suse']
+    - ansible_facts.os_family in ['RedHat', 'Suse']
     - base_gh_needs_install | bool
     - mail_relay_bridge_gpg_primary_fprs is not skipped
 
@@ -301,7 +301,7 @@
     mail_relay_bridge_rpm_checksig.rc != 0
     or mail_relay_bridge_rpm_checksig.stdout is not search('signatures OK', ignorecase=true)
   when:
-    - ansible_os_family in ['RedHat', 'Suse']
+    - ansible_facts.os_family in ['RedHat', 'Suse']
     - base_gh_needs_install | bool
     - mail_relay_bridge_gpgv is not skipped
 
@@ -311,7 +311,7 @@
     state: present
   notify: Restart Proton Mail Bridge
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - base_gh_needs_install | bool
     - mail_relay_bridge_gpgv is not skipped
 
@@ -321,7 +321,7 @@
     state: present
   notify: Restart Proton Mail Bridge
   when:
-    - ansible_os_family == 'Suse'
+    - ansible_facts.os_family == 'Suse'
     - base_gh_needs_install | bool
     - mail_relay_bridge_gpgv is not skipped
 

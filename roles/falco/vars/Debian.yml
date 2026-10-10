@@ -33,10 +33,12 @@ falco_gpg_staging_path: /var/cache/repo-signing-keys/falco.gpg
 # Where the verified, dearmored keyring is installed.
 falco_gpg_path: "/usr/share/keyrings/falco-archive-keyring.gpg"
 
-# APT repository line — single stable channel for all Debian/Ubuntu versions.
-falco_repo_line: >-
-  deb [signed-by={{ falco_gpg_path }}]
-  https://download.falco.org/packages/deb stable main
+# APT repository — single stable channel for all Debian/Ubuntu versions.
+# Written to /etc/apt/sources.list.d/falco.sources (deb822 format, see
+# roles/base/tasks/apt_vendor_repo.yml), Signed-By: the key above.
+falco_repo_uri: https://download.falco.org/packages/deb
+falco_repo_suite: stable
+falco_repo_components: [main]
 
 falco_package: falco
 

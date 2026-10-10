@@ -23,10 +23,11 @@ wazuh_agent_wazuh_gpg_staging_path: /var/cache/repo-signing-keys/wazuh.gpg
 
 # Where the verified, dearmored keyring is installed.
 wazuh_agent_wazuh_gpg_path: "/usr/share/keyrings/wazuh-archive-keyring.gpg"
-wazuh_agent_wazuh_repo_line: >-
-  deb [signed-by={{ wazuh_agent_wazuh_gpg_path }}]
-  https://packages.wazuh.com/4.x/apt
-  stable main
+# APT repository, written to /etc/apt/sources.list.d/wazuh.sources (deb822
+# format, see roles/base/tasks/apt_vendor_repo.yml), Signed-By: the key above.
+wazuh_agent_wazuh_repo_uri: https://packages.wazuh.com/4.x/apt
+wazuh_agent_wazuh_repo_suite: stable
+wazuh_agent_wazuh_repo_components: [main]
 
 wazuh_agent_wazuh_package: wazuh-agent
 wazuh_agent_wazuh_service: wazuh-agent

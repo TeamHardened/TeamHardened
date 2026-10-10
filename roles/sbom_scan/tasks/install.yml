@@ -43,13 +43,13 @@
       - curl
       - gpg
     state: present
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 - name: Install gpg prerequisite (RHEL/Rocky/AlmaLinux)
   ansible.builtin.dnf:
     name: gnupg2
     state: present
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
   # gpg reads the downloaded key's fingerprint below. It ships with the base
   # system on RHEL; listed explicitly for reproducibility.
 
@@ -125,7 +125,7 @@
     fail_msg: >-
       SECURITY CHECK FAILED: the key downloaded from {{ sbom_scan_trivy_gpg_url }}
       has primary key fingerprint(s) {{ _sbom_scan_trivy_gpg_primary_fprs.stdout_lines }},
-      but roles/sbom_scan/vars/{{ ansible_os_family }}.yml pins
+      but roles/sbom_scan/vars/{{ ansible_facts.os_family }}.yml pins
       {{ sbom_scan_trivy_gpg_fingerprints }}. Nothing has been installed from
       this repository. Either Aqua Security rotated its signing key, or the
       download was tampered with — trusting a substituted key would let an
@@ -149,7 +149,7 @@
     cmd: gpg --batch --yes --dearmor --output {{ sbom_scan_trivy_gpg_staging_path }} {{ sbom_scan_trivy_gpg_download_path }}
   changed_when: false
   when:
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
     - _sbom_scan_trivy_gpg_primary_fprs is not skipped
   # Trivy's public.key is ASCII-armored; apt's signed-by= expects binary
   # (.gpg) format. --dearmor only converts the format of the verified file.
@@ -165,20 +165,25 @@
     group: root
     mode: "0644"
   when:
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
     - _sbom_scan_trivy_gpg_primary_fprs is not skipped
   # Copying (rather than `creates:`) replaces a keyring left by an older,
   # unverified run if it differs from the verified key.
 
+# Writes /etc/apt/sources.list.d/trivy.sources (deb822), removes the
+# trivy.list written by older runs, and refreshes the apt index when the
+# entry changes. Its Signed-By: field binds this repository to the key above.
 - name: Add Trivy apt repository (Debian/Ubuntu)
-  ansible.builtin.apt_repository:
-    repo: "{{ sbom_scan_trivy_repo_line }}"
-    filename: trivy
-    state: present
-    update_cache: true
-  when: ansible_os_family == 'Debian'
-  # apt_repository writes /etc/apt/sources.list.d/trivy.list and runs
-  # `apt-get update` automatically when the repo entry changes.
+  ansible.builtin.import_role:
+    name: base
+    tasks_from: apt_vendor_repo.yml
+  vars:
+    base_apt_repo_name: trivy
+    base_apt_repo_uris: "{{ sbom_scan_trivy_repo_uri }}"
+    base_apt_repo_suites: ["{{ sbom_scan_trivy_repo_suite }}"]
+    base_apt_repo_components: "{{ sbom_scan_trivy_repo_components }}"
+    base_apt_repo_signed_by: "{{ sbom_scan_trivy_gpg_path }}"
+  when: ansible_facts.os_family == 'Debian'
 
 # -----------------------------------------------------------------------------
 # RHEL / Rocky Linux / AlmaLinux
@@ -193,7 +198,7 @@
     group: root
     mode: "0644"
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - _sbom_scan_trivy_gpg_primary_fprs is not skipped
   # The repository's gpgkey= points at this LOCAL verified file. A gpgkey= URL
   # would let dnf fetch and auto-import whatever key the URL serves the first
@@ -205,7 +210,7 @@
     fingerprint: "{{ sbom_scan_trivy_gpg_fingerprints }}"
     state: present
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - _sbom_scan_trivy_gpg_primary_fprs is not skipped
   # dnf trusts keys in the RPM database. rpm_key's fingerprint:
   # parameter re-checks the key natively before importing (defence in depth).
@@ -218,7 +223,7 @@
     gpgcheck: true
     gpgkey: "file://{{ sbom_scan_trivy_gpg_path }}"
     enabled: true
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
   # Written with yum_repository rather than downloading Aqua's .repo file: a
   # downloaded .repo file is itself unverified and could point baseurl/gpgkey
   # anywhere. Section and file name ("trivy") match the upstream .repo file,
@@ -233,7 +238,7 @@
   community.general.zypper_repository:
     name: "{{ sbom_scan_trivy_legacy_zypper_repo }}"
     state: absent
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
   # That repository never worked with zypper (unsigned metadata, package URLs
   # zypper cannot resolve — see vars/Suse.yml). Removing it stops zypper from
   # refreshing a third-party source that supplies nothing.
@@ -243,7 +248,7 @@
     path: "/etc/vendor-packages.d/{{ item }}sbom_scan.list"
     state: absent
   loop: ["", "auto/", "pinned-always/"]
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
   # openSUSE's trivy package is patched by the base role's
   # zypper-security-update timer like any other distro package.
 

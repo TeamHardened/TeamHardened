@@ -24,7 +24,7 @@
 
 # Load per-distro variables (logging_auth_log_path, logging_syslog_messages_path, logging_syslog_ng_package).
 - name: Load OS-family-specific variables
-  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
 # Install syslog-ng as the system syslog daemon, remove rsyslog, deploy the
 # standardised syslog-ng.conf with source s_system and conf.d/ include.

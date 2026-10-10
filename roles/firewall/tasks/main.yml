@@ -37,7 +37,7 @@
     name: ufw
     state: present
     update_cache: false
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 # EPEL (Extra Packages for Enterprise Linux) is the Fedora-maintained
 # repository of community packages not included in the RHEL base repos.
@@ -47,13 +47,13 @@
   ansible.builtin.dnf:
     name: epel-release
     state: present
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 - name: Install UFW (RHEL/Rocky/AlmaLinux — from EPEL)
   ansible.builtin.dnf:
     name: ufw
     state: present
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 # On openSUSE Leap, UFW is in the standard oss (open-source software)
 # repository and requires no additional repo configuration.
@@ -61,7 +61,7 @@
   community.general.zypper:
     name: ufw
     state: present
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
 
 # -----------------------------------------------------------------------------
 # Step 1b: Remove iptables persistence services that fight UFW
@@ -411,7 +411,7 @@
 
 - name: Gather service facts to detect firewalld
   ansible.builtin.service_facts:
-  when: ansible_os_family in ['RedHat', 'Suse']
+  when: ansible_facts.os_family in ['RedHat', 'Suse']
 
 - name: Stop, disable and mask firewalld so it cannot override UFW
   ansible.builtin.systemd:
@@ -420,7 +420,7 @@
     enabled: false
     masked: true
   when:
-    - ansible_os_family in ['RedHat', 'Suse']
+    - ansible_facts.os_family in ['RedHat', 'Suse']
     - "'firewalld.service' in ansible_facts.services"
     # A unit that is only REFERENCED (e.g. iptables.service declares
     # Conflicts=firewalld.service) is listed with status "not-found" although

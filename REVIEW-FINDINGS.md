@@ -173,10 +173,21 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
     Trivy installs converge, `docker run`/`docker compose up` work, `tailscale 1.104.1` (signed
     by the pinned key `458CA832957F5868`), `trivy 0.74.0`, `docker 29.4.0-ce`, Compose 2.33.1;
     planted legacy repos are migrated; third run reports `changed=0`.
-15. 🔧 **ansible-core deprecations ahead of 2.24/2.25:** `ansible_os_family` (and other top-level
+15. ✅ **RESOLVED** (2026-10-10) — ~~**ansible-core deprecations ahead of 2.24/2.25:** `ansible_os_family` (and other top-level
     `ansible_*` fact variables, used project-wide) stop working in 2.24, so switch to
     `ansible_facts['os_family']`; `ansible.builtin.apt_repository` is removed in 2.25, so use
-    `deb822_repository`.
+    `deb822_repository`.~~ All 377 top-level fact references (16 facts, list taken from
+    `setup` output on Debian 13 / Ubuntu 26.04 / Rocky 10 containers) now read `ansible_facts.<fact>`
+    in roles, playbooks, Molecule and docs; connection/magic variables are untouched.
+    `ansible.cfg` sets `inject_facts_as_vars = False` and every Molecule scenario sets
+    `ANSIBLE_INJECT_FACT_VARS: "False"`, so a stray top-level fact fails now. The seven vendor APT
+    repositories (docker, tailscale, crowdsec, falco, cloudflared, wazuh, trivy) go through the
+    shared `roles/base/tasks/apt_vendor_repo.yml`: a deb822 `<name>.sources` whose `Signed-By:` is
+    the already fingerprint-verified keyring file (never a URL), removal of the old `<name>.list`,
+    and an index refresh on change; `python3-debian` joins the Debian essential packages. Proven:
+    all six Molecule scenarios pass with injection off; Tailscale converged on Debian 13 and
+    Ubuntu 26.04 over a planted legacy `tailscale.list` (removed, clean `apt-get update`, second
+    run `changed=0`); `--syntax-check` shows no deprecation warnings.
 16. ✅ **RESOLVED** (2026-10-09) — ~~**pre_tasks — three prompts re-ask on configured setups**~~
     (found 2026-10-05): the fail2ban `ignoreip` prompt fired on every run whenever the
     controller IP wasn't a *substring* of `fail2ban_ignoreip` — so a configured CIDR

@@ -38,10 +38,10 @@
 
 # Load OS-family-specific variables (ssh_package, ssh_totp_package, ssh_sshd_service,
 # ssh_sshd_config_path, ssh_sshd_config_dir, ssh_pam_sshd_path). The vars/ directory
-# contains Debian.yml , RedHat.yml , and Suse.yml — Ansible maps ansible_os_family
+# contains Debian.yml , RedHat.yml , and Suse.yml — Ansible maps ansible_facts.os_family
 # directly to the file name.
 - name: Load OS-family-specific variables
-  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
 # =============================================================================
 # Package installation
@@ -60,7 +60,7 @@
     name: epel-release
     state: present
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - ssh_totp_enabled | default(true) | bool
 
 - name: Install OpenSSH server
@@ -84,14 +84,14 @@
   # repository first. The task is allowed to fail so the rest of the role
   # (sshd hardening) still completes. The TOTP reminder at the end of this
   # role will notify the operator.
-  ignore_errors: "{{ ansible_os_family == 'Suse' }}"
+  ignore_errors: "{{ ansible_facts.os_family == 'Suse' }}"
   register: ssh_totp_install
   when: ssh_totp_enabled | default(true) | bool
 
 - name: Warn if TOTP package could not be installed
   ansible.builtin.debug:
     msg:
-      - "WARNING: {{ ssh_totp_package }} could not be installed on {{ ansible_distribution }}."
+      - "WARNING: {{ ssh_totp_package }} could not be installed on {{ ansible_facts.distribution }}."
       - "TOTP second-factor authentication will NOT be active until this package"
       - "is installed. On openSUSE, enable the OBS security repository:"
       - "  zypper addrepo https://download.opensuse.org/repositories/security/openSUSE_Leap_16.0/ security"
@@ -210,7 +210,7 @@
   ansible.builtin.systemd:
     name: sshd-keygen@rsa.service
     masked: "{{ ssh_modern_host_keys_only | default(true) | bool }}"
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 # Generate a 3072-bit RSA host key when the modern-keys-only restriction is
 # disabled. sshd_config.j2 adds "HostKey /etc/ssh/ssh_host_rsa_key" to the
@@ -287,7 +287,7 @@
     owner: root
     group: root
     mode: "0755"
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 # Deploy the hardened sshd_config. The validate clause runs sshd -t against
 # the file BEFORE Ansible places it at the destination — if the config has a

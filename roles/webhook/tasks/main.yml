@@ -22,7 +22,7 @@
 # =============================================================================
 
 - name: Load OS-family-specific variables
-  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
 # Ensure conf.d exists. The logging role creates it, but guard here in case
 # the webhook role runs without the logging role (e.g. --tags webhook only).
@@ -60,4 +60,4 @@
 # =============================================================================
 - name: Check SELinux policy for syslog-ng http() outbound connections
   ansible.builtin.include_tasks: selinux.yml
-  when: ansible_os_family in ["RedHat", "Suse"]
+  when: ansible_facts.os_family in ["RedHat", "Suse"]

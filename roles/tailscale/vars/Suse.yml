@@ -13,16 +13,16 @@
 # https://pkgs.tailscale.com/stable/opensuse/leap/<version>/tailscale.repo
 # (written here rather than downloading that .repo file, which is itself
 # unverified and could point baseurl/gpgkey anywhere).
-# ansible_distribution_version (e.g. "16.0") selects the release; $basearch
+# ansible_facts.distribution_version (e.g. "16.0") selects the release; $basearch
 # is expanded by zypper at refresh time (x86_64 or aarch64). The metadata
 # lives one level down, in the per-architecture directory — the bare
 # version directory has no repodata/ and returns 404.
 tailscale_suse_repo_url: >-
-  https://pkgs.tailscale.com/stable/opensuse/leap/{{ ansible_distribution_version }}/$basearch
+  https://pkgs.tailscale.com/stable/opensuse/leap/{{ ansible_facts.distribution_version }}/$basearch
 
 # Tailscale's signing key, ASCII-armored (rpm_key requires armored keys).
 tailscale_gpg_url: >-
-  https://pkgs.tailscale.com/stable/opensuse/leap/{{ ansible_distribution_version }}/repo.gpg
+  https://pkgs.tailscale.com/stable/opensuse/leap/{{ ansible_facts.distribution_version }}/repo.gpg
 
 # Expected fingerprint of the PRIMARY key in the file at tailscale_gpg_url.
 # The play fails before the repository is added if the downloaded key does

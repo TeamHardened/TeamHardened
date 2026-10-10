@@ -109,7 +109,7 @@
         - alert_smtp_provider != 'protonmail'
 
     - name: Load distribution-specific Postfix facts
-      ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+      ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
     # =========================================================================
     # Proton Mail Bridge — installed before Postfix is configured so the local
@@ -134,7 +134,7 @@
         question: postfix/main_mailer_type
         value: No configuration
         vtype: select
-      when: ansible_os_family == 'Debian'
+      when: ansible_facts.os_family == 'Debian'
 
     # On Debian/Ubuntu, postfix "Provides/Conflicts: mail-transport-agent",
     # so apt swaps out any other MTA (nullmailer, exim) in the same
@@ -157,7 +157,7 @@
         owner: root
         group: root
         mode: "0644"
-      when: ansible_os_family == 'Suse'
+      when: ansible_facts.os_family == 'Suse'
 
     # =========================================================================
     # Remove nullmailer (the relay this role used before switching to
@@ -172,7 +172,7 @@
         name: nullmailer
         state: absent
         purge: true
-      when: ansible_os_family == 'Debian'
+      when: ansible_facts.os_family == 'Debian'
 
     - name: Remove leftover nullmailer configuration and queue
       ansible.builtin.file:
@@ -238,7 +238,7 @@
         fail_msg: >-
           This Postfix build does not support '{{ mail_relay_map_type }}' lookup
           tables (supported: {{ mail_relay_postconf_m.stdout_lines | join(', ') }}).
-          Update mail_relay_map_type in roles/mail_relay/vars/{{ ansible_os_family }}.yml .
+          Update mail_relay_map_type in roles/mail_relay/vars/{{ ansible_facts.os_family }}.yml .
         quiet: true
       when: not ansible_check_mode
 

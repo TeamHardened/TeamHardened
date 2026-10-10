@@ -27,7 +27,7 @@
       - gpg
     state: present
     update_cache: false
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
   # curl fetches the GPG key; gpg is used by apt to verify package signatures.
   # These are typically pre-installed, but listed explicitly for reproducibility.
 
@@ -35,7 +35,7 @@
   ansible.builtin.dnf:
     name: gnupg2
     state: present
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
   # gpg reads the downloaded key's fingerprint below. It ships with the base
   # system on RHEL; listed explicitly for reproducibility.
 
@@ -64,7 +64,7 @@
     group: root
     mode: "0755"
   check_mode: false
-  when: ansible_os_family in ['Debian', 'RedHat']
+  when: ansible_facts.os_family in ['Debian', 'RedHat']
   # Root-owned (not world-writable /tmp) so no local user can swap the staged
   # file between download and verification.
   # check_mode: false — creating this empty cache directory is harmless, and
@@ -79,7 +79,7 @@
     owner: root
     group: root
     mode: "0644"
-  when: ansible_os_family in ['Debian', 'RedHat']
+  when: ansible_facts.os_family in ['Debian', 'RedHat']
   # force: true re-checks the vendor key on every run (reports "changed" only
   # when its content differs), so a key swapped after first provisioning or a
   # legitimate rotation is noticed. Nothing trusts the staging file.
@@ -93,7 +93,7 @@
     executable: /bin/bash
   register: _cloudflared_gpg_primary_fprs
   changed_when: false
-  when: ansible_os_family in ['Debian', 'RedHat']
+  when: ansible_facts.os_family in ['Debian', 'RedHat']
   # `gpg --show-keys` parses the file without importing it anywhere. Each
   # "pub" (primary key) line is followed by an "fpr" line whose 10th field is
   # the full fingerprint. Subkeys are only trusted if the primary key signed
@@ -109,7 +109,7 @@
     fail_msg: >-
       SECURITY CHECK FAILED: the key downloaded from {{ cloudflared_gpg_url }}
       has primary key fingerprint(s) {{ _cloudflared_gpg_primary_fprs.stdout_lines }},
-      but roles/cloudflared/vars/{{ ansible_os_family }}.yml pins
+      but roles/cloudflared/vars/{{ ansible_facts.os_family }}.yml pins
       {{ cloudflared_gpg_fingerprints }}. Nothing has been installed from this
       repository. Either Cloudflare rotated its signing key, or the download was
       tampered with — trusting a substituted key would let an attacker
@@ -130,23 +130,28 @@
     group: root
     mode: "0644"
   when:
-    - ansible_os_family == 'Debian'
+    - ansible_facts.os_family == 'Debian'
     - _cloudflared_gpg_primary_fprs is not skipped
   # The key is served in binary (.gpg) format already, so the verified file
   # is copied as-is. Copying (rather than downloading straight to the keyring
   # path) means apt only ever sees a key that passed verification, and a
   # keyring left by an older, unverified run is replaced if it differs.
 
-# The apt_repository module writes a .list file to /etc/apt/sources.list.d/
-# and runs `apt-get update` automatically when the repo entry changes.
-# The signed-by= clause binds this repository to the GPG key above.
+# Writes /etc/apt/sources.list.d/cloudflared.sources (deb822), removes the
+# cloudflared.list written by older runs, and refreshes the apt index when
+# the entry changes. Its Signed-By: field binds this repository to the GPG
+# key above.
 - name: Add Cloudflare apt repository (Debian/Ubuntu)
-  ansible.builtin.apt_repository:
-    repo: "{{ cloudflared_repo_line }}"
-    filename: cloudflared
-    state: present
-    update_cache: true
-  when: ansible_os_family == 'Debian'
+  ansible.builtin.import_role:
+    name: base
+    tasks_from: apt_vendor_repo.yml
+  vars:
+    base_apt_repo_name: cloudflared
+    base_apt_repo_uris: "{{ cloudflared_repo_uri }}"
+    base_apt_repo_suites: ["{{ cloudflared_repo_suite }}"]
+    base_apt_repo_components: "{{ cloudflared_repo_components }}"
+    base_apt_repo_signed_by: "{{ cloudflared_gpg_path }}"
+  when: ansible_facts.os_family == 'Debian'
 
 # -----------------------------------------------------------------------------
 # RHEL / Rocky Linux / AlmaLinux
@@ -161,7 +166,7 @@
     group: root
     mode: "0644"
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - _cloudflared_gpg_primary_fprs is not skipped
   # The repository's gpgkey= points at this LOCAL verified file. A gpgkey= URL
   # would let dnf fetch and auto-import whatever key the URL serves the first
@@ -173,7 +178,7 @@
     fingerprint: "{{ cloudflared_gpg_fingerprints }}"
     state: present
   when:
-    - ansible_os_family == 'RedHat'
+    - ansible_facts.os_family == 'RedHat'
     - _cloudflared_gpg_primary_fprs is not skipped
   # dnf and zypper trust keys in the RPM database. rpm_key's fingerprint:
   # parameter re-checks the key natively before importing (defence in depth)
@@ -188,7 +193,7 @@
     gpgcheck: true
     gpgkey: "file://{{ cloudflared_gpg_path }}"
     enabled: true
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
   # Written with yum_repository rather than downloading Cloudflare's .repo
   # file: a downloaded .repo file is itself unverified and could point
   # baseurl/gpgkey anywhere. Section and file names match the upstream
@@ -227,7 +232,7 @@
   changed_when: false
   failed_when: false
   check_mode: false # read-only; needed to decide what to install in --check runs
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
   # Prints "cloudflared version 2026.9.3 (built ...)". An absent binary
   # (rc != 0) means "not installed".
 
@@ -246,16 +251,16 @@
       {{ _cloudflared_installed_version.stdout | default('')
          | regex_search('version [0-9]+([.][0-9]+)+') | default('', true)
          | regex_replace('^version ', '') }}
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
 
 - name: Fail on an unsupported architecture for cloudflared (openSUSE Leap)
   ansible.builtin.assert:
-    that: ansible_architecture in cloudflared_suse_binaries
+    that: ansible_facts.architecture in cloudflared_suse_binaries
     fail_msg: >-
       cloudflared on openSUSE is installed for x86_64 and aarch64 only (this
-      host: {{ ansible_architecture }}).
+      host: {{ ansible_facts.architecture }}).
     quiet: true
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
 
 # The expected SHA256 for the asset this host needs:
 #   latest → parsed from the release notes line "<asset>: <64 hex digits>".
@@ -268,9 +273,9 @@
 # never match. (Checked with ansible-core 2.21.)
 - name: Determine expected cloudflared checksum (openSUSE Leap)
   ansible.builtin.set_fact:
-    _cloudflared_asset: "{{ cloudflared_suse_binaries[ansible_architecture] }}"
+    _cloudflared_asset: "{{ cloudflared_suse_binaries[ansible_facts.architecture] }}"
     _cloudflared_sha256: >-
-      {%- set asset = cloudflared_suse_binaries[ansible_architecture] -%}
+      {%- set asset = cloudflared_suse_binaries[ansible_facts.architecture] -%}
       {%- if base_gh_source == 'latest' -%}
         {{ base_gh_release.body | default('')
            | regex_search('(?m)^' ~ (asset | regex_escape) ~ ':[ \t]*[0-9a-fA-F]{64}[ \t\r]*$') | default('', true)
@@ -279,7 +284,7 @@
         {{ (cloudflared_suse_checksum_amd64 if asset.endswith('amd64') else cloudflared_suse_checksum_arm64) | lower }}
       {%- endif -%}
   when:
-    - ansible_os_family == 'Suse'
+    - ansible_facts.os_family == 'Suse'
     - base_gh_needs_install | bool
 
 - name: Fail when no verifiable cloudflared checksum is available (openSUSE Leap)
@@ -295,7 +300,7 @@
       standalone_tools_update_policy: pinned and pin a version + checksum.
     quiet: true
   when:
-    - ansible_os_family == 'Suse'
+    - ansible_facts.os_family == 'Suse'
     - base_gh_needs_install | bool
 
 - name: Download and verify cloudflared binary (openSUSE Leap)
@@ -309,7 +314,7 @@
     group: root
   notify: Restart cloudflared
   when:
-    - ansible_os_family == 'Suse'
+    - ansible_facts.os_family == 'Suse'
     - base_gh_needs_install | bool
   # get_url downloads to a temporary file, verifies the checksum, and only
   # then moves it over the old binary — a failed check leaves the running
@@ -329,7 +334,7 @@
   vars:
     base_vendor_list_name: cloudflared
     base_vendor_packages: ["{{ cloudflared_package }}"]
-  when: ansible_os_family in ['Debian', 'RedHat']
+  when: ansible_facts.os_family in ['Debian', 'RedHat']
   # Both repos provide a package named "cloudflared". The base role's shared
   # vendor_package.yml installs it according to vendor_packages_update_policy
   # (latest + daily auto-upgrade, or an exact pinned version that is held)

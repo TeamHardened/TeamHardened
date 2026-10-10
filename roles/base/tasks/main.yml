@@ -23,7 +23,7 @@
 # =============================================================================
 
 - name: Include OS-family-specific variables
-  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
 # A consistent hostname is essential for log attribution. When an event
 # appears in a remote syslog collector, the hostname identifies which host

@@ -3,7 +3,7 @@
 #
 # Cloudflare maintains a single apt repository for all Debian-family
 # distributions. The repository is signed with a GPG key served over HTTPS;
-# the signed-by= clause in the apt source line enforces that only packages
+# the Signed-By: field of the apt .sources entry enforces that only packages
 # signed by Cloudflare's key are accepted.
 
 # Cloudflare's GPG key in binary (.gpg) format.
@@ -32,23 +32,23 @@ cloudflared_gpg_fingerprints:
 cloudflared_gpg_download_path: /var/cache/repo-signing-keys/cloudflared.gpg
 
 # Where to install the verified GPG key. /usr/share/keyrings/ is the Debian-standard
-# location for third-party repository signing keys. The signed-by= clause in
-# the apt source entry references this path.
+# location for third-party repository signing keys. The Signed-By: field of
+# the apt .sources entry references this path.
 cloudflared_gpg_path: /usr/share/keyrings/cloudflare-main.gpg
 
-# APT repository source line.
+# APT repository, written to /etc/apt/sources.list.d/cloudflared.sources
+# (deb822 format, see roles/base/tasks/apt_vendor_repo.yml).
 # Cloudflare publishes one release-independent suite, "any", that covers every
 # Debian and Ubuntu release (cloudflared is a static Go binary) — this is the
 # line Cloudflare's own install instructions use. Per-codename suites are not
 # published for new releases (dists/trixie and dists/resolute return 404), so
-# a codename-based line would break apt on Debian 13 and Ubuntu 26.04.
-# The signed-by= clause binds this source to the GPG key above so packages
+# a codename-based suite would break apt on Debian 13 and Ubuntu 26.04.
+# The Signed-By: field binds this source to the GPG key above so packages
 # from any other origin are rejected even if the key is on the keyring; the
 # "any" InRelease is signed by that key (checked 2026-10-05).
-cloudflared_repo_line: >-
-  deb [signed-by={{ cloudflared_gpg_path }}]
-  https://pkg.cloudflare.com/cloudflared
-  any main
+cloudflared_repo_uri: https://pkg.cloudflare.com/cloudflared
+cloudflared_repo_suite: any
+cloudflared_repo_components: [main]
 
 cloudflared_package: cloudflared
 cloudflared_service: cloudflared

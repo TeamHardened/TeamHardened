@@ -57,7 +57,7 @@
     # Load OS-family variables from the ssh role (ssh_sshd_service, ssh_sshd_config_path)
     # so this playbook stays in sync with the role without duplicating the values.
     - name: Load OS-family variables from ssh role
-      ansible.builtin.include_vars: "roles/ssh/vars/{{ ansible_os_family }}.yml"
+      ansible.builtin.include_vars: "roles/ssh/vars/{{ ansible_facts.os_family }}.yml"
 
   tasks:
     # Open the new port BEFORE modifying sshd_config. If sshd is restarted on

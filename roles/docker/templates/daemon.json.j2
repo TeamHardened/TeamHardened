@@ -46,7 +46,7 @@
     "nofile": { "Name": "nofile", "Hard": 65536, "Soft": 65536 }
   },
   "storage-driver": "overlay2",
-{% if ansible_os_family == 'Suse' %}
+{% if ansible_facts.os_family == 'Suse' %}
   {# selinux-enabled: true — label every container with its own SELinux    #}
   {# context (container_t + unique MCS categories), so a process escaping    #}
   {# its container is still confined by SELinux and cannot read other       #}

@@ -13,10 +13,10 @@
 # picks up its own repo instead of silently installing an older build.
 
 # $basearch is expanded by dnf at install time (x86_64 or aarch64).
-tailscale_rhel_baseurl: "https://pkgs.tailscale.com/stable/rhel/{{ ansible_distribution_major_version }}/$basearch"
+tailscale_rhel_baseurl: "https://pkgs.tailscale.com/stable/rhel/{{ ansible_facts.distribution_major_version }}/$basearch"
 
 # Tailscale's signing key, ASCII-armored (rpm_key requires armored keys).
-tailscale_gpg_url: "https://pkgs.tailscale.com/stable/rhel/{{ ansible_distribution_major_version }}/repo.gpg"
+tailscale_gpg_url: "https://pkgs.tailscale.com/stable/rhel/{{ ansible_facts.distribution_major_version }}/repo.gpg"
 
 # Expected fingerprint of the PRIMARY key in the file at tailscale_gpg_url.
 # The play fails before the repository is added if the downloaded key does

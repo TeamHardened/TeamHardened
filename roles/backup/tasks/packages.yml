@@ -16,7 +16,7 @@
   ansible.builtin.apt:
     name: "{{ backup_restic_packages }}"
     state: present
-  when: ansible_os_family == 'Debian'
+  when: ansible_facts.os_family == 'Debian'
 
 # --- RHEL/Rocky/AlmaLinux ---
 
@@ -25,13 +25,13 @@
   ansible.builtin.dnf:
     name: epel-release
     state: present
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 - name: Install restic (RHEL/Rocky/AlmaLinux)
   ansible.builtin.dnf:
     name: "{{ backup_restic_packages }}"
     state: present
-  when: ansible_os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat'
 
 # --- SUSE/openSUSE ---
 
@@ -39,7 +39,7 @@
   community.general.zypper:
     name: "{{ backup_restic_packages }}"
     state: present
-  when: ansible_os_family == 'Suse'
+  when: ansible_facts.os_family == 'Suse'
 
 # --- Credentials directory ---
 

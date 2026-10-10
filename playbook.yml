@@ -66,9 +66,9 @@
         - name: Determine whether this distribution release is supported
           ansible.builtin.set_fact:
             _distro_supported: >-
-              {{ ansible_distribution in _supported_releases
-                 and (ansible_distribution_major_version in _supported_releases[ansible_distribution]
-                      or ansible_distribution_version in _supported_releases[ansible_distribution]) }}
+              {{ ansible_facts.distribution in _supported_releases
+                 and (ansible_facts.distribution_major_version in _supported_releases[ansible_facts.distribution]
+                      or ansible_facts.distribution_version in _supported_releases[ansible_facts.distribution]) }}
           vars:
             _supported_releases:
               Debian: ["13"]
@@ -85,7 +85,7 @@
             that:
               - _distro_supported | bool
             fail_msg: |-
-              Unsupported distribution release: {{ ansible_distribution }} {{ ansible_distribution_version }}.
+              Unsupported distribution release: {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}.
 
               This playbook supports only:
                 - Debian 13 "Trixie"
@@ -113,7 +113,7 @@
         - name: Warn that this distribution release is unsupported
           ansible.builtin.debug:
             msg: >-
-              ⚠️  WARNING: {{ ansible_distribution }} {{ ansible_distribution_version }}
+              ⚠️  WARNING: {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}
               is NOT a supported release, and allow_unsupported_distro is true —
               continuing anyway. Package installs may fail part-way, and some
               security controls may be skipped or misconfigured without any
@@ -132,18 +132,18 @@
           ansible.builtin.apt:
             update_cache: true
             cache_valid_time: 3600
-          when: ansible_os_family == 'Debian'
+          when: ansible_facts.os_family == 'Debian'
 
         - name: Update dnf package cache (RHEL/Rocky/AlmaLinux)
           ansible.builtin.dnf:
             update_cache: true
-          when: ansible_os_family == 'RedHat'
+          when: ansible_facts.os_family == 'RedHat'
 
         - name: Refresh zypper repositories (SUSE/openSUSE)
           ansible.builtin.command: zypper --non-interactive refresh
           register: zypper_refresh
           changed_when: "'Repository' in zypper_refresh.stdout"
-          when: ansible_os_family == 'Suse'
+          when: ansible_facts.os_family == 'Suse'
 
         # Detect whether quickstart.yml has been edited. If all required placeholder
         # values are still present, the operator has not yet customised the file —
@@ -748,7 +748,7 @@
           ansible.builtin.set_fact:
             _updated_admin_users: >-
               {{ _updated_admin_users + [
-                   item | combine({'added': ansible_date_time.date})
+                   item | combine({'added': ansible_facts.date_time.date})
                    if (item.added | default('') == 'YYYY-MM-DD')
                    else item
                  ] }}
@@ -880,7 +880,7 @@
         # ignore list, repeated playbook runs or failed SSH key attempts during
         # development can trigger a ban that locks the operator out.
         #
-        # The variable is not always present: ansible_env is gathered with
+        # The variable is not always present: ansible_facts.env is gathered with
         # become: true, and sudo's env_reset may strip SSH_CONNECTION (SSH_CLIENT,
         # "src_ip src_port dst_port", is tried as a fallback). Local, container
         # and Packer runs have no SSH session at all. When neither is available,
@@ -892,8 +892,8 @@
         - name: Extract controller IP from SSH connection
           ansible.builtin.set_fact:
             _controller_ip: >-
-              {{ (ansible_env | default({})).SSH_CONNECTION
-                 | default((ansible_env | default({})).SSH_CLIENT | default(''))
+              {{ (ansible_facts.env | default({})).SSH_CONNECTION
+                 | default((ansible_facts.env | default({})).SSH_CLIENT | default(''))
                  | split | first | default('') }}
             _fail2ban_active: "{{ (ids_enabled | default(true) | bool) and (fail2ban_enabled | default(true) | bool) }}"
 
@@ -1024,7 +1024,7 @@
         # Resolve the per-host IP to use as UFW src in auto-generated cross-host rules.
         # Priority order:
         #   1. wireguard_ip (host_vars/<hostname>.yml) — static, always correct even on first run
-        #   2. ansible_tailscale0.ipv4.address — read from gathered facts when the
+        #   2. ansible_facts.tailscale0.ipv4.address — read from gathered facts when the
         #      tailscale0 interface already exists (i.e. Tailscale was enrolled on a
         #      prior run). Falls back to ansible_host on the very first run when
         #      Tailscale hasn't enrolled yet; a subsequent --tags firewall run will
@@ -1035,8 +1035,8 @@
             _vpn_ip: >-
               {%- if wireguard_enabled | bool and wireguard_ip is defined -%}
                 {{ wireguard_ip }}
-              {%- elif tailscale_enabled | bool and 'tailscale0' in (ansible_interfaces | default([])) -%}
-                {{ ansible_tailscale0.ipv4.address }}
+              {%- elif tailscale_enabled | bool and 'tailscale0' in (ansible_facts.interfaces | default([])) -%}
+                {{ ansible_facts.tailscale0.ipv4.address }}
               {%- else -%}
                 {{ ansible_host }}
               {%- endif -%}
