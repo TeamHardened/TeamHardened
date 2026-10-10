@@ -145,6 +145,12 @@ backup_schedule: "*-*-* 02:30:00"
 backup_prune_schedule: "*-*-* 03:00:00"
 backup_check_schedule: "Sun *-*-* 04:00:00"
 
+# Email an alert when no backup has SUCCEEDED for this many hours (checked
+# daily at 09:00). Failed runs alert immediately anyway; this catches backups
+# that silently stop running (timer disabled, host off at backup time).
+# Keep it above the backup interval plus slack: 36 suits a daily schedule.
+backup_max_age_hours: 36
+
 # "auto" uses zstd for compressible data and skips already-compressed formats.
 backup_compression: auto
 

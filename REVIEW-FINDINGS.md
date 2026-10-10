@@ -361,7 +361,7 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
   scheme; dest: the host if it is an IP literal, else `any`). Also fixed: Slack/Discord rules
   named a hostname, which UFW rejects ("Bad destination address") — the run failed. Checked on
   Leap 16 with slack/discord/mattermost:8065/generic IP:8080/IPv6 targets.
-- 🔧 **firewall — SMTP relay egress rule names a hostname** (found 2026-10-10): for
+- ✅ ~~**firewall — SMTP relay egress rule names a hostname** (found 2026-10-10): for
   `alert_smtp_provider` gmail/outlook/fastmail (and `custom` with a hostname) `egress.yml` passes
   `smtp.gmail.com` etc. as `to_ip`; UFW rejects hostnames ("Bad destination address"), so the
   run fails whenever `egress_filtering_enabled: true`. The `firewall_egress_allow` example in
@@ -373,16 +373,57 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
   already exact. **Still open:** `fastmail` (no published submission-host list — its SPF
   `spf.messagingengine.com` lists outbound MTAs 103.168.172.128/27 etc., not
   smtp.fastmail.com's 103.168.172.45/.60) and `custom` with a hostname. Options: SMTP port to
-  `any`, or deploy-time DNS resolution (pins addresses that may change).
+  `any`, or deploy-time DNS resolution (pins addresses that may change).~~
+  Resolved 2026-10-10 (fastmail, custom hostname: "resolve + port fallback"): one script,
+  `/usr/local/sbin/smtp-egress-refresh.sh` (firewall `tasks/smtp_resolved.yml`), resolves
+  the host (A + AAAA, `getent ahosts`) on the managed host and allows exactly those
+  addresses on the relay port, with the comment `Egress: mail relay SMTP (<host>, resolved)
+  [managed]`; every playbook run executes it after the DNS egress rule is in place, and
+  `smtp-egress-refresh.timer` (daily + 2 min after boot) runs it between playbook runs. It
+  adds new addresses before deleting stale ones, touches only rules with that exact comment,
+  validates every answer as an IP literal, keeps the old rules when the name does not
+  resolve (exit 3, playbook warns) and fails a first run with no rules (exit 4, playbook
+  stops with an explanation); changes go to the journal/syslog and, from the timer, to
+  `alert_email`. The playbook records whatever rules carry the comment, so prune keeps
+  them; timer, unit and script are removed when the provider changes, egress filtering is
+  off or a manual `smtp_relay` entry exists, and prune deletes the rules. IP-literal custom
+  hosts keep the exact rule, no timer. Checked on Debian 13, Ubuntu 26.04, Rocky 10 and
+  Leap 16 containers with egress filtering on: fastmail renders 103.168.172.45/.60 on 465,
+  second run unchanged; the script run by hand added a planted address (hosts file) and
+  deleted a planted stale rule and a rule on an old port, left an unrelated rule alone,
+  handled an AAAA answer; with resolution disabled it kept both rules (rc 3) and with no
+  rules failed (rc 4); custom hostname → custom IP → fastmail → egress off switched rules
+  and timer correctly; shellcheck clean.
 - 🔧 **ssh — `PrintLastLog` is unsupported on openSUSE Leap 16's sshd** (found 2026-10-10):
   `sshd -t` warns "Unsupported option PrintLastLog" (built without lastlog); harmless but noisy.
-- 🧪 **auditd — `open`-only unauthorized-access rules are dead** (modern libc uses `openat`); and
+- ✅ ~~**auditd — `open`-only unauthorized-access rules are dead** (modern libc uses `openat`); and
   `privileged-commands` key is shadowed by an earlier `root-commands` rule. Update to CIS-style
-  `creat,open,openat,truncate` and reorder.
-- 🧪 **auditd — `disp_qos`/`dispatcher` keywords** may be rejected by auditd ≥3.0 (all targets);
-  verify and likely delete; add a pre-restart config check.
-- 🔧 **logging — no `validate:` before syslog-ng restart** (a bad template kills all logging);
-  add `validate: 'syslog-ng -s -f %s'`.
+  `creat,open,openat,truncate` and reorder.~~ Resolved 2026-10-10: CIS-style
+  `creat,open,openat,openat2,truncate,ftruncate` with `exit=-EACCES` / `exit=-EPERM`, b64 and
+  b32, `auid>=1000 auid!=unset` (key `unauth-access`); the audit-log variant (any process,
+  key `unauth-access-audit`) moved ahead of the `/var/log/audit` watch, which would
+  otherwise take the event first. `privileged-commands` now precedes `root-commands` and gained
+  `auid!=unset` (boot-time daemons have auid 4294967295, which is >= 1000). Verified: every
+  rule of the rendered file parses with `auditctl` 4.0.2/4.1.2/4.0.3/4.0 on Debian 13, Ubuntu
+  26.04, Rocky 10 and Leap 16 (a bogus syscall is reported, so the check is real); `openat2`
+  is known on x86_64 and i386. Loading into a kernel was not possible (containers get EPERM
+  on the audit netlink socket), so event matching itself is untested.
+- ✅ ~~**auditd — `disp_qos`/`dispatcher` keywords** may be rejected by auditd ≥3.0 (all targets);
+  verify and likely delete; add a pre-restart config check.~~ Resolved 2026-10-10: auditd 4.x
+  accepts both but prints "option is deprecated" and ignores them (unknown keywords are fatal,
+  so the parse check is meaningful). `disp_qos` replaced by its successors `q_depth = 2000` /
+  `overflow_action = SYSLOG`. The rendered auditd.conf parses without warnings on all four
+  distributions (`auditd -f` reaches the netlink step). No pre-restart check added: auditd
+  has no config-test mode, and `auditd -f` on a live host would start a second daemon.
+- ✅ ~~**logging — no `validate:` before syslog-ng restart** (a bad template kills all logging);
+  add `validate: 'syslog-ng -s -f %s'`.~~ Resolved 2026-10-10 with `--check-startup` instead
+  of `--syntax-only`: the latter accepted a drop-in with an undefined source that the restart
+  then refused. `syslog-ng.conf` is validated with `syslog-ng --check-startup --cfgfile=%s`
+  (includes the conf.d drop-ins); after all drop-ins are placed the logging role (and the
+  webhook role after its drop-in) runs `syslog-ng --check-startup`, so the play fails before
+  the restart/reload handler. syslog-ng 4.8–4.9 on all four distributions; a broken drop-in
+  failed the run with syslog-ng still active; a valid config passed; the check did not touch
+  a live disk-buffer. It takes ~15 s per check.
 - ✅ ~~**logging — duplicate logrotate stanzas** make logrotate *skip* whole files (it errors on
   duplicates, contrary to the "last wins" comment) — drop the role-local stubs.~~ Resolved
   2026-10-06. On a host with the packages installed, `/etc/logrotate.d/security` was being
@@ -424,23 +465,66 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
   Options: lower `psad_auto_block_danger_level`/`psad_email_alert_danger_level`, lower psad's
   DANGER_LEVEL1..5 packet thresholds, or add a higher-rate LOG rule in UFW's `after.rules`
   (more kernel-log volume). Judgment call, not changed.~~
-- 🔧 **security_scanning — rkhunter `--propupd` re-baselines every run** (the "stat check" it
-  claims doesn't exist) → would whitewash a compromise. Guard on the db file timestamp/marker.
+- ✅ ~~**security_scanning — rkhunter `--propupd` re-baselines every run** (the "stat check" it
+  claims doesn't exist) → would whitewash a compromise. Guard on the db file timestamp/marker.~~
+  Resolved 2026-10-10: the playbook builds the baseline only when `rkhunter.dat` has no
+  `File:` entries (Debian/Ubuntu's package builds it at install); afterwards only
+  `rkhunter-post-update.sh`, hooked as `ExecStartPost=` drop-ins on the same updater units as
+  the AIDE refresh, rebuilds it, and only when a fingerprint of the installed package set
+  changed. (File timestamps don't work: on Rocky a plain `rpm -q` touches
+  `rpmdb.sqlite-shm`, and dpkg rewrites its status file after postinst.) Checked on Debian
+  13, Rocky 10 and Leap 16: second playbook run changed=0, hook untouched without a package
+  change, rebuilt after installing one, untouched again after.
 - ✅ ~~**nullmailer — `remotes` group `mail`** is Debian-specific; on RHEL/openSUSE nullmailer runs
   as `nullmail` and can't read `root:mail 0640` → delivery silently queues forever.~~ Superseded:
   nullmailer was replaced by a Postfix null client (`mail_relay` role) on all four distros; its
   credentials file is `root:root 0600` and opened by Postfix as root. Alert scripts now send with
   `sendmail -t -i` instead of `mail(1)`.
-- 🔧 **tailscale/wireguard — no disable path:** `*_enabled: false` skips the role entirely, leaving
-  the daemon running and UFW rules in place. Mirror cloudflared's removal block.
-- 🔧 **wireguard — umask race on key gen** (`wg genkey >` before the 0600 chmod; mitigated by the
-  0700 dir). One-liner: `umask 077 && wg genkey …`.
-- 🔧 **backup — no failure alerting** despite the README claim; add `OnFailure=` + notify unit
-  (docker role has the reusable pattern). And restic secret prints under `--check --diff` (add `no_log`).
+- ✅ ~~**tailscale/wireguard — no disable path:** `*_enabled: false` skips the role entirely, leaving
+  the daemon running and UFW rules in place. Mirror cloudflared's removal block.~~ Resolved
+  2026-10-10: both roles always run (playbook `when:` dropped) and branch internally.
+  Tailscale (`tasks/remove.yml`): `tailscale logout`, stop/disable, release hold, remove
+  package, `/var/lib/tailscale`, repo, keyring/RPM key, vendor list. WireGuard
+  (`tasks/remove.yml`): stop/disable `wg-quick@wg0`, delete wg0.conf/.key/.pub,
+  remove wireguard-tools unless another tunnel's .conf exists. Both refuse to run while
+  Ansible connects over that VPN. UFW rules are left to the prune step (they are `[managed]`
+  and no longer recorded). Checked: Tailscale installed then removed on Debian 13, Rocky 10,
+  Leap 16 (second run changed=0); WireGuard up on Debian 13, removed, prune deleted both
+  rules, lockout guard fired with `ansible_host` = `wireguard_ip`; no-op on hosts without
+  them. `tailscale logout` against a real tailnet was not exercised.
+- ✅ ~~**wireguard — umask race on key gen** (`wg genkey >` before the 0600 chmod; mitigated by the
+  0700 dir). One-liner: `umask 077 && wg genkey …`.~~ Resolved 2026-10-10 as suggested.
+- ✅ ~~**backup — no failure alerting** despite the README claim; add `OnFailure=` + notify unit
+  (docker role has the reusable pattern). And restic secret prints under `--check --diff` (add `no_log`).~~
+  Resolved 2026-10-10: backup/prune/check have `OnFailure=restic-notify@%n.service`
+  (journal tail via `sendmail -t -i`); `restic-backup.sh` touches
+  `/var/lib/restic/last-success` on success and `restic-stale-check.timer` (daily 09:00)
+  mails when it is older than `backup_max_age_hours` (36, advanced.yml), so a backup that
+  never runs is reported too. The env file task has `diff: false` + `no_log` (sentinel keys
+  absent from `--check --diff` output). Found on the way: `restic-backup.sh.j2` never
+  rendered (`${#STOPPED_SERVICES[@]}` opened a Jinja comment) so the role always failed, and
+  restic on Rocky/Leap refused to run without `$HOME` (`CacheDirectory=restic` +
+  `RESTIC_CACHE_DIR` added); `TimeoutStartSec=14400    # 4 hours` was an invalid value.
+  Checked on Debian 13, Rocky 10, Leap 16: all three services succeed, `systemd-analyze
+  verify` clean, a failing backup mailed its journal, the stale check mailed at 40 h and for
+  "never" at 37 h and stayed quiet when fresh.
 - 🔧 **repo-wide — phantom `monitoring` role:** 16 `monitoring_*` vars + `vault_netdata_claim_token`
   defined and documented, but no role/playbook entry exists. Add the role or strip the vars.
-- 🔧 **repo-wide — dead `vault_swarm_*` block** in `secrets.yml.example` (swarm mode is rejected by
-  the validator); and `community.docker` in requirements.yml is never used. Remove both.
+- ✅ ~~**repo-wide — dead `vault_swarm_*` block** in `secrets.yml.example` (swarm mode is rejected by
+  the validator)~~ Resolved 2026-10-10 (block removed; `ci/test-vault/secrets.yml` had none).
+  `community.docker` in requirements.yml stays: Molecule's docker driver and the container
+  smoke tests need it (CLAUDE.md).
+
+- 🔧 **security_scanning — AIDE post-update refresh fires on every updater run on Rocky/Alma**
+  (found 2026-10-10): `aide-post-update.sh` skips unless `find <rpm dbpath> -newer <db>`
+  matches, but on Rocky 10 a plain `rpm -q` updates `rpmdb.sqlite-shm`, so after the daily
+  `dnf-automatic-install` run AIDE re-baselines whether or not anything was installed —
+  weakening AIDE the same way the rkhunter finding above did. Not seen on Leap 16. Fix:
+  the package-set fingerprint used by `rkhunter-post-update.sh`.
+- 🔧 **firewall — UFW on a minimal openSUSE Leap 16 has no iptables** (found 2026-10-10):
+  `community.general.zypper` installs without recommends, and in the `opensuse/leap:16.0`
+  image `ufw status` then fails ("Couldn't determine iptables version"). Check a minimal
+  Leap 16 server install; if it lacks iptables, install it with UFW.
 
 ## Remaining — Low (condensed)
 

@@ -58,7 +58,7 @@ All variables live in `group_vars/all/` (`features.yml` for the basics, `advance
 
 | Variable | Default | Description |
 |---|---|---|
-| `tailscale_enabled` | `false` | Set `true` to activate this role |
+| `tailscale_enabled` | `false` | Set `true` to activate this role; `false` removes Tailscale from a host that had it ([Removal](#removal)) |
 | `tailscale_hostname` | `{{ server_hostname }}` | Name shown in the admin console |
 | `tailscale_tags` | `[]` | ACL tags to apply (e.g. `["tag:server"]`) |
 | `tailscale_advertise_exit_node` | `false` | Route other peers' internet traffic through this host |
@@ -203,6 +203,17 @@ Exit nodes must be enabled in the Tailscale admin console as well — advertisin
 `tailscale` is installed from Tailscale's own repository, which the distro's automatic security updates never touch. The role therefore registers it in `/etc/vendor-packages.d/tailscale.list` , and the base role's [vendor package update mechanism](../base/README.md#10-vendor-package-updates) keeps it patched according to `vendor_packages_update_policy` : by default (`auto`) it is upgraded daily and you get an email listing `old → new`; with `pinned` it is installed at the exact version in `vendor_package_versions` , held, and a weekly email tells you when a newer release exists. The linked section explains how to pin a fleet and how to bump a pin.
 
 During an upgrade `tailscaled` restarts and tailnet connections (including SSH sessions over Tailscale) drop for a few seconds; pick `vendor_packages_update_schedule` accordingly.
+
+## Removal
+
+Set `tailscale_enabled: false` and re-run the playbook. The role runs on every host, whether or not Tailscale is enabled, so that turning it off really closes this access path (a host left enrolled stays reachable by every tailnet member through the `tailscale0` firewall rule). On a host that has Tailscale installed it will:
+
+1. Refuse to continue if Ansible itself connects over Tailscale (`ansible_host` is the tailnet IP or a `*.ts.net` name): removing it would cut the connection mid-run. Point `ansible_host` at the public or LAN address first.
+2. Log the host out of the tailnet (`tailscale logout`), which expires its node key on the coordination server.
+3. Stop and disable `tailscaled`, release any version hold and remove the package.
+4. Delete `/var/lib/tailscale` (the node's private key and state), the repository, its signing key (file and RPM database) and the vendor update registration.
+
+The two UFW rules (`tailscale0` interface, 41641/udp) are deleted by [rule pruning](../firewall/README.md#rule-pruning) on the same full run; after a `--tags tailscale` run they stay until the next full run. The machine entry in the Tailscale admin console shows as expired; delete it there.
 
 ## Security measures in detail
 

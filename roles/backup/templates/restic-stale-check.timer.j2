@@ -1,0 +1,13 @@
+# Managed by Ansible (backup role) — do not edit manually.
+[Unit]
+Description=Daily check that restic backups are succeeding
+
+[Timer]
+# Once a day: at most one overdue-backup email per day while it lasts.
+OnCalendar=*-*-* 09:00:00
+RandomizedDelaySec=30min
+# Run at the next boot if the host was off at 09:00.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

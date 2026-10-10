@@ -87,7 +87,7 @@ Several services often need the same rule (package updates, ClamAV, rkhunter, Su
 
 ### SMTP relay
 
-UFW rules take IP addresses, never hostnames, and a provider's SMTP host resolves to different addresses by region and over time. So the mail relay's egress rule (SMTP port only) is limited to the address ranges the provider itself publishes, downloaded on the controller on every run:
+UFW rules take IP addresses, never hostnames, and a provider's SMTP host resolves to different addresses by region and over time. So the mail relay's egress rule (SMTP port only) is limited to the address ranges the provider itself publishes, downloaded on the controller on every run, or, for a relay that publishes none, to the addresses its hostname resolves to:
 
 | `alert_smtp_provider` | Destination | Source |
 |---|---|---|
@@ -95,11 +95,26 @@ UFW rules take IP addresses, never hostnames, and a provider's SMTP host resolve
 | `outlook` (port 587) | The Exchange Online rows listing port 587 in the [Microsoft 365 endpoints web service 🡽](https://learn.microsoft.com/en-us/microsoft-365/enterprise/microsoft-365-ip-web-service) (about 27 prefixes) | Microsoft |
 | `custom` with an IP address | exactly that address | — |
 | `protonmail` | none needed (Postfix talks to the local Bridge; the Bridge's HTTPS has its own rule) | — |
-| `fastmail`, `custom` with a hostname | the hostname, which UFW rejects — **open issue**, see REVIEW-FINDINGS.md | — |
+| `fastmail` (port 465), `custom` with a hostname | the addresses the hostname resolves to (A and AAAA) on the managed host, kept current by a timer (below) | DNS |
 
 Why not the whole of goog.json: it also lists the ranges Google leases to Google Cloud customers, so an attacker could rent a VM there and receive on the SMTP port from a compromised host. Keeping only goog.json prefixes that contain no customer range gives ~95 rules instead of the ~400 of an exact subtraction; if the SMTP host ever resolves outside them, the exact goog-minus-cloud prefix holding that address is added on that run.
 
-Safety: both lists are validated (every entry must be a valid CIDR) and size-checked (a short list is treated as a broken download). If the download or validation fails, the run keeps the rules it created last time (read back from UFW) and warns; on a first run with no previous rules it stops with an explanation rather than block every alert silently. Ranges the provider drops are deleted by [rule pruning](#rule-pruning). A warning is printed when the SMTP host currently resolves outside the published ranges. Cost: each UFW rule takes 1–2 s per run to check, so `gmail` adds a couple of minutes to every run with egress filtering on.
+Safety (gmail, outlook): both lists are validated (every entry must be a valid CIDR) and size-checked (a short list is treated as a broken download). If the download or validation fails, the run keeps the rules it created last time (read back from UFW) and warns; on a first run with no previous rules it stops with an explanation rather than block every alert silently. Ranges the provider drops are deleted by [rule pruning](#rule-pruning). A warning is printed when the SMTP host currently resolves outside the published ranges. Cost: each UFW rule takes 1–2 s per run to check, so `gmail` adds a couple of minutes to every run with egress filtering on.
+
+#### Relays without a published list (fastmail, custom hostname)
+
+Fastmail publishes no list of its submission servers (its SPF record lists the servers that deliver *outbound* mail, not `smtp.fastmail.com`), and a custom relay has none either. Opening the SMTP port to any address would let a compromised host send mail, or anything else on that port, to an attacker's server. Allowing only today's DNS answer forever would silently block every alert the day the provider moves its servers. So the allowed addresses follow DNS:
+
+- **Every playbook run** resolves the hostname on the managed host (the same resolver Postfix uses) and allows exactly those addresses on the relay's port.
+- **`smtp-egress-refresh.timer`** (daily, and 2 minutes after boot) runs the same check between playbook runs. When the addresses change it logs the change to syslog (tag `smtp-egress-refresh`) and emails `alert_email`. A change is usually routine provider maintenance; Postfix still verifies the relay's TLS certificate, so a spoofed DNS answer cannot read the mail or the SMTP password.
+
+Both run the same script, `/usr/local/sbin/smtp-egress-refresh.sh` , so the playbook and the timer always agree on which rules are theirs. It touches **only** rules whose comment is `Egress: mail relay SMTP (<host>, resolved) [managed]`; every other rule is left alone. It allows new addresses *before* deleting stale ones, so mail never loses its path in between, and passes only values that parse as IP addresses to `ufw`. If the name does not resolve (DNS outage), it deletes nothing and keeps the last known-good rules (the playbook warns); on a first run with no earlier rules the playbook stops with an explanation. After it runs, the playbook records whatever rules carry that comment, so [rule pruning](#rule-pruning) keeps them.
+
+To check by hand: `systemctl start smtp-egress-refresh.service` , then `journalctl -t smtp-egress-refresh` and `ufw status | grep resolved` .
+
+When the timer is not needed (provider switched to gmail/outlook/protonmail or an IP address, egress filtering turned off, or a manual `smtp_relay` entry in `firewall_egress_allow`), the next run removes the timer, its service and the script, and rule pruning deletes the resolved rules. A custom relay given as an IP address gets one exact rule and no timer.
+
+Limits: a provider that answers each lookup with a different subset of a large pool may see addresses come and go between runs (each change is emailed). If the timer adds a rule while a playbook run is between recording the rules and pruning, the prune deletes it and the next timer run adds it back. For a relay with fixed addresses, a manual `smtp_relay` entry in `firewall_egress_allow` avoids DNS entirely.
 
 ### Webhook targets
 

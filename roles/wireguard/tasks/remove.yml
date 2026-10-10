@@ -1,0 +1,75 @@
+---
+# =============================================================================
+# Role: wireguard | Task: remove.yml
+# Takes this playbook's WireGuard mesh (wg0) off a host when
+# wireguard_enabled is false.
+#
+# WHY: the role used to be skipped entirely when disabled, so turning the
+# feature off left wg0 up (every peer still able to reach the host through
+# the "allow all on wg0" UFW rule) and the private key on disk. Turning a
+# remote-access path off must actually close it, and a private key that is
+# no longer used is only something to steal: anyone holding it can
+# impersonate this host to every peer that still lists its public key.
+#
+# What is removed: the wg0 interface and its service, /etc/wireguard/wg0.conf
+# (it embeds the private key), wg0.key and wg0.pub, and wireguard-tools when
+# no other WireGuard configuration is left in /etc/wireguard. The two UFW
+# rules carry [managed] and are no longer recorded, so the prune step
+# (playbook.yml post_tasks) deletes them on the same full run.
+# Not touched: other tunnels (/etc/wireguard/<other>.conf) and the admin
+# client configs on the controller (wireguard-clients/ — delete those
+# yourself; remove this host from each peer by re-running the playbook on
+# them).
+#
+# On a host that never had WireGuard every task is a no-op.
+# =============================================================================
+
+- name: Check for this playbook's WireGuard configuration
+  ansible.builtin.stat:
+    path: /etc/wireguard/wg0.conf
+  register: wireguard_remove_conf
+
+# Lockout guard: taking wg0 down while Ansible itself connects through it
+# would cut the connection halfway through the run.
+- name: Refuse to remove WireGuard over a WireGuard connection
+  ansible.builtin.assert:
+    that:
+      - wireguard_ip is not defined or (ansible_host | default(inventory_hostname)) != wireguard_ip
+    fail_msg: >-
+      wireguard_enabled is false, but Ansible connects to this host through
+      WireGuard ({{ ansible_host | default(inventory_hostname) }} is its
+      wireguard_ip). Taking wg0 down now would cut this connection mid-run.
+      Point ansible_host in inventory/hosts.ini at the host's public or LAN
+      address (and make sure SSH is reachable there), then re-run.
+    quiet: true
+  when: wireguard_remove_conf.stat.exists
+
+- name: Stop and disable the WireGuard interface (wg-quick@wg0)
+  ansible.builtin.systemd:
+    name: wg-quick@wg0
+    state: stopped
+    enabled: false
+  when: wireguard_remove_conf.stat.exists
+
+- name: Delete the WireGuard private key, public key and configuration
+  ansible.builtin.file:
+    path: "/etc/wireguard/{{ item }}"
+    state: absent
+  loop:
+    - wg0.conf
+    - wg0.key
+    - wg0.pub
+
+# Other .conf files mean someone uses WireGuard for something else on this
+# host; removing the tools would break that tunnel.
+- name: Look for other WireGuard tunnels on this host
+  ansible.builtin.find:
+    paths: /etc/wireguard
+    patterns: "*.conf"
+  register: wireguard_remove_other
+
+- name: Remove wireguard-tools (no other tunnel uses it)
+  ansible.builtin.package:
+    name: "{{ wireguard_package }}"
+    state: absent
+  when: wireguard_remove_other.matched == 0

@@ -1,0 +1,125 @@
+---
+# =============================================================================
+# Role: firewall | Task: smtp_resolved.yml
+# SMTP relay egress rules for a relay WITHOUT a published address list:
+# alert_smtp_provider fastmail, or custom with a hostname in alert_smtp_host.
+# Included from egress.yml (egress filtering on), after the DNS egress rule.
+#
+# WHY: UFW rules take IP addresses only. Opening the SMTP port to every
+# address would let a compromised host send mail (or anything else on that
+# port) to an attacker's server; pinning today's DNS answer forever would
+# silently block every security alert the day the provider moves its
+# servers. So the allowed addresses follow DNS:
+#
+#   1. Every playbook run resolves the hostname (A + AAAA) ON THE MANAGED
+#      HOST — the resolver Postfix itself uses — and allows exactly those
+#      addresses on the relay's port.
+#   2. smtp-egress-refresh.timer does the same daily and 2 minutes after
+#      boot, so a DNS change between playbook runs is followed within a day
+#      (the change is logged and emailed).
+#
+# Both are the SAME script (/usr/local/sbin/smtp-egress-refresh.sh): there is
+# one implementation, one rule comment ("... (<host>, resolved) [managed]")
+# and one lock, so the playbook and the timer cannot disagree about which
+# rules are theirs. After the script runs, the playbook records whatever
+# rules carry that comment as wanted, so the prune step (playbook.yml
+# post_tasks) keeps them; when the provider changes or egress filtering is
+# turned off, nothing records them and the prune step deletes them, and
+# main.yml removes the timer.
+#
+# DNS failure: the script keeps the previous rules (warning below); with no
+# previous rules — a first run — the play stops, because a firewall that
+# silently blocks every alert is worse than a failed run.
+# =============================================================================
+
+# The hostname ends up in a UFW rule comment and a script; refuse anything
+# that is not a plain DNS name.
+- name: Check that the SMTP relay host is a valid hostname
+  ansible.builtin.assert:
+    that:
+      - firewall_smtp_egress_dest is match('^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$')
+    fail_msg: >-
+      alert_smtp_host '{{ firewall_smtp_egress_dest }}' is neither an IP address
+      nor a valid hostname (letters, digits, dots and hyphens only).
+    quiet: true
+
+- name: Deploy the SMTP egress refresh script
+  ansible.builtin.template:
+    src: smtp-egress-refresh.sh.j2
+    dest: /usr/local/sbin/smtp-egress-refresh.sh
+    owner: root
+    group: root
+    # Root-only: it edits the firewall, so nobody else may change or run it.
+    mode: "0700"
+
+- name: Deploy the SMTP egress refresh systemd units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - smtp-egress-refresh.service
+    - smtp-egress-refresh.timer
+
+- name: Enable the SMTP egress refresh timer (daily and at boot)
+  ansible.builtin.systemd:
+    name: smtp-egress-refresh.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+
+# --no-alert: the playbook output shows any change; the email is for changes
+# nobody is watching (timer runs). The command module skips this in --check
+# mode; the rules already in UFW are then recorded as they are.
+- name: Allow SMTP egress to the addresses the relay host resolves to
+  ansible.builtin.command: /usr/local/sbin/smtp-egress-refresh.sh --no-alert
+  register: firewall_smtp_refresh
+  changed_when: firewall_smtp_refresh.stdout is search('changed:')
+  failed_when: false
+
+- name: Warn that the SMTP relay host did not resolve
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: {{ firewall_smtp_egress_dest }} did not resolve on this host.
+      The SMTP egress rules from the previous run are kept; the refresh timer
+      (smtp-egress-refresh.timer) retries daily and at boot. Check DNS on the
+      host (`getent ahosts {{ firewall_smtp_egress_dest }}`).
+  when: firewall_smtp_refresh.rc | default(0) == 3
+
+- name: Stop when the SMTP relay rules could not be created
+  ansible.builtin.fail:
+    msg: >-
+      Egress filtering is on and the mail relay uses
+      {{ firewall_smtp_egress_dest }}, which publishes no address list, so its
+      egress rules come from DNS — but
+      {{ 'the name did not resolve on this host and no rules exist from an earlier run'
+         if firewall_smtp_refresh.rc == 4 else 'the refresh script failed' }}.
+      Without a rule every alert email would be blocked. Fix name resolution
+      on the host and re-run, or add a manual 'smtp_relay' entry with the
+      server's IP to firewall_egress_allow (advanced.yml).
+      Script output: {{ firewall_smtp_refresh.stdout }} {{ firewall_smtp_refresh.stderr }}
+  when: firewall_smtp_refresh.rc | default(0) not in [0, 3]
+
+# Read back what the script left in place and record it, so the prune step
+# keeps exactly these rules (and nothing older).
+- name: Read the resolved SMTP egress rules
+  ansible.builtin.command: ufw show added
+  register: firewall_smtp_resolved_show
+  changed_when: false
+  check_mode: false
+
+- name: Record the resolved SMTP egress rules as managed
+  ansible.builtin.set_fact:
+    firewall_ufw_managed_rules: >-
+      {{ firewall_ufw_managed_rules + [{'port': _m[1], 'proto': 'tcp', 'to': _m[0],
+           'comment': firewall_smtp_resolved_comment}] }}
+  vars:
+    _m: >-
+      {{ item | regex_search('^ufw allow out to (\S+) port (\d+) proto tcp ', '\1', '\2') }}
+  loop: >-
+    {{ firewall_smtp_resolved_show.stdout_lines
+       | select('search', ("comment '" ~ firewall_smtp_resolved_comment ~ "'") | regex_escape ~ '$')
+       | list }}
+  when: _m | length == 2

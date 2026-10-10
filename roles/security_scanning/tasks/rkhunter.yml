@@ -7,8 +7,9 @@
 # tests running processes. It catches attackers who replace system binaries
 # with trojaned versions after gaining root access.
 #
-# The file properties database (created by --propupd) must be rebuilt after
-# any legitimate system update that changes binary hashes. Do this with:
+# The file properties database (created by --propupd) is rebuilt
+# automatically after package updates (rkhunter-post-update.sh). After a
+# deliberate manual change to a system binary, rebuild it by hand:
 #   rkhunter --propupd
 # =============================================================================
 
@@ -50,17 +51,64 @@
   changed_when: false
   failed_when: false # non-zero can mean "already up to date"
 
-# Build the file properties database. This snapshots current binary hashes
-# so rkhunter has a baseline to compare against. Must be run after install
-# and after any legitimate software update that changes system binaries.
-- name: Build rkhunter file properties database (first run)
-  ansible.builtin.command: rkhunter --propupd
-  changed_when: true
-  # Only run on first install — re-running unnecessarily would update the
-  # baseline with potentially compromised binaries if the host were already
-  # infected. The stat check prevents this.
-  when: not (security_scanning_rkhunter_propupd_done | default(false))
+# Package updates legitimately change binaries, so the baseline follows them:
+# the same systemd drop-in mechanism that refreshes AIDE (tasks/aide.yml)
+# runs rkhunter-post-update.sh after each package updater unit, and the script
+# rebuilds the baseline only when the set of installed packages changed.
+- name: Deploy the rkhunter post-update script
+  ansible.builtin.template:
+    src: rkhunter-post-update.sh.j2
+    dest: /usr/local/sbin/rkhunter-post-update.sh
+    owner: root
+    group: root
+    mode: "0750"
+    validate: bash -n %s
 
-- name: Mark rkhunter propupd as done
-  ansible.builtin.set_fact:
-    security_scanning_rkhunter_propupd_done: true
+# Build the file properties database: a snapshot of the current hashes,
+# owners and permissions of system binaries that every later scan compares
+# against. ONLY when no baseline exists yet. Re-running --propupd accepts
+# whatever is on disk as known-good, so running it on every playbook run (as
+# earlier versions did) would silently whitewash a binary an attacker had
+# replaced since the last scan. After that, the baseline is rebuilt only
+# after package updates (rkhunter-post-update.sh, hooked in below).
+# (Debian/Ubuntu's package already builds it at install; Rocky/Alma and
+# openSUSE need this first run.)
+- name: Check for an existing rkhunter file properties baseline
+  ansible.builtin.command: grep -qs '^File:' /var/lib/rkhunter/db/rkhunter.dat
+  register: security_scanning_rkhunter_baseline
+  changed_when: false
+  # rc 1: no file properties in it; rc 2: no file yet. Both mean "build it".
+  failed_when: false
+  check_mode: false
+
+- name: Build the first rkhunter file properties baseline
+  # --init: rkhunter --propupd, plus a fingerprint of the installed package
+  # set, which the post-update hook compares to decide whether to rebuild.
+  ansible.builtin.command: /usr/local/sbin/rkhunter-post-update.sh --init
+  changed_when: true
+  when: security_scanning_rkhunter_baseline.rc != 0
+
+- name: Create systemd drop-in directories for the rkhunter post-update hook
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ security_scanning_aide_updater_units }}"
+
+- name: Refresh the rkhunter baseline after each package updater run
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item }}.d/rkhunter-post-update.conf"
+    content: |
+      # Written by Ansible (security_scanning role).
+      # Rebuild rkhunter's file properties baseline after this unit installs
+      # package updates, so updated binaries are not reported as tampering.
+      # The script does nothing when the package database is unchanged.
+      [Service]
+      ExecStartPost=-/usr/local/sbin/rkhunter-post-update.sh
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ security_scanning_aide_updater_units }}"
+  notify: Reload systemd

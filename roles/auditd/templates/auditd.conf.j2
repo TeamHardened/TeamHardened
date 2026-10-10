@@ -193,16 +193,23 @@ disk_error_action = SUSPEND
 # Dispatcher (audisp) settings
 # =============================================================================
 
-# disp_qos controls what happens when the dispatcher (audispd) is too slow
-# to consume records from auditd:
-#   lossy    — auditd drops records rather than blocking (high throughput)
-#   lossless — auditd blocks until the dispatcher is ready (no dropped records)
+# auditd hands every record to its plugins (the syslog plugin, see
+# plugins.d/syslog.conf) through an internal queue. When a plugin is too slow
+# and the queue fills, overflow_action decides what happens:
+#   SYSLOG  — drop the record for the plugins and log that it happened
+#             (audit.log itself still gets every record)
+#   SUSPEND — stop sending to plugins; IGNORE — drop silently
+#   SINGLE / HALT — single-user mode / shut down (availability risk)
+# SYSLOG keeps the authoritative local log complete and makes any loss
+# visible; a stalled plugin can never block the kernel's audit queue.
+# q_depth is the queue length in records; 2000 is the packaged default and
+# absorbs short bursts (e.g. a package upgrade running many root commands).
 #
-# "lossy" is appropriate for most environments — dropping a small number of
-# records under spike load is preferable to backing up the kernel audit queue
-# and eventually crashing auditd. In high-compliance environments (PCI-DSS
-# requiring all records), set to "lossless" and ensure the dispatcher is fast.
-disp_qos = lossy
+# These replace the old disp_qos/dispatcher keywords: since audit 3.0 the
+# dispatcher is built into auditd, and auditd 4.x only prints "option is
+# deprecated" for them and ignores them.
+q_depth = 2000
+overflow_action = SYSLOG
 
 # =============================================================================
 # Record format options

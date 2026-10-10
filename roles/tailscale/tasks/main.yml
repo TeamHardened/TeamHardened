@@ -3,8 +3,9 @@
 # Role: tailscale — WireGuard-based mesh VPN using Tailscale
 #
 # What this role does, in order:
-#   1. (Gated on tailscale_enabled in playbook.yml — the role does not run when false)
-#   2. Loads per-OS-family package and repository variables
+#   1. Loads per-OS-family package and repository variables
+#   2. tailscale_enabled false: logs the host out of the tailnet and removes
+#      Tailscale (tasks/remove.yml) — the steps below are skipped
 #   3. Installs the Tailscale package and starts the tailscaled daemon
 #   4. Authenticates this host with the tailnet (idempotent — only runs when needed)
 #      and converges --ssh/--accept-routes/--advertise-exit-node/--hostname on
@@ -28,18 +29,6 @@
 # =============================================================================
 
 # -----------------------------------------------------------------------------
-# Guard: this role is a no-op when Tailscale is not wanted
-#
-# Many hosts do not need Tailscale.
-# -----------------------------------------------------------------------------
-# NOTE: enablement is gated at the play level (playbook.yml: `when:
-# tailscale_enabled`), so with tailscale_enabled: false no task in this role runs —
-# even with --tags tailscale. Do not add a `meta: end_host` self-skip here:
-# end_host ends the WHOLE play for the host, silently skipping every
-# later role and post_tasks, not just this role. CI rejects it
-# (ci/check-no-end-host.sh).
-
-# -----------------------------------------------------------------------------
 # Load per-OS-family variables
 #
 # Each vars/ file defines the package name, service name, and repository
@@ -51,112 +40,129 @@
   ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
 # -----------------------------------------------------------------------------
-# Install Tailscale
+# Removal path: tailscale_enabled is false
 #
-# Installs the Tailscale package from the official Tailscale repository and
-# starts the tailscaled daemon. See tasks/install.yml for per-distro details.
+# The role always runs (playbook.yml has no `when:` for it), like cloudflared:
+# turning the feature off must take the host OUT of the tailnet, not just
+# stop managing it. See tasks/remove.yml for what is removed and why.
+# Do NOT replace these two branches with a `meta: end_host` self-skip:
+# end_host ends the WHOLE play for the host, silently skipping every later
+# role and post_tasks. CI rejects it (ci/check-no-end-host.sh).
 # -----------------------------------------------------------------------------
-- name: Install Tailscale
-  ansible.builtin.include_tasks: install.yml
+- name: Remove Tailscale (tailscale_enabled is false)
+  ansible.builtin.include_tasks: remove.yml
+  when: not (tailscale_enabled | bool)
 
-# -----------------------------------------------------------------------------
-# Configure Tailscale
-#
-# Authenticates with the tailnet (if not already done), applies changed
-# settings to an already-enrolled host, and displays the tailnet IP address. See tasks/configure.yml for the idempotency
-# guard and full command details.
-# -----------------------------------------------------------------------------
-- name: Configure Tailscale
-  ansible.builtin.include_tasks: configure.yml
+- name: Install and configure Tailscale (tailscale_enabled is true)
+  when: tailscale_enabled | bool
+  block:
+    # -----------------------------------------------------------------------------
+    # Install Tailscale
+    #
+    # Installs the Tailscale package from the official Tailscale repository and
+    # starts the tailscaled daemon. See tasks/install.yml for per-distro details.
+    # -----------------------------------------------------------------------------
+    - name: Install Tailscale
+      ansible.builtin.include_tasks: install.yml
 
-# -----------------------------------------------------------------------------
-# Firewall: trust the tailscale0 interface
-#
-# WHY a single interface rule rather than per-port rules:
-#
-#   Tailscale uses WireGuard, a modern VPN protocol that provides mutual
-#   cryptographic authentication. Every packet arriving on the tailscale0
-#   interface has been decrypted by WireGuard using the sender's node key.
-#   Node keys are issued by Tailscale's coordination server — only devices
-#   that have authenticated with your tailnet (and have not been removed from
-#   it) possess a valid key.
-#
-#   This means the tailscale0 interface provides a stronger access control
-#   guarantee than IP-based firewall rules: an attacker cannot spoof a source
-#   IP and appear to be a tailnet member without also holding a valid private
-#   node key. Opening the entire interface therefore does not weaken the
-#   security model — Tailscale's PKI is already enforcing it.
-#
-#   Per-port rules on tailscale0 would add operational friction without any
-#   meaningful security benefit: all tailnet members are already trusted peers
-#   who were explicitly added to your tailnet.
-# -----------------------------------------------------------------------------
-- name: Allow all inbound traffic on Tailscale interface (authenticated and encrypted by Tailscale)
-  community.general.ufw:
-    rule: allow
-    interface: tailscale0
-    direction: in
-    comment: "Tailscale VPN — WireGuard-encrypted, identity-verified by Tailscale [managed]"
-# Only devices enrolled in your tailnet can send traffic on tailscale0.
-# Tailscale's coordination server issues node keys; packets from unknown keys
-# are silently dropped by the WireGuard kernel module before they even reach
-# UFW. This UFW rule exists to let that already-authenticated traffic through,
-# not to perform its own access control.
+    # -----------------------------------------------------------------------------
+    # Configure Tailscale
+    #
+    # Authenticates with the tailnet (if not already done), applies changed
+    # settings to an already-enrolled host, and displays the tailnet IP address. See tasks/configure.yml for the idempotency
+    # guard and full command details.
+    # -----------------------------------------------------------------------------
+    - name: Configure Tailscale
+      ansible.builtin.include_tasks: configure.yml
 
-# -----------------------------------------------------------------------------
-# Firewall: allow the WireGuard UDP port
-#
-# Tailscale's WireGuard tunnel uses UDP port 41641 by default. This is the
-# port that peer devices use to initiate the encrypted tunnel to this host.
-# Without this rule, peers cannot establish direct connections and must relay
-# through Tailscale's DERP (Designated Encrypted Relay for Packets) servers,
-# which increases latency. Opening 41641/udp restores direct peer-to-peer
-# connections and is safe because WireGuard authenticates all packets
-# cryptographically — non-tailnet traffic is silently discarded.
-# -----------------------------------------------------------------------------
-- name: Allow Tailscale WireGuard UDP port 41641
-  community.general.ufw:
-    rule: allow
-    port: "41641"
-    proto: udp
-    comment: "Tailscale WireGuard tunnel — enables direct peer connections (avoids DERP relay) [managed]"
-# WireGuard ignores packets from unknown peers (those lacking a valid node key)
-# at the protocol level. This rule does not expose any service — it only allows
-# Tailscale's WireGuard handshakes to reach the kernel module.
+    # -----------------------------------------------------------------------------
+    # Firewall: trust the tailscale0 interface
+    #
+    # WHY a single interface rule rather than per-port rules:
+    #
+    #   Tailscale uses WireGuard, a modern VPN protocol that provides mutual
+    #   cryptographic authentication. Every packet arriving on the tailscale0
+    #   interface has been decrypted by WireGuard using the sender's node key.
+    #   Node keys are issued by Tailscale's coordination server — only devices
+    #   that have authenticated with your tailnet (and have not been removed from
+    #   it) possess a valid key.
+    #
+    #   This means the tailscale0 interface provides a stronger access control
+    #   guarantee than IP-based firewall rules: an attacker cannot spoof a source
+    #   IP and appear to be a tailnet member without also holding a valid private
+    #   node key. Opening the entire interface therefore does not weaken the
+    #   security model — Tailscale's PKI is already enforcing it.
+    #
+    #   Per-port rules on tailscale0 would add operational friction without any
+    #   meaningful security benefit: all tailnet members are already trusted peers
+    #   who were explicitly added to your tailnet.
+    # -----------------------------------------------------------------------------
+    - name: Allow all inbound traffic on Tailscale interface (authenticated and encrypted by Tailscale)
+      community.general.ufw:
+        rule: allow
+        interface: tailscale0
+        direction: in
+        comment: "Tailscale VPN — WireGuard-encrypted, identity-verified by Tailscale [managed]"
+    # Only devices enrolled in your tailnet can send traffic on tailscale0.
+    # Tailscale's coordination server issues node keys; packets from unknown keys
+    # are silently dropped by the WireGuard kernel module before they even reach
+    # UFW. This UFW rule exists to let that already-authenticated traffic through,
+    # not to perform its own access control.
 
-# The two rules above carry the [managed] comment marker. Recording them here
-# tells the firewall role's prune step (playbook.yml post_tasks) to keep them;
-# when tailscale_enabled is turned off this role is skipped, nothing is
-# recorded, and the next full run deletes both rules. Keep the comments
-# identical to the tasks above. See roles/firewall/README.md#rule-pruning .
-- name: Record the Tailscale UFW rules as managed by the playbook
-  ansible.builtin.set_fact:
-    tailscale_ufw_managed_rules:
-      - comment: "Tailscale VPN — WireGuard-encrypted, identity-verified by Tailscale [managed]"
-      - port: "41641"
+    # -----------------------------------------------------------------------------
+    # Firewall: allow the WireGuard UDP port
+    #
+    # Tailscale's WireGuard tunnel uses UDP port 41641 by default. This is the
+    # port that peer devices use to initiate the encrypted tunnel to this host.
+    # Without this rule, peers cannot establish direct connections and must relay
+    # through Tailscale's DERP (Designated Encrypted Relay for Packets) servers,
+    # which increases latency. Opening 41641/udp restores direct peer-to-peer
+    # connections and is safe because WireGuard authenticates all packets
+    # cryptographically — non-tailnet traffic is silently discarded.
+    # -----------------------------------------------------------------------------
+    - name: Allow Tailscale WireGuard UDP port 41641
+      community.general.ufw:
+        rule: allow
+        port: "41641"
         proto: udp
         comment: "Tailscale WireGuard tunnel — enables direct peer connections (avoids DERP relay) [managed]"
+    # WireGuard ignores packets from unknown peers (those lacking a valid node key)
+    # at the protocol level. This rule does not expose any service — it only allows
+    # Tailscale's WireGuard handshakes to reach the kernel module.
 
-# -----------------------------------------------------------------------------
-# 🚨 DANGER: printed on every run while Tailscale SSH is enabled.
-#
-# Tailscale SSH (`tailscale set --ssh`) lets tailscaled answer SSH on port 22 of
-# the tailnet IP, authenticating with the Tailscale identity provider and
-# authorizing with the tailnet ACL policy. Those logins never pass through the
-# hardened sshd: no SSH key + TOTP 2FA, no fail2ban, no sshd/PAM login records
-# for auditd. The warning keeps that trade-off visible, and also reminds the
-# operator that without an "ssh" ACL rule nobody can log in this way at all.
-# -----------------------------------------------------------------------------
-- name: Warn that Tailscale SSH bypasses the hardened sshd
-  ansible.builtin.debug:
-    msg: >-
-      🚨 DANGER: tailscale_ssh is true — tailscaled accepts SSH on port 22 of
-      this host's tailnet IP and authenticates it with your Tailscale identity
-      and tailnet ACL policy INSTEAD of this playbook's SSH key + TOTP 2FA.
-      Those sessions also skip fail2ban and sshd's auditd/auth.log login
-      records. Anyone who controls an SSO account or an enrolled device that
-      your ACL "ssh" rules admit gets a shell here with no second factor from
-      this host. Only enable this if your identity provider enforces strong
-      MFA and the ACL "ssh" rules are narrow (see roles/tailscale/README.md);
-      set tailscale_ssh: false to switch it off again on the next run.
-  when: tailscale_ssh | bool
+    # The two rules above carry the [managed] comment marker. Recording them here
+    # when tailscale_enabled is turned off only the removal path runs, nothing is
+    # when tailscale_enabled is turned off this role is skipped, nothing is
+    # recorded, and the next full run deletes both rules. Keep the comments
+    # identical to the tasks above. See roles/firewall/README.md#rule-pruning .
+    - name: Record the Tailscale UFW rules as managed by the playbook
+      ansible.builtin.set_fact:
+        tailscale_ufw_managed_rules:
+          - comment: "Tailscale VPN — WireGuard-encrypted, identity-verified by Tailscale [managed]"
+          - port: "41641"
+            proto: udp
+            comment: "Tailscale WireGuard tunnel — enables direct peer connections (avoids DERP relay) [managed]"
+
+    # -----------------------------------------------------------------------------
+    # 🚨 DANGER: printed on every run while Tailscale SSH is enabled.
+    #
+    # Tailscale SSH (`tailscale set --ssh`) lets tailscaled answer SSH on port 22 of
+    # the tailnet IP, authenticating with the Tailscale identity provider and
+    # authorizing with the tailnet ACL policy. Those logins never pass through the
+    # hardened sshd: no SSH key + TOTP 2FA, no fail2ban, no sshd/PAM login records
+    # for auditd. The warning keeps that trade-off visible, and also reminds the
+    # operator that without an "ssh" ACL rule nobody can log in this way at all.
+    # -----------------------------------------------------------------------------
+    - name: Warn that Tailscale SSH bypasses the hardened sshd
+      ansible.builtin.debug:
+        msg: >-
+          🚨 DANGER: tailscale_ssh is true — tailscaled accepts SSH on port 22 of
+          this host's tailnet IP and authenticates it with your Tailscale identity
+          and tailnet ACL policy INSTEAD of this playbook's SSH key + TOTP 2FA.
+          Those sessions also skip fail2ban and sshd's auditd/auth.log login
+          records. Anyone who controls an SSO account or an enrolled device that
+          your ACL "ssh" rules admit gets a shell here with no second factor from
+          this host. Only enable this if your identity provider enforces strong
+          MFA and the ACL "ssh" rules are narrow (see roles/tailscale/README.md);
+          set tailscale_ssh: false to switch it off again on the next run.
+      when: tailscale_ssh | bool

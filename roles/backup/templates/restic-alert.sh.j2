@@ -1,0 +1,76 @@
+#!/bin/bash
+# /usr/local/sbin/restic-alert.sh
+# Managed by Ansible (backup role) — do not edit manually.
+#
+# Emails backup problems to {{ alert_email }} through the local mail relay.
+#
+#   restic-alert.sh <unit>    — <unit> failed (restic-backup/-prune/-check);
+#                               started by restic-notify@<unit>.service via
+#                               OnFailure= — the mail carries its journal tail
+#   restic-alert.sh --stale   — started daily by restic-stale-check.timer;
+#                               mails when the last SUCCESSFUL backup is older
+#                               than {{ backup_max_age_hours }} hours
+#
+# Why both: OnFailure= only fires when the backup runs and fails. A backup
+# that never runs at all (timer disabled or masked, host powered off at
+# backup time, a unit that hangs) produces no failure — silence. The age
+# check turns that silence into an alert, so a missing backup is noticed
+# before the day it is needed for a restore.
+#
+# Sending: a complete message (From/To/Subject) piped to `sendmail -t -i`,
+# which behaves the same on every supported distribution, unlike mail(1).
+
+set -euo pipefail
+
+FROM_EMAIL={{ from_email | quote }}
+ALERT_EMAIL={{ alert_email | quote }}
+SUBJECT_PREFIX={{ alert_email_subject_prefix | quote }}
+SERVER={{ server_hostname | quote }}
+MAX_AGE_HOURS={{ backup_max_age_hours | int }}
+STATE_DIR=/var/lib/restic
+STAMP="$STATE_DIR/last-success"
+
+send_mail() {
+    # $1 = subject; body on stdin.
+    {
+        printf 'From: %s\nTo: %s\n' "$FROM_EMAIL" "$ALERT_EMAIL"
+        printf 'Subject: %s %s\n' "$SUBJECT_PREFIX" "${1//[$'\r\n']/ }"
+        printf 'Auto-Submitted: auto-generated\nContent-Type: text/plain; charset=UTF-8\n\n'
+        cat
+    } | /usr/sbin/sendmail -t -i
+}
+
+if [[ ${1:-} == --stale ]]; then
+    # restic-backup.sh touches $STAMP after every successful backup. Before
+    # the first success, the age counts from when the playbook created
+    # $STATE_DIR, so a new host gets MAX_AGE_HOURS to complete its first
+    # backup before it is reported.
+    ref=$STAMP
+    [[ -e $ref ]] || ref=$STATE_DIR
+    age_hours=$(( ($(date +%s) - $(stat -c %Y "$ref")) / 3600 ))
+    (( age_hours >= MAX_AGE_HOURS )) || exit 0
+    if [[ -e $STAMP ]]; then
+        last="$(date -r "$STAMP" '+%Y-%m-%d %H:%M %Z') (${age_hours} hours ago)"
+    else
+        last="never"
+    fi
+    {
+        printf 'No successful backup on %s for %s hours (limit: %s).\n' "$SERVER" "$age_hours" "$MAX_AGE_HOURS"
+        printf 'Last successful backup: %s\n\n' "$last"
+        printf 'Check that the timer is active and when it last ran:\n'
+        printf '  systemctl list-timers restic-backup.timer\n'
+        printf '  journalctl -u restic-backup.service\n\n'
+        printf -- '--- systemctl status restic-backup.timer ---\n'
+        systemctl status restic-backup.timer --no-pager 2>&1 | head -n 15 || true
+        printf '\n--- last 30 journal lines of restic-backup.service ---\n'
+        journalctl -u restic-backup.service -n 30 --no-pager 2>&1 || true
+    } | send_mail "Backup overdue on $SERVER: none succeeded for ${age_hours}h"
+    exit 0
+fi
+
+unit=${1:?usage: restic-alert.sh <failed-unit> | --stale}
+{
+    printf '%s failed on %s at %s.\n\n' "$unit" "$SERVER" "$(date '+%Y-%m-%d %H:%M %Z')"
+    printf 'Last 50 journal lines:\n\n'
+    journalctl -u "$unit" -n 50 --no-pager 2>&1 || true
+} | send_mail "$unit FAILED on $SERVER"

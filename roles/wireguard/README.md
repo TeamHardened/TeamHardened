@@ -36,7 +36,7 @@ Builds a self-hosted WireGuard mesh VPN across all inventory hosts. Each server-
 
 | Variable | File | Description |
 |---|---|---|
-| `wireguard_enabled` | `features.yml` | Enable this role. Default: `false`. |
+| `wireguard_enabled` | `features.yml` | Enable the mesh. Default: `false`; `false` also removes it from a host that had it ([Removal](#removal)). |
 | `wireguard_admin_peers` | `quickstart.yml` | List of `{name, wireguard_ip, public_key}` for admin workstations not in the inventory |
 | `wireguard_subnet` | `advanced.yml` | CIDR for the WireGuard mesh (default: `10.100.0.0/24`) |
 | `wireguard_port` | `advanced.yml` | UDP port for WireGuard (default: `51820`) |
@@ -98,6 +98,17 @@ ansible-playbook playbook.yml --tags wireguard --limit server1 --ask-vault-pass
 | Self-hosted alternative | N/A (no coordination needed) | Headscale (FOSS aka free and open-source software), Apache 2.0) |
 
 Both can be enabled simultaneously on different interfaces (`wg0` vs `tailscale0`), though running both is rarely useful.
+
+## Removal
+
+Set `wireguard_enabled: false` and re-run the playbook (without `--limit`, so the remaining peers drop this host from their `wg0.conf`). The role runs on every host, whether or not WireGuard is enabled, so that turning it off really takes the tunnel down. On a host that has `/etc/wireguard/wg0.conf` it will:
+
+1. Refuse to continue if Ansible itself connects through WireGuard (`ansible_host` equals `wireguard_ip`): taking `wg0` down would cut the connection mid-run.
+2. Stop and disable `wg-quick@wg0` .
+3. Delete `wg0.conf` (it embeds the private key), `wg0.key` and `wg0.pub` from `/etc/wireguard` . An unused private key is only something to steal: whoever holds it can impersonate this host to any peer that still lists it.
+4. Remove `wireguard-tools`, unless another tunnel's `.conf` is still in `/etc/wireguard` .
+
+The two UFW rules are deleted by [rule pruning](../firewall/README.md#rule-pruning) on the same full run. Admin client configs on the controller (`wireguard-clients/`) are left for you to delete.
 
 ## Verification
 

@@ -6,9 +6,15 @@
 #   restic-prune   — removes old snapshots per retention policy on backup_prune_schedule
 #   restic-check   — verifies repository integrity on backup_check_schedule
 #
-# Each is a oneshot service triggered by its timer. OnFailure= is wired to
-# the mail relay alert path when that is implemented. For now, failures
-# surface in the systemd journal and via systemctl status.
+# Each is a oneshot service triggered by its timer.
+#
+# Alerting (all through the local mail relay, /usr/local/sbin/restic-alert.sh):
+#   - a FAILED run of any of the three starts restic-notify@<unit>.service
+#     (OnFailure=), which emails the run's journal tail;
+#   - restic-stale-check.timer (daily) emails when the last SUCCESSFUL backup
+#     is older than backup_max_age_hours — a backup that never runs at all
+#     (timer disabled, host off at backup time) never "fails", so without
+#     this check it would go unnoticed.
 #
 # Check the timers any time with:
 #   systemctl list-timers 'restic-*'
@@ -68,6 +74,39 @@
     mode: "0644"
   notify: Reload systemd
 
+# Holds last-success, touched by restic-backup.sh after each successful
+# backup. Its own mtime is the starting point for the age check until the
+# first backup succeeds.
+- name: Create the restic state directory
+  ansible.builtin.file:
+    path: /var/lib/restic
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Deploy the backup alert script
+  ansible.builtin.template:
+    src: restic-alert.sh.j2
+    dest: /usr/local/sbin/restic-alert.sh
+    owner: root
+    group: root
+    mode: "0750"
+    validate: bash -n %s
+
+- name: Deploy the backup alert units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - restic-notify@.service
+    - restic-stale-check.service
+    - restic-stale-check.timer
+  notify: Reload systemd
+
 - name: Enable and start backup, prune, and check timers
   ansible.builtin.systemd:
     name: "{{ item }}"
@@ -78,3 +117,4 @@
     - restic-backup.timer
     - restic-prune.timer
     - restic-check.timer
+    - restic-stale-check.timer

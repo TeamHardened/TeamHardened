@@ -1,0 +1,72 @@
+#!/bin/bash
+# /usr/local/sbin/rkhunter-post-update.sh
+# Rebuilds rkhunter's file properties baseline (rkhunter --propupd) after a
+# package update. Called by a systemd ExecStartPost drop-in on the same
+# package updater units that refresh the AIDE baseline (tasks/rkhunter.yml,
+# security_scanning_aide_updater_units).
+# Managed by Ansible — do not edit manually.
+#
+# Why only here: --propupd records the CURRENT hashes of system binaries as
+# known-good. Run at any other time (e.g. on every playbook run, as earlier
+# versions of this role did), it would quietly accept a binary an attacker
+# replaced since the last scan, and the weekly rkhunter check would never
+# report it. After a package update, though, the changed hashes are
+# legitimate, and without a new baseline every updated binary would be
+# reported as tampering — false alarms that train operators to ignore
+# rkhunter.
+#
+# Trade-off (same as AIDE): a binary changed between the last weekly scan
+# and the update is accepted together with the update.
+
+set -euo pipefail
+
+DAT=/var/lib/rkhunter/db/rkhunter.dat
+# Fingerprint of the installed package set when the baseline was last built.
+STATE=/var/lib/rkhunter/db/package-set.sha256
+
+# The updater units run daily whether or not they install anything, so the
+# script compares a fingerprint of the installed packages (name, version,
+# and on rpm the install time) with the one from the last baseline. File
+# timestamps are not used: rpm's SQLite database files change on every read,
+# and dpkg rewrites its status file after a package's own install scripts
+# ran, so "is the package database newer than the baseline?" is nearly
+# always yes and would re-baseline every day.
+package_set() {
+    if command -v dpkg-query >/dev/null; then
+        dpkg-query -W -f '${Package} ${Version} ${Status}\n'
+    else
+        rpm -qa --qf '%{NEVRA} %{INSTALLTIME}\n'
+    fi | LC_ALL=C sort | sha256sum | cut -d' ' -f1
+}
+
+record() { package_set > "$STATE"; chmod 0600 "$STATE"; }
+
+log() { printf '%s\n' "$2" | systemd-cat -t rkhunter-update -p "$1"; }
+
+case ${1:-} in
+    --init)
+        # First baseline (the playbook, at install): build it and remember
+        # which package set it describes.
+        rkhunter --propupd --nocolors >/dev/null
+        record
+        exit 0
+        ;;
+esac
+
+# No baseline yet: the playbook builds the first one.
+[[ -e "$DAT" ]] || exit 0
+# A baseline from before this script existed: remember the current package
+# set without re-baselining — whether packages changed since cannot be told,
+# and a baseline must never be refreshed on a guess.
+if [[ ! -e "$STATE" ]]; then
+    record
+    exit 0
+fi
+[[ "$(package_set)" != "$(cat "$STATE")" ]] || exit 0
+
+if rkhunter --propupd --nocolors >/dev/null 2>&1; then
+    record
+    log notice "rkhunter file properties baseline rebuilt after package update"
+else
+    log err "rkhunter --propupd failed after package update; the next scan may report updated binaries"
+fi

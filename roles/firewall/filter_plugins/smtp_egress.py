@@ -115,6 +115,19 @@ def resolve_addresses(host):
     return sorted({info[4][0].split("%")[0] for info in infos})
 
 
+def ip_literals(values):
+    """The entries of values that are IP address literals (normalised).
+    Used to tell an SMTP host given as an IP address (exact rule) from a
+    hostname (rules from DNS, see smtp_resolved.yml)."""
+    out = []
+    for text in values:
+        try:
+            out.append(str(ipaddress.ip_address(str(text).strip())))
+        except ValueError:
+            continue
+    return out
+
+
 def ensure_covered(selected, pool, addresses):
     """Return selected plus, for every address not inside it, the pool
     prefix that contains it. Addresses outside the pool are ignored (the
@@ -152,5 +165,6 @@ class FilterModule:
             "m365_smtp_prefixes": m365_smtp_prefixes,
             "resolve_addresses": resolve_addresses,
             "ensure_covered": ensure_covered,
+            "ip_literals": ip_literals,
             "uncovered_addresses": uncovered_addresses,
         }

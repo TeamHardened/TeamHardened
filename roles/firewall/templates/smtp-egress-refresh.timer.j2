@@ -1,0 +1,17 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: firewall | Template: smtp-egress-refresh.timer.j2
+[Unit]
+Description=Daily and at-boot refresh of the SMTP relay egress firewall rules
+
+[Timer]
+# At boot: a host that was off while the provider moved its SMTP servers
+# would otherwise block alerts until the next daily run.
+OnBootSec=2min
+OnCalendar=daily
+# Spread a fleet's DNS lookups over an hour.
+RandomizedDelaySec=1h
+# Catch up a daily run missed while the host was off.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

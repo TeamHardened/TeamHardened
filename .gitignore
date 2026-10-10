@@ -20,3 +20,7 @@ docs/wazuh-server/config/certs/
 # Control-node toolchain (built from ci/requirements.txt and requirements.yml)
 .venv/
 collections/
+
+# Python bytecode caches (generated; never commit)
+__pycache__/
+*.pyc

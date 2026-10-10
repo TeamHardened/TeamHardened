@@ -1,0 +1,163 @@
+#!/bin/bash
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: firewall | Template: smtp-egress-refresh.sh.j2
+# Deployed to: /usr/local/sbin/smtp-egress-refresh.sh
+#
+# Keeps the egress (outbound) UFW rules for the mail relay's SMTP server in
+# step with what its hostname resolves to.
+#
+# WHY: with egress filtering on, this host may only open outbound connections
+# that a UFW rule allows. UFW rules take IP addresses, never hostnames, and
+# {{ firewall_smtp_egress_dest }} publishes no list of the addresses it may use
+# (unlike Gmail and Outlook, see the firewall README "SMTP relay"). So the
+# rules allow exactly the addresses the name resolves to (A and AAAA
+# records). When the provider moves the name to new servers, the old rules
+# would silently block every security alert — this script, run daily and at
+# boot by smtp-egress-refresh.timer and on every playbook run, follows the
+# move. Opening the SMTP port to ANY address instead would let a compromised
+# host send mail (or anything else on that port) to an attacker's server.
+#
+# WHAT it touches: only rules whose comment is exactly
+#   {{ firewall_smtp_resolved_comment }}
+# Every other UFW rule — manual, other roles', fail2ban's — is left alone.
+# The comment ends in [managed], so the playbook's prune step deletes these
+# rules once the playbook no longer records them (provider changed, egress
+# filtering turned off); the playbook records whatever this script left.
+#
+# HOW, safely:
+#   - new addresses are allowed BEFORE stale ones are deleted, so mail never
+#     loses its path in between;
+#   - a resolution that returns nothing (DNS outage, spoofed NXDOMAIN) never
+#     deletes anything: the last known-good rules stay;
+#   - every resolved value must parse as an IPv4/IPv6 address before it is
+#     handed to ufw (it is passed as a separate argument, never through a
+#     shell);
+#   - changes are logged to syslog and emailed (a change is usually provider
+#     maintenance; an unexpected one can be DNS tampering — Postfix still
+#     verifies the server's TLS certificate, so a spoofed address cannot
+#     read the mail or the SMTP password).
+#
+# Usage: smtp-egress-refresh.sh [--no-alert]
+#   --no-alert  log, but do not email (the playbook run shows its changes)
+# Exit codes: 0 rules match DNS; 3 name did not resolve, previous rules kept;
+#             4 name did not resolve and no previous rules exist; 1 error.
+
+set -euo pipefail
+
+HOST={{ firewall_smtp_egress_dest | quote }}
+PORT={{ firewall_smtp_egress_port | int }}
+MARKER={{ firewall_smtp_resolved_comment | quote }}
+FROM_EMAIL={{ from_email | quote }}
+ALERT_EMAIL={{ alert_email | quote }}
+SUBJECT_PREFIX={{ alert_email_subject_prefix | quote }}
+SERVER={{ server_hostname | quote }}
+TAG=smtp-egress-refresh
+{# Bash's ${#array[@]} would read as a Jinja comment tag: no templating below. #}
+{% raw %}
+ALERT=1
+[[ ${1:-} == --no-alert ]] && ALERT=0
+
+# The journal for the record (syslog-ng picks it up into /var/log), stdout
+# for the playbook. systemd-cat, not logger: it ships with systemd itself,
+# while logger is missing from minimal openSUSE installs.
+log() { printf '%s\n' "$2" | systemd-cat -t "$TAG" -p "$1"; printf '%s\n' "$2"; }
+
+# Accept only well-formed IP literals. IPv4: four decimal octets <= 255.
+# IPv6: hex digits and colons only. IPv4-mapped (::ffff:a.b.c.d) addresses
+# are not real AAAA answers and are dropped.
+valid_ip() {
+    local ip=$1 octet
+    if [[ $ip =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]]; then
+        for octet in "${BASH_REMATCH[@]:1}"; do
+            (( 10#$octet <= 255 )) || return 1
+        done
+        return 0
+    fi
+    [[ $ip =~ ^[0-9a-f:]{2,39}$ && $ip == *:*:* && $ip != *:::* && $ip != ::ffff:* ]]
+}
+
+# One run at a time: the timer and a playbook run must not interleave.
+exec 9>/run/smtp-egress-refresh.lock
+flock -w 120 9
+
+# With IPV6=no in /etc/default/ufw, UFW manages no IPv6 rules at all (and
+# rejects them), so AAAA answers are skipped.
+ipv6=0
+grep -qs '^IPV6=yes' /etc/default/ufw && ipv6=1
+
+# --- Resolve (A + AAAA) ------------------------------------------------------
+# getent asks the system resolver (nsswitch, systemd-resolved), the same path
+# Postfix uses. `|| true`: an unresolvable name is handled below, not by -e.
+declare -A want=()
+while read -r addr _; do
+    addr=${addr,,}
+    if valid_ip "$addr"; then
+        [[ $addr == *:* ]] && (( ! ipv6 )) && continue
+        want[$addr]=1
+    elif [[ -n $addr ]]; then
+        log warning "ignoring a resolver answer for $HOST that is not an IP address: $addr"
+    fi
+done < <(getent ahosts "$HOST" || true)
+
+# --- Read this script's current rules ----------------------------------------
+# `ufw show added` prints one saved rule per line, in command form:
+#   ufw allow out to 192.0.2.1 port 465 proto tcp comment '<MARKER>'
+declare -A have=()
+rule_re="^ufw allow out to ([^ ]+) port ([0-9]+) proto tcp comment '(.*)'\$"
+while IFS= read -r line; do
+    if [[ $line =~ $rule_re && ${BASH_REMATCH[3]} == "$MARKER" ]]; then
+        have["${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"]=1
+    fi
+done < <(ufw show added)
+
+if (( ${#want[@]} == 0 )); then
+    if (( ${#have[@]} == 0 )); then
+        log err "$HOST did not resolve and no earlier SMTP egress rules exist; alert mail is blocked by egress filtering"
+        exit 4
+    fi
+    log warning "$HOST did not resolve; keeping the ${#have[@]} existing SMTP egress rule(s)"
+    exit 3
+fi
+
+# --- Add new addresses first, then delete stale ones --------------------------
+added=()
+removed=()
+for addr in "${!want[@]}"; do
+    if [[ -z ${have["$addr $PORT"]+x} ]]; then
+        ufw allow out proto tcp to "$addr" port "$PORT" comment "$MARKER" >/dev/null
+        added+=("$addr")
+    fi
+done
+for key in "${!have[@]}"; do
+    addr=${key% *}
+    port=${key#* }
+    # Stale: no longer resolved, or left over from an earlier SMTP port.
+    if [[ -z ${want[$addr]+x} || $port != "$PORT" ]]; then
+        ufw --force delete allow out proto tcp to "$addr" port "$port" >/dev/null
+        removed+=("$addr port $port")
+    fi
+done
+
+(( ${#added[@]} + ${#removed[@]} == 0 )) && exit 0
+
+summary="SMTP egress rules for $HOST:$PORT changed: added [${added[*]}] removed [${removed[*]}]"
+log notice "$summary"
+
+if (( ALERT )) && [[ -x /usr/sbin/sendmail ]]; then
+    {
+        printf 'From: %s\nTo: %s\n' "$FROM_EMAIL" "$ALERT_EMAIL"
+        printf 'Subject: %s SMTP relay addresses changed on %s\n' "$SUBJECT_PREFIX" "$SERVER"
+        printf 'Auto-Submitted: auto-generated\nContent-Type: text/plain; charset=UTF-8\n\n'
+        printf '%s\n\n' "$summary"
+        printf 'Now allowed: %s\n\n' "${!want[*]}"
+        printf 'The firewall allows outbound SMTP only to the addresses %s\n' "$HOST"
+        printf 'resolves to, and this daily check followed a DNS change. That is\n'
+        printf 'usually routine provider maintenance. If you did not expect it,\n'
+        printf 'check the addresses belong to your provider (whois); Postfix still\n'
+        printf 'verifies the server certificate, so a spoofed address cannot read\n'
+        printf 'mail or the SMTP password.\n'
+    } | /usr/sbin/sendmail -t -i || log warning "could not hand the change alert to sendmail"
+elif (( ALERT )); then
+    log warning "no /usr/sbin/sendmail (mail_relay role not applied yet); change not emailed"
+fi
+{% endraw %}

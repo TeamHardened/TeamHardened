@@ -1,0 +1,10 @@
+# Managed by Ansible (backup role) — do not edit manually.
+# Emails an alert when no backup has SUCCEEDED for backup_max_age_hours
+# ({{ backup_max_age_hours }} h) — catches backups that silently never run,
+# which OnFailure= cannot see. See /usr/local/sbin/restic-alert.sh .
+[Unit]
+Description=Alert when the last successful restic backup is too old
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/restic-alert.sh --stale

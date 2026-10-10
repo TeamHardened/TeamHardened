@@ -116,6 +116,8 @@ This role does not disable any services. If you need to stop remote forwarding, 
 
 ## Troubleshooting
 
+- **"failed to validate" on `Deploy syslog-ng main configuration`, or `Check the complete syslog-ng configuration` failing**: the playbook checks every syslog-ng configuration with `syslog-ng --check-startup` (grammar and references such as an undefined source) *before* syslog-ng is restarted or reloaded, so a broken file fails the run instead of stopping all logging and alerting. The running syslog-ng keeps its last good configuration. The error names the file and line; a broken file in `/etc/syslog-ng/conf.d/` stays on disk until fixed, so fix it (or the template it came from) and re-run. Run the same check by hand with `sudo syslog-ng --check-startup` .
+
 - **syslog-ng fails to start after enabling forwarding**: check that the syslog-ng TLS module is installed and that the CA certificate at `/etc/syslog-ng/syslog-ca.pem` is valid PEM.
 - **Messages not reaching the remote server**: inspect `journalctl -u syslog-ng` for TLS handshake errors. Verify the remote server's certificate CN or SAN matches `syslog_remote_host`.
 - **Disk queue growing without bound**: the remote server is unreachable. Check network connectivity and firewall rules allowing outbound TCP to `syslog_remote_port`. The queue will drain automatically when the connection is restored.

@@ -42,3 +42,18 @@
 
 - name: Configure remote syslog forwarding
   ansible.builtin.include_tasks: remote_syslog.yml
+
+# The conf.d drop-ins (egress alerting, remote forwarding, and the webhook
+# role's) cannot be checked on their own — they use the s_system source that
+# only syslog-ng.conf defines — so the complete configuration is checked here,
+# after every file is in place and BEFORE the "Restart syslog-ng" handler
+# runs at the end of the play. A broken drop-in fails the play here, and the
+# running syslog-ng keeps its last good configuration, instead of being
+# restarted into one it cannot load (no logging, no alerts). Fix the reported
+# file and re-run. --check-startup resolves references too (an undefined
+# source or destination), which --syntax-only would let through. It takes
+# about 15 seconds (measured on all four distributions). (Skipped in
+# --check mode: nothing was written.)
+- name: Check the complete syslog-ng configuration before restarting it
+  ansible.builtin.command: syslog-ng --check-startup
+  changed_when: false

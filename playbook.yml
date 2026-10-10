@@ -1087,13 +1087,15 @@
     # 6. Tailscale — WireGuard mesh VPN. When enabled, enrolls this host in
     #    your tailnet and opens the tailscale0 interface in UFW. Admin tools
     #    and internal services become reachable over the tailnet without
-    #    opening public firewall ports. Skipped when tailscale_enabled: false
-    #    (default). Must run after the firewall role so UFW is active before
-    #    the tailscale0 interface rule is added.
+    #    opening public firewall ports. Must run after the firewall role so
+    #    UFW is active before the tailscale0 interface rule is added.
+    #    Always runs: with tailscale_enabled: false (default) it logs the host
+    #    out of the tailnet and removes Tailscale if it was installed, so
+    #    turning the feature off actually closes that access path (same
+    #    pattern as cloudflared below).
     # -------------------------------------------------------------------------
     - role: tailscale
       tags: [tailscale]
-      when: tailscale_enabled | bool
 
     # -------------------------------------------------------------------------
     # 7. Cloudflare Tunnel — exposes container services via a secure outbound
@@ -1124,11 +1126,12 @@
     #    Requires wireguard_ip in host_vars/<hostname>.yml for each host.
     #    Must run after the firewall role (adds UFW rules for wg0).
     #    Run without --limit so all hosts exchange public keys simultaneously.
-    #    Skipped when wireguard_enabled: false (default).
+    #    Always runs: with wireguard_enabled: false (default) it takes wg0
+    #    down and deletes its keys and config if they exist (same pattern as
+    #    cloudflared above).
     # -------------------------------------------------------------------------
     - role: wireguard
       tags: [wireguard]
-      when: wireguard_enabled | bool
 
     # -------------------------------------------------------------------------
     # 9. auditd — comprehensive syscall audit rules: identity changes, sudo/su

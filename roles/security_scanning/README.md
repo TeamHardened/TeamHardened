@@ -33,6 +33,8 @@ Runs monthly and checks several hundred configuration points derived from the CI
 
 Weekly scan checking for known rootkit signatures, hidden processes, suspicious SUID binaries, and strings in loaded kernel modules. Emails findings. Uses a different codebase from chkrootkit — running both reduces the chance a novel rootkit defeats only one scanner.
 
+rkhunter also compares system binaries against a baseline of their hashes and permissions (`rkhunter --propupd`). The playbook builds that baseline once, at install, and never again: re-baselining records whatever is on disk as known-good, so doing it on every run would silently accept a binary an attacker had replaced. Package updates legitimately change binaries, so the baseline is rebuilt after them, by the same hook that refreshes AIDE (`/usr/local/sbin/rkhunter-post-update.sh`, run from a systemd drop-in on each package updater unit, and only when the set of installed packages changed). After a deliberate manual change to a system binary, run `sudo rkhunter --propupd` yourself.
+
 ### chkrootkit — rootkit scanner (independent)
 
 Weekly scan, independent of rkhunter. Checks for rootkit-modified binaries, hidden processes, and suspicious network listeners. Two independent scanners with different detection logic are harder to evade than one.

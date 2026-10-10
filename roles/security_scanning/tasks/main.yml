@@ -43,6 +43,19 @@
   ansible.builtin.include_tasks: rkhunter.yml
   when: rkhunter_enabled | bool
 
+# rkhunter turned off: remove its post-update hook, so package updates no
+# longer run a scanner nobody reads (the package itself is left installed).
+- name: Remove the rkhunter post-update hook when rkhunter is disabled
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ ['/usr/local/sbin/rkhunter-post-update.sh']
+       + security_scanning_aide_updater_units
+         | map('regex_replace', '^(.*)$', '/etc/systemd/system/\\1.d/rkhunter-post-update.conf') | list }}
+  when: not (rkhunter_enabled | bool)
+  notify: Reload systemd
+
 - name: Configure chkrootkit
   ansible.builtin.include_tasks: chkrootkit.yml
   when: chkrootkit_enabled | bool

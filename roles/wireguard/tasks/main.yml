@@ -12,6 +12,8 @@
 #   5. Opens the WireGuard UDP port in UFW and trusts the wg0 interface
 #   6. Generates client .conf files for admin workstations on the Ansible
 #      controller (wireguard-clients/<name>.conf)
+#   wireguard_enabled false: steps 1-6 are skipped and tasks/remove.yml takes
+#   the interface down and deletes the keys and config instead.
 #
 # Key design decisions:
 #   - Private keys are generated on each target host by `wg genkey` and never
@@ -44,10 +46,25 @@
       mesh peers in each other's wg0.conf.
     quiet: true
   run_once: true
+  when: wireguard_enabled | bool
   # quiet: true suppresses the "ok" line on success — only failures are shown.
 
 - name: Load OS-family-specific variables
   ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
+
+# =============================================================================
+# Removal path — wireguard_enabled is false
+#
+# The role always runs (playbook.yml has no `when:` for it), like cloudflared:
+# turning the feature off must take the tunnel down and delete the private
+# key, not leave wg0 up with the last configuration. Every task below this
+# one is gated on wireguard_enabled. (Do not use a `meta: end_host`
+# self-skip: it ends the WHOLE play for the host; CI rejects it.)
+# =============================================================================
+
+- name: Remove WireGuard (wireguard_enabled is false)
+  ansible.builtin.include_tasks: remove.yml
+  when: not (wireguard_enabled | bool)
 
 # =============================================================================
 # Phase 1 — install tools and generate keypairs on every host
@@ -55,9 +72,11 @@
 
 - name: Install WireGuard userspace tools
   ansible.builtin.include_tasks: install.yml
+  when: wireguard_enabled | bool
 
 - name: Generate keys and publish public key to hostvars
   ansible.builtin.include_tasks: keys.yml
+  when: wireguard_enabled | bool
 
 # After keys.yml completes on all hosts, every host's wireguard_public_key
 # fact is visible in hostvars. Phase 2 can now render a complete mesh config.
@@ -68,9 +87,11 @@
 
 - name: Deploy wg0.conf and enable wg-quick@wg0
   ansible.builtin.include_tasks: configure.yml
+  when: wireguard_enabled | bool
 
 - name: Open WireGuard port and trust wg0 interface in UFW
   ansible.builtin.include_tasks: firewall.yml
+  when: wireguard_enabled | bool
 
 # =============================================================================
 # Admin workstation client configs (written to Ansible controller)
@@ -78,4 +99,6 @@
 
 - name: Generate admin workstation client configs
   ansible.builtin.include_tasks: client_configs.yml
-  when: wireguard_admin_peers | length > 0
+  when:
+    - wireguard_enabled | bool
+    - wireguard_admin_peers | length > 0

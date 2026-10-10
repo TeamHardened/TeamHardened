@@ -23,6 +23,8 @@ log() {
 # is more important than snapshot consistency, and use database-native dump
 # scripts instead (pg_dump, mysqldump) to a directory that restic captures.
 # =============================================================================
+{# Bash's ${#array[@]} would read as a Jinja comment tag: no templating in this part. #}
+{% raw %}
 STOPPED_SERVICES=()
 
 restart_services() {
@@ -44,6 +46,7 @@ if [[ ${#STOPPED_SERVICES[@]} -gt 0 ]]; then
     systemctl stop "${STOPPED_SERVICES[@]}"
     log "Services stopped. Starting backup..."
 fi
+{% endraw %}
 {% endif %}
 
 log "Starting restic backup to: ${RESTIC_REPOSITORY}"
@@ -57,3 +60,10 @@ restic backup \
     {{ backup_sources | join(' \\\n    ') }}
 
 log "Backup complete."
+
+# Record the success. restic-stale-check.timer emails an alert when this
+# file gets older than backup_max_age_hours, so a backup that silently stops
+# running (disabled timer, host off at backup time) does not go unnoticed.
+# Reached only when restic exited 0 (set -e): exit 3, "snapshot created but
+# some files could not be read", is a failure and alerts via OnFailure=.
+touch /var/lib/restic/last-success

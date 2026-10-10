@@ -3,10 +3,20 @@ Description=Restic prune — remove snapshots outside retention policy
 Documentation=https://restic.readthedocs.io/
 After=network-online.target
 Wants=network-online.target
+# A failed run emails its journal tail (restic-notify@.service). Without this
+# a failing backup is silent until the day a restore is needed.
+OnFailure=restic-notify@%n.service
 
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/restic/env
+# restic keeps a local cache of repository metadata. Services get no $HOME,
+# and without one newer restic releases (e.g. EPEL's on Rocky/Alma 10) refuse
+# to run at all ("unable to locate cache directory"). systemd creates
+# /var/cache/restic (CacheDirectory=, %C = /var/cache), root-only.
+CacheDirectory=restic
+CacheDirectoryMode=0700
+Environment=RESTIC_CACHE_DIR=%C/restic
 
 # `restic forget --prune` removes snapshot metadata AND the unreferenced data
 # chunks in a single pass. Running prune separately from backup means the

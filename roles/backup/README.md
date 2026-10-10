@@ -87,6 +87,15 @@ View backup logs:
 journalctl -u restic-backup.service
 ```
 
+### Alerts
+
+A backup nobody hears about failing is discovered on the day a restore is needed. Two alerts go to `alert_email` through the [mail relay](../mail_relay/README.md):
+
+- **Failed run.** `restic-backup`, `restic-prune` and `restic-check` each have `OnFailure=restic-notify@%n.service` , which emails the failed unit's last 50 journal lines. restic's exit code 3 (snapshot written, but some files could not be read) counts as a failure.
+- **Overdue backup.** A backup that never runs (timer disabled or masked, host switched off at backup time, a run that hangs) never *fails*, so it produces no failure alert. After every successful backup the script touches `/var/lib/restic/last-success` ; `restic-stale-check.timer` checks it daily at 09:00 and emails when it is older than `backup_max_age_hours` (default 36). On a new host the clock starts when the playbook first deploys the role.
+
+Test the alert path by hand: `sudo /usr/local/sbin/restic-alert.sh restic-backup.service` .
+
 ## Application-consistent backups
 
 Restic copies files as they exist on disk at backup time. For running databases, this may produce an inconsistent snapshot. Two approaches:
@@ -146,6 +155,7 @@ it. Avoid contention with either:
 | `backup_schedule` | `*-*-* 02:30:00` | systemd OnCalendar expression for backup timer |
 | `backup_prune_schedule` | `*-*-* 03:00:00` | systemd OnCalendar expression for prune timer |
 | `backup_check_schedule` | `Sun *-*-* 04:00:00` | systemd OnCalendar expression for check timer |
+| `backup_max_age_hours` | `36` | Email an alert when no backup has succeeded for this many hours |
 | `backup_compression` | `auto` | `auto`, `zstd`, `zlib`, or `off` |
 | `backup_stop_compose` | `false` | Stop Docker Compose stacks before backup for consistency |
 

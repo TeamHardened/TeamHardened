@@ -46,6 +46,15 @@
     mode: "0640" # 0640 — webhook URLs are authentication tokens; not world-readable
   notify: Reload syslog-ng
 
+# The drop-in uses the logging role's s_system source, so it can only be
+# checked as part of the complete configuration. Checked before the reload
+# handler runs, so a broken drop-in fails the play instead of reaching
+# syslog-ng (which would then refuse it at the next restart or reboot and
+# stop logging altogether). Skipped in --check mode: nothing was written.
+- name: Check the complete syslog-ng configuration with the webhook drop-in
+  ansible.builtin.command: syslog-ng --check-startup
+  changed_when: false
+
 # =============================================================================
 # SELinux (RHEL-family and openSUSE)
 #

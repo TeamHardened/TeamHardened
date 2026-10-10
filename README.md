@@ -359,7 +359,7 @@ If you are new to server administration or security, this section introduces the
 >
 > - **Off-site storage** on a separate system that a compromised host cannot reach with its own credentials — S3-compatible storage (AWS, Backblaze B2, self-hosted MinIO), SFTP, or attached storage; see [backup](roles/backup/README.md) .
 > - **Encryption before transit.** Restic encrypts all backup data client-side using a passphrase stored in `vault/secrets.yml` — the storage provider never sees unencrypted data.
-> - **A regular, automated schedule** via systemd timers with email confirmation. Missed backups generate alerts — silence is not treated as success.
+> - **A regular, automated schedule** via systemd timers, with email alerts when a run fails and when no backup has succeeded within `backup_max_age_hours` — silence is not treated as success.
 >
 > The disaster recovery question is not "will something go wrong?" but "when it does, how quickly can you recover?" Store the vault passphrase in a password manager accessible to more than one person — a backup you cannot decrypt is not a backup.
 

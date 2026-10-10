@@ -1,0 +1,25 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: firewall | Template: smtp-egress-refresh.service.j2
+#
+# Re-resolves the mail relay's SMTP hostname and updates ONLY the UFW egress
+# rules this job owns (see /usr/local/sbin/smtp-egress-refresh.sh). Started by
+# smtp-egress-refresh.timer; run it by hand with
+#   systemctl start smtp-egress-refresh.service
+[Unit]
+Description=Update the SMTP relay egress firewall rules from DNS
+# Name resolution needs the network up.
+Wants=network-online.target
+After=network-online.target ufw.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/smtp-egress-refresh.sh
+# The script logs every change to syslog itself; its stdout copy is for
+# interactive runs. Errors (stderr) still reach the journal.
+StandardOutput=null
+StandardError=journal
+SyslogIdentifier=smtp-egress-refresh
+# Runs as root: changing firewall rules needs it. No NoNewPrivileges=: the
+# alert mail goes through Postfix's setgid postdrop, which that would break.
+PrivateTmp=yes
+ProtectHome=yes

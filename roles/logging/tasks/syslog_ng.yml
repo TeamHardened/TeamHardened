@@ -98,6 +98,15 @@
     owner: root
     group: root
     mode: "0640" # 0640 — cert path references are in here; not world-readable
+    # Check the new file BEFORE it replaces the old one: a syntax error
+    # would otherwise stop syslog-ng at the restart below, and with it every
+    # log file, the egress-block alerts and remote forwarding — exactly what
+    # an attacker would want. --check-startup (syslog-ng 4.x, all supported
+    # distributions) loads the file and the conf.d drop-ins it includes the
+    # way a start would — grammar AND references such as an undefined source
+    # (--syntax-only checks grammar only) — then exits without touching the
+    # running daemon. On failure the old file stays and the task fails.
+    validate: syslog-ng --check-startup --cfgfile=%s
   notify: Restart syslog-ng
 
 - name: Enable and start syslog-ng

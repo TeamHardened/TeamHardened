@@ -60,6 +60,10 @@
     owner: root
     group: root
     mode: "0600"
+  # The file holds cloud storage credentials (AWS/B2 keys): never show its
+  # content in a --check --diff run (diff: false) or in logs (no_log).
+  diff: false
+  no_log: true
 
 - name: Deploy Restic repository passphrase file
   ansible.builtin.copy:

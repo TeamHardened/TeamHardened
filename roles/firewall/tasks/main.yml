@@ -44,6 +44,8 @@
 - name: Start this run's list of managed firewall rules
   ansible.builtin.set_fact:
     firewall_ufw_managed_rules: []
+    # egress.yml sets this when the SMTP relay rules come from DNS.
+    firewall_smtp_resolve: false
 
 # -----------------------------------------------------------------------------
 # Step 1: Install UFW
@@ -560,6 +562,42 @@
 - name: Apply outbound egress allow rules
   ansible.builtin.include_tasks: egress.yml
   when: egress_filtering_enabled | bool
+
+# The SMTP egress refresh timer (egress.yml → smtp_resolved.yml) exists only
+# while egress filtering is on AND the relay is fastmail or a custom
+# hostname. In every other case remove it, so a leftover job cannot keep
+# re-creating rules for a relay that is no longer used. Its rules carry
+# [managed] and are no longer recorded, so the prune step (playbook.yml
+# post_tasks) deletes them on the same full run.
+- name: Remove the SMTP egress refresh timer when it is not needed
+  when: not (firewall_smtp_resolve | bool)
+  block:
+    - name: Check for an SMTP egress refresh timer from an earlier run
+      ansible.builtin.stat:
+        path: /etc/systemd/system/smtp-egress-refresh.timer
+      register: firewall_smtp_refresh_timer
+
+    - name: Stop and disable the SMTP egress refresh timer
+      ansible.builtin.systemd:
+        name: smtp-egress-refresh.timer
+        state: stopped
+        enabled: false
+      when: firewall_smtp_refresh_timer.stat.exists
+
+    - name: Remove the SMTP egress refresh script and units
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/smtp-egress-refresh.timer
+        - /etc/systemd/system/smtp-egress-refresh.service
+        - /usr/local/sbin/smtp-egress-refresh.sh
+      register: firewall_smtp_refresh_removed
+
+    - name: Reload systemd after removing the SMTP egress refresh units
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: firewall_smtp_refresh_removed is changed
 
 # -----------------------------------------------------------------------------
 # Step 12: Egress block alerting

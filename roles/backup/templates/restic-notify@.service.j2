@@ -1,0 +1,11 @@
+# Managed by Ansible (backup role) — do not edit manually.
+# Started by OnFailure= in restic-backup/-prune/-check.service when that run
+# fails; %i is the failed unit's name. Emails its journal tail
+# (/usr/local/sbin/restic-alert.sh). A failed backup that nobody hears about
+# is found out on the day a restore is needed.
+[Unit]
+Description=Email an alert about failed %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/restic-alert.sh %i

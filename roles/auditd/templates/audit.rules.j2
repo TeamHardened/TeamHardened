@@ -66,12 +66,23 @@
 ## read, modify, or delete audit logs to conceal their activity. Auditing
 ## access to the audit log files themselves creates a record of any such
 ## attempt — even if the log file is subsequently deleted, the record of the
-## deletion attempt was forwarded to rsyslog/remote before the delete occurred.
+## deletion attempt was forwarded to syslog/remote before the delete occurred.
 ##
 ## -p wra: watch for write, read, and attribute-change operations.
 ## Including 'r' (read) catches reconnaissance: an attacker querying audit
 ## logs to understand what is being monitored before taking action.
 ## =============================================================================
+
+## Denied attempts by ANY process (including daemons) to open or truncate the
+## audit logs — an attacker without root trying to read what was recorded or
+## wipe it. These come BEFORE the watch below: the watch also matches these
+## syscalls, and the first matching rule's key is the one recorded, so in the
+## other order no event would ever carry this key. Syscalls and error codes:
+## see Section 14.
+-a always,exit -F arch=b64 -S creat,open,openat,openat2,truncate,ftruncate -F dir=/var/log/audit -F exit=-EACCES -k unauth-access-audit
+-a always,exit -F arch=b64 -S creat,open,openat,openat2,truncate,ftruncate -F dir=/var/log/audit -F exit=-EPERM  -k unauth-access-audit
+-a always,exit -F arch=b32 -S creat,open,openat,openat2,truncate,ftruncate -F dir=/var/log/audit -F exit=-EACCES -k unauth-access-audit
+-a always,exit -F arch=b32 -S creat,open,openat,openat2,truncate,ftruncate -F dir=/var/log/audit -F exit=-EPERM  -k unauth-access-audit
 
 -w /var/log/audit/            -p wra -k audit-log-access
 -w /etc/audit/                -p wa  -k audit-config-change
@@ -192,25 +203,34 @@
 ## This combination specifically identifies commands run via sudo by admins.
 ## =============================================================================
 
-## Root command timeline. Visibility only — root can already run any command
-## whether or not this rule is active; disabling it just means those commands
-## leave no kernel-level record once shell history is cleared. Default true:
-## without this, a root-level compromise reconstructs to guesswork.
-{% if auditd_root_command_logging_enabled | default(true) %}
-## Every execve() (program execution) made as root
--a always,exit -F arch=b64 -F euid=0 -S execve -k root-commands
--a always,exit -F arch=b32 -F euid=0 -S execve -k root-commands
-{% endif %}
+## ORDER MATTERS: for exit rules the kernel stops at the FIRST matching rule,
+## and that rule's -k key is the one recorded. A sudo command (auid>=1000,
+## euid=0) also matches the broader "euid=0" root-commands rule, so the more
+## specific privileged-commands rule must come first — the other way round,
+## `ausearch -k privileged-commands` never found anything.
 
 ## Privilege escalation logging. Visibility only — sudo already governs who
 ## can escalate (see the sudoers watches in Section 2); this rule does not
 ## grant or restrict escalation, it records commands run after escalating.
 ## Default true: sudo-mediated escalation is the most common privileged
 ## action on a hardened server and the one most valuable to have a record of.
+## auid!=unset: daemons started at boot have no login UID at all (shown as
+## "unset", numerically 4294967295, which is >= 1000) — without this filter
+## every root daemon's exec would be filed under privileged-commands.
 {% if auditd_privilege_escalation_logging_enabled | default(true) %}
-## Every execve() made via sudo (normal user → root escalation)
--a always,exit -F arch=b64 -F auid>=1000 -F euid=0 -S execve -k privileged-commands
--a always,exit -F arch=b32 -F auid>=1000 -F euid=0 -S execve -k privileged-commands
+## Every execve() made via sudo/su by a logged-in admin (normal user → root)
+-a always,exit -F arch=b64 -S execve -F auid>=1000 -F auid!=unset -F euid=0 -k privileged-commands
+-a always,exit -F arch=b32 -S execve -F auid>=1000 -F auid!=unset -F euid=0 -k privileged-commands
+{% endif %}
+
+## Root command timeline. Visibility only — root can already run any command
+## whether or not this rule is active; disabling it just means those commands
+## leave no kernel-level record once shell history is cleared. Default true:
+## without this, a root-level compromise reconstructs to guesswork.
+{% if auditd_root_command_logging_enabled | default(true) %}
+## Every other execve() (program execution) made as root
+-a always,exit -F arch=b64 -F euid=0 -S execve -k root-commands
+-a always,exit -F arch=b32 -F euid=0 -S execve -k root-commands
 {% endif %}
 
 ## =============================================================================
@@ -529,20 +549,29 @@
 ## indicators of privilege escalation attempts, directory traversal attacks,
 ## or misconfigured applications trying to read secrets they should not have.
 ##
-## success=0 filters to only failed operations — successful access by an
-## authorised user is not recorded here to avoid noise.
+## Which syscalls: every way a program opens or truncates a file — creat,
+## open, openat, openat2 (Linux 5.6+), truncate, ftruncate — on both
+## architectures (CIS Benchmark "unsuccessful file access attempts"). Earlier
+## versions audited only `open` on b64. Current glibc implements open() with
+## the openat syscall, so those rules never matched anything.
+##
+## Which failures: exit=-EACCES (permission denied) and exit=-EPERM
+## (operation not permitted) only. Other failures — mostly ENOENT, a file
+## that does not exist — are normal program behaviour (search paths, optional
+## config files) and would bury the real signal.
+##
+## Denied attempts on the audit logs themselves are in Section 1 (key
+## unauth-access-audit), ahead of everything else: the first matching exit
+## rule wins (see Section 5), so placed here they would never fire.
 ## =============================================================================
 
-## Failed attempts to access core system directories
--a always,exit -F arch=b64 -S open -F dir=/etc      -F success=0 -k unauth-access
--a always,exit -F arch=b64 -S open -F dir=/bin       -F success=0 -k unauth-access
--a always,exit -F arch=b64 -S open -F dir=/sbin      -F success=0 -k unauth-access
--a always,exit -F arch=b64 -S open -F dir=/usr/bin   -F success=0 -k unauth-access
--a always,exit -F arch=b64 -S open -F dir=/usr/sbin  -F success=0 -k unauth-access
--a always,exit -F arch=b64 -S open -F dir=/usr/local/bin -F success=0 -k unauth-access
-
-## Failed attempts to access audit and security infrastructure
--a always,exit -F arch=b64 -S open -F dir=/var/log/audit -F success=0 -k unauth-access-audit
+## Denied file access by logged-in users anywhere on the system (auid>=1000:
+## a real login; auid!=unset: not a boot-time daemon). A user probing
+## /etc/shadow, another user's home or a root-only key file shows up here.
+-a always,exit -F arch=b64 -S creat,open,openat,openat2,truncate,ftruncate -F exit=-EACCES -F auid>=1000 -F auid!=unset -k unauth-access
+-a always,exit -F arch=b64 -S creat,open,openat,openat2,truncate,ftruncate -F exit=-EPERM  -F auid>=1000 -F auid!=unset -k unauth-access
+-a always,exit -F arch=b32 -S creat,open,openat,openat2,truncate,ftruncate -F exit=-EACCES -F auid>=1000 -F auid!=unset -k unauth-access
+-a always,exit -F arch=b32 -S creat,open,openat,openat2,truncate,ftruncate -F exit=-EPERM  -F auid>=1000 -F auid!=unset -k unauth-access
 
 ## =============================================================================
 ## Section 15: Privileged network operations

@@ -24,7 +24,12 @@
 
 - name: Generate WireGuard private key (first run only)
   ansible.builtin.shell:
-    cmd: wg genkey > /etc/wireguard/wg0.key
+    # umask 077 FIRST: the redirect creates the file, and with the default
+    # umask (022) it would be world-readable from creation until the chmod
+    # task below — long enough for any local user to copy the key. (The
+    # 0700 directory already blocks that; this keeps the file itself safe
+    # even if the directory mode is ever loosened.)
+    cmd: umask 077 && wg genkey > /etc/wireguard/wg0.key
   when: not wireguard_wg_key_stat.stat.exists
   changed_when: true
   # wg genkey outputs a Base64-encoded 32-byte Curve25519 private key.
