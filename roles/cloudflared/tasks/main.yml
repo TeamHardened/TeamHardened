@@ -92,12 +92,18 @@
     # older cloudflared.service also EMBEDDED THE TUNNEL TOKEN, so deleting
     # these files directly (not via `cloudflared service uninstall`, which
     # needs the binary) guarantees nothing token-bearing is left behind.
+    #
+    # The cloudflared.service.d/ drop-in directory is removed too: it holds
+    # local overrides (for example a relaxed sandbox setting, see
+    # "Sandboxing" in the role README) that must not linger and silently
+    # apply if cloudflared is enabled again later.
     - name: Remove cloudflared systemd units
       ansible.builtin.file:
         path: "{{ item }}"
         state: absent
       loop:
         - "{{ cloudflared_unit_path }}"
+        - "{{ cloudflared_unit_path }}.d"
         - /etc/systemd/system/cloudflared-update.service
         - /etc/systemd/system/cloudflared-update.timer
       notify: Reload systemd after cloudflared removal

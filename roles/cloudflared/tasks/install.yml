@@ -205,8 +205,9 @@
 #
 # THREAT: earlier versions of this role downloaded .../releases/latest/...
 # with no checksum — whatever that URL served (a tampered release asset, a
-# compromised CDN, a TLS-intercepting proxy) became a root-run daemon that
-# carries all of this host's public traffic.
+# compromised CDN, a TLS-intercepting proxy) became the daemon that carries
+# all of this host's public traffic (installed by root, so a tampered binary
+# also controls every byte of the tunnel, sandbox or not).
 #
 # DEFENCE: a SPECIFIC version is chosen under standalone_tools_update_policy
 # (roles/base/tasks/github_release.yml) and its SHA256 is verified BEFORE the

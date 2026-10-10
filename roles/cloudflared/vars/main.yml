@@ -7,9 +7,10 @@
 # vars/<os_family>.yml .
 # =============================================================================
 
-# The tunnel token, root:root 0600. Read only by cloudflared (running as root)
-# via `tunnel run --token-file`, so it never appears in the systemd unit or in
-# the process list. Rotated by changing vault_cloudflared_tunnel_token and
+# The tunnel token, root:root 0600. Only systemd (as root) reads it, and hands
+# the unprivileged cloudflared service a private read-only copy via
+# LoadCredential= ; cloudflared reads that copy with `tunnel run --token-file`,
+# so the token never appears in the systemd unit or in the process list. Rotated by changing vault_cloudflared_tunnel_token and
 # re-running the playbook (the file changes → cloudflared restarts).
 cloudflared_token_path: /etc/cloudflared/token
 

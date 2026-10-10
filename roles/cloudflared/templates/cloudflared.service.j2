@@ -13,9 +13,19 @@
 # A leaked tunnel token lets an attacker run their own connector for this
 # tunnel and receive a share of your visitors' requests.
 #
-# Here the token lives only in {{ cloudflared_token_path }} (root:root 0600)
-# and cloudflared is told where to find it with --token-file (cloudflared
-# 2025.4.0 or newer). Neither this file nor the process arguments contain it.
+# Here the token lives only in {{ cloudflared_token_path }} (root:root 0600).
+# systemd itself (running as root) reads it and hands a private, read-only
+# copy to this service (LoadCredential= below). Neither this file nor the
+# process arguments contain it.
+#
+# The vendor unit also runs cloudflared as ROOT, with no sandbox. cloudflared
+# is the one process on this host that talks to the internet on behalf of
+# every published hostname: it parses data from Cloudflare's edge and
+# forwards visitors' requests to local services. A bug in it (or a malicious
+# update) running as root would own the whole host. This unit runs it as a
+# throw-away unprivileged user inside a systemd sandbox instead; see the
+# comments on each setting and "Sandboxing" in roles/cloudflared/README.md .
+# Check the result with: systemd-analyze security cloudflared.service
 #
 # ROUTING IS NOT CONFIGURED ON THIS HOST. A token-based tunnel is
 # "remotely managed": cloudflared downloads its public hostnames and the local
@@ -33,17 +43,137 @@ Wants=network-online.target
 # connection is up, so `systemctl start` reflects whether the tunnel works.
 Type=notify
 TimeoutStartSec=0
+
+# --- Identity -----------------------------------------------------------------
+# DynamicUser=yes: systemd invents a fresh, unprivileged user (UID/GID in the
+# 61184–65519 range, name shown by `ps` as the number) each time the service
+# starts and deletes it when it stops. The account has no password, no home,
+# no shell and no group memberships, owns no files on disk, and cannot write
+# anywhere outside its sandbox. An attacker who takes over cloudflared gets
+# this nobody-account, not root, and nothing persists across a restart.
+DynamicUser=yes
+# PrivateUsers=yes: run in a user namespace where only this user and root
+# exist (root mapped to "nobody", with no power). Other accounts' UIDs mean
+# nothing inside, so files and processes of other users cannot be targeted.
+PrivateUsers=yes
+
+# --- Tunnel token -------------------------------------------------------------
+# LoadCredential=: systemd (as root) reads {{ cloudflared_token_path }} at every
+# start and places a copy at $CREDENTIALS_DIRECTORY/token
+# (/run/credentials/cloudflared.service/token), on a non-swappable in-memory
+# file system that only THIS service's user can read and nobody can write.
+# The real file stays root:root 0600, so the dynamic user cannot read it
+# directly; other local users cannot read either copy. Because the copy is
+# made at every start, token rotation is: new file → restart (the playbook's
+# handler does that).
+LoadCredential=token:{{ cloudflared_token_path }}
+
 # --no-autoupdate: never replace the binary from inside the daemon. Updates
 # come only from the package manager (Debian/RHEL) or the playbook's
 # checksum-verified download (openSUSE), so a pinned version stays pinned.
+# (The sandbox below would block it anyway: the binary is read-only here.)
 #
 # --metrics 127.0.0.1:{{ cloudflared_metrics_port }}: a fixed, loopback-only
 # address for cloudflared's health endpoint (/ready), which the playbook
 # queries after start-up. Loopback-only, so it is not reachable from the
 # network.
-ExecStart={{ cloudflared_bin_path }} --no-autoupdate tunnel --metrics 127.0.0.1:{{ cloudflared_metrics_port }} run --token-file {{ cloudflared_token_path }}
+#
+# --token-file ${CREDENTIALS_DIRECTORY}/token: systemd expands the variable
+# when it starts the process, so `systemctl cat`/`show` print only the
+# variable, and `ps` shows only the path, never the token.
+ExecStart={{ cloudflared_bin_path }} --no-autoupdate tunnel --metrics 127.0.0.1:{{ cloudflared_metrics_port }} run --token-file ${CREDENTIALS_DIRECTORY}/token
 Restart=on-failure
 RestartSec=5s
+
+# --- Privileges ---------------------------------------------------------------
+# No Linux capabilities at all (empty bounding and ambient sets), and
+# NoNewPrivileges=yes so no setuid/setgid binary or file capability can hand
+# any back. cloudflared only opens outbound connections and a listener on an
+# unprivileged port (20241); it needs nothing more.
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+# Refuse to create setuid/setgid files (a classic persistence trick).
+RestrictSUIDSGID=yes
+
+# --- File system --------------------------------------------------------------
+# ProtectSystem=strict: the ENTIRE file system is read-only for the service.
+# cloudflared (with a token and remote configuration) writes no files, so it
+# needs no StateDirectory/CacheDirectory either: a compromised process cannot
+# plant files, change configuration or tamper with binaries.
+ProtectSystem=strict
+# /home, /root and /run/user are invisible: no SSH keys, shell histories or
+# other users' files to steal.
+ProtectHome=yes
+# Private /tmp and /var/tmp, discarded when the service stops: no snooping on
+# or planting files in other programs' temporary files.
+PrivateTmp=yes
+# Only pseudo-devices (/dev/null, /dev/urandom, ...) — no access to disks,
+# terminals, or other hardware device nodes.
+PrivateDevices=yes
+# New files (none expected) readable by the service user only.
+UMask=0077
+
+# --- Kernel -------------------------------------------------------------------
+# Kernel settings (/proc/sys, /sys) read-only, no kernel module loading, no
+# reading the kernel log, cgroup tree read-only, no setting the clock or the
+# hostname. A compromised process cannot weaken the host's sysctl hardening,
+# load a rootkit module or read kernel addresses from dmesg.
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+
+# --- Process visibility -------------------------------------------------------
+# ProtectProc=invisible: other users' processes are hidden in /proc, so the
+# service cannot read their command lines or environments (reconnaissance).
+ProtectProc=invisible
+{% if cloudflared_icmp_proxy_enabled | bool %}
+# ProcSubset=pid is NOT set: cloudflared_icmp_proxy_enabled is true, and
+# cloudflared's ICMP proxy must read /proc/sys/net/ipv4/ping_group_range
+# (still read-only, via ProtectKernelTunables above) before it opens its
+# ping sockets. See "ICMP proxy" in roles/cloudflared/README.md .
+{% else %}
+# ProcSubset=pid: hide everything in /proc except process directories
+# (/proc/sys, /proc/kallsyms, /proc/net, ...) — less information for an
+# attacker about this host. Side effect, intended while
+# cloudflared_icmp_proxy_enabled is false: cloudflared cannot read
+# /proc/sys/net/ipv4/ping_group_range and does not start its IPv4 ICMP proxy
+# (it logs one "GID ... not within ping_group_range" warning at start-up).
+# See "ICMP proxy" in roles/cloudflared/README.md .
+ProcSubset=pid
+{% endif %}
+
+# --- Network and system calls -------------------------------------------------
+# IPv4/IPv6 for the tunnel and local services, AF_UNIX for logging to the
+# journal and the Type=notify readiness message. No raw packet sockets
+# (AF_PACKET) and no netlink (AF_NETLINK, used to change routes, firewall
+# rules or interfaces).
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# No new namespaces (a common first step of container-escape and
+# privilege-escalation exploits).
+RestrictNamespaces=yes
+# No real-time scheduling (a busy loop could otherwise freeze the host).
+RestrictRealtime=yes
+# Pin the execution domain (blocks personality() tricks used by exploits).
+LockPersonality=yes
+# Memory cannot be both writable and executable: injected shellcode cannot be
+# run. Go programs such as cloudflared never need W+X memory.
+MemoryDenyWriteExecute=yes
+# seccomp allow-list: only the system calls a normal service uses
+# (@system-service). Mount, reboot, kexec, module loading, raw I/O, swap,
+# ptrace-style debugging of other processes etc. fail with EPERM instead of
+# reaching the kernel. The second line additionally denies @privileged
+# (chown, setuid, ...) and @resources (scheduling priority, NUMA policy,
+# setrlimit) calls, which cloudflared never makes. (Go raises its open-file
+# limit with prlimit64, which stays allowed.) Native architecture only (no
+# 32-bit syscall ABI, a frequent source of kernel bugs).
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

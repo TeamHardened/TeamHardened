@@ -24,7 +24,7 @@ Additional benefits at no cost from Cloudflare's free tier:
 
 1. You create a tunnel in the Cloudflare Zero Trust dashboard (Networks → Tunnels → Create a tunnel).
 2. The dashboard issues a tunnel token — a single credential that identifies and authenticates this connector.
-3. This role writes the token to `/etc/cloudflared/token` (readable by root only) and installs its own systemd unit that runs `cloudflared tunnel run --token-file /etc/cloudflared/token` (see [Token security](#token-security)).
+3. This role writes the token to `/etc/cloudflared/token` (readable by root only) and installs its own systemd unit. systemd hands the token to cloudflared, which runs as an unprivileged, sandboxed throw-away user (see [Token security](#token-security) and [Sandboxing](#sandboxing-cloudflared-does-not-run-as-root)).
 4. The daemon opens 4 outbound connections to different Cloudflare edge locations (for redundancy).
 5. Cloudflare sends this connector its routing table (public hostname → local service), which you maintain in the dashboard.
 6. Requests for those hostnames travel through the tunnel, and `cloudflared` forwards each one to its local service URL.
@@ -166,6 +166,7 @@ There is no routing variable: routes are configured in the Cloudflare dashboard 
 | `standalone_tools_update_policy` | `auto` | **openSUSE only.** `auto`: install the newest release on each playbook run, verified against the SHA256 in its release notes. `pinned`: install exactly `cloudflared_suse_version` . Shared with Trivy, kube-bench and Proton Mail Bridge. |
 | `cloudflared_suse_version` | `"2026.9.3"` | openSUSE only: version for pinned mode (and the fallback when GitHub is unreachable on a first install) |
 | `cloudflared_suse_checksum_amd64` / `cloudflared_suse_checksum_arm64` | (2026.9.3 values) | openSUSE only: SHA256 of `cloudflared-linux-amd64` / `cloudflared-linux-arm64` for `cloudflared_suse_version` |
+| `cloudflared_icmp_proxy_enabled` | `false` | ⚠️ Escape hatch. `true` relaxes the sandbox so cloudflared's ICMP proxy (ping/traceroute from WARP clients to private networks routed through this tunnel) can start. Only useful with private-network routing; see [ICMP proxy](#icmp-proxy-cloudflared_icmp_proxy_enabled) |
 
 ### Secret
 
@@ -204,7 +205,7 @@ curl -I https://app.example.com
 Set `cloudflared_enabled: false` in `group_vars/all/features.yml` and re-run the playbook. The role runs on every host, whether or not cloudflared is enabled, so that disabling it really takes the tunnel down. On a host with cloudflared disabled it will:
 
 1. Stop and disable the `cloudflared` service (and the legacy `cloudflared-update.timer` , if an old version of the role created it).
-2. Delete the systemd units (`/etc/systemd/system/cloudflared.service` and any legacy `cloudflared-update.*` units).
+2. Delete the systemd units (`/etc/systemd/system/cloudflared.service` , any drop-in overrides in `/etc/systemd/system/cloudflared.service.d/` , and any legacy `cloudflared-update.*` units). The service's dynamic user and its credential copy of the token disappear on their own when the service stops.
 3. Delete the tunnel token file `/etc/cloudflared/token` .
 4. Remove the `cloudflared` package (or binary on openSUSE).
 5. Remove `/etc/vendor-packages.d/cloudflared.list` .
@@ -278,22 +279,84 @@ The token is the tunnel's only credential: anyone who has it can run their own c
 This role instead:
 
 - writes the token to `/etc/cloudflared/token` (root:root `0600`, inside a `0750` directory), with `no_log` so it never appears in the Ansible output;
-- installs its own unit at `/etc/systemd/system/cloudflared.service` that runs `cloudflared tunnel run --token-file /etc/cloudflared/token` ([run parameters 🡽](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/run-parameters/)), so neither the unit nor the process arguments contain the token. `--token-file` needs cloudflared 2025.4.0 or newer; the role stops with an error on an older version;
+- installs its own unit at `/etc/systemd/system/cloudflared.service` . systemd (as root) reads the token file at every start and gives the service a private read-only copy with `LoadCredential=token:/etc/cloudflared/token` ([systemd credentials 🡽](https://systemd.io/CREDENTIALS/)), at `/run/credentials/cloudflared.service/token` on an in-memory file system that only the service's own user can read. cloudflared runs `tunnel run --token-file ${CREDENTIALS_DIRECTORY}/token` ([run parameters 🡽](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/run-parameters/)), so neither the unit nor the process arguments nor its environment contain the token. The service user itself cannot read `/etc/cloudflared/token` . `--token-file` needs cloudflared 2025.4.0 or newer; the role stops with an error on an older version;
 - overwrites a token-bearing unit left by an earlier version of the role, and deletes the token file when `cloudflared_enabled` is set back to `false` .
 
 Check it on the host (none of these should print the token):
 
 ```bash
 systemctl cat cloudflared
-ps -o args= -C cloudflared
-sudo ls -l /etc/cloudflared/token    # -rw------- root root
+ps -o args= -C cloudflared             # --token-file /run/credentials/cloudflared.service/token
+sudo ls -l /etc/cloudflared/token      # -rw------- root root
+sudo ls -l /run/credentials/cloudflared.service/   # -r--r-----+ root root token (ACL for the service user)
 ```
 
 **Rotating the token** (after a suspected leak, or a team member with access leaves):
 
 1. In the dashboard, open the tunnel and regenerate (refresh) its token. This invalidates the old token for new connections.
 2. Put the new token in `vault/secrets.yml` (`ansible-vault edit vault/secrets.yml`).
-3. Re-run the playbook (`--tags cloudflared` is enough). The token file changes, cloudflared restarts and reconnects with the new token.
+3. Re-run the playbook (`--tags cloudflared` is enough). The token file changes, cloudflared restarts, systemd makes a fresh credential copy, and the connector reconnects with the new token.
+
+### Sandboxing: cloudflared does not run as root
+
+**cloudflared runs as a throw-away unprivileged user, with no capabilities, inside a systemd sandbox.**
+
+cloudflared is the internet-facing process on this host: it holds connections to Cloudflare's edge, parses what arrives over them, and forwards every visitor request to a local service. Cloudflare's own `service install` unit runs it as root with no confinement, so a single vulnerability in cloudflared (or in one of its many Go dependencies), or a malicious release, would give an attacker full control of the server. The role's unit (`templates/cloudflared.service.j2` , where every setting has a comment) limits what a compromised cloudflared can do:
+
+| Setting | What it stops |
+|---|---|
+| `DynamicUser=yes` , `PrivateUsers=yes` | systemd creates a fresh UID/GID (61184–65519) at each start and deletes it at stop. It has no password, home, shell or group memberships and owns no files, so an attacker gets a nobody-account that leaves nothing behind |
+| `CapabilityBoundingSet=` , `AmbientCapabilities=` (both empty), `NoNewPrivileges=yes` , `RestrictSUIDSGID=yes` | No Linux capabilities, and no way to regain any through setuid binaries |
+| `ProtectSystem=strict` , `ProtectHome=yes` , `PrivateTmp=yes` , `PrivateDevices=yes` , `UMask=0077` | The whole file system is read-only (cloudflared writes no files, so it needs no state or cache directory). Home directories are invisible, `/tmp` is private, and there is no access to disks or hardware devices |
+| `ProtectKernelTunables/Modules/Logs=yes` , `ProtectControlGroups=yes` , `ProtectClock=yes` , `ProtectHostname=yes` | No changing sysctl settings, loading kernel modules, reading dmesg, or changing cgroups, the clock or the hostname |
+| `ProtectProc=invisible` , `ProcSubset=pid` | Other users' processes are invisible, and so are system-wide `/proc` files (less reconnaissance). `ProcSubset=pid` is dropped when `cloudflared_icmp_proxy_enabled: true` |
+| `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX` | Only IPv4/IPv6 and local sockets. No raw packet sockets and no netlink (routes, firewall, interfaces) |
+| `RestrictNamespaces=yes` , `RestrictRealtime=yes` , `LockPersonality=yes` , `MemoryDenyWriteExecute=yes` | Blocks common exploit techniques: new namespaces, real-time CPU hogging, personality tricks, and executing injected code from writable memory |
+| `SystemCallFilter=@system-service` , `~@privileged @resources` , `SystemCallArchitectures=native` | seccomp allow-list. System calls that a normal network service never makes (mount, reboot, module loading, chown/setuid, scheduling changes, 32-bit ABI) fail with `EPERM` |
+
+`systemd-analyze security cloudflared.service` rates the exposure of this unit at **1.1 ("OK")**, down from **9.6 ("UNSAFE")** for the previous root unit (measured on Debian 13 and Rocky Linux 10, systemd 257, cloudflared 2026.10.0). The settings this rating still flags (`PrivateNetwork=` , `IPAddressDeny=` , internet sockets) are what a tunnel connector needs to work at all.
+
+Settings that were **not** used, and why:
+
+- `AF_NETLINK` is not allowed. cloudflared only uses it to list network interfaces when it picks an IPv6 source address for the ICMP proxy. Without it, cloudflared uses `::` and lets the kernel choose.
+- No `StateDirectory=` / `CacheDirectory=` . A token-run, remotely managed tunnel writes nothing to disk.
+- `PrivateNetwork=` and `IPAddressDeny=` would cut the tunnel off from Cloudflare's edge and from the local services it forwards to.
+
+**Verify it on the host:**
+
+```bash
+ps -o user,pid,args -C cloudflared       # USER = cloudflared (or a number such as 62260), never root
+systemctl show cloudflared -p User -p DynamicUser   # User=cloudflared DynamicUser=yes
+grep -E '^(Uid|CapEff|CapAmb|NoNewPrivs|Seccomp):' /proc/$(pidof cloudflared)/status
+                                         # UID 61184–65519, CapEff/CapAmb all zeros, NoNewPrivs 1, Seccomp 2
+sudo systemd-analyze security cloudflared.service | tail -1
+```
+
+The dynamic user exists only while the service runs. `getent passwd cloudflared` resolves it then (through systemd's `nss-systemd` module) and returns nothing after the service stops. `ps` shows the numeric UID where `nss-systemd` is not configured in `/etc/nsswitch.conf` .
+
+**What a sandbox does not change:** the token copy is still readable by the cloudflared process, so a compromised cloudflared can still leak it (rotate it as above), and it can still reach every service that the dashboard routes to. The sandbox protects the rest of the host, not the tunnel. It also does not protect against a tampered binary being *installed*, which is why the [Repository signing key verification](#repository-signing-key-verification) and the openSUSE checksum checks exist.
+
+**Escape hatch for troubleshooting:** if a future cloudflared release needs something the sandbox blocks, `journalctl -u cloudflared` shows `operation not permitted` / `permission denied` errors. Add a drop-in such as `systemctl edit cloudflared` to relax only the setting involved, then report it as an issue here. The role does not overwrite drop-ins in `/etc/systemd/system/cloudflared.service.d/` , so remove yours once the role is fixed. (Setting `cloudflared_enabled: false` deletes them.)
+
+### ICMP proxy (`cloudflared_icmp_proxy_enabled`)
+
+cloudflared contains an ICMP proxy. When you route **private networks** (CIDR routes) through the tunnel to [WARP clients 🡽](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/private-net/), it answers their `ping` and `traceroute` to hosts behind this server. Published applications (public hostnames, the usual use of this role) never use it.
+
+The proxy does **not** need raw sockets or `CAP_NET_RAW` . On Linux it opens unprivileged ICMP "ping sockets", which the kernel allows for any process whose group ID lies within `net.ipv4.ping_group_range` . systemd's default for that range (`0 2147483647`) includes the dynamic user's GID. Granting `CAP_NET_RAW` would not help (ping sockets ignore it) and would only add attack surface, so the role never grants it.
+
+Before opening its IPv4 ping sockets, cloudflared reads `/proc/sys/net/ipv4/ping_group_range` . The `ProcSubset=pid` setting hides that file:
+
+| | `false` (default) | `true` |
+|---|---|---|
+| `ProcSubset=pid` | set (`/proc/sys` and other system-wide `/proc` files hidden) | not set (`/proc/sys` stays read-only) |
+| IPv4 ICMP proxy | does not start. cloudflared logs one `WRN ... GID ... not within ping_group_range ... no such file or directory` line at start-up. **This warning is expected** | starts (log: `ICMP proxy will use <ip> as source for IPv4`, with no warning) |
+| IPv6 ICMP proxy | starts if `ping_group_range` allows the GID (cloudflared does not check the file for IPv6) | starts if `ping_group_range` allows the GID |
+| Capabilities | none | none |
+| `systemd-analyze security` | 1.1 | 1.1 |
+
+cloudflared has no option to switch the ICMP proxy off, and no systemd setting can block ping sockets for a single service (`RestrictAddressFamilies=` cannot tell them apart from ordinary UDP sockets, and `SocketBindDeny=` does not apply to them). So `false` is the tightest sandbox rather than a guaranteed "ICMP off". In practice no ICMP reaches the proxy unless the dashboard routes a private network to this tunnel. To stop ICMPv6 as well, narrow the host-wide range with sysctl (e.g. `net.ipv4.ping_group_range = 1 0` , which also stops unprivileged `ping` for every local user).
+
+> ⚠️ **Set `true` only if you use private-network routing and need ICMP through it.** The service can then read system-wide `/proc` files (kernel settings, network tables), which gives an attacker more reconnaissance after compromising cloudflared. WARP clients allowed by your Zero Trust policies can also ping any host this server reaches on the routed networks. Check `sysctl net.ipv4.ping_group_range` on the host. If the range does not cover 61184–65519 the proxy still cannot start, and cloudflared's warning says why.
 
 **Access policies:** By default, any URL accessible at `app.example.com` is publicly reachable. To require authentication before users can access a tunnelled service, add a Zero Trust Access application in the Cloudflare dashboard (Access → Applications → Add an application → Self-hosted). This applies identity-aware access control (SSO via Google, GitHub, etc.) without any changes to this playbook.
 

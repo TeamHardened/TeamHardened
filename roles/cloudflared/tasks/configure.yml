@@ -24,8 +24,11 @@
 # service user, could copy it and run a rogue connector for this tunnel,
 # receiving part of your visitors' traffic.
 #
-# DEFENCE: the token lives only in a root:root 0600 file. cloudflared (running
-# as root) reads it via --token-file; nothing else on the host can.
+# DEFENCE: the token lives only in a root:root 0600 file. cloudflared runs as
+# an unprivileged systemd DynamicUser and cannot read that file itself:
+# systemd (as root) copies it at every start into a credentials directory
+# only this service can read (LoadCredential=), and cloudflared reads the copy
+# via --token-file. No other local user can read either.
 # -----------------------------------------------------------------------------
 
 - name: Ensure /etc/cloudflared directory exists
@@ -61,6 +64,16 @@
 # path the vendor command uses, so a unit left by an earlier version of this
 # role (with the token embedded in ExecStart) is overwritten and the token
 # disappears from it.
+#
+# THREAT: the vendor unit runs cloudflared as root with no confinement. It is
+# the internet-facing process of this host; a vulnerability in it would hand
+# an attacker full control of the server.
+#
+# DEFENCE: the role's unit runs it as a systemd DynamicUser (throw-away
+# unprivileged UID, no capabilities) inside a sandbox: read-only file system,
+# no device, kernel, namespace or raw-socket access, seccomp system-call
+# allow-list. cloudflared_icmp_proxy_enabled (advanced.yml) relaxes one /proc
+# restriction for the ICMP proxy. Every setting is explained in the template.
 # -----------------------------------------------------------------------------
 
 - name: Install role-owned cloudflared systemd unit (no token inside)
