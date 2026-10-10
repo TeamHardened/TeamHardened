@@ -33,8 +33,8 @@
 # =============================================================================
 aquasec/trivy:0.75.0 sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa cosign-identity-regexp=^https://github\.com/aquasecurity/trivy/\.github/workflows/reusable-release\.yaml@refs/tags/v{tag}$ cosign-oidc-issuer=https://token.actions.githubusercontent.com cosign-github-workflow-sha=591e9799316a602e703f0b484f6c6d7b234ec8f3
 bunkerity/bunkerweb:1.6.15 sha256:1b96f672660cc32bfae93604ac297371222dc9039b2b09b8eee5e40ba9d35c35
-docker:29.8.2-dind sha256:7dcdfc4a20246236f558175182ccace1eb15a41bd3eb119dd2284f393498b7c1
+docker:29.8.2-dind sha256:1e08cdb63405ca788aea94ef35b792d1e299607c667d33d7bcbcae1fd2611ced
 hashicorp/packer:1.16.1 sha256:9fd66d5a4ea0598036e6b50ac6f8c0e72c27746648a5abe480463119e9486ea7
 koalaman/shellcheck-alpine:v0.11.0 sha256:9955be09ea7f0dbf7ae942ac1f2094355bb30d96fffba0ec09f5432207544002
-python:3.14.8-slim sha256:c3e521df8b2b498a7a682e7e18676771cb80c6b75b8699af886b2d554ce40151
+python:3.14.8-slim sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170
 zricethezav/gitleaks:v8.30.1 sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
