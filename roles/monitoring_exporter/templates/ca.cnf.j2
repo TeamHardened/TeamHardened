@@ -1,0 +1,21 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_exporter)
+# OpenSSL configuration for the monitoring CA certificate, used ONCE on the
+# Ansible controller by `openssl req -x509` (roles/monitoring_exporter/tasks/tls.yml).
+# A self-contained file (not the system openssl.cnf) so the CA gets exactly
+# the extensions below on every controller OS.
+
+[req]
+distinguished_name = dn
+prompt = no
+x509_extensions = v3_ca
+
+[dn]
+CN = Host monitoring CA (node_exporter scrape TLS)
+
+[v3_ca]
+# CA:TRUE with pathlen:0 — this CA may sign host certificates but no
+# intermediate CA, so a stolen host key can never mint further certificates.
+basicConstraints = critical, CA:TRUE, pathlen:0
+# Only certificate (and CRL) signing; the CA key is never used for TLS itself.
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash

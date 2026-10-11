@@ -1,0 +1,230 @@
+---
+# =============================================================================
+# molecule/monitoring_exporter/side_effect.yml — VPN mode, then removal
+#
+# Runs after verify.yml (see scenario.test_sequence in molecule.yml).
+#
+# 1. WireGuard mode, simulated. A real mesh needs keys and peers on every
+#    host, so each container gets a dummy "wg0" interface carrying its
+#    wireguard_ip (molecule.yml host_vars) instead. The role only needs the
+#    address to bind to; the monitoring server's address is the Debian
+#    host's wireguard_ip, 10.99.0.1. The other hosts also put 10.99.0.1 (and
+#    a non-allowed 10.99.0.250) on their own wg0, so a request "from the
+#    monitoring server's VPN address" can be made locally with the probe.
+#    Checks: listens on the wg0 address only, plain HTTP, the old TLS rule
+#    is pruned and the new rule is pinned to the wg0 address, TLS files are
+#    gone, other addresses are dropped.
+# 2. monitoring_enabled: false. Checks the removal path left nothing behind.
+# =============================================================================
+
+- name: Side effect — switch to (simulated) WireGuard mode
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  vars:
+    test_vars: &vpn_vars
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      container_mode: none
+      egress_filtering_enabled: false
+      syslog_remote_host: ""
+      ufw_allowed_ports:
+        - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
+      ufw_cross_host_rules: []
+      monitoring_enabled: true
+      monitoring_pki_dir: "{{ test_pki_dir }}"
+      wireguard_enabled: true
+    svc: "{{ 'prometheus-node_exporter' if ansible_facts.os_family == 'Suse' else 'prometheus-node-exporter' }}"
+    port: "{{ monitoring_exporter_port }}"
+    probe: /usr/local/bin/molecule-probe.py
+    ufw_comment: "Prometheus node_exporter scrape from the monitoring server [managed]"
+
+  pre_tasks:
+    - name: Create a dummy wg0 interface standing in for WireGuard
+      ansible.builtin.shell: |
+        set -e
+        ip link show wg0 >/dev/null 2>&1 || ip link add wg0 type dummy
+        ip addr replace {{ wireguard_ip }}/24 dev wg0
+        {% if wireguard_ip != '10.99.0.1' %}
+        ip addr replace 10.99.0.1/32 dev wg0
+        {% endif %}
+        ip addr replace 10.99.0.250/32 dev wg0
+        ip link set wg0 up
+      changed_when: true
+
+  roles:
+    # The firewall role must run too: the prune step keeps only rules
+    # recorded in THIS play, so without it the SSH rule would look stale.
+    # Its own wireguard UFW rules are not involved (that is the wireguard
+    # role, not run here).
+    - role: firewall
+      vars: *vpn_vars
+    - role: monitoring_exporter
+      vars: *vpn_vars
+
+  post_tasks:
+    - name: Delete playbook-created firewall rules that are no longer configured
+      ansible.builtin.include_role:
+        name: firewall
+        tasks_from: prune
+
+    - name: List node_exporter's listening sockets
+      ansible.builtin.command:
+        argv: [ss, -Hltn, "sport = :{{ port }}"]
+      register: listen
+      changed_when: false
+
+    - name: Assert node_exporter listens on the wg0 address only
+      ansible.builtin.assert:
+        that:
+          - listen.stdout_lines | length == 1
+          - listen.stdout is search(wireguard_ip ~ ':' ~ port)
+        fail_msg: "Unexpected listeners: {{ listen.stdout_lines }}"
+
+    - name: Scrape over plain HTTP from the monitoring server's VPN address
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ probe }}", http, "{{ wireguard_ip }}", "{{ port }}", --source, 10.99.0.1, --body]
+      register: vpn_scrape
+      changed_when: false
+
+    - name: Scrape from another VPN address
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ probe }}", http, "{{ wireguard_ip }}", "{{ port }}", --source, 10.99.0.250, --timeout, "4"]
+      register: vpn_other
+      changed_when: false
+
+    - name: Scrape the public address (no longer listening there)
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ probe }}", https, "{{ ansible_facts.default_ipv4.address }}", "{{ port }}", --timeout, "4"]
+      register: public_addr
+      changed_when: false
+
+    - name: Assert only the monitoring server's VPN address gets metrics
+      ansible.builtin.assert:
+        that:
+          - vpn_scrape.stdout is match('status 200 ')
+          - vpn_scrape.stdout is search('\nnode_systemd_unit_state\{')
+          - vpn_other.stdout == 'timeout'
+          - public_addr.stdout == 'refused'
+        fail_msg: >-
+          from 10.99.0.1: {{ vpn_scrape.stdout_lines | first }} | from 10.99.0.250:
+          {{ vpn_other.stdout }} | public address: {{ public_addr.stdout }}
+
+    - name: Read the saved UFW rules
+      ansible.builtin.command: ufw show added
+      register: ufw_added
+      changed_when: false
+
+    - name: Assert the TLS-mode rule was pruned and the VPN rule is pinned to wg0's address
+      ansible.builtin.assert:
+        that:
+          - ufw_added.stdout_lines | select('search', 'port ' ~ port ~ ' ') | list
+            == ["ufw allow from 10.99.0.1 to " ~ wireguard_ip ~ " port " ~ port ~ " proto tcp comment '" ~ ufw_comment ~ "'"]
+        fail_msg: "{{ ufw_added.stdout_lines | select('search', 'port ' ~ port ~ ' ') | list }}"
+
+    - name: Read the TLS directory and the unit
+      ansible.builtin.stat:
+        path: /etc/node_exporter
+      register: tls_dir
+
+    - name: Read the unit's ExecStart
+      ansible.builtin.command:
+        argv: [systemctl, cat, "{{ svc }}"]
+      register: unit_text
+      changed_when: false
+
+    - name: Assert no TLS material or web config is left in VPN mode
+      ansible.builtin.assert:
+        that:
+          - not tls_dir.stat.exists
+          - unit_text.stdout is not search('web.config.file')
+          - unit_text.stdout is not search('LoadCredential')
+          - unit_text.stdout is search('IPAddressAllow=localhost 10.99.0.1\n')
+
+# -----------------------------------------------------------------------------
+
+- name: Side effect — monitoring_enabled false removes everything
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  vars:
+    test_vars: &off_vars
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      container_mode: none
+      egress_filtering_enabled: false
+      syslog_remote_host: ""
+      ufw_allowed_ports:
+        - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
+      ufw_cross_host_rules: []
+      monitoring_enabled: false
+      monitoring_pki_dir: "{{ test_pki_dir }}"
+    svc: "{{ 'prometheus-node_exporter' if ansible_facts.os_family == 'Suse' else 'prometheus-node-exporter' }}"
+    pkg: >-
+      {{ {'Debian': 'prometheus-node-exporter', 'RedHat': 'node-exporter',
+          'Suse': 'golang-github-prometheus-node_exporter'}[ansible_facts.os_family] }}
+    port: "{{ monitoring_exporter_port }}"
+
+  roles:
+    - role: firewall
+      vars: *off_vars
+    - role: monitoring_exporter
+      vars: *off_vars
+
+  post_tasks:
+    - name: Delete playbook-created firewall rules that are no longer configured
+      ansible.builtin.include_role:
+        name: firewall
+        tasks_from: prune
+
+    - name: Gather installed packages
+      ansible.builtin.package_facts:
+
+    - name: Look for leftover files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "/etc/systemd/system/{{ svc }}.service"
+        - /etc/systemd/system/node-exporter-smartmon.service
+        - /etc/systemd/system/node-exporter-smartmon.timer
+        - /usr/local/libexec/node-exporter-smartmon.py
+        - /etc/node_exporter
+        - /var/lib/node_exporter
+      register: leftovers
+
+    - name: List anything still listening on the exporter port
+      ansible.builtin.command:
+        argv: [ss, -Hltn, "sport = :{{ port }}"]
+      register: listen
+      changed_when: false
+
+    - name: Read the saved UFW rules
+      ansible.builtin.command: ufw show added
+      register: ufw_added
+      changed_when: false
+
+    - name: Look for this host's scrape-target record on the controller
+      ansible.builtin.stat:
+        path: "{{ test_pki_dir }}/targets/{{ inventory_hostname }}.json"
+      delegate_to: localhost
+      become: false
+      register: target_record
+
+    - name: Assert the removal path left nothing behind
+      ansible.builtin.assert:
+        that:
+          - pkg not in ansible_facts.packages
+          - leftovers.results | selectattr('stat.exists') | list | length == 0
+          - listen.stdout_lines | length == 0
+          - ufw_added.stdout_lines | select('search', 'port ' ~ port ~ ' ') | list | length == 0
+          - not target_record.stat.exists
+        fail_msg: >-
+          package installed: {{ pkg in ansible_facts.packages }} |
+          files: {{ leftovers.results | selectattr('stat.exists') | map(attribute='item') | list }} |
+          listeners: {{ listen.stdout_lines }} |
+          UFW: {{ ufw_added.stdout_lines | select('search', 'port ' ~ port ~ ' ') | list }} |
+          target record: {{ target_record.stat.exists }}

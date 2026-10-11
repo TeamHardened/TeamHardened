@@ -1,0 +1,17 @@
+---
+# Package details for Debian 13 and Ubuntu 26.04 (Debian main / Ubuntu
+# universe). Distribution package, so it is updated by the distribution's
+# security updates (unattended-upgrades) like every other base package — no
+# third-party repository is involved.
+
+monitoring_exporter_package: prometheus-node-exporter
+
+# Debian renames the upstream binary to avoid a clash with other packages.
+monitoring_exporter_bin_path: /usr/bin/prometheus-node-exporter
+
+# The role writes its own unit under this name in /etc/systemd/system/, which
+# takes precedence over the package's /usr/lib/systemd/system/ copy (see
+# "One unit, the package's name" in the role README). The package's
+# maintainer scripts therefore start and enable the hardened unit, never the
+# unsandboxed default one.
+monitoring_exporter_service: prometheus-node-exporter

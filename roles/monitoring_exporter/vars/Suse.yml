@@ -1,0 +1,11 @@
+---
+# Package details for openSUSE Leap 16.0. node_exporter is in the main
+# repo-oss repository as golang-github-prometheus-node_exporter, so it is
+# signed by openSUSE and updated with the rest of the OS.
+
+monitoring_exporter_package: golang-github-prometheus-node_exporter
+
+monitoring_exporter_bin_path: /usr/bin/node_exporter
+
+# openSUSE's unit name uses an underscore.
+monitoring_exporter_service: prometheus-node_exporter

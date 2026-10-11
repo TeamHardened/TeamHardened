@@ -8,7 +8,7 @@
 #   lint.yml           -> lint stage (ansible-lint, yamllint, shellcheck,
 #                                     packer-validate, gitleaks)
 #   config-validate.yml -> validate stage (conflict-check, packer-fmt-check)
-#   molecule.yml       -> test stage (molecule tests for ssh, firewall, mail_relay, ids, gui, docker and webhook roles)
+#   molecule.yml       -> test stage (molecule tests for ssh, firewall, mail_relay, ids, gui, docker, webhook and monitoring_exporter roles)
 #   security-scan.yml  -> scan stage (trivy CVE scan, collections audit)
 #   packer-build.yml   -> build stage (Linode and Hetzner golden image builds)
 #
@@ -369,7 +369,7 @@ packer-fmt-check:
 # =============================================================================
 
 # ---------------------------------------------------------------------------
-# Job: molecule tests (ssh, firewall, mail_relay, ids, gui, docker and webhook roles)
+# Job: molecule tests (ssh, firewall, mail_relay, ids, gui, docker, webhook and monitoring_exporter roles)
 # ---------------------------------------------------------------------------
 molecule:
   stage: test
@@ -387,7 +387,7 @@ molecule:
     - docker:29.8.2-dind
   parallel:
     matrix:
-      - ROLE: [ssh, firewall, mail_relay, ids, gui, docker, webhook]
+      - ROLE: [ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter]
   before_script:
     - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml

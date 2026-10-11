@@ -1,5 +1,7 @@
 # Monitoring Server — Prometheus + Grafana
 
+> **Being replaced.** Hosts no longer run Netdata: with `monitoring_enabled: true` they run Prometheus node_exporter, installed and secured by the [monitoring_exporter](../../roles/monitoring_exporter/README.md) role (port 9100, VPN or TLS + basic auth, reachable only from the `monitoring_server` host). The Netdata scrape configuration below no longer matches; a `monitoring_server` role that deploys the server side for node_exporter is planned ([design](../design/monitoring-plan.md)) and will replace this guide.
+
 This directory contains a Docker Compose stack that runs Prometheus and Grafana
 on a **separate monitoring server** and scrapes metrics from the Netdata agent
 deployed by this playbook.

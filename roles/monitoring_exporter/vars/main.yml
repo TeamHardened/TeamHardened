@@ -1,0 +1,36 @@
+---
+# =============================================================================
+# Internal constants for the monitoring_exporter role, identical on every
+# supported distribution. Nothing here is meant to be changed by operators —
+# the user-facing settings are in group_vars/all/ (monitoring_* in
+# features.yml and advanced.yml). Package name, binary path and unit name per
+# OS family are in vars/<os_family>.yml .
+# =============================================================================
+
+# Root-owned configuration directory: web config (TLS + basic auth), the
+# host's TLS key and certificate, and the monitoring CA certificate.
+# Directory 0700 and files 0600: only root (and systemd, which copies them
+# into the service's private credentials directory) can read them.
+monitoring_exporter_config_dir: /etc/node_exporter
+
+# Textfile collector directory. node_exporter publishes every *.prom file in
+# it as metrics. Root-owned and NOT writable by the exporter's
+# user, so a compromised exporter cannot forge metrics (for example a fake
+# "disk healthy" value); root jobs such as the S.M.A.R.T. timer write here.
+monitoring_exporter_textfile_dir: /var/lib/node_exporter/textfile_collector
+
+# S.M.A.R.T. collector script and its systemd units.
+monitoring_exporter_smart_script: /usr/local/libexec/node-exporter-smartmon.py
+monitoring_exporter_smart_unit: node-exporter-smartmon
+
+# How long before expiry the host certificate is renewed (on any playbook
+# run), and how long a newly issued one is valid. 825 days is the longest
+# lifetime many TLS clients accept even for private CAs; renewing 30 days
+# ahead leaves room for a missed monthly run.
+monitoring_exporter_cert_renew_seconds: 2592000
+monitoring_exporter_cert_days: 825
+
+# Validity of the monitoring CA generated on the controller (10 years).
+# Replacing it means re-issuing every host certificate (automatic on the next
+# full run, see the README "Rotating the CA").
+monitoring_exporter_ca_days: 3650

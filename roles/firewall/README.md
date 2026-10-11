@@ -124,13 +124,13 @@ With `webhook_enabled: true` every `webhook_targets` entry gets an egress rule d
 
 UFW rules used to be **only ever added**. Removing a port from `ufw_allowed_ports`, a peer from the inventory, a published port from a compose file or switching a feature off left the old ALLOW rule live — an opening that no longer appears anywhere in the configuration, which is exactly what an attacker's port scan finds and an operator's review misses.
 
-Every rule this playbook creates now ends its comment with the marker **`[managed]`**, e.g. `HTTP [managed]` or `Egress: DNS resolution [auto:dns] [managed]`. The role that creates a rule also records it in a fact named `<role>_ufw_managed_rules` (`firewall_`, `tailscale_`, `wireguard_`, `docker_`, `gui_`). After **every** role has run, `playbook.yml` `post_tasks` runs [`tasks/prune.yml`](tasks/prune.yml):
+Every rule this playbook creates now ends its comment with the marker **`[managed]`**, e.g. `HTTP [managed]` or `Egress: DNS resolution [auto:dns] [managed]`. The role that creates a rule also records it in a fact named `<role>_ufw_managed_rules` (`firewall_`, `tailscale_`, `wireguard_`, `docker_`, `gui_`, `monitoring_exporter_`). After **every** role has run, `playbook.yml` `post_tasks` runs [`tasks/prune.yml`](tasks/prune.yml):
 
 1. `ufw show added` lists the rules UFW has saved.
 2. A rule whose comment ends in `[managed]` but that no role recorded in this run (same comment, port, protocol, source and destination) is stale.
 3. Each stale rule is deleted with `ufw delete …` (or `ufw route delete …`), IPv4 and IPv6 copies alike.
 
-It runs at the end of the play, not inside this role, because roles later in the play (knockd, tailscale, wireguard, docker, gui) add their own rules: a prune here would delete theirs before they had been recorded.
+It runs at the end of the play, not inside this role, because roles later in the play (knockd, tailscale, wireguard, docker, gui, monitoring_exporter) add their own rules: a prune here would delete theirs before they had been recorded.
 
 **Never deleted:**
 

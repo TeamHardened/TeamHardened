@@ -1,0 +1,110 @@
+---
+# =============================================================================
+# Role: monitoring_exporter — Prometheus node_exporter on every managed host
+#
+# What this role does, in order:
+#   The role ALWAYS runs (playbook.yml has no `when:` for it) and branches
+#   internally on monitoring_enabled, like cloudflared and tailscale:
+#   - false: stops and removes node_exporter, its units, keys and metrics
+#     (tasks/remove.yml) — turning monitoring off closes the port for real
+#   - true:
+#     1. Decides the transport (tasks/transport.yml): VPN (WireGuard or
+#        Tailscale) → listen on the VPN address only, plain HTTP inside the
+#        encrypted tunnel; no VPN → TLS + basic auth on all addresses
+#     2. TLS mode only: makes sure the monitoring CA exists on the Ansible
+#        controller and this host holds a current certificate signed by it
+#        (tasks/tls.yml)
+#     3. Installs node_exporter from the distribution's own repository and
+#        runs it from a role-owned, sandboxed systemd unit (tasks/install.yml)
+#     4. Optionally writes S.M.A.R.T. disk health for the textfile collector
+#        from a root timer (tasks/smart.yml)
+#     5. Opens the exporter port in UFW to the monitoring server ONLY
+#        (tasks/firewall.yml) and records the scrape target on the
+#        controller for the monitoring_server role
+#
+# Why this role exists:
+#   A host that silently runs out of disk, memory or a failing disk, or whose
+#   backup or security timer has been failing for weeks, is an availability
+#   and security problem nobody notices until it is an outage. node_exporter
+#   exposes those facts as metrics; the monitoring server (inventory group
+#   `monitoring_server`) scrapes them and alerts through the mail relay and
+#   webhook pipeline. See docs/design/monitoring-plan.md .
+#
+# Threat model in one paragraph:
+#   The metrics endpoint is read-only but reveals a lot about the host
+#   (running services, mount points, kernel version, network interfaces) —
+#   reconnaissance gold. So it is reachable from the monitoring server only:
+#   UFW allows the port from that one address, systemd's IP filter
+#   (IPAddressAllow=) drops everyone else even if UFW is changed, and without
+#   a VPN every request also needs TLS and a password. The exporter runs as an
+#   unprivileged system user with no capabilities in a strict sandbox, so
+#   a bug in it cannot become root on the host.
+# =============================================================================
+
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
+
+# Start with no recorded firewall rules. tasks/firewall.yml fills this in
+# when monitoring is enabled; on the removal path it stays empty, so the
+# prune step (playbook.yml post_tasks) deletes the exporter's old rule. The
+# explicit reset matters when the role runs more than once in one
+# playbook (a fact set by an earlier play would otherwise survive).
+- name: Reset the record of exporter firewall rules
+  ansible.builtin.set_fact:
+    monitoring_exporter_ufw_managed_rules: []
+
+# Shared by both branches: where the controller-side PKI and target records
+# live. A relative monitoring_pki_dir is relative to the playbook directory
+# (the repository root for playbook.yml).
+- name: Resolve the controller-side monitoring PKI directory
+  ansible.builtin.set_fact:
+    monitoring_exporter_pki_dir: >-
+      {{ monitoring_pki_dir if monitoring_pki_dir is abs
+         else (playbook_dir ~ '/' ~ monitoring_pki_dir) }}
+
+# -----------------------------------------------------------------------------
+# Removal path: monitoring_enabled is false. Do NOT replace these two branches
+# with a `meta: end_host` self-skip: end_host ends the WHOLE play for the
+# host, silently skipping every later role and post_tasks. CI rejects it
+# (ci/check-no-end-host.sh).
+# -----------------------------------------------------------------------------
+- name: Remove node_exporter (monitoring_enabled is false)
+  ansible.builtin.include_tasks: remove.yml
+  when: not (monitoring_enabled | bool)
+
+- name: Install and configure node_exporter (monitoring_enabled is true)
+  when: monitoring_enabled | bool
+  block:
+    # Controller-side, private to the user running Ansible (0700): the CA
+    # (tasks/tls.yml), issued host certificates and the scrape-target
+    # records (tasks/firewall.yml). Must be git-ignored — see .gitignore .
+    # delegate_to/become: false — a controller path owned by that user.
+    - name: Create the monitoring PKI directory on the controller
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0700"
+      loop:
+        - "{{ monitoring_exporter_pki_dir }}"
+        - "{{ monitoring_exporter_pki_dir }}/hosts"
+        - "{{ monitoring_exporter_pki_dir }}/targets"
+      delegate_to: localhost
+      become: false
+      run_once: true
+      check_mode: false # controller-local and harmless; later steps need it
+
+    - name: Decide the transport and who may scrape this host
+      ansible.builtin.include_tasks: transport.yml
+
+    - name: Issue this host's TLS certificate from the monitoring CA
+      ansible.builtin.include_tasks: tls.yml
+      when: monitoring_exporter_mode == 'tls'
+
+    - name: Install node_exporter and its sandboxed systemd unit
+      ansible.builtin.include_tasks: install.yml
+
+    - name: Set up the S.M.A.R.T. textfile collector
+      ansible.builtin.include_tasks: smart.yml
+
+    - name: Restrict the exporter port to the monitoring server
+      ansible.builtin.include_tasks: firewall.yml

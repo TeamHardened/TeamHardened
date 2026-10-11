@@ -1,0 +1,317 @@
+---
+# =============================================================================
+# molecule/monitoring_exporter/verify.yml — TLS mode (no VPN)
+#
+# The Debian host is the [monitoring_server]. Requests "from the monitoring
+# server" are made ON that host (delegate_to) with files/probe.py; requests
+# from elsewhere come from the other test hosts, or from an extra local
+# address bound by the probe.
+# =============================================================================
+
+- name: Verify — node_exporter in TLS mode
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/advanced.yml
+  vars:
+    svc: "{{ 'prometheus-node_exporter' if ansible_facts.os_family == 'Suse' else 'prometheus-node-exporter' }}"
+    port: "{{ monitoring_exporter_port }}"
+    monitor: "{{ groups['monitoring_server'] | first }}"
+    my_ip: "{{ ansible_facts.default_ipv4.address }}"
+    monitor_ip: "{{ hostvars[monitor].ansible_facts.default_ipv4.address }}"
+    # A host that is neither the monitoring server nor this host.
+    # (Empty on a one-host run, e.g. the manual openSUSE Leap check.)
+    outsider: "{{ (ansible_play_hosts_all | difference([monitor, inventory_hostname])) | first | default('') }}"
+    probe: /usr/local/bin/molecule-probe.py
+    ufw_comment: "Prometheus node_exporter scrape from the monitoring server [managed]"
+
+  tasks:
+    - name: Install the test probe
+      ansible.builtin.copy:
+        src: files/probe.py
+        dest: "{{ probe }}"
+        mode: "0755"
+
+    # --- Service identity and privileges ---------------------------------------
+
+    - name: Read node_exporter's service state
+      ansible.builtin.command:
+        argv: [systemctl, show, "{{ svc }}", -p, ActiveState, -p, MainPID, -p, User, -p, FragmentPath]
+      register: show
+      changed_when: false
+
+    - name: Parse the service state
+      ansible.builtin.set_fact:
+        unit: "{{ dict(show.stdout_lines | map('split', '=', 1)) }}"
+
+    - name: Assert node_exporter runs from the role-owned unit as the prometheus user
+      ansible.builtin.assert:
+        that:
+          - unit.ActiveState == 'active'
+          - unit.User == 'prometheus'
+          - unit.FragmentPath == '/etc/systemd/system/' ~ svc ~ '.service'
+        fail_msg: "node_exporter is not running from the hardened role-owned unit: {{ unit }}"
+
+    - name: Read the main process's credentials and capabilities
+      ansible.builtin.command:
+        argv: [grep, -E, '^(Uid|Gid|CapInh|CapPrm|CapEff|CapBnd|CapAmb|NoNewPrivs|Seccomp):', "/proc/{{ unit.MainPID }}/status"]
+      register: status
+      changed_when: false
+
+    - name: Assert node_exporter is not root and holds no capabilities
+      ansible.builtin.assert:
+        that:
+          - (status.stdout | regex_search('Uid:\s+(\d+)', '\\1') | first | int) != 0
+          - (status.stdout | regex_search('Gid:\s+(\d+)', '\\1') | first | int) != 0
+          - status.stdout is search('CapPrm:\s+0+\n')
+          - status.stdout is search('CapEff:\s+0+\n')
+          - status.stdout is search('CapBnd:\s+0+\n')
+          - status.stdout is search('CapAmb:\s+0+\n')
+          - status.stdout is search('NoNewPrivs:\s+1')
+          - status.stdout is search('Seccomp:\s+2')
+        fail_msg: "node_exporter runs with too much privilege:\n{{ status.stdout }}"
+
+    - name: Measure the sandbox with systemd-analyze security
+      ansible.builtin.command:
+        argv: [systemd-analyze, security, --no-pager, "{{ svc }}.service"]
+      register: analyze
+      changed_when: false
+
+    - name: Show the exposure score
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: {{ analyze.stdout_lines | last }}"
+
+    # 10 = completely exposed; the package's own unit scores 9.0 UNSAFE.
+    - name: Assert the exposure score stays low
+      ansible.builtin.assert:
+        that:
+          - (analyze.stdout_lines | last | regex_search('([0-9.]+)', '\\1') | first | float) <= 2.0
+        fail_msg: "Sandbox weaker than expected: {{ analyze.stdout_lines | last }}"
+
+    - name: Read the TLS files' permissions
+      ansible.builtin.stat:
+        path: "/etc/node_exporter/{{ item }}"
+      loop: [web-config.yml, tls.key, tls.crt]
+      register: tls_files
+
+    - name: Assert the key, certificate and web config are root-only
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.pw_name == 'root'
+          - item.stat.mode == '0600'
+        fail_msg: "{{ item.item }} is missing or not root:root 0600"
+      loop: "{{ tls_files.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    # --- Requests from the monitoring server -------------------------------------
+
+    - name: Scrape without credentials from the monitoring server
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ probe }}", https, "{{ my_ip }}", "{{ port }}", --ca, /etc/node_exporter/ca.crt]
+      delegate_to: "{{ monitor }}"
+      register: no_auth
+      changed_when: false
+
+    - name: Scrape with a wrong password from the monitoring server
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ probe }}", https, "{{ my_ip }}", "{{ port }}", --ca, /etc/node_exporter/ca.crt,
+               --user, "{{ monitoring_scrape_username }}", --password, wrong-password]
+      delegate_to: "{{ monitor }}"
+      register: bad_auth
+      changed_when: false
+
+    # --ca: the certificate must verify against the monitoring CA for this
+    # IP address (subjectAltName), as Prometheus will check it.
+    - name: Scrape with credentials and the monitoring CA from the monitoring server
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ probe }}", https, "{{ my_ip }}", "{{ port }}", --ca, /etc/node_exporter/ca.crt,
+               --user, "{{ monitoring_scrape_username }}", --password, "{{ test_scrape_password }}", --body]
+      delegate_to: "{{ monitor }}"
+      register: scrape
+      changed_when: false
+
+    - name: Plain HTTP to the TLS port from the monitoring server
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ probe }}", http, "{{ my_ip }}", "{{ port }}"]
+      delegate_to: "{{ monitor }}"
+      register: plain
+      changed_when: false
+
+    - name: Assert authentication and TLS are enforced
+      ansible.builtin.assert:
+        that:
+          - no_auth.stdout is match('status 401 ')
+          - bad_auth.stdout is match('status 401 ')
+          - scrape.stdout is match('status 200 ')
+          # Go answers plain HTTP on a TLS port with 400 and no metrics.
+          - plain.stdout is not match('status 200 ')
+        fail_msg: >-
+          no credentials: {{ no_auth.stdout }} | wrong password: {{ bad_auth.stdout }} |
+          correct: {{ scrape.stdout_lines | first }} | plain HTTP: {{ plain.stdout }}
+
+    - name: List collectors that failed during the scrape
+      ansible.builtin.set_fact:
+        failed_collectors: >-
+          {{ scrape.stdout_lines | select('match', 'node_scrape_collector_success\{.*\} 0$')
+             | map('regex_replace', '^.*collector="([^"]+)".*$', '\\1') | list }}
+
+    # Baseline: the same binary, unsandboxed, as root, on loopback. Collectors
+    # for hardware a container does not have (bonding, infiniband, zfs, RAPL,
+    # ...) fail there too; the sandbox must not make any OTHER collector fail.
+    - name: Run node_exporter once without the sandbox for a baseline
+      ansible.builtin.shell: |
+        set -eu
+        bin=$(command -v prometheus-node-exporter || command -v node_exporter)
+        timeout 10 "$bin" --web.listen-address=127.0.0.1:19100 --collector.systemd >/dev/null 2>&1 &
+        sleep 4
+        python3 -I {{ probe }} http 127.0.0.1 19100 --body
+      register: baseline
+      changed_when: false
+
+    - name: List collectors that fail without the sandbox
+      ansible.builtin.set_fact:
+        baseline_failed: >-
+          {{ baseline.stdout_lines | select('match', 'node_scrape_collector_success\{.*\} 0$')
+             | map('regex_replace', '^.*collector="([^"]+)".*$', '\\1') | list }}
+
+    - name: Assert the metrics include systemd units, the textfile collector and S.M.A.R.T.
+      ansible.builtin.assert:
+        that:
+          - scrape.stdout is search('\nnode_systemd_unit_state\{name="[^"]+\.service",state="active"')
+          - scrape.stdout is search('\nnode_textfile_scrape_error 0')
+          - scrape.stdout is search('\nnode_textfile_mtime_seconds\{file="[^"]*smartmon.prom"\}')
+          - scrape.stdout is search('\nsmartmon_devices [0-9]+')
+          - scrape.stdout is search('\nsmartmon_last_run_timestamp_seconds [0-9]+')
+          - scrape.stdout is search('\nnode_exporter_tls_cert_not_after_timestamp_seconds [0-9]+')
+          # Excluded by default: mount/device/scope/slice units.
+          - scrape.stdout is not search('node_systemd_unit_state\{name="[^"]+\.(mount|device|scope|slice)"')
+          # The sandbox must not break any collector.
+          - baseline.stdout is match('status 200 ')
+          - failed_collectors | difference(baseline_failed) | length == 0
+        fail_msg: >-
+          Metrics incomplete. Collectors failing only in the sandbox:
+          {{ failed_collectors | difference(baseline_failed) }} (failing in both: {{ baseline_failed }})
+
+    - name: Try TLS 1.1 and TLS 1.2 handshakes
+      ansible.builtin.command:
+        argv: [openssl, s_client, -connect, "127.0.0.1:{{ port }}", "{{ item }}", -cipher, "DEFAULT@SECLEVEL=0"]
+        stdin: ""
+      loop: [-tls1_1, -tls1_2]
+      register: handshakes
+      changed_when: false
+      failed_when: false
+
+    - name: Assert TLS 1.1 is refused and TLS 1.2 accepted
+      ansible.builtin.assert:
+        that:
+          - handshakes.results[0].rc != 0
+          - handshakes.results[1].rc == 0
+        fail_msg: "TLS 1.1 rc={{ handshakes.results[0].rc }}, TLS 1.2 rc={{ handshakes.results[1].rc }}"
+
+    # --- Firewall and the IP allow-list -----------------------------------------
+
+    - name: Read the saved UFW rules
+      ansible.builtin.command: ufw show added
+      register: ufw_added
+      changed_when: false
+
+    - name: Assert the exporter port is open to the monitoring server only
+      ansible.builtin.assert:
+        that:
+          - ufw_added.stdout_lines | select('search', 'port ' ~ port ~ ' ') | list
+            == ["ufw allow from " ~ monitor_ip ~ " to any port " ~ port ~ " proto tcp comment '" ~ ufw_comment ~ "'"]
+        fail_msg: "Unexpected UFW rules for port {{ port }}: {{ ufw_added.stdout_lines | select('search', 'port ' ~ port ~ ' ') | list }}"
+
+    # Another host on the same network: UFW drops it (and the unit's
+    # IPAddressAllow would too) — the client sees a timeout, not a refusal.
+    - name: Scrape from a host that is not the monitoring server
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ probe }}", https, "{{ my_ip }}", "{{ port }}", --timeout, "4"]
+      # (delegate_to is resolved before `when:`, so it needs a valid host
+      # even when the task is skipped.)
+      delegate_to: "{{ outsider if outsider | length > 0 else inventory_hostname }}"
+      register: from_outsider
+      changed_when: false
+      when: outsider | length > 0
+
+    # From this host itself, but from an address that is not allowed. Local
+    # traffic passes UFW (loopback is trusted), so only systemd's IP filter
+    # (IPAddressDeny=any / IPAddressAllow=) can drop it.
+    - name: Add a test address to the loopback interface
+      ansible.builtin.command:
+        argv: [ip, addr, add, 10.98.0.5/32, dev, lo]
+      register: addr_add
+      changed_when: addr_add.rc == 0
+      failed_when: addr_add.rc != 0 and 'File exists' not in addr_add.stderr
+
+    - name: Scrape from the non-allowed local address
+      ansible.builtin.command:
+        argv: [python3, -I, "{{ probe }}", https, "{{ my_ip }}", "{{ port }}", --source, 10.98.0.5, --timeout, "4"]
+      register: from_other_local
+      changed_when: false
+
+    - name: Remove the test address
+      ansible.builtin.command:
+        argv: [ip, addr, del, 10.98.0.5/32, dev, lo]
+      changed_when: true
+
+    - name: Assert requests from other addresses are dropped
+      ansible.builtin.assert:
+        that:
+          - from_outsider is skipped or from_outsider.stdout == 'timeout'
+          - from_other_local.stdout == 'timeout'
+        fail_msg: >-
+          from {{ outsider }}: {{ from_outsider.stdout | default('-') }} (UFW should drop it) |
+          from 10.98.0.5 on this host: {{ from_other_local.stdout }} (IPAddressAllow should drop it)
+
+    # --- S.M.A.R.T. collector and controller-side records --------------------------
+
+    - name: Read the S.M.A.R.T. timer state and metrics file
+      ansible.builtin.command:
+        argv: [systemctl, is-active, node-exporter-smartmon.timer]
+      register: smart_timer
+      changed_when: false
+
+    - name: Read the S.M.A.R.T. metrics file
+      ansible.builtin.stat:
+        path: /var/lib/node_exporter/textfile_collector/smartmon.prom
+      register: smart_file
+
+    - name: Assert the S.M.A.R.T. collector is scheduled and has written its file
+      ansible.builtin.assert:
+        that:
+          - smart_timer.stdout == 'active'
+          - smart_file.stat.exists
+          - smart_file.stat.mode == '0644'
+          - smart_file.stat.pw_name == 'root'
+
+    - name: Read this host's scrape-target record on the controller
+      ansible.builtin.set_fact:
+        target: "{{ lookup('ansible.builtin.file', test_pki_dir ~ '/targets/' ~ inventory_hostname ~ '.json') | from_json }}"
+
+    - name: Assert the scrape-target record describes the TLS endpoint
+      ansible.builtin.assert:
+        that:
+          - target.mode == 'tls'
+          - target.scheme == 'https'
+          - target.address == my_ip
+          - target.port | int == port | int
+          - target.basic_auth | bool
+          - target.ca_file == test_pki_dir ~ '/ca.crt'
+
+    - name: Read the CA private key's permissions on the controller
+      ansible.builtin.stat:
+        path: "{{ test_pki_dir }}/ca.key"
+      delegate_to: localhost
+      become: false
+      run_once: true
+      register: ca_key
+
+    - name: Assert the CA private key is private to the controller user
+      ansible.builtin.assert:
+        that:
+          - ca_key.stat.exists
+          - ca_key.stat.mode == '0600'
+      run_once: true

@@ -9,7 +9,7 @@
 #   lint.yml           → default pipeline (ansible-lint, yamllint, shellcheck,
 #                        packer-validate, gitleaks secret scan)
 #   config-validate.yml→ default pipeline (conflict-check, packer-fmt-check)
-#   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall, mail_relay, ids, gui, docker)
+#   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter)
 #   security-scan.yml  → branches: main pipeline (Trivy CVE scan, collections audit)
 #   packer-build.yml   → custom pipeline (manual Packer golden image builds)
 #
@@ -298,7 +298,7 @@ pipelines:
     # =========================================================================
     # MOLECULE ROLE TESTS (from molecule.yml)
     #
-    # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker, webhook) against
+    # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter) against
     # Debian 13, Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker
     # containers with systemd.
     #
@@ -456,6 +456,20 @@ pipelines:
               - pip install -r ci/requirements.txt
               - ansible-galaxy collection install -r requirements.yml
               - ANSIBLE_FORCE_COLOR=1 molecule test -s webhook
+
+        - step:
+            name: "Molecule: monitoring_exporter"
+            image: python:3.14.8-slim
+            # Three light containers (node_exporter, smartmontools, UFW).
+            caches:
+              - pip
+              - docker
+            services:
+              - docker
+            script:
+              - pip install -r ci/requirements.txt
+              - ansible-galaxy collection install -r requirements.yml
+              - ANSIBLE_FORCE_COLOR=1 molecule test -s monitoring_exporter
 
   # ===========================================================================
   # BRANCH-SPECIFIC PIPELINES

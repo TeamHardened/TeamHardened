@@ -1,0 +1,136 @@
+---
+# =============================================================================
+# molecule/monitoring_exporter/molecule.yml — node_exporter on managed hosts
+#
+# Three hosts (Debian 13, Ubuntu 26.04, Rocky Linux 10). The Debian host is
+# also the inventory's [monitoring_server], so the role derives the allowed
+# scrape source from the inventory exactly as on a real deployment, and the
+# Debian host performs the "monitoring server" scrapes in verify.yml.
+#
+# Sequence (see scenario.test_sequence below):
+#   converge     — firewall + monitoring_exporter, no VPN: TLS + basic auth,
+#                  certificates from a CA generated on the controller (in the
+#                  scenario's ephemeral directory), then the prune step
+#   idempotence  — a second converge must report no changes
+#   verify       — non-root service with no capabilities, sandbox score,
+#                  401 without credentials, 200 with credentials + CA,
+#                  systemd and textfile metrics, every collector succeeds,
+#                  plain HTTP and TLS 1.1 refused, UFW rule from the
+#                  monitoring host only, other hosts and other local
+#                  addresses dropped
+#   side_effect  — VPN mode simulated with a dummy wg0 interface (WireGuard
+#                  mode: listen on the wg0 address, plain HTTP, rule pinned
+#                  to it, old TLS rule pruned, TLS files gone), then
+#                  monitoring_enabled: false and the removal is checked
+#
+# privileged: true + a private cgroup namespace let systemd run as PID 1
+# (the recipe from molecule/ssh/molecule.yml). Needs internet access (distro
+# packages, EPEL on Rocky). openSUSE Leap 16 has no public systemd test
+# image; see molecule/README.md for the manual Leap run.
+#
+# Run from the project root:
+#   molecule test -s monitoring_exporter
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  - name: monitoring-debian13
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    groups:
+      - monitoring_server
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
+
+  - name: monitoring-ubuntu2604
+    image: "geerlingguy/docker-ubuntu2604-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
+
+  - name: monitoring-rockylinux10
+    image: "geerlingguy/docker-rockylinux10-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /usr/lib/systemd/systemd'
+
+provisioner:
+  name: ansible
+  inventory:
+    # Connect as root inside the test containers. ansible.cfg's
+    # remote_user = ansible is right for real servers, but the
+    # geerlingguy/docker-*-ansible images have no `ansible` account, and the
+    # community.docker connection plugin honours remote_user (`docker exec -u`).
+    group_vars:
+      all:
+        ansible_user: root
+        # Controller-side CA and target records go to the scenario's
+        # ephemeral directory (deleted by `molecule destroy`), never into
+        # the repository's monitoring-pki/.
+        test_pki_dir: "${MOLECULE_EPHEMERAL_DIRECTORY}/monitoring-pki"
+        test_scrape_password: "molecule-scrape-password-not-real"
+    host_vars:
+      # wireguard_ip is only used by side_effect.yml (simulated WireGuard
+      # mode on a dummy wg0 interface).
+      monitoring-debian13:
+        ansible_python_interpreter: /usr/bin/python3
+        wireguard_ip: "10.99.0.1"
+      monitoring-ubuntu2604:
+        ansible_python_interpreter: /usr/bin/python3
+        wireguard_ip: "10.99.0.2"
+      monitoring-rockylinux10:
+        ansible_python_interpreter: /usr/bin/python3
+        wireguard_ip: "10.99.0.3"
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+    # Molecule runs ansible-playbook with its own generated config, not the
+    # project's ansible.cfg, so fact injection is switched off here too: a
+    # top-level fact variable (ansible_os_family) left anywhere fails the
+    # scenario instead of breaking in ansible-core 2.24.
+    ANSIBLE_INJECT_FACT_VARS: "False"
+
+verifier:
+  name: ansible
+
+scenario:
+  # The default sequence plus side_effect after verify, which exercises the
+  # VPN mode and then the removal path once the TLS mode is verified.
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - side_effect
+    - destroy

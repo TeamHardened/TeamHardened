@@ -1,0 +1,92 @@
+---
+# =============================================================================
+# tasks/smart.yml — S.M.A.R.T. disk health via the textfile collector
+#
+# Gated on monitoring_smart_enabled (advanced.yml). A small reviewed script
+# (files/node-exporter-smartmon.py, stdlib Python only) reads smartctl's JSON
+# output and writes smartmon.prom atomically; an hourly root timer runs it.
+# Written for this role instead of vendoring the community
+# smartmon.py/smartmon.sh: those parse smartctl's human-readable text, and
+# only Debian packages them (prometheus-node-exporter-collectors), so RHEL
+# and openSUSE would need a pinned, checksummed copy anyway.
+#
+# smartmontools' own daemon (smartd) is left as the distribution configures
+# it: its unit carries ConditionVirtualization=no, so on VMs and containers
+# it is skipped (not failed) and causes no "failed unit" alert.
+# =============================================================================
+
+- name: Install smartmontools and the S.M.A.R.T. collector
+  when: monitoring_smart_enabled | bool
+  block:
+    - name: Install smartmontools
+      ansible.builtin.package:
+        name: smartmontools
+        state: present
+
+    - name: Create the directory for the collector script
+      ansible.builtin.file:
+        path: "{{ monitoring_exporter_smart_script | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the S.M.A.R.T. collector script
+      ansible.builtin.copy:
+        src: node-exporter-smartmon.py
+        dest: "{{ monitoring_exporter_smart_script }}"
+        owner: root
+        group: root
+        mode: "0755"
+      register: _monitoring_exporter_smart_script
+
+    - name: Install the S.M.A.R.T. collector service and timer
+      ansible.builtin.template:
+        src: "smartmon.{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ monitoring_exporter_smart_unit }}.{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [service, timer]
+      register: _monitoring_exporter_smart_units
+
+    - name: Enable and start the S.M.A.R.T. collection timer
+      ansible.builtin.systemd:
+        name: "{{ monitoring_exporter_smart_unit }}.timer"
+        state: started
+        enabled: true
+        daemon_reload: "{{ _monitoring_exporter_smart_units is changed }}"
+
+    # Run once now when the script or units changed (and on first install),
+    # so metrics exist right away instead of after the first timer tick.
+    - name: Run the S.M.A.R.T. collector once now
+      ansible.builtin.systemd:
+        name: "{{ monitoring_exporter_smart_unit }}.service"
+        state: started
+      when: _monitoring_exporter_smart_script is changed or _monitoring_exporter_smart_units is changed
+
+- name: Remove the S.M.A.R.T. collector (monitoring_smart_enabled is false)
+  when: not (monitoring_smart_enabled | bool)
+  block:
+    - name: Stop and disable the S.M.A.R.T. collection timer
+      ansible.builtin.systemd:
+        name: "{{ monitoring_exporter_smart_unit }}.timer"
+        state: stopped
+        enabled: false
+      register: _monitoring_exporter_smart_stop
+      failed_when:
+        - _monitoring_exporter_smart_stop.failed | default(false)
+        - "'Could not find the requested service' not in (_monitoring_exporter_smart_stop.msg | default(''))"
+
+    # smartmontools itself stays installed: it is a generic admin tool that
+    # may be in use for other purposes.
+    - name: Remove the S.M.A.R.T. collector script, units and metrics
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/etc/systemd/system/{{ monitoring_exporter_smart_unit }}.service"
+        - "/etc/systemd/system/{{ monitoring_exporter_smart_unit }}.timer"
+        - "{{ monitoring_exporter_smart_script }}"
+        - "{{ monitoring_exporter_textfile_dir }}/smartmon.prom"
+      notify: Reload systemd after node_exporter removal

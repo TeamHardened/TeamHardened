@@ -1,0 +1,19 @@
+# /etc/systemd/system/{{ monitoring_exporter_smart_unit }}.timer
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_exporter)
+#
+# Hourly S.M.A.R.T. collection. Disk health changes over days, not seconds;
+# hourly is fresh enough to alert before a failing disk dies and cheap
+# enough to be invisible. A random delay spreads many hosts' runs, and
+# Persistent= catches up on a run missed while the host was off.
+
+[Unit]
+Description=Hourly S.M.A.R.T. disk health collection for node_exporter
+
+[Timer]
+OnBootSec=2min
+OnCalendar=hourly
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

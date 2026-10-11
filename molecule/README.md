@@ -2,7 +2,7 @@
 
 Molecule is a testing framework for Ansible roles. It spins up throwaway machines, runs your role against them, checks that the role actually did what it was supposed to do, then tears everything down. The whole cycle takes a few minutes and leaves nothing behind.
 
-This project uses Molecule to test the `ssh`, `firewall`, `mail_relay`, `ids`, `gui`, `docker` and `webhook` roles — the roles whose failures are most dangerous. A broken `ssh` role could deploy a configuration that looks valid but uses weak ciphers or leaves password authentication on. A broken `firewall` role could leave ports open that should be closed, or close the SSH port before your connection finishes. A broken `mail_relay` role would silently swallow every other role's security alerts, or open an SMTP port. A broken `ids` role leaves a host that looks monitored but detects nothing. A broken `gui` role could expose a remote desktop that accepts logins without network-level authentication, or leave its private key and stored credentials behind after the desktop is switched off. A broken `webhook` role posts nothing to chat, or floods it, while email keeps working and nobody notices the gap. None of these failures causes a loud error; all would be silently wrong in production.
+This project uses Molecule to test the `ssh`, `firewall`, `mail_relay`, `ids`, `gui`, `docker`, `webhook` and `monitoring_exporter` roles — the roles whose failures are most dangerous. A broken `ssh` role could deploy a configuration that looks valid but uses weak ciphers or leaves password authentication on. A broken `firewall` role could leave ports open that should be closed, or close the SSH port before your connection finishes. A broken `mail_relay` role would silently swallow every other role's security alerts, or open an SMTP port. A broken `ids` role leaves a host that looks monitored but detects nothing. A broken `gui` role could expose a remote desktop that accepts logins without network-level authentication, or leave its private key and stored credentials behind after the desktop is switched off. A broken `webhook` role posts nothing to chat, or floods it, while email keeps working and nobody notices the gap. A broken `monitoring_exporter` role publishes a map of the host to anyone who asks, or runs a network-facing daemon outside its sandbox. None of these failures causes a loud error; all would be silently wrong in production.
 
 ---
 
@@ -29,7 +29,7 @@ dependency → create → converge → verify → destroy
 
 **dependency** — installs Ansible Galaxy collections listed in `requirements.yml`. In this project `community.general` and `ansible.posix` are needed because the roles use modules from them, like `community.general.ufw` in the firewall role; `community.docker` is needed by Molecule's own docker driver to start and connect to the test containers.
 
-**create** — starts the test machines. In this project that means launching Docker containers. Three containers start simultaneously, one per supported family that can be tested in Docker: Debian 13, Ubuntu 26.04 and Rocky Linux 10. (openSUSE Leap 16.0 is supported by the playbook but is not part of these scenarios. The `mail_relay` scenario adds a fourth container that acts as a test mail provider. The `gui` scenario uses only the Rocky Linux 10 container, the `docker` and `webhook` scenarios only Debian 13 and Rocky Linux 10.) The containers use images built specifically for Ansible testing (`geerlingguy/docker-*-ansible`) that have Python and sudo pre-installed.
+**create** — starts the test machines. In this project that means launching Docker containers. Three containers start simultaneously, one per supported family that can be tested in Docker: Debian 13, Ubuntu 26.04 and Rocky Linux 10. (openSUSE Leap 16.0 is supported by the playbook but is not part of these scenarios. The `mail_relay` scenario adds a fourth container that acts as a test mail provider. The `gui` scenario uses only the Rocky Linux 10 container, the `docker` and `webhook` scenarios only Debian 13 and Rocky Linux 10. In the `monitoring_exporter` scenario the Debian 13 container doubles as the monitoring server.) The containers use images built specifically for Ansible testing (`geerlingguy/docker-*-ansible`) that have Python and sudo pre-installed.
 
 **converge** — runs the Ansible playbook defined in `converge.yml` against the containers. This is where the role being tested actually executes. The converge playbook is not identical to `playbook.yml` — it sets CI-safe variable values and only runs the roles needed for this test.
 
@@ -249,6 +249,27 @@ Converges the `logging`, `webhook` and `ids` roles (fail2ban only) in playbook o
 
 Not covered: a real auditd (records are replayed through the real plugin instead) and openSUSE Leap 16 (no public systemd test image; the same prepare/converge/verify playbooks were run by hand against a local Leap 16 systemd container with `ansible-playbook -i <inventory> molecule/webhook/<playbook>.yml`).
 
+### `molecule/monitoring_exporter/` — node_exporter on managed hosts
+
+Converges the `firewall` and `monitoring_exporter` roles on Debian 13, Ubuntu 26.04 and Rocky Linux 10 with `monitoring_enabled: true` and no VPN (TLS + basic auth), then runs the prune step as `playbook.yml` does. The Debian 13 container is also in the `monitoring_server` inventory group, so the role derives the allowed scrape source from the inventory, and the "monitoring server" requests in `verify.yml` are made from that container with `files/probe.py` (a one-request HTTP(S) client that can bind a chosen source address). The CA is generated in the scenario's ephemeral directory, not in the repository. `prepare.yml` runs `mount --make-rshared /`: inside Docker the root mount is private, and systemd 257 (Debian 13, Rocky 10) then never shows a service its `LoadCredential=` files; on a real host systemd makes `/` shared at boot. The sequence adds `side_effect` after `verify`.
+
+| Assertion | Why it matters |
+|---|---|
+| Service active from the role-owned unit, as `prometheus`, UID/GID not 0, all capability sets empty, `NoNewPrivs` 1, seccomp on; `systemd-analyze security` ≤ 2.0 (measured 1.5) | A bug in the exporter cannot become root |
+| Key, certificate and web config `root:root 0600`; CA key `0600` on the controller | Neither the service account nor other users can read the key or password hash |
+| From the monitoring server: 401 without credentials and with a wrong password; 200 with the password, certificate verified against the monitoring CA for the host's IP; plain HTTP is not served metrics | TLS and basic auth are enforced, and the certificate is what Prometheus will check |
+| TLS 1.1 handshake refused, TLS 1.2 accepted | `min_version: TLS12` is applied |
+| Metrics include `node_systemd_unit_state` (services), the textfile collector's `smartmon.prom`, `smartmon_*` and the certificate expiry; no `mount`/`device`/`scope`/`slice` units | The systemd and textfile collectors work and the exclusions apply |
+| Collectors failing in the sandbox ⊆ collectors failing in an unsandboxed run of the same binary | The sandbox breaks no collector (hardware-specific ones fail in containers either way) |
+| UFW has exactly one rule for the port: from the monitoring server's address | Nobody else is allowed |
+| A request from another test host times out; a request from a non-allowed address on the host itself (loopback, which UFW trusts) times out | UFW drops other hosts, and systemd's `IPAddressAllow=` drops what UFW lets through |
+| S.M.A.R.T. timer active, `smartmon.prom` `root 0644`; the controller's target record describes the HTTPS endpoint | The textfile collector is fed; the monitoring server role gets correct targets |
+| Idempotence | The CA, certificate, bcrypt hash and unit do not change on a re-run |
+| Side effect, WireGuard mode on a dummy `wg0`: listens only on the `wg0` address; 200 over plain HTTP from the monitoring server's VPN address, timeout from another VPN address, refused on the public address; the TLS-mode UFW rule is pruned and the new rule is pinned to the `wg0` address; no TLS files, no `LoadCredential`/web config in the unit | VPN binding, IP allow-list and rule pruning across a mode change |
+| Side effect, `monitoring_enabled: false`: package, units, script, `/etc/node_exporter`, `/var/lib/node_exporter`, listener, UFW rule and the controller's target record are all gone | Switching monitoring off really closes it |
+
+Not covered: a real WireGuard/Tailscale tunnel (simulated with a dummy interface), S.M.A.R.T. data from real disks (containers have none; the script reports zero devices), and openSUSE Leap 16 in CI (no public systemd test image; `prepare`, `converge` twice (idempotent), `verify` and `side_effect` were run by hand against a local Leap 16 systemd container with `ansible-playbook -i <inventory> molecule/monitoring_exporter/<playbook>.yml`, the container in `monitoring_server` itself, which skips the other-host check).
+
 ---
 
 ## Running molecule
@@ -261,7 +282,7 @@ Always run Molecule from the project root and name the scenario with `-s` (short
 molecule test -s ssh
 ```
 
-The other scenarios are `firewall`, `mail_relay`, `ids`, `gui`, `docker` and `webhook`.
+The other scenarios are `firewall`, `mail_relay`, `ids`, `gui`, `docker`, `webhook` and `monitoring_exporter`.
 
 **Step-by-step for debugging:**
 

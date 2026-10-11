@@ -1,0 +1,267 @@
+---
+# =============================================================================
+# tasks/tls.yml — monitoring CA on the controller, per-host certificate
+#
+# THREAT (no VPN): Prometheus scrapes this host across an untrusted network.
+# Plain HTTP would let anyone on the path read the metrics, and an attacker
+# who can redirect traffic could impersonate the exporter and feed the
+# monitoring server fake "all is well" data while the host is attacked.
+#
+# DEFENCE: TLS with a certificate signed by a small private CA that only the
+# Ansible controller holds. Prometheus trusts ONLY that CA for these scrapes
+# (not the public web PKI), so a certificate from any public CA cannot
+# impersonate a host. Basic auth (tasks/install.yml, web-config) keeps
+# everyone else from reading the metrics even where UFW is relaxed.
+#
+# Key handling:
+#   - CA private key: generated ONCE on the controller in monitoring_pki_dir
+#     (default <repo>/monitoring-pki/, git-ignored), file mode 0600. It never
+#     leaves the controller and is never committed. Back it up with your
+#     vault password; if it is lost, delete the directory and re-run — every
+#     host is re-issued automatically (see README "Rotating the CA").
+#   - Host private key: generated ON THE HOST and never copied anywhere. The
+#     host sends only a certificate signing request (public data); the
+#     controller signs it and sends back the certificate.
+#
+# Tool: the `openssl` command line, on the controller and on the host. The
+# community.crypto collection would do the same with more moving parts (a
+# new pinned collection plus the Python `cryptography` library on every
+# host); openssl is already present or one package away everywhere, and each
+# command below is idempotent through `creates:` or an explicit check.
+#
+# Algorithms: ECDSA P-256 keys, SHA-256 signatures — supported by every
+# Prometheus/Go TLS stack and much smaller and faster than RSA. (Not
+# post-quantum; see PQC_ROADMAP.md . A future switch is a CA rotation.)
+# =============================================================================
+
+# --- Controller: the CA (once) ----------------------------------------------
+
+# delegate_to: localhost + become: false — these files live on the Ansible
+# controller and belong to the user running the playbook (become would need
+# sudo there and leave root-owned files the next run cannot read).
+# run_once: one CA for the whole inventory. The directory itself is created
+# in tasks/main.yml .
+- name: Write the monitoring CA's OpenSSL configuration on the controller
+  ansible.builtin.template:
+    src: ca.cnf.j2
+    dest: "{{ monitoring_exporter_pki_dir }}/ca.cnf"
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+
+# `creates:` makes this a one-time action: an existing CA key is never
+# overwritten (that would invalidate every host certificate at once).
+- name: Generate the monitoring CA private key on the controller (once)
+  ansible.builtin.command:
+    argv: [openssl, genpkey, -algorithm, EC, -pkeyopt, "ec_paramgen_curve:P-256",
+           -out, "{{ monitoring_exporter_pki_dir }}/ca.key"]
+    creates: "{{ monitoring_exporter_pki_dir }}/ca.key"
+  # openssl writes private keys with mode 0600 from the start, so there is
+  # no moment in which the key is readable by other local users.
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+
+- name: Restrict the monitoring CA private key to the controller user
+  ansible.builtin.file:
+    path: "{{ monitoring_exporter_pki_dir }}/ca.key"
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+
+- name: Generate the monitoring CA certificate on the controller (once)
+  ansible.builtin.command:
+    argv: [openssl, req, -x509, -new, -config, "{{ monitoring_exporter_pki_dir }}/ca.cnf",
+           -key, "{{ monitoring_exporter_pki_dir }}/ca.key", -sha256,
+           -days, "{{ monitoring_exporter_ca_days }}",
+           -out, "{{ monitoring_exporter_pki_dir }}/ca.crt"]
+    creates: "{{ monitoring_exporter_pki_dir }}/ca.crt"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+
+# --- Host: key, CA certificate, renewal check --------------------------------
+
+- name: Install openssl (host key and certificate requests)
+  ansible.builtin.package:
+    name: openssl
+    state: present
+
+- name: Create the node_exporter configuration directory
+  ansible.builtin.file:
+    path: "{{ monitoring_exporter_config_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Generate the host's TLS private key (once, on the host)
+  ansible.builtin.command:
+    argv: [openssl, genpkey, -algorithm, EC, -pkeyopt, "ec_paramgen_curve:P-256",
+           -out, "{{ monitoring_exporter_config_dir }}/tls.key"]
+    creates: "{{ monitoring_exporter_config_dir }}/tls.key"
+  # openssl creates the key 0600, inside the 0700 root-only directory.
+
+- name: Restrict the host's TLS private key to root
+  ansible.builtin.file:
+    path: "{{ monitoring_exporter_config_dir }}/tls.key"
+    owner: root
+    group: root
+    mode: "0600"
+  when: not ansible_check_mode
+
+- name: Install the monitoring CA certificate on the host
+  ansible.builtin.copy:
+    # Generated on the controller at run time, not shipped in the role's
+    # files/ — a src that is one variable is skipped by
+    # ci/check-template-exists.py .
+    src: "{{ monitoring_exporter_ca_cert_src }}"
+    dest: "{{ monitoring_exporter_config_dir }}/ca.crt"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    monitoring_exporter_ca_cert_src: "{{ monitoring_exporter_pki_dir }}/ca.crt"
+  # Public data; used below to check that the host certificate still chains
+  # to the CURRENT CA (after a CA rotation it does not, and is re-issued).
+
+# subjectAltName: the scrape address (what Prometheus connects to) and, when
+# it is a different DNS-style name, the inventory hostname. IP literals get
+# an IP: entry, anything else a DNS: entry.
+- name: Build the certificate's subjectAltName
+  ansible.builtin.set_fact:
+    monitoring_exporter_cert_san: >-
+      {%- set ns = namespace(out=[]) -%}
+      {%- for n in [monitoring_exporter_scrape_address, inventory_hostname] | unique -%}
+        {%- if n is match('^[0-9]{1,3}([.][0-9]{1,3}){3}$') or ':' in n -%}
+          {%- set ns.out = ns.out + ['IP:' ~ n] -%}
+        {%- elif n is match('^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$') -%}
+          {%- set ns.out = ns.out + ['DNS:' ~ n] -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ ns.out | join(', ') }}
+
+# Read-only check, so it also runs in --check mode. Prints one word:
+#   ok          — certificate present, chains to the current CA, matches the
+#                 host key and the wanted SAN, valid for 30+ more days
+#   missing / untrusted / keymismatch / san / expiring — re-issue
+# The SAN wanted at issue time is kept in tls.san next to the certificate
+# (comparing the string avoids parsing openssl's display format).
+- name: Check whether the host certificate needs to be (re)issued
+  ansible.builtin.shell: |
+    set -u
+    d={{ monitoring_exporter_config_dir | quote }}
+    [ -s "$d/tls.crt" ] && [ -s "$d/tls.key" ] || { echo missing; exit 0; }
+    openssl verify -CAfile "$d/ca.crt" "$d/tls.crt" >/dev/null 2>&1 || { echo untrusted; exit 0; }
+    [ "$(openssl x509 -in "$d/tls.crt" -noout -pubkey)" = "$(openssl pkey -in "$d/tls.key" -pubout)" ] \
+      || { echo keymismatch; exit 0; }
+    [ "$(cat "$d/tls.san" 2>/dev/null)" = {{ monitoring_exporter_cert_san | quote }} ] || { echo san; exit 0; }
+    openssl x509 -in "$d/tls.crt" -noout -checkend {{ monitoring_exporter_cert_renew_seconds }} >/dev/null \
+      || { echo expiring; exit 0; }
+    echo ok
+  register: _monitoring_exporter_cert_state
+  changed_when: false
+  check_mode: false
+
+- name: Note why the host certificate is being issued
+  ansible.builtin.debug:
+    msg: "Issuing a new node_exporter certificate for {{ inventory_hostname }}: {{ _monitoring_exporter_cert_state.stdout }}"
+  when: _monitoring_exporter_cert_state.stdout != 'ok'
+
+# --- Issue (only when needed) ----------------------------------------------
+
+- name: Issue the host certificate
+  when:
+    - _monitoring_exporter_cert_state.stdout != 'ok'
+    - not ansible_check_mode
+  block:
+    # The CSR carries only the PUBLIC key; the private key stays on the host.
+    - name: Create a certificate signing request on the host
+      ansible.builtin.command:
+        argv: [openssl, req, -new, -key, "{{ monitoring_exporter_config_dir }}/tls.key",
+               -subj, "/CN={{ inventory_hostname }}", -sha256]
+      register: _monitoring_exporter_csr
+      changed_when: false
+
+    - name: Write the extension file for this host's certificate on the controller
+      ansible.builtin.template:
+        src: leaf.ext.j2
+        dest: "{{ monitoring_exporter_pki_dir }}/hosts/{{ inventory_hostname }}.ext"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+
+    # Extensions come from OUR extension file, never from the CSR, so a
+    # host cannot ask for a CA certificate or extra names. A random 120-bit
+    # serial avoids a shared serial file (parallel forks would race on it).
+    - name: Sign the host certificate with the monitoring CA on the controller
+      ansible.builtin.command:
+        argv: [openssl, x509, -req, -sha256,
+               -CA, "{{ monitoring_exporter_pki_dir }}/ca.crt",
+               -CAkey, "{{ monitoring_exporter_pki_dir }}/ca.key",
+               -set_serial, "{{ 1329227995784915872903807060280344576 | random }}",
+               -days, "{{ monitoring_exporter_cert_days }}",
+               -extfile, "{{ monitoring_exporter_pki_dir }}/hosts/{{ inventory_hostname }}.ext",
+               -out, "{{ monitoring_exporter_pki_dir }}/hosts/{{ inventory_hostname }}.crt"]
+        stdin: "{{ _monitoring_exporter_csr.stdout }}"
+      delegate_to: localhost
+      become: false
+      changed_when: true
+
+    - name: Install the host certificate
+      ansible.builtin.copy:
+        src: "{{ monitoring_exporter_cert_src }}" # issued on the controller just above
+        dest: "{{ monitoring_exporter_config_dir }}/tls.crt"
+        owner: root
+        group: root
+        mode: "0600"
+      vars:
+        monitoring_exporter_cert_src: "{{ monitoring_exporter_pki_dir }}/hosts/{{ inventory_hostname }}.crt"
+      notify: Restart node_exporter
+
+    - name: Record the subjectAltName the certificate was issued for
+      ansible.builtin.copy:
+        content: "{{ monitoring_exporter_cert_san }}"
+        dest: "{{ monitoring_exporter_config_dir }}/tls.san"
+        owner: root
+        group: root
+        mode: "0600"
+
+# --- Web configuration: TLS + basic auth -------------------------------------
+
+# bcrypt hash of the scrape password. bcrypt's random salt would change the
+# file on every run (never idempotent, a restart each time), so the salt is
+# derived from the host name: still unique per host — the same password does
+# not give the same hash on two hosts — and stable between runs. The salt is
+# public by design (it is part of every bcrypt hash); it is NOT derived from
+# the password, which would give an attacker a fast pre-check.
+- name: Write the node_exporter web configuration (TLS + basic auth)
+  ansible.builtin.template:
+    src: web-config.yml.j2
+    dest: "{{ monitoring_exporter_config_dir }}/web-config.yml"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart node_exporter
+  # no_log: the file holds the password hash; --diff would print it.
+
+# Publish the certificate's expiry as a metric, so the monitoring server can
+# warn long before scrapes start failing (e.g. a host the playbook has not
+# run against for two years).
+- name: Read the host certificate's expiry time
+  ansible.builtin.shell: |
+    set -o pipefail
+    date -d "$(openssl x509 -in {{ (monitoring_exporter_config_dir ~ '/tls.crt') | quote }} -noout -enddate | cut -d= -f2)" +%s
+  args:
+    executable: /bin/bash
+  register: _monitoring_exporter_cert_expiry
+  changed_when: false
+  check_mode: false
+  failed_when: false

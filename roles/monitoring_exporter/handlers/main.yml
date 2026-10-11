@@ -1,0 +1,23 @@
+---
+# =============================================================================
+# Handlers: monitoring_exporter
+#
+# Handlers run once at the end of the play (or at the role's flush_handlers
+# in tasks/install.yml), even when notified several times.
+# =============================================================================
+
+# Restart (not reload): the TLS key, certificate and web config reach the
+# service as systemd credentials, which are copied only at start.
+# A scrape or two fails during the restart; Prometheus simply retries.
+- name: Restart node_exporter
+  ansible.builtin.systemd:
+    name: "{{ monitoring_exporter_service }}"
+    state: restarted
+    daemon_reload: true
+  when: monitoring_enabled | bool
+
+# Make systemd forget deleted units (removal path), so `systemctl status`
+# does not keep showing stale "not-found" entries until the next reboot.
+- name: Reload systemd after node_exporter removal
+  ansible.builtin.systemd:
+    daemon_reload: true

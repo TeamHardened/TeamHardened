@@ -1,0 +1,62 @@
+---
+# =============================================================================
+# tasks/remove.yml — take node_exporter off a host (monitoring_enabled false)
+#
+# WHY: switching monitoring off must close the metrics endpoint for real,
+# not just stop managing it. A forgotten exporter keeps answering on its port
+# (and keeps its TLS key and password hash on disk) with nobody watching it.
+#
+# What is removed: the service and its role-owned unit, the package, the
+# S.M.A.R.T. timer and script, the TLS key/certificate/web config, the
+# textfile directory, and this host's scrape-target record on the controller
+# (so the monitoring server stops scraping it). The UFW rules carry [managed]
+# and are no longer recorded, so the prune step (playbook.yml post_tasks)
+# deletes them on the same full run.
+#
+# Kept: the smartmontools package (a generic admin tool) and the monitoring
+# CA on the controller (shared by all hosts).
+#
+# On a host that never had the exporter every task is a no-op.
+# =============================================================================
+
+- name: Stop and disable node_exporter and the S.M.A.R.T. timer
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop:
+    - "{{ monitoring_exporter_service }}.service"
+    - "{{ monitoring_exporter_smart_unit }}.timer"
+  register: _monitoring_exporter_stop
+  failed_when:
+    - _monitoring_exporter_stop.failed | default(false)
+    - "'Could not find the requested service' not in (_monitoring_exporter_stop.msg | default(''))"
+  # A missing unit (never installed) is not an error.
+
+- name: Remove the node_exporter package
+  ansible.builtin.package:
+    name: "{{ monitoring_exporter_package }}"
+    state: absent
+
+# The drop-in directory goes too: local overrides (e.g. a relaxed sandbox
+# setting) must not silently apply if monitoring is enabled again later.
+- name: Remove node_exporter units, S.M.A.R.T. collector, keys and metrics
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "/etc/systemd/system/{{ monitoring_exporter_service }}.service"
+    - "/etc/systemd/system/{{ monitoring_exporter_service }}.service.d"
+    - "/etc/systemd/system/{{ monitoring_exporter_smart_unit }}.service"
+    - "/etc/systemd/system/{{ monitoring_exporter_smart_unit }}.timer"
+    - "{{ monitoring_exporter_smart_script }}"
+    - "{{ monitoring_exporter_config_dir }}"
+    - "{{ monitoring_exporter_textfile_dir | dirname }}"
+  notify: Reload systemd after node_exporter removal
+
+- name: Remove this host's scrape-target record on the controller
+  ansible.builtin.file:
+    path: "{{ monitoring_exporter_pki_dir }}/targets/{{ inventory_hostname }}.json"
+    state: absent
+  delegate_to: localhost
+  become: false

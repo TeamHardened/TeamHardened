@@ -1,0 +1,55 @@
+# /etc/systemd/system/{{ monitoring_exporter_smart_unit }}.service
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_exporter)
+#
+# Writes S.M.A.R.T. disk health to {{ monitoring_exporter_textfile_dir }}/smartmon.prom
+# for node_exporter's textfile collector. Started hourly by
+# {{ monitoring_exporter_smart_unit }}.timer .
+#
+# Runs as root because reading S.M.A.R.T. data means sending raw ATA/SCSI
+# (SG_IO) or NVMe admin commands to the disk, which the kernel allows only
+# with CAP_SYS_RAWIO / CAP_SYS_ADMIN. Those two capabilities are all it keeps;
+# everything else is sandboxed below, and it has no network access at all.
+
+[Unit]
+Description=Collect S.M.A.R.T. disk health for node_exporter
+Documentation=man:smartctl(8)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I {{ monitoring_exporter_smart_script }} {{ monitoring_exporter_textfile_dir }}/smartmon.prom
+# Background job: never compete with real work for CPU or disk.
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=15min
+
+# Capabilities: raw disk commands (CAP_SYS_RAWIO for SATA/SAS via SG_IO,
+# CAP_SYS_ADMIN for NVMe admin commands). Nothing else — no DAC override, no
+# setuid, no network administration.
+CapabilityBoundingSet=CAP_SYS_RAWIO CAP_SYS_ADMIN
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+# Read-only file system except the textfile directory it writes to.
+ProtectSystem=strict
+ReadWritePaths={{ monitoring_exporter_textfile_dir }}
+ProtectHome=yes
+PrivateTmp=yes
+# No network: smartctl and the script talk only to local devices.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+# @raw-io is not needed: SG_IO and NVMe passthrough are ioctl() calls, which
+# @system-service already allows.
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0022

@@ -1,0 +1,199 @@
+---
+# =============================================================================
+# tasks/install.yml — node_exporter package and its sandboxed systemd unit
+#
+# Order matters: the configuration, textfile directory and role-owned unit
+# are written BEFORE the package is installed. Debian's and Ubuntu's package
+# starts its service right after installation; because our unit (same name,
+# in /etc/systemd/system/, which overrides the package's copy in /usr/lib)
+# already exists, the very first start is the hardened one — never the
+# package default, which listens unauthenticated on every address as a
+# regular system user without a sandbox.
+# =============================================================================
+
+# Exclusions for the systemd collector, as one regular expression.
+# node_exporter anchors it (^(?:...)$). Mount, device, scope, slice and
+# automount units are node_exporter's own default exclusions: thousands of
+# them come and go and none is a "service that should be running".
+# monitoring_excluded_services (advanced.yml) adds shell-style globs; each
+# is translated here — "*" → ".*", "?" → ".", every other character matched
+# literally — and only safe characters are accepted, so a glob can never
+# inject regex syntax or break the unit's ExecStart quoting.
+- name: Validate monitoring_excluded_services patterns
+  ansible.builtin.assert:
+    that:
+      - monitoring_excluded_services | reject('match', '^[A-Za-z0-9@._:*?-]+$') | list | length == 0
+    fail_msg: >-
+      monitoring_excluded_services entries may only contain letters, digits,
+      @ . _ : - and the wildcards * and ?. Offending:
+      {{ monitoring_excluded_services | reject('match', '^[A-Za-z0-9@._:*?-]+$') | list }}
+    quiet: true
+
+- name: Build the systemd collector's unit exclusion pattern
+  ansible.builtin.set_fact:
+    monitoring_exporter_unit_exclude: >-
+      {%- set acc = namespace(parts=['.+[.](automount|device|mount|scope|slice)']) -%}
+      {%- for g in monitoring_excluded_services -%}
+        {%- set ns = namespace(r='') -%}
+        {%- for c in g -%}
+          {%- if c == '*' -%}{%- set ns.r = ns.r ~ '.*' -%}
+          {%- elif c == '?' -%}{%- set ns.r = ns.r ~ '.' -%}
+          {%- elif c is match('[A-Za-z0-9_-]') -%}{%- set ns.r = ns.r ~ c -%}
+          {%- else -%}{%- set ns.r = ns.r ~ '[' ~ c ~ ']' -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {%- set acc.parts = acc.parts + [ns.r] -%}
+      {%- endfor -%}
+      {{ acc.parts | join('|') }}
+
+# --- Textfile collector directory --------------------------------------------
+
+- name: Create the textfile collector directory (root-owned, read-only for the exporter)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ monitoring_exporter_textfile_dir | dirname }}"
+    - "{{ monitoring_exporter_textfile_dir }}"
+  # 0755 root:root: the exporter's user (prometheus) can list and read the *.prom
+  # files but not create or change them — so a compromised exporter cannot
+  # make a failing disk look healthy.
+
+# Certificate expiry as a metric (TLS mode). In VPN mode there is no
+# certificate and the file is removed.
+- name: Publish the TLS certificate expiry for the textfile collector
+  ansible.builtin.copy:
+    content: |
+      # HELP node_exporter_tls_cert_not_after_timestamp_seconds Expiry (Unix time) of this exporter's TLS certificate, issued by the monitoring CA.
+      # TYPE node_exporter_tls_cert_not_after_timestamp_seconds gauge
+      node_exporter_tls_cert_not_after_timestamp_seconds {{ _monitoring_exporter_cert_expiry.stdout }}
+    dest: "{{ monitoring_exporter_textfile_dir }}/node_exporter_tls.prom"
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - monitoring_exporter_mode == 'tls'
+    - _monitoring_exporter_cert_expiry.stdout | default('') is match('^[0-9]+$')
+
+# --- VPN mode: no TLS material ------------------------------------------------
+
+# When a host moves from TLS mode to a VPN mode, its key, certificate and
+# password hash have no further use; leaving them is only something to steal.
+- name: Remove TLS and basic-auth files (VPN mode)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ monitoring_exporter_config_dir }}"
+    - "{{ monitoring_exporter_textfile_dir }}/node_exporter_tls.prom"
+  when: monitoring_exporter_mode != 'tls'
+  notify: Restart node_exporter
+
+# --- systemd unit ---------------------------------------------------------------
+
+# THREAT: the package's own unit runs node_exporter as a regular system user
+# without any sandbox, listening on every address with no authentication.
+# node_exporter parses data from /proc and /sys and answers network
+# requests; a bug in it would give an attacker that user's full view of the
+# host and a foothold for privilege escalation.
+#
+# DEFENCE: a role-owned unit under the package's unit name (it overrides the
+# package copy). Unprivileged user, no capabilities, read-only file system,
+# seccomp allow-list, IP allow-list, and the TLS key handed over by systemd
+# instead of being readable by the service user. Every setting is explained
+# in templates/node_exporter.service.j2 ; the measured
+# `systemd-analyze security` exposure is in the README.
+- name: Install the role-owned, sandboxed node_exporter systemd unit
+  ansible.builtin.template:
+    src: node_exporter.service.j2
+    dest: "/etc/systemd/system/{{ monitoring_exporter_service }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  register: _monitoring_exporter_unit
+  notify: Restart node_exporter
+
+- name: Reload systemd so it sees the role-owned unit before the package starts it
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: _monitoring_exporter_unit is changed
+
+# --- Package ---------------------------------------------------------------------
+
+# Same pattern as the backup and ids roles: epel-release is idempotent.
+- name: Enable EPEL repository (required for node_exporter on RHEL/Rocky/AlmaLinux)
+  ansible.builtin.dnf:
+    name: epel-release
+    state: present
+  when: ansible_facts.os_family == 'RedHat'
+
+# install_recommends: false — Debian/Ubuntu recommend
+# prometheus-node-exporter-collectors, a bundle of root timers (apt, smartmon,
+# ipmitool, ...) writing into the package's own textfile directory. This role
+# runs only the collectors it configures and documents.
+- name: Install node_exporter (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: "{{ monitoring_exporter_package }}"
+    state: present
+    install_recommends: false
+  when: ansible_facts.os_family == 'Debian'
+  notify: Restart node_exporter
+
+- name: Install node_exporter (RHEL/Rocky/AlmaLinux and openSUSE)
+  ansible.builtin.package:
+    name: "{{ monitoring_exporter_package }}"
+    state: present
+  when: ansible_facts.os_family != 'Debian'
+  notify: Restart node_exporter
+
+# D-Bus is how the systemd collector asks systemd for unit states. Present on
+# practically every systemd host; listed so minimal images get it too.
+- name: Install the D-Bus system bus (systemd collector)
+  ansible.builtin.package:
+    name: "{{ 'dbus-1' if ansible_facts.os_family == 'Suse' else 'dbus' }}"
+    state: present
+
+- name: Enable and start node_exporter
+  ansible.builtin.systemd:
+    name: "{{ monitoring_exporter_service }}"
+    state: started
+    enabled: true
+  register: _monitoring_exporter_started
+
+# Apply a changed unit, key or web config now (not at the end of the play),
+# so the check below tests what was just configured.
+- name: Apply pending node_exporter restarts now
+  ansible.builtin.meta: flush_handlers
+
+# Liveness check from the host itself. Only listening is checked here:
+# systemd's IP filter (IPAddressAllow=) drops connections from this host's
+# own VPN address, so an HTTP request would fail by design in VPN mode.
+- name: Wait for node_exporter to listen on its port
+  ansible.builtin.command:
+    argv: [ss, -Hltn, "sport = :{{ monitoring_exporter_port }}"]
+  register: _monitoring_exporter_listen
+  until: _monitoring_exporter_listen.stdout | length > 0
+  retries: 15
+  delay: 2
+  changed_when: false
+  when: not ansible_check_mode
+
+# TLS mode: loopback is allowed, so prove that TLS is served and that a
+# request WITHOUT the password is refused (401). The certificate is for the
+# scrape address, not 127.0.0.1, so it is not verified here — the molecule
+# test and Prometheus verify it against the monitoring CA.
+- name: Check that node_exporter serves TLS and requires the password
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ monitoring_exporter_port }}/metrics"
+    validate_certs: false
+    status_code: 401
+  register: _monitoring_exporter_probe
+  retries: 5
+  delay: 2
+  until: _monitoring_exporter_probe.status == 401
+  when:
+    - monitoring_exporter_mode == 'tls'
+    - not ansible_check_mode

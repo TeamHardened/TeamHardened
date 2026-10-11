@@ -1,0 +1,59 @@
+---
+# =============================================================================
+# molecule/monitoring_exporter/prepare.yml — package caches and test tools
+#
+# The real playbook.yml refreshes package metadata in pre_tasks; molecule runs
+# roles directly, so a fresh test container starts with an empty package
+# cache. iproute2 provides `ip` and `ss` (dummy wg0 interface, listener
+# checks) on images that lack them.
+# =============================================================================
+
+- name: Prepare — refresh package caches and install test tools
+  hosts: all
+  become: true
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Refresh dnf metadata (RHEL family)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_facts.os_family == 'RedHat'
+
+    # Not used by the molecule platforms; lets the same playbook prepare a
+    # local openSUSE Leap 16 container (see molecule/README.md).
+    - name: Refresh zypper repositories (openSUSE)
+      ansible.builtin.command: zypper --non-interactive refresh
+      changed_when: true
+      when: ansible_facts.os_family == 'Suse'
+
+    - name: Install iproute2
+      ansible.builtin.package:
+        name: "{{ 'iproute2' if ansible_facts.os_family in ['Debian', 'Suse'] else 'iproute' }}"
+        state: present
+
+    # systemd's LoadCredential= (how the exporter receives its TLS key) builds
+    # the credentials mount in a helper process and relies on mount
+    # propagation to make it visible. On a real host systemd marks / as
+    # "shared" at boot; inside a Docker container / is "private", so with
+    # systemd 257 (Debian 13, Rocky 10) the mount silently never appears and
+    # the service finds an empty $CREDENTIALS_DIRECTORY. Restore the normal
+    # host behaviour. Test-environment only — nothing to do on real hosts.
+    - name: Make mount propagation shared, as systemd does on a real host
+      ansible.builtin.command: mount --make-rshared /
+      changed_when: true
+
+    # ufw initialises both iptables and ip6tables filter tables. The test
+    # containers share the host kernel, so the modules must be loaded on the
+    # host; on hosts where this in-container modprobe cannot (e.g. WSL2), run
+    # `sudo modprobe ip6table_filter` on the host once (see molecule/firewall).
+    - name: Load iptables/ip6tables filter modules (required by ufw)
+      community.general.modprobe:
+        name: "{{ item }}"
+      loop:
+        - iptable_filter
+        - ip6table_filter
+      failed_when: false

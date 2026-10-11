@@ -1,0 +1,67 @@
+---
+# =============================================================================
+# tasks/firewall.yml — open the exporter port to the monitoring server only
+#
+# THREAT: node_exporter's metrics map the host for an attacker (services,
+# versions, mounts, interfaces, load patterns), and every open port is one
+# more thing to probe.
+#
+# DEFENCE: one UFW rule per monitoring-server address, nothing from anywhere
+# else. In a VPN mode the destination is also pinned to this host's VPN
+# address. A second, independent layer is the unit's IPAddressAllow= (see
+# templates/node_exporter.service.j2): note that the tailscale and wireguard
+# roles trust their whole VPN interface in UFW, so inside the VPN that systemd
+# filter is what keeps OTHER tailnet/mesh members from scraping.
+#
+# The rules carry the [managed] comment marker and are recorded in
+# monitoring_exporter_ufw_managed_rules, so the prune step (playbook.yml
+# post_tasks) deletes them when the monitoring server's address changes,
+# the mode changes, or monitoring is switched off.
+# =============================================================================
+
+- name: Allow the exporter port from the monitoring server
+  community.general.ufw:
+    rule: allow
+    from_ip: "{{ item }}"
+    to_ip: "{{ monitoring_exporter_listen_address if monitoring_exporter_listen_address | length > 0 else 'any' }}"
+    to_port: "{{ monitoring_exporter_port | string }}"
+    proto: tcp
+    comment: "{{ monitoring_exporter_ufw_comment }}"
+  loop: "{{ monitoring_exporter_allowed_sources }}"
+  vars:
+    monitoring_exporter_ufw_comment: "Prometheus node_exporter scrape from the monitoring server [managed]"
+
+# Keep these values identical to the task above: anything recorded here is
+# kept by the prune step, anything else carrying [managed] is deleted.
+- name: Record the exporter UFW rules as managed by the playbook
+  ansible.builtin.set_fact:
+    monitoring_exporter_ufw_managed_rules: >-
+      {{ monitoring_exporter_allowed_sources | map('community.general.dict_kv', 'from')
+         | map('combine', {'port': monitoring_exporter_port | string, 'proto': 'tcp',
+                           'to': monitoring_exporter_listen_address | default('', true),
+                           'comment': 'Prometheus node_exporter scrape from the monitoring server [managed]'})
+         | list }}
+
+# Scrape target for the monitoring_server role, kept on the controller next
+# to the CA. Phase 2 builds Prometheus' target list from these files, so
+# hosts outside a --limit run keep being scraped, and Tailscale addresses
+# (known only from facts) are remembered between runs. Public data, no
+# secrets. Deleted again by the removal path.
+- name: Record this host's scrape target on the controller
+  ansible.builtin.copy:
+    content: "{{ monitoring_exporter_target | to_nice_json }}\n"
+    dest: "{{ monitoring_exporter_pki_dir }}/targets/{{ inventory_hostname }}.json"
+    mode: "0644"
+  vars:
+    monitoring_exporter_target:
+      host: "{{ inventory_hostname }}"
+      mode: "{{ monitoring_exporter_mode }}"
+      scheme: "{{ 'https' if monitoring_exporter_mode == 'tls' else 'http' }}"
+      address: "{{ monitoring_exporter_scrape_address }}"
+      port: "{{ monitoring_exporter_port | int }}"
+      # TLS mode: Prometheus verifies the certificate against this CA and
+      # authenticates as monitoring_scrape_username / vault_monitoring_scrape_password.
+      ca_file: "{{ (monitoring_exporter_pki_dir ~ '/ca.crt') if monitoring_exporter_mode == 'tls' else '' }}"
+      basic_auth: "{{ monitoring_exporter_mode == 'tls' }}"
+  delegate_to: localhost
+  become: false

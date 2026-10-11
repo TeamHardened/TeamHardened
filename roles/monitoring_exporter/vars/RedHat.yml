@@ -1,0 +1,16 @@
+---
+# Package details for Rocky Linux 10 / AlmaLinux 10. node_exporter comes from
+# EPEL 10 (package "node-exporter"), the Fedora-maintained add-on repository
+# this playbook already uses for UFW, knockd, restic and others. EPEL packages
+# are GPG-signed (gpgcheck=1, key installed by epel-release from the distro's
+# own signed "extras" repository) and are updated by dnf-automatic together
+# with the base OS (roles/base, "Automatic OS security updates").
+
+monitoring_exporter_package: node-exporter
+
+monitoring_exporter_bin_path: /usr/bin/node_exporter
+
+# The package ships prometheus-node-exporter.service plus an alias symlink
+# node_exporter.service pointing at it. Overriding the real name in
+# /etc/systemd/system/ also covers the alias.
+monitoring_exporter_service: prometheus-node-exporter

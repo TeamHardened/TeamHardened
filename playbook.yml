@@ -1285,7 +1285,23 @@
       when: bunkerweb_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 23. SBOM scan — generates a CycloneDX SBOM from installed OS packages and
+    # 23. Monitoring exporter — Prometheus node_exporter for the monitoring
+    #    server (inventory group monitoring_server): host metrics, systemd
+    #    unit states and S.M.A.R.T. disk health. Listens on the VPN address
+    #    when WireGuard/Tailscale is enabled, otherwise TLS + basic auth;
+    #    UFW and systemd allow only the monitoring server to connect.
+    #    Must run after firewall (UFW rule) and tailscale/wireguard (VPN
+    #    address to bind to). Runs before sbom_scan so the SBOM includes it.
+    #    Always runs: installs when monitoring_enabled: true, removes the
+    #    exporter, its keys and its firewall rule when false (the role
+    #    branches internally, like cloudflared).
+    #    See roles/monitoring_exporter/README.md .
+    # -------------------------------------------------------------------------
+    - role: monitoring_exporter
+      tags: [monitoring_exporter, monitoring]
+
+    # -------------------------------------------------------------------------
+    # 24. SBOM scan — generates a CycloneDX SBOM from installed OS packages and
     #    scans it weekly for CVEs using trivy. Runs last so the SBOM captures
     #    every package installed by all preceding roles. Alerts via the mail relay
     #    and the webhook pipeline. Skipped when sbom_scan_enabled: false (default).
@@ -1305,7 +1321,7 @@
     # the config, a feature switched off, a peer gone from the inventory.
     # Without it, rules are only ever added and a removed port stays open.
     # It runs here, after EVERY role, because roles later in the play
-    # (knockd, tailscale, wireguard, docker, gui) record their own rules —
+    # (knockd, tailscale, wireguard, docker, gui, monitoring_exporter) record their own rules —
     # a prune inside the firewall role would delete theirs first.
     # Full runs only: with --tags or --skip-tags some roles did not run and
     # recorded nothing, so their rules would wrongly look stale. Hand-made

@@ -1,0 +1,16 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_exporter)
+# X.509 extensions for {{ inventory_hostname }}'s node_exporter certificate.
+# Applied by the monitoring CA on the controller; anything the host's CSR asks
+# for is ignored.
+
+# Not a CA: the certificate cannot sign other certificates.
+basicConstraints = critical, CA:FALSE
+# Only what an ECDSA TLS server needs.
+keyUsage = critical, digitalSignature
+# TLS server authentication only — the certificate cannot be used as a
+# client certificate or for code/e-mail signing.
+extendedKeyUsage = serverAuth
+# The names Prometheus connects to; verified by the scrape (tls_config.ca_file).
+subjectAltName = {{ monitoring_exporter_cert_san }}
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid

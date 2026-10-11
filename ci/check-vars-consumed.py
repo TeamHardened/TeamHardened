@@ -7,7 +7,7 @@
 #   to the person editing it. A key that no role, playbook or template reads
 #   is a silent no-op: the user changes it, re-runs the playbook, and nothing
 #   happens. That happens when a feature is removed or renamed but its
-#   setting is left behind (the old monitoring_* block is the known example).
+#   setting is left behind (the old Netdata monitoring_* block was one).
 #
 # WHAT IT CHECKS:
 #   Each top-level key in group_vars/all/*.yml must appear as a whole word in
@@ -34,9 +34,11 @@ CODE_EXT = ('.yml', '.yaml', '.j2', '.sh', '.py')
 
 # Exact key names, or prefixes ending in '*'.
 ALLOWED = {
-    # The monitoring role was removed; these settings wait for a separate
-    # monitoring redesign (pending decision). Do not delete them meanwhile.
-    'monitoring_*': 'pending monitoring redesign',
+    # Alert thresholds for the monitoring server's Prometheus alert rules
+    # (docs/design/monitoring-plan.md, Phase 2: the monitoring_server role).
+    # Phase 1 (monitoring_exporter) does not read them. Remove this entry
+    # when the monitoring_server role lands and consumes them.
+    'monitoring_alert_*': 'consumed by the Phase 2 monitoring_server role',
     # Reserved for future Ansible-managed PersistentVolumeClaims (see
     # roles/k8s_storage/README.md); documented there as not used today.
     'k8s_storage_volumes': 'reserved, documented as unused',

@@ -1013,17 +1013,40 @@ bunkerweb_auto_update_schedule: "Tue *-*-* 06:30:00"
 bunkerweb_cloudflared_real_ip_from: "127.0.0.1 172.16.0.0/12"
 
 # =============================================================================
-# Monitoring — advanced options for Netdata → Prometheus + Grafana
+# Monitoring — node_exporter on every host (roles/monitoring_exporter/README.md)
 # (only active when monitoring_enabled: true in features.yml)
 # =============================================================================
 
-monitoring_bind_address: "127.0.0.1" # Never 0.0.0.0 — SSH tunnel only
-monitoring_port: 19999
+# TCP port node_exporter listens on (9100 is the registered Prometheus
+# node_exporter port). UFW opens it to the monitoring server only.
+monitoring_exporter_port: 9100
 
-# Each 1-second sample costs ~1 byte/metric. ~2000 metrics × 86400 s ≈ 175 MB.
-monitoring_retention_seconds: 86400 # 1 day
+# User name the monitoring server sends with every scrape in TLS mode (no
+# VPN). The password is vault_monitoring_scrape_password (vault/secrets.yml).
+monitoring_scrape_username: "prometheus"
 
-# Alert thresholds
+# Where the monitoring CA lives on the Ansible CONTROLLER (relative paths are
+# relative to the repository root): ca.key (private — never commit it, the
+# directory is git-ignored; back it up with your vault password), ca.crt,
+# issued host certificates (hosts/) and scrape-target records (targets/)
+# that the monitoring server role reads.
+monitoring_pki_dir: "monitoring-pki"
+
+# Escape hatch — leave empty. The addresses allowed to scrape are derived
+# from the inventory: each [monitoring_server] host's VPN address when a VPN
+# is enabled, otherwise its ansible_host (or monitoring_scrape_address in its
+# host_vars). Set this only when the monitoring server connects from an
+# address the inventory does not show (e.g. behind NAT, or outside the
+# inventory). IP addresses or CIDR ranges; replaces the derived list.
+monitoring_allowed_sources: []
+# - "203.0.113.5"
+
+# Per-host (host_vars), optional: monitoring_scrape_address — the address
+# the monitoring server uses to reach this host in TLS mode (default:
+# ansible_host). It is also written into the host's TLS certificate.
+
+# Alert thresholds — consumed by the monitoring server's alert rules
+# (Prometheus), not by the exporter.
 monitoring_alert_cpu_warn_pct: 75 # 10-min average
 monitoring_alert_cpu_crit_pct: 90
 monitoring_alert_mem_warn_pct: 80
@@ -1033,19 +1056,18 @@ monitoring_alert_disk_crit_pct: 90
 monitoring_alert_load_warn_ratio: 0.7 # load avg ÷ CPU count
 monitoring_alert_load_crit_ratio: 1.0
 
-# Systemd units excluded from health monitoring. Glob patterns supported.
-# Everything not listed is monitored automatically — no watchlist needed.
+# systemd units the exporter does not report (so they can never raise a
+# "failed unit" alert). Shell-style globs: * and ? only. Every other unit is
+# reported automatically — no watchlist needed. Mount, device, scope, slice
+# and automount units are always skipped (node_exporter's own default).
 monitoring_excluded_services:
   - "session-*.scope" # PAM login sessions — created and destroyed per login
   - "user@*.service" # Per-user systemd manager — starts/stops per session
 
-monitoring_smart_enabled: true # S.M.A.R.T. disk health (requires smartmontools)
-
-# Netdata Cloud sync (disabled — sends hostname and metric metadata to
-# app.netdata.cloud). Metric values do not leave the host unless streaming
-# is also configured.
-monitoring_cloud_enabled: false
-# vault_netdata_claim_token: ""    # Required when cloud_enabled: true (in vault/secrets.yml)
+# S.M.A.R.T. disk health (smartmontools + an hourly root timer writing
+# metrics for node_exporter). Harmless on VMs and containers: no
+# S.M.A.R.T.-capable disks are found and nothing is reported.
+monitoring_smart_enabled: true
 
 # =============================================================================
 # Wazuh agent — advanced options

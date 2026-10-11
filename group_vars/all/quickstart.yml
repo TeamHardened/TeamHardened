@@ -187,7 +187,7 @@ ufw_allowed_ports:
 #
 # In a multi-host play, the firewall role automatically generates rules for
 # standard companion services (syslog-collector, minio-backup, sftp-backup,
-# monitoring, infisical, Netdata). See cross_host_services in advanced.yml .
+# monitoring, infisical). See cross_host_services in advanced.yml .
 #
 # Use this list for anything not covered by auto-generation: custom services,
 # external sources not in the Ansible inventory, or per-IP overrides.
@@ -202,4 +202,4 @@ ufw_cross_host_rules: []
   # - { src: "192.168.1.10", port: 8123, proto: tcp, comment: "Home Assistant from app01" }
   #
   # Example: external monitoring agent not in the Ansible inventory:
-  # - { src: "203.0.113.5", port: 19999, proto: tcp, comment: "Netdata scrape from external monitor" }
+  # - { src: "203.0.113.5", port: 9100, proto: tcp, comment: "node_exporter scrape from external monitor" }

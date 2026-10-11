@@ -50,7 +50,7 @@ sbom_scan_enabled: false
 # Disable desktop GUI — xrdp and XFCE are not needed for headless CI servers
 gui_enabled: false
 
-# Disable Netdata monitoring — not needed for CI functional tests
+# Disable node_exporter monitoring — needs a [monitoring_server] host
 monitoring_enabled: false
 
 # Disable Wazuh agent — requires a running Wazuh manager (docs/wazuh-server/)

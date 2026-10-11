@@ -1,0 +1,184 @@
+---
+# =============================================================================
+# tasks/transport.yml — choose how the monitoring server reaches this exporter
+#
+# Mode (design decision M2, docs/design/monitoring-plan.md):
+#   wireguard — wireguard_enabled: listen on this host's wireguard_ip only.
+#   tailscale — tailscale_enabled (and not WireGuard): listen on this host's
+#               tailscale0 address only.
+#   tls       — no VPN: listen on all addresses with TLS + basic auth.
+# In the VPN modes the tunnel already encrypts the traffic and authenticates
+# the peer cryptographically, so plain HTTP inside it is fine; binding to the
+# VPN address keeps the port off the public interface entirely. WireGuard
+# wins when both VPNs are on — the same order as the _vpn_ip pre_task in
+# playbook.yml .
+#
+# Allowed sources: the monitoring server's address as THIS host sees it —
+# its VPN address in a VPN mode, otherwise its inventory address. Derived
+# from the inventory group `monitoring_server`; monitoring_allowed_sources
+# (advanced.yml) overrides the derivation for NAT setups.
+# =============================================================================
+
+- name: Determine the exporter transport mode
+  ansible.builtin.set_fact:
+    monitoring_exporter_mode: >-
+      {{ 'wireguard' if (wireguard_enabled | bool)
+         else ('tailscale' if (tailscale_enabled | bool) else 'tls') }}
+    monitoring_exporter_servers: "{{ groups['monitoring_server'] | default([]) }}"
+
+# Without a monitoring server nobody may scrape the exporter, and an exporter
+# nobody scrapes is attack surface with no benefit. Fail with instructions
+# rather than open the port to a guessed address.
+- name: Require a monitoring server in the inventory
+  ansible.builtin.assert:
+    that:
+      - monitoring_exporter_servers | length > 0 or monitoring_allowed_sources | length > 0
+    fail_msg: >-
+      monitoring_enabled is true, but the inventory has no host in the
+      [monitoring_server] group, so there is nobody the exporter may answer.
+      Add the host that runs Prometheus to [monitoring_server] in
+      inventory/hosts.ini (it can be any host, including this one), or set
+      monitoring_enabled: false. A monitoring server outside the inventory
+      can be listed in monitoring_allowed_sources (advanced.yml) instead.
+    quiet: true
+
+- name: Note that several monitoring servers will be allowed to scrape
+  ansible.builtin.debug:
+    msg: >-
+      The [monitoring_server] group has {{ monitoring_exporter_servers | length }}
+      hosts ({{ monitoring_exporter_servers | join(', ') }}). Each of them
+      will be allowed to scrape this exporter (e.g. a redundant Prometheus
+      pair). Remove hosts from the group if that is not intended.
+  when: monitoring_exporter_servers | length > 1
+
+# --- WireGuard ---------------------------------------------------------------
+
+- name: Find hosts without a wireguard_ip (WireGuard mode)
+  ansible.builtin.set_fact:
+    _monitoring_exporter_wg_missing: >-
+      {%- set ns = namespace(out=([] if wireguard_ip is defined else [inventory_hostname])) -%}
+      {%- if monitoring_allowed_sources | length == 0 -%}
+        {%- for s in monitoring_exporter_servers if hostvars[s].wireguard_ip is not defined -%}
+          {%- set ns.out = ns.out + [s] -%}
+        {%- endfor -%}
+      {%- endif -%}
+      {{ ns.out | unique }}
+  when: monitoring_exporter_mode == 'wireguard'
+
+- name: Require wireguard_ip on this host and on the monitoring server (WireGuard mode)
+  ansible.builtin.assert:
+    that:
+      - _monitoring_exporter_wg_missing | length == 0
+    fail_msg: >-
+      WireGuard is enabled, so node_exporter listens on the WireGuard address
+      only and accepts the monitoring server's WireGuard address only — but
+      wireguard_ip is not set for {{ _monitoring_exporter_wg_missing | join(', ') }}.
+      Set it in host_vars/<hostname>.yml (see roles/wireguard/README.md).
+    quiet: true
+  when: monitoring_exporter_mode == 'wireguard'
+
+# --- Tailscale ---------------------------------------------------------------
+
+# Facts are gathered once at the start of the play; on a host that the
+# tailscale role enrolled in this same run, tailscale0 did not exist yet.
+# Re-read the network facts so the new address is known. Runs for every host
+# in the batch (including the monitoring server, when it is in the play), so
+# hostvars[<server>].ansible_facts.tailscale0 is current below.
+- name: Refresh network facts to find the Tailscale address (Tailscale mode)
+  ansible.builtin.setup:
+    gather_subset: ["!all", "!min", "network"]
+  when:
+    - monitoring_exporter_mode == 'tailscale'
+    - "'tailscale0' not in (ansible_facts.interfaces | default([]))"
+
+- name: Require a Tailscale address on this host (Tailscale mode)
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.tailscale0.ipv4.address is defined
+    fail_msg: >-
+      Tailscale is enabled, so node_exporter listens on the tailscale0
+      address only, but tailscale0 has no IPv4 address on this host. Check
+      `tailscale status` (the tailscale role enrols the host) and re-run.
+    quiet: true
+  when: monitoring_exporter_mode == 'tailscale'
+
+# --- Listen address, scrape address, allowed sources --------------------------
+
+# monitoring_scrape_address (optional host_var): the address the monitoring
+# server uses for THIS host in TLS mode; default ansible_host. It is also the
+# certificate's subjectAltName, so Prometheus can verify it.
+#
+# The tailscale fallback for the server's address is the scrape target this
+# role recorded on the controller when it last ran ON the monitoring server
+# (<monitoring_pki_dir>/targets/<server>.json): Tailscale addresses are only
+# known from facts, which are missing when the server is not in this run
+# (--limit).
+- name: Derive the listen address, scrape address and allowed scrape sources
+  ansible.builtin.set_fact:
+    monitoring_exporter_listen_address: >-
+      {{ wireguard_ip if monitoring_exporter_mode == 'wireguard'
+         else (ansible_facts.tailscale0.ipv4.address if monitoring_exporter_mode == 'tailscale' else '') }}
+    monitoring_exporter_scrape_address: >-
+      {{ wireguard_ip if monitoring_exporter_mode == 'wireguard'
+         else (ansible_facts.tailscale0.ipv4.address if monitoring_exporter_mode == 'tailscale'
+               else monitoring_scrape_address | default(ansible_host | default(inventory_hostname))) }}
+    monitoring_exporter_allowed_sources: >-
+      {%- if monitoring_allowed_sources | length > 0 -%}
+        {{ monitoring_allowed_sources }}
+      {%- else -%}
+        {%- set ns = namespace(out=[]) -%}
+        {%- for s in monitoring_exporter_servers -%}
+          {%- set hv = hostvars[s] -%}
+          {%- if monitoring_exporter_mode == 'wireguard' -%}
+            {%- set ns.out = ns.out + [hv.wireguard_ip] -%}
+          {%- elif monitoring_exporter_mode == 'tailscale' -%}
+            {%- set rec = lookup('ansible.builtin.file', monitoring_exporter_pki_dir ~ '/targets/' ~ s ~ '.json', errors='ignore') | default('', true) -%}
+            {%- set recorded = (rec | from_json) if rec | length > 0 else {} -%}
+            {%- set ns.out = ns.out + [(hv.ansible_facts | default({})).tailscale0.ipv4.address
+                                        | default(recorded.address if recorded.mode | default('') == 'tailscale' else '')] -%}
+          {%- else -%}
+            {%- set ns.out = ns.out + [hv.monitoring_scrape_address | default(hv.ansible_host | default(s))] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.out | unique }}
+      {%- endif -%}
+
+# UFW and systemd's IP filter take IP addresses, not names: a host name would
+# be resolved once (or not at all) and silently go stale.
+- name: Require the allowed scrape sources to be IP addresses
+  ansible.builtin.assert:
+    that:
+      - monitoring_exporter_allowed_sources | length > 0
+      - >-
+        monitoring_exporter_allowed_sources
+        | reject('match', '^[0-9]{1,3}([.][0-9]{1,3}){3}(/[0-9]{1,2})?$')
+        | reject('match', '^[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*(/[0-9]{1,3})?$')
+        | list | length == 0
+    fail_msg: >-
+      Could not determine the monitoring server's IP address for this
+      host's firewall rule (mode: {{ monitoring_exporter_mode }}; got
+      {{ monitoring_exporter_allowed_sources | to_json }}).
+      {% if monitoring_exporter_mode == 'tailscale' %}With Tailscale, its
+      tailnet address is read from the monitoring server's facts, so include
+      it in the run (no --limit that excludes it) at least once; it is then
+      remembered under {{ monitoring_exporter_pki_dir }}/targets/ .
+      {% else %}Set ansible_host of the [monitoring_server] host to its IP
+      address in inventory/hosts.ini (or monitoring_scrape_address in its
+      host_vars). {% endif %}If the monitoring server reaches this host from a
+      different address (NAT), list that address in monitoring_allowed_sources
+      (advanced.yml).
+    quiet: true
+
+- name: Require the scrape password (TLS mode)
+  ansible.builtin.assert:
+    that:
+      - vault_monitoring_scrape_password is defined
+      - vault_monitoring_scrape_password | length >= 16
+      - "'REPLACE' not in vault_monitoring_scrape_password"
+    fail_msg: >-
+      No VPN is enabled, so the exporter is protected by TLS and HTTP basic
+      auth, and needs vault_monitoring_scrape_password (at least 16
+      characters) in vault/secrets.yml — see vault/secrets.yml.example .
+      Generate one with: openssl rand -base64 32
+    quiet: true
+  when: monitoring_exporter_mode == 'tls'

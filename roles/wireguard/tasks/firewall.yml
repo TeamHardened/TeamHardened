@@ -20,7 +20,7 @@
 # produce valid packets — the authentication is cryptographic, not IP-based.
 #
 # This rule allows cross-host services (syslog on 6514, MinIO on 9000,
-# Prometheus on 19999, Mattermost on 8065) to be reached on their WireGuard
+# node_exporter on 9100, Mattermost on 8065) to be reached on their WireGuard
 # IPs without per-port UFW rules. Services should bind to wireguard_ip rather
 # than 0.0.0.0 so they are reachable only through the encrypted mesh.
 - name: Allow all inbound traffic on WireGuard interface (wg0)

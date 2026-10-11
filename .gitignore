@@ -6,6 +6,10 @@
 *.retry
 .facts_cache/
 
+# Monitoring CA private key, issued certificates and scrape targets, written
+# on the controller by the monitoring_exporter role (monitoring_pki_dir)
+monitoring-pki/
+
 # Interactive-prompt responses (contains real hostnames, emails, SSH keys)
 group_vars/all/z_saved.yml
 

@@ -1,0 +1,172 @@
+# /etc/systemd/system/{{ monitoring_exporter_service }}.service
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_exporter) — local changes are
+# overwritten on the next run. Put deliberate local relaxations in a drop-in
+# ({{ monitoring_exporter_service }}.service.d/), and document why.
+#
+# This file has the same name as the unit shipped by the
+# {{ monitoring_exporter_package }} package and, being in /etc/systemd/system/,
+# replaces it. The package unit runs node_exporter as an ordinary system user
+# with no sandbox, listening on every address without authentication.
+#
+# Mode: {{ monitoring_exporter_mode }}
+{% if monitoring_exporter_mode == 'tls' %}
+#   No VPN: listens on all addresses, serves TLS (min 1.2) with a certificate
+#   from the monitoring CA, and requires HTTP basic auth (web-config.yml).
+{% else %}
+#   {{ monitoring_exporter_mode | capitalize }} VPN: listens ONLY on the VPN address
+#   {{ monitoring_exporter_listen_address }}; the tunnel encrypts and authenticates.
+{% endif %}
+# Either way, only these sources may connect (UFW and IPAddressAllow= below):
+#   {{ monitoring_exporter_allowed_sources | join(', ') }}
+#
+# Check the sandbox with: systemd-analyze security {{ monitoring_exporter_service }}.service
+
+[Unit]
+Description=Prometheus node_exporter (host metrics for the monitoring server)
+Documentation=https://github.com/prometheus/node_exporter
+After=network-online.target{{ ' wg-quick@wg0.service' if monitoring_exporter_mode == 'wireguard' else '' }}{{ ' tailscaled.service' if monitoring_exporter_mode == 'tailscale' else '' }}
+Wants=network-online.target
+# Keep retrying forever: in a VPN mode the VPN address may appear after
+# boot (tailscaled enrolls, wg-quick brings wg0 up), and binding fails until
+# then. Without this, systemd gives up after five quick failures.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=10s
+
+# --- Identity -----------------------------------------------------------------
+# The package's own system account "prometheus": no password, no login shell
+# (nologin), no group memberships, and — with the read-only file system
+# below — nothing on disk it can write to.
+#
+# Why not DynamicUser=yes (a throw-away UID, as the cloudflared unit uses)?
+# The systemd collector talks to systemd over the D-Bus system bus, and
+# Debian's and Ubuntu's bus daemon (dbus-daemon) drops connections from a
+# UID it cannot look up. Dynamic UIDs are only resolvable through the
+# nss-systemd module, which those distributions do not enable by default
+# (verified on Debian 13 / Ubuntu 26.04: "connection reset by peer"). A
+# regular system account works everywhere without changing
+# /etc/nsswitch.conf; the sandbox below gives the same practical isolation.
+User=prometheus
+Group=prometheus
+# PrivateUsers=yes: a user namespace in which only this user and root (mapped
+# to "nobody", with no power) exist; other accounts' files and processes
+# cannot be targeted. Verified to keep the systemd collector working.
+PrivateUsers=yes
+# Remove any System V IPC objects or POSIX message queues the account leaves
+# behind when the service stops.
+RemoveIPC=yes
+
+{% if monitoring_exporter_mode == 'tls' %}
+# --- TLS key and web configuration ---------------------------------------------
+# systemd (as root) copies these root-only 0600 files into a private,
+# in-memory, read-only directory that only this service can read
+# ($CREDENTIALS_DIRECTORY = /run/credentials/{{ monitoring_exporter_service }}.service/).
+# The service user cannot read {{ monitoring_exporter_config_dir }} itself,
+# and no other local user can read either copy. The web config names the
+# certificate and key relative to its own location, i.e. in that directory.
+LoadCredential=web-config.yml:{{ monitoring_exporter_config_dir }}/web-config.yml
+LoadCredential=tls.crt:{{ monitoring_exporter_config_dir }}/tls.crt
+LoadCredential=tls.key:{{ monitoring_exporter_config_dir }}/tls.key
+
+{% endif %}
+# --web.listen-address: {{ 'all addresses (TLS + basic auth protect it; a public IP behind NAT is not on any interface, so binding to it is not possible)' if monitoring_exporter_mode == 'tls' else 'the VPN address only — the port does not exist on the public interface' }}.
+# --collector.systemd: unit states (failed units → alert). Units matching
+#   --collector.systemd.unit-exclude are skipped: node_exporter's defaults
+#   (mount/device/scope/slice/automount) plus monitoring_excluded_services.
+# --collector.textfile.directory: *.prom files written by root jobs
+#   (S.M.A.R.T. health, TLS certificate expiry).
+# The other default collectors (CPU, memory, disks, file systems, network,
+# load, pressure, ...) stay on.
+ExecStart={{ monitoring_exporter_bin_path }} \
+  --web.listen-address={{ (monitoring_exporter_listen_address ~ ':' ~ monitoring_exporter_port) if monitoring_exporter_listen_address | length > 0 else (':' ~ monitoring_exporter_port) }} \
+{% if monitoring_exporter_mode == 'tls' %}
+  --web.config.file=${CREDENTIALS_DIRECTORY}/web-config.yml \
+{% endif %}
+  --collector.systemd \
+  "--collector.systemd.unit-exclude={{ monitoring_exporter_unit_exclude | replace('%', '%%') }}" \
+  --collector.textfile.directory={{ monitoring_exporter_textfile_dir }}
+
+# --- Privileges ---------------------------------------------------------------
+# No Linux capabilities at all, and no way to regain any (setuid binaries,
+# file capabilities). node_exporter reads world-readable /proc and /sys files
+# and listens on an unprivileged port; it needs nothing more.
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+
+# --- File system --------------------------------------------------------------
+# ProtectSystem=strict: the whole file system is read-only for the service;
+# it writes nothing (no state, cache or log files).
+ProtectSystem=strict
+# /home, /root and /run/user read-only rather than hidden: the filesystem
+# collector measures free space with statfs() on every mount point, and a
+# hidden (replaced) /home would report the wrong size for a separate /home
+# partition. Read access is still limited to world-readable files.
+ProtectHome=read-only
+PrivateTmp=yes
+# Only pseudo-devices (/dev/null, /dev/urandom, ...): no raw disks, terminals
+# or other device nodes. Disk statistics come from /proc and /sys.
+PrivateDevices=yes
+PrivateIPC=yes
+UMask=0077
+
+# --- Kernel -------------------------------------------------------------------
+# Kernel tunables (/proc/sys, /sys) read-only — still readable, which the
+# collectors need — no module loading, no kernel log, read-only cgroups, no
+# hostname changes. A compromised exporter cannot weaken the host's sysctl
+# hardening or load a rootkit module.
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+# ProtectClock= is NOT set: it blocks the adjtimex() system call entirely,
+# and the timex collector uses adjtimex() read-only to report whether the
+# clock is NTP-synchronised (a clock that drifts breaks TLS, TOTP logins and
+# log correlation). Changing the clock needs CAP_SYS_TIME, which this
+# service does not have (empty CapabilityBoundingSet above), and /dev/rtc is
+# hidden by PrivateDevices=, so the clock stays protected.
+# Other users' processes are invisible in /proc: no reading their command
+# lines or environments. (ProcSubset=pid is NOT set: the collectors read
+# /proc/stat, /proc/meminfo, /proc/net/* and others outside process
+# directories.)
+ProtectProc=invisible
+
+# --- Network and system calls -------------------------------------------------
+# AF_INET/AF_INET6: the listening socket. AF_UNIX: the systemd collector's
+# D-Bus connection and journal logging. AF_NETLINK: the netdev collector reads
+# interface statistics over (read-only, unprivileged) rtnetlink; without
+# CAP_NET_ADMIN the service cannot change routes, addresses or firewall
+# rules. No raw packet sockets (AF_PACKET).
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# IP-level allow-list, enforced by systemd with an eBPF filter on this
+# service's own sockets: packets from any other address are dropped before
+# node_exporter sees them — even if UFW is disabled, misconfigured, or opened
+# wider by someone else (e.g. the VPN roles trust their whole interface).
+# localhost stays allowed for on-host checks.
+IPAddressDeny=any
+IPAddressAllow=localhost {{ monitoring_exporter_allowed_sources | join(' ') }}
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+# No memory that is both writable and executable: injected shellcode cannot
+# run. Go programs never need W+X memory.
+MemoryDenyWriteExecute=yes
+# seccomp allow-list: only the system calls a normal service uses; mount,
+# reboot, kexec, module loading, raw I/O, ptrace etc. fail with EPERM. The
+# second line also denies privileged (chown, setuid, clock, ...) and
+# resource (priority, setrlimit) calls. The third adds back adjtimex() alone
+# for the timex collector (read-only without CAP_SYS_TIME, see above).
+# Native architecture only.
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallFilter=adjtimex
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

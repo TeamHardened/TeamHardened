@@ -156,10 +156,10 @@ docker_projects: []
 #   rollback_wait_seconds: 30
 #   public_ports: []                 # Grafana (3000) and Prometheus (9090) via SSH tunnel
 #   peer_ports: []             # this host scrapes others — nothing connects inbound.
-#                                    # On monitored hosts, monitoring_prometheus_allowed_ips
-#                                    # opens Netdata (port 19999) to this server.
+#                                    # On monitored hosts, the monitoring_exporter role
+#                                    # opens node_exporter (port 9100) to this server.
 #   egress_ports:
-#     - { port: 19999, proto: tcp, dest: any, comment: "Netdata scrape — narrow dest to each monitored host's VPN IP in group_vars/monitoring_server/" }
+#     - { port: 9100,  proto: tcp, dest: any, comment: "node_exporter scrape — narrow dest to each monitored host's VPN IP in group_vars/monitoring_server/" }
 #     - { port: 443,   proto: tcp, dest: any, comment: "Grafana plugin downloads"                                                                       }
 #
 # → monitoring_enabled: true
@@ -433,23 +433,17 @@ bunkerweb_server_names: [] # ← Required when enabled. All names must resolve
 # - "www.example.com"
 
 # -----------------------------------------------------------------------------
-# Monitoring (Netdata)
+# Monitoring (Prometheus node_exporter) — see roles/monitoring_exporter/README.md
 #
-# Installs Netdata as a local metrics agent. Dashboard is bound to localhost —
-# access via SSH tunnel:
-#   ssh -L 19999:localhost:19999 admin1@server.example.com
-#   open http://localhost:19999
-#
-# For long-term storage and multi-host views, pair with an external
-# Prometheus + Grafana server — see docs/monitoring-server/.
+# Installs node_exporter on every host: CPU, memory, disk, network, failed
+# systemd units and S.M.A.R.T. disk health, for a Prometheus server on the
+# host(s) in the [monitoring_server] inventory group (required when this is
+# true). Only that server may connect: over WireGuard/Tailscale when one is
+# enabled, otherwise with TLS + a password (vault_monitoring_scrape_password
+# in vault/secrets.yml). false removes the exporter from hosts that had it.
+# Tuning (port, excluded units, S.M.A.R.T.) is in advanced.yml .
 # -----------------------------------------------------------------------------
 monitoring_enabled: false
-
-# Allow an external Prometheus server to scrape this host's metrics.
-monitoring_prometheus_enabled: false
-monitoring_prometheus_allowed_ips: []
-# - "10.0.0.5"      # monitoring server IP
-# - "100.x.x.x"     # Tailscale IP of monitoring server (preferred)
 
 # -----------------------------------------------------------------------------
 # Desktop GUI (XFCE + remote access)

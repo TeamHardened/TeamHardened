@@ -1,0 +1,54 @@
+---
+# =============================================================================
+# molecule/monitoring_exporter/converge.yml — firewall + monitoring_exporter
+#
+# The real group_vars/all/*.yml files are loaded; only what the test needs is
+# overridden (as role parameters, which take precedence over vars_files):
+#   monitoring_enabled: true, no VPN → TLS + basic auth mode
+#   monitoring_pki_dir — the scenario's ephemeral directory (molecule.yml)
+#   vault_monitoring_scrape_password — a test value (no vault in molecule)
+#   monitoring_scrape_address — each container's own IP. A real inventory
+#       has ansible_host; molecule's docker connection uses the container
+#       name instead, which is not an address another container can use.
+# The prune step runs as in playbook.yml post_tasks, so the idempotence step
+# also proves the role's recorded rule matches what UFW saved.
+# =============================================================================
+
+- name: Converge — firewall and monitoring_exporter roles (TLS mode)
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  vars:
+    test_vars: &test_vars
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      container_mode: none
+      egress_filtering_enabled: false
+      syslog_remote_host: ""
+      ufw_allowed_ports:
+        - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
+      ufw_cross_host_rules: []
+      monitoring_enabled: true
+      monitoring_pki_dir: "{{ test_pki_dir }}"
+      vault_monitoring_scrape_password: "{{ test_scrape_password }}"
+
+  pre_tasks:
+    # set_fact (not a play var) so other hosts see it through hostvars —
+    # that is how the role derives the monitoring server's address.
+    - name: Use each container's own IP as its scrape address
+      ansible.builtin.set_fact:
+        monitoring_scrape_address: "{{ ansible_facts.default_ipv4.address }}"
+
+  roles:
+    - role: firewall
+      vars: *test_vars
+    - role: monitoring_exporter
+      vars: *test_vars
+
+  post_tasks:
+    - name: Delete playbook-created firewall rules that are no longer configured
+      ansible.builtin.include_role:
+        name: firewall
+        tasks_from: prune

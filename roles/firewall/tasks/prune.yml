@@ -5,9 +5,10 @@
 #
 # Called ONCE per host from playbook.yml post_tasks, after every role has run
 # (include_role tasks_from: prune). Not part of main.yml on purpose: roles
-# later in the play (knockd, tailscale, wireguard, docker, gui) add their own
-# rules, so a prune inside the firewall role would delete those rules before
-# their roles had a chance to record them.
+# later in the play (knockd, tailscale, wireguard, docker, gui,
+# monitoring_exporter) add their own rules, so a prune inside the firewall
+# role would delete those rules before their roles had a chance to record
+# them.
 #
 # Why: UFW rules were only ever added. Removing a port from ufw_allowed_ports,
 # a peer from the inventory or a published port from a compose file left the
@@ -18,7 +19,7 @@
 #   1. Every rule this playbook creates ends its comment with "[managed]",
 #      and the role that creates it records it in a fact named
 #      <role>_ufw_managed_rules (firewall_, tailscale_, wireguard_, docker_,
-#      gui_...): {comment, port, proto, from, to}; missing fields mean "any".
+#      gui_, monitoring_exporter_...): {comment, port, proto, from, to}; missing fields mean "any".
 #   2. `ufw show added` lists the rules UFW has saved, one per line, in
 #      command form ("ufw allow 80/tcp comment '... [managed]'").
 #   3. A line whose comment ends in "[managed]" but matches no recorded rule

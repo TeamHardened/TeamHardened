@@ -140,7 +140,7 @@ Companion service guides (Docker Compose stacks for management services referenc
 - [syslog-collector](docs/syslog-collector/README.md) — receives TLS-encrypted syslog from provisioned hosts on a separate log server, so logs survive a host compromise
 - [minio-backup](docs/minio-backup/README.md) — S3-compatible MinIO backend on a separate machine for Restic-encrypted backups
 - [sftp-backup](docs/sftp-backup/README.md) — SFTP backend on a separate machine as an alternative Restic backup destination
-- [monitoring-server](docs/monitoring-server/README.md) — Prometheus + Grafana stack that scrapes the Netdata agent for centralized metrics and dashboards
+- [monitoring-server](docs/monitoring-server/README.md) — Prometheus + Grafana stack for centralized metrics and dashboards (being replaced by a `monitoring_server` role that scrapes the [monitoring_exporter](roles/monitoring_exporter/README.md) on each host)
 - [wazuh-server](docs/wazuh-server/README.md) — Wazuh manager, indexer, and dashboard that receives telemetry from the `wazuh_agent` role for cross-host SIEM correlation
 - [mattermost](docs/mattermost/README.md) — self-hosted Slack alternative wired into the webhook alert pipeline, for teams that don't want alerts in a third-party chat service
 - [infisical](docs/infisical/README.md) — self-hosted secrets manager, an alternative to sharing the ansible-vault password directly among admins
@@ -571,6 +571,15 @@ The [logging](roles/logging/README.md) role forwards logs off-host over TLS, ret
 ☑ [One year of local log retention](roles/logging/README.md#one-year-of-local-log-retention)<br>
 ☑ [Postfix null-client outbound SMTP relay](roles/mail_relay/README.md#postfix-null-client-outbound-smtp-relay)<br>
 ☐ [Webhook alerts to Slack, Discord, or Mattermost](roles/webhook/README.md#webhook-alerts-to-slack-discord-or-mattermost)
+
+### Host monitoring
+
+The [monitoring_exporter](roles/monitoring_exporter/README.md) role runs Prometheus node_exporter on every host for the monitoring server (CPU, memory, disk, failed systemd units, S.M.A.R.T. disk health), reachable only from that server: over WireGuard/Tailscale when enabled, otherwise with TLS and a password, inside a strict systemd sandbox.
+
+☐ [Transport — VPN binding or TLS + basic auth](roles/monitoring_exporter/README.md#transport)<br>
+☐ [Exporter port restricted to the monitoring server](roles/monitoring_exporter/README.md#firewall)<br>
+☐ [Sandboxed exporter service](roles/monitoring_exporter/README.md#sandboxing)<br>
+☐ [S.M.A.R.T. disk health](roles/monitoring_exporter/README.md#smart-disk-health)
 
 ### VPN and private access
 

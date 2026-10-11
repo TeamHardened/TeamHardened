@@ -129,7 +129,7 @@ to the Infisical secret name to use when populating the project.
 | `vault_bunkerweb_ui_user` | `VAULT_BUNKERWEB_UI_USER` |
 | `vault_bunkerweb_ui_password` | `VAULT_BUNKERWEB_UI_PASSWORD` |
 | `vault_bunkerweb_crowdsec_api_key` | `VAULT_BUNKERWEB_CROWDSEC_API_KEY` |
-| `vault_netdata_claim_token` | `VAULT_NETDATA_CLAIM_TOKEN` |
+| `vault_monitoring_scrape_password` | `VAULT_MONITORING_SCRAPE_PASSWORD` |
 
 Only populate the secrets that correspond to features you have enabled.
 
