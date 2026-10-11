@@ -8,7 +8,7 @@
 #   lint.yml           -> lint stage (ansible-lint, yamllint, shellcheck,
 #                                     packer-validate, gitleaks)
 #   config-validate.yml -> validate stage (conflict-check, packer-fmt-check)
-#   molecule.yml       -> test stage (molecule tests for ssh, firewall, mail_relay, ids, gui and docker roles)
+#   molecule.yml       -> test stage (molecule tests for ssh, firewall, mail_relay, ids, gui, docker and webhook roles)
 #   security-scan.yml  -> scan stage (trivy CVE scan, collections audit)
 #   packer-build.yml   -> build stage (Linode and Hetzner golden image builds)
 #
@@ -344,6 +344,10 @@ packer-fmt-check:
 #       containers and proves UFW owns Docker's DOCKER-USER chain: published
 #       ports need a UFW route rule, blocked ports stay shut, containers reach
 #       only allowed egress ports, across UFW/Docker restarts and boot order.
+#     - The webhook scenario converges logging, ids (fail2ban) and webhook
+#       together and checks what two local webhook targets receive: real
+#       fail2ban bans, audit records replayed through audisp-syslog (first
+#       alert + one digest per admin), and the per-target alert_level.
 #
 # DOCKER IMAGES:
 #   geerlingguy/docker-*-ansible images are purpose-built for Ansible testing
@@ -365,7 +369,7 @@ packer-fmt-check:
 # =============================================================================
 
 # ---------------------------------------------------------------------------
-# Job: molecule tests (ssh, firewall, mail_relay, ids, gui and docker roles)
+# Job: molecule tests (ssh, firewall, mail_relay, ids, gui, docker and webhook roles)
 # ---------------------------------------------------------------------------
 molecule:
   stage: test
@@ -383,7 +387,7 @@ molecule:
     - docker:29.8.2-dind
   parallel:
     matrix:
-      - ROLE: [ssh, firewall, mail_relay, ids, gui, docker]
+      - ROLE: [ssh, firewall, mail_relay, ids, gui, docker, webhook]
   before_script:
     - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml

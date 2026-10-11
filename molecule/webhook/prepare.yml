@@ -1,0 +1,100 @@
+---
+# =============================================================================
+# molecule/webhook/prepare.yml — make the containers look like a provisioned
+# host, and start the webhook sink
+#
+#   * refresh package caches and enable EPEL (playbook.yml pre_tasks and the
+#     firewall role do this on a real host)
+#   * create the authentication log fail2ban's sshd jail reads (written by
+#     syslog-ng on a real host; converge installs syslog-ng after this)
+#   * install the audit userspace for /sbin/audisp-syslog, the plugin the
+#     test replays audit records through (the auditd role installs it on a
+#     real host). policy-rc.d keeps Debian from starting auditd, which
+#     cannot run in a container.
+#   * install logrotate (base/logging roles on a real host) and start the
+#     HTTP sink that stands in for Slack/Discord
+# =============================================================================
+
+- name: Prepare — packages, audit plugin and webhook sink
+  hosts: all
+  become: true
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Enable EPEL (RHEL family — fail2ban and syslog-ng come from EPEL)
+      ansible.builtin.dnf:
+        name: epel-release
+        state: present
+        update_cache: true
+      when: ansible_facts.os_family == 'RedHat'
+
+    - name: Refresh zypper metadata (openSUSE — for a manual run on Leap)
+      ansible.builtin.command: zypper --non-interactive refresh
+      changed_when: false
+      when: ansible_facts.os_family == 'Suse'
+
+    - name: Keep Debian from starting services during the next installs
+      ansible.builtin.copy:
+        dest: /usr/sbin/policy-rc.d
+        content: "#!/bin/sh\nexit 101\n"
+        mode: "0755"
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Install the audit plugins, logrotate and procps
+      ansible.builtin.package:
+        name: "{{ _audit_packages[ansible_facts.os_family] + ['logrotate', 'procps'] }}"
+        state: present
+      vars:
+        # The package that contains /sbin/audisp-syslog on each family.
+        _audit_packages:
+          Debian: [auditd]
+          RedHat: [audit, audispd-plugins]
+          Suse: [audit, util-linux-systemd, hostname] # logger, hostname: not in the minimal image
+
+    - name: Allow Debian to start services again
+      ansible.builtin.file:
+        path: /usr/sbin/policy-rc.d
+        state: absent
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Create the authentication log fail2ban watches
+      ansible.builtin.file:
+        path: "{{ '/var/log/auth.log' if ansible_facts.os_family == 'Debian' else '/var/log/secure' }}"
+        state: touch
+        owner: root
+        group: root
+        mode: "0640"
+        modification_time: preserve
+        access_time: preserve
+
+    - name: Install the webhook sink and the audit replay helper
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "/usr/local/bin/{{ item }}"
+        mode: "0755"
+      loop:
+        - webhook-sink.py
+        - audit-replay.sh
+
+    - name: Install the webhook sink service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/webhook-sink.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Test webhook receiver (molecule)
+          [Service]
+          ExecStart=/usr/bin/python3 /usr/local/bin/webhook-sink.py
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Start the webhook sink
+      ansible.builtin.systemd:
+        name: webhook-sink
+        state: started
+        enabled: true
+        daemon_reload: true

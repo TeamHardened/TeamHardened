@@ -298,7 +298,7 @@ pipelines:
     # =========================================================================
     # MOLECULE ROLE TESTS (from molecule.yml)
     #
-    # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker) against
+    # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker, webhook) against
     # Debian 13, Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker
     # containers with systemd.
     #
@@ -328,6 +328,10 @@ pipelines:
     #       published ports need a UFW route rule, blocked ports stay shut,
     #       containers reach only allowed egress ports, across UFW/Docker
     #       restarts and boot order.
+    #     - The webhook scenario converges logging, ids (fail2ban) and webhook
+    #       together and checks what two local webhook targets receive: real
+    #       fail2ban bans, audit records replayed through audisp-syslog (first
+    #       alert + one digest per admin), and the per-target alert_level.
     #
     # parallel: runs all roles simultaneously — equivalent to GitHub Actions'
     # strategy: matrix with fail-fast: false . Each parallel step gets its own
@@ -438,6 +442,20 @@ pipelines:
               - pip install -r ci/requirements.txt
               - ansible-galaxy collection install -r requirements.yml
               - ANSIBLE_FORCE_COLOR=1 molecule test -s docker
+
+        - step:
+            name: "Molecule: webhook"
+            image: python:3.14.8-slim
+            # Two light containers (syslog-ng, fail2ban, a Python HTTP sink).
+            caches:
+              - pip
+              - docker
+            services:
+              - docker
+            script:
+              - pip install -r ci/requirements.txt
+              - ansible-galaxy collection install -r requirements.yml
+              - ANSIBLE_FORCE_COLOR=1 molecule test -s webhook
 
   # ===========================================================================
   # BRANCH-SPECIFIC PIPELINES

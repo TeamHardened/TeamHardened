@@ -879,6 +879,8 @@ log_rotate_keep: 52 # 52 weekly rotations = 1 year (satisfies PCI-DSS 10.7)
 #   auth/authpriv = SSH, sudo, PAM | kern = iptables DROPs
 #   local6 = auditd via audisp-syslog | local4 = Samhain HIDS
 #   local5 = Suricata IDS alerts
+# /var/log/fail2ban.log (fail2ban never writes to syslog) is forwarded as
+# well, as facility auth, by its own log path in 50-remote.conf .
 syslog_remote_facilities: "auth,authpriv.*;kern.*;daemon.warn;daemon.err;local6.*;local4.*;local5.*"
 
 # Mutual TLS: this host presents a client certificate to the remote server.
@@ -897,8 +899,12 @@ syslog_queue_max_mb: 256 # Max queue size; oldest dropped when full
 
 webhook_timeout_seconds: 10 # Per-attempt HTTP POST timeout
 
-# Aggregation window for high-volume sources (fail2ban bans, UFW blocks).
-# Events within this window are consolidated into one notification.
+# Quiet period for high-volume sources: fail2ban bans (per jail), UFW egress
+# blocks, Suricata alerts, and the commands each admin runs as root. Events
+# are collected until none has arrived for this many seconds, then sent as
+# one notification. For privileged commands the first one of a burst is sent
+# at once and the rest follow as one digest (roles/webhook/README.md).
+# Longer = fewer messages, later digests; shorter = more messages.
 webhook_grouping_window_seconds: 120
 
 # =============================================================================

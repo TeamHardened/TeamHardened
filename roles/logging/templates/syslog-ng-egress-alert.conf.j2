@@ -6,8 +6,9 @@
 # /var/log/ufw-egress-block.log. A daily systemd timer (ufw-egress-alert.sh)
 # emails a digest of new entries to {{ alert_email }}.
 #
-# Webhook delivery of individual events is handled separately by the webhook
-# role's 90-webhook.conf (filter f_webhook_ufw_egress_block).
+# Webhook delivery is handled separately by the webhook role's
+# 90-webhook.conf (filter f_webhook_ufw_egress: host blocks, one summary per
+# grouping window).
 #
 # Only active when egress_filtering_enabled: true. When the UFW outbound
 # policy is allow-all, no [UFW BLOCK] egress events are generated.

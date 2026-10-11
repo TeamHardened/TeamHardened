@@ -1,0 +1,255 @@
+---
+# =============================================================================
+# molecule/webhook/verify.yml — what each webhook target receives
+#
+# Two targets point at the local sink (prepare.yml): "all" (generic JSON, no
+# alert_level) and "warn" (Slack JSON, alert_level: warning). The test
+# raises real fail2ban bans, replays audit records through the real
+# audisp-syslog plugin, logs a crit and an info scan line, and then checks
+# both sinks:
+#   all  — pam-generic ban at once; one sshd ban summary with both
+#          addresses; one "Privileged command" alert per admin; ONE digest
+#          for alice (4 commands, 3 programs) and none for bob (single
+#          command); the identity change; both scan lines
+#   warn — only the warning-and-above alerts: pam-generic ban, identity
+#          change, crit scan line — no privileged-commands messages, no sshd
+#          summary, no info line
+# Then: fail2ban's log is rotated the way logrotate does it in production and
+# a new ban must still arrive; and `syslog-ng --check-startup` must pass
+# without the webhook drop-in and without the fail2ban log. Finally an
+# unknown alert_level must stop the webhook role with a clear message.
+# =============================================================================
+
+- name: Verify — webhook alert routing
+  hosts: all
+  become: true
+  vars:
+    window: 10 # webhook_grouping_window_seconds in converge.yml
+    sink: /var/lib/webhook-sink
+  tasks:
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Assert syslog-ng, fail2ban and the sink are running
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['syslog-ng.service'].state == 'running'
+          - ansible_facts.services['fail2ban.service'].state == 'running'
+          - ansible_facts.services['webhook-sink.service'].state == 'running'
+        fail_msg: >-
+          A service is not running. Check `journalctl -u syslog-ng`,
+          `journalctl -u fail2ban` or `journalctl -u webhook-sink` in the
+          container (molecule login --host {{ inventory_hostname }}).
+
+    - name: Check the complete syslog-ng configuration
+      ansible.builtin.command: syslog-ng --check-startup
+      changed_when: false
+
+    # Re-runnable: a ban of an address that is already banned logs
+    # "already banned", not "Ban".
+    - name: Lift bans left by an earlier verify run
+      ansible.builtin.command: fail2ban-client unban --all
+      changed_when: true
+
+    # Let groups opened by converge or an earlier run close (each can take up
+    # to two windows), then start from empty sink logs.
+    - name: Wait for open alert groups to close
+      ansible.builtin.pause:
+        seconds: "{{ window * 2 + 3 }}"
+
+    - name: Empty the sink logs
+      ansible.builtin.file:
+        path: "{{ sink }}/{{ item }}.log"
+        state: absent
+      loop: [all, warn]
+
+    # --- Trigger ----------------------------------------------------------------
+
+    - name: Ban two addresses in the sshd jail and one in pam-generic
+      ansible.builtin.command: "fail2ban-client set {{ item.jail }} banip {{ item.ip }}"
+      loop:
+        - { jail: sshd, ip: 192.0.2.7 }
+        - { jail: sshd, ip: 192.0.2.8 }
+        - { jail: pam-generic, ip: 192.0.2.9 }
+      changed_when: true
+
+    # alice: four commands, three different programs (one burst);
+    # bob: one command. Plus one account change (key identity).
+    - name: Replay audit records through the audisp-syslog plugin
+      ansible.builtin.command: "/usr/local/bin/audit-replay.sh {{ item }}"
+      loop:
+        - privileged-commands 1000 alice /usr/bin/apt
+        - privileged-commands 1000 alice /usr/bin/dpkg
+        - privileged-commands 1000 alice /usr/bin/dpkg
+        - privileged-commands 1000 alice /usr/bin/systemctl
+        - privileged-commands 1001 bob /usr/bin/vim
+        - identity 1000 alice /usr/sbin/useradd
+      changed_when: true
+
+    - name: Log a critical scan finding and an informational package notice
+      ansible.builtin.command: "logger -p {{ item.pri }} -t {{ item.tag }} '{{ item.msg }}'"
+      loop:
+        - { pri: daemon.crit, tag: security-scan, msg: "molecule: critical scan finding" }
+        - { pri: daemon.info, tag: vendor-package-update, msg: "molecule: informational package notice" }
+      changed_when: true
+
+    # --- Collect ----------------------------------------------------------------
+
+    - name: Wait for alice's digest and the sshd ban summary
+      ansible.builtin.shell: >
+        grep -c 'Privileged commands digest: alice' {{ sink }}/all.log &&
+        grep -c 'fail2ban-aggregate' {{ sink }}/all.log
+      register: collected
+      until: collected.rc == 0
+      retries: 20
+      delay: 3
+      changed_when: false
+
+    # Anything still to come (a wrong second digest, bob's digest) would
+    # arrive within another window.
+    - name: Wait one more grouping window
+      ansible.builtin.pause:
+        seconds: "{{ window + 5 }}"
+
+    - name: Read what each target received
+      ansible.builtin.slurp:
+        src: "{{ sink }}/{{ item }}.log"
+      loop: [all, warn]
+      register: received
+
+    - name: Parse the received payloads
+      ansible.builtin.set_fact:
+        all_msgs: "{{ received.results[0].content | b64decode | trim | split('\n') | map('from_json') | map(attribute='message') | list }}"
+        all_levels: "{{ received.results[0].content | b64decode | trim | split('\n') | map('from_json') | items2dict(key_name='message', value_name='level') }}"
+        warn_msgs: "{{ received.results[1].content | b64decode | trim | split('\n') | map('from_json') | map(attribute='text') | list }}"
+
+    - name: Show what each target received
+      ansible.builtin.debug:
+        msg:
+          all: "{{ all_msgs }}"
+          warn: "{{ warn_msgs }}"
+
+    - name: Assert the "all" target received every alert, digested
+      vars:
+        alice_first: "{{ all_msgs | select('search', '^Privileged command: alice') | list }}"
+        bob_first: "{{ all_msgs | select('search', '^Privileged command: bob') | list }}"
+        alice_digest: "{{ all_msgs | select('search', '^Privileged commands digest: alice') | list }}"
+        bob_digest: "{{ all_msgs | select('search', '^Privileged commands digest: bob') | list }}"
+        sshd_summary: "{{ all_msgs | select('search', 'fail2ban ban\\(s\\) in jail \\[sshd\\]') | list }}"
+        pam_ban: "{{ all_msgs | select('search', 'banned 192\\.0\\.2\\.9 \\(jail pam-generic') | list }}"
+      ansible.builtin.assert:
+        that:
+          - alice_first | length == 1
+          - "'/usr/bin/apt' in alice_first[0]"
+          - bob_first | length == 1
+          - alice_digest | length == 1
+          - "'ran 4 command(s)' in alice_digest[0]"
+          - "'3 program(s)' in alice_digest[0]"
+          - "'/usr/bin/dpkg x2' in alice_digest[0]"
+          - bob_digest | length == 0
+          - sshd_summary | length == 1
+          - "sshd_summary[0] is search('^2 fail2ban ban')"
+          - "'192.0.2.7' in sshd_summary[0] and '192.0.2.8' in sshd_summary[0]"
+          - pam_ban | length == 1
+          - all_msgs | select('search', 'key=\"identity\"') | list | length == 1
+          - all_msgs | select('search', 'critical scan finding') | list | length == 1
+          - all_msgs | select('search', 'informational package notice') | list | length == 1
+          - all_levels[alice_first[0]] == 'notice'
+          - all_levels[pam_ban[0]] == 'warning'
+        fail_msg: "Unexpected alerts on the 'all' target — see the previous task's output."
+
+    - name: Assert the "warn" target received only warning-and-above alerts
+      ansible.builtin.assert:
+        that:
+          - warn_msgs | select('search', 'banned 192\\.0\\.2\\.9 \\(jail pam-generic') | list | length == 1
+          - warn_msgs | select('search', 'key=\"identity\"') | list | length == 1
+          - warn_msgs | select('search', 'critical scan finding') | list | length == 1
+          - warn_msgs | select('search', 'Privileged command') | list | length == 0
+          - warn_msgs | select('search', 'fail2ban ban\\(s\\)') | list | length == 0
+          - warn_msgs | select('search', 'informational package notice') | list | length == 0
+          - warn_msgs | length == 3
+          - warn_msgs | reject('search', '^\\[' ~ inventory_hostname ~ '\\.molecule\\.test\\] ') | list | length == 0
+        fail_msg: "Unexpected alerts on the 'warn' target — see the 'Show what each target received' output."
+
+    # --- Log rotation -----------------------------------------------------------
+
+    # The ids role's logrotate stanza renames the log and runs
+    # `fail2ban-client flushlogs`; syslog-ng must follow fail2ban to the new
+    # file.
+    - name: Rotate the fail2ban log as logrotate does in production
+      ansible.builtin.command: logrotate -f /etc/logrotate.d/fail2ban
+      changed_when: true
+
+    - name: Ban an address after the rotation
+      ansible.builtin.command: fail2ban-client set sshd banip 192.0.2.11
+      changed_when: true
+
+    - name: Wait for the ban from the new log file
+      ansible.builtin.command: grep -c '192.0.2.11' {{ sink }}/all.log
+      register: after_rotation
+      until: after_rotation.rc == 0
+      retries: 15
+      delay: 3
+      changed_when: false
+
+    - name: Check fail2ban wrote that ban to a new file
+      ansible.builtin.command: grep -c 'Ban 192.0.2.11' /var/log/fail2ban.log
+      changed_when: false
+
+    # --- Configuration combinations --------------------------------------------
+
+    - name: Check the configuration without the webhook drop-in and without the fail2ban log
+      ansible.builtin.shell: |
+        set -e
+        trap 'mv /root/90-webhook.conf.verify /etc/syslog-ng/conf.d/90-webhook.conf 2>/dev/null || true
+              mv /var/log/fail2ban.log.verify /var/log/fail2ban.log 2>/dev/null || true' EXIT
+        mv /etc/syslog-ng/conf.d/90-webhook.conf /root/90-webhook.conf.verify
+        syslog-ng --check-startup                       # webhook off, fail2ban log present
+        mv /var/log/fail2ban.log /var/log/fail2ban.log.verify
+        syslog-ng --check-startup                       # webhook off, no fail2ban log
+        mv /root/90-webhook.conf.verify /etc/syslog-ng/conf.d/90-webhook.conf
+        syslog-ng --check-startup                       # webhook on, no fail2ban log
+      changed_when: false
+
+    - name: Lift the test bans
+      ansible.builtin.command: fail2ban-client unban --all
+      changed_when: true
+
+- name: Verify — an unknown alert_level stops the webhook role
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  tasks:
+    - name: Run the webhook role with alert_level "security"
+      block:
+        - name: Include the webhook role
+          ansible.builtin.include_role:
+            name: webhook
+          vars:
+            server_hostname: "{{ inventory_hostname }}.molecule.test"
+            webhook_targets:
+              - name: bad
+                url: "http://127.0.0.1:8081/bad"
+                type: generic
+                alert_level: security
+
+        - name: Fail — the role accepted an unknown alert_level
+          ansible.builtin.fail:
+            msg: The webhook role did not reject alert_level "security".
+
+      rescue:
+        # A failed loop item reports "One or more items failed"; the
+        # assert's own message is in the item results.
+        - name: Assert the run stopped at the alert_level check with a useful message
+          vars:
+            failure_text: >-
+              {{ ansible_failed_result.msg | default('') }}
+              {{ ansible_failed_result.results | default([]) | map(attribute='msg', default='') | join(' ') }}
+          ansible.builtin.assert:
+            that:
+              - "'Allowed values' in failure_text"
+              - "'security' in failure_text"
+            fail_msg: "Unexpected failure: {{ failure_text }}"

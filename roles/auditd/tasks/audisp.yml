@@ -32,9 +32,11 @@
 
 # The audisp-syslog plugin configuration file tells audispd:
 #   active = yes    — this plugin is enabled and will receive records
-#   path = syslog   — use the built-in syslog plugin (not a binary path)
-#   type = builtin  — syslog is a built-in dispatcher, not an external binary
-#   args = LOG_LOCAL6 — write audit records to syslog facility local6
+#   path = /sbin/audisp-syslog — the syslog plugin program (audit 3.0+ has
+#                     no built-in syslog plugin; the old "path = syslog" form
+#                     was rejected and nothing reached syslog)
+#   type = always   — start it with auditd and restart it if it exits
+#   args = LOG_INFO LOG_LOCAL6 — write audit records as local6.info
 #   format = string — send records as human-readable strings (not binary)
 #
 # Mode 0640: only root can write; root and (implicitly) the audit daemon can

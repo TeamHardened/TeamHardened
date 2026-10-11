@@ -114,6 +114,8 @@ destination d_remote_syslog {
 #   local4         — Samhain host integrity events (ids role; all of local4 is forwarded — the severity threshold is set in samhainrc).
 #   local5         — Suricata network IDS alerts (ids role, one JSON line
 #                    per alert; only present when suricata_enabled).
+# fail2ban's own log file is forwarded by a separate log path (below), since
+# it is read from a file rather than from the system log.
 # Keep syslog_remote_facilities in group_vars/all/advanced.yml in step.
 # =============================================================================
 
@@ -137,5 +139,18 @@ log {
     # flow-control: if the remote destination falls behind (network outage,
     # disk queue filling), syslog-ng applies back-pressure to the source
     # rather than silently dropping messages.
+    flags(flow-control);
+};
+
+# fail2ban bans and unbans (/var/log/fail2ban.log via s_fail2ban, defined in
+# syslog-ng.conf). fail2ban never writes to syslog, so without this path the
+# collector would have no record of which addresses were blocked and when.
+# Every line is forwarded (facility auth): the per-attempt "Found" lines are
+# the evidence behind each ban. The first time this runs on a host with an
+# existing log, the collector receives the ban history once, each line with
+# its original time.
+log {
+    source(s_fail2ban);
+    destination(d_remote_syslog);
     flags(flow-control);
 };

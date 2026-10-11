@@ -1,5 +1,7 @@
 ---
 # OS-specific variables for the webhook role on RHEL, Rocky Linux, AlmaLinux.
-# syslog-ng is the system syslog daemon (installed and managed by the logging role).
-# It comes from EPEL, which is already enabled by the firewall role.
-webhook_syslog_ng_package: syslog-ng
+# syslog-ng is the system syslog daemon (installed and managed by the logging
+# role, from EPEL, which the firewall role enables). EPEL ships the http()
+# destination as a separate subpackage; without it syslog-ng rejects the
+# webhook configuration ("unknown destination plugin http").
+webhook_syslog_ng_http_package: syslog-ng-http

@@ -1,0 +1,55 @@
+---
+# =============================================================================
+# molecule/webhook/converge.yml — logging + ids (fail2ban) + webhook
+#
+# The real group_vars/all/*.yml files are loaded; only what the test needs is
+# overridden (as role parameters, which take precedence over vars_files):
+#   webhook_targets — two targets on the local sink (prepare.yml):
+#       "all"  generic payload, no alert_level → every alert
+#       "warn" slack payload, alert_level: warning
+#   webhook_grouping_window_seconds: 10 — short, so verify does not wait
+#       two minutes for each ban summary and digest
+#   suricata/samhain off — this scenario is about the alert plumbing; the
+#       ids scenario covers them
+#   alert_email etc. — playbook.yml derives these from admin_users in
+#       pre_tasks, which molecule does not run
+# Roles run in playbook order: logging → webhook → ids.
+# =============================================================================
+
+- name: Converge — logging, webhook and ids roles
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  vars:
+    test_vars: &test_vars
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      from_email: alerts@molecule.test
+      alert_email: ops@molecule.test
+      alert_email_subject_prefix: "[MOLECULE]"
+      syslog_remote_host: ""
+      egress_filtering_enabled: false
+      webhook_enabled: true
+      webhook_grouping_window_seconds: 10
+      webhook_targets:
+        - name: all
+          url: "http://127.0.0.1:8081/all"
+          type: generic
+        - name: warn
+          url: "http://127.0.0.1:8081/warn"
+          type: slack
+          alert_level: warning
+      ids_enabled: true
+      fail2ban_enabled: true
+      suricata_enabled: false
+      samhain_enabled: false
+
+  roles:
+    - role: logging
+      vars: *test_vars
+    - role: webhook
+      vars: *test_vars
+    - role: ids
+      vars: *test_vars

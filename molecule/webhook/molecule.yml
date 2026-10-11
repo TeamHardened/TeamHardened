@@ -1,0 +1,69 @@
+---
+# =============================================================================
+# molecule/webhook/molecule.yml — security alerts to chat webhooks
+#
+# Converges the logging, ids (fail2ban only) and webhook roles together on
+# Debian 13 and Rocky Linux 10 — the inter-role alert plumbing:
+#   fail2ban → /var/log/fail2ban.log → syslog-ng s_fail2ban (logging role)
+#   auditd's audisp-syslog plugin → syslog local6 → syslog-ng s_system
+#   → 90-webhook.conf (webhook role) → two webhook targets
+# The targets are a local HTTP sink (files/webhook-sink.py) recording every
+# POST, one target with the default alert_level (everything) and one with
+# alert_level: warning. verify.yml raises a real fail2ban ban, replays audit
+# records through the real audisp-syslog plugin (auditd itself cannot run in
+# a container) and checks what each target received: immediate alerts, the
+# privileged-commands first alert + digest, ban summaries, the per-target
+# severity threshold, and that a rotated fail2ban log is still followed.
+#
+# privileged: true + a private cgroup namespace let systemd run as PID 1
+# (see molecule/ssh/molecule.yml for the recipe). Two containers keep the
+# scenario light; openSUSE Leap 16 has no public systemd test image.
+#
+# Run from the project root:
+#   molecule test -s webhook
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  - name: webhook-debian13
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
+
+  - name: webhook-rockylinux10
+    image: "geerlingguy/docker-rockylinux10-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /usr/lib/systemd/systemd'
+
+provisioner:
+  name: ansible
+  inventory:
+    # Connect as root inside the test containers (the images have no
+    # `ansible` account; see molecule/ssh/molecule.yml).
+    group_vars:
+      all:
+        ansible_user: root
+    host_vars:
+      webhook-debian13:
+        ansible_python_interpreter: /usr/bin/python3
+      webhook-rockylinux10:
+        ansible_python_interpreter: /usr/bin/python3
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+    # A top-level fact variable (ansible_os_family) fails the scenario
+    # instead of breaking in ansible-core 2.24 (see molecule/ssh).
+    ANSIBLE_INJECT_FACT_VARS: "False"
+
+verifier:
+  name: ansible

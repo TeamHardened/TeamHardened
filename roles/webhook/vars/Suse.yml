@@ -1,4 +1,6 @@
 ---
 # OS-specific variables for the webhook role on openSUSE Leap.
-# syslog-ng is the system syslog daemon and is pre-installed on openSUSE.
-webhook_syslog_ng_package: syslog-ng
+# syslog-ng is the system syslog daemon (pre-installed on openSUSE, managed by
+# the logging role). The http() destination is a separate subpackage; without
+# it syslog-ng rejects the webhook configuration.
+webhook_syslog_ng_http_package: syslog-ng-http

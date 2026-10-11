@@ -36,30 +36,38 @@ active = yes
 # into the audit stream — not applicable here.
 direction = out
 
-# path = syslog tells audispd to use the built-in syslog forwarding plugin
-# rather than an external binary. The syslog plugin calls the standard
-# syslog() C library function, which places records on the local syslog
-# socket (/dev/log) where syslog-ng picks them up.
+# path = /sbin/audisp-syslog — the syslog plugin is a separate program that
+# auditd's dispatcher starts and feeds every audit record on its stdin; it
+# hands each record to the system logger (/dev/log), where syslog-ng picks it
+# up. /sbin is where every supported distribution's audit package installs it
+# (on usr-merged systems /sbin is a link to /usr/sbin).
 #
-# On some distributions (RHEL 7, older Ubuntu) this was a path to a binary
-# (e.g., /sbin/audispd-zos-remote). On modern systems (auditd >= 3.0),
-# "syslog" is a built-in keyword.
-path = syslog
+# Earlier versions of this file used the audit 2.x form "path = syslog" with
+# "type = builtin". Since audit 3.0 the dispatcher has no built-in syslog
+# plugin: it rejects that path ("The directory name: . is too short") and
+# skips the plugin, so NO audit record reached syslog — the remote collector
+# and the webhook alerts silently received nothing from auditd.
+path = /sbin/audisp-syslog
 
-# type = builtin tells audispd that "syslog" above refers to a built-in
-# plugin, not an executable path. This is required for auditd >= 3.0.
-type = builtin
+# type = always — the dispatcher starts the plugin with auditd and restarts
+# it if it exits (up to max_restarts in auditd.conf).
+type = always
 
-# args = LOG_LOCAL6 passes the syslog facility to the built-in plugin.
-# LOG_LOCAL6 is facility 22 in the syslog priority numbering. The local0–7
-# facilities are reserved for site-local use; local6 is the conventional
-# choice for auditd because:
+# args — the syslog priority and facility the plugin logs with:
+#   LOG_INFO   — severity "info" for every record. Audit records carry no
+#                severity of their own; the webhook role assigns one per
+#                audit key when it forwards an event.
+#   LOG_LOCAL6 — facility local6. The local0–local7 facilities are reserved
+#                for site-local use; local6 is the conventional choice for
+#                auditd because:
 #   - It is distinct from auth (facility 4) and authpriv (facility 10),
 #     keeping audit records in a separate stream from SSH/PAM login events
 #   - The logging role's syslog-ng-remote.conf.j2 explicitly includes local6
 #     in the facilities forwarded to the remote server
 #   - Most SIEM tools recognise local6 as the auditd facility
-args = LOG_LOCAL6
+# The plugin logs as program "audispd"; each audit record (SYSCALL, EXECVE,
+# PATH, ...) becomes one syslog line, the same text as in audit.log.
+args = LOG_INFO LOG_LOCAL6
 
 # format = string sends records as human-readable text strings via syslog.
 # The alternative is "binary" which passes raw kernel audit records — only

@@ -116,7 +116,8 @@
 # Remote syslog integration note.
 # The logging role forwards these facilities to syslog_remote_host
 # (roles/logging/templates/syslog-ng-remote.conf.j2):
-#   fail2ban  → auth (via /var/log/auth.log / /var/log/secure)
+#   fail2ban  → auth (fail2ban writes only /var/log/fail2ban.log; the
+#               logging role's syslog-ng reads that file as s_fail2ban)
 #   Suricata  → local5 (one JSON line per alert, program "suricata")
 #   Samhain   → local4 (warn and above)
 # No additional syslog configuration is required when the logging role runs.

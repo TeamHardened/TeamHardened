@@ -22,6 +22,7 @@ flowchart TD
     B24 --> BAN
     BAN --> IPT["f2b-&lt;jail&gt; chain, first in INPUT<br/>(ahead of UFW): REJECT the IP"]
     BAN --> FL[("/var/log/fail2ban.log<br/>kept one year")]
+    FL -->|"syslog-ng file source s_fail2ban<br/>(logging role)"| SNG["remote collector (auth)<br/>webhook: pam-generic at once,<br/>other jails one summary per window"]
     BAN --> QF["mail-digest action appends to<br/>/var/spool/fail2ban-digest/"]
     QF --> T["fail2ban-digest.timer<br/>(every 15 min)"]
     T -->|"sendmail -t -i"| M["mail_relay: one digest email"]
@@ -61,12 +62,12 @@ Builds a cryptographic baseline of system binaries, libraries, boot files and se
 
 | Tool | Local log | Syslog (forwarded off-host by the `logging` role) | Email |
 |---|---|---|---|
-| fail2ban | `/var/log/fail2ban.log` | `auth` | digest every `fail2ban_digest_interval_minutes` |
+| fail2ban | `/var/log/fail2ban.log` | `auth`, program `fail2ban` — fail2ban writes only its own file; the logging role's syslog-ng reads it (source `s_fail2ban`) | digest every `fail2ban_digest_interval_minutes` |
 | Suricata | `/var/log/suricata/fast.log`, `eve.json` | `local5`, program `suricata`, one JSON line per alert | digest of priority 1–`suricata_email_max_priority` every `suricata_digest_interval_minutes` |
 | Suricata rule updates | journal of `suricata-rules-update` | `daemon` (`err` on failure) | on failure |
 | Samhain | `/var/log/samhain/samhain.log` (signed) | `local4` (warn and above) | digest of severity ≥ `samhain_email_severity` every `samhain_digest_interval_minutes` |
 
-All email goes through `/usr/sbin/sendmail -t -i` to the [mail_relay](../mail_relay/README.md) role's Postfix. The webhook role (when enabled) sends one aggregated chat notification per grouping window for Suricata alerts at the email priority threshold, and one per failed rule update.
+All email goes through `/usr/sbin/sendmail -t -i` to the [mail_relay](../mail_relay/README.md) role's Postfix. The webhook role (when enabled) sends one aggregated chat notification per grouping window for Suricata alerts at the email priority threshold, and one per failed rule update. For fail2ban it sends `pam-generic` bans at once and one summary per jail and grouping window for every other jail.
 
 **Why digests:** a single scan can trigger hundreds of IDS alerts per minute. One email per alert would bury the inbox and can exhaust the relay provider's sending quota, after which *every* alert from this host is lost. Each digest script remembers the byte position in the log it last reported (an inode + offset state file under `/var/lib/*-digest/`), so every event is mailed exactly once — also across log rotation — and a failed send is retried on the next run.
 

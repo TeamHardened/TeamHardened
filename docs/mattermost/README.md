@@ -25,7 +25,7 @@ webhook_targets:
   - name: "Mattermost #security-alerts"
     url: "{{ vault_webhook_url_mattermost }}"
     type: mattermost
-    alert_level: security
+    alert_level: all          # or warning / critical — see roles/webhook/README.md
 ```
 
 `vault_webhook_url_mattermost` is set in `vault/secrets.yml` — you generate

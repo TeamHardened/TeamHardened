@@ -584,16 +584,36 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
 
 Open (found during this pass — trade-offs, not fixed):
 
-- **webhook — fail2ban filters never fire.** `jail.local` sets `logtarget = /var/log/fail2ban.log`,
-  so bans never reach syslog/journal (checked: a manual `banip` on Debian 13 lands in the file,
-  0 journal lines), and `f_webhook_fail2ban_*` match on `PROGRAM` fail2ban. Options: add a
-  syslog-ng `file("/var/log/fail2ban.log")` source in the webhook drop-in, or switch fail2ban to
-  `SYSTEMD-JOURNAL` and keep the file via syslog-ng. Email digests are unaffected.
-- **webhook — `key="privileged"` matches no audit rule** (the rule key is `privileged-commands`).
-  Fixing the name would post every SUID/sudo run by an admin to chat; decide whether that is
-  wanted before changing it.
-- **webhook — per-target `alert_level` is not implemented** (now documented as such in the
-  webhook README and features.yml).
+- ✅ ~~**webhook — fail2ban filters never fire.**~~ — the logging role's `syslog-ng.conf` now
+  defines `s_fail2ban`, a file source following `/var/log/fail2ban.log` (program `fail2ban`,
+  facility `auth`, fail2ban's level as severity, line time via date-parser, rotation followed
+  after `flushlogs`). Defined unconditionally so 90-webhook/50-remote never reference a missing
+  source whatever `fail2ban_enabled` is; `--check-startup` checked with webhook on/off × log
+  present/absent. Forwarded to the remote collector too. The webhook alerts `pam-generic` bans at
+  once and summarises every other jail per window; only `Ban <ip>` lines (not "Restore Ban") and
+  only lines < 10 min old (first read of an existing file starts at the top). fail2ban's own log
+  and logrotate are unchanged. Found while fixing: the old 90-webhook.conf did not load at all
+  with any target (`$(extract-content)` is no syslog-ng template function), Slack/Discord bodies
+  posted only `[host]` (unquoted `--pair`), the http() module package was never installed
+  (Rocky/Leap ship it separately), and the auditd plugin config (`path = syslog`,
+  `type = builtin`) was rejected by audit 4 so no audit record reached syslog at all — all fixed.
+- ✅ ~~**webhook — `key="privileged"` matches no audit rule**~~ — decision: forward
+  `privileged-commands` for everyone, digested. Per admin (auid) and host, a patterndb rule
+  (`/etc/syslog-ng/webhook-privileged-commands.pdb`) posts the first command at once; two
+  grouping-by stages count the burst per program, then per admin, and post one digest (total,
+  distinct programs with counts, max 15) after `webhook_grouping_window_seconds` without a new
+  command; no digest for a single command. Fields come from `linux-audit-parser` (decodes hex
+  `comm`). Other keys cross-checked against audit.rules.j2: all exist; `useradd`/`userdel`/
+  `usermod` are shadowed by the earlier `privileged-commands`/`root-commands` exec rules when run
+  with sudo (documented in the filter; the account change still alerts via `identity`). Also
+  fixed the grouping-by off-by-one (the aggregate counts its own synthetic copy of the last
+  message) in the existing fail2ban/UFW/Suricata summaries.
+- ✅ ~~**webhook — per-target `alert_level` is not implemented**~~ — implemented as a syslog
+  severity threshold per target (`critical`/`error`/`warning`/`notice`/`info`/`all`, default
+  `all` = previous behaviour), asserted in the webhook role. Each route sets a severity
+  (auditd changes/pam-generic/UFW/Suricata warning; privileged-commands and sshd summaries
+  notice; scans keep crit). Covered by the new `molecule/webhook` scenario (Debian 13, Rocky 10;
+  Leap 16 run by hand), added to all CI matrices.
 - **backup — `vault_backup_sftp_key` is not deployed** by any role; docs/sftp-backup asks users
   to keep it in the vault and install it by hand (documented in secrets.yml.example).
 
@@ -626,7 +646,8 @@ GitHub renders ```mermaid``` blocks natively. All added ones were rendered with 
   `knockd` (same UFW machinery as the passing firewall scenario).
 - **Combined `hardening` scenario:** auditd (`augenrules --check`) + logging + ids (fail2ban) +
   mail_relay + webhook converged together — exercises the inter-role alert plumbing and would have
-  caught the `logging_enabled: false` end_host bug.
+  caught the `logging_enabled: false` end_host bug. *Partly done:* `molecule/webhook` converges
+  logging + ids (fail2ban) + webhook; auditd and mail_relay are still missing from it.
 - **Smoke-test only in containers** (render + config-validate; no live service): falco, wazuh_agent,
   tailscale/cloudflared/wireguard, docker/bunkerweb (DinD), gui.
 - **Cheap repo-level CI checks** (add alongside the existing conflict-check):

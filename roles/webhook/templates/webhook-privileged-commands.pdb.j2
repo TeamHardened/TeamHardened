@@ -1,0 +1,49 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!--
+  Managed by Ansible — do not edit manually.
+  Role: webhook | Template: webhook-privileged-commands.pdb.j2
+  Deployed to: /etc/syslog-ng/webhook-privileged-commands.pdb
+  Used by: parser p_webhook_privileged_first in /etc/syslog-ng/conf.d/90-webhook.conf
+
+  syslog-ng pattern database (patterndb) that turns the first command an
+  admin runs as root into an immediate webhook alert. Every audit SYSCALL
+  record with key "privileged-commands" reaches this rule (the 90-webhook
+  filter selects them and parses their fields into ${.audit.*}).
+
+  The rule keeps a "context" per admin (context-id: audit UID, scope: host).
+  A context stays open until no command from that admin has arrived for
+  context-timeout seconds (webhook_grouping_window_seconds). The action
+  fires only when a message OPENS a context ($(context-length) is 1) — the
+  first command after a quiet period. The rest of the burst is counted by the
+  digest parsers in 90-webhook.conf, so the chat sees one alert and one digest
+  instead of one message per command.
+
+  Why a pattern database: grouping-by() (used for the digest) can only emit
+  a message when a group closes; reacting to the message that OPENS a group
+  needs patterndb's per-message actions.
+-->
+<patterndb version='6' pub_date='2026-10-10'>
+  <ruleset name='webhook-privileged-commands' id='5f0c7d3e-9a41-4b8e-a6d2-3c1f0e9b7a52'>
+    <!-- The audisp-syslog plugin logs as program "audispd". -->
+    <pattern>audispd</pattern>
+    <rules>
+      <rule provider='host-playbook-webhook' id='b3e81a64-2d7f-4c90-8f15-6a9d4e2c1b07' class='system'
+            context-scope='host' context-id='${.audit.auid}' context-timeout='{{ webhook_grouping_window_seconds | int }}'>
+        <patterns>
+          <pattern>@ANYSTRING::@</pattern>
+        </patterns>
+        <actions>
+          <action trigger='match' condition='"$(+ $(context-length) 0)" == "1"'>
+            <message inherit-properties='TRUE'>
+              <values>
+                <value name='.webhook.kind'>privileged-first</value>
+                <value name='PROGRAM'>privileged-commands</value>
+                <value name='MESSAGE'>Privileged command: $(or ${.audit.AUID} ${.audit.auid}) (auid ${.audit.auid}) ran ${.privileged.program} as root (tty ${.audit.tty}). Further commands by this admin are summarised in one digest after {{ webhook_grouping_window_seconds | int }}s without a new one. Details: ausearch -k privileged-commands -ua ${.audit.auid} -i</value>
+              </values>
+            </message>
+          </action>
+        </actions>
+      </rule>
+    </rules>
+  </ruleset>
+</patterndb>

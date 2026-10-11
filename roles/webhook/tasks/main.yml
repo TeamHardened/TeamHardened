@@ -18,11 +18,48 @@
 #   connections, which is a webhook-specific capability.
 #
 # Prerequisites:
-#   - logging role must have run (syslog-ng installed, s_system defined)
+#   - logging role must have run (syslog-ng installed, s_system and
+#     s_fail2ban defined). After updating this playbook, run the logging
+#     role before a webhook-only run (--tags webhook), or the configuration
+#     check below reports "undefined source s_fail2ban".
 # =============================================================================
 
 - name: Load OS-family-specific variables
   ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
+
+# alert_level is a per-target severity threshold (see README "Severity
+# threshold per target"). A typo would otherwise silently send a target
+# everything or nothing, so reject unknown values before anything is
+# deployed. Earlier documentation showed "security", which was never
+# implemented — the message says what to use instead.
+- name: Validate alert_level of each webhook target
+  ansible.builtin.assert:
+    that:
+      - (item.alert_level | default('all')) in _webhook_alert_levels
+    fail_msg: >-
+      webhook_targets entry "{{ item.name | default('(unnamed)') }}" has
+      alert_level {{ item.alert_level | default('all') | to_json }}. Allowed values:
+      {{ _webhook_alert_levels | join(', ') }} — the target receives events
+      of that syslog severity and above; "all" (the default when alert_level
+      is omitted) sends every alert. The old example value "security" was
+      never implemented: use "all" for the same result, or "warning" to
+      leave out the routine notices (admin sudo digests, sshd ban
+      summaries).
+    quiet: true
+  loop: "{{ webhook_targets }}"
+  loop_control:
+    label: "{{ item.name | default('(unnamed)') }}"
+  vars:
+    _webhook_alert_levels: [critical, error, warning, notice, info, all]
+
+# syslog-ng's http() destination driver — the piece that POSTs to the
+# webhook URLs — is packaged separately from syslog-ng on every supported
+# distribution (see vars/). Earlier versions of this role never installed
+# it, so on Rocky/AlmaLinux and openSUSE the configuration check failed.
+- name: Install the syslog-ng HTTP destination module
+  ansible.builtin.package:
+    name: "{{ webhook_syslog_ng_http_package }}"
+    state: present
 
 # Ensure conf.d exists. The logging role creates it, but guard here in case
 # the webhook role runs without the logging role (e.g. --tags webhook only).
@@ -34,9 +71,22 @@
     group: root
     mode: "0755"
 
-# Deploy the webhook conf.d drop-in. References source s_system (defined in
-# syslog-ng.conf by the logging role) and configures http() destinations for
-# each entry in webhook_targets.
+# Pattern database for the "first privileged command" alert (see the
+# template's header). It lives outside conf.d/: syslog-ng would try to read
+# every file there as configuration. 0644: it holds no secret, only the
+# rule and the alert text.
+- name: Deploy the privileged-commands pattern database
+  ansible.builtin.template:
+    src: webhook-privileged-commands.pdb.j2
+    dest: /etc/syslog-ng/webhook-privileged-commands.pdb
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload syslog-ng
+
+# Deploy the webhook conf.d drop-in. References sources s_system and
+# s_fail2ban (defined in syslog-ng.conf by the logging role) and configures
+# http() destinations for each entry in webhook_targets.
 - name: Deploy syslog-ng webhook conf.d drop-in
   ansible.builtin.template:
     src: syslog-ng-webhook-confd.conf.j2

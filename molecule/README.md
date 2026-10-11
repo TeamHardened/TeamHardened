@@ -2,7 +2,7 @@
 
 Molecule is a testing framework for Ansible roles. It spins up throwaway machines, runs your role against them, checks that the role actually did what it was supposed to do, then tears everything down. The whole cycle takes a few minutes and leaves nothing behind.
 
-This project uses Molecule to test the `ssh`, `firewall`, `mail_relay`, `ids` and `gui` roles — the roles whose failures are most dangerous. A broken `ssh` role could deploy a configuration that looks valid but uses weak ciphers or leaves password authentication on. A broken `firewall` role could leave ports open that should be closed, or close the SSH port before your connection finishes. A broken `mail_relay` role would silently swallow every other role's security alerts, or open an SMTP port. A broken `ids` role leaves a host that looks monitored but detects nothing. A broken `gui` role could expose a remote desktop that accepts logins without network-level authentication, or leave its private key and stored credentials behind after the desktop is switched off. None of these failures causes a loud error; all would be silently wrong in production.
+This project uses Molecule to test the `ssh`, `firewall`, `mail_relay`, `ids`, `gui`, `docker` and `webhook` roles — the roles whose failures are most dangerous. A broken `ssh` role could deploy a configuration that looks valid but uses weak ciphers or leaves password authentication on. A broken `firewall` role could leave ports open that should be closed, or close the SSH port before your connection finishes. A broken `mail_relay` role would silently swallow every other role's security alerts, or open an SMTP port. A broken `ids` role leaves a host that looks monitored but detects nothing. A broken `gui` role could expose a remote desktop that accepts logins without network-level authentication, or leave its private key and stored credentials behind after the desktop is switched off. A broken `webhook` role posts nothing to chat, or floods it, while email keeps working and nobody notices the gap. None of these failures causes a loud error; all would be silently wrong in production.
 
 ---
 
@@ -29,7 +29,7 @@ dependency → create → converge → verify → destroy
 
 **dependency** — installs Ansible Galaxy collections listed in `requirements.yml`. In this project `community.general` and `ansible.posix` are needed because the roles use modules from them, like `community.general.ufw` in the firewall role; `community.docker` is needed by Molecule's own docker driver to start and connect to the test containers.
 
-**create** — starts the test machines. In this project that means launching Docker containers. Three containers start simultaneously, one per supported family that can be tested in Docker: Debian 13, Ubuntu 26.04 and Rocky Linux 10. (openSUSE Leap 16.0 is supported by the playbook but is not part of these scenarios. The `mail_relay` scenario adds a fourth container that acts as a test mail provider. The `gui` scenario uses only the Rocky Linux 10 container, the `docker` scenario only Debian 13 and Rocky Linux 10.) The containers use images built specifically for Ansible testing (`geerlingguy/docker-*-ansible`) that have Python and sudo pre-installed.
+**create** — starts the test machines. In this project that means launching Docker containers. Three containers start simultaneously, one per supported family that can be tested in Docker: Debian 13, Ubuntu 26.04 and Rocky Linux 10. (openSUSE Leap 16.0 is supported by the playbook but is not part of these scenarios. The `mail_relay` scenario adds a fourth container that acts as a test mail provider. The `gui` scenario uses only the Rocky Linux 10 container, the `docker` and `webhook` scenarios only Debian 13 and Rocky Linux 10.) The containers use images built specifically for Ansible testing (`geerlingguy/docker-*-ansible`) that have Python and sudo pre-installed.
 
 **converge** — runs the Ansible playbook defined in `converge.yml` against the containers. This is where the role being tested actually executes. The converge playbook is not identical to `playbook.yml` — it sets CI-safe variable values and only runs the roles needed for this test.
 
@@ -234,6 +234,21 @@ Runs Docker *inside* the Debian 13 and Rocky Linux 10 test containers ("Docker i
 
 Not covered: the `[UFW DOCKER BLOCK]` / `[UFW DOCKER EGRESS BLOCK]` log lines (the kernel does not log netfilter `LOG` rules from a container's network namespace by default) and openSUSE Leap 16 (no systemd test image; checked by hand with the same rendered block).
 
+### `molecule/webhook/` — alerts to chat webhooks (logging + ids + webhook roles)
+
+Converges the `logging`, `webhook` and `ids` roles (fail2ban only) in playbook order on Debian 13 and Rocky Linux 10, with two webhook targets on a local HTTP sink (`files/webhook-sink.py`, started by `prepare.yml`, records every POST): `all` (generic JSON, no `alert_level`) and `warn` (Slack JSON, `alert_level: warning`). `webhook_grouping_window_seconds` is 10 so the test does not wait minutes for summaries. auditd cannot run in a container (the kernel accepts its netlink socket only from the initial PID namespace), so `files/audit-replay.sh` plays auditd's part: it writes records in auditd's dispatcher format to the real `/sbin/audisp-syslog` plugin, which logs them exactly as on a real host.
+
+| Assertion | Why it matters |
+|---|---|
+| syslog-ng, fail2ban and the sink are running; `syslog-ng --check-startup` passes | The combined configuration (s_fail2ban, db-parser, grouping-by, http) loads |
+| `all` receives: the `pam-generic` ban at once; one sshd summary listing both banned addresses; one "Privileged command" alert each for alice and bob; exactly one digest for alice (4 commands, 3 programs, `/usr/bin/dpkg x2`) and none for bob; the `identity` audit event; a crit and an info scan line | Bans reach chat (fail2ban never writes to syslog); privileged commands are first-alert + digest, not one message each; counts are right |
+| `warn` receives only the `pam-generic` ban, the `identity` event and the crit line, each prefixed with the host name | `alert_level` filters per target; Slack payloads carry the message, not just the host name |
+| After `logrotate -f /etc/logrotate.d/fail2ban`, a new ban still arrives | syslog-ng follows fail2ban to the new file after `flushlogs` |
+| `--check-startup` passes without the webhook drop-in, without `/var/log/fail2ban.log`, and with the drop-in but no log | Every combination of webhook and fail2ban on/off loads |
+| The webhook role with `alert_level: security` stops at the validation task, naming the allowed values | A typo cannot silently send a target everything or nothing |
+
+Not covered: a real auditd (records are replayed through the real plugin instead) and openSUSE Leap 16 (no public systemd test image; the same prepare/converge/verify playbooks were run by hand against a local Leap 16 systemd container with `ansible-playbook -i <inventory> molecule/webhook/<playbook>.yml`).
+
 ---
 
 ## Running molecule
@@ -246,7 +261,7 @@ Always run Molecule from the project root and name the scenario with `-s` (short
 molecule test -s ssh
 ```
 
-The other scenarios are `firewall`, `mail_relay`, `ids`, `gui` and `docker`.
+The other scenarios are `firewall`, `mail_relay`, `ids`, `gui`, `docker` and `webhook`.
 
 **Step-by-step for debugging:**
 

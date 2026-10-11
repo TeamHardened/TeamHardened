@@ -88,7 +88,7 @@ docker_projects: []
 #     - name: "Mattermost #security-alerts"
 #       url: "{{ vault_webhook_url_mattermost }}"
 #       type: mattermost
-#       alert_level: security
+#       alert_level: all
 #
 # ---------------------------------------------------------------------------
 # MinIO — S3-compatible object storage as a Restic backup backend (AGPL-3.0)
@@ -370,10 +370,17 @@ syslog_remote_port: 6514 # RFC 5425 syslog-over-TLS port
 # simultaneously — enabling webhooks does not replace email.
 # Webhook URLs go in vault/secrets.yml as vault_webhook_url_*.
 #
-# Each entry: name, url, type (slack | discord | mattermost | generic).
-# alert_level (security | all) mirrors the per-admin email setting but is NOT
-# applied yet: every target receives the same security alerts (auditd keys,
-# scan findings, fail2ban, CrowdSec, Falco, Suricata, UFW egress blocks).
+# Each entry: name, url, type (slack | discord | mattermost | generic), and
+# optionally alert_level — the lowest syslog severity this target receives:
+#   critical — scan findings (rootkit/malware, CVE), Falco critical+
+#   error    — ... plus failed Suricata rule updates
+#   warning  — ... plus account/security-config changes (auditd),
+#              pam-generic bans, UFW egress blocks, Suricata, CrowdSec
+#   notice   — ... plus admins' commands as root (first one at once, then
+#              one digest per burst) and sshd ban summaries
+#   info | all (default) — everything
+# Other values stop the run. Sources: auditd keys, scan findings, fail2ban,
+# CrowdSec, Falco, Suricata, UFW egress blocks (roles/webhook/README.md).
 # Operational notices (upgrade reports, digests) go to email only.
 # -----------------------------------------------------------------------------
 webhook_enabled: false
@@ -382,18 +389,17 @@ webhook_targets: []
 # Proprietary SaaS options:
 # - name: "Slack #security-alerts"
 #   url: "{{ vault_webhook_url_slack }}"
-#   type: slack
-#   alert_level: security
+#   type: slack                            # alert_level omitted: everything
 # - name: "Discord #security"
 #   url: "{{ vault_webhook_url_discord }}"
 #   type: discord
-#   alert_level: all
+#   alert_level: warning                   # no routine notices (admin sudo digests, sshd bans)
 #
 # FOSS self-hosted alternatives:
 # - name: "Mattermost #security-alerts"   # Mattermost (AGPL) — self-hosted Slack alternative
 #   url: "{{ vault_webhook_url_mattermost }}"
 #   type: mattermost                       # uses Slack-compatible incoming webhook format
-#   alert_level: security
+#   alert_level: all
 #
 # Generic HTTP endpoint (any self-hosted receiver):
 # - name: "Internal SIEM"

@@ -10,6 +10,7 @@
 # Drop-in files loaded from /etc/syslog-ng/conf.d/:
 #   90-webhook.conf      — HTTP webhook delivery (webhook role, if enabled)
 #   50-remote.conf       — TLS remote forwarding (this role, if syslog_remote_host is set)
+#   70-egress-alert.conf — UFW egress block log (this role, if egress_filtering_enabled)
 
 @version: 3.38
 # scl.conf provides the system() source macro, which abstracts the platform-
@@ -76,6 +77,74 @@ options {
 source s_system {
     system();
     internal();
+};
+
+# =============================================================================
+# fail2ban ban log source
+#
+# fail2ban (ids role) writes bans to its own file, /var/log/fail2ban.log, and
+# never to syslog, so s_system above does not see them. Without this source a
+# ban would reach neither the webhook role's chat alerts nor the remote
+# collector (50-remote.conf) — only the local file and the email digest.
+#
+# Defined on every host, whether or not fail2ban is installed. The webhook
+# and remote drop-ins reference s_fail2ban, and roles run in the order
+# logging → webhook → ids: if this source existed only while fail2ban was
+# enabled, switching fail2ban off (or on) would leave one of those files
+# naming a source that no longer (or not yet) exists, and every
+# `syslog-ng --check-startup` would fail until all three roles had run again.
+# A file source on a missing file just waits for it to appear, and costs
+# nothing while it does.
+#
+# How lines are read:
+#   flags(no-parse)         — the lines are fail2ban's own format, not syslog,
+#                             so the whole line becomes the message text.
+#   program-override        — tag every line as program "fail2ban", the name
+#                             filters (webhook role) and collectors look for.
+#   default-facility(auth)  — bans are authentication events; the remote
+#                             collector files them with auth/authpriv.
+#   follow-freq(1)          — check for new lines every second.
+# The file source keeps its read position in syslog-ng's persist file, so a
+# restart neither skips nor repeats lines. Log rotation is followed too: the
+# fail2ban logrotate stanza (ids role) renames the file and then runs
+# `fail2ban-client flushlogs`; syslog-ng finishes the renamed file, sees that
+# a new file now has the name, and continues there.
+#
+# The first time syslog-ng sees an existing file it reads it from the start,
+# so the remote collector receives the ban history once. The date-parser
+# below keeps those lines at their original time, and the webhook drop-in
+# ignores lines older than a few minutes, so old bans are never posted as new.
+# =============================================================================
+
+source s_fail2ban {
+    channel {
+        source {
+            file("/var/log/fail2ban.log"
+                flags(no-parse)
+                program-override("fail2ban")
+                default-facility(auth)
+                default-severity(notice)
+                follow-freq(1)
+            );
+        };
+        # Example line:
+        #   2026-10-10 12:00:00,123 fail2ban.actions        [812]: NOTICE  [sshd] Ban 192.0.2.7
+        # Extracted into .fail2ban.time / .level / .jail / .event
+        # (jail is empty for server messages such as "Starting Fail2ban").
+        parser {
+            regexp-parser(
+                prefix(".fail2ban.")
+                patterns('^(?<time>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ fail2ban\.\S+\s+\[\d+\]: (?<level>[A-Z]+)\s+(?:\[(?<jail>[^\]]+)\]\s+)?(?<event>.*)$')
+            );
+            # fail2ban writes local time; use it as the event time.
+            date-parser(format("%Y-%m-%d %H:%M:%S") template("${.fail2ban.time}"));
+        };
+        # Carry fail2ban's own level over (NOTICE → notice, WARNING → warning,
+        # ERROR → err, CRITICAL → crit) so severity filters work as expected.
+        rewrite {
+            set-severity("${.fail2ban.level}");
+        };
+    };
 };
 
 # =============================================================================

@@ -19,10 +19,11 @@ flowchart TD
     AD --> LOG[("/var/log/audit/audit.log<br/>rotated by auditd itself<br/>(default 75 files x 50 MiB)")]
     LOG --> INV["ausearch -k key / aureport<br/>local investigation"]
     AD -->|"free space below auditd_space_left_mb"| MAIL["warning email via sendmail<br/>(mail_relay)"]
-    AD --> PLUG["built-in dispatcher<br/>syslog plugin, facility local6"]
+    AD --> PLUG["dispatcher → audisp-syslog plugin<br/>facility local6, program audispd"]
     PLUG --> SNG["syslog-ng (logging role)"]
     SNG -->|"syslog_remote_host set"| REM["Remote collector over TLS<br/>(survives local deletion)"]
     SNG -->|"webhook role: identity, sudoers, pam,<br/>sshd-config, kernel-module, user* keys"| WH["Chat webhook"]
+    SNG -->|"webhook role: privileged-commands<br/>first one per admin, then a digest"| WH
 ```
 
 Each rule carries a key (`-k identity`, `-k sudoers`, …); search by key with `sudo ausearch -k <key> -i` . The record also holds the admin's audit UID (`auid`), which `pam_loginuid` sets at SSH login and `sudo` does not change, so `root` actions stay attributable to a person.
@@ -144,8 +145,9 @@ sudo ausearch -i -ts recent
 sudo grep '' /etc/shadow
 sudo ausearch -k identity -ts recent
 
-# Check audisp-syslog is forwarding
-grep -i 'audit' /var/log/syslog | tail -5
+# Check audisp-syslog is forwarding (program "audispd", facility local6;
+# the general log is /var/log/syslog on Debian/Ubuntu, /var/log/messages elsewhere)
+sudo grep -h 'audispd' /var/log/syslog /var/log/messages 2>/dev/null | tail -5
 ```
 
 ## Security measures in detail
@@ -173,6 +175,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > Failed sudo attempts are as forensically useful as successes — they indicate someone tested their access or tried an unauthorized elevation. The audit rules watch the `sudo` and `su` binaries for execution (`-p x`) so every invocation is recorded at the kernel level, independent of syslog. Because auditd runs in the kernel and writes directly to `/var/log/audit/`, it cannot be silenced by a compromised syslog daemon.
 >
 > **Toggle:** `auditd_privilege_escalation_logging_enabled` (default `true`), gating the `execve()`-via-sudo (`privileged-commands`) syscall rule. Turning it off does not change who sudo permits to escalate — it only removes the record of what they ran afterward. A 🚨 DANGER warning is printed during the Ansible run if disabled.
+>
+> With the [webhook role](../webhook/README.md#privileged-commands-first-alert-then-a-digest) enabled, these records also reach chat: the first command an admin runs as root is posted at once, and everything that admin runs in the following minutes is summarised in one digest.
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 

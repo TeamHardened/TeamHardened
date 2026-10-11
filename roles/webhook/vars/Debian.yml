@@ -1,4 +1,7 @@
 ---
 # OS-specific variables for the webhook role on Debian and Ubuntu.
-# syslog-ng is the system syslog daemon (installed and managed by the logging role).
-webhook_syslog_ng_package: syslog-ng
+# syslog-ng is the system syslog daemon (installed and managed by the logging
+# role). Its http() destination is a separate module package, which the
+# syslog-ng metapackage only recommends — install it explicitly so it is
+# present even where APT does not install recommended packages.
+webhook_syslog_ng_http_package: syslog-ng-mod-http

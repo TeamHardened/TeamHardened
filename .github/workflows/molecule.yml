@@ -2,7 +2,7 @@
 # =============================================================================
 # molecule.yml — Molecule role testing on every PR and main push
 #
-# Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker) against Debian 13,
+# Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker, webhook) against Debian 13,
 # Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker containers with
 # systemd.
 #
@@ -29,6 +29,10 @@
 #       containers and proves UFW owns Docker's DOCKER-USER chain: published
 #       ports need a UFW route rule, blocked ports stay shut, containers reach
 #       only allowed egress ports, across UFW/Docker restarts and boot order.
+#     - The webhook scenario converges logging, ids (fail2ban) and webhook
+#       together and checks what two local webhook targets receive: real
+#       fail2ban bans, audit records replayed through audisp-syslog (first
+#       alert + one digest per admin), and the per-target alert_level.
 #
 # DOCKER IMAGES:
 #   geerlingguy/docker-*-ansible images are purpose-built for Ansible testing
@@ -65,7 +69,7 @@ jobs:
       # Run all matrix entries even if one fails — see all failures at once
       fail-fast: false
       matrix:
-        role: [ssh, firewall, mail_relay, ids, gui, docker]
+        role: [ssh, firewall, mail_relay, ids, gui, docker, webhook]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

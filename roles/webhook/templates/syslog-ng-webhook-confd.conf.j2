@@ -3,57 +3,106 @@
 # Deployed to: /etc/syslog-ng/conf.d/90-webhook.conf
 #
 # Extends the system syslog-ng daemon with HTTP webhook delivery.
-# References source s_system defined in /etc/syslog-ng/syslog-ng.conf
-# by the logging role — a standardised source name on all supported platforms.
+# Reads two sources defined in /etc/syslog-ng/syslog-ng.conf by the logging
+# role: s_system (the system log) and s_fail2ban (/var/log/fail2ban.log,
+# which fail2ban writes instead of syslog).
+#
+# How an event travels through this file:
+#
+#   s_system + s_fail2ban
+#     → one "channel" per kind of security event (below): a filter picks
+#       the event out, a parser may group a burst into one message, and a
+#       rewrite gives it the severity used for alert_level
+#     → one branch per webhook_targets entry: drops events below that
+#       target's alert_level, then POSTs the rest to the target's URL
 #
 # Alert routing tiers:
-#   Immediate webhook  — auditd key events, scan findings, CVE alerts,
-#                        pam-generic bans (local escalation, genuinely rare)
-#   Aggregated webhook — sshd/sshd-ddos bans, UFW egress blocks and Suricata
-#                        IDS alerts (priority 1–{{ suricata_email_max_priority | default(2) }}) are
-#                        grouped into one notification per
-#                        {{ webhook_grouping_window_seconds }}s window so that
-#                        bot surges produce one ping instead of dozens.
-#                        Nothing is dropped — all events appear in the aggregate.
-#   Email only         — all other sources (digests, low-urgency notices)
+#   Immediate        — auditd account/configuration changes, scan findings,
+#                      CVE alerts, CrowdSec digests, Falco alerts, and
+#                      pam-generic bans (local escalation, genuinely rare)
+#   First + digest   — commands admins run as root (audit key
+#                      privileged-commands): the first one per admin is
+#                      sent at once, the rest of that admin's burst follows
+#                      as ONE digest once they have been idle for
+#                      {{ webhook_grouping_window_seconds }}s
+#   Aggregated       — other fail2ban bans (sshd, sshd-ddos, ...), UFW
+#                      egress blocks and Suricata IDS alerts (priority
+#                      1–{{ suricata_email_max_priority | default(2) }}) are grouped into one notification per
+#                      {{ webhook_grouping_window_seconds }}s window, so that a bot surge produces one ping
+#                      instead of dozens. Nothing is dropped — every event is
+#                      counted in the aggregate.
+#   Email only       — all other sources (digests, low-urgency notices)
+#
+# Severity of what is sent (compared against each target's alert_level):
+#   critical — scan findings (security-scan, cve-scanner log daemon.crit),
+#              Falco alerts at critical and above
+#   error    — failed Suricata rule updates
+#   warning  — auditd account/configuration changes, pam-generic bans,
+#              UFW egress blocks, Suricata alerts, CrowdSec digests,
+#              Falco warnings
+#   notice   — privileged-commands alerts and digests, sshd/sshd-ddos
+#              (and other jail) ban aggregates
+# Events from vendor-package-update and Falco keep the severity their
+# program logged.
+
+{% set _webhook_window = webhook_grouping_window_seconds | int %}
+{% if webhook_targets | length > 0 %}
+# =============================================================================
+# Severity rewrites
+#
+# syslog severity is what each target's alert_level is compared against.
+# Several sources log every event at one fixed level (auditd: info, the
+# file-based fail2ban source: fail2ban's own level), so the webhook route
+# sets a level that reflects how urgent the alert is.
+# =============================================================================
+
+rewrite r_webhook_warning { set-severity("warning"); };
+rewrite r_webhook_notice  { set-severity("notice"); };
 
 # =============================================================================
-# Parsers — aggregate high-volume sources before delivery
+# Parsers — group bursts before delivery
 #
-# grouping-by() collects matching messages within a sliding time window and
-# emits a single combined message when the window closes. inject-mode(aggregate-
-# only) suppresses individual forwarding so each event appears exactly once —
-# in the aggregate — rather than being both forwarded individually AND in the
-# aggregate.
+# grouping-by() collects matching messages that share a key and emits a
+# single combined message when no new message has arrived for timeout()
+# seconds. inject-mode(aggregate-only) drops the individual messages, so each
+# event appears exactly once — in the aggregate.
 #
-# Available on syslog-ng 3.25+ (all supported target distributions carry
-# at least 3.35).
+# Counting quirk: while syslog-ng builds the aggregate, it temporarily adds
+# the new message (a copy of the last event) to the group, so
+# $(context-length) is one more than the number of events and
+# $(context-values ...) lists the last event twice. Every count below
+# subtracts that copy ($(- $(context-length) 1)), and every list drops it
+# ($(list-slice :-1 ...)).
+#
+# Numbers are compared as "$(+ <value> 0)": syslog-ng 4's type-aware
+# comparisons treat a plain "${value}" as text ("5" > "20" is true); the
+# arithmetic result is a number, so the comparison stays numeric whether
+# syslog-ng.conf's @version selects the old or the type-aware behaviour.
 # =============================================================================
 
-parser p_aggregate_fail2ban {
+# fail2ban bans except pam-generic, one notification per jail per window.
+# Lists up to 20 addresses; the rest are counted and are in
+# /var/log/fail2ban.log .
+parser p_webhook_fail2ban_aggregate {
     grouping-by(
-        # Group by jail name extracted from "[sshd] Ban …" messages.
-        # All bans from the same jail within the window become one notification.
-        key("$(replace-delimiter ' ' '_' '$(extract-content ${MSG} delimiters([) enddelimiters(]))')")
-        trigger(match(" Ban " value("MESSAGE")))
-        timeout({{ webhook_grouping_window_seconds }})
+        key("${.fail2ban.jail}")
+        timeout({{ _webhook_window }})
         aggregate(
             value("MESSAGE"
-                "$(list-count $(context-values ${MSG})) fail2ban bans in the last {{ webhook_grouping_window_seconds }}s on {{ server_hostname }}: $(context-values ${MSG})")
+                "$(- $(context-length) 1) fail2ban ban(s) in jail [${.fail2ban.jail}] within {{ _webhook_window }}s: $(implode ', ' $(list-slice :20 $(list-slice :-1 $(context-values ${.fail2ban.ip}))))$(if ('$(- $(context-length) 1)' > '20') ' (+$(- $(context-length) 21) more in /var/log/fail2ban.log)' '')")
             value("PROGRAM" "fail2ban-aggregate")
         )
         inject-mode(aggregate-only)
     );
 };
 
-parser p_aggregate_ufw {
+parser p_webhook_ufw_aggregate {
     grouping-by(
         key("ufw_egress")
-        trigger(match("[UFW BLOCK]" value("MESSAGE")))
-        timeout({{ webhook_grouping_window_seconds }})
+        timeout({{ _webhook_window }})
         aggregate(
             value("MESSAGE"
-                "$(list-count $(context-values ${MSG})) UFW egress blocks in the last {{ webhook_grouping_window_seconds }}s on {{ server_hostname }}")
+                "$(- $(context-length) 1) UFW egress block(s) within {{ _webhook_window }}s — a local process tried to connect somewhere the firewall does not allow (see /var/log/kern.log)")
             value("PROGRAM" "ufw-aggregate")
         )
         inject-mode(aggregate-only)
@@ -62,20 +111,89 @@ parser p_aggregate_ufw {
 
 # Suricata IDS alerts. A scan can raise hundreds of alerts a minute, so they
 # are counted rather than forwarded one by one: the context closes (one
-# notification) after {{ webhook_grouping_window_seconds }}s without a new alert, or as soon as it holds
+# notification) after {{ _webhook_window }}s without a new alert, or as soon as it holds
 # 100 alerts — the count cap keeps a never-ending flood from holding the
 # notification back (and growing in memory) forever. Details are in the
 # email digest and /var/log/suricata.
-parser p_aggregate_suricata {
+parser p_webhook_suricata_aggregate {
     grouping-by(
         key("suricata")
-        trigger("$(context-length)" >= "100")
-        timeout({{ webhook_grouping_window_seconds }})
+        trigger("$(+ $(context-length) 0)" >= "100")
+        timeout({{ _webhook_window }})
         aggregate(
             value("MESSAGE"
-                "$(context-length) Suricata IDS alert(s) at priority 1-{{ suricata_email_max_priority | default(2) }} on {{ server_hostname }} (see the email digest or /var/log/suricata/fast.log)")
+                "$(- $(context-length) 1) Suricata IDS alert(s) at priority 1-{{ suricata_email_max_priority | default(2) }} (see the email digest or /var/log/suricata/fast.log)")
             value("PROGRAM" "suricata-aggregate")
         )
+        inject-mode(aggregate-only)
+    );
+};
+
+# --- privileged-commands: first alert, then a digest -------------------------
+#
+# The audit rule `-k privileged-commands` (auditd role) records every program
+# an admin runs as root: commands run with sudo, and setuid-root programs
+# such as passwd. One `sudo apt upgrade` alone runs hundreds of them, so they
+# are not forwarded one by one. Instead, per admin (audit UID) and host:
+#   1. The FIRST command is posted at once (p_webhook_privileged_first) —
+#      someone just started acting as root, which is what to know quickly.
+#   2. Every command of the burst, the first included, is counted per
+#      program (p_webhook_privileged_per_program), and those counts are
+#      combined into one digest per admin (p_webhook_privileged_digest),
+#      posted once the admin has been idle for {{ _webhook_window }}s. A burst of a single
+#      command sends no digest — the first alert already said everything.
+# Once the admin has been idle for {{ _webhook_window }}s the next command is a "first"
+# again. A burst whose programs keep running past that point may be split
+# over two digests; nothing is lost or counted twice.
+
+# Fields of the audit SYSCALL record (auid, AUID, exe, comm, tty, ...) as
+# ${.audit.<field>}. linux-audit-parser is a key=value parser that also
+# decodes the hex form auditd uses for values containing spaces or other
+# special characters (comm=6D7920746F6F6C → "my tool").
+parser p_webhook_audit_fields {
+    linux-audit-parser(prefix(".audit."));
+};
+
+# Step 1. A small pattern database (webhook role:
+# /etc/syslog-ng/webhook-privileged-commands.pdb) keeps one context per
+# admin that stays open until the admin has been idle for {{ _webhook_window }}s, and emits
+# a message tagged .webhook.kind=privileged-first when a context opens.
+# inject-mode(pass-through): the original events continue unchanged after
+# the parser, next to the new message.
+parser p_webhook_privileged_first {
+    db-parser(
+        file("/etc/syslog-ng/webhook-privileged-commands.pdb")
+        inject-mode(pass-through)
+    );
+};
+
+# Step 2a. Count each program once per admin and burst.
+parser p_webhook_privileged_per_program {
+    grouping-by(
+        key("${HOST}/${.audit.auid}/${.audit.exe}")
+        timeout({{ _webhook_window }})
+        aggregate(
+            value(".privileged.count" "$(- $(context-length) 1)")
+            value(".privileged.program" "${.privileged.program}")
+        )
+        inject-mode(aggregate-only)
+    );
+};
+
+# Step 2b. One digest per admin: total commands, number of different
+# programs, and up to 15 programs with their counts.
+parser p_webhook_privileged_digest {
+    grouping-by(
+        key("${HOST}/${.audit.auid}")
+        timeout({{ _webhook_window }})
+        aggregate(
+            value(".privileged.total" "$(- $(sum ${.privileged.count}) ${.privileged.count})")
+            value("MESSAGE"
+                "Privileged commands digest: $(or ${.audit.AUID} ${.audit.auid}) (auid ${.audit.auid}) ran $(- $(sum ${.privileged.count}) ${.privileged.count}) command(s) as root in this burst, including the one already alerted. $(- $(context-length) 1) program(s): $(implode ', ' $(list-slice :15 $(list-slice :-1 $(context-values '${.privileged.program} x${.privileged.count}'))))$(if ('$(- $(context-length) 1)' > '15') ' (+$(- $(context-length) 16) more)' ''). Details: ausearch -k privileged-commands -ua ${.audit.auid} -i")
+            value("PROGRAM" "privileged-commands-digest")
+        )
+        # The first alert covers a burst of one command.
+        having("$(- $(sum ${.privileged.count}) ${.privileged.count})" > "1")
         inject-mode(aggregate-only)
     );
 };
@@ -85,38 +203,43 @@ parser p_aggregate_suricata {
 # =============================================================================
 
 filter f_webhook_auditd {
-    # local6 is the audisp-syslog facility for auditd events. Only keys that
-    # indicate active intrusion or policy violation are forwarded — routine
-    # syscall and file-access events would flood the channel.
-    facility(local6) and (
-        message("key=\"identity\"")      or  # user/group account changes
+    # local6 is the audisp-syslog facility for auditd events (program
+    # "audispd"). Only keys that indicate a change to accounts, privileges
+    # or security configuration are forwarded immediately — routine syscall
+    # and file-access events would flood the channel. Every key below exists
+    # in roles/auditd/templates/audit.rules.j2 .
+    #
+    # useradd/userdel/usermod only match when the tool is run WITHOUT root
+    # rights: the kernel records the key of the first matching rule, and the
+    # privileged-commands rule (or root-commands) comes first, so a
+    # `sudo useradd` is reported under privileged-commands (first alert /
+    # digest, below) — and its write to /etc/passwd under "identity".
+    facility(local6) and program("audispd") and (
+        message("key=\"identity\"")      or  # user/group account file changes
         message("key=\"sudoers\"")       or  # sudoers file modification
         message("key=\"pam\"")           or  # PAM config changes
         message("key=\"sshd-config\"")   or  # sshd_config modification
-        message("key=\"kernel-module\"") or  # insmod/rmmod/modprobe
-        message("key=\"privileged\"")    or  # SUID/SGID binary execution
+        message("key=\"kernel-module\"") or  # module load/unload syscalls, insmod/rmmod/modprobe
         message("key=\"useradd\"")       or  # useradd command
         message("key=\"userdel\"")       or  # userdel command
         message("key=\"usermod\"")           # usermod command
     );
 };
 
-filter f_webhook_fail2ban_immediate {
-    # Only pam-generic bans reach the webhook immediately — these indicate a
-    # local privilege escalation attempt, which is genuinely rare and warrants
-    # an instant notification.
-    # sshd and sshd-ddos bans are routed through p_aggregate_fail2ban instead
-    # (one aggregated notification per window rather than per-ban noise).
-    match("fail2ban" value("PROGRAM") type("substring")) and
-    message(" Ban ") and
-    message("[pam-generic]");
+filter f_webhook_privileged {
+    # Programs an admin ran as root (sudo, setuid-root binaries). Only the
+    # SYSCALL record of each event carries the key.
+    facility(local6) and program("audispd") and
+    message("key=\"privileged-commands\"");
 };
 
-filter f_webhook_fail2ban_aggregate {
-    # sshd and sshd-ddos bans — routed through the grouping-by() aggregator.
-    match("fail2ban" value("PROGRAM") type("substring")) and
-    message(" Ban ") and
-    (message("[sshd]") or message("[sshd-ddos]"));
+filter f_webhook_fresh_fail2ban {
+    # /var/log/fail2ban.log lines are dated by fail2ban (s_fail2ban,
+    # logging role). The first time syslog-ng reads an existing file it
+    # starts at the top, so only lines from the last 10 minutes are alerted
+    # — old bans would otherwise be posted as new.
+    program("fail2ban") and
+    "$(- ${R_UNIXTIME} ${S_UNIXTIME})" < "600";
 };
 
 filter f_webhook_scan {
@@ -138,7 +261,7 @@ filter f_webhook_scan {
 
 filter f_webhook_ufw_egress {
     # Blocked outbound packets logged by UFW via iptables LOG target.
-    # Routed through p_aggregate_ufw — one notification per window.
+    # Routed through p_webhook_ufw_aggregate — one notification per window.
     facility(kern) and
     message("[UFW BLOCK]") and
     match("OUT=[^ ]" value("MESSAGE") type("pcre"));
@@ -172,13 +295,14 @@ filter f_webhook_falco {
     program("falco");
 };
 
+{% endif %}
 # =============================================================================
-# Destinations
+# Destinations — one per webhook_targets entry
 # =============================================================================
 
 {% for target in webhook_targets %}
 destination d_webhook_{{ loop.index }} {
-    # Target: {{ target.name }} (type: {{ target.type }})
+    # Target: {{ target.name }} (type: {{ target.type }}, alert_level: {{ target.alert_level | default('all') }})
     http(
         url("{{ target.url }}")
         method("POST")
@@ -191,11 +315,13 @@ destination d_webhook_{{ loop.index }} {
         # at the syslog-ng level. Use type: mattermost for self-hosted Mattermost
         # (AGPL) and type: slack for the proprietary Slack SaaS.
         # Hostname prefix makes multi-host deployments immediately identifiable
-        # without opening the full message.
-        body("$(format-json --pair text=[{{ server_hostname }}] ${MSG})")
+        # without opening the full message. The quotes keep prefix and message
+        # in ONE value (unquoted, the message became a separate argument and
+        # was dropped — only "[host]" was posted).
+        body('$(format-json --pair text="[{{ server_hostname }}] ${MSG}")')
 {% elif target.type == "discord" %}
         # Discord Webhook — `content` field is required.
-        body("$(format-json --pair content=[{{ server_hostname }}] ${MSG})")
+        body('$(format-json --pair content="[{{ server_hostname }}] ${MSG}")')
 {% else %}
         # Generic format — flat JSON with standard syslog fields.
         # Use type: generic for any self-hosted HTTP receiver (custom SIEM,
@@ -211,89 +337,119 @@ destination d_webhook_{{ loop.index }} {
 {% endfor %}
 
 # =============================================================================
-# Routing — four separate log paths so aggregation applies only where needed
+# Routing — one log path: pick and shape events, then fan out per target
 # =============================================================================
 
 {% if webhook_targets | length > 0 %}
-
-# Path 1: auditd and scan findings — immediate, no aggregation
 log {
     source(s_system);
-    filter(f_webhook_auditd);
-{% for target in webhook_targets %}
-    destination(d_webhook_{{ loop.index }});
-{% endfor %}
-    flags(flow-control);
-};
+    source(s_fail2ban);
 
-log {
-    source(s_system);
-    filter(f_webhook_scan);
-{% for target in webhook_targets %}
-    destination(d_webhook_{{ loop.index }});
-{% endfor %}
-    flags(flow-control);
-};
+    # A junction sends each event into every channel; an event leaves a
+    # channel only if the channel's filter accepts it, so every event comes
+    # out of exactly the channel meant for it (and none, for everything
+    # that is not a security alert).
+    junction {
+        # auditd account and configuration changes — immediate
+        channel {
+            filter(f_webhook_auditd);
+            rewrite(r_webhook_warning);
+        };
 
-# CrowdSec and Falco — immediate, no aggregation
-log {
-    source(s_system);
-    filter(f_webhook_crowdsec);
-{% for target in webhook_targets %}
-    destination(d_webhook_{{ loop.index }});
-{% endfor %}
-    flags(flow-control);
-};
+        # auditd privileged-commands — first alert, then a digest
+        channel {
+            filter(f_webhook_privileged);
+            parser(p_webhook_audit_fields);
+            # Program shown in the digest: the executable path, or the
+            # decoded command name when auditd hex-encoded the path (it
+            # contains a space or another special character).
+            rewrite {
+                set("${.audit.exe}" value(".privileged.program"));
+                set("${.audit.comm}" value(".privileged.program")
+                    condition(not match("^/" value(".audit.exe"))));
+            };
+            junction {
+                channel {
+                    parser(p_webhook_privileged_first);
+                    filter { "${.webhook.kind}" eq "privileged-first" };
+                };
+                channel {
+                    parser(p_webhook_privileged_per_program);
+                    parser(p_webhook_privileged_digest);
+                };
+            };
+            rewrite(r_webhook_notice);
+        };
 
-log {
-    source(s_system);
-    filter(f_webhook_falco);
-{% for target in webhook_targets %}
-    destination(d_webhook_{{ loop.index }});
-{% endfor %}
-    flags(flow-control);
-};
+        # Scan findings, CVE alerts, vendor package updates, failed IDS
+        # rule updates — immediate, at the severity the script logged
+        channel { filter(f_webhook_scan); };
 
-# Suricata IDS alerts — aggregated (see p_aggregate_suricata)
-log {
-    source(s_system);
-    filter(f_webhook_suricata);
-    parser(p_aggregate_suricata);
-{% for target in webhook_targets %}
-    destination(d_webhook_{{ loop.index }});
-{% endfor %}
-    flags(flow-control);
-};
+        # CrowdSec digests and Falco alerts — immediate, as logged
+        channel { filter(f_webhook_crowdsec); };
+        channel { filter(f_webhook_falco); };
 
-# Path 2: pam-generic bans — immediate (local escalation, rare)
-log {
-    source(s_system);
-    filter(f_webhook_fail2ban_immediate);
-{% for target in webhook_targets %}
-    destination(d_webhook_{{ loop.index }});
-{% endfor %}
-    flags(flow-control);
-};
+        # Suricata IDS alerts — aggregated
+        channel {
+            filter(f_webhook_suricata);
+            parser(p_webhook_suricata_aggregate);
+            rewrite(r_webhook_warning);
+        };
 
-# Path 3: sshd/sshd-ddos bans — aggregated into one notification per window
-log {
-    source(s_system);
-    filter(f_webhook_fail2ban_aggregate);
-    parser(p_aggregate_fail2ban);
-{% for target in webhook_targets %}
-    destination(d_webhook_{{ loop.index }});
-{% endfor %}
-    flags(flow-control);
-};
+        # fail2ban bans. Only "Ban <address>" lines: not "Restore Ban" (bans
+        # re-applied when fail2ban restarts), "Unban" or "already banned".
+        # The regexp-parser drops every other line and stores the address
+        # as ${.fail2ban.ip}.
+        channel {
+            filter(f_webhook_fresh_fail2ban);
+            parser {
+                regexp-parser(
+                    prefix(".fail2ban.")
+                    template("${.fail2ban.event}")
+                    patterns('^Ban (?<ip>\S+)$')
+                );
+            };
+            junction {
+                # pam-generic — immediate: repeated failed local logins
+                # (su, sudo, console), a rare sign of privilege escalation
+                channel {
+                    filter { "${.fail2ban.jail}" eq "pam-generic" };
+                    rewrite {
+                        set("fail2ban banned ${.fail2ban.ip} (jail pam-generic: repeated failed local authentication, e.g. su or sudo)" value("MESSAGE"));
+                    };
+                    rewrite(r_webhook_warning);
+                };
+                # sshd, sshd-ddos and any other jail — aggregated per jail
+                channel {
+                    filter { not "${.fail2ban.jail}" eq "pam-generic" };
+                    parser(p_webhook_fail2ban_aggregate);
+                    rewrite(r_webhook_notice);
+                };
+            };
+        };
 
-# Path 4: UFW egress blocks — aggregated into one notification per window
-log {
-    source(s_system);
-    filter(f_webhook_ufw_egress);
-    parser(p_aggregate_ufw);
+        # UFW egress blocks — aggregated
+        channel {
+            filter(f_webhook_ufw_egress);
+            parser(p_webhook_ufw_aggregate);
+            rewrite(r_webhook_warning);
+        };
+    };
+
+    # One branch per target. alert_level drops events below the target's
+    # threshold (critical → crit..emerg, error → err..emerg, warning →
+    # warning..emerg, notice → notice..emerg, info → info..emerg); a target
+    # without alert_level (or with "all") receives every event above.
+{% set _webhook_levels = {'critical': 'crit', 'error': 'err', 'warning': 'warning', 'notice': 'notice', 'info': 'info'} %}
 {% for target in webhook_targets %}
-    destination(d_webhook_{{ loop.index }});
+    log {
+{% if (target.alert_level | default('all')) in _webhook_levels %}
+        filter { level({{ _webhook_levels[target.alert_level] }}..emerg); };
+{% endif %}
+        destination(d_webhook_{{ loop.index }});
+    };
 {% endfor %}
+
     flags(flow-control);
 };
 
