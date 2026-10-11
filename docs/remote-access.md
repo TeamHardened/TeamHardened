@@ -1,0 +1,26 @@
+# Choosing a remote-access role
+
+Four optional roles change how people reach this host. They solve different problems, so the right choice depends on **who** needs to connect and **to what**. All four are off by default; with none of them, admins connect to the public SSH port (key + TOTP, rate-limited by UFW) and everything else stays closed.
+
+```mermaid
+flowchart TD
+    Q1{"Who needs to connect?"}
+    Q1 -->|"The public: a website or API<br/>published from a container"| CF["cloudflared<br/>outbound tunnel to Cloudflare;<br/>no inbound port, host IP hidden"]
+    Q1 -->|"Only your admins:<br/>SSH and admin tools"| Q2{"Is hiding the SSH port<br/>from scanners enough?"}
+    Q2 -->|yes| KN["knockd<br/>SSH port stays closed until<br/>a client sends the secret knock"]
+    Q2 -->|"no: also private access to admin<br/>web UIs, or traffic between hosts"| Q3{"OK to depend on a<br/>coordination server?"}
+    Q3 -->|"yes: Tailscale's service,<br/>or self-hosted Headscale"| TS["tailscale<br/>handles NAT and changing IPs;<br/>login through an identity provider"]
+    Q3 -->|"no: everything self-managed"| WG["wireguard<br/>kernel WireGuard mesh;<br/>needs static IPs or DDNS"]
+```
+
+| Role | Solves | Leaves the public SSH port open? | Depends on | Trade-off |
+|---|---|---|---|---|
+| [knockd](../roles/knockd/README.md) | Scanners and bots never see SSH | No: closed until a valid knock, then opened for that one IP | Nothing beyond a knock client | The knock sequence is a shared secret sent in clear text; it hides SSH but does not encrypt anything. Plan [lockout recovery](../roles/knockd/README.md#recovering-from-lockout) first. |
+| [tailscale](../roles/tailscale/README.md) | Private access to SSH and admin tools from anywhere, also behind NAT | Yes (combine with knockd to close it) | Tailscale's coordination service ([not FOSS](../NON_FOSS.md)) or self-hosted Headscale | Tailscale SSH, when enabled, is a second SSH path that skips key + TOTP; see [Tailscale SSH](../roles/tailscale/README.md#tailscale-ssh). |
+| [wireguard](../roles/wireguard/README.md) | Encrypted mesh between your hosts and admin workstations | Yes | Nothing: plain WireGuard, keys managed by Ansible | Peers need reachable addresses (static IPs or DDNS); see [WireGuard vs Tailscale](../roles/wireguard/README.md#wireguard-vs-tailscale). |
+| [cloudflared](../roles/cloudflared/README.md) | Publishing web services without opening ports 80/443 | Yes (it is not an admin-access tool) | Cloudflare ([not FOSS](../NON_FOSS.md)), which terminates TLS and sees the traffic | Put [BunkerWeb](../roles/bunkerweb/README.md) behind it as the WAF. |
+
+**Combining them.** The roles are independent and can run together. Common combinations:
+
+- **knockd + tailscale** (the setup [knockd's README](../roles/knockd/README.md#recommended-tailscale-alongside-port-knocking) recommends): the public SSH port stays closed, admins and Ansible connect over the tailnet, and the knock is the fallback if the tailnet is down.
+- **cloudflared + tailscale or wireguard**: the public reaches the web service through Cloudflare, admins reach SSH and dashboards over the VPN, and no inbound port is open to the internet except the VPN's own UDP port.

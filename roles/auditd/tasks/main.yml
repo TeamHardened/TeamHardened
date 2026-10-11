@@ -8,7 +8,7 @@
 #   2. Deploys a hardened auditd.conf configuration
 #   3. Deploys comprehensive audit rules covering identity changes, privilege
 #      escalation, kernel module loading, network config, and more
-#   4. Configures the audisp-syslog plugin to forward audit events to rsyslog
+#   4. Configures the audisp-syslog plugin to forward audit events to syslog-ng
 #      (which then optionally forwards to a remote server via the logging role)
 #   5. Ensures auditd is enabled and running
 #
@@ -18,7 +18,7 @@
 #   records are written by the kernel itself before control returns to userspace.
 #   An attacker who gains root on the system can delete /var/log/audit/audit.log,
 #   but they cannot prevent the kernel from having generated the records — and
-#   if those records have already been forwarded to a remote server via rsyslog,
+#   if those records have already been forwarded to a remote server via syslog-ng,
 #   the attacker cannot erase the evidence of their intrusion.
 #
 # Tag: auditd (run standalone with: --tags auditd)

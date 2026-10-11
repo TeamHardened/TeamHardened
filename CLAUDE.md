@@ -89,7 +89,7 @@ host/
 ├── inventory/
 │   └── hosts.ini         # target hosts; ansible_port must match ssh_port in quickstart.yml
 ├── group_vars/
-│   └── all.yml           # all user-facing configuration lives here
+│   └── all/              # all user-facing configuration: quickstart.yml (required), features.yml (optional features), advanced.yml (safe defaults)
 ├── vault/
 │   └── secrets.yml       # ansible-vault encrypted secrets (never plaintext)
 └── roles/
@@ -101,7 +101,7 @@ host/
 
 ### Key Design Decisions
 
-**Variable organization:** All configuration lives in `group_vars/all.yml`. Roles read variables from there; they do not define defaults that users are expected to change.
+**Variable organization:** All configuration lives in `group_vars/all/` — `quickstart.yml` (values every deployment must set), `features.yml` (optional features and their toggles), `advanced.yml` (tuning with safe defaults). Roles read variables from there; they do not define defaults that users are expected to change. Interactive first-run answers are saved to the gitignored `group_vars/all/z_saved.yml`.
 
 **Template comments:** Jinja2 templates that generate security-sensitive config files (sshd_config, auditd rules, sysctl.conf , etc.) must include comments explaining each non-obvious setting and what attack it prevents.
 
@@ -130,7 +130,7 @@ Roles should be narrow in scope. Each role owns one concern:
 
 ### Email Alerting
 
-Security alerts route through the `mail_relay` role (Postfix) to an external SMTP provider. Configure relay credentials in vault. All roles that generate alerts use the sender address defined in `group_vars/all.yml`, and send by piping a complete message (From/To/Subject headers) to `/usr/sbin/sendmail -t -i` — never `mail(1)`, whose options differ between distributions.
+Security alerts route through the `mail_relay` role (Postfix) to an external SMTP provider. Configure relay credentials in vault. All roles that generate alerts use the sender address defined in `group_vars/all/quickstart.yml`, and send by piping a complete message (From/To/Subject headers) to `/usr/sbin/sendmail -t -i` — never `mail(1)`, whose options differ between distributions.
 
 ## Secrets Management
 

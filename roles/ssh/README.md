@@ -63,11 +63,11 @@ On every family the session stack runs **`pam_loginuid`** (required), which reco
 
 ## Variables
 
-All variables are defined in `group_vars/all.yml`. No defaults are set in this role.
+All variables are defined under `group_vars/all/` (`ssh_port` and `admin_users` in `quickstart.yml`, the `ssh_*` hardening toggles in `advanced.yml`). No defaults are set in this role.
 
 | Variable | Description |
 |---|---|
-| `ssh_port` | Port sshd listens on. Default: `22`. See `group_vars/all.yml` for how to change it after bootstrap. |
+| `ssh_port` | Port sshd listens on. Default: `22`. Set in `group_vars/all/quickstart.yml` ; to change it after bootstrap, run [`change-ssh-port.yml`](../../change-ssh-port.yml) . |
 | `admin_group` | Group whose members are allowed to connect via SSH. Default: `admins`. The `users` role creates this group and adds all active admins to it before this role runs. |
 | `ssh_totp_allow_unenrolled` | Default `true` (in `advanced.yml`). While `true`, an admin with no `~/.google_authenticator` yet logs in with the SSH key alone (PAM `nullok`) — the bootstrap window. Set `false` once every admin has run `setup-totp.sh`; a missing secret file then means no login. |
 | `tailscale_ssh` | Default `false`. When `true`, `tailscaled` answers SSH on port 22 of the tailnet IP with its own server, so those logins skip this role's key + TOTP 2FA (see [Tailscale SSH](../tailscale/README.md#tailscale-ssh)). This role only adds a reminder comment to `sshd_config`; the sshd config itself does not change. |
@@ -147,17 +147,24 @@ Note that this breaks `ssh -L` tunnels used to access internal services like Pro
 
 ## Post-quantum cryptography status
 
-All algorithms deployed by this role are best-in-class for classical security but are **quantum-vulnerable** against a Cryptographically Relevant Quantum Computer (CRQC). The primary risk is **harvest-now-decrypt-later (HNDL)**: an adversary recording SSH traffic today can decrypt it retroactively once a CRQC is available — exposing admin sessions, transferred credentials, and key material.
+**Key exchange is post-quantum hybrid.** `KexAlgorithms` starts with `mlkem768x25519-sha256` (ML-KEM-768 from NIST Federal Information Processing Standard (FIPS) 203, combined with X25519), then `sntrup761x25519-sha512` (NTRU Prime + X25519). A hybrid session key stays secret unless an attacker breaks BOTH halves, which defends against **harvest-now-decrypt-later (HNDL)**: an adversary recording SSH traffic today and decrypting it once a Cryptographically Relevant Quantum Computer (CRQC) exists. Every supported distribution's OpenSSH (Rocky/AlmaLinux 10 9.9, Debian 13 and Leap 16 10.0, Ubuntu 26.04 10.2) has both. The role probes `sshd -T` before rendering the list, so an older sshd gets only the algorithms it knows instead of a config that fails `sshd -t`.
+
+Classical algorithms (`curve25519-sha256`, `diffie-hellman-group16/18`) stay at the end of the list as a fallback, so clients without a hybrid (OpenSSH < 9.0, older PuTTY) still connect. Check what a connection negotiated with `ssh -v you@server true 2>&1 | grep 'kex: algorithm'` ; OpenSSH 10.1+ clients also warn "connection is not using a post-quantum key exchange algorithm" when they fall back.
+
+**Rocky/AlmaLinux crypto-policies:** the system-wide crypto policy writes its own sshd algorithm list to `/etc/ssh/sshd_config.d/40-redhat-crypto-policies.conf` . The role's `sshd_config` has no `Include` line, so sshd never reads that drop-in and the role's list is authoritative. The policy still governs the host's `ssh` client, OpenSSL and GnuTLS.
+
+The rest of the suite is still classical:
 
 | Component | Algorithm | Quantum status | Replacement when available |
 |---|---|---|---|
-| Key exchange | `curve25519-sha256`, `diffie-hellman-group16/18` | Broken by Shor's algorithm | ML-KEM (NIST Federal Information Processing Standards, FIPS 203), hybrid `mlkem768x25519-sha256` |
+| Key exchange | `mlkem768x25519-sha256`, `sntrup761x25519-sha512` (preferred) | Hybrid post-quantum | Done |
+| Key exchange (fallback) | `curve25519-sha256`, `diffie-hellman-group16/18` | Broken by Shor's algorithm | Used only by clients without a hybrid |
 | Host key signatures | `ecdsa-sha2-nistp384/256`, `rsa-sha2-512/256` | Broken by Shor's algorithm | ML-DSA (NIST FIPS 204) |
 | Host key / user auth | `ssh-ed25519` | Not directly broken by Shor's; not provably PQC-safe | Hybrid Ed25519+ML-DSA |
 | Symmetric ciphers | AES-256-GCM, ChaCha20-Poly1305 | Safe (Grover's halves to ~128-bit) | No change needed |
 | MACs | HMAC-SHA2-512-etm, HMAC-SHA2-256-etm | Safe at current key sizes | No change needed |
 
-**Migration path:** OpenSSH does not yet ship stable post-quantum key exchange or host-key signing in mainline releases. Comments in `templates/sshd_config.j2` mark the exact lines to update and the hybrid algorithm names to use. See `PQC_ROADMAP.md` at the repository root for the full phased plan and links to track upstream OpenSSH progress.
+Host-key forgery needs a quantum computer *during* the connection, so it is not an HNDL risk. OpenSSH does not ship post-quantum host-key signatures yet; comments in `templates/sshd_config.j2` mark the lines to update. See [PQC_ROADMAP.md](../../PQC_ROADMAP.md) for the full phased plan.
 
 ## Security measures in detail
 
@@ -220,7 +227,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 
 > **Allows only AEAD ciphers and Encrypt-Then-MAC to prevent padding oracle and BEAST-class attacks.**
 >
-> CBC-mode ciphers like AES-128-CBC are vulnerable to padding oracle attacks (BEAST, Lucky13, POODLE) because the server's error response when decryption fails leaks information about the plaintext. AEAD ciphers (ChaCha20-Poly1305, AES-256-GCM) encrypt and authenticate in a single step with no padding to oracle. Similarly, MAC-then-Encrypt MACs (hmac-sha2-256 without -etm) authenticate plaintext, which leaks timing information; Encrypt-then-MAC (-etm variants) authenticate ciphertext, eliminating this leak entirely.
+> CBC-mode ciphers like AES-128-CBC are vulnerable to padding oracle attacks (BEAST, Lucky13, POODLE) because the server's error response when decryption fails leaks information about the plaintext. AEAD ciphers (ChaCha20-Poly1305, AES-256-GCM) encrypt and authenticate in a single step with no padding to oracle. Similarly, MAC-then-Encrypt MACs (hmac-sha2-256 without -etm) authenticate plaintext, which leaks timing information; Encrypt-then-MAC (-etm variants) authenticate ciphertext, eliminating this leak entirely. Key exchange prefers the post-quantum hybrids described in [Post-quantum cryptography status](#post-quantum-cryptography-status) and drops 2048-bit Diffie-Hellman and the NIST-curve ECDH variants.
 >
 > **Configurable:** `ssh_restrict_algorithms` (default `true`). Disabling falls back to OpenSSH's compiled-in default algorithm lists for the installed version — a 🚨 DANGER-level escape hatch; use only to interoperate with a legacy client/appliance.
 >
@@ -247,6 +254,15 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Limits authentication attempts per connection and drops excess unauthenticated connections probabilistically.**
 >
 > `MaxAuthTries 3` forces an attacker to disconnect and reconnect after 3 failed attempts, generating a new audit event each time and giving fail2ban more observable events to trigger on. `MaxStartups 10:30:60` probabilistically drops new unauthenticated connections once 10 are already open (30% chance, rising to 100% at 60), preventing resource exhaustion from parallel connection floods. Together they make both sequential and parallel brute-force attacks slower and louder.
+>
+> ⚠️ **Self-lockout with many keys:** every public key your `ssh-agent` offers counts as one attempt, even keys this server has never seen. With 3 or more keys loaded, ssh can use up all 3 tries before it reaches the right one and fail with "Too many authentication failures" (and the failures count toward a fail2ban ban). Tell ssh to offer only the key for this server, in `~/.ssh/config` on your workstation:
+>
+> ```
+> Host myserver
+>     HostName server.example.com
+>     IdentityFile ~/.ssh/id_ed25519_myserver
+>     IdentitiesOnly yes
+> ```
 >
 > **Configurable:** `ssh_rate_limiting_enabled` (default `true`). Disabling falls back to OpenSSH's defaults (`MaxAuthTries 6`, `MaxStartups 10:30:100`) — a low-stakes ⚠️ NOTE-level escape hatch.
 >

@@ -13,6 +13,8 @@
 # Jobs:
 #   ansible-lint    — safety profile: risky patterns, bad modules, missing changed_when
 #                     + ci/check-no-end-host.sh (no play-ending meta in roles)
+#                     + ci/check-template-exists.py, check-vault-example-sync.py,
+#                       check-vars-consumed.py, check-role-parity.sh
 #   yaml-lint       — YAML structure validation across all .yml files
 #   shellcheck      — static analysis for all bash scripts in packer/scripts/
 #   packer-validate — HCL syntax check for all packer build files
@@ -72,6 +74,20 @@ jobs:
       # silently skips every later role. See ci/check-no-end-host.sh .
       - name: Ban meta end_host / end_play inside roles
         run: bash ci/check-no-end-host.sh
+
+      # Repository consistency checks (stdlib only, no extra install). Each
+      # script's header explains what it catches and how to fix a failure.
+      - name: Template and copy src files exist
+        run: python3 ci/check-template-exists.py
+
+      - name: vault/secrets.yml.example matches the vault_* variables in use
+        run: python3 ci/check-vault-example-sync.py
+
+      - name: Every group_vars/all setting is read by something
+        run: python3 ci/check-vars-consumed.py
+
+      - name: Every role has a README, a playbook entry and a README.md link
+        run: bash ci/check-role-parity.sh
 
   # ===========================================================================
   # Job 2: yaml-lint

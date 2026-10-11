@@ -52,7 +52,7 @@
     firewall_smtp_resolve: false
 
 # Resolve the effective storage mode. When k8s_storage_mode is explicitly set in
-# group_vars/all.yml it is used as-is. When unset, we default to 'longhorn'
+# group_vars/all/advanced.yml it is used as-is. When unset, we default to 'longhorn'
 # (the only supported backend; requires container_mode: kubernetes).
 - name: Resolve effective storage mode
   ansible.builtin.set_fact:

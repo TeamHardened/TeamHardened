@@ -5,16 +5,17 @@
 # Path: {{ auditd_syslog_plugin_conf }}
 #
 # This file tells the auditd dispatcher (audispd) to forward all audit
-# records to rsyslog using the syslog() system call. rsyslog receives the
-# records as local6.* messages and — if syslog_remote_host is configured in
-# group_vars/all.yml — forwards them to the remote log server over TLS.
+# records to the system logger (syslog-ng) using the syslog() system call.
+# syslog-ng receives the records as local6.* messages and — if
+# syslog_remote_host is configured in group_vars/all/features.yml — forwards
+# them to the remote log server over TLS.
 #
 # The forwarding chain:
 #   kernel audit subsystem
 #     → auditd (writes to /var/log/audit/audit.log)
-#       → audispd (dispatcher)
+#       → dispatcher (built into auditd since audit 3.0)
 #         → this plugin (syslog, LOG_LOCAL6)
-#           → rsyslog (receives on /dev/log)
+#           → syslog-ng (receives on /dev/log; installed by the logging role)
 #             → [optional] remote syslog server over TLS
 #
 # Why off-host logging matters:
@@ -38,7 +39,7 @@ direction = out
 # path = syslog tells audispd to use the built-in syslog forwarding plugin
 # rather than an external binary. The syslog plugin calls the standard
 # syslog() C library function, which places records on the local syslog
-# socket (/dev/log) where rsyslog picks them up.
+# socket (/dev/log) where syslog-ng picks them up.
 #
 # On some distributions (RHEL 7, older Ubuntu) this was a path to a binary
 # (e.g., /sbin/audispd-zos-remote). On modern systems (auditd >= 3.0),
@@ -55,7 +56,7 @@ type = builtin
 # choice for auditd because:
 #   - It is distinct from auth (facility 4) and authpriv (facility 10),
 #     keeping audit records in a separate stream from SSH/PAM login events
-#   - The logging role's rsyslog-remote.conf.j2 explicitly includes local6.*
+#   - The logging role's syslog-ng-remote.conf.j2 explicitly includes local6
 #     in the facilities forwarded to the remote server
 #   - Most SIEM tools recognise local6 as the auditd facility
 args = LOG_LOCAL6

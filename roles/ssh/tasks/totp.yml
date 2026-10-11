@@ -49,10 +49,12 @@
       #         limits brute-force attacks against the TOTP code even if an
       #         attacker possesses the admin's SSH key.
       #
-      #   -w 3 — Allow a window of 3 time steps (±90 seconds) around the
-      #          current time to account for clock drift between the server
-      #          and the TOTP device. Without this, a device whose clock is
-      #          even slightly off will generate codes that the server rejects.
+      #   -w 3 — Accept a window of 3 codes: the current 30-second code
+      #          plus the one before and the one after (±1 step, about
+      #          ±30 seconds of clock drift between the server and the TOTP
+      #          device). A wider window accepts more codes and so makes
+      #          guessing easier; a device whose clock is further off should
+      #          fix its time (NTP) rather than widen this.
 
       set -euo pipefail
 

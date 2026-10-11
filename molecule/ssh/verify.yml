@@ -16,7 +16,10 @@
 #   8. Admin group and user exist
 #   9. .ssh directory has correct permissions (0700 required by StrictModes)
 #  10. PAM stack: required TOTP + pam_permit, pam_loginuid, sshd -t passes
-#  11. Real logins as testadmin over localhost succeed (enrolled TOTP and
+#      without warnings
+#  11. Post-quantum hybrid key exchange is offered first and negotiated;
+#      a classical-only client still connects
+#  12. Real logins as testadmin over localhost succeed (enrolled TOTP and
 #      nullok paths) and the session's audit UID is testadmin's UID
 # =============================================================================
 
@@ -245,9 +248,95 @@
           then run with an unset audit UID, so auditd cannot attribute actions
           (including those run through sudo) to the admin who logged in.
 
+    # sshd -t exits 0 on a deprecated or unsupported option and only prints a
+    # warning (e.g. "Unsupported option PrintLastLog" on openSUSE Leap 16), so
+    # the warning-free check needs stderr, not just the exit code.
     - name: Validate the full sshd configuration (sshd -t)
       ansible.builtin.command: sshd -t
+      register: sshd_syntax
       changed_when: false
+
+    - name: Assert sshd -t prints no warnings
+      ansible.builtin.assert:
+        that: sshd_syntax.stderr | trim | length == 0
+        fail_msg: >-
+          sshd -t warned about the deployed config: {{ sshd_syntax.stderr }}.
+          A directive this OpenSSH build does not support should be rendered
+          conditionally (see the "Probe sshd" task in roles/ssh/tasks/main.yml).
+
+    # -------------------------------------------------------------------------
+    # Post-quantum key exchange. Every supported distribution's OpenSSH ships
+    # the ML-KEM-768 + X25519 hybrid, so the server must list it first, and a
+    # real handshake must negotiate a post-quantum hybrid. A classical-only client must still connect
+    # (curve25519 stays in the list as the fallback). `ssh -v` logs the
+    # negotiated algorithm ("kex: algorithm: ..."). testadmin is not enrolled
+    # in TOTP yet, so the key alone logs in (nullok) — a successful login
+    # avoids sshd's PerSourcePenalties, which a failed one would add to before
+    # the login round-trips below.
+    # -------------------------------------------------------------------------
+
+    - name: Assert the server offers the post-quantum hybrid first
+      ansible.builtin.assert:
+        that:
+          - >-
+            sshd_effective.stdout_lines | select('match', '^kexalgorithms mlkem768x25519-sha256,')
+            | list | length == 1
+          - >-
+            sshd_effective.stdout_lines | select('match', '^kexalgorithms .*curve25519-sha256')
+            | list | length == 1
+        fail_msg: >-
+          sshd's KexAlgorithms does not start with mlkem768x25519-sha256 (or lost
+          the curve25519 fallback): {{ sshd_effective.stdout_lines
+          | select('match', '^kexalgorithms ') | list }}. Sessions are then open
+          to harvest-now-decrypt-later attacks; see roles/ssh/templates/sshd_config.j2 .
+
+    # Same invocation as the login round-trips below (setsid + SSH_ASKPASS so
+    # ssh never needs a terminal), plus -v for the kex log line.
+    - name: Handshake with the default (post-quantum capable) client
+      ansible.builtin.command:
+        argv: [setsid, ssh, -v, -i, /root/molecule_testadmin_key, -p, "{{ ssh_port }}",
+               -o, StrictHostKeyChecking=no, -o, UserKnownHostsFile=/dev/null,
+               -o, ConnectTimeout=10, -o, NumberOfPasswordPrompts=1,
+               testadmin@127.0.0.1, "true"]
+        stdin: ""
+      environment:
+        SSH_ASKPASS: /root/molecule_totp_askpass
+        SSH_ASKPASS_REQUIRE: force
+        DISPLAY: ":0"
+      register: ssh_kex_pq
+      changed_when: false
+      failed_when: false
+
+    - name: Handshake with a classical-only client (curve25519)
+      ansible.builtin.command:
+        argv: [setsid, ssh, -v, -i, /root/molecule_testadmin_key, -p, "{{ ssh_port }}",
+               -o, StrictHostKeyChecking=no, -o, UserKnownHostsFile=/dev/null,
+               -o, ConnectTimeout=10, -o, NumberOfPasswordPrompts=1,
+               -o, KexAlgorithms=curve25519-sha256, testadmin@127.0.0.1, "true"]
+        stdin: ""
+      environment:
+        SSH_ASKPASS: /root/molecule_totp_askpass
+        SSH_ASKPASS_REQUIRE: force
+        DISPLAY: ":0"
+      register: ssh_kex_classic
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the negotiated key exchange algorithms
+      ansible.builtin.assert:
+        that:
+          - ssh_kex_pq.rc == 0
+          - ssh_kex_classic.rc == 0
+          # The CLIENT's preference order decides between the two hybrids
+          # (openSUSE's ssh client prefers sntrup761); either is post-quantum.
+          - >-
+            ssh_kex_pq.stderr is search('kex: algorithm: (mlkem768x25519-sha256|sntrup761x25519-sha512)')
+          - "'kex: algorithm: curve25519-sha256' in ssh_kex_classic.stderr"
+        fail_msg: >-
+          Unexpected key exchange. Default client:
+          {{ ssh_kex_pq.stderr_lines | select('search', 'kex: algorithm|no matching') | list }};
+          classical client:
+          {{ ssh_kex_classic.stderr_lines | select('search', 'kex: algorithm|no matching') | list }}.
 
     # -------------------------------------------------------------------------
     # End-to-end login — the only check that proves sshd_config, AllowGroups,

@@ -120,7 +120,7 @@ ChallengeResponseAuthentication yes
 #   - Rocky/AlmaLinux 10: OpenSSH 9.9
 #   - Debian 13:          OpenSSH 10.0
 #   - Ubuntu 26.04:       OpenSSH 10.2
-#   - openSUSE Leap 16:   OpenSSH 9.x
+#   - openSUSE Leap 16:   OpenSSH 10.0
 KbdInteractiveAuthentication yes
 {% else %}
 # ssh_totp_enabled is false — the keyboard-interactive step is never requested
@@ -157,6 +157,15 @@ PermitRootLogin yes
 # Maximum authentication attempts per connection. After 3 failures sshd closes
 # the connection, forcing the attacker to reconnect. Each reconnect is logged
 # and visible to fail2ban, which bans IPs after repeated failures.
+#
+# SELF-LOCKOUT NOTE: every public key your ssh-agent OFFERS counts as one
+# attempt, even keys this server has never seen. An agent holding 3+ keys can
+# use up all 3 tries before reaching the right one ("Too many authentication
+# failures"), and the failures can also earn a fail2ban ban. Fix it on the
+# client side by offering only the right key, e.g. in ~/.ssh/config:
+#   Host myserver
+#     IdentityFile ~/.ssh/id_ed25519_myserver
+#     IdentitiesOnly yes
 MaxAuthTries 3
 {% else %}
 # ⚠️  ssh_rate_limiting_enabled is false — falling back to OpenSSH's built-in
@@ -237,7 +246,7 @@ AllowTcpForwarding yes
 GatewayPorts no
 
 {% if gui_x11_forwarding | default(false) | bool %}
-# X11 forwarding is ENABLED (gui_x11_forwarding: true in group_vars/all.yml).
+# X11 forwarding is ENABLED (gui_x11_forwarding: true in group_vars/all/advanced.yml).
 #
 # SECURITY TRADEOFF: X11 forwarding lets the SSH server connect back to the
 # admin's local X11 display. A compromised server can:
@@ -260,7 +269,7 @@ X11UseLocalhost yes
 # X11 forwarding is disabled. X11 forwarding lets the remote host access the
 # connecting admin's local X11 display — a risk of keylogging and screen capture
 # from a compromised server. A headless server has no X11 session to forward
-# to anyway. Enable by setting gui_x11_forwarding: true in group_vars/all.yml
+# to anyway. Enable by setting gui_x11_forwarding: true in group_vars/all/advanced.yml
 # (requires gui_enabled: true and gui_remote_access: x11).
 X11Forwarding no
 {% endif %}
@@ -310,9 +319,34 @@ TCPKeepAlive no
 
 {% if ssh_restrict_algorithms | default(true) | bool %}
 # Key exchange algorithms. These determine how the symmetric session key is
-# negotiated between client and server at connection setup.
+# negotiated between client and server at connection setup. The client and
+# server pick the FIRST algorithm in the client's list that the server also
+# offers, so the order below is a preference, and older clients that only know
+# the classical algorithms still connect.
 #
-# Only Elliptic Curve Diffie-Hellman and large-modulus DH groups are included:
+# Post-quantum hybrids (offered first, when this sshd supports them):
+#   mlkem768x25519-sha256   — ML-KEM-768 (NIST FIPS 203, formerly Kyber)
+#                             combined with X25519. OpenSSH 10.0's default.
+#   sntrup761x25519-sha512  — Streamlined NTRU Prime combined with X25519.
+#                             The OpenSSH 9.0-9.9 default; kept for clients
+#                             that predate ML-KEM. The @openssh.com name is
+#                             the same algorithm under its pre-9.9 name.
+#
+# "Hybrid" means the session key depends on BOTH halves: an attacker must break
+# the post-quantum KEM AND X25519. This defends against harvest-now-decrypt-
+# later (HNDL) attacks, where an adversary records SSH traffic today and
+# decrypts it once a Cryptographically Relevant Quantum Computer (CRQC) exists.
+# Without a post-quantum algorithm, OpenSSH 10.1+ clients print "WARNING:
+# connection is not using a post-quantum key exchange algorithm".
+#
+# Only algorithms this sshd build reports in `sshd -T` are rendered (detected
+# by the "Probe sshd" task in roles/ssh/tasks/main.yml): an unknown name would
+# make sshd reject the whole file. All four supported distributions ship both
+# hybrids (Debian 13 OpenSSH 10.0, Ubuntu 26.04 10.2, Rocky/Alma 10 9.9 with
+# ML-KEM backported, openSUSE Leap 16 10.0).
+#
+# Classical fallbacks (quantum-vulnerable — Shor's algorithm solves the
+# discrete-logarithm problem they rely on):
 #   curve25519-sha256       — Fastest and most widely supported ECDH. Based on
 #                             Curve25519 (Daniel Bernstein), a curve specifically
 #                             designed to avoid NIST backdoor concerns.
@@ -321,23 +355,15 @@ TCPKeepAlive no
 #
 # Excluded: diffie-hellman-group14 (2048-bit; <112-bit equivalent security per
 # NIST SP 800-57 after 2030), all group1/group1* (1024-bit; vulnerable to
-# Logjam attack), ecdh-sha2-nistp256/384/521 (NIST curves with contested
-# generation parameters).
+# Logjam attack), ecdh-sha2-nistp256/384/521 and the mlkem*nistp* hybrids that
+# Rocky/Alma offer (NIST curves with contested generation parameters).
 #
-# POST-QUANTUM STATUS: all algorithms in this list are broken by Shor's
-# algorithm on a Cryptographically Relevant Quantum Computer (CRQC). ECDH and
-# classical DH both rely on the discrete-logarithm problem, which a CRQC solves
-# in polynomial time. Session keys negotiated today are at risk of harvest-now-
-# decrypt-later (HNDL) attacks: an adversary records ciphertext now and
-# decrypts it once a CRQC is available.
-#
-# Migration path (when ready): NIST FIPS 203 standardises ML-KEM (Kyber) for
-# post-quantum key encapsulation. OpenSSH does not yet ship a stable ML-KEM
-# implementation in mainline releases (as of 2026). When support lands, update
-# this line to a hybrid scheme that falls back gracefully:
-#   KexAlgorithms mlkem768x25519-sha256,curve25519-sha256,...
-# Track: https://www.openssh.com/releasenotes.html and PQC_ROADMAP.md .
-KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512
+# Rocky/AlmaLinux crypto-policies: this file has no `Include` of
+# /etc/ssh/sshd_config.d/, so the policy drop-in (40-redhat-crypto-policies.conf)
+# is never read by sshd and the list below is authoritative. The system-wide
+# policy still governs OpenSSL, GnuTLS and the ssh CLIENT on the host.
+# See PQC_ROADMAP.md .
+KexAlgorithms {{ (ssh_pq_kex_algorithms | default([]) + ['curve25519-sha256', 'curve25519-sha256@libssh.org', 'diffie-hellman-group16-sha512', 'diffie-hellman-group18-sha512']) | join(',') }}
 
 # Symmetric encryption ciphers. Only AEAD (authenticated encryption with
 # associated data) ciphers and CTR mode ciphers with ETM MACs are included.
@@ -457,10 +483,18 @@ HostbasedAuthentication no
 # Belt-and-suspenders with HostbasedAuthentication no above.
 IgnoreUserKnownHosts yes
 
+{% if ssh_sshd_supports_printlastlog | default(true) | bool %}
 # Display the last login time on successful login. Useful for admins to spot
 # unexpected logins — seeing "Last login: yesterday from 203.0.113.10" when
 # you haven't logged in for a week is an indicator of compromise.
 PrintLastLog yes
+{% else %}
+# PrintLastLog is omitted: this sshd was built without lastlog support
+# (openSUSE Leap 16 replaced the lastlog file with lastlog2), and `sshd -t`
+# warns "Unsupported option PrintLastLog" if it is set. Detected by the
+# "Probe sshd" task in roles/ssh/tasks/main.yml. Run `lastlog2` (Leap) or
+# `last` to review recent logins instead.
+{% endif %}
 
 {% if ssh_login_banner_enabled | default(true) | bool %}
 # Display a legal warning banner before the SSH login prompt. The banner text

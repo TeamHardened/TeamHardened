@@ -128,6 +128,11 @@ ansible-lint:
     # `meta: end_host` inside a role ends the WHOLE play for the host and
     # silently skips every later role. See ci/check-no-end-host.sh .
     - bash ci/check-no-end-host.sh
+    # Repository consistency checks (stdlib only); see each script's header.
+    - python3 ci/check-template-exists.py
+    - python3 ci/check-vault-example-sync.py
+    - python3 ci/check-vars-consumed.py
+    - bash ci/check-role-parity.sh
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'

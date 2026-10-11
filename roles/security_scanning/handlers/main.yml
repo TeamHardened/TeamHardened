@@ -1,9 +1,4 @@
 ---
-- name: Update ClamAV signatures
-  ansible.builtin.command: freshclam
-  failed_when: false # freshclam exits non-zero when already up-to-date
-  changed_when: false
-
 # Picks up new or removed unit drop-ins (AIDE post-update hooks).
 - name: Reload systemd
   ansible.builtin.systemd:

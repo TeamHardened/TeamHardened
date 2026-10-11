@@ -65,7 +65,7 @@ sudo logrotate -d /etc/logrotate.conf 2>&1 | grep '^error'
 
 ### 2. Remote syslog forwarding (`tasks/remote_syslog.yml`)
 
-When `syslog_remote_host` is set, installs the rsyslog GnuTLS driver and deploys `/etc/rsyslog.d/99-remote.conf`. Only security-relevant syslog facilities are forwarded (auth, kern, daemon.warn/err, local6 for auditd, local4 for Samhain, local5 for Suricata). Messages are encrypted with TLS; the CA certificate you provide is used to verify the server. If the server is unreachable, rsyslog queues messages to a disk queue and replays them when connectivity returns.
+When `syslog_remote_host` is set, deploys the syslog-ng drop-in `/etc/syslog-ng/conf.d/50-remote.conf` (syslog-ng's TLS support is built in, so no extra driver package is needed). Only security-relevant syslog facilities are forwarded (auth, kern, daemon.warn/err, local6 for auditd, local4 for Samhain, local5 for Suricata). Messages are encrypted with TLS; the CA certificate you provide is used to verify the server. If the server is unreachable, syslog-ng queues messages in a disk buffer (`syslog_queue_dir`) and replays them when connectivity returns.
 
 Mutual TLS is available (set `syslog_mtls_enabled: true`) for environments where the log collector authenticates clients by certificate.
 
@@ -84,7 +84,7 @@ It lives in this role rather than the firewall role because the drop-in needs sy
 - **Log exhaustion attacks**: Without rotation, security tools that write large logs (auditd, syslog-ng under a brute-force flood) can fill the disk, causing services to fail or logging to stop. Rotation with a 1-year cap balances retention against disk safety. A duplicate logrotate stanza silently disables rotation of a whole file, which is why ownership is fixed and checked (above).
 - **Man-in-the-middle log interception**: An attacker with network access between the host and the log collector could read or forge log entries in an unencrypted stream. TLS with CA verification prevents both eavesdropping and forgery.
 
-## Configurable variables (`group_vars/all.yml`)
+## Configurable variables (`group_vars/all/`)
 
 | Variable | Default | Description |
 |---|---|---|
@@ -93,9 +93,9 @@ It lives in this role rather than the firewall role because the drop-in needs sy
 | `log_rotate_keep` | `52` | Number of rotated archives to keep |
 | `syslog_remote_host` | `""` | Hostname/IP of remote log server; leave blank to disable forwarding |
 | `syslog_remote_port` | `6514` | TLS syslog port (IANA standard, RFC 5425) |
-| `syslog_remote_facilities` | `auth,authpriv.*;kern.*;daemon.warn;daemon.err;local6.*;local4.*;local5.*` | rsyslog facility selector for forwarded messages |
+| `syslog_remote_facilities` | `auth,authpriv.*;kern.*;daemon.warn;daemon.err;local6.*;local4.*;local5.*` | Informational: records which facilities are forwarded. The filter itself is in `templates/syslog-ng-remote.conf.j2` ; change both together |
 | `syslog_mtls_enabled` | `false` | Enable mutual TLS (client cert required) |
-| `syslog_queue_dir` | `/var/spool/rsyslog` | Disk queue directory for queued messages |
+| `syslog_queue_dir` | `/var/spool/syslog-ng` | Disk queue directory for queued messages |
 | `syslog_queue_max_mb` | `256` | Maximum disk queue size in MiB |
 
 ## Vault secrets (`vault/secrets.yml`)
@@ -112,7 +112,7 @@ See `vault/secrets.yml.example` for placeholder format.
 
 ## Re-enabling things this role disables
 
-This role does not disable any services. If you need to stop remote forwarding, set `syslog_remote_host: ""` and re-run the playbook — the role will remove `/etc/rsyslog.d/99-remote.conf` and restart rsyslog.
+This role does not disable any services. If you need to stop remote forwarding, set `syslog_remote_host: ""` and re-run the playbook — the role will remove `/etc/syslog-ng/conf.d/50-remote.conf` and restart syslog-ng.
 
 ## Troubleshooting
 

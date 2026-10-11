@@ -36,7 +36,7 @@ helm install longhorn longhorn/longhorn \
 ## Enabling the role
 
 The role is **disabled by default** (`k8s_storage_enabled: false`) so that single-node
-or compose deployments are unaffected. Set it in `group_vars/all.yml`:
+or compose deployments are unaffected. Set it in `group_vars/all/advanced.yml`:
 
 ```yaml
 k8s_storage_enabled: true
@@ -50,7 +50,7 @@ by this role today.
 
 ## Variables
 
-All variables are defined in `group_vars/all.yml`.
+All variables are defined in `group_vars/all/advanced.yml` .
 
 | Variable | Default | Description |
 |---|---|---|

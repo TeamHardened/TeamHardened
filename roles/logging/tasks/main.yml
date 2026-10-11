@@ -8,11 +8,11 @@
 #                   compressed to conserve disk space.
 #   2. remote_syslog — optional TLS-encrypted forwarding to a remote syslog
 #                   collector (e.g. a SIEM or log aggregator). Activated only
-#                   when syslog_remote_host is set in group_vars/all.yml .
+#                   when syslog_remote_host is set in group_vars/all/features.yml .
 #                   Messages are queued to disk when the server is unreachable,
 #                   preventing loss during network outages.
 #
-# Set logging_enabled: false in group_vars/all.yml to skip this role entirely.
+# Set logging_enabled: false in group_vars/all/advanced.yml to skip this role entirely.
 # =============================================================================
 
 # NOTE: enablement is gated at the play level (playbook.yml: `when:

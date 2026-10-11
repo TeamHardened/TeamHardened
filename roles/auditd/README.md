@@ -7,8 +7,25 @@ Installs the Linux Audit daemon, deploys a comprehensive set of hardening rules,
 1. **Installs** `auditd` and the audisp plugins package (package names differ by distribution — see `vars/`).
 2. **Deploys `auditd.conf`** — auditd rotates `audit.log` itself by size (about a year of history by default, see [Audit log rotation and retention](#audit-log-rotation-and-retention)), emails a warning when the disk runs low, and suspends logging (rather than halting the host) when it is nearly full.
 3. **Deploys hardening audit rules** (`/etc/audit/rules.d/hardening.rules`) — loaded via `augenrules --load` for a live reload without a full daemon restart.
-4. **Configures audisp-syslog** — forwards all audit events to rsyslog (facility `LOG_LOCAL6`), which the `logging` role optionally forwards off-host over TLS.
+4. **Configures audisp-syslog** — forwards all audit events to syslog-ng (facility `LOG_LOCAL6`), which the `logging` role optionally forwards off-host over TLS.
 5. **Enables and starts auditd** — using the systemd module (not service) because RHEL-family systemd has special auditd signal handling.
+
+### What happens to an audit event
+
+```mermaid
+flowchart TD
+    RULES["/etc/audit/rules.d/hardening.rules<br/>loaded by augenrules; -e 2 locks them<br/>until reboot (auditd_immutable_enabled)"] -.-> K
+    K["Kernel audit subsystem<br/>a syscall or watched file matches a rule"] --> AD["auditd"]
+    AD --> LOG[("/var/log/audit/audit.log<br/>rotated by auditd itself<br/>(default 75 files x 50 MiB)")]
+    LOG --> INV["ausearch -k key / aureport<br/>local investigation"]
+    AD -->|"free space below auditd_space_left_mb"| MAIL["warning email via sendmail<br/>(mail_relay)"]
+    AD --> PLUG["built-in dispatcher<br/>syslog plugin, facility local6"]
+    PLUG --> SNG["syslog-ng (logging role)"]
+    SNG -->|"syslog_remote_host set"| REM["Remote collector over TLS<br/>(survives local deletion)"]
+    SNG -->|"webhook role: identity, sudoers, pam,<br/>sshd-config, kernel-module, user* keys"| WH["Chat webhook"]
+```
+
+Each rule carries a key (`-k identity`, `-k sudoers`, …); search by key with `sudo ausearch -k <key> -i` . The record also holds the admin's audit UID (`auid`), which `pam_loginuid` sets at SSH login and `sudo` does not change, so `root` actions stay attributable to a person.
 
 ## Security threats addressed
 
@@ -21,7 +38,7 @@ Installs the Linux Audit daemon, deploys a comprehensive set of hardening rules,
 | Persistence via cron or systemd timers | Watches on `/etc/cron*`, `/var/spool/cron/`, `/etc/systemd/system/` |
 | Rootkit / kernel module installation | `init_module` and `finit_module` syscall logging |
 | Attacker covering tracks by deleting files | `unlink`, `unlinkat`, `rename`, `renameat` syscall logging for interactive users and root |
-| Log tampering after compromise | `audisp-syslog` forwards events to rsyslog in real time; once forwarded off-host via the `logging` role, local deletion cannot erase them |
+| Log tampering after compromise | `audisp-syslog` forwards events to syslog-ng in real time; once forwarded off-host via the `logging` role, local deletion cannot erase them |
 | Audit rules being disabled by root | `-e 2` immutability flag — ruleset is locked until reboot once loaded |
 
 ## Audit rule categories
@@ -109,7 +126,7 @@ Raising `auditd_num_logs` never deletes anything. Lowering it deletes the oldest
 
 ## Remote log forwarding
 
-`audisp-syslog` routes audit events to rsyslog. When `syslog_remote_host` is configured (in `quickstart.yml`) and the `logging` role has run, those events are forwarded off-host over TLS. An attacker who subsequently deletes `/var/log/audit/audit.log` cannot recover those already-forwarded events.
+`audisp-syslog` routes audit events to syslog-ng. When `syslog_remote_host` is configured (in `features.yml`) and the `logging` role has run, those events are forwarded off-host over TLS. An attacker who subsequently deletes `/var/log/audit/audit.log` cannot recover those already-forwarded events.
 
 ## Verification
 

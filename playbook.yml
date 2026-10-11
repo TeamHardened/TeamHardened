@@ -1146,7 +1146,7 @@
     #    Runs after auditd so the audit log path exists before logrotate is
     #    configured. Runs before Docker so container update logs are covered.
     #    Set logging_enabled: false to skip. Remote forwarding is activated
-    #    only when syslog_remote_host is set in group_vars/all.yml .
+    #    only when syslog_remote_host is set in group_vars/all/features.yml .
     # -------------------------------------------------------------------------
     - role: logging
       tags: [logging]
@@ -1183,7 +1183,7 @@
 
     # -------------------------------------------------------------------------
     # 14. webhook — optional webhook delivery for security alerts.
-    #     Installs syslog-ng alongside rsyslog and configures it to POST
+    #     Uses the logging role's syslog-ng and configures it to POST
     #     auditd events, fail2ban bans, and scan findings to Slack, Discord,
     #     or a generic HTTP endpoint via syslog-ng's native http() destination.
     #     Must run before ids and scanning so those roles' syslog messages

@@ -4,7 +4,7 @@
 #
 # Configures syslog-ng to forward security-relevant log messages to a remote
 # syslog server over TLS. This file is deployed ONLY when syslog_remote_host
-# is set in group_vars/all.yml .
+# is set in group_vars/all/features.yml .
 #
 # Remote target : {{ syslog_remote_host }}:{{ syslog_remote_port }}
 # Mutual TLS    : {{ syslog_mtls_enabled | bool | string | lower }}
@@ -32,7 +32,7 @@
 #     messages locally. This prevents a rogue server from silently absorbing
 #     your security logs.
 #
-# Disk-buffer rationale (identical to the former rsyslog queue):
+# Disk-buffer rationale:
 #   Messages queued here survive syslog-ng restarts and host reboots. When the
 #   remote server is unreachable, syslog-ng writes to the disk buffer and
 #   replays messages in order when connectivity is restored. The buffer is
@@ -99,7 +99,7 @@ destination d_remote_syslog {
 };
 
 # =============================================================================
-# Facility filter — mirrors the former rsyslog selector
+# Facility filter — the same set as syslog_remote_facilities (advanced.yml)
 #
 # Only security-relevant facilities are forwarded. Forwarding *.* would send
 # mail, cron, user, and debug traffic to the remote collector, increasing

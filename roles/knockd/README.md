@@ -2,6 +2,8 @@
 
 Port knocking adds a secret challenge layer in front of SSH. The SSH port is kept closed on the public internet; a client must attempt connections to a secret sequence of closed ports in order before `knockd` opens SSH access for that source IP.
 
+> **Choosing between knockd, tailscale, wireguard and cloudflared?** They solve different problems and can be combined; see [Choosing a remote-access role](../../docs/remote-access.md) .
+
 ## What it does
 
 1. `knockd` listens on the network interface at the raw packet level (libpcap), watching all ports without opening any of them.

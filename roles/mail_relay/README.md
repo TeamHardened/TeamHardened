@@ -9,6 +9,27 @@ What the null client does **not** do:
 
 The same code path runs on all four supported distributions: Postfix is in every target's base repositories (Debian/Ubuntu main, Rocky/AlmaLinux AppStream, openSUSE Leap OSS), so it receives the distribution's security updates. (This role replaced an earlier nullmailer-based one; nullmailer is not packaged for Rocky/AlmaLinux 10 or openSUSE Leap 16, so those hosts sent no alerts at all. The role removes nullmailer and its configuration if it finds them.)
 
+## How alerts leave the host
+
+Email is one of three paths off the host. This role owns the email path; the [webhook](../webhook/README.md) role (off by default) posts selected security events to chat, and the [logging](../logging/README.md) role forwards security logs to a remote collector when `syslog_remote_host` is set. Email and remote syslog queue on disk while their destination is unreachable; webhook posts are held only in syslog-ng's memory queue, so email stays the path of record.
+
+```mermaid
+flowchart LR
+    subgraph HOST["This host"]
+        SRC["Alert scripts and daemons<br/>auditd, AIDE, rkhunter, ClamAV,<br/>fail2ban / IDS digests, updates"] -->|"sendmail -t -i"| PF["Postfix null client<br/>(no listening port)"]
+        PF --> Q[("queue<br/>/var/spool/postfix<br/>retried up to 7 days")]
+        Q -->|"protonmail only:<br/>STARTTLS to 127.0.0.1:1025"| BR["Proton Mail Bridge"]
+        LOGS["syslog messages<br/>auth, kern, daemon,<br/>local4/5/6 (Samhain, Suricata, auditd)"] --> SNG["syslog-ng"]
+        SNG --> DB[("disk buffer<br/>/var/spool/syslog-ng")]
+    end
+    Q -->|"TLS, certificate verified"| SMTP["SMTP provider"]
+    BR --> PROTON["Proton Mail"]
+    SMTP --> INBOX["Admins' inboxes<br/>(alert_email)"]
+    PROTON --> INBOX
+    SNG -->|"webhook role: HTTPS POST of<br/>selected security events"| CHAT["Slack, Discord,<br/>Mattermost or generic"]
+    DB -->|"logging role: TLS, port 6514,<br/>when syslog_remote_host is set"| COLL["Remote syslog collector"]
+```
+
 ## Choosing a provider
 
 Set `alert_smtp_provider` in `group_vars/all/quickstart.yml`:
@@ -168,7 +189,7 @@ Update `vault_protonmail_bridge_password` in vault and re-run `--tags mail_relay
 
 ## Custom SMTP relay
 
-Set these in `group_vars/all.yml`:
+Set these in `group_vars/all/quickstart.yml`:
 ```yaml
 alert_smtp_provider: custom
 alert_smtp_host: "smtp.your-isp.com"

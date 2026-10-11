@@ -12,7 +12,8 @@
 #
 # If docker_projects is empty, only the shared directory and auto-update
 # infrastructure are created. Projects can be added later by updating
-# group_vars/all.yml and re-running with --tags docker.
+# docker_projects in group_vars/all/features.yml and re-running with
+# --tags docker.
 # =============================================================================
 
 - name: Clone project repos and set directory ownership

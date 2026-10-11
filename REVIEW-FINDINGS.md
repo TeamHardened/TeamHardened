@@ -394,8 +394,22 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
   handled an AAAA answer; with resolution disabled it kept both rules (rc 3) and with no
   rules failed (rc 4); custom hostname → custom IP → fastmail → egress off switched rules
   and timer correctly; shellcheck clean.
-- 🔧 **ssh — `PrintLastLog` is unsupported on openSUSE Leap 16's sshd** (found 2026-10-10):
-  `sshd -t` warns "Unsupported option PrintLastLog" (built without lastlog); harmless but noisy.
+- ✅ ~~**ssh — `PrintLastLog` is unsupported on openSUSE Leap 16's sshd** (found 2026-10-10):
+  `sshd -t` warns "Unsupported option PrintLastLog" (built without lastlog); harmless but noisy.~~
+  Resolved 2026-10-10: a read-only probe (`sshd -T -f /dev/null -o HostKey=…`) shows whether the
+  build knows `printlastlog`; the template renders it only then (fallback: render it). Same probe
+  drives post-quantum key exchange: `KexAlgorithms` now starts with `mlkem768x25519-sha256`,
+  `sntrup761x25519-sha512`(+`@openssh.com`), keeping curve25519/DH16/DH18 as classical fallback;
+  only hybrids the build lists are rendered. OpenSSH: Debian 13 10.0p2, Ubuntu 26.04 10.2p1,
+  Rocky 10 9.9p1 (ML-KEM backported), Leap 16 10.0p2; all have both hybrids. The template has no
+  `Include`, so Rocky's crypto-policies drop-in is not read. molecule `ssh` now asserts `sshd -t`
+  prints nothing, the server lists mlkem first, a default client negotiates a PQ hybrid (mlkem on
+  Debian/Ubuntu/Rocky; Leap's client prefers sntrup761) and a curve25519-only client still
+  connects. Passed on the three molecule platforms and in a Leap 16 systemd container (converge,
+  idempotence, the full verify incl. TOTP logins). That Leap run also found the RSA host key
+  being recreated by `sshd-gen-keys-start` (`ssh-keygen -A`) on every sshd start, so each run
+  deleted it again (not idempotent); the role now sets `SSHD_AUTO_KEYGEN` in
+  `/etc/sysconfig/ssh` on openSUSE, like the masked `sshd-keygen@rsa` on RHEL.
 - ✅ ~~**auditd — `open`-only unauthorized-access rules are dead** (modern libc uses `openat`); and
   `privileged-commands` key is shadowed by an earlier `root-commands` rule. Update to CIS-style
   `creat,open,openat,truncate` and reorder.~~ Resolved 2026-10-10: CIS-style
@@ -538,33 +552,72 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
 
 ## Remaining — Low (condensed)
 
-Stale `group_vars/all.yml` path references repo-wide (post-split); Ubuntu version drift
-("24.04" in `docker/main.yml:6`, `playbook.yml:41` fail_msg vs 26.04); README/variable-table
-mismatches (webhook dict-schema, wireguard `persistent_keepalive`, bunkerweb version,
-tailscale `headscale_control_url`); `MaxAuthTries 3` self-lockout footgun note; several dead
-handlers (`Reload sysctl`, `Restart tailscaled`) and misleading `ignore_errors` comments;
-`disp_qos` comment/rsyslog references in auditd/logging though syslog-ng is used; TOTP `-w 3`
-comment says ±90s (actually ±30s). Full per-role detail in the saved subagent reports (below).
+✅ Resolved 2026-10-10 (re-verified against the tree first):
 
----
+- ~~Stale `group_vars/all.yml` path references~~ — every live reference in roles, playbook,
+  packer and READMEs now names `quickstart.yml`, `features.yml` or `advanced.yml`. Left on
+  purpose: `CLAUDE.md` (project instructions — owner to update), `roles/bunkerweb/` tasks and
+  templates (out of scope this round) and `docs/monitoring-server/` (pending monitoring design).
+- ~~Ubuntu "24.04" drift~~ — already fixed in `docker/main.yml` and `playbook.yml`; the
+  remaining 24.04 mentions are about the control node and correct.
+- ~~README/variable-table mismatches~~ — webhook README documents the real `webhook_targets`
+  dict schema (`name`, `url`, `type`, `alert_level`) and drops the nonexistent
+  `webhook_min_severity`; wireguard README drops `wireguard_persistent_keepalive` (fixed at 25
+  in the templates), adds `wireguard_mtu` / `wireguard_client_configs_dir`, fixes the
+  admin-peers file; bunkerweb README default `"1"` (was `1.6.1`); tailscale
+  `headscale_control_url` was already gone.
+- ~~`MaxAuthTries 3` self-lockout~~ — note + `IdentitiesOnly yes` example in sshd_config.j2 and
+  the ssh README.
+- ~~Dead handlers~~ — `Reload sysctl settings` (base), `Restart tailscaled` (tailscale; file
+  removed) and `Update ClamAV signatures` (security_scanning) were never notified; removed.
+- ~~Misleading `ignore_errors` comments~~ — base `banner.yml` (state: absent never errors; flag
+  removed); base `services.yml` claimed real failures still surface, but `ignore_errors` hid all
+  of them: now loops only over units `service_facts` finds, without `ignore_errors`. That also
+  exposed wrong openSUSE unit names (`avahi`, `nfsd` → `avahi-daemon`, `nfs-server`), so those
+  two were never disabled on Leap.
+- ~~rsyslog / disp_qos leftovers~~ — auditd tasks, templates, vars and README, logging README
+  (queue dir, drop-in path) and playbook comments now say syslog-ng; `disp_qos` was already fixed.
+- ~~TOTP `-w 3` comment~~ — now "current code ±1 step (≈ ±30 s)".
+- Repo-wide sweep for nullmailer, snort, psad, tigervnc, iptables-persistent, Debian 12 /
+  bookworm, Rocky 9 / el9, top-level `ansible_os_family`, `apt_repository`: every hit is an
+  intentional migration/removal path or history note; nothing live was stale.
 
-## Suggested diagrams (not yet added)
+Open (found during this pass — trade-offs, not fixed):
 
-GitHub renders ```mermaid``` blocks natively. Highest-value ones by role:
+- **webhook — fail2ban filters never fire.** `jail.local` sets `logtarget = /var/log/fail2ban.log`,
+  so bans never reach syslog/journal (checked: a manual `banip` on Debian 13 lands in the file,
+  0 journal lines), and `f_webhook_fail2ban_*` match on `PROGRAM` fail2ban. Options: add a
+  syslog-ng `file("/var/log/fail2ban.log")` source in the webhook drop-in, or switch fail2ban to
+  `SYSTEMD-JOURNAL` and keep the file via syslog-ng. Email digests are unaffected.
+- **webhook — `key="privileged"` matches no audit rule** (the rule key is `privileged-commands`).
+  Fixing the name would post every SUID/sudo run by an admin to chat; decide whether that is
+  wanted before changing it.
+- **webhook — per-target `alert_level` is not implemented** (now documented as such in the
+  webhook README and features.yml).
+- **backup — `vault_backup_sftp_key` is not deployed** by any role; docs/sftp-backup asks users
+  to keep it in the vault and install it by hand (documented in secrets.yml.example).
 
-- **Role pipeline + bootstrap boundary** (main README, "Architecture") — the four bootstrap roles
-  boxed, everything after gated on firewall+mail being live, `*` marking off-by-default roles.
-- **Defense-in-depth funnel for one SSH connection** (main README) — knockd → UFW limit →
-  MaxAuthTries → key+TOTP → AllowGroups → fail2ban/CrowdSec → auditd trail.
+## Suggested diagrams
+
+GitHub renders ```mermaid``` blocks natively. All added ones were rendered with mermaid-cli
+11.4.2 to check the syntax.
+
+- ✅ ~~**Role pipeline + bootstrap boundary** (main README, "Architecture")~~ — added; `*` marks
+  off-by-default roles. (No "gated on firewall+mail" edge: the playbook does not gate on that.)
+- ✅ ~~**Defense-in-depth funnel for one SSH connection** (main README)~~ — added under
+  "Defence in depth", in the order a connection meets the layers (fail2ban/CrowdSec chains
+  before UFW; knockd replaces the UFW limit rule when enabled).
 - ✅ ~~**DOCKER-USER Mode A vs Mode B packet flow** (docker README)~~ — added as the
   [Container traffic and UFW](roles/docker/README.md#container-traffic-and-ufw) diagram.
-- **project-admin vs superuser access matrix** over project dirs (docker README).
-- **Remote-access decision tree** (shared, linked from knockd/tailscale/wireguard/cloudflared) —
-  the biggest cross-role doc gap: when to pick knockd vs tailscale vs wireguard vs cloudflared.
-- **Alert path** host→sendmail→Postfix null client→SMTP→inbox, with the disk-queue and Proton-Bridge lanes (mail_relay/logging README).
-- **auditd event lifecycle**, **fail2ban ban pipeline**, **agent→manager flow** (wazuh) — per detection-role READMEs.
-
-Mermaid source for each is in the saved subagent reports.
+- ✅ ~~SSH auth flow (ssh README) and firewall rule ownership (firewall README)~~ — already present.
+- **project-admin vs superuser access matrix** over project dirs (docker README) — not added
+  (privilege model out of scope this round).
+- ✅ ~~**Remote-access decision tree**~~ — [docs/remote-access.md](docs/remote-access.md) ,
+  linked from the knockd, tailscale, wireguard and cloudflared READMEs and the main README.
+- ✅ ~~**Alert path**~~ — mail_relay README "How alerts leave the host" (Postfix null client,
+  disk queue, Proton Bridge lane, webhook and remote-syslog lanes).
+- ✅ ~~**auditd event lifecycle**, **fail2ban ban pipeline**~~ — auditd and ids READMEs.
+  **agent→manager flow** (wazuh) — not added.
 
 ## Test & CI expansion plan
 
@@ -577,10 +630,15 @@ Mermaid source for each is in the saved subagent reports.
 - **Smoke-test only in containers** (render + config-validate; no live service): falco, wazuh_agent,
   tailscale/cloudflared/wireguard, docker/bunkerweb (DinD), gui.
 - **Cheap repo-level CI checks** (add alongside the existing conflict-check):
-  - `template-exists`: every `src:` of a template/copy task resolves to a file — would have caught the tigervnc bug.
-  - `vault-example-sync`: every `vault_*` reference exists in `secrets.yml.example` and vice-versa — would have caught the dead swarm block.
-  - `vars-consumed`: every `group_vars/all/*` key is used somewhere — catches the 16 monitoring orphans.
-  - `role-parity`: every `roles/*` has a README and a playbook entry.
+  - ~~`template-exists`, `vault-example-sync`, `vars-consumed`, `role-parity`~~ Done 2026-10-10:
+    `ci/check-template-exists.py`, `ci/check-vault-example-sync.py`, `ci/check-vars-consumed.py`,
+    `ci/check-role-parity.sh` (stdlib/bash only), wired into the lint job on GitHub, Gitea,
+    Forgejo, GitLab and Bitbucket and documented in ci/README.md . First run found: a dead
+    `vault_storage_tls_key` (GlusterFS placeholder, removed), an undocumented
+    `vault_backup_sftp_key` (added to the example), `wazuh_manager_enrollment_port` never used
+    (now rendered into ossec.conf's `<enrollment><port>`), `k8s_storage_volumes` (reserved,
+    allow-listed). `monitoring_*` and the informational `syslog_remote_facilities` are
+    allow-listed with reasons. Each check was negative-tested with a planted fault.
   - ~~lint ban on `meta: end_host` inside `roles/`.~~ Done: `ci/check-no-end-host.sh` .
 - **A real SSH login round-trip** in `molecule/ssh` (generate a keypair in prepare, install for
   testadmin, `ssh -o BatchMode=yes … true`) is the gold-standard guard for the PAM lockout — it

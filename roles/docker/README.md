@@ -29,7 +29,7 @@ Docker, Inc. publishes no x86_64 or aarch64 packages for SLES/openSUSE (its `dow
 
 ## Deployment modes
 
-Set `container_mode` in `group_vars/all.yml` or pass it on the command line (`-e container_mode=compose`). If it is unset when the playbook runs, you will be prompted to choose.
+Set `container_mode` in `group_vars/all/quickstart.yml` or pass it on the command line (`-e container_mode=compose`). If it is unset when the playbook runs, you will be prompted to choose.
 
 ### `compose` — Standalone Docker Compose host
 
@@ -66,7 +66,7 @@ upstream default (which is the pre-hardening, less restrictive behavior).
 
 ## Variables
 
-All variables are defined in `group_vars/all.yml`. The role reads them from there.
+All variables are defined under `group_vars/all/` (`quickstart.yml`, `features.yml` and `advanced.yml`). The role reads them from there.
 
 ### Mode selection
 

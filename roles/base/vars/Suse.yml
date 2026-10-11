@@ -27,9 +27,9 @@ base_essential_packages:
   - util-linux-systemd
 
 base_disable_services:
-  - avahi # mDNS/DNS-SD: unnecessary on a server (service name differs on SUSE)
+  - avahi-daemon # mDNS/DNS-SD: unnecessary on a server (package "avahi", unit avahi-daemon.service)
   - cups # print spooler: servers don't print
   - rpcbind # RPC portmapper
-  - nfsd # NFS server
+  - nfs-server # NFS server (package "nfs-kernel-server", unit nfs-server.service)
 
 base_pwquality_conf: /etc/security/pwquality.conf

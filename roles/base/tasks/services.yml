@@ -3,11 +3,12 @@
 # The principle: every running network service is a potential attack surface.
 # Services that are not needed should not be running.
 #
-# ignore_errors: true is intentional. These services appear on full-install
-# images but are absent on minimal cloud images (which is the typical
-# deployment target). Failing on a missing service would abort the bootstrap
-# run unnecessarily. Genuine failures (a running service that refuses to stop)
-# are still surfaced because systemd returns a non-zero exit code in that case.
+# These services appear on full-install images but are absent on minimal
+# cloud images (the typical deployment target). The service module FAILS on a
+# unit that does not exist, so the loop only touches units that service_facts
+# found on this host. Any other failure (a unit that exists but refuses to
+# stop) fails the run, so a service that should be off is never silently
+# left running.
 #
 # base_disable_unused_services is an escape hatch for operators whose host
 # actually needs one of the listed services (e.g. this server legitimately
@@ -15,14 +16,19 @@
 # management tool manages service state and fights with Ansible over it).
 # The list of services affected is base_disable_services; this variable is
 # the master on/off switch for the disabling mechanism itself.
+- name: List installed services
+  ansible.builtin.service_facts:
+  when: base_disable_unused_services | default(true) | bool
+
 - name: Stop and disable unused network services
   ansible.builtin.service:
     name: "{{ item }}"
     state: stopped
     enabled: false
   loop: "{{ base_disable_services }}"
-  ignore_errors: true
-  when: base_disable_unused_services | default(true) | bool
+  when:
+    - base_disable_unused_services | default(true) | bool
+    - (item ~ '.service') in ansible_facts.services
 
 - name: Warn that unused service disabling is disabled
   ansible.builtin.debug:

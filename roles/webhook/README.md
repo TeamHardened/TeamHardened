@@ -15,19 +15,38 @@ syslog-ng's built-in `http()` destination driver POST log messages directly from
    - Reads security tool alerts (fail2ban, AIDE, etc.) from `auth,authpriv.*` and `daemon.warn;daemon.err`
    - Counts Suricata network IDS alerts (facility `local5`, program `suricata`, priority 1–`suricata_email_max_priority`) into one notification per grouping window (or per 100 alerts), and forwards failed Suricata rule updates (`suricata-rules-update`, `daemon.err`)
    - Forwards matching messages to each URL in `webhook_targets` as an HTTP POST with a JSON body
-   - Filters by `webhook_min_severity` so low-priority debug messages do not reach webhooks
+   - Only those per-source filters decide what is sent, so routine log traffic never reaches a webhook
 
 3. On **SELinux hosts** (Rocky/AlmaLinux 10, openSUSE Leap 16), checks the webhook URLs against what SELinux lets syslog-ng connect to (see [SELinux](#selinux-rockyalmalinux-10-and-opensuse-leap-16) below) and removes a redundant custom policy module installed by older versions of this role.
 
 ## Variables
 
-All variables are set in `group_vars/all.yml`. This role reads them from there; no defaults are defined in `defaults/` or `vars/`.
+All variables are set under `group_vars/all/` (`webhook_enabled` and `webhook_targets` in `features.yml`, the tuning options in `advanced.yml`). This role reads them from there; no defaults are defined in `defaults/` or `vars/`.
 
 | Variable | Type | Description |
 |---|---|---|
 | `webhook_enabled` | bool | Set `true` to activate this role. When `false`, the role is a no-op (main.yml skips all tasks). |
-| `webhook_targets` | list of strings | One or more HTTPS webhook URLs to POST to. Slack incoming webhook URLs, Discord webhook URLs, and generic HTTP POST endpoints are all supported. Example: `["https://hooks.slack.com/services/T.../B.../..."]` |
-| `webhook_min_severity` | string | Minimum syslog severity to forward. Accepts standard syslog level names: `emerg`, `alert`, `crit`, `err`, `warning`, `notice`, `info`, `debug`. Default: `warning`. Messages below this level are filtered out before reaching the webhook. |
+| `webhook_targets` | list of dicts | One entry per webhook endpoint (see the fields below). Empty (`[]`) delivers nothing. |
+| `webhook_timeout_seconds` | int | Per-attempt HTTP POST timeout (`advanced.yml`). Default: `10`. |
+| `webhook_grouping_window_seconds` | int | Window in which high-volume events (sshd fail2ban bans, UFW egress blocks, Suricata alerts) are combined into one notification (`advanced.yml`). Default: `120`. |
+
+Each `webhook_targets` entry:
+
+| Field | Required | Description |
+|---|---|---|
+| `name` | yes | Label for the target. Shown in the generated config and used in syslog-ng's `persist-name()`, so keep it unique and stable. |
+| `url` | yes | The HTTPS webhook URL. Reference a vault variable (`"{{ vault_webhook_url_slack }}"`), because the URL usually contains the access token. |
+| `type` | yes | Payload format: `slack` or `mattermost` (`{"text": ...}`), `discord` (`{"content": ...}`), or `generic` (flat JSON with hostname, program, facility, level, message and timestamp). |
+| `alert_level` | no | Kept for symmetry with `admin_users[].alert_level`. The role does not read it today: every target receives the same security-alert routes listed under [What this role does](#what-this-role-does). |
+
+```yaml
+webhook_targets:
+  - name: "Slack #security-alerts"
+    url: "{{ vault_webhook_url_slack }}"
+    type: slack
+```
+
+There is no severity threshold variable: what reaches a webhook is decided by the per-source filters in `templates/syslog-ng-webhook-confd.conf.j2` (auditd keys, scan findings, fail2ban, CrowdSec, Falco, Suricata, UFW egress blocks).
 
 ## SELinux (Rocky/AlmaLinux 10 and openSUSE Leap 16)
 
@@ -53,9 +72,9 @@ For background, see the [RHEL 10 Using SELinux guide 🡽](https://docs.redhat.c
 
 ## Security notes
 
-- Webhook URLs often contain authentication tokens (Slack, Discord). Store them in `vault/secrets.yml` and reference them via `{{ vault_webhook_url_slack }}` rather than embedding them plaintext in `group_vars/all.yml`.
+- Webhook URLs often contain authentication tokens (Slack, Discord). Store them in `vault/secrets.yml` and reference them via `{{ vault_webhook_url_slack }}` rather than embedding them plaintext in `group_vars/all/features.yml` .
 - syslog-ng validates the remote server's TLS certificate by default. Do not disable certificate verification (`tls(peer-verify(no))`) in the syslog-ng configuration templates.
-- The `webhook_min_severity` filter prevents audit noise from reaching webhook channels. Setting it to `debug` or `info` on a busy server will generate high message volume and may trigger API rate limits on Slack/Discord.
+- The per-source filters and the grouping window keep audit noise and bot surges from flooding webhook channels or hitting Slack/Discord API rate limits. Widening a filter (for example forwarding every `daemon.warn` message) on a busy server can trigger those rate limits.
 
 ## Security measures in detail
 

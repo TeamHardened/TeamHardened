@@ -18,7 +18,7 @@ variable "ansible_extra_vars_files" {
 }
 
 # The SSH port used during the Packer build.
-# This is always 22 regardless of the ssh_port set in group_vars/all.yml,
+# This is always 22 regardless of the ssh_port set in group_vars/all/quickstart.yml,
 # because the image is built on a fresh cloud instance with the default port.
 # The ssh role will apply the configured ssh_port during the full provisioning
 # run after a node is launched from this image.

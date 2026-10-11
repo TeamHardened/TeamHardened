@@ -52,7 +52,7 @@ ptrace scope, and disabled SysRq.
 **BPF hardening** — Disables unprivileged BPF access (source of multiple
 kernel CVEs) and enables JIT hardening against JIT-spraying attacks.
 
-Controlled by `sysctl_hardening: true` in `group_vars/all.yml`.
+Controlled by `sysctl_hardening: true` in `group_vars/all/advanced.yml` .
 
 ### 4. Core dump restriction
 
@@ -131,7 +131,7 @@ deliberate operator decision. Email notifications are sent through the
 [mail_relay](../mail_relay/README.md) role (Postfix) when patches are applied.
 
 Controlled by `unattended_upgrades_reboot` and `unattended_upgrades_email`
-in `group_vars/all.yml`.
+in `group_vars/all/advanced.yml` .
 
 **Locally changed configuration files are kept (Debian/Ubuntu).** The
 playbook edits several files that packages ship as dpkg "conffiles" (for
@@ -315,7 +315,7 @@ check fails. See the security_scanning, mail_relay and cloudflared READMEs.
 
 ## Variables
 
-All variables are set in `group_vars/all.yml`:
+All variables are set under `group_vars/all/` (`quickstart.yml`, `features.yml` or `advanced.yml`):
 
 | Variable | Default | Description |
 |----------|---------|-------------|

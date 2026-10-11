@@ -26,7 +26,7 @@ openssl rand -base64 30   # generates a 40-character random passphrase
 
 ## Enabling
 
-Set in `group_vars/all.yml`:
+Set in `group_vars/all/features.yml`:
 ```yaml
 backup_enabled: true
 backup_restic_repo: "s3:s3.amazonaws.com/my-backup-bucket"
@@ -57,7 +57,7 @@ ansible-playbook playbook.yml --tags backup --ask-vault-pass
 
 ## What is backed up
 
-Controlled by `backup_sources` in `group_vars/all.yml`. Defaults:
+Controlled by `backup_sources` in `group_vars/all/features.yml` . Defaults:
 
 | Path | What it contains |
 |---|---|

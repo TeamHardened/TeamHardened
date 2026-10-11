@@ -2,6 +2,8 @@
 
 Installs and configures [Tailscale 🡽](https://tailscale.com/), a WireGuard-based mesh VPN. When enrolled, every host in your tailnet gets a stable `100.x.x.x` IP address that all other tailnet members can reach securely, without opening any ports on the public internet.
 
+> **Choosing between knockd, tailscale, wireguard and cloudflared?** They solve different problems and can be combined; see [Choosing a remote-access role](../../docs/remote-access.md) .
+
 ## What problem does this solve?
 
 The default firewall posture of this playbook is deny-all inbound. That is the correct security stance, but it creates a usability problem: how do you access admin tools like Prometheus, Grafana, or an internal API when you cannot open public ports for them?

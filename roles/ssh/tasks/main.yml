@@ -82,8 +82,8 @@
     state: present
   # On openSUSE the package may need to be enabled from the OBS security
   # repository first. The task is allowed to fail so the rest of the role
-  # (sshd hardening) still completes. The TOTP reminder at the end of this
-  # role will notify the operator.
+  # (sshd hardening) still completes; the warning task right below tells the
+  # operator how to install the package.
   ignore_errors: "{{ ansible_facts.os_family == 'Suse' }}"
   register: ssh_totp_install
   when: ssh_totp_enabled | default(true) | bool
@@ -212,6 +212,24 @@
     masked: "{{ ssh_modern_host_keys_only | default(true) | bool }}"
   when: ansible_facts.os_family == 'RedHat'
 
+# openSUSE's sshd.service runs /usr/sbin/sshd-gen-keys-start before every
+# start, which calls `ssh-keygen -A` and recreates ANY missing host key type
+# (including RSA) — the same problem as RHEL's sshd-keygen@rsa above, so the
+# RSA key removed above would reappear on each restart (and each run would
+# delete it again). SSHD_AUTO_KEYGEN=no in /etc/sysconfig/ssh switches that
+# off; this role generates the Ed25519 and ECDSA keys itself (below).
+- name: Prevent automatic host key regeneration on sshd start (openSUSE)
+  ansible.builtin.lineinfile:
+    path: /etc/sysconfig/ssh
+    regexp: '^#?\s*SSHD_AUTO_KEYGEN='
+    line: >-
+      SSHD_AUTO_KEYGEN="{{ 'no' if (ssh_modern_host_keys_only | default(true) | bool) else 'yes' }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_facts.os_family == 'Suse'
+
 # Generate a 3072-bit RSA host key when the modern-keys-only restriction is
 # disabled. sshd_config.j2 adds "HostKey /etc/ssh/ssh_host_rsa_key" to the
 # config in this mode, so the file must exist or sshd's config validation
@@ -288,6 +306,51 @@
     group: root
     mode: "0755"
   when: ansible_facts.os_family == 'Debian'
+
+# Ask this sshd build which optional features it supports, so the template
+# renders only directives it understands (an unsupported option is a warning
+# in `sshd -t`; an unknown algorithm name makes sshd reject the whole file):
+#   - PrintLastLog: openSUSE Leap 16 builds OpenSSH without lastlog support.
+#     `sshd -T` omits the "printlastlog" line on such builds.
+#   - Post-quantum hybrid key exchange (mlkem768x25519-sha256,
+#     sntrup761x25519-sha512): listed in the compiled-in default
+#     "kexalgorithms" line of every build that supports them.
+# `-f /dev/null` dumps compiled-in defaults (ignoring the current config and
+# any crypto-policies drop-in); the Ed25519 host key generated above satisfies
+# sshd's "no hostkeys available" check. The probe is read-only, so it also
+# runs in check mode; if it fails (e.g. check mode on a brand-new host where
+# the key does not exist yet) the template falls back to PrintLastLog yes and
+# classical key exchange only — both always valid.
+- name: Probe sshd for PrintLastLog and post-quantum key exchange support
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/sshd
+      - -T
+      - -f
+      - /dev/null
+      - -o
+      - HostKey=/etc/ssh/ssh_host_ed25519_key
+  register: ssh_sshd_probe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record sshd feature support for the sshd_config template
+  vars:
+    # Preference order: ML-KEM (NIST FIPS 203) first, then NTRU Prime under
+    # both its current and pre-OpenSSH-9.9 names.
+    _ssh_pq_kex_preferred:
+      - mlkem768x25519-sha256
+      - sntrup761x25519-sha512
+      - sntrup761x25519-sha512@openssh.com
+    _ssh_default_kex: >-
+      {{ (ssh_sshd_probe.stdout_lines | default([])
+          | select('match', '^kexalgorithms ') | first | default('kexalgorithms ')).split(' ')[1].split(',') }}
+  ansible.builtin.set_fact:
+    ssh_sshd_supports_printlastlog: >-
+      {{ ssh_sshd_probe.rc != 0
+         or (ssh_sshd_probe.stdout_lines | select('match', '^printlastlog ') | list | length > 0) }}
+    ssh_pq_kex_algorithms: "{{ _ssh_pq_kex_preferred | select('in', _ssh_default_kex) | list }}"
 
 # Deploy the hardened sshd_config. The validate clause runs sshd -t against
 # the file BEFORE Ansible places it at the destination — if the config has a

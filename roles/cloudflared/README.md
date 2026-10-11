@@ -2,6 +2,8 @@
 
 Installs and configures [Cloudflare Tunnel 🡽](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) (`cloudflared`). When enabled, this host connects outbound to Cloudflare's edge and exposes container services via a secure tunnel — no inbound firewall ports are opened.
 
+> **Choosing between knockd, tailscale, wireguard and cloudflared?** They solve different problems and can be combined; see [Choosing a remote-access role](../../docs/remote-access.md) .
+
 ## What problem does this solve?
 
 The default firewall posture of this playbook is deny-all inbound. Exposing a web service traditionally requires opening port 80 or 443, which puts the host's public IP in DNS and makes it a direct target for DDoS attacks, scanners, and brute-force attempts.

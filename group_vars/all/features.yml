@@ -370,11 +370,11 @@ syslog_remote_port: 6514 # RFC 5425 syslog-over-TLS port
 # simultaneously — enabling webhooks does not replace email.
 # Webhook URLs go in vault/secrets.yml as vault_webhook_url_*.
 #
-# alert_level — mirrors the per-admin email setting. Defaults to all if omitted.
-#   security  — security events: intrusion detection, malware, file-integrity
-#               changes, fail2ban bans, CVE advisories
-#   all       — security events plus operational notices: package upgrade
-#               reports, Docker update summaries, Logwatch digests
+# Each entry: name, url, type (slack | discord | mattermost | generic).
+# alert_level (security | all) mirrors the per-admin email setting but is NOT
+# applied yet: every target receives the same security alerts (auditd keys,
+# scan findings, fail2ban, CrowdSec, Falco, Suricata, UFW egress blocks).
+# Operational notices (upgrade reports, digests) go to email only.
 # -----------------------------------------------------------------------------
 webhook_enabled: false
 

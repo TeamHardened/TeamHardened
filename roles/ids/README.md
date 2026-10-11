@@ -12,6 +12,24 @@ Bans use `banaction = iptables-multiport` on every distribution. UFW is itself a
 
 Ban events are batched into a digest email every `fail2ban_digest_interval_minutes` minutes rather than sending one email per ban — a bot surge triggering hundreds of bans in minutes produces one email, not hundreds.
 
+```mermaid
+flowchart TD
+    A["sshd / PAM failures in the auth log<br/>(/var/log/auth.log or /var/log/secure)"] --> J{"fail2ban jails"}
+    J -->|"sshd: 3 failures in 5 min"| B2H["ban 2 hours"]
+    J -->|"sshd-ddos: 6 in 10 min"| B24["ban 24 hours"]
+    J -->|"pam-generic: 5 in 10 min"| B24
+    B2H --> BAN["Ban the source IP"]
+    B24 --> BAN
+    BAN --> IPT["f2b-&lt;jail&gt; chain, first in INPUT<br/>(ahead of UFW): REJECT the IP"]
+    BAN --> FL[("/var/log/fail2ban.log<br/>kept one year")]
+    BAN --> QF["mail-digest action appends to<br/>/var/spool/fail2ban-digest/"]
+    QF --> T["fail2ban-digest.timer<br/>(every 15 min)"]
+    T -->|"sendmail -t -i"| M["mail_relay: one digest email"]
+    IPT -->|"ban time over"| U["Unban: rule removed"]
+```
+
+The thresholds shown are the role's defaults: the `sshd` jail sets its own (3 failures in 5 minutes, 2-hour ban), the others use `fail2ban_maxretry`, `fail2ban_findtime` and `fail2ban_bantime` . Addresses in `fail2ban_ignoreip` are never banned.
+
 `/var/log/fail2ban.log` (the record of every ban and unban) keeps the playbook's security-log retention (`log_rotate_frequency` × `log_rotate_keep`, one year by default) instead of the package's few weeks: the role replaces the package's `/etc/logrotate.d/fail2ban` in place, so the log is still listed in exactly one logrotate file (see [Log rotation ownership](../logging/README.md#log-rotation-ownership)).
 
 ### Suricata — network intrusion detection (opt-in)
@@ -191,7 +209,7 @@ sudo IDS_SENDMAIL_CMD=cat /usr/local/sbin/suricata-alert-digest.sh   # marks the
 
 **Watches auth logs and inserts firewall rules after repeated failed attempts to stop credential-stuffing attacks.**
 
-Brute-force and credential-stuffing attacks rely on being able to make thousands of attempts without consequences. fail2ban watches `/var/log/auth.log` (or `/var/log/secure` on RHEL) and inserts an iptables `DROP` rule for any source IP that triggers more than `fail2ban_maxretry` failures within `fail2ban_findtime` seconds. The default ban lasts 24 hours. Digest emails batch ban events to avoid notification flood during large bot surges.
+Brute-force and credential-stuffing attacks rely on being able to make thousands of attempts without consequences. fail2ban watches `/var/log/auth.log` (or `/var/log/secure` on RHEL) and inserts an iptables `REJECT` rule for any source IP that reaches the failure limit within the jail's time window. The `sshd` jail bans after 3 failures in 5 minutes for 2 hours; `sshd-ddos` and `pam-generic` use `fail2ban_maxretry` / `fail2ban_findtime` and ban for `fail2ban_bantime` (24 hours by default). Digest emails batch ban events to avoid notification flood during large bot surges.
 
 [Read more 🡽](https://www.fail2ban.org/)
 

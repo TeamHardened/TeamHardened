@@ -6,7 +6,7 @@
 auditd_package: auditd
 
 # Package that provides audisp (audit dispatcher) plugins, including the
-# syslog plugin that forwards audit events to rsyslog. Without this package
+# syslog plugin that forwards audit events to syslog-ng. Without this package
 # the audisp-syslog plugin binary and its default config do not exist on disk.
 auditd_plugins_package: audispd-plugins
 

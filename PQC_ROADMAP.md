@@ -40,8 +40,8 @@ NIST finalised its first post-quantum standards in August 2024:
 
 | Component | File | Vulnerable Algorithm | HNDL Risk |
 |---|---|---|---|
-| SSH key exchange | `roles/ssh/templates/sshd_config.j2` | `curve25519-sha256` (ECDH) | High — session keys recorded now |
-| SSH key exchange | `roles/ssh/templates/sshd_config.j2` | `diffie-hellman-group16/18` (DH) | High — session keys recorded now |
+| SSH key exchange (fallback only) | `roles/ssh/templates/sshd_config.j2` | `curve25519-sha256` (ECDH) | Low — used only by clients without a post-quantum hybrid (OpenSSH < 9.0) |
+| SSH key exchange (fallback only) | `roles/ssh/templates/sshd_config.j2` | `diffie-hellman-group16/18` (DH) | Low — as above |
 | SSH host key sig | `roles/ssh/templates/sshd_config.j2` | `ecdsa-sha2-nistp384/256` | Medium — server auth forgery |
 | SSH host key sig | `roles/ssh/templates/sshd_config.j2` | `rsa-sha2-512/256` | Medium — server auth forgery |
 | xrdp TLS cert | `roles/gui/tasks/xrdp.yml` | RSA-4096, 730-day validity | Medium — RDP session MITM |
@@ -73,28 +73,51 @@ key sizes. No action required on symmetric primitives.
   the HNDL ciphertext window.
 - [x] Add auditd rules to monitor `openssl` and `ssh-keygen` executions
   (`-k crypto-tool`) so that key-material creation is logged.
+- [x] Prefer hybrid post-quantum SSH key exchange: `KexAlgorithms` starts with
+  `mlkem768x25519-sha256` (ML-KEM-768 + X25519, FIPS 203), then
+  `sntrup761x25519-sha512` (NTRU Prime + X25519), then the classical
+  algorithms as a fallback for older clients. See
+  [SSH key exchange](#ssh-key-exchange-done) below.
 
-### Phase 2 — Near-term (monitor; no stable tooling yet as of 2026)
+### Phase 2 — Near-term (SSH key exchange done; host-key signatures waiting on OpenSSH)
 
-**SSH key exchange (highest HNDL risk):**
+<a id="ssh-key-exchange-done"></a>
+**SSH key exchange (done — was the highest HNDL risk):**
 
-OpenSSH does not yet ship stable ML-KEM key exchange in mainline releases.
-The `openssh-portable` project has experimental PQC branches; the liboqs
-project (Open Quantum Safe) maintains a fork. Watch:
+Every supported distribution now ships OpenSSH with both hybrid algorithms
+(checked 2026-10 with `ssh -Q kex`):
 
-- https://www.openssh.com/releasenotes.html
-- https://openquantumsafe.org/applications/ssh.html
+| Distribution | OpenSSH | `mlkem768x25519-sha256` | `sntrup761x25519-sha512` |
+|---|---|---|---|
+| Debian 13 | 10.0p2 | yes | yes |
+| Ubuntu 26.04 | 10.2p1 | yes | yes |
+| Rocky / AlmaLinux 10 | 9.9p1 (ML-KEM backported) | yes | yes |
+| openSUSE Leap 16 | 10.0p2 | yes | yes |
 
-When a hybrid KEx algorithm is available in the distribution's OpenSSH package,
-update `KexAlgorithms` in `roles/ssh/templates/sshd_config.j2` to:
+The ssh role renders:
 
 ```
-KexAlgorithms mlkem768x25519-sha256,curve25519-sha256,curve25519-sha256@libssh.org,...
+KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512
 ```
 
-A hybrid scheme (`mlkem768x25519`) provides post-quantum security when both
-sides support it and falls back to classical ECDH otherwise. Hybrid is the safe
-transition strategy.
+A hybrid scheme combines a post-quantum KEM with X25519: the session key is
+safe unless BOTH are broken, so it is never weaker than the classical-only
+setup it replaces. Clients that know neither hybrid (OpenSSH < 9.0, older
+PuTTY or libssh versions) still negotiate `curve25519-sha256`. The role probes
+`sshd -T` and lists only the hybrids the installed sshd supports, so running on
+an older release with `allow_unsupported_distro: true` falls back to the
+classical list instead of failing `sshd -t`.
+
+Check what a connection negotiated with `ssh -v you@server true 2>&1 | grep 'kex: algorithm'`.
+OpenSSH 10.1+ clients print "WARNING: connection is not using a post-quantum
+key exchange algorithm" when the result is classical.
+
+On Rocky/AlmaLinux the system crypto-policy (`update-crypto-policies`) also
+lists key exchange algorithms for sshd, in
+`/etc/ssh/sshd_config.d/40-redhat-crypto-policies.conf`. The role's
+`sshd_config` has no `Include` line, so that drop-in is not read and the
+role's list wins. The policy still applies to the host's `ssh` client and to
+OpenSSL and GnuTLS.
 
 **SSH host key signatures:**
 

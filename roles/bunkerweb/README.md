@@ -24,14 +24,14 @@ Deploys [BunkerWeb 🡽](https://www.bunkerweb.io/) — an NGINX-based Web Appli
 
 ## Variables
 
-All variables are defined in `group_vars/all.yml`.
+All variables are defined under `group_vars/all/` (`features.yml` and `advanced.yml`).
 
 ### Core
 
 | Variable | Default | Description |
 |---|---|---|
 | `bunkerweb_enabled` | `false` | Master switch |
-| `bunkerweb_version` | `1.6.1` | BunkerWeb image version. Pin to a specific release. |
+| `bunkerweb_version` | `"1"` | BunkerWeb image tag. `"1"` floats across 1.x minor releases, `"1.6"` across patches, `"1.6.1"` pins one release (see [Automatic upgrades](#automatic-upgrades-bunkerweb_auto_update_enabled)). |
 | `bunkerweb_server_names` | `[]` | Domain names BunkerWeb handles (required) |
 
 ### TLS
@@ -136,7 +136,7 @@ tailscale ip -4   # run this on the server
 
 ## Backup
 
-The `bw-data` Docker volume contains Let's Encrypt certificates and BunkerWeb's configuration database. Add it to `backup_sources` in `group_vars/all.yml`:
+The `bw-data` Docker volume contains Let's Encrypt certificates and BunkerWeb's configuration database. Add it to `backup_sources` in `group_vars/all/features.yml`:
 
 ```yaml
 backup_sources:
@@ -150,7 +150,7 @@ backup_sources:
 
 ### Manual upgrade (always available)
 
-Update `bunkerweb_version` in `group_vars/all.yml` and re-run:
+Update `bunkerweb_version` in `group_vars/all/advanced.yml` and re-run:
 
 ```bash
 ansible-playbook playbook.yml -i inventory/hosts.ini --tags bunkerweb --ask-vault-pass

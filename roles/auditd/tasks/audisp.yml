@@ -4,14 +4,14 @@
 #
 # What this task file does:
 #   Deploys the audisp-syslog plugin configuration that tells the auditd
-#   dispatcher (audispd) to pass all audit records to rsyslog using the
+#   dispatcher (built into auditd) to pass all audit records to syslog-ng using the
 #   local6 syslog facility.
 #
 # Why this integration matters:
 #   auditd writes audit records to /var/log/audit/audit.log by default. That
 #   log is local-only. If an attacker gains root, they can delete or truncate
 #   the file and erase evidence of their intrusion. The audisp-syslog plugin
-#   causes audit records to be ALSO sent to rsyslog, which (when the logging
+#   causes audit records to be ALSO sent to syslog-ng, which (when the logging
 #   role is configured with syslog_remote_host) immediately forwards them to
 #   an off-host log server over TLS. The attacker cannot retroactively delete
 #   records that have already left the host.
@@ -21,12 +21,12 @@
 #   convention. local6 is the de-facto standard for auditd because:
 #     - It is distinct enough from auth/authpriv that it does not mix with
 #       SSH/PAM login events in the same facility bucket
-#     - The logging role's rsyslog-remote.conf.j2 already forwards local6.*
-#       to the remote server, so no additional rsyslog configuration is needed
+#     - The logging role's syslog-ng-remote.conf.j2 already forwards local6
+#       to the remote server, so no additional syslog configuration is needed
 #
 # Integration with the logging role:
-#   This role only activates the audisp-syslog plugin → rsyslog path. The
-#   rsyslog → remote server path is managed by the logging role (which runs
+#   This role only activates the audisp-syslog plugin → syslog-ng path. The
+#   syslog-ng → remote server path is managed by the logging role (which runs
 #   after auditd). Both legs must be configured for full off-host coverage.
 # =============================================================================
 
@@ -52,12 +52,12 @@
 # Informational message confirming the integration chain is complete.
 # This fires only when syslog_remote_host is set, giving the operator
 # a clear signal that audit events will flow all the way to the remote server.
-- name: Confirm auditd → rsyslog → remote syslog integration is active
+- name: Confirm auditd → syslog-ng → remote syslog integration is active
   ansible.builtin.debug:
     msg: >-
-      auditd is forwarding events to rsyslog via LOG_LOCAL6.
-      rsyslog will forward local6.* to {{ syslog_remote_host }}:{{ syslog_remote_port }}
-      as configured by the logging role (syslog_remote_facilities includes local6.*).
+      auditd is forwarding events to syslog-ng via LOG_LOCAL6.
+      syslog-ng will forward local6 to {{ syslog_remote_host }}:{{ syslog_remote_port }}
+      as configured by the logging role (templates/syslog-ng-remote.conf.j2).
   when: syslog_remote_host | default('') | length > 0
 
 # When no remote host is configured, remind the operator that audit events
@@ -66,7 +66,7 @@
   ansible.builtin.debug:
     msg: >-
       syslog_remote_host is not set. Audit events will be written to
-      /var/log/audit/audit.log and rsyslog locally, but will NOT be forwarded
+      /var/log/audit/audit.log and the local syslog, but will NOT be forwarded
       to a remote log server. Consider setting syslog_remote_host in
-      group_vars/all.yml to protect audit records from on-host tampering.
+      group_vars/all/features.yml to protect audit records from on-host tampering.
   when: syslog_remote_host | default('') | length == 0

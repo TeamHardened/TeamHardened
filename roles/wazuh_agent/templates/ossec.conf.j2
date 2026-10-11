@@ -21,6 +21,8 @@
          This makes enrollment fully idempotent — no manual agent-auth needed. -->
     <enrollment>
       <enabled>yes</enabled>
+      <!-- authd port on the manager (wazuh_manager_enrollment_port, default 1515). -->
+      <port>{{ wazuh_manager_enrollment_port }}</port>
       <agent_name>{{ ansible_facts.hostname }}</agent_name>
 {% if wazuh_agent_groups | length > 0 %}
       <!-- Agent groups control which shared agent.conf policies the manager

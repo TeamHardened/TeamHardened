@@ -13,9 +13,9 @@
 #     audit.log, and dispatches them to plugins like audisp-syslog.
 #
 #   auditd_plugins_package (audispd-plugins / audit-audispd-plugins)
-#     The audisp dispatcher plugins. Provides /sbin/audispd (the dispatcher
-#     process that auditd forks) and the syslog plugin binary that converts
-#     audit records into syslog messages and passes them to rsyslog. Without
+#     The audit dispatcher plugins (the dispatcher itself is built into
+#     auditd since audit 3.0), including the syslog plugin that converts
+#     audit records into syslog messages and passes them to syslog-ng. Without
 #     this package, audit events cannot be forwarded to a remote log server.
 # =============================================================================
 

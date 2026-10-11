@@ -54,8 +54,8 @@
 # boot with system-specific messages (help text, update counts, news).
 # These scripts would override our static /etc/motd or append alongside it.
 # Removing the dynamic scripts ensures our banner is the only thing displayed.
-# ignore_errors: true because these files are absent on non-Ubuntu or minimal
-# images where cloud-init is not installed.
+# On distributions or minimal images without these scripts the task is a
+# no-op: state: absent on a missing file reports "ok", never an error.
 - name: Remove cloud-init dynamic motd scripts (Ubuntu)
   ansible.builtin.file:
     path: "/etc/update-motd.d/{{ item }}"
@@ -68,4 +68,3 @@
     - 95-hwe-eol
     - 98-fsck-at-reboot
     - 99-bento
-  ignore_errors: true

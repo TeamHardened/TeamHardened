@@ -56,7 +56,7 @@ Alerts follow the same pattern as all other security tools in this playbook:
 
 ## Variables
 
-All variables are defined in `group_vars/all.yml`.
+All variables are defined under `group_vars/all/` (`sbom_scan_enabled` in `features.yml`, the rest in `advanced.yml`).
 
 | Variable | Default | Description |
 |---|---|---|

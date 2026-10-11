@@ -3,7 +3,7 @@
 # packages.yml enables EPEL before installing. Alternatively, the upstream
 # static binary (https://github.com/restic/restic/releases) can be used
 # instead — it is GPG-signed and ships as a single file, avoiding the EPEL
-# dependency entirely. Set restic_use_binary: true in group_vars/all.yml
-# (not yet implemented) to switch to that path.
+# dependency entirely. That path is not implemented yet (there is no variable
+# to switch to it); this role always installs the EPEL package.
 backup_restic_packages:
   - restic

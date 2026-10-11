@@ -10,7 +10,7 @@
 #
 # Reference: man auditd.conf(5)
 #
-# Variables controlled in group_vars/all.yml:
+# Variables controlled in group_vars/all/advanced.yml:
 #   auditd_max_log_file_mb       — MiB per log file before rotation
 #   auditd_num_logs              — number of log files to keep (retention)
 #   auditd_space_left_mb         — free-space threshold that emails a warning
@@ -232,7 +232,7 @@ name_format = HOSTNAME
 #
 # auditd can act as a remote aggregation server, receiving audit records from
 # other hosts over TCP. This is not the architecture used here — remote
-# forwarding is handled by audisp-syslog → rsyslog → remote syslog server.
+# forwarding is handled by audisp-syslog → syslog-ng → remote syslog server.
 # Leaving these at defaults (no tcp_listen_port) disables the listener.
 # =============================================================================
 
