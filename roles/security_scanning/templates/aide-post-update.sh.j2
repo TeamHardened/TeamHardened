@@ -22,6 +22,7 @@
 #            new database.
 
 set -uo pipefail
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 LOG=/var/log/aide/aide-update.log
 DB={{ security_scanning_aide_db_path | quote }}
@@ -30,30 +31,55 @@ mkdir -p "$(dirname "$LOG")"
 
 log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" "$*" | tee -a "$LOG"; }
 
-# Package database location: dpkg's status file, or rpm's database directory
-# (/usr/lib/sysimage/rpm on Rocky/Alma 10 and openSUSE Leap 16).
-if [[ -e /var/lib/dpkg/status ]]; then
-    PKGDB=/var/lib/dpkg/status
-else
-    PKGDB=$(rpm --eval '%{_dbpath}')
-fi
+# Fingerprint of the installed package set the baseline describes.
+STATE=/var/lib/aide/package-set.sha256
 
-# The updater units run daily whether or not anything is installed, and
-# `aide --update` takes 5–10 minutes of disk and CPU. Skip unless the package
-# database changed after the baseline was written, or an admin passed
-# --force to accept a deliberate change (e.g. an edited config file).
-# (Without a baseline there is nothing to update — the playbook's
-# aide --init creates it.)
+case ${1:-} in
+    --record)
+        # Right after the playbook's first `aide --init`: remember which
+        # package set the new baseline describes.
+        package-set-state record "$STATE"
+        exit 0
+        ;;
+esac
+
+# Without a baseline there is nothing to update — the playbook's aide --init
+# creates it.
 if [[ ! -e "$DB" ]]; then
     log "No AIDE baseline at $DB — nothing to update"
     exit 0
 fi
-if [[ "${1:-}" != --force ]] \
-   && [[ -z "$(find "$PKGDB" -newer "$DB" -print -quit 2>/dev/null)" ]]; then
-    exit 0
-fi
 
-log "Package database changed since the last baseline — running aide --update..."
+# The updater units run daily whether or not anything is installed, and
+# every `aide --update` accepts ALL file changes since the last baseline as
+# known-good (besides taking 5–10 minutes of disk and CPU). So run it only
+# when the set of installed packages changed since the baseline was built,
+# or when an admin passed --force to accept a deliberate change (e.g. an
+# edited config file). /usr/local/sbin/package-set-state decides "changed"
+# for this script and rkhunter-post-update.sh alike; it compares a
+# fingerprint of the package list, not file timestamps (rpm's database
+# files change on every read, which made every daily run re-baseline).
+if [[ "${1:-}" == --force ]]; then
+    log "--force given — running aide --update..."
+else
+    rc=0
+    package-set-state check "$STATE" || rc=$?
+    case $rc in
+        0)  ;;          # packages changed: update below
+        1)  exit 0 ;;   # unchanged: keep the baseline
+        2)  # A baseline from before this check existed: remember the current
+            # package set without re-baselining — whether packages changed
+            # since cannot be told, and a baseline must never be refreshed on
+            # a guess.
+            package-set-state record "$STATE"
+            log "Recorded the installed package set for the existing baseline"
+            exit 0 ;;
+        *)  log "package-set-state failed (exit $rc) — baseline not changed"
+            logger -t aide-update -p daemon.err "package-set-state failed (exit $rc) — AIDE baseline not refreshed"
+            exit 0 ;;
+    esac
+    log "Installed packages changed since the last baseline — running aide --update..."
+fi
 
 AIDE_EXIT=0
 aide --config {{ security_scanning_aide_config | quote }} --update >> "$LOG" 2>&1 || AIDE_EXIT=$?
@@ -62,6 +88,13 @@ if (( AIDE_EXIT <= 7 )); then
     # 0 (no changes) or 1–7 (changes recorded) — a new database was written.
     # Move it into place as the active baseline.
     if mv "$DB_NEW" "$DB" 2>/dev/null; then
+        # The new baseline describes the package set seen before the update
+        # (check) — or, for --force, the one installed now.
+        if [[ "${1:-}" == --force ]]; then
+            package-set-state record "$STATE"
+        else
+            package-set-state commit "$STATE"
+        fi
         log "AIDE baseline updated successfully (aide exit: $AIDE_EXIT)"
         logger -t aide-update "AIDE baseline updated after package update"
     else

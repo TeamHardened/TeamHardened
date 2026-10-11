@@ -20,6 +20,11 @@ base_essential_packages:
   - bash-completion
   - pam_pwquality # PAM password quality module
   - acl
+  # util-linux-systemd provides /usr/bin/logger, which every alert script in
+  # this playbook uses to reach syslog (and from there the webhook and remote
+  # log collector). Minimal Leap 16 images don't include it, so without it
+  # those alerts would silently go nowhere.
+  - util-linux-systemd
 
 base_disable_services:
   - avahi # mDNS/DNS-SD: unnecessary on a server (service name differs on SUSE)

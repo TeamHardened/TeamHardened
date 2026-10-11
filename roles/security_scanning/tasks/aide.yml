@@ -144,9 +144,15 @@
 #                   Tailscale, CrowdSec, ... from vendor repositories)
 # ExecStartPost runs only after the updater exits successfully; the leading
 # "-" keeps an AIDE problem from marking the updater itself as failed.
-# The script skips the 5–10 minute `aide --update` unless the package
-# database changed since the baseline was written, so a timer run that
-# installed nothing costs nothing.
+# The script skips the 5–10 minute `aide --update` unless the set of
+# installed packages changed since the baseline was built (a fingerprint of
+# the package list, kept in /var/lib/aide/package-set.sha256 and compared by
+# the shared /usr/local/sbin/package-set-state helper, scripts.yml). A timer
+# run that installed nothing therefore costs nothing — and, more important,
+# does not accept unrelated file changes into the baseline. (Earlier
+# versions compared the rpm/dpkg database's timestamp with the baseline's;
+# on Rocky/Alma a plain `rpm -q` touches rpmdb.sqlite-shm, so AIDE silently
+# re-baselined after every daily updater run.)
 #
 # Trade-off: whatever changed on disk since the last daily check is accepted
 # into the new baseline together with the update. The differences `aide
@@ -164,6 +170,13 @@
     mode: "0750"
     validate: bash -n %s
 
+# A new baseline describes the packages installed now; record which ones, so
+# the post-update hook can tell later whether packages changed since.
+- name: Record the package set the first AIDE baseline describes
+  ansible.builtin.command: /usr/local/sbin/aide-post-update.sh --record
+  changed_when: true
+  when: not security_scanning_aide_db.stat.exists
+
 - name: Create systemd drop-in directories for the package updater units
   ansible.builtin.file:
     path: "/etc/systemd/system/{{ item }}.d"
@@ -180,7 +193,7 @@
       # Written by Ansible (security_scanning role).
       # Rebuild the AIDE baseline after this unit installs package updates,
       # so updated binaries are not reported as tampering. The script does
-      # nothing when the package database is unchanged.
+      # nothing when the set of installed packages is unchanged.
       [Service]
       ExecStartPost=-/usr/local/sbin/aide-post-update.sh
     owner: root

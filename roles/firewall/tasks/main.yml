@@ -81,9 +81,23 @@
 
 # On openSUSE Leap, UFW is in the standard oss (open-source software)
 # repository and requires no additional repo configuration.
-- name: Install UFW (openSUSE Leap — from oss repository)
+#
+# iptables is listed explicitly because openSUSE's ufw package does not
+# declare it as a dependency at all (`zypper info --requires ufw` lists only
+# python3, systemd and bash-completion), although UFW is a front-end that
+# loads every rule through iptables-restore/ip6tables-restore. A full Leap
+# install usually has iptables already, but a minimal server or cloud image
+# does not, and then `ufw status`/`ufw enable` fail with "Couldn't determine
+# iptables version" — the host would be left without a firewall. Leap 16's
+# iptables is the nftables-backed build ("iptables v1.8.11 (nf_tables)"),
+# the same backend UFW uses on the other families. (Debian/Ubuntu's ufw
+# Depends: iptables and EPEL's ufw Requires: iptables, so their package
+# managers install it with UFW.)
+- name: Install UFW and iptables (openSUSE Leap — from oss repository)
   community.general.zypper:
-    name: ufw
+    name:
+      - ufw
+      - iptables
     state: present
   when: ansible_facts.os_family == 'Suse'
 

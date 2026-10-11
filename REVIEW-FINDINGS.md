@@ -515,16 +515,26 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
   `community.docker` in requirements.yml stays: Molecule's docker driver and the container
   smoke tests need it (CLAUDE.md).
 
-- 🔧 **security_scanning — AIDE post-update refresh fires on every updater run on Rocky/Alma**
-  (found 2026-10-10): `aide-post-update.sh` skips unless `find <rpm dbpath> -newer <db>`
-  matches, but on Rocky 10 a plain `rpm -q` updates `rpmdb.sqlite-shm`, so after the daily
-  `dnf-automatic-install` run AIDE re-baselines whether or not anything was installed —
-  weakening AIDE the same way the rkhunter finding above did. Not seen on Leap 16. Fix:
-  the package-set fingerprint used by `rkhunter-post-update.sh`.
-- 🔧 **firewall — UFW on a minimal openSUSE Leap 16 has no iptables** (found 2026-10-10):
-  `community.general.zypper` installs without recommends, and in the `opensuse/leap:16.0`
-  image `ufw status` then fails ("Couldn't determine iptables version"). Check a minimal
-  Leap 16 server install; if it lacks iptables, install it with UFW.
+- ✅ ~~**security_scanning — AIDE post-update refresh fires on every updater run on Rocky/Alma**
+  (found 2026-10-10)~~ Resolved 2026-10-10: `aide-post-update.sh` skipped unless
+  `find <rpm dbpath> -newer <db>` matched, but on Rocky 10 a plain `rpm -q` updates
+  `rpmdb.sqlite-shm`, so AIDE re-baselined after every daily `dnf-automatic-install` run.
+  Both hooks now call one shared helper, `/usr/local/sbin/package-set-state`
+  ([files/package-set-state.sh](roles/security_scanning/files/package-set-state.sh)), which
+  compares a fingerprint of the installed-package list with a per-tool state file
+  (`/var/lib/aide/package-set.sha256`, `/var/lib/rkhunter/db/package-set.sha256`); the
+  fingerprint taken before a rebuild is committed only after it succeeds, and the playbook
+  records it right after the first `aide --init`. Checked on Debian 13, Rocky 10 and Leap 16
+  with a test updater unit carrying both drop-ins: `rpm -q`/`dpkg -l` plus repeated runs left
+  both baselines untouched; installing a package rebuilt both, once.
+- ✅ ~~**firewall — UFW on a minimal openSUSE Leap 16 has no iptables** (found 2026-10-10)~~
+  Resolved 2026-10-10: openSUSE's `ufw` package declares no iptables dependency at all
+  (`zypper info --requires ufw`: python3, systemd, bash-completion), so `ufw status` failed
+  "Couldn't determine iptables version" wherever iptables was not already installed. The
+  firewall role now installs `iptables` (nf_tables build) with UFW on openSUSE. A fresh Leap 16
+  systemd container converges, is idempotent, and passes the firewall scenario's side_effect
+  and verify playbooks. Debian/Ubuntu (`Depends: iptables`) and EPEL's ufw (`Requires:
+  iptables`, provided by `iptables-nft`) already pull it in.
 
 ## Remaining — Low (condensed)
 

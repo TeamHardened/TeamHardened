@@ -104,7 +104,7 @@
       # Written by Ansible (security_scanning role).
       # Rebuild rkhunter's file properties baseline after this unit installs
       # package updates, so updated binaries are not reported as tampering.
-      # The script does nothing when the package database is unchanged.
+      # The script does nothing when the set of installed packages is unchanged.
       [Service]
       ExecStartPost=-/usr/local/sbin/rkhunter-post-update.sh
     owner: root

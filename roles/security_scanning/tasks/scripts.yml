@@ -19,3 +19,17 @@
     group: root
     mode: "0750"
   when: aide_enabled | bool
+
+# Shared by aide-post-update.sh and rkhunter-post-update.sh: decides whether
+# the installed packages changed since a baseline was built, so a daily
+# updater run that installed nothing never re-baselines (see the script).
+# One helper, so the two hooks cannot drift apart.
+- name: Deploy the package-set helper for the baseline refresh hooks
+  ansible.builtin.copy:
+    src: package-set-state.sh
+    dest: /usr/local/sbin/package-set-state
+    owner: root
+    group: root
+    mode: "0750"
+    validate: bash -n %s
+  when: aide_enabled | bool or rkhunter_enabled | bool
