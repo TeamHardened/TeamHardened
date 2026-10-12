@@ -1,0 +1,129 @@
+---
+# =============================================================================
+# podman role — project units, failure notification, update and cleanup timers
+# =============================================================================
+
+- name: Deploy the podman-project-notify@ unit
+  ansible.builtin.template:
+    src: podman-project-notify@.service.j2
+    dest: /etc/systemd/system/podman-project-notify@.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Deploy a systemd unit per project
+  ansible.builtin.template:
+    src: podman-project.service.j2
+    dest: "/etc/systemd/system/podman-project-{{ item.name }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ podman_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+  notify: Reload systemd
+
+# Hourly by default (docker_update_interval_minutes, shared with Docker
+# hosts): pull and build new images, update services one at a time in
+# dependency order, roll a service back if its health check fails, then
+# remove images no project can still roll back to.
+- name: Deploy the update service and timer
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - name: podman-auto-update.service
+      content: |
+        # Managed by Ansible (podman role).
+        [Unit]
+        Description=Podman projects: update images, roll back on failed health checks
+        After=network-online.target ufw.service
+        Wants=network-online.target
+
+        [Service]
+        Type=oneshot
+        ExecStart={{ podman_helper }} update
+        SyslogIdentifier=podman-auto-update
+    - name: podman-auto-update.timer
+      content: |
+        # Managed by Ansible (podman role).
+        [Unit]
+        Description=Podman projects update timer
+
+        [Timer]
+        OnBootSec=10min
+        OnUnitActiveSec={{ docker_update_interval_minutes }}min
+        Persistent=true
+
+        [Install]
+        WantedBy=timers.target
+    - name: podman-images-gc.service
+      content: |
+        # Managed by Ansible (podman role).
+        # Removes images and archives no project runs or can roll back to.
+        # Every update run does this too; the daily run also catches
+        # projects removed from docker_projects.
+        [Unit]
+        Description=Podman projects: remove unused images
+
+        [Service]
+        Type=oneshot
+        ExecStart={{ podman_helper }} gc
+        SyslogIdentifier=podman-images-gc
+    - name: podman-images-gc.timer
+      content: |
+        # Managed by Ansible (podman role).
+        [Unit]
+        Description=Podman unused-image cleanup timer
+
+        [Timer]
+        OnCalendar=daily
+        RandomizedDelaySec=1h
+        Persistent=true
+
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+  notify: Reload systemd
+
+- name: Rotate the Podman update log
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/podman-updates
+    content: |
+      # Managed by Ansible (podman role).
+      {{ podman_log_file }} {
+          weekly
+          rotate 8
+          compress
+          delaycompress
+          missingok
+          notifempty
+          create 0640 root root
+      }
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Apply systemd changes before starting projects
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the update and cleanup timers
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop: [podman-auto-update.timer, podman-images-gc.timer]
+
+- name: Enable and start each project
+  ansible.builtin.systemd:
+    name: "podman-project-{{ item.name }}.service"
+    state: started
+    enabled: true
+  loop: "{{ podman_projects }}"
+  loop_control:
+    label: "{{ item.name }}"

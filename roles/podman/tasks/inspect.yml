@@ -1,0 +1,149 @@
+---
+# =============================================================================
+# podman role — read each project's Compose model and refuse what rootless
+# Podman cannot (or must not) run
+#
+# `docker-compose config --format json` normalises the file: variables,
+# extends and every short/long syntax become one structure. It only parses
+# — no daemon, no network, nothing is started.
+# =============================================================================
+
+- name: Normalise each project's Compose file
+  ansible.builtin.command:
+    argv:
+      - "{{ podman_compose_bin }}"
+      - -p
+      - "{{ item.name }}"
+      - -f
+      - "{{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }}"
+      - config
+      - --format
+      - json
+    chdir: "{{ docker_projects_dir }}/{{ item.name }}"
+  register: _podman_compose_models
+  changed_when: false
+  failed_when: false
+  loop: "{{ docker_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Unlike the docker role (which skips such a project and leaves its ports
+# closed), Podman needs the model to know whether a builder account and
+# which firewall rules are needed, so a file that cannot be read stops here.
+- name: Require every Compose file to be readable
+  ansible.builtin.assert:
+    that: item.rc == 0
+    fail_msg: >-
+      Could not read the Compose file of project '{{ item.item.name }}'
+      (exit {{ item.rc }}): {{ (item.stderr | default('')) | trim | truncate(400) }}.
+      Fix it (often a missing environment variable or .env file), then re-run.
+    quiet: true
+  loop: "{{ _podman_compose_models.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: Summarise each project's services
+  ansible.builtin.set_fact:
+    podman_projects: >-
+      {%- set out = [] -%}
+      {%- for r in _podman_compose_models.results -%}
+        {%- set m = r.stdout | from_json -%}
+        {%- set ns = namespace(build=false, low=[], host=[], sock=[], published=[]) -%}
+        {%- for svc, s in (m.services | default({})).items() -%}
+          {%- if s.build is defined -%}{%- set ns.build = true -%}{%- endif -%}
+          {%- if s.network_mode | default('') == 'host' -%}{%- set ns.host = ns.host + [svc] -%}{%- endif -%}
+          {%- for v in s.volumes | default([]) -%}
+            {%- if (v.source | default('')) is search('(docker|podman)\.sock$') -%}
+              {%- set ns.sock = ns.sock + [svc] -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {%- for p in s.ports | default([]) -%}
+            {%- if p.published | default('') | string | length > 0 -%}
+              {%- set pub = p.published | string -%}
+              {%- set ns.published = ns.published + [pub ~ '/' ~ (p.protocol | default('tcp'))] -%}
+              {%- if (pub.split('-') | first | int) < 1024 -%}
+                {%- set ns.low = ns.low + [svc ~ ':' ~ pub] -%}
+              {%- endif -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endfor -%}
+        {%- set _ = out.append({
+          'name': r.item.name,
+          'account': 'ct-' ~ r.item.name,
+          'build_account': ('ct-build-' ~ r.item.name) if ns.build else '',
+          'build_network': r.item.build_network | default(true) | bool,
+          'compose_file': r.item.compose_file | default('docker-compose.yml'),
+          'update_enabled': r.item.update_enabled | default(true) | bool,
+          'rollback_wait_seconds': r.item.rollback_wait_seconds | default(30) | int,
+          'project_admins': r.item.project_admins | default([]),
+          'public_ports': r.item.public_ports | default([]),
+          'egress_ports': r.item.egress_ports | default([]),
+          'low_published': ns.low,
+          'host_network': ns.host,
+          'socket_mounts': ns.sock,
+          'published': ns.published
+        }) -%}
+      {%- endfor -%}
+      {{ out }}
+
+# An unprivileged account cannot bind ports below 1024. The firewall
+# redirects them instead (firewall.yml); the project must publish the
+# redirect target.
+- name: Refuse published ports below 1024
+  ansible.builtin.assert:
+    that: item.low_published | length == 0
+    fail_msg: >-
+      Project '{{ item.name }}' publishes {{ item.low_published | join(', ') }}.
+      Rootless containers cannot bind ports below 1024. Publish port +
+      {{ podman_low_port_offset }} instead (e.g. "{{ 443 + podman_low_port_offset | int }}:443"
+      for HTTPS) and list the public port (443) in the project's public_ports:
+      the firewall then redirects 443 to {{ 443 + podman_low_port_offset | int }}.
+    quiet: true
+  loop: "{{ podman_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Rootless host networking shares the HOST's network namespace, including
+# every service that listens only on 127.0.0.1 (other projects' upstreams,
+# local admin interfaces). It would undo the per-project isolation.
+- name: Refuse host networking
+  ansible.builtin.assert:
+    that: item.host_network | length == 0
+    fail_msg: >-
+      Project '{{ item.name }}' uses network_mode: host
+      ({{ item.host_network | join(', ') }}). On a Podman host that would let
+      the project reach every service bound to the host's loopback, including
+      other projects. Publish the ports it needs instead.
+    quiet: true
+  loop: "{{ podman_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Refuse container-engine socket mounts
+  ansible.builtin.assert:
+    that: item.socket_mounts | length == 0
+    fail_msg: >-
+      Project '{{ item.name }}' mounts a container-engine socket
+      ({{ item.socket_mounts | join(', ') }}). There is no Docker socket on a
+      Podman host, and giving a container the account's Podman socket would
+      let it start containers with any setting. Remove the mount.
+    quiet: true
+  loop: "{{ podman_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Warn when a redirected public port has no matching published port
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: project '{{ item.0.name }}' lists public port
+      {{ item.1.port }}/{{ item.1.proto | default('tcp') }}, which the firewall
+      redirects to {{ item.1.port | int + podman_low_port_offset | int }}, but its
+      Compose file does not publish {{ item.1.port | int + podman_low_port_offset | int }}.
+      Connections to {{ item.1.port }} will be refused.
+  loop: "{{ podman_projects | subelements('public_ports') }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1.port }}"
+  when:
+    - item.1.port | int < 1024
+    - ((item.1.port | int + podman_low_port_offset | int) | string ~ '/' ~ (item.1.proto | default('tcp')))
+      not in item.0.published

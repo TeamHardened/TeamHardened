@@ -874,6 +874,13 @@
               container_mode must be one of: compose, kubernetes, none.
               Got: '{{ container_mode }}'
 
+        - name: Validate container_runtime value
+          ansible.builtin.assert:
+            that: container_runtime in ['docker', 'podman']
+            fail_msg: >-
+              container_runtime (group_vars/all/features.yml) must be docker or
+              podman. Got: '{{ container_runtime }}'
+
         # Detect when the Ansible controller's IP is not covered by fail2ban_ignoreip.
         # SSH_CONNECTION contains "src_ip src_port dst_ip dst_port" — the first field
         # is the IP address this playbook is connecting from. If that IP is not in the
@@ -1159,9 +1166,22 @@
     # -------------------------------------------------------------------------
     # 11. Docker CE + daemon hardening + orchestration mode configuration.
     #    Mode (compose/kubernetes/none) is controlled by container_mode.
+    #    Skipped when container_runtime: podman (the podman role below runs
+    #    the Compose projects instead).
     # -------------------------------------------------------------------------
     - role: docker
       tags: [docker]
+      when: container_runtime == 'docker'
+
+    # -------------------------------------------------------------------------
+    # 11b. Rootless Podman (container_runtime: podman): every docker_projects
+    #    entry runs as its own unprivileged account with its own UID range
+    #    and egress rules; one separate account pulls all images. Needs the
+    #    firewall role (its UFW block) — see roles/podman/README.md .
+    # -------------------------------------------------------------------------
+    - role: podman
+      tags: [podman]
+      when: container_runtime == 'podman'
 
     # -------------------------------------------------------------------------
     # 12. Storage — replicated block storage for Kubernetes workloads.

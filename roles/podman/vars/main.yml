@@ -1,0 +1,58 @@
+---
+# =============================================================================
+# podman role — internal constants (not user configuration; tuning lives in
+# group_vars/all/advanced.yml under "Podman")
+# =============================================================================
+
+# Packages from each distribution's own repositories — no vendor repository,
+# so the base role's normal security updates keep them patched.
+#   passt  — provides `pasta`, rootless Podman's user-space network stack.
+#   uidmap / shadow(-utils) — newuidmap/newgidmap, the privileged helpers that
+#            give each account its subordinate ID range (see accounts.yml).
+#   dbus-user-session (Debian/Ubuntu) — the per-account D-Bus that
+#            `systemctl --user` uses; RHEL and SUSE ship it by default.
+#   acl    — setfacl, used to grant each project account read access to its
+#            own project directory only.
+podman_packages:
+  Debian: [podman, passt, uidmap, acl, git, dbus-user-session]
+  RedHat: [podman, passt, shadow-utils, acl, git]
+  Suse: [podman, passt, shadow, acl, git]
+
+# docker-compose (the Compose v2 CLI) talks to each account's own Podman API
+# socket. Where it comes from (Phase 0 of docs/design/podman-plan.md):
+#   Debian 13    — package docker-compose; pulls in only the Docker *client*.
+#   Ubuntu 26.04 — package docker-compose-v2, installed WITHOUT recommended
+#                  packages: its "Recommends: docker.io" would otherwise
+#                  install the whole Docker engine and containerd.
+#   Rocky 10     — not packaged (EPEL has only podman-compose).
+#   Leap 16      — packaged, but it hard-requires the docker engine.
+# So Rocky and Leap get the upstream release binary, checked against its
+# published SHA-256 before it is installed.
+podman_compose_package:
+  Debian: docker-compose
+  Ubuntu: docker-compose-v2
+podman_compose_bin_path:
+  Debian: /usr/bin/docker-compose
+  Ubuntu: /usr/libexec/docker/cli-plugins/docker-compose # installed as a CLI plugin only
+  RedHat: /usr/local/bin/docker-compose
+  Suse: /usr/local/bin/docker-compose
+podman_compose_release: v2.40.3
+podman_compose_sha256:
+  x86_64: dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372
+  aarch64: d26373b19e89160546d15407516cc59f453030d9bc5b43ba7faf16f7b4980137
+
+# Fixed paths (podman-project.py reads them from projects.json)
+podman_config_dir: /etc/podman-host
+podman_images_dir: /var/lib/container-images
+podman_auth_dir: /etc/podman-host/registry-auth
+podman_helper: /usr/local/sbin/podman-project
+podman_log_file: /var/log/podman-updates.log
+
+# Shared accounts
+podman_pull_account: ct-pull
+podman_images_group: ct-images
+podman_subid_count: 65536 # IDs per account: a container can use UIDs 0–65535
+
+# Marker in the GECOS field of every account this role creates. Removal
+# (remove.yml) only ever touches accounts carrying it.
+podman_account_marker: "podman-host managed account"

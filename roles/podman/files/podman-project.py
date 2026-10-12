@@ -1,0 +1,760 @@
+#!/usr/bin/python3 -I
+# /usr/local/sbin/podman-project
+# Managed by Ansible (podman role) — do not edit manually.
+#
+# Runs, updates, rolls back and cleans up rootless Podman Compose projects.
+# Runs as root, but never runs a container as root: root only switches
+# between unprivileged accounts (runuser), so no account needs any right over
+# another one.
+#
+#   ct-<project>        runs the project's containers. Egress: DNS + its own
+#                       egress_ports only. It never pulls or builds.
+#   ct-pull             pulls every image from registries (tcp/443) and hands
+#                       it over as an OCI archive. Runs no containers.
+#   ct-build-<project>  builds the project's `build:` services. Its output
+#                       only ever reaches that project.
+#
+# Integrity: an image reaches a project account only as an archive that root
+# checks after loading — the loaded image ID (the hash of the image's
+# configuration, which lists the hashes of all its layers) must equal the ID
+# of what ct-pull or the builder produced. Archives are written in the
+# image's own format (OCI or Docker), so nothing is converted and the ID is
+# preserved. The registry digest does not survive `podman save` (the
+# manifest is re-encoded), so Compose is pointed at the verified image ID
+# through a generated override file instead.
+#
+# Commands:
+#   podman-project subid-ensure <account>   allocate a subordinate ID range
+#   podman-project start <project>          start (boot, systemd unit)
+#   podman-project stop <project>           stop (shutdown, systemd unit)
+#   podman-project update [<project> ...]   pull/build, update, roll back
+#   podman-project gc                       remove images no project needs
+#
+# Python standard library only, -I (isolated mode): no user site-packages or
+# environment variables can change which modules this root program loads.
+
+import contextlib
+import datetime
+import fcntl
+import grp
+import json
+import os
+import pwd
+import shutil
+import subprocess
+import sys
+import time
+
+CONFIG_FILE = "/etc/podman-host/projects.json"
+OVERRIDE_DIR = "/etc/podman-host/overrides"
+SUBID_HIGH_WATER = "/var/lib/podman-host/subid-next"
+LOCK_FILE = "/run/podman-project.lock"
+ENV_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+
+def load_config():
+    with open(CONFIG_FILE, encoding="utf-8") as f:
+        return json.load(f)
+
+
+CFG = load_config()
+S = CFG["settings"]
+IMAGES_DIR = S["images_dir"]
+STATE_DIR = os.path.join(IMAGES_DIR, "state")
+SHARED_DIR = os.path.join(IMAGES_DIR, "shared")
+PRIVATE_ROOT = os.path.join(IMAGES_DIR, "projects")
+BUILD_ROOT = os.path.join(IMAGES_DIR, "builds")
+LOG_FILE = S["log_file"]
+
+
+class Failure(Exception):
+    """A project-level failure: logged, alerted, next project continues."""
+
+
+# =============================================================================
+# Logging and alerts
+# =============================================================================
+
+def log(msg):
+    line = "[%s] %s" % (datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg)
+    print(line, flush=True)
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
+
+
+def send_mail(recipient, subject, body):
+    """Hand a message to the local mail relay (mail_relay role).
+
+    `sendmail -t` reads the recipients from the To: header, which behaves the
+    same on every supported distribution (mail(1) does not). -i: a line
+    holding only "." must not end the message early.
+    """
+    subject = " ".join(subject.split())  # a newline would start a new header
+    msg = (
+        "From: %s\nTo: %s\nSubject: %s\nMIME-Version: 1.0\n"
+        "Content-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\n"
+        "Auto-Submitted: auto-generated\n\n%s\n"
+        % (S["from_email"], recipient, subject, body)
+    )
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(["/usr/sbin/sendmail", "-t", "-i"], input=msg.encode(),
+                       timeout=60, check=False)
+
+
+def alert(project, subject, body):
+    """Email the global alert address and the project's project-admins."""
+    log("  alert sent: %s" % subject)
+    send_mail(S["alert_email"], "%s %s" % (S["subject_prefix"], subject), body)
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(["/usr/local/sbin/notify-project-admins.sh", project, subject],
+                       input=body.encode(), timeout=60, check=False)
+
+
+# =============================================================================
+# Running commands as an account
+# =============================================================================
+
+def account_env(account):
+    pw = pwd.getpwnam(account)
+    run = "/run/user/%d" % pw.pw_uid
+    return pw, {
+        "HOME": pw.pw_dir,
+        "USER": account,
+        "LOGNAME": account,
+        "PATH": ENV_PATH,
+        "XDG_RUNTIME_DIR": run,
+        "DBUS_SESSION_BUS_ADDRESS": "unix:path=%s/bus" % run,
+        # docker-compose talks to the account's own rootless Podman API
+        # socket; only that account can open it (mode 0660, its own group).
+        "DOCKER_HOST": "unix://%s/podman/podman.sock" % run,
+        "LANG": "C.UTF-8",
+    }
+
+
+def as_account(account, argv, cwd=None, check=True, capture=True, timeout=1800):
+    """Run argv as `account` with a clean environment (no root env leaks)."""
+    pw, env = account_env(account)
+    cmd = ["runuser", "-u", account, "--", "env", "-i"]
+    cmd += ["%s=%s" % kv for kv in sorted(env.items())]
+    cmd += list(argv)
+    res = subprocess.run(cmd, cwd=cwd or pw.pw_dir, capture_output=capture,
+                         text=True, timeout=timeout, check=False)
+    if check and res.returncode != 0:
+        detail = (res.stderr or res.stdout or "").strip().splitlines()[-5:]
+        raise Failure("%s failed as %s (exit %d): %s"
+                      % (" ".join(argv[:3]), account, res.returncode, " | ".join(detail)))
+    return res
+
+
+def podman(account, *args, check=True, timeout=1800):
+    return as_account(account, ["podman", *args], check=check, timeout=timeout)
+
+
+def bare(image):
+    """An image ID without its "sha256:" prefix (Podman prints both forms)."""
+    return image[7:] if image.startswith("sha256:") else image
+
+
+def image_id(account, ref):
+    """Full image ID of `ref` in the account's storage, or None."""
+    res = podman(account, "image", "inspect", "--format", "{{.Id}}", ref, check=False)
+    out = bare(res.stdout.strip())
+    return out if res.returncode == 0 and out else None
+
+
+# =============================================================================
+# Project helpers
+# =============================================================================
+
+def project(name):
+    try:
+        return CFG["projects"][name]
+    except KeyError:
+        raise SystemExit("unknown project: %s (not in %s)" % (name, CONFIG_FILE))
+
+
+def project_dir(name):
+    return os.path.join(S["projects_dir"], name)
+
+
+def compose_file(name):
+    return os.path.join(project_dir(name), project(name)["compose_file"])
+
+
+def override_file(name):
+    return os.path.join(OVERRIDE_DIR, name + ".json")
+
+
+def compose(name, *args, with_override=True, check=True, timeout=1800):
+    p = project(name)
+    argv = [S["compose_bin"], "-p", name, "-f", compose_file(name)]
+    if with_override and os.path.exists(override_file(name)):
+        argv += ["-f", override_file(name)]
+    argv += list(args)
+    return as_account(p["account"], argv, cwd=project_dir(name), check=check, timeout=timeout)
+
+
+def compose_config(name):
+    """The normalised Compose model, from the project's own file only.
+
+    `config` needs no network and no running daemon; it resolves variables,
+    extends and every short/long syntax into one JSON structure.
+    """
+    res = compose(name, "config", "--format", "json", with_override=False)
+    return json.loads(res.stdout)
+
+
+def service_order(cfg):
+    """Service names, dependencies first (Kahn's algorithm)."""
+    services = cfg.get("services", {})
+    deps = {}
+    for svc, scfg in services.items():
+        raw = scfg.get("depends_on") or {}
+        deps[svc] = {d for d in (raw if isinstance(raw, (list, dict)) else []) if d in services}
+    order, ready = [], sorted(s for s in services if not deps[s])
+    while ready:
+        node = ready.pop(0)
+        order.append(node)
+        for svc in sorted(services):
+            if node in deps[svc]:
+                deps[svc].discard(node)
+                if not deps[svc] and svc not in order and svc not in ready:
+                    ready.append(svc)
+    return order + sorted(s for s in services if s not in order)  # cycles last
+
+
+# =============================================================================
+# State (root-owned, the only source of truth for what may be deleted)
+# =============================================================================
+
+def state_path(name):
+    return os.path.join(STATE_DIR, name + ".json")
+
+
+def load_state(name):
+    try:
+        with open(state_path(name), encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    st.setdefault("current", {})
+    st.setdefault("previous", [])
+    st.setdefault("held", {})
+    st.setdefault("build_head", None)
+    return st
+
+
+def save_state(name, st):
+    tmp = state_path(name) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(st, f, indent=2, sort_keys=True)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, state_path(name))
+
+
+def write_override(name, images, services):
+    """Point every service at a verified image ID; add no-new-privileges.
+
+    The project's Compose file is never modified. This file is root-owned
+    and readable by the project account only (root:ct-<project> 0640).
+    """
+    out = {"services": {}}
+    for svc in services:
+        entry = {}
+        if svc in images:
+            entry["image"] = images[svc]
+            entry["pull_policy"] = "never"
+        if S["no_new_privileges"]:
+            # Podman has no host-wide no-new-privileges switch (Docker's
+            # daemon.json has one), so it is added per service. It stops a
+            # process inside the container from gaining privileges through
+            # setuid/setgid binaries or file capabilities.
+            entry["security_opt"] = ["no-new-privileges:true"]
+        out["services"][svc] = entry
+    path = override_file(name)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(out, f, indent=2, sort_keys=True)
+    gid = grp.getgrnam(project(name)["account"]).gr_gid
+    os.chown(tmp, 0, gid)
+    os.chmod(tmp, 0o640)
+    os.replace(tmp, path)
+
+
+# =============================================================================
+# Image supply: pull (ct-pull) or build (ct-build-<project>), hand over, verify
+# =============================================================================
+
+def private_dir(name):
+    return os.path.join(PRIVATE_ROOT, name)
+
+
+def build_dir(name):
+    return os.path.join(BUILD_ROOT, name)
+
+
+def hand_over(name, producer, ref, image, out_dir):
+    """Save `ref` (ID `image`) as `producer`, load it into the project
+    account, and verify the loaded ID. Skipped when already present."""
+    account = project(name)["account"]
+    if image_id(account, image) == image:
+        return
+    final = os.path.join(out_dir, bare(image) + ".tar")
+    if not os.path.exists(final):
+        partial = final + ".partial"
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(partial)
+        # Save in the image's OWN format. `podman save --format oci-archive`
+        # converts an image published with Docker's v2 manifest (much of
+        # Docker Hub) and rewrites its configuration, so its ID changes and
+        # the check below would refuse a genuine image (found in testing:
+        # busybox:1.34). A matching archive format converts nothing.
+        mtype = podman(producer, "image", "inspect", "--format", "{{.ManifestType}}", ref).stdout
+        fmt = "docker-archive" if "docker" in mtype else "oci-archive"
+        podman(producer, "save", "--quiet", "--format", fmt, "-o", partial, ref)
+        os.chmod(partial, 0o640)  # group: ct-images (shared) or the project's own group
+        os.replace(partial, final)
+    podman(account, "load", "--quiet", "--input", final)
+    got = image_id(account, image)
+    if got != image:
+        raise Failure("image ID check FAILED for %s: expected %s, loaded %s — the archive "
+                      "was altered or replaced; refusing to use it" % (ref, image, got))
+
+
+def pull_image(name, ref):
+    """Pull `ref` as ct-pull. A digest-pinned reference is verified by the
+    pull itself against the registry."""
+    acct = S["pull_account"]
+    authfile = os.path.join(S["auth_dir"], name + ".json")
+    args = ["pull", "--quiet"]
+    private = os.path.exists(authfile)
+    if "@sha256:" in ref:
+        # A digest-pinned reference names fixed content: if ct-pull already
+        # holds it there is nothing new to fetch, so the registry is not
+        # asked again every update (Docker Hub counts every manifest request
+        # against its anonymous pull limit).
+        cached = image_id(acct, ref)
+        if cached:
+            log("    %s: pinned by digest and already pulled — not fetched again" % ref)
+            return cached, (private_dir(name) if private else SHARED_DIR)
+    if private:
+        # Credentials for this project's private registry: the image goes to
+        # the project's own directory, never the shared one.
+        args += ["--authfile", authfile]
+    for attempt in (1, 2, 3):
+        res = podman(acct, *args, ref, check=False, timeout=3600)
+        if res.returncode == 0:
+            break
+        log("    pull of %s failed (attempt %d): %s" % (ref, attempt, res.stderr.strip()[-200:]))
+        time.sleep(10 * attempt)
+    else:
+        raise Failure("could not pull %s" % ref)
+    image = image_id(acct, ref)
+    if not image:
+        raise Failure("pulled %s but cannot read its image ID" % ref)
+    return image, (private_dir(name) if private else SHARED_DIR)
+
+
+def git_head(name):
+    res = subprocess.run(["git", "-C", project_dir(name), "rev-parse", "HEAD"],
+                         capture_output=True, text=True, check=False)
+    return res.stdout.strip() or None
+
+
+def build_image(name, svc, scfg, st):
+    """Build a `build:` service as the project's builder account."""
+    p = project(name)
+    acct = p["build_account"]
+    if not acct:
+        raise Failure("service %s has a build: section but no builder account exists "
+                      "(re-run the playbook)" % svc)
+    tag = "localhost/%s/%s:build" % (name, svc)
+    existing = image_id(acct, tag)
+    if existing and st.get("build_head") == git_head(name):
+        return existing  # repository unchanged since the last build
+    b = scfg["build"]
+    if "dockerfile_inline" in b:
+        raise Failure("service %s: dockerfile_inline is not supported; commit a Dockerfile" % svc)
+    context = b.get("context") or project_dir(name)
+    if not os.path.realpath(context).startswith(os.path.realpath(project_dir(name)) + os.sep) \
+            and os.path.realpath(context) != os.path.realpath(project_dir(name)):
+        raise Failure("service %s: build context %s is outside the project directory" % (svc, context))
+    args = ["build", "--quiet", "--pull=newer", "-t", tag,
+            "-f", os.path.join(context, b.get("dockerfile", "Dockerfile"))]
+    if not p["build_network"]:
+        # RUN steps get no network at all (build_network: false).
+        args.append("--network=none")
+    for k, v in sorted((b.get("args") or {}).items()):
+        if v is not None:
+            args += ["--build-arg", "%s=%s" % (k, v)]
+    if b.get("target"):
+        args += ["--target", b["target"]]
+    log("    building %s as %s" % (svc, acct))
+    as_account(acct, ["podman", *args, context], cwd=context, timeout=3600)
+    image = image_id(acct, tag)
+    if not image:
+        raise Failure("built %s but cannot read its image ID" % svc)
+    return image
+
+
+def supply(name, st):
+    """Pull or build every service's image (nothing is handed over yet).
+
+    Returns (model, {service: ID}, {service: (producer, ref, out_dir)}); call
+    hand_over_all() for the services that will actually run, so a held
+    (known-bad) image is never copied into the project account again."""
+    cfg = compose_config(name)
+    images, sources = {}, {}
+    built = False
+    for svc in service_order(cfg):
+        scfg = cfg["services"][svc]
+        if "build" in scfg:
+            image = build_image(name, svc, scfg, st)
+            sources[svc] = (project(name)["build_account"],
+                            "localhost/%s/%s:build" % (name, svc), build_dir(name))
+            built = True
+        elif scfg.get("image"):
+            image, out_dir = pull_image(name, scfg["image"])
+            sources[svc] = (S["pull_account"], scfg["image"], out_dir)
+        else:
+            raise Failure("service %s has neither image: nor build:" % svc)
+        images[svc] = image
+    if built:
+        st["build_head"] = git_head(name)
+    return cfg, images, sources
+
+
+def hand_over_all(name, images, sources, services):
+    for svc in services:
+        producer, ref, out_dir = sources[svc]
+        hand_over(name, producer, ref, images[svc], out_dir)
+
+
+# =============================================================================
+# Health
+# =============================================================================
+
+def service_status(name, svc):
+    """(state, health, exit code) of the service's container, or None."""
+    res = compose(name, "ps", "--all", "--format", "json", svc, check=False)
+    text = res.stdout.strip()
+    if not text:
+        return None
+    try:
+        rows = json.loads(text)
+        rows = rows if isinstance(rows, list) else [rows]
+    except ValueError:  # one JSON object per line (Compose >= 2.21)
+        rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+    for row in rows:
+        if row.get("Service") == svc:
+            return row.get("State", ""), row.get("Health", ""), row.get("ExitCode", 0)
+    return None
+
+
+def start_service(name, svc, timeout):
+    """`up` one service and wait until it is healthy. A failed `up` (the
+    container could not even start) fails at once instead of waiting."""
+    res = compose(name, "up", "-d", "--no-deps", "--no-build", "--pull", "never", svc, check=False)
+    if res.returncode != 0:
+        log("    %s failed to start: %s" % (svc, " | ".join(res.stderr.strip().splitlines()[-3:])))
+        return False
+    return wait_healthy(name, svc, timeout)
+
+
+def wait_healthy(name, svc, timeout):
+    """True once healthy (HEALTHCHECK) or running (none); False otherwise."""
+    deadline = time.monotonic() + timeout
+    while True:
+        st = service_status(name, svc)
+        if st:
+            state, health, code = st
+            if health == "healthy":
+                return True
+            if health == "unhealthy":
+                log("    %s is UNHEALTHY" % svc)
+                return False
+            if not health and state == "running":
+                return True
+            if state in ("exited", "dead"):
+                log("    %s exited (code %s)" % (svc, code))
+                return False
+        if time.monotonic() >= deadline:
+            log("    TIMEOUT: %s not healthy within %ds" % (svc, timeout))
+            return False
+        time.sleep(3)
+
+
+# =============================================================================
+# Commands
+# =============================================================================
+
+@contextlib.contextmanager
+def locked():
+    """One update/start/gc at a time. The image sweep relies on this: while
+    it holds the lock, no update can be between "saved" and "recorded"."""
+    with open(LOCK_FILE, "w", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def images_present(name, images):
+    acct = project(name)["account"]
+    return images and all(image_id(acct, i) == i for i in images.values())
+
+
+def cmd_start(name):
+    with locked():
+        st = load_state(name)
+        cfg = compose_config(name)
+        if set(st["current"]) == set(cfg["services"]) and images_present(name, st["current"]):
+            images = st["current"]
+        else:
+            log("=== %s: first start — fetching images ===" % name)
+            cfg, images, sources = supply(name, st)
+            hand_over_all(name, images, sources, list(images))
+            st["current"] = images
+            save_state(name, st)
+        write_override(name, images, list(cfg["services"]))
+        compose(name, "up", "-d", "--no-build", "--pull", "never", "--remove-orphans")
+        log("%s started" % name)
+
+
+def cmd_stop(name):
+    compose(name, "down", check=False)
+    log("%s stopped" % name)
+
+
+def keep_set(st, generations):
+    keep = set(st["current"].values())
+    for gen in st["previous"][:generations]:
+        keep |= set(gen.values())
+    return keep
+
+
+def prune_account(account, keep):
+    """Remove every image in `account` not in `keep` (never --force: an
+    image a container still uses stays, and is logged)."""
+    keep = {bare(i) for i in keep}
+    res = podman(account, "images", "--quiet", "--no-trunc", check=False)
+    for image in sorted({bare(i) for i in res.stdout.split()}):
+        if image in keep:
+            continue
+        r = podman(account, "rmi", image, check=False)
+        if r.returncode == 0:
+            log("    removed image %s from %s" % (image[:19], account))
+        else:
+            log("    WARNING: could not remove %s from %s: %s"
+                % (image[:19], account, r.stderr.strip()[-160:]))
+    podman(account, "image", "prune", "--force", check=False)
+
+
+def update_project(name):
+    p = project(name)
+    gens = int(S["rollback_generations"])
+    host = S["hostname"]
+    log("=== Checking %s ===" % name)
+    # umask 022 for git only: this program runs with 027, and files git
+    # rewrites would then become unreadable to the project's own account
+    # (the checkout keeps o=rX on files; see the docker role's
+    # project_repos.yml). Found by the molecule side_effect test.
+    pull = subprocess.run(["git", "-C", project_dir(name), "pull", "--ff-only", "--quiet"],
+                          capture_output=True, text=True, check=False,
+                          preexec_fn=lambda: os.umask(0o022))
+    if pull.returncode != 0:
+        log("  WARN: git pull failed for %s (continuing): %s" % (name, pull.stderr.strip()[-200:]))
+    st = load_state(name)
+    old = dict(st["current"])
+    cfg, new, sources = supply(name, st)
+    services = list(cfg["services"])
+    for svc, held in list(st["held"].items()):
+        if new.get(svc) != held:
+            log("  HOLD cleared for %s: a new image is available" % svc)
+            del st["held"][svc]
+    changed = [s for s in service_order(cfg)
+               if new[s] != old.get(s) and st["held"].get(s) != new[s]]
+    if not changed:
+        log("  %s is up to date" % name)
+        save_state(name, st)
+        return
+    hand_over_all(name, new, sources, changed)
+    applied = {s: old.get(s, new[s]) for s in services}
+    updated = []
+    for svc in changed:
+        applied[svc] = new[svc]
+        write_override(name, applied, services)
+        log("  updating %s -> %s" % (svc, new[svc][:19]))
+        if start_service(name, svc, int(p["rollback_wait_seconds"])):
+            updated.append(svc)
+            continue
+        # Roll back this service only, hold the failing image, stop here so
+        # no dependant is updated on top of a broken service.
+        body = ("Health check FAILED for service %s in project %s after an image update.\n"
+                "Failed image: %s\nRolling back this service to %s.\n"
+                "Updates of this service pause until a different image is published.\n"
+                "Server: %s\nLog: %s\n" % (svc, name, new[svc], old.get(svc), host, LOG_FILE))
+        log("  ROLLBACK of %s to %s; holding %s" % (svc, (old.get(svc) or "nothing")[:19], new[svc][:19]))
+        alert(name, "ROLLBACK triggered: %s/%s on %s" % (name, svc, host), body)
+        st["held"][svc] = new[svc]
+        if svc in old:
+            applied[svc] = old[svc]
+            write_override(name, applied, services)
+            ok = start_service(name, svc, int(p["rollback_wait_seconds"]))
+        else:
+            ok = False
+        log("  rollback of %s %s" % (svc, "succeeded" if ok else "FAILED — manual intervention required"))
+        alert(name, "Rollback %s: %s/%s on %s" % ("SUCCESS" if ok else "FAILED", name, svc, host),
+              "Rollback of %s in %s %s.\nServer: %s\n"
+              % (svc, name, "restored the previous image" if ok
+                 else "did NOT bring the service back — manual intervention required", host))
+        break
+    if applied != old:
+        st["previous"].insert(0, old)
+        st["previous"] = [g for g in st["previous"] if g][:gens]
+        st["current"] = applied
+    save_state(name, st)
+    prune_account(p["account"], keep_set(st, gens))
+    if updated and len(updated) == len(changed):
+        alert(name, "Podman update: %s on %s" % (name, host),
+              "Project %s updated and healthy.\nServices: %s\nServer: %s\n"
+              % (name, ", ".join(updated), host))
+
+
+def cmd_update(names):
+    names = names or [n for n, p in CFG["projects"].items() if p["update_enabled"]]
+    log("====== Podman project update started ======")
+    failed = []
+    with locked():
+        for name in names:
+            try:
+                update_project(name)
+            except (Failure, subprocess.SubprocessError, OSError, ValueError, KeyError) as exc:
+                # One project's failure (including a hung command hitting its
+                # timeout) must not stop the others from being updated.
+                failed.append(name)
+                log("  ERROR (%s): %s" % (name, exc))
+                alert(name, "Podman update FAILED: %s on %s" % (name, S["hostname"]),
+                      "%s\nThe running containers were not changed.\n" % exc)
+        sweep()
+    log("====== Podman project update complete ======")
+    if failed:
+        # Non-zero, so podman-auto-update.service shows as failed in
+        # `systemctl --failed` and monitoring (failed-unit alert) sees it.
+        raise SystemExit("update failed for: %s" % ", ".join(failed))
+
+
+def sweep():
+    """Remove what no project can still need (caller holds the lock).
+
+    Archives are a hand-off area: every load has finished, and a rollback
+    restarts images already in the project account's storage, so all
+    archives go. ct-pull keeps every image some project currently runs (its
+    download cache); builders keep their project's current builds."""
+    gens = int(S["rollback_generations"])
+    current = set()
+    for name in CFG["projects"]:
+        st = load_state(name)
+        current |= set(st["current"].values())
+    for d in [SHARED_DIR] + [os.path.join(r, n) for r in (PRIVATE_ROOT, BUILD_ROOT)
+                             for n in (os.listdir(r) if os.path.isdir(r) else [])]:
+        for f in os.listdir(d):
+            if f.endswith((".tar", ".partial")):
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(os.path.join(d, f))
+    # Directories and state of projects removed from docker_projects.
+    for root in (PRIVATE_ROOT, BUILD_ROOT):
+        for n in (os.listdir(root) if os.path.isdir(root) else []):
+            if n not in CFG["projects"]:
+                shutil.rmtree(os.path.join(root, n), ignore_errors=True)
+                log("  removed hand-off directory of removed project %s" % n)
+    for f in os.listdir(STATE_DIR):
+        if f.endswith(".json") and f[:-5] not in CFG["projects"]:
+            os.unlink(os.path.join(STATE_DIR, f))
+            log("  removed state of removed project %s" % f[:-5])
+    prune_account(S["pull_account"], current)
+    for name, p in CFG["projects"].items():
+        st = load_state(name)
+        prune_account(p["account"], keep_set(st, gens))
+        if p["build_account"]:
+            prune_account(p["build_account"], current)
+
+
+def cmd_gc():
+    with locked():
+        sweep()
+
+
+def cmd_subid_ensure(account):
+    """Give `account` its own subordinate UID/GID range (idempotent).
+
+    Ranges come from a high-water mark that only ever grows, so a range is
+    never handed out twice — not even after its account was deleted, when
+    files it owned may still exist on disk (a reused range would give them
+    to the new account)."""
+    base, count = int(S["subid_base"]), int(S["subid_count"])
+
+    def ranges(path):
+        out = {}
+        with contextlib.suppress(FileNotFoundError), open(path, encoding="utf-8") as f:
+            for line in f:
+                parts = line.strip().split(":")
+                if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
+                    out.setdefault(parts[0], []).append((int(parts[1]), int(parts[2])))
+        return out
+
+    with locked():
+        uids, gids = ranges("/etc/subuid"), ranges("/etc/subgid")
+        if account in uids and account in gids:
+            return
+        if account in uids or account in gids:
+            raise SystemExit("%s has a subuid or a subgid range but not both — fix "
+                             "/etc/subuid and /etc/subgid by hand" % account)
+        try:
+            with open(SUBID_HIGH_WATER, encoding="utf-8") as f:
+                start = int(f.read().strip())
+        except (OSError, ValueError):
+            start = base
+        start = max(start, base)
+        used = [r for rs in list(uids.values()) + list(gids.values()) for r in rs]
+        while any(s < start + count and start < s + n for s, n in used):
+            start = max(s + n for s, n in used if s < start + count and start < s + n)
+        end = start + count - 1
+        if end > 4294967294:
+            raise SystemExit("subordinate ID space exhausted")
+        subprocess.run(["usermod", "--add-subuids", "%d-%d" % (start, end),
+                        "--add-subgids", "%d-%d" % (start, end), account], check=True)
+        os.makedirs(os.path.dirname(SUBID_HIGH_WATER), mode=0o700, exist_ok=True)
+        with open(SUBID_HIGH_WATER, "w", encoding="utf-8") as f:
+            f.write("%d\n" % (end + 1))
+        print("allocated %d-%d" % (start, end))
+
+
+def main(argv):
+    if os.geteuid() != 0:
+        raise SystemExit("podman-project must run as root")
+    os.umask(0o027)
+    if len(argv) < 2:
+        raise SystemExit(__doc__ or "usage: podman-project {start|stop|update|gc|subid-ensure}")
+    cmd, args = argv[1], argv[2:]
+    if cmd == "subid-ensure" and len(args) == 1:
+        cmd_subid_ensure(args[0])
+    elif cmd == "start" and len(args) == 1:
+        cmd_start(args[0])
+    elif cmd == "stop" and len(args) == 1:
+        cmd_stop(args[0])
+    elif cmd == "update":
+        cmd_update(args)
+    elif cmd == "gc" and not args:
+        cmd_gc()
+    else:
+        raise SystemExit("usage: podman-project {start NAME|stop NAME|update [NAME...]|gc|subid-ensure ACCOUNT}")
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv)
+    except Failure as exc:
+        log("ERROR: %s" % exc)
+        sys.exit(1)

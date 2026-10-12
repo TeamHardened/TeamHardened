@@ -1,0 +1,32 @@
+{#- /etc/podman-host/projects.json — read by podman-project (JSON has no
+    comments; this template is the documentation). Managed by Ansible. -#}
+{%- set projects = {} -%}
+{%- for p in podman_projects -%}
+{%-   set _ = projects.update({p.name: {
+        'account': p.account,
+        'build_account': p.build_account,
+        'build_network': p.build_network,
+        'compose_file': p.compose_file,
+        'update_enabled': p.update_enabled,
+        'rollback_wait_seconds': p.rollback_wait_seconds
+      }}) -%}
+{%- endfor -%}
+{{ {
+  'settings': {
+    'projects_dir': docker_projects_dir,
+    'images_dir': podman_images_dir,
+    'auth_dir': podman_auth_dir,
+    'compose_bin': podman_compose_bin,
+    'log_file': podman_log_file,
+    'pull_account': podman_pull_account,
+    'subid_base': podman_subid_base | int,
+    'subid_count': podman_subid_count | int,
+    'rollback_generations': podman_rollback_generations | int,
+    'no_new_privileges': podman_no_new_privileges_enabled | bool,
+    'alert_email': alert_email,
+    'from_email': from_email,
+    'subject_prefix': alert_email_subject_prefix,
+    'hostname': server_hostname
+  },
+  'projects': projects
+} | to_nice_json(indent=2) }}

@@ -123,7 +123,8 @@ Roles should be narrow in scope. Each role owns one concern:
 - `users` — admin accounts (superuser and project-admin roles), SSH public keys, sudo configuration (unrestricted for superusers, scoped per-project for project-admins), shell environment, per-project group management, project-admin notification infrastructure
 - `ssh` — sshd_config hardening, mandatory TOTP/2FA
 - `firewall` — UFW rules (deny by default, allow only SSH initially)
-- `docker` — Docker CE install, hardened daemon.json , log rotation
+- `docker` — Docker CE install, hardened daemon.json , log rotation (`container_runtime: docker`)
+- `podman` — rootless Podman Compose projects (`container_runtime: podman`): one unprivileged account and UID range per project, a pull-only account for images, per-account egress and the low-port redirect in UFW's before.rules
 - `auditd` — syscall audit rules
 - `mail_relay` — Postfix send-only "null client" (no listener, no local delivery), disk-queued alert delivery over verified TLS
 - Additional hardening roles as needed (fail2ban, unattended-upgrades, mac, etc.)

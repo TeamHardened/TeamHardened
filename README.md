@@ -171,6 +171,8 @@ Companion service guides (Docker Compose stacks for management services referenc
 > | `kubernetes` | Installs container runtime prerequisites and configures the host as a Kubernetes node. Cluster bootstrap (kubeadm, k3s, RKE2) is handled separately — this playbook hardens the host, not the control plane. |
 > | `none` | Installs Docker CE only. No orchestration, no project management. |
 >
+> In `compose` mode, `container_runtime: podman` (`group_vars/all/features.yml`) runs the same `docker_projects[]` with the [podman](roles/podman/README.md) role instead: rootless Podman, each project as its own unprivileged account with its own UID range and egress rules, and images pulled by a separate account. A container escape then reaches one project, not the host.
+>
 > Every other role (hardening, firewall, auditd, IDS, scanning, logging) runs identically regardless of container mode. What changes is the infrastructure that connects the hosts:
 >
 > **Single host (the default).** One entry in `inventory/hosts.ini` . The firewall opens only SSH; no VPN, cross-host rules, or external management services are required.
@@ -545,9 +547,10 @@ The [security_scanning](roles/security_scanning/README.md) role schedules five i
 
 ### Container and deployed service security
 
-The [docker](roles/docker/README.md) role hardens the Docker daemon itself (no-new-privileges, disabled inter-container communication), and the [sbom_scan](roles/sbom_scan/README.md) role generates a weekly Software Bill of Materials for every running container with immediate alerts for CRITICAL/HIGH CVEs.
+The [docker](roles/docker/README.md) role hardens the Docker daemon itself (no-new-privileges, disabled inter-container communication). With `container_runtime: podman`, the [podman](roles/podman/README.md) role runs every project rootless instead, each as its own unprivileged account. The [sbom_scan](roles/sbom_scan/README.md) role generates a weekly Software Bill of Materials for every running Docker container and Kubernetes workload (Podman projects are not scanned yet) with immediate alerts for CRITICAL/HIGH CVEs.
 
 ☑ [Docker daemon hardening](roles/docker/README.md#docker-daemon-hardening)<br>
+☐ [Rootless Podman: one unprivileged account per project](roles/podman/README.md#why-rootless-podman)<br>
 ☐ [Weekly SBOM CVE scan — running Docker containers](roles/sbom_scan/README.md#weekly-sbom-cve-scan--running-docker-containers)<br>
 ☐ [Weekly SBOM CVE scan — Kubernetes cluster services](roles/sbom_scan/README.md#weekly-sbom-cve-scan--kubernetes-cluster-services)<br>
 ☐ [CRITICAL/HIGH CVE immediate alert](roles/sbom_scan/README.md#criticalhigh-cve-immediate-alert)

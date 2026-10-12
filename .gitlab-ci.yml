@@ -8,7 +8,8 @@
 #   lint.yml           -> lint stage (ansible-lint, yamllint, shellcheck,
 #                                     packer-validate, gitleaks)
 #   config-validate.yml -> validate stage (conflict-check, packer-fmt-check)
-#   molecule.yml       -> test stage (molecule tests for ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter and monitoring_server roles)
+#   molecule.yml       -> test stage (molecule tests for ssh, firewall, mail_relay, ids, gui, docker,
+#     webhook, monitoring_exporter, monitoring_server and podman roles)
 #   security-scan.yml  -> scan stage (trivy CVE scan, collections audit)
 #   packer-build.yml   -> build stage (Linode and Hetzner golden image builds)
 #
@@ -352,6 +353,11 @@ packer-fmt-check:
 #       Grafana in Docker inside a Debian 13 container and proves the
 #       hardening, the self and remote TLS scrapes, and that a failed unit
 #       on a Rocky 10 host arrives as an email and as webhook posts.
+#     - The podman scenario runs rootless Podman projects on Debian 13 and
+#       Rocky 10 and proves the isolation: one account and UID range per
+#       project, no registry egress for projects, ID-checked image hand-off,
+#       the 443 -> 8443 redirect, per-project egress, scoped project-admin
+#       sudo, rollback of a failed update, image cleanup and project removal.
 #
 # DOCKER IMAGES:
 #   geerlingguy/docker-*-ansible images are purpose-built for Ansible testing
@@ -373,7 +379,7 @@ packer-fmt-check:
 # =============================================================================
 
 # ---------------------------------------------------------------------------
-# Job: molecule tests (ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter and monitoring_server roles)
+# Job: molecule tests (ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server and podman roles)
 # ---------------------------------------------------------------------------
 molecule:
   stage: test
@@ -391,7 +397,7 @@ molecule:
     - docker:29.8.2-dind
   parallel:
     matrix:
-      - ROLE: [ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server]
+      - ROLE: [ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server, podman]
   before_script:
     - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml

@@ -89,6 +89,39 @@ docker_disable_icc: true
 docker_daemon_hardening_enabled: true
 
 # =============================================================================
+# Podman (container_runtime: podman) — see roles/podman/README.md
+# docker_update_interval_minutes above sets the update interval here too.
+# =============================================================================
+
+# Home directories of the project, builder and pull accounts. Each holds that
+# account's image store, named volumes and podman secrets (mode 0700). Put it
+# on the disk that should hold container data.
+podman_accounts_home: /var/lib/podman-accounts
+
+# First subordinate UID/GID handed to a project account. Each account gets
+# its own 65,536 IDs above this, from a counter that never goes back, so two
+# accounts never share IDs. Kept above the range useradd assigns to normal
+# users automatically (100000–600100000 by default). Never lower it on a
+# provisioned host.
+podman_subid_base: 1000000000
+
+# Image sets kept per project for rollback, besides the running one. With 1,
+# a successful update N+1 removes the images of N-1; N stays the rollback
+# target until N+2 succeeds.
+podman_rollback_generations: 1
+
+# Public ports below 1024 (docker_projects[].public_ports) are redirected to
+# port + this offset, which the project publishes instead: 443 → 8443.
+podman_low_port_offset: 8000
+
+# Add no-new-privileges to every service (Podman has no host-wide switch, so
+# podman-project adds it per service). Blocks privilege gain through setuid
+# binaries and file capabilities inside containers; images that need setuid
+# tooling (ping, sudo, mount) break with it. Same as
+# docker_no_new_privileges_enabled.
+podman_no_new_privileges_enabled: true
+
+# =============================================================================
 # Storage replication
 # (replicated persistent volumes for Kubernetes workloads)
 # =============================================================================

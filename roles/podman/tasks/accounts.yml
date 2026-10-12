@@ -1,0 +1,279 @@
+---
+# =============================================================================
+# podman role — accounts, subordinate ID ranges, user managers
+#
+# One system account per project (ct-<name>), per building project
+# (ct-build-<name>), and ct-pull for all image downloads. None can log in:
+# no password, shell nologin, no SSH keys. Project-admins reach their
+# project's account through scoped sudo (users role).
+# =============================================================================
+
+- name: Collect the accounts this host needs
+  ansible.builtin.set_fact:
+    podman_accounts: >-
+      {%- set out = [{'name': podman_pull_account, 'project': '', 'kind': 'pull'}] -%}
+      {%- for p in podman_projects -%}
+        {%- set _ = out.append({'name': p.account, 'project': p.name, 'kind': 'project'}) -%}
+        {%- if p.build_account -%}
+          {%- set _ = out.append({'name': p.build_account, 'project': p.name, 'kind': 'build'}) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+
+# ct-images: may READ the shared image archives (public images). Every
+# project account is a member; ct-pull owns and writes the directory.
+- name: Create the shared image-archive group
+  ansible.builtin.group:
+    name: "{{ podman_images_group }}"
+    system: true
+    state: present
+
+- name: Create a private group per account
+  ansible.builtin.group:
+    name: "{{ item.name }}"
+    system: true
+    state: present
+  loop: "{{ podman_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Create the accounts
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    group: "{{ item.name }}"
+    groups: "{{ [podman_images_group] if item.kind == 'project' else [] }}"
+    append: false
+    system: true
+    home: "{{ podman_accounts_home }}/{{ item.name }}"
+    create_home: true
+    shell: /usr/sbin/nologin
+    password: "!"
+    comment: >-
+      {{ {'pull': 'Podman image downloads', 'project': 'Podman project ' ~ item.project,
+          'build': 'Podman image builds for ' ~ item.project}[item.kind] }} ({{ podman_account_marker }})
+  loop: "{{ podman_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _podman_users
+  # password "!" locks the account: there is no password that could ever
+  # match. nologin refuses interactive logins even if a key were added.
+  # append: false — the account's groups are exactly these, so a project
+  # removed from ct-images by mistake is corrected on the next run.
+
+- name: Make account homes private
+  ansible.builtin.file:
+    path: "{{ podman_accounts_home }}/{{ item.name }}"
+    state: directory
+    owner: "{{ item.name }}"
+    group: "{{ item.name }}"
+    mode: "0700"
+  loop: "{{ podman_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+  # The home holds the account's image store, volumes and podman secrets.
+  # 0700: no other account (and no other project) can read any of it.
+
+- name: Create configuration and image directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.group | default('root') }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ podman_config_dir }}", mode: "0755" }
+    - { path: "{{ podman_config_dir }}/overrides", mode: "0755" }
+    - { path: "{{ podman_auth_dir }}", group: "{{ podman_pull_account }}", mode: "0750" }
+    - { path: /var/lib/podman-host, mode: "0700" }
+    - { path: "{{ podman_images_dir }}", mode: "0755" }
+    - { path: "{{ podman_images_dir }}/state", mode: "0700" }
+    - { path: "{{ podman_images_dir }}/shared", owner: "{{ podman_pull_account }}", group: "{{ podman_images_group }}", mode: "02750" }
+    - { path: "{{ podman_images_dir }}/projects", mode: "0755" }
+    - { path: "{{ podman_images_dir }}/builds", mode: "0755" }
+  loop_control:
+    label: "{{ item.path }}"
+  # shared/      written by ct-pull only; readable by ct-images (project
+  #              accounts) — public images, stored once for all projects.
+  # projects/X/  images pulled with project X's registry credentials:
+  #              readable by project X only.
+  # builds/X/    images built for project X: written by its builder,
+  #              readable by project X only.
+  # state/       root only: which image IDs each project runs and keeps for
+  #              rollback — the cleanup's only source of truth.
+  # Integrity never depends on these permissions alone: every loaded image
+  # ID is checked against what was pulled or built.
+
+- name: Create per-project hand-off directories
+  ansible.builtin.file:
+    path: "{{ podman_images_dir }}/{{ item.0 }}/{{ item.1.name }}"
+    state: directory
+    owner: "{{ podman_pull_account if item.0 == 'projects' else item.1.build_account }}"
+    group: "{{ item.1.account }}"
+    mode: "02750"
+  loop: >-
+    {{ (['projects'] | product(podman_projects) | list)
+       + (['builds'] | product(podman_projects | rejectattr('build_account', 'equalto', '')) | list) }}
+  loop_control:
+    label: "{{ item.0 }}/{{ item.1.name }}"
+
+- name: Render the project list for podman-project
+  ansible.builtin.template:
+    src: projects.json.j2
+    dest: "{{ podman_config_dir }}/projects.json"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "python3 -c \"import json; json.load(open('%s'))\""
+
+# Ranges come from a high-water mark that only grows (podman-project
+# subid-ensure), above everything useradd hands out automatically, so two
+# accounts never share IDs and a deleted account's range is never reused.
+- name: Allocate a subordinate UID/GID range per account
+  ansible.builtin.command:
+    argv: ["{{ podman_helper }}", subid-ensure, "{{ item.name }}"]
+  register: _podman_subids
+  changed_when: "'allocated' in _podman_subids.stdout"
+  loop: "{{ podman_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Lingering starts the account's systemd user manager at boot, without a
+# login. Rootless containers live under it.
+- name: Enable lingering for each account
+  ansible.builtin.command:
+    argv: [loginctl, enable-linger, "{{ item.name }}"]
+    creates: "/var/lib/systemd/linger/{{ item.name }}"
+  loop: "{{ podman_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Read the account UIDs
+  ansible.builtin.getent:
+    database: passwd
+
+- name: Restart user managers whose groups or cgroup delegation changed
+  ansible.builtin.systemd:
+    name: "user@{{ ansible_facts.getent_passwd[item.item.name][1] }}.service"
+    state: restarted
+  loop: "{{ _podman_users.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: item is changed or _podman_delegate is changed
+  # A user manager reads its account's groups when it starts, so a new
+  # ct-images membership only applies after a restart (Phase 0). Restarting
+  # stops that account's containers; its project unit (Requires=) restarts
+  # with it.
+
+- name: Start each account's user manager
+  ansible.builtin.systemd:
+    name: "user@{{ ansible_facts.getent_passwd[item.name][1] }}.service"
+    state: started
+  loop: "{{ podman_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Proves the whole rootless chain for each account: the user manager runs,
+# newuidmap/newgidmap work (they need setuid or a file capability, which a
+# broken package install can lose), and the account's range is mapped.
+- name: Check that rootless Podman works for each account
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ item.name }}"
+      - --
+      - env
+      - -i
+      - "HOME={{ podman_accounts_home }}/{{ item.name }}"
+      - "XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[item.name][1] }}"
+      - "PATH=/usr/local/bin:/usr/bin:/bin"
+      - podman
+      - unshare
+      - cat
+      - /proc/self/uid_map
+    chdir: /
+  register: _podman_uidmap
+  changed_when: false
+  failed_when: >-
+    _podman_uidmap.rc != 0
+    or (_podman_uidmap.stdout_lines | map('split') | map('last') | map('int') | sum) < podman_subid_count + 1
+  loop: "{{ podman_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+  # On failure, check `ls -l /usr/bin/newuidmap` (setuid root) or
+  # `getcap /usr/bin/newuidmap` (cap_setuid) and reinstall uidmap /
+  # shadow-utils / shadow if neither is set.
+
+- name: Enable the Podman API socket for each project account
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ item.account }}"
+      - --
+      - env
+      - -i
+      - "XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[item.account][1] }}"
+      - "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ ansible_facts.getent_passwd[item.account][1] }}/bus"
+      - systemctl
+      - --user
+      - enable
+      - --now
+      - podman.socket
+    chdir: /
+    creates: "{{ podman_accounts_home }}/{{ item.account }}/.config/systemd/user/sockets.target.wants/podman.socket"
+  loop: "{{ podman_projects }}"
+  loop_control:
+    label: "{{ item.account }}"
+  # docker-compose drives the account's containers through this socket
+  # (/run/user/<uid>/podman/podman.sock, mode 0660, the account's own group).
+  # Falco's container plugin reads it for container metadata. ct-pull and
+  # builders run no containers and get no socket.
+
+# Each project account reads ITS OWN project directory (Compose file, .env,
+# build contexts) and nothing else. The directory stays root-owned, so the
+# account cannot change the Compose file it runs.
+#
+# Only the top directory needs the ACL: it is closed to "other" (mode 2770,
+# project_repos.yml), while everything below keeps o=rX, because non-root
+# users inside a rootless container read bind-mounted files through those
+# bits. So this one entry opens the project to its own accounts, and no
+# other account can get past the top directory. (A recursive ACL fought the
+# docker role's mode fix-up on every run: setfacl recalculates each file's
+# ACL mask, the next chmod resets it — tested.)
+- name: Let each project and builder account into its project directory
+  ansible.posix.acl:
+    path: "{{ docker_projects_dir }}/{{ item.0.name }}"
+    entity: "{{ item.1 }}"
+    etype: user
+    permissions: rx
+    state: present
+  loop: >-
+    {%- set out = [] -%}
+    {%- for p in podman_projects -%}
+      {%- for acct in [p.account] + ([p.build_account] if p.build_account else []) -%}
+        {%- set _ = out.append([p, acct]) -%}
+      {%- endfor -%}
+    {%- endfor -%}
+    {{ out }}
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1 }}"
+
+# The docker role's default ACLs on the project directory were copied from
+# the top directory AFTER it was closed to "other" (2770), so their "other"
+# entry is ---. With default ACLs the umask does not apply: a file git
+# creates in the top directory on an update (the Compose file, for one)
+# would get no "other" read, and the project account could no longer read
+# its own Compose file until the next playbook run (found by the molecule
+# side_effect test). This entry only affects NEW files and directories; the
+# top directory itself stays closed to other accounts.
+- name: Keep files created in the project directory readable to its containers
+  ansible.posix.acl:
+    path: "{{ docker_projects_dir }}/{{ item.name }}"
+    etype: other
+    permissions: rx
+    default: true
+    state: present
+  loop: "{{ podman_projects }}"
+  loop_control:
+    label: "{{ item.name }}"

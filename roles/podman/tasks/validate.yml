@@ -1,0 +1,104 @@
+---
+# =============================================================================
+# podman role — configuration checks that need no host state
+# =============================================================================
+
+- name: Require container_mode compose with the Podman runtime
+  ansible.builtin.assert:
+    that: container_mode == 'compose'
+    fail_msg: >-
+      container_runtime: podman runs Compose projects only (got container_mode:
+      {{ container_mode }}). Kubernetes nodes keep container_runtime: docker —
+      kubelet needs containerd, which Podman does not provide.
+    quiet: true
+
+# Account names are ct-<project> and ct-build-<project>. Linux account names
+# are limited to 32 characters, and a name that is also a valid number or
+# starts with "-" confuses tools, so project names are kept simple.
+- name: Validate project names (they become account names)
+  ansible.builtin.assert:
+    that:
+      - item.name is match('^[a-z][a-z0-9-]{0,22}$')
+      - docker_projects | selectattr('name', 'equalto', item.name) | list | length == 1
+    fail_msg: >-
+      docker_projects entry '{{ item.name }}': with container_runtime: podman a
+      project name must start with a lowercase letter, contain only a-z, 0-9
+      and "-", be at most 23 characters (it becomes the account names
+      ct-{{ item.name }} and ct-build-{{ item.name }}) and be unique.
+    quiet: true
+  loop: "{{ docker_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Phase 2/3 of the plan move these onto Podman; until then they need Docker.
+- name: Refuse roles that still require Docker
+  ansible.builtin.assert:
+    that:
+      - not (bunkerweb_enabled | default(false) | bool)
+      - not ((monitoring_enabled | default(false) | bool)
+             and inventory_hostname in (groups['monitoring_server'] | default([])))
+    fail_msg: >-
+      bunkerweb_enabled and the monitoring server (a host in the
+      [monitoring_server] group with monitoring_enabled) still run on Docker.
+      Keep container_runtime: docker on this host for now; their move to
+      Podman is planned in docs/design/podman-plan.md (phases 2 and 3).
+    quiet: true
+
+# Public ports below 1024 cannot be bound by an unprivileged account. They
+# are redirected by the firewall to port + podman_low_port_offset, which the
+# project publishes instead (firewall.yml).
+- name: Validate public ports and their redirect targets
+  ansible.builtin.assert:
+    that:
+      - item.1.port | string is match('^[0-9]{1,5}$')
+      - item.1.port | int >= 1
+      - item.1.port | int <= 65535
+      - item.1.proto | default('tcp') in ['tcp', 'udp']
+      - item.1.port | int >= 1024 or (item.1.port | int + podman_low_port_offset | int) <= 65535
+    fail_msg: >-
+      docker_projects '{{ item.0.name }}' public_ports entry {{ item.1 }}: port
+      must be 1–65535 and proto tcp or udp. Ports below 1024 are redirected to
+      port + podman_low_port_offset ({{ podman_low_port_offset }}), which must
+      stay at or below 65535.
+    quiet: true
+  loop: "{{ docker_projects | selectattr('public_ports', 'defined') | subelements('public_ports') }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1.port }}/{{ item.1.proto | default('tcp') }}"
+
+# The rules are loaded by UFW at boot, before the network (and DNS) is up,
+# so a host NAME as dest would stop UFW from starting. Same rules as the
+# docker role's container egress allow-list.
+- name: Validate per-project egress ports
+  ansible.builtin.assert:
+    that:
+      - item.1.proto | default('tcp') | string | lower in ['tcp', 'udp', 'any']
+      - item.1.port | string == 'any' or item.1.port | string is match('^[0-9]{1,5}(:[0-9]{1,5})?$')
+      - >-
+        item.1.dest | default('any') | string == 'any'
+        or item.1.dest | string is match('^[0-9.]+(/[0-9]{1,2})?$')
+        or item.1.dest | string is match('^[0-9A-Fa-f:]+(/[0-9]{1,3})?$')
+    fail_msg: >-
+      docker_projects '{{ item.0.name }}' egress_ports entry {{ item.1 }}:
+      proto must be tcp, udp or any; port a number, a range like 8000:8100, or
+      "any" (no egress restriction for this project); dest "any" or an IP
+      address / CIDR — never a host name.
+    quiet: true
+  loop: "{{ docker_projects | selectattr('egress_ports', 'defined') | subelements('egress_ports') }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1.port }}"
+
+- name: Check whether Docker is running on this host
+  ansible.builtin.systemd:
+    name: docker.service
+  register: _podman_docker_unit
+  failed_when: false
+
+- name: Warn that Docker is still running next to Podman
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: docker.service is active on a host with container_runtime:
+      podman. This role does not migrate or remove Docker projects (see the
+      migration notes in roles/podman/README.md). The Docker daemon is still
+      root-equivalent: members of the docker group, and every container it
+      runs, keep their access until Docker is removed.
+  when: _podman_docker_unit.status.ActiveState | default('inactive') == 'active'

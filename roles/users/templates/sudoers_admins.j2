@@ -76,6 +76,28 @@ Defaults:{{ username }}    log_host
    root shell (a GTFOBins-style escape) — turning a read-only status check into
    full root. Project-admins can still run `systemctl status` WITHOUT sudo to
    read a unit's state; only the lifecycle verbs below actually need root. #}
+{% if container_runtime | default('docker') == 'podman' %}
+{#- Podman hosts (podman role): each project runs as its own unprivileged
+    account ct-<project>, so full Podman control of THAT account is safe —
+    it reaches that project's containers, images, volumes and secrets, and
+    nothing else (no root, no other project). runcwd=~ starts the command in
+    the account's home: rootless Podman cannot run from a directory the
+    account cannot enter, such as the admin's own home. #}
+
+# Podman: `sudo -u ct-<project> podman ...` (ps, logs, exec, inspect,
+# secret ...) for assigned projects, plus starting/stopping the project unit.
+{% for project in docker_projects | default([]) -%}
+{%   if project.project_admins | default([]) | select('in', _pa_names) | list | length > 0 %}
+Defaults>ct-{{ project.name }}    runcwd=~
+{%   endif -%}
+{%   for username in project.project_admins | default([]) -%}
+{%     if username in _pa_names %}
+{{ username }}    ALL=(ct-{{ project.name }}) NOPASSWD: /usr/bin/podman
+{{ username }}    ALL=(root) NOPASSWD: /usr/bin/systemctl start podman-project-{{ project.name }}.service, /usr/bin/systemctl stop podman-project-{{ project.name }}.service, /usr/bin/systemctl restart podman-project-{{ project.name }}.service
+{%     endif -%}
+{%   endfor -%}
+{% endfor -%}
+{% else %}
 {% for project in docker_projects | default([]) -%}
 {%   for username in project.project_admins | default([]) -%}
 {%     if username in _pa_names %}
@@ -83,4 +105,5 @@ Defaults:{{ username }}    log_host
 {%     endif -%}
 {%   endfor -%}
 {% endfor -%}
+{% endif %}
 {% endif %}

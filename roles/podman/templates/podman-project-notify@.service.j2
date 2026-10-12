@@ -1,0 +1,36 @@
+# Triggered via OnFailure= when a podman-project-<name>.service fails.
+# Sends the last 50 journal lines to the global alert email and to the
+# project's project-admins.
+# Managed by Ansible (podman role) — do not edit manually.
+#
+# The message is handed to the local mail relay (Postfix, mail_relay role)
+# with `sendmail -t -i`, which reads the recipients from the To: header. This
+# behaves the same on every supported distribution, unlike mail(1), whose
+# options differ between GNU mailutils, s-nail and bsd-mailx.
+# (%% and $$ are systemd's escapes for a literal % and $: systemd
+# expands $VAR and ${VAR} in ExecStart= itself, before bash runs, so an
+# unescaped ${PROJECT} arrived as an empty string.)
+
+[Unit]
+Description=Notify on Podman project service failure (%i)
+
+[Service]
+Type=oneshot
+
+ExecStart=/bin/bash -c '\
+    UNIT="%i"; \
+    PROJECT="$${UNIT#podman-project-}"; \
+    PROJECT="$${PROJECT%%.service}"; \
+    HOSTNAME_FQDN="{{ server_hostname }}"; \
+    SUBJECT="Service FAILED: $${PROJECT} on $${HOSTNAME_FQDN}"; \
+    BODY=$$( \
+        printf "Service podman-project-%%s.service failed on %%s at %%s.\n\nRecent journal output:\n\n" \
+            "$$PROJECT" "$$HOSTNAME_FQDN" "$$(date)"; \
+        journalctl -u "$$UNIT" -n 50 --no-pager 2>/dev/null \
+    ); \
+    printf "From: %%s\nTo: %%s\nSubject: %%s\nAuto-Submitted: auto-generated\nContent-Type: text/plain; charset=UTF-8\n\n%%s\n" \
+        "{{ from_email }}" "{{ alert_email }}" \
+        "{{ alert_email_subject_prefix }} $${SUBJECT}" "$$BODY" \
+        | /usr/sbin/sendmail -t -i 2>/dev/null || true; \
+    printf "%%s\n" "$$BODY" | /usr/local/sbin/notify-project-admins.sh \
+        "$$PROJECT" "$$SUBJECT" 2>/dev/null || true'

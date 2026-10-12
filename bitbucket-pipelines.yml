@@ -9,7 +9,8 @@
 #   lint.yml           → default pipeline (ansible-lint, yamllint, shellcheck,
 #                        packer-validate, gitleaks secret scan)
 #   config-validate.yml→ default pipeline (conflict-check, packer-fmt-check)
-#   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server)
+#   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall, mail_relay, ids, gui, docker,
+#     webhook, monitoring_exporter, monitoring_server, podman)
 #   security-scan.yml  → branches: main pipeline (Trivy CVE scan, collections audit)
 #   packer-build.yml   → custom pipeline (manual Packer golden image builds)
 #
@@ -298,7 +299,7 @@ pipelines:
     # =========================================================================
     # MOLECULE ROLE TESTS (from molecule.yml)
     #
-    # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server) against
+    # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server, podman) against
     # Debian 13, Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker
     # containers with systemd.
     #
@@ -336,6 +337,11 @@ pipelines:
     #       Grafana in Docker inside a Debian 13 container and proves the
     #       hardening, the self and remote TLS scrapes, and that a failed unit
     #       on a Rocky 10 host arrives as an email and as webhook posts.
+    #     - The podman scenario runs rootless Podman projects on Debian 13 and
+    #       Rocky 10 and proves the isolation: one account and UID range per
+    #       project, no registry egress for projects, ID-checked image hand-off,
+    #       the 443 -> 8443 redirect, per-project egress, scoped project-admin
+    #       sudo, rollback of a failed update, image cleanup and project removal.
     #
     # parallel: runs all roles simultaneously — equivalent to GitHub Actions'
     # strategy: matrix with fail-fast: false . Each parallel step gets its own
@@ -491,6 +497,23 @@ pipelines:
               - pip install -r ci/requirements.txt
               - ansible-galaxy collection install -r requirements.yml
               - ANSIBLE_FORCE_COLOR=1 molecule test -s monitoring_server
+
+        - step:
+            name: "Molecule: podman"
+            image: python:3.14.8-slim
+            # 8 GB step with the docker-large service: two systemd
+            # containers each run rootless Podman projects (nested
+            # containers, image stores on tmpfs).
+            size: 2x
+            caches:
+              - pip
+              - docker
+            services:
+              - docker-large
+            script:
+              - pip install -r ci/requirements.txt
+              - ansible-galaxy collection install -r requirements.yml
+              - ANSIBLE_FORCE_COLOR=1 molecule test -s podman
 
   # ===========================================================================
   # BRANCH-SPECIFIC PIPELINES

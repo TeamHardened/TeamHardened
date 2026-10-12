@@ -1,0 +1,147 @@
+---
+# =============================================================================
+# molecule/podman/prepare.yml — test-only container adjustments and the two
+# test Compose projects (local git repositories, cloned by the podman role)
+# =============================================================================
+
+- name: Prepare — container adjustments and test projects
+  hosts: all
+  become: true
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Refresh dnf metadata (RHEL family)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_facts.os_family == 'RedHat'
+
+    - name: Load netfilter modules (required by ufw)
+      community.general.modprobe:
+        name: "{{ item }}"
+      loop: [iptable_filter, ip6table_filter, iptable_nat, ip6table_nat]
+      failed_when: false
+
+    - name: Install git, sudo and the test helpers
+      ansible.builtin.package:
+        name: [git, curl, python3, acl, sudo]
+        state: present
+
+    # Test-only: systemd makes / a shared mount at boot on a real host. A
+    # container's / is private, and rootless Podman then warns and cannot
+    # propagate its mounts.
+    - name: Make / a shared mount (test container only)
+      ansible.builtin.command: mount --make-rshared /
+      changed_when: false
+
+    # Test-only: rpm sets newuidmap/newgidmap's file capabilities, but not
+    # inside a container image build (rpm -V shadow-utils reports "P"). On a
+    # real Rocky host they are present; the role checks that they work.
+    - name: Restore newuidmap/newgidmap file capabilities (Rocky test image only)
+      ansible.builtin.shell: |
+        set -e
+        dnf -y -q install libcap >/dev/null
+        setcap cap_setuid=ep /usr/bin/newuidmap
+        setcap cap_setgid=ep /usr/bin/newgidmap
+      changed_when: false
+      when: ansible_facts.os_family == 'RedHat'
+
+    # Test-only: the scenario pulls the same few Docker Hub images many times
+    # (every update checks every image), and Docker Hub's anonymous limit
+    # (100 manifest requests per 6 hours per IP) is easily reached from a
+    # workstation or a shared CI runner. mirror.gcr.io is Google's public
+    # pull-through cache of Docker Hub: same content, so the same image IDs.
+    # Podman falls back to Docker Hub for anything the mirror lacks.
+    - name: Create the registries drop-in directory (before Podman is installed)
+      ansible.builtin.file:
+        path: /etc/containers/registries.conf.d
+        state: directory
+        mode: "0755"
+
+    - name: Pull Docker Hub images through mirror.gcr.io (test only)
+      ansible.builtin.copy:
+        dest: /etc/containers/registries.conf.d/90-molecule-mirror.conf
+        mode: "0644"
+        content: |
+          [[registry]]
+          prefix = "docker.io"
+          location = "registry-1.docker.io"
+
+          [[registry.mirror]]
+          location = "mirror.gcr.io"
+
+    # webtest: web    — busybox httpd on 8080, published 8443 (the redirect
+    #                   target of public port 443) and 127.0.0.1:20001
+    #          app    — built from ./app (a `build:` service → builder account)
+    #          probe  — idle container used to test egress from the project
+    # second:  probe  — a second project with no egress at all
+    - name: Create the test project directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: [/srv/webtest/www, /srv/webtest/app, /srv/second]
+
+    - name: Write the test projects
+      ansible.builtin.copy:
+        dest: "{{ item.dest }}"
+        content: "{{ item.content }}"
+        mode: "0644"
+      loop:
+        - dest: /srv/webtest/docker-compose.yml
+          content: |
+            services:
+              web:
+                image: docker.io/library/busybox:1.37
+                command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+                ports:
+                  - "8443:8080"
+                  - "127.0.0.1:20001:8080"
+                volumes:
+                  - ./www:/www:ro
+                read_only: true
+                cap_drop: [ALL]
+                healthcheck:
+                  test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+                  interval: 2s
+                  retries: 15
+              app:
+                build: ./app
+                command: ["sleep", "infinity"]
+                depends_on:
+                  web: { condition: service_healthy }
+              probe:
+                image: docker.io/library/busybox:1.37
+                command: ["sleep", "infinity"]
+        - dest: /srv/webtest/www/index.html
+          content: "webtest-ok\n"
+        - dest: /srv/webtest/app/Dockerfile
+          content: |
+            FROM docker.io/library/busybox:1.37
+            RUN echo built-by-the-builder > /built
+        # second's probe is pinned by digest: updates must not ask the
+        # registry about it again once ct-pull has it.
+        - dest: /srv/second/docker-compose.yml
+          content: |
+            services:
+              probe:
+                image: docker.io/library/busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
+                command: ["sleep", "infinity"]
+      loop_control:
+        label: "{{ item.dest }}"
+
+    - name: Commit the test projects to local git repositories
+      ansible.builtin.shell: |
+        set -e
+        cd "{{ item }}"
+        [ -d .git ] && exit 0
+        git init -q -b main
+        git -c user.name=molecule -c user.email=molecule@test add -A
+        git -c user.name=molecule -c user.email=molecule@test commit -q -m "test project"
+        echo created
+      register: _git_init
+      changed_when: "'created' in _git_init.stdout"
+      loop: [/srv/webtest, /srv/second]

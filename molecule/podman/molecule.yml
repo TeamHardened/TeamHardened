@@ -1,0 +1,89 @@
+---
+# =============================================================================
+# molecule/podman/molecule.yml — rootless Podman projects (podman role)
+#
+# Runs rootless Podman inside the Debian 13 and Rocky Linux 10 test
+# containers, converges the users, firewall and podman roles with two
+# Compose projects (one with a public port below 1024, an egress port and a
+# `build:` service; one with no egress at all), then proves the isolation:
+# each project runs as its own account with its own UID range, project
+# accounts cannot pull or reach anything but their egress ports, the image
+# hand-off is ID-checked, the 443 → 8443 redirect works only for redirected
+# traffic, the UFW hooks survive reloads, and a project-admin can drive
+# exactly their own project's Podman. side_effect.yml then runs a failing
+# update (rollback + hold), two good ones (cleanup of old images) and the
+# removal of a project. The two hosts act as each other's "internet".
+#
+# Test-only adjustments to the containers (prepare.yml), none needed on a
+# real host:
+#   * / is made a shared mount (rootless Podman expects it; systemd does
+#     this at boot on a real host)
+#   * Rocky: newuidmap/newgidmap get their file capabilities back — rpm
+#     cannot set them inside a container image build
+#   * /var/lib/podman-accounts is a tmpfs: the accounts' overlay image
+#     stores cannot stack on the outer container's overlay filesystem
+#
+# Needs internet access (packages, busybox/alpine images, the pinned
+# docker-compose binary on Rocky).
+# Run from the project root:
+#   molecule test -s podman
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  - name: podman-debian13
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
+    tmpfs:
+      - /var/lib/podman-accounts:rw,exec,size=2g
+
+  - name: podman-rockylinux10
+    image: "geerlingguy/docker-rockylinux10-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /usr/lib/systemd/systemd'
+    tmpfs:
+      - /var/lib/podman-accounts:rw,exec,size=2g
+
+provisioner:
+  name: ansible
+  inventory:
+    group_vars:
+      all:
+        ansible_user: root
+    host_vars:
+      podman-debian13:
+        ansible_python_interpreter: /usr/bin/python3
+      podman-rockylinux10:
+        ansible_python_interpreter: /usr/bin/python3
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+    # See molecule/docker/molecule.yml: a stray top-level fact fails here.
+    ANSIBLE_INJECT_FACT_VARS: "False"
+
+verifier:
+  name: ansible
+
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - side_effect
+    - destroy

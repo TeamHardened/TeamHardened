@@ -8,6 +8,22 @@
 # =============================================================================
 
 # -----------------------------------------------------------------------------
+# Container runtime for Compose projects (container_mode: compose)
+#
+#   docker — Docker CE; every project runs on one root-owned daemon. Anyone
+#            who can use the Docker socket is effectively root.
+#   podman — rootless Podman: each docker_projects entry runs as its own
+#            unprivileged account (ct-<name>) with its own UID range and its
+#            own egress rules; images are pulled by one separate account.
+#            A container escape lands in an account that owns only its
+#            project. See roles/podman/README.md — compose files need small
+#            changes (ports below 1024, no host networking).
+#            Not yet supported with bunkerweb_enabled or on the monitoring
+#            server (docs/design/podman-plan.md).
+# -----------------------------------------------------------------------------
+container_runtime: docker # docker | podman
+
+# -----------------------------------------------------------------------------
 # Docker Compose projects (container_mode: compose)
 #
 # List git-hosted Compose projects to clone and manage. docker_projects is
@@ -19,10 +35,17 @@
 #                      Docker rewrites the destination before UFW filters it.
 #                      Bind a port to 127.0.0.1 to keep it local, or list its
 #                      host port in ufw_blocked_ports to keep it closed.
+#                      Podman: NOT automatic — a published port is an
+#                      ordinary socket, reachable only if listed in
+#                      public_ports or peer_ports.
 #
 #   public_ports     — host-level INPUT rules, for services that listen on the
 #                      host itself (network_mode: host) and genuinely need
 #                      internet-facing access. Not needed for published ports.
+#                      Podman: this is how a published port is opened. Ports
+#                      below 1024 are redirected to port + 8000
+#                      (podman_low_port_offset): publish "8443:443" in the
+#                      compose file and list 443 here.
 #
 #   peer_ports       — opened only to peer hosts in this Ansible play, using
 #                      each peer's VPN IP (WireGuard → Tailscale → LAN IP).
@@ -39,6 +62,11 @@
 #                      list is shared by all containers (DOCKER-USER sees IP
 #                      addresses, not projects). Include udp+tcp/53 if the
 #                      containers resolve external names.
+#                      Podman: enforced per project (by the project account's
+#                      UID), always — whatever egress_filtering_enabled says.
+#                      DNS is always allowed; image pulls never need an entry
+#                      (a separate account pulls). port: any lifts the
+#                      restriction for that one project.
 #                      Each entry: {port, proto (tcp|udp|any), dest (default:
 #                      any; an IP or CIDR, never a host name), comment}
 #
@@ -62,6 +90,8 @@ docker_projects: []
 #   public_ports: []                   # e.g. [{port: 443, proto: tcp, comment: "HTTPS"}]
 #   peer_ports: []                     # e.g. [{port: 9000, proto: tcp, comment: "Restic S3 API"}]
 #   egress_ports: []                   # e.g. [{port: 443, proto: tcp, dest: any, comment: "HTTPS"}]
+#   build_network: true                # container_runtime: podman only — false runs the RUN
+#                                      # steps of `build:` services with no network at all
 #
 # Companion service examples — complete Docker Compose files, .env templates,
 # and setup guides are in docs/ for each service listed below.

@@ -1,0 +1,85 @@
+{#- Block in /etc/ufw/before.rules (ufw_podman_family "4") and before6.rules
+    ("6"), written by the podman role (firewall.yml). Variables:
+      ufw_podman_family     "4" or "6"
+      ufw_podman_redirects  [{port, proto, target}]
+      ufw_podman_accounts   [{name, uid, kind, egress_any, egress}]
+-#}
+# Rootless Podman — per-account egress and the low-port redirect.
+# Rootless Podman writes no firewall rules itself: a published port is an
+# ordinary socket owned by the project account's pasta/rootlessport process,
+# so UFW's normal INPUT rules (public_ports, ufw_allowed_ports) govern it.
+#
+# REDIRECT (nat): an unprivileged account cannot bind ports below 1024, so
+# a public port like 443 is redirected to 443 + offset, which the project
+# publishes. The jump from PREROUTING into ufw-podman-redirect is added by
+# /etc/ufw/before.init when UFW starts and removed when it stops: UFW never
+# flushes the built-in PREROUTING chain, so a jump written here would be
+# duplicated on every `ufw reload` (tested).
+*nat
+:ufw-podman-redirect - [0:0]
+{% for r in ufw_podman_redirects %}
+-A ufw-podman-redirect -p {{ r.proto }} --dport {{ r.port }} -m addrtype --dst-type LOCAL -j REDIRECT --to-ports {{ r.target }}
+{% endfor %}
+COMMIT
+
+*filter
+:ufw-podman-input - [0:0]
+:ufw-podman-output - [0:0]
+{% for a in ufw_podman_accounts %}
+:ufw-podman-uid-{{ a.uid }} - [0:0]
+{% endfor %}
+{% set ufw = 'ufw6' if ufw_podman_family == '6' else 'ufw' %}
+# First in UFW's own chains (named ufw6-... for IPv6). UFW recreates them on
+# every reload, so these inserts never pile up.
+-I {{ ufw }}-before-input 1 -j ufw-podman-input
+-I {{ ufw }}-before-output 1 -j ufw-podman-output
+
+# Accept a redirect target ONLY for traffic that arrived on the public port
+# and was redirected (conntrack remembers the original port). A connection
+# sent straight to the target port is not accepted here; it is dropped by
+# UFW's default policy unless something else allows it.
+{% for r in ufw_podman_redirects %}
+-A ufw-podman-input -p {{ r.proto }} --dport {{ r.target }} -m conntrack --ctstate DNAT --ctorigdstport {{ r.port }} -j ACCEPT
+{% endfor %}
+
+# Per-account egress. This runs BEFORE UFW's own output rules, so a host-wide
+# egress allowance (firewall_egress_allow) cannot open anything for a
+# project account. Replies and loopback are left to UFW.
+-A ufw-podman-output -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+-A ufw-podman-output -o lo -j RETURN
+{% for a in ufw_podman_accounts %}
+-A ufw-podman-output -m owner --uid-owner {{ a.uid }} -j ufw-podman-uid-{{ a.uid }}
+{% endfor %}
+{% for a in ufw_podman_accounts %}
+
+# {{ a.name }} ({{ a.kind }})
+-A ufw-podman-uid-{{ a.uid }} -p udp --dport 53 -j ACCEPT
+-A ufw-podman-uid-{{ a.uid }} -p tcp --dport 53 -j ACCEPT
+{%   if a.kind == 'pull' %}
+# Image downloads: registries are HTTPS-only. Registries sit behind CDNs
+# whose addresses change, so this account — and only this one — gets
+# tcp/443 to anywhere. It runs no containers.
+-A ufw-podman-uid-{{ a.uid }} -p tcp --dport 443 -j ACCEPT
+{%   elif a.kind == 'build' %}
+# Image builds: base images and package installs in RUN steps. This account
+# only ever produces its own project's images.
+-A ufw-podman-uid-{{ a.uid }} -p tcp --dport 80 -j ACCEPT
+-A ufw-podman-uid-{{ a.uid }} -p tcp --dport 443 -j ACCEPT
+{%   elif a.egress_any %}
+# egress_ports contains port "any": this project is not restricted beyond
+# the host's own egress policy.
+-A ufw-podman-uid-{{ a.uid }} -j RETURN
+{%   else %}
+{%     for e in a.egress %}
+{%       set dest = e.dest | default('any') | string %}
+{%       if dest == 'any' or (ufw_podman_family == '6') == (':' in dest) %}
+{%         for proto in (['tcp', 'udp'] if e.proto == 'any' else [e.proto]) %}
+-A ufw-podman-uid-{{ a.uid }} -p {{ proto }}{{ (' -d ' ~ dest) if dest != 'any' else '' }} --dport {{ e.port }} -m comment --comment "{{ e.comment | regex_replace('[^A-Za-z0-9 ._:/+()-]', '') | truncate(200, true, '') }}" -j ACCEPT
+{%         endfor %}
+{%       endif %}
+{%     endfor %}
+{%   endif %}
+-A ufw-podman-uid-{{ a.uid }} -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW PODMAN EGRESS BLOCK] "
+-A ufw-podman-uid-{{ a.uid }} -j REJECT
+{% endfor %}
+COMMIT

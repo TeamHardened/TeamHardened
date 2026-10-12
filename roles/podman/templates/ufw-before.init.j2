@@ -1,0 +1,41 @@
+#!/bin/sh
+# /etc/ufw/before.init — run by UFW before it loads its rules (start) and
+# after it removes them (stop).
+# Managed by Ansible (podman role) — do not edit manually.
+#
+# Hooks the podman role's redirect chain (ufw-podman-redirect, filled from
+# before.rules / before6.rules) into the built-in nat PREROUTING chain.
+# UFW never flushes built-in nat chains, so the jump cannot live in
+# before.rules: it would be added again on every `ufw reload`. Here it is
+# added only if missing, and removed when UFW stops — so the redirect exists
+# exactly while the firewall is on.
+set -e
+
+hook() { # $1 = iptables | ip6tables
+    "$1" -t nat -N ufw-podman-redirect 2>/dev/null || true
+    "$1" -t nat -C PREROUTING -j ufw-podman-redirect 2>/dev/null \
+        || "$1" -t nat -I PREROUTING 1 -j ufw-podman-redirect
+}
+
+unhook() {
+    while "$1" -t nat -D PREROUTING -j ufw-podman-redirect 2>/dev/null; do :; done
+    "$1" -t nat -F ufw-podman-redirect 2>/dev/null || true
+    "$1" -t nat -X ufw-podman-redirect 2>/dev/null || true
+}
+
+case "$1" in
+start)
+    hook iptables
+    hook ip6tables
+    ;;
+stop)
+    unhook iptables
+    unhook ip6tables
+    ;;
+status|flush-all)
+    ;;
+*)
+    echo "'$1' not supported"
+    echo "Usage: before.init {start|stop|flush-all|status}"
+    ;;
+esac

@@ -1,0 +1,131 @@
+---
+# =============================================================================
+# podman role — packages, docker-compose, host-wide Podman settings
+# =============================================================================
+
+- name: Install Podman and its rootless helpers
+  ansible.builtin.package:
+    name: "{{ podman_packages[ansible_facts.os_family] }}"
+    state: present
+
+- name: Install docker-compose from the distribution (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: "{{ podman_compose_package[ansible_facts.distribution] | default(podman_compose_package['Debian']) }}"
+    state: present
+    install_recommends: false
+  when: ansible_facts.os_family == 'Debian'
+  # install_recommends: false — Ubuntu's docker-compose-v2 recommends
+  # docker.io, which would install and START the Docker engine: a root-
+  # equivalent daemon this role exists to avoid.
+
+# Rocky and Leap: the upstream release binary. get_url's checksum is
+# verified BEFORE the file is moved into place, so a tampered or truncated
+# download never becomes executable.
+- name: Install the pinned docker-compose release binary (RHEL/SUSE)
+  ansible.builtin.get_url:
+    url: "https://github.com/docker/compose/releases/download/{{ podman_compose_release }}/docker-compose-linux-{{ ansible_facts.architecture }}"
+    dest: "{{ podman_compose_bin_path[ansible_facts.os_family] }}"
+    checksum: "sha256:{{ podman_compose_sha256[ansible_facts.architecture] }}"
+    owner: root
+    group: root
+    mode: "0755"
+    timeout: 60
+  register: _podman_compose_download
+  retries: 3
+  delay: 10
+  until: _podman_compose_download is succeeded
+  when: ansible_facts.os_family in ['RedHat', 'Suse']
+  # timeout/retries: GitHub's release CDN occasionally stalls; the default
+  # 10-second timeout failed a test run.
+
+- name: Set the docker-compose path for this distribution
+  ansible.builtin.set_fact:
+    podman_compose_bin: >-
+      {{ podman_compose_bin_path[ansible_facts.distribution]
+         | default(podman_compose_bin_path[ansible_facts.os_family]) }}
+
+# -----------------------------------------------------------------------------
+# openSUSE: give user managers their cgroup controllers back
+#
+# SUSE's systemd-default-settings package ships
+# /usr/lib/systemd/system/user@.service.d/20-defaults-SUSE.conf with an empty
+# Delegate=, which leaves user managers only the "pids" controller. Rootless
+# containers then cannot have CPU or memory limits at all: a Compose file
+# with mem_limit or cpus fails to start (found in Phase 0). The other
+# distributions already delegate these three.
+# -----------------------------------------------------------------------------
+- name: Create the user manager drop-in directory (SUSE/openSUSE)
+  ansible.builtin.file:
+    path: /etc/systemd/system/user@.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: ansible_facts.os_family == 'Suse'
+
+- name: Delegate CPU and memory control to user managers (SUSE/openSUSE)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/user@.service.d/90-podman-delegate.conf
+    content: |
+      # Managed by Ansible (podman role). Re-enables what SUSE's
+      # 20-defaults-SUSE.conf clears: rootless container CPU, memory and
+      # process limits need these controllers.
+      [Service]
+      Delegate=pids memory cpu
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_facts.os_family == 'Suse'
+  register: _podman_delegate
+  notify: Reload systemd
+
+- name: Create Podman drop-in directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /etc/containers/containers.conf.d
+    - /etc/containers/registries.conf.d
+
+- name: Deploy host-wide Podman settings
+  ansible.builtin.template:
+    src: containers-hardening.conf.j2
+    dest: /etc/containers/containers.conf.d/50-podman-host.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+# Docker resolves a short image name ("nginx:1.27") on Docker Hub only.
+# Podman would otherwise try every registry in unqualified-search-registries,
+# and an attacker who registers the same name on another registry could get
+# their image pulled instead ("short-name squatting"). One search registry
+# keeps Docker's meaning and makes the lookup unambiguous.
+- name: Resolve short image names on Docker Hub only
+  ansible.builtin.copy:
+    dest: /etc/containers/registries.conf.d/50-podman-host.conf
+    content: |
+      # Managed by Ansible (podman role).
+      # A short name ("nginx:1.27") means docker.io, as with Docker. One
+      # search registry means a short name can never resolve to a
+      # look-alike image on another registry.
+      unqualified-search-registries = ["docker.io"]
+      short-name-mode = "enforcing"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Deploy the podman-project helper
+  ansible.builtin.copy:
+    src: podman-project.py
+    dest: "{{ podman_helper }}"
+    owner: root
+    group: root
+    mode: "0750"
+
+# The cgroup delegation drop-in must be loaded before accounts.yml starts
+# (or restarts) any user manager.
+- name: Apply systemd changes before user managers start
+  ansible.builtin.meta: flush_handlers

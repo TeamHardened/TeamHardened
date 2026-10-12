@@ -103,11 +103,17 @@
     # follows symbolic links, and chown -h changes a link, not its target.
     walk() { find "$dir" -path "$skip" -prune -o "$@" -print0; }
     walk | xargs -0r chown -c -h root:"$grp" --
-    walk -type d | xargs -0r chmod -c 2775 --
+    find "$dir" -mindepth 1 -path "$skip" -prune -o -type d -print0 | xargs -0r chmod -c 2775 --
+    chmod -c {{ _top_mode }} "$dir"
     walk -type f | xargs -0r chmod -c u=rwX,g=rwX,o=rX,g-s --
   args:
     executable: /bin/bash
   vars:
+    # Podman hosts (podman role): the project directory itself is closed to
+    # "other", so no other project's account can enter it. The project's own
+    # account gets in through an ACL; files keep o=rX because non-root users
+    # inside a rootless container read bind-mounted files through those bits.
+    _top_mode: "{{ '2770' if container_runtime | default('docker') == 'podman' else '2775' }}"
     _project_group: >-
       {{ ('docker-project-' ~ item.name) if item.name in docker_scoped_project_names
          else 'docker-projects' }}
