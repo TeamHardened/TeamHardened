@@ -179,7 +179,7 @@ Other roles that publish container ports add their own route rules (for example 
 
 ### Container egress (Mode A / Mode B)
 
-Only when `egress_filtering_enabled: true` (`advanced.yml`). The allow-list is built from every `docker_projects[].egress_ports` entry plus every `firewall_egress_allow` entry with `process: docker_user`, and is shared by all containers (`DOCKER-USER` sees IP addresses, not projects).
+Only when `egress_filtering_enabled: true` (`advanced.yml`). The allow-list is built from every `docker_projects[].egress_ports` entry plus every `firewall_egress_allow` entry with `process: docker_user`, and is shared by all containers (`DOCKER-USER` sees IP addresses, not projects). On an active monitoring server ([monitoring_server](../monitoring_server/README.md#egress-filtering) role) one more rule is added automatically: TCP to `monitoring_exporter_port`, from Prometheus' fixed scrape-network address **only** (a `src` limit no user entry has), so Prometheus can reach every exporter and no other container gains the port.
 
 | Mode | When | Effect |
 |---|---|---|

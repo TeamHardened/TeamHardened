@@ -1,0 +1,111 @@
+---
+# =============================================================================
+# molecule/monitoring_server/molecule.yml — Prometheus, Alertmanager, Grafana
+# and the alert bridge (monitoring_server role)
+#
+# Two hosts:
+#   monserver-debian13    [monitoring_server]: firewall (egress filtering ON,
+#                         so Prometheus needs the docker role's container
+#                         egress rule), logging, docker (Docker in Docker),
+#                         webhook (two targets on a local sink),
+#                         monitoring_exporter (TLS) and monitoring_server
+#   monhost-rockylinux10  a monitored host: firewall + monitoring_exporter
+#                         (TLS + basic auth); monitoring_server runs its
+#                         no-op removal path here
+#
+# Sequence:
+#   converge     — the roles above, then the prune step
+#   idempotence  — a second converge must report no changes
+#   verify       — containers healthy, non-root, read-only, no
+#                  capabilities, no Docker socket, loopback-only ports;
+#                  both hosts UP in Prometheus (self + remote over TLS with
+#                  auth); promtool/amtool pass; Grafana only with the vault
+#                  password; ports and the bridge unreachable from outside;
+#                  a real failed unit on the Rocky host raises an alert that
+#                  arrives as an email and as webhook posts (alert_level
+#                  respected), and its resolution too; sandbox score
+#   side_effect  — monitoring_enabled: false on the server: stack, units,
+#                  bridge, accounts and firewall rule gone, data volumes kept
+#
+# privileged: true + a private cgroup namespace let systemd run as PID 1
+# (the recipe from molecule/ssh/molecule.yml). /var/lib/docker of the
+# monitoring server is an anonymous Docker volume, not a tmpfs as in
+# molecule/docker: the three images unpack to ~1.5 GB, which would sit in
+# RAM on a tmpfs. (overlay2 needs a non-overlay file system underneath; a
+# volume is one.) `molecule destroy` leaves that anonymous volume behind
+# (~1.5 GB); on a workstation remove it afterwards with
+# `docker volume prune` (or by its ID). Needs internet access (packages,
+# images from Docker Hub).
+#
+# Run from the project root (one scenario at a time on small machines):
+#   molecule test -s monitoring_server
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  - name: monserver-debian13
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    groups:
+      - monitoring_server
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
+    volumes:
+      - /var/lib/docker
+
+  - name: monhost-rockylinux10
+    image: "geerlingguy/docker-rockylinux10-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /usr/lib/systemd/systemd'
+
+provisioner:
+  name: ansible
+  inventory:
+    # Connect as root inside the test containers (the images have no
+    # `ansible` account; see molecule/ssh/molecule.yml).
+    group_vars:
+      all:
+        ansible_user: root
+        # Controller-side CA and target records go to the scenario's
+        # ephemeral directory, never into the repository's monitoring-pki/.
+        test_pki_dir: "${MOLECULE_EPHEMERAL_DIRECTORY}/monitoring-pki"
+        test_scrape_password: "molecule-scrape-password-not-real"
+        test_grafana_password: "molecule-grafana-password-not-real"
+    host_vars:
+      monserver-debian13:
+        ansible_python_interpreter: /usr/bin/python3
+      monhost-rockylinux10:
+        ansible_python_interpreter: /usr/bin/python3
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+    # Molecule runs ansible-playbook with its own generated config, not the
+    # project's ansible.cfg, so fact injection is switched off here too: a
+    # top-level fact variable (ansible_os_family) left anywhere fails the
+    # scenario instead of breaking in ansible-core 2.24.
+    ANSIBLE_INJECT_FACT_VARS: "False"
+
+verifier:
+  name: ansible
+
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - side_effect
+    - destroy

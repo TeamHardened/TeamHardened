@@ -1,0 +1,14 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
+# /etc/systemd/system/monitoring-alert-mail.path
+# Starts monitoring-alert-mail.service whenever the alert bridge queues a
+# mail job (the outbox is not empty).
+
+[Unit]
+Description=Watch the alert bridge's mail outbox
+
+[Path]
+DirectoryNotEmpty={{ monitoring_server_bridge_state_dir }}/outbox
+Unit=monitoring-alert-mail.service
+
+[Install]
+WantedBy=paths.target

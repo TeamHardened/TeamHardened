@@ -2,7 +2,7 @@
 
 Molecule is a testing framework for Ansible roles. It spins up throwaway machines, runs your role against them, checks that the role actually did what it was supposed to do, then tears everything down. The whole cycle takes a few minutes and leaves nothing behind.
 
-This project uses Molecule to test the `ssh`, `firewall`, `mail_relay`, `ids`, `gui`, `docker`, `webhook` and `monitoring_exporter` roles — the roles whose failures are most dangerous. A broken `ssh` role could deploy a configuration that looks valid but uses weak ciphers or leaves password authentication on. A broken `firewall` role could leave ports open that should be closed, or close the SSH port before your connection finishes. A broken `mail_relay` role would silently swallow every other role's security alerts, or open an SMTP port. A broken `ids` role leaves a host that looks monitored but detects nothing. A broken `gui` role could expose a remote desktop that accepts logins without network-level authentication, or leave its private key and stored credentials behind after the desktop is switched off. A broken `webhook` role posts nothing to chat, or floods it, while email keeps working and nobody notices the gap. A broken `monitoring_exporter` role publishes a map of the host to anyone who asks, or runs a network-facing daemon outside its sandbox. None of these failures causes a loud error; all would be silently wrong in production.
+This project uses Molecule to test the `ssh`, `firewall`, `mail_relay`, `ids`, `gui`, `docker`, `webhook`, `monitoring_exporter` and `monitoring_server` roles — the roles whose failures are most dangerous. A broken `ssh` role could deploy a configuration that looks valid but uses weak ciphers or leaves password authentication on. A broken `firewall` role could leave ports open that should be closed, or close the SSH port before your connection finishes. A broken `mail_relay` role would silently swallow every other role's security alerts, or open an SMTP port. A broken `ids` role leaves a host that looks monitored but detects nothing. A broken `gui` role could expose a remote desktop that accepts logins without network-level authentication, or leave its private key and stored credentials behind after the desktop is switched off. A broken `webhook` role posts nothing to chat, or floods it, while email keeps working and nobody notices the gap. A broken `monitoring_exporter` role publishes a map of the host to anyone who asks, or runs a network-facing daemon outside its sandbox. A broken `monitoring_server` role shows green dashboards while no alert ever leaves the host, or exposes a web interface that can silence alerts. None of these failures causes a loud error; all would be silently wrong in production.
 
 ---
 
@@ -29,7 +29,7 @@ dependency → create → converge → verify → destroy
 
 **dependency** — installs Ansible Galaxy collections listed in `requirements.yml`. In this project `community.general` and `ansible.posix` are needed because the roles use modules from them, like `community.general.ufw` in the firewall role; `community.docker` is needed by Molecule's own docker driver to start and connect to the test containers.
 
-**create** — starts the test machines. In this project that means launching Docker containers. Three containers start simultaneously, one per supported family that can be tested in Docker: Debian 13, Ubuntu 26.04 and Rocky Linux 10. (openSUSE Leap 16.0 is supported by the playbook but is not part of these scenarios. The `mail_relay` scenario adds a fourth container that acts as a test mail provider. The `gui` scenario uses only the Rocky Linux 10 container, the `docker` and `webhook` scenarios only Debian 13 and Rocky Linux 10. In the `monitoring_exporter` scenario the Debian 13 container doubles as the monitoring server.) The containers use images built specifically for Ansible testing (`geerlingguy/docker-*-ansible`) that have Python and sudo pre-installed.
+**create** — starts the test machines. In this project that means launching Docker containers. Three containers start simultaneously, one per supported family that can be tested in Docker: Debian 13, Ubuntu 26.04 and Rocky Linux 10. (openSUSE Leap 16.0 is supported by the playbook but is not part of these scenarios. The `mail_relay` scenario adds a fourth container that acts as a test mail provider. The `gui` scenario uses only the Rocky Linux 10 container, the `docker` and `webhook` scenarios only Debian 13 and Rocky Linux 10. In the `monitoring_exporter` scenario the Debian 13 container doubles as the monitoring server; the `monitoring_server` scenario runs a Debian 13 monitoring server and a Rocky Linux 10 monitored host.) The containers use images built specifically for Ansible testing (`geerlingguy/docker-*-ansible`) that have Python and sudo pre-installed.
 
 **converge** — runs the Ansible playbook defined in `converge.yml` against the containers. This is where the role being tested actually executes. The converge playbook is not identical to `playbook.yml` — it sets CI-safe variable values and only runs the roles needed for this test.
 
@@ -272,6 +272,26 @@ Not covered: a real WireGuard/Tailscale tunnel (simulated with a dummy interface
 
 ---
 
+### `molecule/monitoring_server/` — Prometheus, Alertmanager, Grafana and the alert bridge
+
+Two containers. `monserver-debian13` (in `monitoring_server`) converges `firewall` (with `egress_filtering_enabled: true`), `logging`, `docker` (Docker in Docker; `/var/lib/docker` is an anonymous volume, because the three images would fill a RAM-backed tmpfs), `webhook` (targets `all` and `warn` with `alert_level: warning`, both on the local sink from `molecule/webhook/files/webhook-sink.py`), `monitoring_exporter` (TLS) and `monitoring_server`; `monhost-rockylinux10` converges `firewall`, `monitoring_exporter` (TLS) and `monitoring_server` (its no-op removal path). There is no mail relay: a drop-in set in `prepare.yml` gives the alert mail service `MONITORING_ALERT_SENDMAIL=cat`, so every alert email is printed to the journal. Prometheus and Alertmanager intervals are shortened. The sequence adds `side_effect` after `verify`. Needs internet access (packages, Docker Hub images) and about 2.5 GB of free memory; `molecule destroy` leaves the ~1.5 GB anonymous volume behind, so remove it afterwards on a workstation (`docker volume prune`).
+
+| Assertion | Why it matters |
+|---|---|
+| All three containers healthy; image referenced by digest; non-root `user:`; read-only root (a write fails); `CapDrop: ALL`, no added capabilities, `no-new-privileges`, not privileged; memory and CPU limits; every bind mount read-only; no `docker.sock`; published ports only on `127.0.0.1` | The container hardening is really applied |
+| `/proc/<pid>/status` of each container process: UID ≠ 0, `CapEff`/`CapPrm`/`CapBnd` all zero, `NoNewPrivs: 1`, seccomp filter on | The kernel's view matches the configuration |
+| Prometheus API: 401 without the stack password; with it, all four targets up — the server itself via `https://172.31.251.1:9100` (self-scrape through the scrape gateway) and the Rocky host via `https://<ip>:9100` | Self-scrape works, remote TLS + basic auth + CA verification works, local users cannot read metrics |
+| `promtool check config` and `amtool check-config` (pinned images, container accounts) succeed on the live files | What runs is valid and readable by the containers |
+| Grafana: `/api/health` OK; anonymous and a wrong password get 401; the vault password works; org creation and anonymous access off; Prometheus data source health OK; Alertmanager reachable through its data source; dashboard provisioned | Grafana is locked down and wired correctly |
+| Bridge: 401 for Alertmanager without the token; no connection from the Grafana container, from the host itself, or from the Rocky host; Grafana/Prometheus/Alertmanager ports unreachable from the Rocky host | Only Alertmanager, with the token, can submit alerts; nothing is exposed |
+| UFW: bridge rule from Alertmanager's address only; local-Prometheus exporter rule; container egress rule for port 9100 limited to `-s 172.31.251.2` (egress filtering is on, and the remote scrape still works) | Firewall rules are minimal and recorded for pruning |
+| `systemd-analyze security monitoring-alert-bridge@x.service` ≤ 1.0 (measured 0.2; the mail service's 5.0 is printed) | The network-facing bridge stays sandboxed |
+| A transient unit failing on the Rocky host (plus an `info` test alert): `[FIRING]` line on both webhook targets, the `info` alert only on the `all` target, a `crit` syslog line tagged `monitoring-alert`, and an email with `From`/`To`/prefix/`Auto-Submitted`; after `reset-failed`, `[RESOLVED]` on the webhook and by email | The whole path node_exporter → Prometheus → Alertmanager → bridge → mail + webhooks works, including severity mapping and resolution |
+| Idempotence; the prune step finds nothing to delete | Re-runs change nothing; recorded firewall rules match |
+| Side effect, `monitoring_enabled: false` on the server: containers, unit files, `/opt/monitoring-server`, bridge units and accounts gone, bridge UFW rule pruned, the three data volumes kept | Removal is real, and data survives unless purged |
+
+Not covered: a real mail relay (the mail is captured), WireGuard/Tailscale scraping (plain HTTP to a VPN address), and openSUSE (SELinux `:z` labels) as the monitoring server.
+
 ## Running molecule
 
 Always run Molecule from the project root and name the scenario with `-s` (short for `--scenario-name`). Molecule 25 and later find scenarios by looking for `molecule/*/molecule.yml` relative to the current directory, so starting it inside `molecule/ssh/` fails with `'molecule/*/molecule.yml' glob failed`. A `'molecule/default/molecule.yml' glob failed` line at the top of every run is harmless: this project has no `default` scenario. No `ANSIBLE_ROLES_PATH` is needed, because Molecule adds the project's `roles/` directory to the roles path itself.
@@ -282,7 +302,7 @@ Always run Molecule from the project root and name the scenario with `-s` (short
 molecule test -s ssh
 ```
 
-The other scenarios are `firewall`, `mail_relay`, `ids`, `gui`, `docker`, `webhook` and `monitoring_exporter`.
+The other scenarios are `firewall`, `mail_relay`, `ids`, `gui`, `docker`, `webhook`, `monitoring_exporter` and `monitoring_server`.
 
 **Step-by-step for debugging:**
 

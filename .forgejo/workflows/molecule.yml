@@ -25,7 +25,7 @@
 #
 # molecule.yml — Molecule role testing on every PR and main push
 #
-# Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter) against Debian 13,
+# Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server) against Debian 13,
 # Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker containers with
 # systemd.
 #
@@ -56,6 +56,10 @@
 #       together and checks what two local webhook targets receive: real
 #       fail2ban bans, audit records replayed through audisp-syslog (first
 #       alert + one digest per admin), and the per-target alert_level.
+#     - The monitoring_server scenario runs Prometheus, Alertmanager and
+#       Grafana in Docker inside a Debian 13 container and proves the
+#       hardening, the self and remote TLS scrapes, and that a failed unit
+#       on a Rocky 10 host arrives as an email and as webhook posts.
 #
 # DOCKER IMAGES:
 #   geerlingguy/docker-*-ansible images are purpose-built for Ansible testing
@@ -93,7 +97,7 @@ jobs:
       # Run all matrix entries even if one fails — see all failures at once
       fail-fast: false
       matrix:
-        role: [ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter]
+        role: [ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server]
     steps:
       - name: Check out repository
         uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

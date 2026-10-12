@@ -1,0 +1,123 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
+# {{ monitoring_server_dir }}/prometheus/prometheus.yml — mounted read-only at
+# /etc/prometheus in the Prometheus container. Validated with
+# `promtool check config` before it replaces the live file.
+#
+# Scrape targets come from the monitoring_exporter role's records on the
+# controller (<monitoring_pki_dir>/targets/*.json), limited to hosts still in
+# the inventory. See roles/monitoring_server/README.md "Scraping".
+
+global:
+  scrape_interval: {{ monitoring_prometheus_scrape_interval }}
+  evaluation_interval: {{ monitoring_prometheus_scrape_interval }}
+  # A scrape that takes longer than this counts as failed (target "down"):
+  # node_exporter answers in well under a second.
+  scrape_timeout: 10s
+  external_labels:
+    # Shows which Prometheus raised an alert when several monitoring servers
+    # (e.g. a redundant pair) send to the same mailbox.
+    monitoring_server: {{ inventory_hostname | to_json }}
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+      # Alertmanager's API requires the stack's internal password (local
+      # users on this host can reach container addresses).
+      basic_auth:
+        username: {{ monitoring_server_web_user }}
+        password_file: /etc/prometheus/web_password
+
+scrape_configs:
+  # --- The stack itself -------------------------------------------------------
+  # Prometheus' and Alertmanager's own health metrics: configuration
+  # reloads, rule evaluation failures, notification errors (rules/stack.yml).
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels:
+          instance: {{ (inventory_hostname ~ ':prometheus') | to_json }}
+    basic_auth:
+      username: {{ monitoring_server_web_user }}
+      password_file: /etc/prometheus/web_password
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
+        labels:
+          instance: {{ (inventory_hostname ~ ':alertmanager') | to_json }}
+    basic_auth:
+      username: {{ monitoring_server_web_user }}
+      password_file: /etc/prometheus/web_password
+
+{% set _vpn = monitoring_server_targets | rejectattr('tls') | list %}
+{% set _tls_remote = monitoring_server_targets | selectattr('tls') | rejectattr('self') | list %}
+{% set _tls_self = monitoring_server_targets | selectattr('tls') | selectattr('self') | list %}
+{% if _vpn | length > 0 %}
+  # --- node_exporter over WireGuard / Tailscale -------------------------------
+  # Plain HTTP: the VPN tunnel encrypts and authenticates every packet, and
+  # each exporter listens on its VPN address only.
+  - job_name: node-vpn
+    scheme: http
+    static_configs:
+{% for t in _vpn %}
+      - targets: [{{ (t.address ~ ':' ~ t.port) | to_json }}]
+        labels:
+          job: node
+          instance: {{ t.host | to_json }}
+          transport: {{ t.mode | to_json }}
+{% endfor %}
+
+{% endif %}
+{% if _tls_remote | length > 0 %}
+  # --- node_exporter over TLS + basic auth ------------------------------------
+  # The certificate must chain to the monitoring CA (no public CA is
+  # trusted here) and name the address being scraped. The password is read
+  # from a file (re-read on every scrape), never written into this file.
+  - job_name: node-tls
+    scheme: https
+    tls_config:
+      ca_file: /etc/prometheus/ca.crt
+      min_version: TLS12
+      insecure_skip_verify: false
+    basic_auth:
+      username: {{ monitoring_scrape_username | to_json }}
+      password_file: /etc/prometheus/scrape_password
+    static_configs:
+{% for t in _tls_remote %}
+      - targets: [{{ (t.address ~ ':' ~ t.port) | to_json }}]
+        labels:
+          job: node
+          instance: {{ t.host | to_json }}
+          transport: tls
+{% endfor %}
+
+{% endif %}
+{% for t in _tls_self %}
+  # --- node_exporter on this host (TLS mode) ----------------------------------
+  # Reached through the scrape network's gateway ({{ monitoring_server_scrape_gateway }}),
+  # which is always an address of this host, even behind cloud NAT. The
+  # certificate is verified for this host's recorded scrape address
+  # ({{ t.server_name }}) via server_name. The exporter here allows
+  # Prometheus' scrape-network address only (monitoring_exporter role).
+  - job_name: node-self
+    scheme: https
+    tls_config:
+      ca_file: /etc/prometheus/ca.crt
+      server_name: {{ t.server_name | to_json }}
+      min_version: TLS12
+      insecure_skip_verify: false
+    basic_auth:
+      username: {{ monitoring_scrape_username | to_json }}
+      password_file: /etc/prometheus/scrape_password
+    static_configs:
+      - targets: [{{ (t.address ~ ':' ~ t.port) | to_json }}]
+        labels:
+          job: node
+          instance: {{ t.host | to_json }}
+          transport: tls
+
+{% endfor %}

@@ -2,7 +2,7 @@
 
 Installs the Prometheus [node_exporter 🡽](https://github.com/prometheus/node_exporter) on every managed host so a monitoring server can collect host metrics: CPU, memory, disk space and I/O, network, load, failed systemd units, and S.M.A.R.T. disk health. Only the monitoring server may connect, over your VPN when one is enabled, otherwise with TLS and a password.
 
-This is phase 1 of the monitoring design ([docs/design/monitoring-plan.md](../../docs/design/monitoring-plan.md)). The monitoring server itself (Prometheus, Alertmanager and Grafana on the host in the `monitoring_server` inventory group) is the separate `monitoring_server` role (phase 2).
+This is phase 1 of the monitoring design ([docs/design/monitoring-plan.md](../../docs/design/monitoring-plan.md)). The monitoring server itself (Prometheus, Alertmanager and Grafana on the host in the `monitoring_server` inventory group) is the [monitoring_server](../monitoring_server/README.md) role (phase 2).
 
 ## What it does
 
@@ -51,6 +51,8 @@ Tailscale on the first run: the tailscale role enrols the host earlier in the sa
 ## Firewall
 
 One UFW rule per allowed source: `allow from <monitoring server> to <listen address or any> port 9100 proto tcp`, comment `Prometheus node_exporter scrape from the monitoring server [managed]`. The rules are recorded in `monitoring_exporter_ufw_managed_rules`, so [rule pruning](../firewall/README.md#rule-pruning) deletes them when the address, the mode or `monitoring_enabled` changes (on the next full run).
+
+**On a monitoring server** (a host in `[monitoring_server]`) one more rule and `IPAddressAllow=` entry admit the host's **own** Prometheus container, whose connections come from its fixed address on the stack's scrape network (`.2` in `monitoring_server_scrape_subnet`), not from the host address: `allow from <that address> to <VPN address, or the scrape network's gateway .1 in TLS mode> port 9100`, comment `Prometheus node_exporter scrape from the local Prometheus container [managed]`. Only Prometheus is on that network. Why this design was chosen over host networking is in the [monitoring_server README](../monitoring_server/README.md#scraping-the-monitoring-host-itself).
 
 **Inside a VPN, UFW is not what restricts access.** The [tailscale](../tailscale/README.md) and [wireguard](../wireguard/README.md) roles trust their whole interface in UFW, so every tailnet or mesh member passes UFW. The unit's `IPAddressDeny=any` / `IPAddressAllow=localhost <monitoring server>` (an eBPF filter systemd attaches to the service's own sockets) is what keeps other VPN members out. It is enforced regardless of UFW in every mode, and the molecule test checks it separately from UFW.
 
@@ -122,7 +124,7 @@ On every run the role writes `<monitoring_pki_dir>/targets/<inventory_hostname>.
 }
 ```
 
-The `monitoring_server` role builds Prometheus' target list from these files, so a `--limit` run does not drop hosts, and Tailscale addresses (known only from facts) are remembered. TLS targets are scraped with `ca_file` and `monitoring_scrape_username` / `vault_monitoring_scrape_password`; VPN targets over plain HTTP. The removal path deletes the host's file.
+The [monitoring_server](../monitoring_server/README.md#scraping) role builds Prometheus' target list from these files, so a `--limit` run does not drop hosts, and Tailscale addresses (known only from facts) are remembered. TLS targets are scraped with `ca_file` and `monitoring_scrape_username` / `vault_monitoring_scrape_password`; VPN targets over plain HTTP. The removal path deletes the host's file.
 
 ## Variables
 
@@ -137,7 +139,7 @@ The `monitoring_server` role builds Prometheus' target list from these files, so
 | `monitoring_scrape_address` | `host_vars/<host>.yml` (optional) | The address the monitoring server uses for this host in TLS mode, also put in its certificate (default `ansible_host`) |
 | `monitoring_excluded_services` | `advanced.yml` | systemd units (globs) never reported, so they cannot raise "failed unit" alerts |
 | `monitoring_smart_enabled` | `advanced.yml` | S.M.A.R.T. collector (default `true`); `false` removes the timer and script, keeps smartmontools |
-| `monitoring_alert_*` | `advanced.yml` | Alert thresholds for the monitoring server's alert rules (not used by this role) |
+| `monitoring_alert_*` | `advanced.yml` | Alert thresholds for the monitoring server's [alert rules](../monitoring_server/README.md#alert-rules) (not used by this role) |
 
 Paths and timings that are not settings are in [vars/main.yml](vars/main.yml); package, binary and unit names per OS family in `vars/<family>.yml`.
 

@@ -13,6 +13,7 @@ syslog-ng's `http()` destination driver POSTs log messages directly from within 
    - Reports commands admins run as root (audit key `privileged-commands`) as one immediate alert plus one digest per burst — see [Privileged commands: first alert, then a digest](#privileged-commands-first-alert-then-a-digest)
    - Reads fail2ban bans from `/var/log/fail2ban.log` (source `s_fail2ban`, defined by the [logging role](../logging/README.md)): `pam-generic` bans are sent at once, bans from every other jail (`sshd`, `sshd-ddos`, …) are combined into one notification per jail and grouping window
    - Forwards scan findings, CVE alerts and vendor package updates (`daemon.crit`/`daemon.warn` lines from the scan scripts), CrowdSec digests and Falco alerts
+   - Forwards monitoring alerts from the [monitoring_server](../monitoring_server/README.md#alert-bridge) role's alert bridge (program `monitoring-alert`, one line per alert, `[FIRING]` / `[RESOLVED]`), at the severity mapped from the alert's `severity` label; Alertmanager already groups and rate-limits them
    - Counts Suricata network IDS alerts (facility `local5`, program `suricata`, priority 1–`suricata_email_max_priority`) into one notification per grouping window (or per 100 alerts), and forwards failed Suricata rule updates (`suricata-rules-update`, `daemon.err`)
    - Counts UFW egress blocks into one notification per grouping window
    - Sends each target only the events at or above its `alert_level` — see [Severity threshold per target](#severity-threshold-per-target)
@@ -52,7 +53,7 @@ webhook_targets:
     alert_level: critical
 ```
 
-What reaches a webhook at all is decided by the per-source filters in `templates/syslog-ng-webhook-confd.conf.j2` (auditd keys, scan findings, fail2ban, CrowdSec, Falco, Suricata, UFW egress blocks); `alert_level` then narrows it per target.
+What reaches a webhook at all is decided by the per-source filters in `templates/syslog-ng-webhook-confd.conf.j2` (auditd keys, scan findings, fail2ban, CrowdSec, Falco, monitoring alerts, Suricata, UFW egress blocks); `alert_level` then narrows it per target.
 
 ## Severity threshold per target
 
@@ -60,13 +61,13 @@ Every alert carries a syslog severity. A target with `alert_level` receives the 
 
 | `alert_level` | Receives syslog severities | In practice |
 |---|---|---|
-| `critical` | crit, alert, emerg | Scan findings (rootkit/malware scan, CVE scan), Falco alerts at `critical` and above |
-| `error` | err and above | … plus failed Suricata rule updates |
-| `warning` | warning and above | … plus auditd account/configuration changes, `pam-generic` bans, UFW egress blocks, Suricata alerts, CrowdSec digests, Falco warnings |
+| `critical` | crit, alert, emerg | Scan findings (rootkit/malware scan, CVE scan), Falco alerts at `critical` and above, critical monitoring alerts (host down, disk full, failing disk, ...) |
+| `error` | err and above | … plus failed Suricata rule updates, alert emails the monitoring alert bridge could not send |
+| `warning` | warning and above | … plus auditd account/configuration changes, `pam-generic` bans, UFW egress blocks, Suricata alerts, CrowdSec digests, Falco warnings, monitoring warnings |
 | `notice` | notice and above | … plus privileged-commands alerts and digests, sshd/sshd-ddos ban summaries |
 | `info` / `all` (default) | everything | Everything above |
 
-Several sources log every event at one fixed level (the auditd plugin always logs `info`), so the webhook configuration sets the severity of each kind of alert as listed in the table; scan scripts, Falco and CrowdSec keep the level they logged. `type: generic` targets receive it as the `level` field.
+Several sources log every event at one fixed level (the auditd plugin always logs `info`), so the webhook configuration sets the severity of each kind of alert as listed in the table; scan scripts, Falco, CrowdSec and the monitoring alert bridge keep the level they logged. `type: generic` targets receive it as the `level` field.
 
 A common split: one channel with the default `all`, where the team sees everything including routine admin activity, and a second, louder channel (or a pager) with `warning` or `critical`.
 

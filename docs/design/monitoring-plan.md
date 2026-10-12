@@ -1,10 +1,10 @@
 # Plan: optional monitoring role
 
-**Status:** decided (2026-10-10) — implementation in progress. Decisions are recorded in section 3.
+**Status:** implemented (2026-10-11) — Phase 1 [monitoring_exporter](../../roles/monitoring_exporter/README.md), Phase 2 [monitoring_server](../../roles/monitoring_server/README.md), Phase 3 docs. Decisions are recorded in section 3; the role READMEs describe what was built.
 
 ## 1. Why
 
-`group_vars` define 16 `monitoring_*` variables and the vault example has `vault_netdata_claim_token`, and [docs/monitoring-server/](../monitoring-server/README.md) tells operators to run `--tags monitoring` — but **no monitoring role exists**. The server-side example (Prometheus 3.4 + Grafana 12, both bound to `127.0.0.1`) assumes a Netdata agent on each host that nothing installs.
+`group_vars` define 16 `monitoring_*` variables and the vault example has `vault_netdata_claim_token`, and docs/monitoring-server/ told operators to run `--tags monitoring` — but **no monitoring role exists**. The server-side example (Prometheus 3.4 + Grafana 12, both bound to `127.0.0.1`) assumes a Netdata agent on each host that nothing installs.
 
 Direction: implement monitoring **optionally**, with the server side running **on a managing host as secured Docker containers**.
 

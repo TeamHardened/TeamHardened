@@ -1301,7 +1301,24 @@
       tags: [monitoring_exporter, monitoring]
 
     # -------------------------------------------------------------------------
-    # 24. SBOM scan — generates a CycloneDX SBOM from installed OS packages and
+    # 24. Monitoring server — Prometheus, Alertmanager and Grafana as hardened
+    #    Docker Compose containers on the host(s) in the monitoring_server
+    #    inventory group, plus the alert bridge that turns Alertmanager
+    #    notifications into email (mail relay) and syslog lines (webhook
+    #    pipeline). Scrape targets come from the records monitoring_exporter
+    #    wrote (it runs just before, on every host).
+    #    Must run after docker (Compose, ufw-docker), firewall (UFW rule for
+    #    the bridge), mail_relay and webhook (alert paths), and
+    #    monitoring_exporter (target records, CA, the local exporter rule).
+    #    Always runs: deploys on an active monitoring server, removes the
+    #    stack (keeping its data volumes) everywhere else.
+    #    See roles/monitoring_server/README.md .
+    # -------------------------------------------------------------------------
+    - role: monitoring_server
+      tags: [monitoring_server, monitoring]
+
+    # -------------------------------------------------------------------------
+    # 25. SBOM scan — generates a CycloneDX SBOM from installed OS packages and
     #    scans it weekly for CVEs using trivy. Runs last so the SBOM captures
     #    every package installed by all preceding roles. Alerts via the mail relay
     #    and the webhook pipeline. Skipped when sbom_scan_enabled: false (default).
@@ -1321,7 +1338,8 @@
     # the config, a feature switched off, a peer gone from the inventory.
     # Without it, rules are only ever added and a removed port stays open.
     # It runs here, after EVERY role, because roles later in the play
-    # (knockd, tailscale, wireguard, docker, gui, monitoring_exporter) record their own rules —
+    # (knockd, tailscale, wireguard, docker, gui, monitoring_exporter,
+    # monitoring_server) record their own rules —
     # a prune inside the firewall role would delete theirs first.
     # Full runs only: with --tags or --skip-tags some roles did not run and
     # recorded nothing, so their rules would wrongly look stale. Hand-made

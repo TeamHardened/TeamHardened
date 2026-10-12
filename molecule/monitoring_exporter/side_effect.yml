@@ -122,6 +122,9 @@
         that:
           - ufw_added.stdout_lines | select('search', 'port ' ~ port ~ ' ') | list
             == ["ufw allow from 10.99.0.1 to " ~ wireguard_ip ~ " port " ~ port ~ " proto tcp comment '" ~ ufw_comment ~ "'"]
+               + ((["ufw allow from 172.31.251.2 to " ~ wireguard_ip ~ " port " ~ port ~ " proto tcp comment "
+                    ~ "'Prometheus node_exporter scrape from the local Prometheus container [managed]'"])
+                  if 'monitoring_server' in group_names else [])
         fail_msg: "{{ ufw_added.stdout_lines | select('search', 'port ' ~ port ~ ' ') | list }}"
 
     - name: Read the TLS directory and the unit
@@ -141,7 +144,7 @@
           - not tls_dir.stat.exists
           - unit_text.stdout is not search('web.config.file')
           - unit_text.stdout is not search('LoadCredential')
-          - unit_text.stdout is search('IPAddressAllow=localhost 10.99.0.1\n')
+          - unit_text.stdout is search('IPAddressAllow=localhost 10.99.0.1' ~ (' 172.31.251.2' if 'monitoring_server' in group_names else '') ~ '\n')
 
 # -----------------------------------------------------------------------------
 

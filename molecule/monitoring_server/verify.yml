@@ -1,0 +1,417 @@
+---
+# =============================================================================
+# molecule/monitoring_server/verify.yml — the stack is hardened, scrapes both
+# hosts, and alerts end to end
+#
+# Assertions (see molecule/README.md for why each matters):
+#   1. containers: healthy, non-root, read-only root, no capabilities,
+#      no-new-privileges, no Docker socket, ports on 127.0.0.1 only
+#   2. Prometheus: both hosts UP (self-scrape via the scrape gateway, remote
+#      Rocky host over TLS + basic auth), its API refuses requests without
+#      the stack password; promtool/amtool accept the live configuration
+#   3. Grafana: health OK; API only with the vault password; anonymous and
+#      wrong password refused; data sources healthy; dashboard provisioned
+#   4. reachability: Grafana, Prometheus and the bridge port are not
+#      reachable from the other host; the bridge refuses the host itself,
+#      Grafana's container, and Alertmanager without the token
+#   5. firewall: the bridge and local-Prometheus rules exist; the container
+#      egress rule for the exporter port is limited to Prometheus' address
+#   6. end to end: a failed unit on the Rocky host → alert → email (captured
+#      in the journal) + webhook posts (alert_level respected) → resolved
+#   7. the bridge's sandbox exposure score
+# =============================================================================
+
+- name: Verify — monitoring server
+  hosts: monitoring_server
+  become: true
+  gather_facts: true
+  vars:
+    sink: /var/lib/webhook-sink
+    containers: [monitoring-prometheus, monitoring-alertmanager, monitoring-grafana]
+    grafana: http://127.0.0.1:3000
+    prometheus: http://127.0.0.1:9090
+    bridge_url: http://172.31.250.1:9095/alert
+    grafana_password: "{{ test_grafana_password }}"
+  tasks:
+    # --- 1. Containers ---------------------------------------------------------
+
+    - name: Inspect the three containers
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'inspect'] + containers }}"
+      register: inspect
+      changed_when: false
+
+    - name: Assert the container hardening
+      ansible.builtin.assert:
+        that:
+          - item.State.Health.Status == 'healthy'
+          - item.Config.User is match('^[1-9][0-9]*:[1-9][0-9]*$')
+          - item.HostConfig.ReadonlyRootfs
+          - item.HostConfig.CapDrop == ['ALL']
+          - item.HostConfig.CapAdd in [none, []]
+          - "'no-new-privileges:true' in item.HostConfig.SecurityOpt"
+          - not item.HostConfig.Privileged
+          - item.HostConfig.Memory > 0
+          - item.HostConfig.NanoCpus > 0
+          - item.Mounts | selectattr('Source', 'search', 'docker\\.sock') | list | length == 0
+          - item.Mounts | selectattr('Type', 'equalto', 'bind') | rejectattr('RW', 'equalto', false) | list | length == 0
+          - item.Config.Image is search('@sha256:[0-9a-f]{64}$')
+          - >-
+            (item.HostConfig.PortBindings | default({}, true)).values() | map('map', attribute='HostIp')
+            | flatten | reject('equalto', '127.0.0.1') | list | length == 0
+        fail_msg: >-
+          {{ item.Name }}: {{ item.State.Health.Status }} user={{ item.Config.User }}
+          ro={{ item.HostConfig.ReadonlyRootfs }} caps={{ item.HostConfig.CapDrop }}/{{ item.HostConfig.CapAdd }}
+          ports={{ item.HostConfig.PortBindings }}
+      loop: "{{ inspect.stdout | from_json }}"
+      loop_control:
+        label: "{{ item.Name }}"
+
+    # Seen from the (outer) host: the kernel's view of each container's main
+    # process — not what Docker says it configured.
+    - name: Read each container process's credentials from /proc
+      ansible.builtin.shell: |
+        set -eu
+        pid=$(docker inspect --format '{{ '{{' }}.State.Pid{{ '}}' }}' {{ item }})
+        grep -E '^(Uid|Gid|CapEff|CapPrm|CapBnd|NoNewPrivs|Seccomp):' /proc/$pid/status
+      loop: "{{ containers }}"
+      register: procstatus
+      changed_when: false
+
+    - name: Assert no root, no capabilities, no-new-privileges, seccomp
+      ansible.builtin.assert:
+        that:
+          - item.stdout is search('Uid:\s+[1-9]')
+          - item.stdout is not search('Uid:\s+0\s')
+          - item.stdout is search('CapEff:\s+0{16}')
+          - item.stdout is search('CapPrm:\s+0{16}')
+          - item.stdout is search('CapBnd:\s+0{16}')
+          - item.stdout is search('NoNewPrivs:\s+1')
+          - item.stdout is search('Seccomp:\s+2')
+        fail_msg: "{{ item.item }}: {{ item.stdout }}"
+      loop: "{{ procstatus.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Try to write to each container's root file system
+      ansible.builtin.command:
+        argv: [docker, exec, "{{ item }}", /bin/sh, -c, "echo x > /etc/molecule-write-test"]
+      loop: [monitoring-alertmanager, monitoring-grafana] # Prometheus is distroless: no shell
+      register: rootfs_write
+      changed_when: false
+      failed_when: rootfs_write.rc == 0 or 'Read-only file system' not in rootfs_write.stderr
+
+    # --- 2. Prometheus ----------------------------------------------------------
+
+    - name: Read the stack's internal password
+      ansible.builtin.slurp:
+        src: /opt/monitoring-server/secrets/web_password
+      register: web_password_b64
+      no_log: true
+
+    - name: Refuse the Prometheus API without the password
+      ansible.builtin.uri:
+        url: "{{ prometheus }}/api/v1/targets"
+        status_code: 401
+
+    - name: Wait until every Prometheus target is up
+      ansible.builtin.uri:
+        url: "{{ prometheus }}/api/v1/targets?state=active"
+        user: monitoring
+        password: "{{ web_password_b64.content | b64decode | trim }}"
+        force_basic_auth: true
+        return_content: true
+      register: targets
+      until: >-
+        targets.json is defined
+        and targets.json.data.activeTargets | length == 4
+        and targets.json.data.activeTargets | map(attribute='health') | unique == ['up']
+      retries: 30
+      delay: 5
+
+    - name: Assert self-scrape and remote TLS scrape
+      ansible.builtin.assert:
+        that:
+          - _self | length == 1
+          - _self[0].scrapeUrl == 'https://172.31.251.1:9100/metrics'
+          - _remote | length == 1
+          - _remote[0].scrapeUrl is match('^https://[0-9.]+:9100/metrics$')
+          - _remote[0].labels.job == 'node'
+        fail_msg: "{{ targets.json.data.activeTargets | map(attribute='scrapeUrl') | list }}"
+      vars:
+        _self: "{{ targets.json.data.activeTargets | selectattr('labels.instance', 'equalto', 'monserver-debian13') | list }}"
+        _remote: "{{ targets.json.data.activeTargets | selectattr('labels.instance', 'equalto', 'monhost-rockylinux10') | list }}"
+
+    - name: Check the live Prometheus configuration with the pinned promtool
+      ansible.builtin.shell: |
+        set -eu
+        img=$(docker inspect --format '{{ '{{' }}.Config.Image{{ '}}' }}' monitoring-prometheus)
+        uid=$(docker inspect --format '{{ '{{' }}.Config.User{{ '}}' }}' monitoring-prometheus)
+        docker run --rm --network=none --read-only --cap-drop=ALL --user "$uid" \
+          -v /opt/monitoring-server/prometheus:/etc/prometheus:ro --entrypoint /bin/promtool "$img" \
+          check config /etc/prometheus/prometheus.yml
+      changed_when: false
+      register: promtool
+      failed_when: promtool.rc != 0 or 'SUCCESS' not in promtool.stdout
+
+    - name: Check the live Alertmanager configuration with the pinned amtool
+      ansible.builtin.shell: |
+        set -eu
+        img=$(docker inspect --format '{{ '{{' }}.Config.Image{{ '}}' }}' monitoring-alertmanager)
+        uid=$(docker inspect --format '{{ '{{' }}.Config.User{{ '}}' }}' monitoring-alertmanager)
+        docker run --rm --network=none --read-only --cap-drop=ALL --user "$uid" \
+          -v /opt/monitoring-server/alertmanager:/etc/alertmanager:ro --entrypoint /bin/amtool "$img" \
+          check-config /etc/alertmanager/alertmanager.yml
+      changed_when: false
+      register: amtool
+      failed_when: amtool.rc != 0 or 'SUCCESS' not in amtool.stdout
+
+    # --- 3. Grafana ------------------------------------------------------------------
+
+    - name: Grafana health endpoint
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/health"
+
+    - name: Refuse anonymous Grafana API access
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/search"
+        status_code: 401
+
+    - name: Refuse a wrong Grafana password
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/user"
+        user: admin
+        password: not-the-password
+        force_basic_auth: true
+        status_code: 401
+
+    - name: Accept the vault Grafana password
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/user"
+        user: admin
+        password: "{{ grafana_password }}"
+        force_basic_auth: true
+
+    # (allowOrgCreate is always true for the server admin; the setting
+    # governs ordinary users, so it is not checked here.)
+    - name: Check that sign-up, anonymous access and plugin installs are disabled
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/frontend/settings"
+        user: admin
+        password: "{{ grafana_password }}"
+        force_basic_auth: true
+        return_content: true
+      register: gf_settings
+      failed_when: >-
+        not (gf_settings.json.disableUserSignUp | default(false))
+        or gf_settings.json.anonymousEnabled | default(true)
+        or gf_settings.json.pluginAdminEnabled | default(true)
+
+    - name: Check the provisioned data sources are healthy
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/datasources/uid/{{ item }}/health"
+        user: admin
+        password: "{{ grafana_password }}"
+        force_basic_auth: true
+        return_content: true
+      loop: [monitoring-prometheus]
+      register: ds_health
+      failed_when: ds_health.json.status | default('') != 'OK'
+
+    - name: Check the Alertmanager data source reaches Alertmanager (with auth)
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/alertmanager/monitoring-alertmanager/api/v2/status"
+        user: admin
+        password: "{{ grafana_password }}"
+        force_basic_auth: true
+
+    - name: Check the starter dashboard is provisioned
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/dashboards/uid/monitoring-node-overview"
+        user: admin
+        password: "{{ grafana_password }}"
+        force_basic_auth: true
+
+    # --- 4. Reachability -----------------------------------------------------------
+
+    - name: Bridge refuses Alertmanager without the token (401)
+      ansible.builtin.command:
+        argv: [docker, exec, monitoring-alertmanager, wget, -q, -O-, -T, "5", --post-data, "{}", "{{ bridge_url }}"]
+      register: bridge_notoken
+      changed_when: false
+      failed_when: bridge_notoken.rc == 0 or '401' not in bridge_notoken.stderr
+
+    - name: Bridge is unreachable from the Grafana container (UFW + IP filter)
+      ansible.builtin.command:
+        argv: [docker, exec, monitoring-grafana, wget, -q, -O-, -T, "5", --post-data, "{}", "{{ bridge_url }}"]
+      register: bridge_grafana
+      changed_when: false
+      failed_when: bridge_grafana.rc == 0 or '401' in bridge_grafana.stderr
+
+    - name: Bridge is unreachable from the host itself (IP filter)
+      ansible.builtin.command:
+        argv: [curl, -s, -o, /dev/null, --max-time, "5", -X, POST, "{{ bridge_url }}"]
+      register: bridge_host
+      changed_when: false
+      failed_when: bridge_host.rc == 0
+
+    # --- 5. Firewall ----------------------------------------------------------------
+
+    - name: Read the UFW rules and the container egress chain
+      ansible.builtin.shell: |
+        ufw show added
+        echo ---
+        iptables -S ufw-docker-egress
+      register: fw
+      changed_when: false
+
+    - name: Assert the bridge, local-Prometheus and egress rules
+      ansible.builtin.assert:
+        that:
+          - fw.stdout is search('allow from 172.31.250.3 to 172.31.250.1 port 9095 proto tcp')
+          - fw.stdout is search('allow from 172.31.251.2 to 172.31.251.1 port 9100 proto tcp')
+          - fw.stdout is search('-s 172.31.251.2/32 -p tcp -m tcp --dport 9100')
+          - fw.stdout is not search('-A ufw-docker-egress -p tcp -m tcp --dport 9100')
+        fail_msg: "{{ fw.stdout }}"
+
+    # --- 7. Sandbox score -------------------------------------------------------------
+
+    - name: Measure the alert bridge sandbox
+      ansible.builtin.shell: |
+        systemd-analyze security --no-pager monitoring-alert-bridge@x.service | tail -n 1
+        systemd-analyze security --no-pager monitoring-alert-mail.service | tail -n 1
+      register: score
+      changed_when: false
+
+    - name: Show the sandbox scores
+      ansible.builtin.debug:
+        var: score.stdout_lines
+
+    - name: Assert the bridge exposure is at most 1.0 (measured 0.2)
+      ansible.builtin.assert:
+        that:
+          - (score.stdout_lines[0] | regex_search('([0-9.]+) [A-Z]+', '\\1') | first | float) <= 1.0
+
+    # --- 6. End to end -----------------------------------------------------------------
+
+    - name: Empty the webhook sink logs
+      ansible.builtin.file:
+        path: "{{ sink }}/{{ item }}.log"
+        state: absent
+      loop: [all, warn]
+
+    - name: Note the journal position for the mail capture
+      ansible.builtin.command: date '+%Y-%m-%d %H:%M:%S'
+      register: since
+      changed_when: false
+
+    # for: 0s versions of a real rule (failed unit) and an info alert, so the
+    # test does not wait for the production rules' "for:" durations.
+    - name: Add test alert rules
+      ansible.builtin.copy:
+        dest: /opt/monitoring-server/prometheus/rules/molecule.yml
+        owner: root
+        group: monitoring-prometheus
+        mode: "0640"
+        content: |
+          groups:
+            - name: molecule
+              rules:
+                - alert: MoleculeTestUnitFailed
+                  expr: node_systemd_unit_state{name="molecule-fail-test.service",state="failed"} == 1
+                  labels:
+                    severity: critical
+                  annotations:
+                    summary: "molecule-fail-test.service failed on {{ '{{' }} $labels.instance {{ '}}' }}"
+                - alert: MoleculeInfoAlert
+                  expr: vector(1)
+                  labels:
+                    severity: info
+                    instance: molecule-info
+                  annotations:
+                    summary: "info-level test alert"
+
+    - name: Reload Prometheus
+      ansible.builtin.command: docker kill --signal=HUP monitoring-prometheus
+      changed_when: true
+
+    - name: Make a unit fail on the monitored Rocky host
+      ansible.builtin.command: systemd-run --unit=molecule-fail-test --no-block /bin/false
+      delegate_to: monhost-rockylinux10
+      changed_when: true
+
+    - name: Wait for the firing alert on both webhook targets
+      ansible.builtin.shell: |
+        grep -q '\[FIRING\] MoleculeTestUnitFailed on monhost-rockylinux10 (critical)' {{ sink }}/all.log &&
+        grep -q '\[FIRING\] MoleculeTestUnitFailed on monhost-rockylinux10 (critical)' {{ sink }}/warn.log &&
+        grep -q '\[FIRING\] MoleculeInfoAlert on molecule-info (info)' {{ sink }}/all.log
+      register: firing
+      until: firing.rc == 0
+      retries: 36
+      delay: 5
+      changed_when: false
+
+    - name: Wait for the firing alert email
+      ansible.builtin.shell: |
+        journalctl -u monitoring-alert-mail --since '{{ since.stdout }}' --no-pager -o cat
+      register: mail_firing
+      until: >-
+        mail_firing.stdout is search('Subject: \[MOLECULE\] \[FIRING:1\] MoleculeTestUnitFailed on monhost-rockylinux10 \(critical\)')
+      retries: 12
+      delay: 5
+      changed_when: false
+
+    - name: Assert the email headers and the syslog line
+      ansible.builtin.shell: |
+        journalctl -t monitoring-alert -p crit --since '{{ since.stdout }}' --no-pager -o cat
+      register: syslog_crit
+      changed_when: false
+      failed_when: >-
+        mail_firing.stdout is not search('From: alerts@molecule.test')
+        or mail_firing.stdout is not search('To: ops@molecule.test')
+        or mail_firing.stdout is not search('Auto-Submitted: auto-generated')
+        or syslog_crit.stdout is not search('\[FIRING\] MoleculeTestUnitFailed on monhost-rockylinux10')
+
+    - name: Assert the info alert did not reach the alert_level warning target
+      ansible.builtin.command: grep -c MoleculeInfoAlert {{ sink }}/warn.log
+      register: info_in_warn
+      changed_when: false
+      failed_when: info_in_warn.stdout | int != 0
+
+    - name: Clear the failed unit on the Rocky host
+      ansible.builtin.command: systemctl reset-failed molecule-fail-test.service
+      delegate_to: monhost-rockylinux10
+      changed_when: true
+
+    - name: Wait for the resolved notification (webhook and email)
+      ansible.builtin.shell: |
+        grep -q '\[RESOLVED\] MoleculeTestUnitFailed on monhost-rockylinux10' {{ sink }}/warn.log &&
+        journalctl -u monitoring-alert-mail --since '{{ since.stdout }}' --no-pager -o cat |
+          grep -q 'Subject: \[MOLECULE\] \[RESOLVED\] MoleculeTestUnitFailed on monhost-rockylinux10'
+      register: resolved
+      until: resolved.rc == 0
+      retries: 36
+      delay: 5
+      changed_when: false
+
+    - name: Remove the test alert rules
+      ansible.builtin.file:
+        path: /opt/monitoring-server/prometheus/rules/molecule.yml
+        state: absent
+
+    - name: Reload Prometheus without the test rules
+      ansible.builtin.command: docker kill --signal=HUP monitoring-prometheus
+      changed_when: true
+
+- name: Verify — the monitoring server is not reachable from another host
+  hosts: monhost-rockylinux10
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Try Grafana, Prometheus and the alert bridge from the Rocky host
+      ansible.builtin.command:
+        argv: [curl, -s, -o, /dev/null, --max-time, "5", "http://{{ hostvars['monserver-debian13'].ansible_facts.default_ipv4.address }}:{{ item }}/"]
+      loop: [3000, 9090, 9093, 9095]
+      register: remote
+      changed_when: false
+      failed_when: remote.rc == 0

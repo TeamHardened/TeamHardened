@@ -1,0 +1,226 @@
+#jinja2: variable_start_string: '[[', variable_end_string: ']]'
+# [[ ansible_managed | default('Managed by Ansible') ]] (role: monitoring_server)
+# Prometheus alert rules for every monitored host (node_exporter).
+# Validated with `promtool check rules` before it replaces the live file.
+#
+# Template note: this file uses double square brackets for Ansible variables
+# (see the first line), so
+# Prometheus' own {{ $labels.instance }} / {{ $value }} templates in the
+# annotations pass through unchanged.
+#
+# Severity labels: "critical" and "warning". They decide routing in
+# Alertmanager (critical: shorter repeat interval), the syslog severity of
+# the alert bridge's line (critical → crit, warning → warning), and so which
+# webhook targets receive it (alert_level). A critical alert inhibits the
+# warning with the same alertname for the same host (and mount point /
+# device), so a full disk is reported once, not twice.
+#
+# Thresholds: monitoring_alert_* in group_vars/all/advanced.yml .
+
+groups:
+  - name: node-availability
+    rules:
+      # A host whose exporter cannot be scraped is either down, unreachable
+      # (network, VPN, firewall), or its exporter or certificate is broken.
+      # Covers the stack's own Prometheus and Alertmanager jobs too.
+      - alert: TargetDown
+        expr: up == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} cannot be scraped ({{ $labels.job }})"
+          description: >-
+            Prometheus has not been able to collect metrics from
+            {{ $labels.instance }} for 5 minutes. The host may be down or
+            unreachable, or its exporter, VPN or TLS certificate may be
+            broken. Check `systemctl status prometheus-node-exporter` on the
+            host and the Targets page of Prometheus.
+
+  - name: node-resources
+    rules:
+      # CPU busy share averaged over 10 minutes (short spikes are normal).
+      - alert: HostCpuHigh
+        expr: >-
+          100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job="node",mode="idle"}[10m])))
+          > [[ monitoring_alert_cpu_warn_pct ]]
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: CPU {{ $value | printf \"%.0f\" }}% busy"
+          description: "CPU usage averaged over 10 minutes is above [[ monitoring_alert_cpu_warn_pct ]]%."
+      - alert: HostCpuHigh
+        expr: >-
+          100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job="node",mode="idle"}[10m])))
+          > [[ monitoring_alert_cpu_crit_pct ]]
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }}: CPU {{ $value | printf \"%.0f\" }}% busy"
+          description: "CPU usage averaged over 10 minutes is above [[ monitoring_alert_cpu_crit_pct ]]%."
+
+      # Memory in use = what the kernel cannot hand out without swapping
+      # (MemAvailable already counts reclaimable caches as free).
+      - alert: HostMemoryHigh
+        expr: >-
+          100 * (1 - node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"})
+          > [[ monitoring_alert_mem_warn_pct ]]
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: memory {{ $value | printf \"%.0f\" }}% used"
+          description: "Less than [[ 100 - (monitoring_alert_mem_warn_pct | int) ]]% of memory has been available for 10 minutes."
+      - alert: HostMemoryHigh
+        expr: >-
+          100 * (1 - node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"})
+          > [[ monitoring_alert_mem_crit_pct ]]
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }}: memory {{ $value | printf \"%.0f\" }}% used"
+          description: "Less than [[ 100 - (monitoring_alert_mem_crit_pct | int) ]]% of memory is available; the kernel may soon kill processes (OOM)."
+
+      # Per mount point. Pseudo and read-only file systems are left out: they
+      # are always "full" by design (squashfs snaps, ISO images, tmpfs, ...).
+      - alert: HostDiskSpaceLow
+        expr: >-
+          100 * (1 - node_filesystem_avail_bytes{job="node",fstype!~"tmpfs|ramfs|squashfs|overlay|nsfs|fuse.*|iso9660"}
+                   / node_filesystem_size_bytes{job="node",fstype!~"tmpfs|ramfs|squashfs|overlay|nsfs|fuse.*|iso9660"})
+          > [[ monitoring_alert_disk_warn_pct ]]
+          unless on (instance, device, mountpoint) node_filesystem_readonly{job="node"} == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: {{ $labels.mountpoint }} is {{ $value | printf \"%.0f\" }}% full"
+          description: "File system {{ $labels.device }} on {{ $labels.mountpoint }} is above [[ monitoring_alert_disk_warn_pct ]]%."
+      - alert: HostDiskSpaceLow
+        expr: >-
+          100 * (1 - node_filesystem_avail_bytes{job="node",fstype!~"tmpfs|ramfs|squashfs|overlay|nsfs|fuse.*|iso9660"}
+                   / node_filesystem_size_bytes{job="node",fstype!~"tmpfs|ramfs|squashfs|overlay|nsfs|fuse.*|iso9660"})
+          > [[ monitoring_alert_disk_crit_pct ]]
+          unless on (instance, device, mountpoint) node_filesystem_readonly{job="node"} == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }}: {{ $labels.mountpoint }} is {{ $value | printf \"%.0f\" }}% full"
+          description: >-
+            File system {{ $labels.device }} on {{ $labels.mountpoint }} is
+            above [[ monitoring_alert_disk_crit_pct ]]%. A full disk stops
+            logging, databases and updates.
+
+      # 15-minute load average per CPU. Above 1.0 work is queueing.
+      - alert: HostLoadHigh
+        expr: >-
+          sum by (instance) (node_load15{job="node"})
+          / count by (instance) (node_cpu_seconds_total{job="node",mode="idle"})
+          > [[ monitoring_alert_load_warn_ratio ]]
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: load {{ $value | printf \"%.2f\" }} per CPU"
+          description: "The 15-minute load average per CPU is above [[ monitoring_alert_load_warn_ratio ]]."
+      - alert: HostLoadHigh
+        expr: >-
+          sum by (instance) (node_load15{job="node"})
+          / count by (instance) (node_cpu_seconds_total{job="node",mode="idle"})
+          > [[ monitoring_alert_load_crit_ratio ]]
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }}: load {{ $value | printf \"%.2f\" }} per CPU"
+          description: "The 15-minute load average per CPU is above [[ monitoring_alert_load_crit_ratio ]]: more work than the CPUs can handle."
+
+  - name: node-systemd
+    rules:
+      # Any unit in the "failed" state: a crashed service, but also a backup,
+      # scan or update timer whose last run failed. Units listed in
+      # monitoring_excluded_services are never reported by the exporter.
+      - alert: SystemdUnitFailed
+        expr: node_systemd_unit_state{job="node",state="failed"} == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: {{ $labels.name }} failed"
+          description: >-
+            systemd unit {{ $labels.name }} is in the failed state. Check
+            `systemctl status {{ $labels.name }}` and
+            `journalctl -u {{ $labels.name }}` on the host. Clear it after
+            fixing with `systemctl reset-failed {{ $labels.name }}`.
+
+  - name: node-disks-smart
+    rules:
+      # From the monitoring_exporter role's hourly S.M.A.R.T. timer. A disk
+      # failing its own self-assessment is about to lose data.
+      - alert: SmartDeviceUnhealthy
+        expr: smartmon_device_smart_healthy{job="node"} == 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }}: disk {{ $labels.device }} fails its S.M.A.R.T. health check"
+          description: "Back up now and replace the disk. Details: `smartctl -a /dev/{{ $labels.device }}`."
+      - alert: SmartNvmeCriticalWarning
+        expr: smartmon_nvme_critical_warning{job="node"} > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }}: NVMe {{ $labels.device }} reports a critical warning ({{ $value }})"
+          description: "The NVMe critical-warning bit field is non-zero (spare exhausted, overheating, read-only or reliability degraded). See `smartctl -a /dev/{{ $labels.device }}`."
+      - alert: SmartSectorsFailing
+        expr: >-
+          smartmon_device_pending_sectors{job="node"} > 0
+          or smartmon_device_offline_uncorrectable{job="node"} > 0
+          or increase(smartmon_device_reallocated_sectors{job="node"}[1d]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: disk {{ $labels.device }} has failing sectors"
+          description: "Pending, uncorrectable or newly reallocated sectors are early signs of disk failure. Check backups and `smartctl -a /dev/{{ $labels.device }}`."
+      # The S.M.A.R.T. timer runs hourly; no fresh result for 3 hours means
+      # the timer or smartctl is broken — and disk health is unknown.
+      - alert: SmartDataStale
+        expr: time() - smartmon_last_run_timestamp_seconds{job="node"} > 3 * 3600
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: no S.M.A.R.T. data for {{ $value | humanizeDuration }}"
+          description: "Check `systemctl status node-exporter-smartmon.timer node-exporter-smartmon.service` on the host."
+
+  - name: node-exporter
+    rules:
+      # A *.prom file in the textfile directory could not be parsed (its
+      # metrics, e.g. S.M.A.R.T. health, are then missing).
+      - alert: TextfileCollectorError
+        expr: node_textfile_scrape_error{job="node"} == 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: a textfile collector file is unreadable"
+          description: "See /var/lib/node_exporter/textfile_collector/ and the node_exporter journal on the host."
+      # TLS mode: the playbook renews the exporter certificate 30 days before
+      # expiry on every run. Less than 21 days left means the playbook has
+      # not run against this host for a long time; when it expires, scrapes
+      # fail and the host shows as down.
+      - alert: ExporterCertificateExpiring
+        expr: node_exporter_tls_cert_not_after_timestamp_seconds{job="node"} - time() < 21 * 86400
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: exporter TLS certificate expires in {{ $value | humanizeDuration }}"
+          description: "Run the playbook against this host; it renews the certificate automatically."
+      - alert: ExporterCertificateExpiring
+        expr: node_exporter_tls_cert_not_after_timestamp_seconds{job="node"} - time() < 7 * 86400
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }}: exporter TLS certificate expires in {{ $value | humanizeDuration }}"
+          description: "Run the playbook against this host now; it renews the certificate automatically."

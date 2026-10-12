@@ -1,0 +1,7 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
+# HTTP client configuration for the Prometheus container's health check
+# (`promtool check healthy`), which must authenticate against Prometheus'
+# own basic auth (web-config.yml). The password is read from a file.
+basic_auth:
+  username: {{ monitoring_server_web_user }}
+  password_file: /etc/prometheus/web_password

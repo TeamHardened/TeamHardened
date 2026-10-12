@@ -1,0 +1,107 @@
+---
+# =============================================================================
+# molecule/monitoring_server/converge.yml — a monitoring server and a
+# monitored host, in playbook order
+#
+# The real group_vars/all/*.yml files are loaded; only what the test needs is
+# overridden (as role parameters, which take precedence over vars_files):
+#   monitoring_enabled: true, no VPN → exporters in TLS + basic auth mode
+#   monitoring_pki_dir — the scenario's ephemeral directory (molecule.yml)
+#   vault_* — test values (no vault in molecule)
+#   monitoring_scrape_address — each container's own IP (molecule's docker
+#       connection has no ansible_host another container could use)
+#   egress_filtering_enabled — ON for the monitoring server: Prometheus can
+#       reach the Rocky exporter only through the docker role's container
+#       egress rule for the exporter port
+#   short Prometheus/Alertmanager intervals, so verify.yml does not wait
+#       minutes for an alert
+# Roles that only the monitoring server needs carry a `when:`; the
+# monitoring_server role itself runs everywhere, as in playbook.yml (its
+# removal path is a no-op on the Rocky host).
+# =============================================================================
+
+- name: Converge — monitoring server and monitored host
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  vars:
+    test_vars: &test_vars
+      ssh_port: 22
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      from_email: alerts@molecule.test
+      alert_email: ops@molecule.test
+      alert_email_subject_prefix: "[MOLECULE]"
+      container_mode: compose
+      port_knocking_enabled: false
+      tailscale_enabled: false
+      cloudflared_enabled: false
+      wireguard_enabled: false
+      ids_enabled: false
+      syslog_remote_host: ""
+      docker_projects: []
+      egress_filtering_enabled: "{{ 'monitoring_server' in group_names }}"
+      ufw_allowed_ports:
+        - { port: "22", proto: tcp, comment: "SSH" }
+      ufw_cross_host_rules: []
+      webhook_enabled: true
+      webhook_grouping_window_seconds: 10
+      webhook_targets:
+        - name: all
+          url: "http://127.0.0.1:8081/all"
+          type: generic
+        - name: warn
+          url: "http://127.0.0.1:8081/warn"
+          type: slack
+          alert_level: warning
+      monitoring_enabled: true
+      monitoring_pki_dir: "{{ test_pki_dir }}"
+      vault_monitoring_scrape_password: "{{ test_scrape_password }}"
+      vault_monitoring_grafana_admin_password: "{{ test_grafana_password }}"
+      monitoring_prometheus_scrape_interval: "10s"
+      monitoring_alertmanager_group_wait: "5s"
+      monitoring_alertmanager_group_interval: "10s"
+      monitoring_prometheus_memory_limit: "512m"
+
+  pre_tasks:
+    # set_fact (not a play var) so other hosts see it through hostvars —
+    # that is how the exporter role derives the monitoring server's address.
+    - name: Use each container's own IP as its scrape address
+      ansible.builtin.set_fact:
+        monitoring_scrape_address: "{{ ansible_facts.default_ipv4.address }}"
+
+  roles:
+    - role: firewall
+      vars: *test_vars
+    - role: logging
+      vars: *test_vars
+      when: "'monitoring_server' in group_names"
+    - role: docker
+      vars: *test_vars
+      when: "'monitoring_server' in group_names"
+    - role: webhook
+      vars: *test_vars
+      when: "'monitoring_server' in group_names"
+    - role: monitoring_exporter
+      vars: *test_vars
+    - role: monitoring_server
+      vars: *test_vars
+
+  # The firewall prune step, as playbook.yml post_tasks runs it. Every rule
+  # (SSH, exporter, local Prometheus, alert bridge) is recorded as wanted,
+  # so it must delete nothing.
+  post_tasks:
+    - name: Delete playbook-created firewall rules that are no longer configured
+      ansible.builtin.include_role:
+        name: firewall
+        tasks_from: prune
+
+    - name: Assert the prune step found nothing to delete
+      ansible.builtin.assert:
+        that: firewall_prune_stale_rules | length == 0
+        fail_msg: >-
+          The prune step wanted to delete rules this converge just created:
+          {{ firewall_prune_stale_rules }}. Their <role>_ufw_managed_rules
+          record does not match what UFW saved (comment, port, proto, from, to).

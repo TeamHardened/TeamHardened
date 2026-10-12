@@ -145,24 +145,11 @@ docker_projects: []
 # → syslog_remote_port: 6514
 #
 # ---------------------------------------------------------------------------
-# Prometheus + Grafana — long-term metrics storage and multi-host dashboards
-# See docs/monitoring-server/ for the full compose file and setup guide.
+# Prometheus + Grafana — NOT a docker_projects entry any more: the
+# monitoring_server role deploys the stack on the [monitoring_server] host
+# when monitoring_enabled: true (roles/monitoring_server/README.md).
+# Do not name a project "monitoring-server" (the role's Compose project).
 # ---------------------------------------------------------------------------
-# - name: monitoring
-#   repo: "https://github.com/YOUR-ORG/monitoring-compose.git"
-#   branch: main
-#   compose_file: docker-compose.yml
-#   update_enabled: true
-#   rollback_wait_seconds: 30
-#   public_ports: []                 # Grafana (3000) and Prometheus (9090) via SSH tunnel
-#   peer_ports: []             # this host scrapes others — nothing connects inbound.
-#                                    # On monitored hosts, the monitoring_exporter role
-#                                    # opens node_exporter (port 9100) to this server.
-#   egress_ports:
-#     - { port: 9100,  proto: tcp, dest: any, comment: "node_exporter scrape — narrow dest to each monitored host's VPN IP in group_vars/monitoring_server/" }
-#     - { port: 443,   proto: tcp, dest: any, comment: "Grafana plugin downloads"                                                                       }
-#
-# → monitoring_enabled: true
 #
 # ---------------------------------------------------------------------------
 # Infisical — self-hosted secrets manager; replaces ansible-vault for teams
@@ -433,15 +420,21 @@ bunkerweb_server_names: [] # ← Required when enabled. All names must resolve
 # - "www.example.com"
 
 # -----------------------------------------------------------------------------
-# Monitoring (Prometheus node_exporter) — see roles/monitoring_exporter/README.md
+# Monitoring (Prometheus) — see roles/monitoring_exporter/README.md and
+# roles/monitoring_server/README.md
 #
 # Installs node_exporter on every host: CPU, memory, disk, network, failed
-# systemd units and S.M.A.R.T. disk health, for a Prometheus server on the
-# host(s) in the [monitoring_server] inventory group (required when this is
-# true). Only that server may connect: over WireGuard/Tailscale when one is
-# enabled, otherwise with TLS + a password (vault_monitoring_scrape_password
-# in vault/secrets.yml). false removes the exporter from hosts that had it.
-# Tuning (port, excluded units, S.M.A.R.T.) is in advanced.yml .
+# systemd units and S.M.A.R.T. disk health. The host(s) in the
+# [monitoring_server] inventory group (required when this is true) run
+# Prometheus, Alertmanager and Grafana as hardened containers (that host
+# needs container_mode: compose) and send alerts by email and to your
+# webhook targets. Only that server may scrape the exporters: over
+# WireGuard/Tailscale when one is enabled, otherwise with TLS + a password
+# (vault_monitoring_scrape_password). Grafana's admin password is
+# vault_monitoring_grafana_admin_password (vault/secrets.yml).
+# false removes the exporter from every host and stops the monitoring stack
+# (its data volumes are kept). Tuning (ports, retention, thresholds, excluded
+# units, S.M.A.R.T.) is in advanced.yml .
 # -----------------------------------------------------------------------------
 monitoring_enabled: false
 

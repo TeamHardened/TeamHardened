@@ -1,0 +1,62 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
+# {{ monitoring_server_dir }}/alertmanager/alertmanager.yml — mounted read-only at
+# /etc/alertmanager. Validated with `amtool check-config` before it replaces
+# the live file.
+#
+# Every alert goes to ONE receiver: the alert bridge, a sandboxed host
+# service on the internal network's gateway ({{ monitoring_server_internal_gateway }}:{{ monitoring_alert_bridge_port }}).
+# The bridge emails {{ alert_email | default('the alert address') }} through the local mail relay
+# (sendmail) and writes one syslog line per alert, which the webhook role
+# forwards to webhook targets according to their alert_level. Alertmanager
+# itself never talks to the internet or to an SMTP server (design M4).
+
+global:
+  # An alert that Prometheus stops reporting is considered resolved after
+  # this long (Prometheus normally sends an explicit "resolved").
+  resolve_timeout: 5m
+
+route:
+  receiver: alert-bridge
+  # One notification per alert name and host: "HostDiskSpaceLow on web01".
+  group_by: [alertname, instance]
+  group_wait: {{ monitoring_alertmanager_group_wait }}
+  group_interval: {{ monitoring_alertmanager_group_interval }}
+  repeat_interval: {{ monitoring_alertmanager_repeat_interval }}
+  # Routing by severity: critical alerts go out faster and are repeated more
+  # often; warnings use the defaults above. The severity also travels to
+  # the bridge, which maps it to the syslog severity.
+  routes:
+    - receiver: alert-bridge
+      matchers: ['severity="critical"']
+      group_wait: 10s
+      repeat_interval: {{ monitoring_alertmanager_critical_repeat_interval }}
+    - receiver: alert-bridge
+      matchers: ['severity="warning"']
+
+# While a critical alert fires, the warning of the same alert for the same
+# host (and mount point / device / unit) is suppressed: one message per
+# problem, at its worst level.
+inhibit_rules:
+  - source_matchers: ['severity="critical"']
+    target_matchers: ['severity="warning"']
+    equal: [alertname, instance, mountpoint, device, name]
+
+receivers:
+  - name: alert-bridge
+    webhook_configs:
+      - url: "http://{{ monitoring_server_internal_gateway }}:{{ monitoring_alert_bridge_port }}/alert"
+        # "Resolved" messages are delivered too, so the mailbox and the chat
+        # channel show when a problem is over.
+        send_resolved: true
+        # Caps one message, and therefore the request the bridge must parse.
+        # Alerts left out are counted in the message (truncatedAlerts).
+        max_alerts: 50
+        timeout: 15s
+        http_config:
+          # The bridge accepts only requests with this token (and only from
+          # Alertmanager's address — systemd IP filter and UFW).
+          authorization:
+            type: Bearer
+            credentials_file: /etc/alertmanager/bridge_token
+          follow_redirects: false
+          enable_http2: false

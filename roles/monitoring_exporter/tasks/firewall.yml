@@ -31,16 +31,33 @@
   vars:
     monitoring_exporter_ufw_comment: "Prometheus node_exporter scrape from the monitoring server [managed]"
 
-# Keep these values identical to the task above: anything recorded here is
+# Monitoring server only: its own Prometheus container (see
+# tasks/transport.yml). Its connection is addressed to this host, so it
+# passes UFW's INPUT rules like any other client.
+- name: Allow the exporter port from the local Prometheus container (monitoring server)
+  community.general.ufw:
+    rule: allow
+    from_ip: "{{ monitoring_exporter_local_prometheus }}"
+    to_ip: "{{ monitoring_exporter_local_prometheus_to }}"
+    to_port: "{{ monitoring_exporter_port | string }}"
+    proto: tcp
+    comment: "Prometheus node_exporter scrape from the local Prometheus container [managed]"
+  when: monitoring_exporter_local_prometheus | length > 0
+
+# Keep these values identical to the tasks above: anything recorded here is
 # kept by the prune step, anything else carrying [managed] is deleted.
 - name: Record the exporter UFW rules as managed by the playbook
   ansible.builtin.set_fact:
     monitoring_exporter_ufw_managed_rules: >-
-      {{ monitoring_exporter_allowed_sources | map('community.general.dict_kv', 'from')
-         | map('combine', {'port': monitoring_exporter_port | string, 'proto': 'tcp',
-                           'to': monitoring_exporter_listen_address | default('', true),
-                           'comment': 'Prometheus node_exporter scrape from the monitoring server [managed]'})
-         | list }}
+      {{ (monitoring_exporter_allowed_sources | map('community.general.dict_kv', 'from')
+          | map('combine', {'port': monitoring_exporter_port | string, 'proto': 'tcp',
+                            'to': monitoring_exporter_listen_address | default('', true),
+                            'comment': 'Prometheus node_exporter scrape from the monitoring server [managed]'})
+          | list)
+         + ([{'from': monitoring_exporter_local_prometheus, 'to': monitoring_exporter_local_prometheus_to,
+              'port': monitoring_exporter_port | string, 'proto': 'tcp',
+              'comment': 'Prometheus node_exporter scrape from the local Prometheus container [managed]'}]
+            if monitoring_exporter_local_prometheus | length > 0 else []) }}
 
 # Scrape target for the monitoring_server role, kept on the controller next
 # to the CA. Phase 2 builds Prometheus' target list from these files, so

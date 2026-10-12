@@ -1,0 +1,83 @@
+#jinja2: variable_start_string: '[[', variable_end_string: ']]'
+# [[ ansible_managed | default('Managed by Ansible') ]] (role: monitoring_server)
+# Alert rules for the monitoring stack itself. Monitoring that silently
+# stops evaluating rules or delivering notifications is worse than none: it
+# looks like "all quiet". (TargetDown in node.yml also covers the
+# prometheus and alertmanager jobs.)
+#
+# Limitation: if Alertmanager cannot deliver ANYTHING, these alerts cannot
+# be delivered either — they still show in Grafana (Alerting) and in
+# Prometheus' Alerts page, and the alert bridge's own failures are logged
+# (journalctl -u 'monitoring-alert-*'). An external "dead man's switch"
+# (a service that alerts when it stops hearing from you) is out of scope;
+# see the role README.
+
+groups:
+  - name: monitoring-stack
+    rules:
+      - alert: PrometheusConfigReloadFailed
+        expr: prometheus_config_last_reload_successful == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus on {{ $labels.monitoring_server }} rejected its new configuration"
+          description: "It keeps running the previous configuration. Check `docker logs monitoring-prometheus`."
+
+      - alert: PrometheusRuleEvaluationFailing
+        expr: increase(prometheus_rule_evaluation_failures_total[10m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus alert rules fail to evaluate ({{ $labels.rule_group }})"
+          description: "Alerts in this group may not fire. Check `docker logs monitoring-prometheus`."
+
+      - alert: PrometheusNotificationsFailing
+        expr: rate(prometheus_notifications_errors_total[5m]) > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus cannot send alerts to Alertmanager"
+          description: "Check that the monitoring-alertmanager container is healthy."
+
+      - alert: PrometheusAlertmanagerMissing
+        expr: prometheus_notifications_alertmanagers_discovered < 1
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus has no Alertmanager to send alerts to"
+          description: "Check the alerting section of prometheus.yml and the monitoring-alertmanager container."
+
+      - alert: PrometheusTsdbProblems
+        expr: >-
+          increase(prometheus_tsdb_compactions_failed_total[3h]) > 0
+          or increase(prometheus_tsdb_head_truncations_failed_total[3h]) > 0
+          or increase(prometheus_tsdb_wal_corruptions_total[3h]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus storage reports errors"
+          description: "Compactions, truncations or the write-ahead log failed. Check free disk space and `docker logs monitoring-prometheus`."
+
+      - alert: AlertmanagerConfigReloadFailed
+        expr: alertmanager_config_last_reload_successful == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Alertmanager rejected its new configuration"
+          description: "It keeps running the previous configuration. Check `docker logs monitoring-alertmanager`."
+
+      # The alert bridge refused or failed a notification. This alert itself
+      # goes the same way, so it is mainly visible in Grafana and Prometheus;
+      # the bridge logs every refusal (journalctl -u 'monitoring-alert-bridge@*').
+      - alert: AlertmanagerNotificationsFailing
+        expr: rate(alertmanager_notifications_failed_total[5m]) > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Alertmanager cannot deliver notifications ({{ $labels.integration }})"
+          description: "Check `journalctl -u 'monitoring-alert-bridge@*'` and the monitoring-alert-bridge.socket unit on the monitoring host."

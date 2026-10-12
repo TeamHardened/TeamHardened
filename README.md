@@ -122,17 +122,17 @@ flowchart TD
     DETECT --> EXTRA
     subgraph EXTRA["optional services"]
         direction LR
-        E1["gui *"] --> E2["backup *"] --> E3["bunkerweb *"] --> E4["sbom_scan *"]
+        E1["gui *"] --> E2["backup *"] --> E3["bunkerweb *"] --> E4["monitoring_exporter *"] --> E5["monitoring_server *"] --> E6["sbom_scan *"]
     end
     EXTRA --> POST["post_tasks<br/>prune stale firewall rules,<br/>check logrotate, print summary"]
 ```
 
 | Directory | Purpose |
 |---|---|
-| roles/ | Playbook roles (in order run) — [base](#kernel--system-hardening), [users](#user-and-account-management), [ssh](#ssh-hardening), [firewall](#firewall), [knockd](#vpn-and-private-access), [tailscale](#vpn-and-private-access), [cloudflared](#vpn-and-private-access), [wireguard](#vpn-and-private-access), [auditd](#audit-logging), [logging](#logging-and-alerting), [docker](#container-and-deployed-service-security), [k8s_storage](#kubernetes-storage), [mail_relay](#logging-and-alerting), [webhook](#logging-and-alerting), [crowdsec](#intrusion-detection), [ids](#intrusion-detection), [falco](#runtime-security), [wazuh_agent](#host-intrusion-detection-and-siem-agent), [security_scanning](#file-integrity-and-malware-detection), [gui](#remote-graphical-access), [backup](#backups), [bunkerweb](#web-application-firewall), [sbom_scan](#container-and-deployed-service-security) |
+| roles/ | Playbook roles (in order run) — [base](#kernel--system-hardening), [users](#user-and-account-management), [ssh](#ssh-hardening), [firewall](#firewall), [knockd](#vpn-and-private-access), [tailscale](#vpn-and-private-access), [cloudflared](#vpn-and-private-access), [wireguard](#vpn-and-private-access), [auditd](#audit-logging), [logging](#logging-and-alerting), [docker](#container-and-deployed-service-security), [k8s_storage](#kubernetes-storage), [mail_relay](#logging-and-alerting), [webhook](#logging-and-alerting), [crowdsec](#intrusion-detection), [ids](#intrusion-detection), [falco](#runtime-security), [wazuh_agent](#host-intrusion-detection-and-siem-agent), [security_scanning](#file-integrity-and-malware-detection), [gui](#remote-graphical-access), [backup](#backups), [bunkerweb](#web-application-firewall), [monitoring_exporter](#host-monitoring), [monitoring_server](#host-monitoring), [sbom_scan](#container-and-deployed-service-security) |
 | [packer/](packer/README.md) | Golden image builds — pre-baked bootstrap hardening for Linode, Hetzner, Proxmox, vSphere, VirtualBox, and Hyper-V |
 | [ci/](ci/README.md) | CI pipeline helpers — conflict checker, pip requirements, lint configuration |
-| [molecule/](molecule/README.md) | Molecule test scenarios for the ssh, firewall, mail_relay, ids, docker, gui and webhook roles (Debian 13, Ubuntu 26.04, Rocky Linux 10, depending on the scenario) |
+| [molecule/](molecule/README.md) | Molecule test scenarios for the ssh, firewall, mail_relay, ids, docker, gui, webhook, monitoring_exporter and monitoring_server roles (Debian 13, Ubuntu 26.04, Rocky Linux 10, depending on the scenario) |
 | [sbom/](sbom/README.md) | SBOM (Software Bill of Materials) and VEX (Vulnerability Exploitability eXchange) for CVE scan false-positive suppression |
 
 Companion service guides (Docker Compose stacks for management services referenced in `features.yml`):
@@ -140,7 +140,6 @@ Companion service guides (Docker Compose stacks for management services referenc
 - [syslog-collector](docs/syslog-collector/README.md) — receives TLS-encrypted syslog from provisioned hosts on a separate log server, so logs survive a host compromise
 - [minio-backup](docs/minio-backup/README.md) — S3-compatible MinIO backend on a separate machine for Restic-encrypted backups
 - [sftp-backup](docs/sftp-backup/README.md) — SFTP backend on a separate machine as an alternative Restic backup destination
-- [monitoring-server](docs/monitoring-server/README.md) — Prometheus + Grafana stack for centralized metrics and dashboards (being replaced by a `monitoring_server` role that scrapes the [monitoring_exporter](roles/monitoring_exporter/README.md) on each host)
 - [wazuh-server](docs/wazuh-server/README.md) — Wazuh manager, indexer, and dashboard that receives telemetry from the `wazuh_agent` role for cross-host SIEM correlation
 - [mattermost](docs/mattermost/README.md) — self-hosted Slack alternative wired into the webhook alert pipeline, for teams that don't want alerts in a third-party chat service
 - [infisical](docs/infisical/README.md) — self-hosted secrets manager, an alternative to sharing the ansible-vault password directly among admins
@@ -574,12 +573,16 @@ The [logging](roles/logging/README.md) role forwards logs off-host over TLS, ret
 
 ### Host monitoring
 
-The [monitoring_exporter](roles/monitoring_exporter/README.md) role runs Prometheus node_exporter on every host for the monitoring server (CPU, memory, disk, failed systemd units, S.M.A.R.T. disk health), reachable only from that server: over WireGuard/Tailscale when enabled, otherwise with TLS and a password, inside a strict systemd sandbox.
+With `monitoring_enabled: true`, the [monitoring_exporter](roles/monitoring_exporter/README.md) role runs Prometheus node_exporter on every host (CPU, memory, disk, failed systemd units, S.M.A.R.T. disk health), reachable only from the monitoring server: over WireGuard/Tailscale when enabled, otherwise with TLS and a password, inside a strict systemd sandbox. The [monitoring_server](roles/monitoring_server/README.md) role runs Prometheus, Alertmanager and Grafana as hardened containers on the host(s) in the `monitoring_server` inventory group (any host, also one running `docker_projects`), with alert rules for resources, failed units, disk health, certificate expiry and the stack itself. Alerts leave through the existing mail relay and webhook pipeline via a sandboxed alert bridge, so `alert_level` and the alert email apply to them too.
 
 ☐ [Transport — VPN binding or TLS + basic auth](roles/monitoring_exporter/README.md#transport)<br>
 ☐ [Exporter port restricted to the monitoring server](roles/monitoring_exporter/README.md#firewall)<br>
 ☐ [Sandboxed exporter service](roles/monitoring_exporter/README.md#sandboxing)<br>
-☐ [S.M.A.R.T. disk health](roles/monitoring_exporter/README.md#smart-disk-health)
+☐ [S.M.A.R.T. disk health](roles/monitoring_exporter/README.md#smart-disk-health)<br>
+☐ [Hardened Prometheus, Alertmanager and Grafana containers](roles/monitoring_server/README.md#the-containers)<br>
+☐ [Alert rules](roles/monitoring_server/README.md#alert-rules)<br>
+☐ [Alert bridge to email and webhooks](roles/monitoring_server/README.md#alert-bridge)<br>
+☐ [Grafana and Prometheus over an SSH tunnel only](roles/monitoring_server/README.md#accessing-grafana-and-prometheus)
 
 ### VPN and private access
 

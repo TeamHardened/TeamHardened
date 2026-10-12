@@ -1,0 +1,114 @@
+---
+# =============================================================================
+# tasks/bridge.yml — the alert bridge (design decision M4)
+#
+# The mail relay (mail_relay role) is a Postfix null client with no SMTP
+# listener, by design — so Alertmanager cannot hand it mail over SMTP, and
+# giving Alertmanager its own SMTP credentials would create a second,
+# unaudited outbound mail path. Instead Alertmanager posts each
+# notification to this bridge, which
+#   (a) queues ONE email per notification; monitoring-alert-mail.service
+#       pipes it to `sendmail -t -i` with alert_email_subject_prefix;
+#   (b) logs one syslog line per alert (`logger -t monitoring-alert`) at a
+#       severity mapped from the alert's severity label, which the webhook
+#       role's syslog-ng drop-in forwards to the webhook targets — with the
+#       same per-target alert_level filtering as every other alert.
+#
+# Units:
+#   monitoring-alert-bridge.socket      listens on the internal network's
+#                                       gateway, Alertmanager's address only
+#   monitoring-alert-bridge@.service    one sandboxed process per request
+#   monitoring-alert-mail.path/.service sends the queued mail jobs
+# =============================================================================
+
+- name: Create the alert bridge group
+  ansible.builtin.group:
+    name: "{{ monitoring_server_bridge_user }}"
+    system: true
+    state: present
+
+- name: Create the alert bridge account
+  ansible.builtin.user:
+    name: "{{ monitoring_server_bridge_user }}"
+    group: "{{ monitoring_server_bridge_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
+    password: "!"
+    comment: "monitoring_server role — alert bridge (Alertmanager → email + syslog)"
+    state: present
+
+# The bridge and mail service are the only users of these directories.
+- name: Create the alert bridge's outbox directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ monitoring_server_bridge_user }}"
+    group: "{{ monitoring_server_bridge_user }}"
+    mode: "0700"
+  loop:
+    - "{{ monitoring_server_bridge_state_dir }}"
+    - "{{ monitoring_server_bridge_state_dir }}/outbox"
+    - "{{ monitoring_server_bridge_state_dir }}/tmp"
+    - "{{ monitoring_server_bridge_state_dir }}/failed"
+
+- name: Install the alert bridge and mail scripts
+  ansible.builtin.copy:
+    src: "{{ item | basename }}"
+    dest: "{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ monitoring_server_bridge_script }}"
+    - "{{ monitoring_server_mail_script }}"
+
+- name: Create the alert bridge configuration directory
+  ansible.builtin.file:
+    path: "{{ monitoring_server_bridge_config_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Sender, recipient and subject prefix of the alert emails. Written by
+# Ansible, read by the mail service — the bridge (which faces the network)
+# never chooses an address. JSON, so no value needs shell or unit quoting.
+- name: Write the alert email settings
+  ansible.builtin.copy:
+    content: "{{ _monitoring_alert_mail_cfg | to_nice_json }}\n"
+    dest: "{{ monitoring_server_bridge_config_dir }}/mail.json"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    _monitoring_alert_mail_cfg:
+      from: "{{ from_email }}"
+      to: "{{ alert_email }}"
+      subject_prefix: "{{ alert_email_subject_prefix }}"
+      domain: "{{ server_hostname }}"
+
+- name: Install the alert bridge systemd units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - monitoring-alert-bridge.socket
+    - monitoring-alert-bridge@.service
+    - monitoring-alert-mail.service
+    - monitoring-alert-mail.path
+  notify: Restart the alert bridge socket
+
+- name: Enable and start the alert bridge socket and mail outbox watcher
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  loop:
+    - monitoring-alert-bridge.socket
+    - monitoring-alert-mail.path

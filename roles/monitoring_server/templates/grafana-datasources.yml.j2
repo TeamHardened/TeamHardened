@@ -1,0 +1,43 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
+# Grafana data sources, provisioned read-only (they cannot be edited or
+# deleted in the UI). Both talk over the stack's internal network and
+# authenticate with the stack's internal password, which Grafana reads from
+# a file ($__file{}), so it is not stored in this file or in Grafana's
+# database in plain text.
+apiVersion: 1
+
+# Remove data sources this file used to define under another name.
+deleteDatasources: []
+
+datasources:
+  - name: Prometheus
+    uid: monitoring-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    basicAuth: true
+    basicAuthUser: {{ monitoring_server_web_user }}
+    jsonData:
+      httpMethod: POST
+      timeInterval: {{ monitoring_prometheus_scrape_interval }}
+    secureJsonData:
+      basicAuthPassword: $__file{/etc/grafana/secrets/web_password}
+
+  # Shows Alertmanager's alerts and lets admins create silences from
+  # Grafana (Alerting → Silences, choose this Alertmanager). Alertmanager
+  # has no web interface of its own outside the internal network.
+  - name: Alertmanager
+    uid: monitoring-alertmanager
+    type: alertmanager
+    access: proxy
+    url: http://alertmanager:9093
+    editable: false
+    basicAuth: true
+    basicAuthUser: {{ monitoring_server_web_user }}
+    jsonData:
+      implementation: prometheus
+      handleGrafanaManagedAlerts: false
+    secureJsonData:
+      basicAuthPassword: $__file{/etc/grafana/secrets/web_password}

@@ -1,0 +1,44 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
+# /etc/systemd/system/monitoring-alert-mail.service
+#
+# Sends the mail jobs the alert bridge queued in
+# {{ monitoring_server_bridge_state_dir }}/outbox/ through `sendmail -t -i` (mail_relay
+# role). Started by monitoring-alert-mail.path; never faces the network.
+#
+# Sandbox, and why it is weaker than the bridge's: Postfix's `sendmail`
+# queues mail through `postdrop`, a setgid-postdrop helper. Anything that
+# implies NoNewPrivileges= (DynamicUser=, SystemCallFilter=,
+# RestrictAddressFamilies=, MemoryDenyWriteExecute=, PrivateDevices=, ...)
+# makes the kernel ignore that setgid bit, and mail would silently stop.
+# So only file-system and namespace restrictions are used here — which is
+# acceptable for code that reads nothing but its own outbox.
+
+[Unit]
+Description=Send queued monitoring alert emails (sendmail -t -i)
+After=postfix.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I {{ monitoring_server_mail_script }} \
+  {{ monitoring_server_bridge_config_dir }}/mail.json {{ monitoring_server_bridge_state_dir }}
+User={{ monitoring_server_bridge_user }}
+Group={{ monitoring_server_bridge_user }}
+StateDirectory=monitoring-alert-bridge
+StateDirectoryMode=0700
+SyslogIdentifier=monitoring-alert-mail
+TimeoutStartSec=5min
+
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+# postdrop writes the queued message into Postfix's maildrop directory.
+ReadWritePaths=-/var/spool/postfix/maildrop
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+UMask=0077
+# No network: postdrop hands mail to Postfix through the spool directory;
+# Postfix (outside this sandbox) talks to the relay.
+PrivateNetwork=yes
+IPAddressDeny=any

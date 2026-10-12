@@ -1,0 +1,110 @@
+---
+# =============================================================================
+# Internal constants for the monitoring_server role. Nothing here is meant to
+# be changed by operators — the user-facing settings are in group_vars/all/
+# (monitoring_* in features.yml and advanced.yml).
+# =============================================================================
+
+# --- Container images ----------------------------------------------------------
+#
+# Exact upstream release tags, never "latest" or a floating major tag: an
+# upgrade is a reviewed change to this file, not something that happens on
+# its own. Each tag is ALSO pinned to the sha256 digest recorded in
+# ci/image-digests.lock (the role reads it at deploy time and deploys
+# "<tag>@<digest>"), so a tag that the publisher's registry account
+# republishes with different content — the attack used against Trivy's
+# images in March 2026 (CVE-2026-33634) — is never pulled.
+#
+# To upgrade: change a tag here, run `ci/check-image-digests.sh update
+# <image:tag>` (it also scans this file), review, and commit both files
+# together. The CI "Trivy CVE scan" jobs scan the same tags.
+#
+# Signatures: none of these three publishers signs its Docker Hub images
+# with cosign (checked October 2026: no signature, attestation or SBOM is
+# attached), so the digest pin is the protection. If they start signing,
+# add a cosign-* policy to their lockfile lines (see the lockfile header).
+#
+# Prometheus: the "-distroless" variant has no shell, package manager or
+# busybox — nothing for an attacker to use after a compromise. Its health
+# check uses the bundled promtool. Alertmanager has no distroless release
+# tag; its image is busybox-based (the health check uses busybox wget).
+# Grafana: the full image — "-slim" leaves out the bundled data source
+# plugins, including Prometheus, which would then have to be downloaded.
+monitoring_server_images:
+  prometheus:
+    image: "prom/prometheus:v3.15.0-distroless"
+  alertmanager:
+    image: "prom/alertmanager:v0.34.1"
+  grafana:
+    image: "grafana/grafana:13.2.3"
+
+# The digest lockfile the image references are pinned from (see above).
+monitoring_server_image_lockfile: "{{ role_path }}/../../ci/image-digests.lock"
+
+# --- Paths on the monitoring host -----------------------------------------------
+
+# Compose project, configuration and secrets. Root-owned: no admin group can
+# change what the containers run (a writable compose file is root access).
+monitoring_server_dir: /opt/monitoring-server
+# Compose project name (prefix of container names, e.g.
+# monitoring-server-prometheus-1). Do not reuse it for a docker_projects entry.
+monitoring_server_project: monitoring-server
+# systemd unit that runs the Compose project.
+monitoring_server_unit: monitoring-server
+
+# Host system accounts the three containers run as (one each, no login, no
+# home). Using dedicated host UIDs instead of the images' defaults (nobody,
+# 65532, 472) means a process that escapes its container is an account
+# that owns nothing on the host but its own data volume, and the secret
+# files can be made readable to exactly one container via the file's group.
+monitoring_server_accounts:
+  prometheus: monitoring-prometheus
+  alertmanager: monitoring-alertmanager
+  grafana: monitoring-grafana
+
+# Named Docker volumes (data only — everything else is read-only). Created by
+# the role, not by Compose (external: true), so `docker compose down` and
+# the removal path never delete the metrics history by accident.
+monitoring_server_volumes:
+  prometheus: monitoring-server-prometheus-data
+  alertmanager: monitoring-server-alertmanager-data
+  grafana: monitoring-server-grafana-data
+
+# Docker bridge interface names (shown by `ip addr`, used in documentation
+# and troubleshooting; at most 15 characters).
+monitoring_server_bridge_internal: br-mon-internal
+monitoring_server_bridge_scrape: br-mon-scrape
+monitoring_server_bridge_ui: br-mon-ui
+
+# User name for the stack's internal basic auth (Prometheus and Alertmanager
+# web interfaces and APIs). The password is generated on the host.
+monitoring_server_web_user: monitoring
+
+# --- Alert bridge ----------------------------------------------------------------
+
+monitoring_server_bridge_user: monitoring-alert-bridge
+monitoring_server_bridge_script: /usr/local/libexec/monitoring-alert-bridge.py
+monitoring_server_mail_script: /usr/local/libexec/monitoring-alert-mail.py
+monitoring_server_bridge_config_dir: /etc/monitoring-alert-bridge
+# StateDirectory= of both bridge units: outbox/ (mail jobs), tmp/, failed/.
+monitoring_server_bridge_state_dir: /var/lib/monitoring-alert-bridge
+# syslog program name of the bridge's log lines — the webhook role's
+# syslog-ng drop-in routes it (f_webhook_monitoring). Keep both in step.
+monitoring_server_bridge_tag: monitoring-alert
+# Largest request body accepted (bytes). Alertmanager caps one message at
+# max_alerts alerts (see alertmanager.yml.j2); 50 alerts with long
+# annotations stay far below this.
+monitoring_server_bridge_max_body: 262144
+# At most this many alerts of one notification get their own syslog line
+# (and so their own webhook post); the rest are summed up in one line.
+monitoring_server_bridge_max_log_lines: 10
+
+# Validator command for `validate:` (tasks/config.yml): the candidate file
+# (%s, root-only temporary file) is mounted read-only into a throw-away
+# container of the pinned image with no network and no capabilities. It runs
+# as UID 0 only so it can read that root-only file; without capabilities and
+# with a read-only root file system that UID can change nothing.
+monitoring_server_check_cmd: >-
+  docker run --rm --network=none --read-only --cap-drop=ALL
+  --security-opt=no-new-privileges:true --user=0:0
+  --volume=%s:/check/file:ro,z

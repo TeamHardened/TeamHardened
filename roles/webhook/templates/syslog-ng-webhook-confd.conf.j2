@@ -18,7 +18,8 @@
 #
 # Alert routing tiers:
 #   Immediate        — auditd account/configuration changes, scan findings,
-#                      CVE alerts, CrowdSec digests, Falco alerts, and
+#                      CVE alerts, CrowdSec digests, Falco alerts, monitoring
+#                      alerts (already grouped by Alertmanager), and
 #                      pam-generic bans (local escalation, genuinely rare)
 #   First + digest   — commands admins run as root (audit key
 #                      privileged-commands): the first one per admin is
@@ -42,8 +43,9 @@
 #              Falco warnings
 #   notice   — privileged-commands alerts and digests, sshd/sshd-ddos
 #              (and other jail) ban aggregates
-# Events from vendor-package-update and Falco keep the severity their
-# program logged.
+# Events from vendor-package-update, Falco and the monitoring alert bridge
+# keep the severity their program logged (monitoring: critical alerts →
+# crit, warnings → warning).
 
 {% set _webhook_window = webhook_grouping_window_seconds | int %}
 {% if webhook_targets | length > 0 %}
@@ -287,6 +289,23 @@ filter f_webhook_suricata {
     match('"severity":[1-{{ suricata_email_max_priority | default(2) }}][,}]' value("MESSAGE") type("pcre"));
 };
 
+filter f_webhook_monitoring {
+    # Prometheus alerts from the monitoring server's alert bridge
+    # (monitoring_server role): one line per alert, "[FIRING] ..." or
+    # "[RESOLVED] ...", logged with `logger -t monitoring-alert` at a
+    # severity mapped from the alert's severity label (critical → crit,
+    # warning → warning, info → info; a resolved alert keeps its alert's
+    # severity, so a target that received the alert also gets its
+    # resolution). Alertmanager already groups and rate-limits them
+    # (group_wait / group_interval / repeat_interval), and the bridge caps
+    # the lines per notification, so they are forwarded as they come.
+    # type(string): an exact match — program() is otherwise a regular
+    # expression matched anywhere, which would also pick up the bridge's
+    # own diagnostics (monitoring-alert-bridge: refused requests), which
+    # belong in the journal, not in the alert channel.
+    program("monitoring-alert" type(string));
+};
+
 filter f_webhook_falco {
     # Falco runtime security alerts from the modern_ebpf engine.
     # Falco writes to syslog with program "falco". Only events at or above
@@ -388,6 +407,10 @@ log {
         # CrowdSec digests and Falco alerts — immediate, as logged
         channel { filter(f_webhook_crowdsec); };
         channel { filter(f_webhook_falco); };
+
+        # Monitoring alerts (Prometheus via the alert bridge) — immediate,
+        # at the severity the bridge logged (from the alert's severity label)
+        channel { filter(f_webhook_monitoring); };
 
         # Suricata IDS alerts — aggregated
         channel {

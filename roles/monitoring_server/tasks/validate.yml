@@ -1,0 +1,114 @@
+---
+# =============================================================================
+# tasks/validate.yml — prerequisites, checked before anything is changed
+# =============================================================================
+
+# The stack runs as a Docker Compose project. container_mode none would mean
+# no Compose plugin and no ufw-docker integration (published ports and
+# container egress are governed by the docker role's DOCKER-USER block);
+# kubernetes hands the data plane to a CNI plugin.
+- name: Require container_mode compose on the monitoring server
+  ansible.builtin.assert:
+    that:
+      - container_mode == 'compose'
+    fail_msg: >-
+      {{ inventory_hostname }} is in the [monitoring_server] inventory group
+      and monitoring_enabled is true, so it runs Prometheus, Alertmanager
+      and Grafana as Docker Compose containers — but container_mode is
+      "{{ container_mode }}". Set container_mode: compose for this host
+      (e.g. in host_vars/{{ inventory_hostname }}.yml or
+      group_vars/monitoring_server/), or move the monitoring server role to
+      a host that runs Compose. See roles/monitoring_server/README.md .
+    quiet: true
+
+- name: Check that Docker is installed (docker role)
+  ansible.builtin.stat:
+    path: /usr/bin/docker
+  register: _monitoring_server_docker_bin
+
+- name: Require Docker (docker role) before deploying the stack
+  ansible.builtin.assert:
+    that:
+      - _monitoring_server_docker_bin.stat.exists
+    fail_msg: >-
+      /usr/bin/docker is missing. The docker role installs it and hands
+      container traffic to UFW; run it first (a full run, or
+      --tags docker,monitoring_server).
+    quiet: true
+
+- name: Require the Grafana admin password
+  ansible.builtin.assert:
+    that:
+      - vault_monitoring_grafana_admin_password is defined
+      - vault_monitoring_grafana_admin_password | length >= 16
+      - "'REPLACE' not in vault_monitoring_grafana_admin_password"
+    fail_msg: >-
+      The monitoring server needs vault_monitoring_grafana_admin_password
+      (at least 16 characters) in vault/secrets.yml — see
+      vault/secrets.yml.example . Generate one with: openssl rand -base64 32
+    quiet: true
+
+# Both subnets are written into the compose file, the exporter's allow-list
+# (monitoring_exporter role) and the docker role's egress rule. Fixed
+# addresses inside them (.1 gateway, .2 Prometheus, ...) are derived by
+# replacing the last octet, so the network address must end in .0 and leave
+# room for them.
+- name: Validate the monitoring network subnets
+  ansible.builtin.assert:
+    that:
+      - item is match('^([0-9]{1,3}[.]){3}0/(1[6-9]|2[0-8])$')
+      - monitoring_server_internal_subnet != monitoring_server_scrape_subnet
+    fail_msg: >-
+      monitoring_server_internal_subnet and monitoring_server_scrape_subnet
+      (advanced.yml) must be two different IPv4 networks written as
+      a.b.c.0/16 to a.b.c.0/28 (got {{ item | to_json }}).
+    quiet: true
+  loop:
+    - "{{ monitoring_server_internal_subnet }}"
+    - "{{ monitoring_server_scrape_subnet }}"
+
+- name: Validate the alert bridge and web interface ports
+  ansible.builtin.assert:
+    that:
+      - item | int > 0
+      - item | int < 65536
+      - "[monitoring_grafana_port | int, monitoring_prometheus_port | int, monitoring_alert_bridge_port | int] | unique | length == 3"
+    fail_msg: >-
+      monitoring_grafana_port, monitoring_prometheus_port and
+      monitoring_alert_bridge_port must be three different TCP ports.
+    quiet: true
+  loop:
+    - "{{ monitoring_grafana_port }}"
+    - "{{ monitoring_prometheus_port }}"
+    - "{{ monitoring_alert_bridge_port }}"
+
+# Fixed container addresses. Fixed (not Docker-assigned) because two firewall
+# layers name them: the alert bridge accepts only Alertmanager's address,
+# and the exporter on this host accepts only Prometheus' scrape address.
+# The exporter role derives the scrape addresses the same way
+# (roles/monitoring_exporter/tasks/transport.yml) — keep them in step.
+- name: Derive the stack's fixed network addresses
+  ansible.builtin.set_fact:
+    monitoring_server_internal_gateway: "{{ _internal ~ '1' }}"
+    monitoring_server_internal_prometheus_ip: "{{ _internal ~ '2' }}"
+    monitoring_server_internal_alertmanager_ip: "{{ _internal ~ '3' }}"
+    monitoring_server_internal_grafana_ip: "{{ _internal ~ '4' }}"
+    monitoring_server_scrape_gateway: "{{ _scrape ~ '1' }}"
+    monitoring_server_scrape_prometheus_ip: "{{ _scrape ~ '2' }}"
+  vars:
+    _internal: "{{ monitoring_server_internal_subnet | regex_replace('0/[0-9]+$', '') }}"
+    _scrape: "{{ monitoring_server_scrape_subnet | regex_replace('0/[0-9]+$', '') }}"
+
+# A docker_projects entry with the same Compose project name would share
+# containers and networks with this stack.
+- name: Refuse a docker_projects entry named like the monitoring stack
+  ansible.builtin.assert:
+    that:
+      - monitoring_server_project not in (docker_projects | default([]) | map(attribute='name') | list)
+    fail_msg: >-
+      docker_projects has an entry named "{{ monitoring_server_project }}",
+      the Compose project name of the monitoring stack this role deploys.
+      Rename that project. (Older guides suggested running Prometheus and
+      Grafana as a docker_projects entry; the monitoring_server role
+      replaces that — remove the old entry and its containers.)
+    quiet: true

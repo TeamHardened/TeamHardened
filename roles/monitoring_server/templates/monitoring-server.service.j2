@@ -1,0 +1,44 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
+# /etc/systemd/system/{{ monitoring_server_unit }}.service
+#
+# Runs the monitoring stack's Compose project ({{ monitoring_server_dir }}/compose.yml)
+# like the docker role's per-project units: started at boot after Docker,
+# `systemctl reload` applies a changed compose file (only changed containers
+# are recreated), `systemctl stop` stops the stack. Containers also carry
+# `restart: unless-stopped`, so Docker restarts a crashed one by itself.
+#
+# Unlike docker_projects there is no image pull here and no auto-update
+# timer: the images are pinned by digest, and an upgrade is a reviewed
+# change to roles/monitoring_server/vars/main.yml + ci/image-digests.lock,
+# applied by the playbook (which validates the configuration with the new
+# images before restarting anything).
+#
+# A failure is mailed to the alert address by the docker role's
+# docker-project-notify@ unit (OnFailure=).
+
+[Unit]
+Description=Monitoring stack (Prometheus, Alertmanager, Grafana)
+Documentation=file://{{ monitoring_server_dir }}/compose.yml
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+OnFailure=docker-project-notify@%n.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory={{ monitoring_server_dir }}
+
+ExecStart=/usr/bin/docker compose -f {{ monitoring_server_dir }}/compose.yml up -d --remove-orphans
+ExecReload=/usr/bin/docker compose -f {{ monitoring_server_dir }}/compose.yml up -d --remove-orphans
+# `down` removes the containers and networks; the data volumes are external
+# and stay.
+ExecStop=/usr/bin/docker compose -f {{ monitoring_server_dir }}/compose.yml down
+
+TimeoutStartSec=300
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier={{ monitoring_server_unit }}
+
+[Install]
+WantedBy=multi-user.target

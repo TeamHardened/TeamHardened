@@ -1,0 +1,134 @@
+---
+# =============================================================================
+# tasks/targets.yml — who Prometheus scrapes, and how
+#
+# Source: the records the monitoring_exporter role writes on the controller
+# (<monitoring_pki_dir>/targets/<host>.json) every time it runs on a host:
+#   {host, mode, scheme, address, port, ca_file, basic_auth}
+# Using the records instead of re-deriving addresses here means
+#   - a --limit run that leaves hosts out does not drop them from Prometheus;
+#   - Tailscale addresses (known only from a host's own facts) are remembered.
+# Only records for hosts that are STILL in the inventory are used: a host
+# deleted from the inventory without first switching monitoring off would
+# otherwise be scraped (and alert as "down") forever. Its record is listed
+# below so it can be deleted.
+#
+# Per target (design decision M2):
+#   wireguard/tailscale — plain HTTP to the host's VPN address; the tunnel
+#                         encrypts and authenticates
+#   tls                 — HTTPS, certificate verified against the monitoring
+#                         CA only, HTTP basic auth with the scrape password
+#
+# THIS host (self-scrape): Prometheus runs in a container, so its
+# connections to the host it runs on arrive from the container's address,
+# not from the host's inventory address that every other exporter allows.
+# The fix (see README "Scraping the monitoring host itself"): the
+# exporter on this host also allows Prometheus' fixed scrape-network
+# address, and Prometheus reaches it locally —
+#   tls mode: via the scrape network's gateway address (always local, also
+#             behind cloud NAT where the public address is not on any
+#             interface), verifying the certificate for the recorded
+#             address (tls_config.server_name)
+#   VPN mode: via this host's own VPN address (local as well)
+# =============================================================================
+
+- name: Resolve the controller-side monitoring PKI directory
+  ansible.builtin.set_fact:
+    monitoring_server_pki_dir: >-
+      {{ monitoring_pki_dir if monitoring_pki_dir is abs
+         else (playbook_dir ~ '/' ~ monitoring_pki_dir) }}
+
+# The fileglob and file lookups read the CONTROLLER's files.
+- name: Read the scrape-target records on the controller
+  ansible.builtin.set_fact:
+    _monitoring_server_records: >-
+      {%- set ns = namespace(out=[]) -%}
+      {%- for f in query('ansible.builtin.fileglob', monitoring_server_pki_dir ~ '/targets/*.json') | sort -%}
+        {%- set ns.out = ns.out + [lookup('ansible.builtin.file', f) | from_json] -%}
+      {%- endfor -%}
+      {{ ns.out }}
+
+# The records are written by our own role, but everything in them ends up in
+# prometheus.yml: accept only well-formed values, so a hand-edited or
+# corrupted file cannot inject configuration.
+- name: Validate the scrape-target records
+  ansible.builtin.assert:
+    that:
+      - item.host is string and item.host is match('^[A-Za-z0-9._-]+$')
+      - item.mode in ['tls', 'wireguard', 'tailscale']
+      - item.scheme == ('https' if item.mode == 'tls' else 'http')
+      - item.address is string and item.address is match('^[A-Za-z0-9.:-]+$')
+      - (item.port | int) > 0 and (item.port | int) < 65536
+    fail_msg: >-
+      Malformed scrape-target record for {{ item.host | default('?') }} in
+      {{ monitoring_server_pki_dir }}/targets/ : {{ item | to_json }}.
+      Delete the file; the monitoring_exporter role rewrites it on its next
+      run on that host.
+    quiet: true
+  loop: "{{ _monitoring_server_records }}"
+  loop_control:
+    label: "{{ item.host | default('?') }}"
+
+- name: Note scrape-target records of hosts no longer in the inventory
+  ansible.builtin.debug:
+    msg: >-
+      Ignoring the scrape-target records of {{ _stale | join(', ') }}: these
+      hosts are not in the inventory any more. Delete
+      {{ monitoring_server_pki_dir }}/targets/<host>.json for each of them.
+  vars:
+    _stale: "{{ _monitoring_server_records | map(attribute='host') | reject('in', groups['all']) | list }}"
+  when: _stale | length > 0
+
+# Self-scrape rewrite (see the header). `instance` is the inventory host name
+# rather than address:port, so alerts and dashboards name hosts the way the
+# inventory does.
+- name: Build the Prometheus scrape targets
+  ansible.builtin.set_fact:
+    monitoring_server_targets: >-
+      {%- set ns = namespace(out=[]) -%}
+      {%- for r in _monitoring_server_records if r.host in groups['all'] -%}
+        {%- set self = (r.host == inventory_hostname) -%}
+        {%- set ns.out = ns.out + [{
+              'host': r.host,
+              'mode': r.mode,
+              'tls': r.mode == 'tls',
+              'self': self,
+              'address': (monitoring_server_scrape_gateway if (self and r.mode == 'tls') else r.address),
+              'server_name': r.address,
+              'port': r.port | int}] -%}
+      {%- endfor -%}
+      {{ ns.out }}
+
+- name: Warn when there is nothing to scrape yet
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  No scrape-target records found in {{ monitoring_server_pki_dir }}/targets/ .
+      They are written by the monitoring_exporter role on every host with
+      monitoring_enabled: true — run the full playbook against all hosts.
+      Prometheus starts anyway and monitors itself and Alertmanager.
+  when: monitoring_server_targets | length == 0
+
+- name: Note that this host's own exporter has no record yet
+  ansible.builtin.debug:
+    msg: >-
+      No scrape-target record for {{ inventory_hostname }} itself yet: the
+      monitoring_exporter role writes it when it runs on this host (it runs
+      before this role in playbook.yml). Run the full playbook.
+  when: monitoring_server_targets | selectattr('self') | list | length == 0
+
+# TLS targets need the CA certificate (to verify each exporter) and the
+# scrape password (basic auth).
+- name: Require the CA certificate and scrape password for TLS targets
+  ansible.builtin.assert:
+    that:
+      - lookup('ansible.builtin.fileglob', monitoring_server_pki_dir ~ '/ca.crt') | length > 0
+      - vault_monitoring_scrape_password is defined
+      - vault_monitoring_scrape_password | length >= 16
+      - "'REPLACE' not in vault_monitoring_scrape_password"
+    fail_msg: >-
+      Some hosts are scraped over TLS ({{ monitoring_server_targets | selectattr('tls') | map(attribute='host') | join(', ') }}),
+      which needs the monitoring CA certificate {{ monitoring_server_pki_dir }}/ca.crt
+      (created on the controller by the monitoring_exporter role) and
+      vault_monitoring_scrape_password (16+ characters) in vault/secrets.yml .
+    quiet: true
+  when: monitoring_server_targets | selectattr('tls') | list | length > 0

@@ -50,9 +50,11 @@
 {% endfor %}
 {% for r in ufw_docker_egress_rules %}
 {%   set dest = r.dest | string %}
-{%   if dest == 'any' or (ufw_docker_family == '6') == (':' in dest) %}
+{%   set src = r.src | default('any') | string %}
+{%   if (dest == 'any' or (ufw_docker_family == '6') == (':' in dest))
+         and (src == 'any' or ufw_docker_family == '4') %}
 {%     for proto in (['tcp', 'udp'] if r.proto == 'any' else [r.proto]) %}
--A {{ p }}-docker-egress -p {{ proto }}{{ (' -d ' ~ dest) if dest != 'any' else '' }} -m {{ proto }} --dport {{ r.port }} -m comment --comment "{{ r.comment | regex_replace('[^A-Za-z0-9 ._:/+()-]', '') | truncate(200, true, '') }}" -j RETURN
+-A {{ p }}-docker-egress -p {{ proto }}{{ (' -s ' ~ src) if src != 'any' else '' }}{{ (' -d ' ~ dest) if dest != 'any' else '' }} -m {{ proto }} --dport {{ r.port }} -m comment --comment "{{ r.comment | regex_replace('[^A-Za-z0-9 ._:/+()-]', '') | truncate(200, true, '') }}" -j RETURN
 {%     endfor %}
 {%   endif %}
 {% endfor %}

@@ -17,7 +17,7 @@
 #   {{ monitoring_exporter_listen_address }}; the tunnel encrypts and authenticates.
 {% endif %}
 # Either way, only these sources may connect (UFW and IPAddressAllow= below):
-#   {{ monitoring_exporter_allowed_sources | join(', ') }}
+#   {{ monitoring_exporter_allowed_sources | join(', ') }}{{ (', ' ~ monitoring_exporter_local_prometheus ~ ' (local Prometheus container)') if monitoring_exporter_local_prometheus | default('') | length > 0 else '' }}
 #
 # Check the sandbox with: systemd-analyze security {{ monitoring_exporter_service }}.service
 
@@ -149,7 +149,11 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 # wider by someone else (e.g. the VPN roles trust their whole interface).
 # localhost stays allowed for on-host checks.
 IPAddressDeny=any
-IPAddressAllow=localhost {{ monitoring_exporter_allowed_sources | join(' ') }}
+{% if monitoring_exporter_local_prometheus | default('') | length > 0 %}
+# This host is a monitoring server: its own Prometheus container scrapes
+# from {{ monitoring_exporter_local_prometheus }} (the stack's scrape network).
+{% endif %}
+IPAddressAllow=localhost {{ (monitoring_exporter_allowed_sources + ([monitoring_exporter_local_prometheus] if monitoring_exporter_local_prometheus | default('') | length > 0 else [])) | join(' ') }}
 RestrictNamespaces=yes
 RestrictRealtime=yes
 LockPersonality=yes

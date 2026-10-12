@@ -1,0 +1,84 @@
+---
+# =============================================================================
+# molecule/monitoring_server/side_effect.yml — the removal path
+#
+# Converges the monitoring server again with monitoring_enabled: false (the
+# same roles as converge.yml, then the prune step), and checks that the
+# stack, its units, configuration, secrets, the alert bridge, the accounts
+# and the bridge's UFW rule are gone — while the three data volumes are
+# kept (monitoring_server_purge_data is false).
+# =============================================================================
+
+- name: Side effect — switch monitoring off on the monitoring server
+  hosts: monitoring_server
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  vars:
+    test_vars: &test_vars
+      ssh_port: 22
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      from_email: alerts@molecule.test
+      alert_email: ops@molecule.test
+      alert_email_subject_prefix: "[MOLECULE]"
+      container_mode: compose
+      port_knocking_enabled: false
+      tailscale_enabled: false
+      cloudflared_enabled: false
+      wireguard_enabled: false
+      ids_enabled: false
+      syslog_remote_host: ""
+      docker_projects: []
+      egress_filtering_enabled: true
+      ufw_allowed_ports:
+        - { port: "22", proto: tcp, comment: "SSH" }
+      ufw_cross_host_rules: []
+      webhook_enabled: false
+      webhook_targets: []
+      monitoring_enabled: false
+      monitoring_pki_dir: "{{ test_pki_dir }}"
+  roles:
+    - role: firewall
+      vars: *test_vars
+    - role: docker
+      vars: *test_vars
+    - role: monitoring_exporter
+      vars: *test_vars
+    - role: monitoring_server
+      vars: *test_vars
+  post_tasks:
+    - name: Delete playbook-created firewall rules that are no longer configured
+      ansible.builtin.include_role:
+        name: firewall
+        tasks_from: prune
+
+- name: Side effect — check the removal
+  hosts: monitoring_server
+  become: true
+  gather_facts: false
+  tasks:
+    - name: List monitoring containers, volumes and accounts
+      ansible.builtin.shell: |
+        echo "containers: $(docker ps -a --format '{{ '{{' }}.Names{{ '}}' }}' | grep -c '^monitoring-' || true)"
+        echo "volumes: $(docker volume ls -q | grep -c '^monitoring-server-' || true)"
+        echo "accounts: $(getent passwd monitoring-prometheus monitoring-alertmanager monitoring-grafana monitoring-alert-bridge | wc -l)"
+        echo "units: $(ls /etc/systemd/system/monitoring-server.service /etc/systemd/system/monitoring-alert-bridge.socket 2>/dev/null | wc -l)"
+        echo "dir: $(test -e /opt/monitoring-server && echo present || echo absent)"
+        echo "socket: $(ss -Htln 'sport = :9095' | wc -l)"
+        echo "ufw: $(ufw show added | grep -c 'monitoring alert bridge' || true)"
+      register: removal
+      changed_when: false
+
+    - name: Assert the stack is gone and the data volumes are kept
+      ansible.builtin.assert:
+        that:
+          - "'containers: 0' in removal.stdout"
+          - "'volumes: 3' in removal.stdout"
+          - "'accounts: 0' in removal.stdout"
+          - "'units: 0' in removal.stdout"
+          - "'dir: absent' in removal.stdout"
+          - "'socket: 0' in removal.stdout"
+          - "'ufw: 0' in removal.stdout"
+        fail_msg: "{{ removal.stdout }}"

@@ -1,0 +1,94 @@
+---
+# =============================================================================
+# molecule/monitoring_server/prepare.yml — package caches, kernel modules,
+# test tools, the webhook sink and the mail capture
+#
+#   * refresh package caches (playbook.yml pre_tasks do this on real hosts)
+#   * load the netfilter modules UFW and Docker need
+#   * make / a shared mount, as systemd does at boot on a real host (needed
+#     for LoadCredential=: see molecule/monitoring_exporter/prepare.yml)
+#   * monitoring server only: start the HTTP sink that stands in for
+#     Slack/Discord (molecule/webhook/files/webhook-sink.py), and install a
+#     drop-in that makes the alert mail service print each message to the
+#     journal instead of calling sendmail (no mail relay in this scenario):
+#     MONITORING_ALERT_SENDMAIL=cat, like VPU_SENDMAIL_CMD=cat elsewhere
+# =============================================================================
+
+- name: Prepare — packages, modules, webhook sink, mail capture
+  hosts: all
+  become: true
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Refresh dnf metadata (RHEL family)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_facts.os_family == 'RedHat'
+
+    # On hosts whose module tree is not visible in containers (WSL2), load
+    # these on the host once (see molecule/firewall/prepare.yml).
+    - name: Load the netfilter modules UFW and Docker need
+      community.general.modprobe:
+        name: "{{ item }}"
+      loop: [iptable_filter, ip6table_filter, br_netfilter]
+      failed_when: false
+
+    - name: Make mount propagation shared, as systemd does on a real host
+      ansible.builtin.command: mount --make-rshared /
+      changed_when: true
+
+    # acl: the base role installs it on a real host (docker role ACLs).
+    - name: Install the test tools
+      ansible.builtin.package:
+        name: "{{ ['curl', 'python3', 'acl'] + (['iproute2', 'procps'] if ansible_facts.os_family == 'Debian' else ['iproute', 'procps-ng']) }}"
+        state: present
+
+    - name: Install the webhook sink (monitoring server)
+      ansible.builtin.copy:
+        src: ../webhook/files/webhook-sink.py
+        dest: /usr/local/bin/webhook-sink.py
+        mode: "0755"
+      when: "'monitoring_server' in group_names"
+
+    - name: Install the webhook sink service (monitoring server)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/webhook-sink.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Test webhook receiver (molecule)
+          [Service]
+          ExecStart=/usr/bin/python3 /usr/local/bin/webhook-sink.py
+          [Install]
+          WantedBy=multi-user.target
+      when: "'monitoring_server' in group_names"
+
+    - name: Start the webhook sink (monitoring server)
+      ansible.builtin.systemd:
+        name: webhook-sink
+        state: started
+        enabled: true
+        daemon_reload: true
+      when: "'monitoring_server' in group_names"
+
+    # A drop-in can exist before its unit: converge installs the unit later.
+    - name: Create the alert mail service's drop-in directory (monitoring server)
+      ansible.builtin.file:
+        path: /etc/systemd/system/monitoring-alert-mail.service.d
+        state: directory
+        mode: "0755"
+      when: "'monitoring_server' in group_names"
+
+    - name: Capture alert mails in the journal instead of sending them (monitoring server)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/monitoring-alert-mail.service.d/molecule.conf
+        mode: "0644"
+        content: |
+          # molecule only: print each alert email (stdout → journal)
+          [Service]
+          Environment=MONITORING_ALERT_SENDMAIL=cat
+      when: "'monitoring_server' in group_names"

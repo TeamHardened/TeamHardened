@@ -1,0 +1,73 @@
+---
+# =============================================================================
+# Handlers: monitoring_server
+#
+# Flushed in tasks/stack.yml once the stack is running (and otherwise at the
+# end of the play). Every configuration file was validated with
+# promtool/amtool before it was written, so a reload cannot load a broken
+# file.
+# =============================================================================
+
+# SIGHUP makes Prometheus/Alertmanager re-read their configuration without a
+# restart (no gap in data collection, silences kept). The HTTP reload
+# endpoint (--web.enable-lifecycle) stays disabled on purpose.
+#
+# Each reload first waits until the container reports healthy: a container
+# that was only just (re)created has not installed its signal handler yet,
+# and SIGHUP would terminate it instead of reloading it.
+- name: Wait until Prometheus is ready for a reload
+  ansible.builtin.command:
+    argv: [docker, inspect, --format, "{{ '{{' }} .State.Health.Status {{ '}}' }}", monitoring-prometheus]
+  register: _monitoring_server_prom_ready
+  until: _monitoring_server_prom_ready.stdout == 'healthy'
+  retries: 30
+  delay: 5
+  changed_when: false
+  when: monitoring_server_active | default(false) | bool
+  listen: Reload Prometheus
+
+- name: Send Prometheus SIGHUP
+  ansible.builtin.command:
+    argv: [docker, kill, --signal=HUP, monitoring-prometheus]
+  changed_when: true
+  when: monitoring_server_active | default(false) | bool
+  listen: Reload Prometheus
+
+- name: Wait until Alertmanager is ready for a reload
+  ansible.builtin.command:
+    argv: [docker, inspect, --format, "{{ '{{' }} .State.Health.Status {{ '}}' }}", monitoring-alertmanager]
+  register: _monitoring_server_am_ready
+  until: _monitoring_server_am_ready.stdout == 'healthy'
+  retries: 30
+  delay: 5
+  changed_when: false
+  when: monitoring_server_active | default(false) | bool
+  listen: Reload Alertmanager
+
+- name: Send Alertmanager SIGHUP
+  ansible.builtin.command:
+    argv: [docker, kill, --signal=HUP, monitoring-alertmanager]
+  changed_when: true
+  when: monitoring_server_active | default(false) | bool
+  listen: Reload Alertmanager
+
+# Grafana reads provisioning files at start (dashboards are also polled).
+- name: Restart Grafana
+  ansible.builtin.command:
+    argv: [docker, restart, monitoring-grafana]
+  changed_when: true
+  when: monitoring_server_active | default(false) | bool
+
+# Socket-activated units: a changed unit file applies to the next
+# connection; the listening socket itself is restarted to pick up a new
+# address or port.
+- name: Restart the alert bridge socket
+  ansible.builtin.systemd:
+    name: monitoring-alert-bridge.socket
+    state: restarted
+    daemon_reload: true
+  when: monitoring_server_active | default(false) | bool
+
+- name: Reload systemd after monitoring server removal
+  ansible.builtin.systemd:
+    daemon_reload: true

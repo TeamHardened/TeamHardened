@@ -55,14 +55,13 @@ running containers.
 | `cloudflared_enabled: true` | +30–50 MB | +100 MB | Statically-linked Go binary; very lightweight. No steady-state CPU overhead — the tunnel is an idle persistent connection. |
 | `gui_enabled: true` | +100–300 MB per active RDP session | +300 MB | Negligible when no session is connected; budget **4 GB RAM** if GUI is enabled. |
 | `k8s_storage_enabled: true` | +50 MB | actual data × 2 (Longhorn replica count) | Requires `container_mode: kubernetes`. Longhorn replicates volume data across nodes. |
-| `monitoring_enabled: true` | +50–175 MB | 175 MB at default 1-day retention; ~5 GB at 30 days | Retention grows linearly — use the external Prometheus stack in `docs/monitoring-server/` for anything beyond 7 days. |
+| `monitoring_enabled: true` | +15–30 MB (node_exporter) | negligible | Every host. The S.M.A.R.T. timer runs briefly once an hour. |
+| monitoring server (`[monitoring_server]` host) | +0.7–1.5 GB (Prometheus, Alertmanager, Grafana; container limits 1 GB / 128 MB / 512 MB) | images ~1.5 GB + metrics: ~5–10 MB per host per day at the 30 s default (10 hosts × 30 days ≈ 2–3 GB, capped by `monitoring_prometheus_retention_size`) | See [roles/monitoring_server/README.md](roles/monitoring_server/README.md#retention-and-disk-sizing). |
 | `backup_enabled: true` | +30–50 MB (during backup window only) | 30–50% of source data size if using a local repository | CPU-intensive during the scheduled backup window; no steady-state overhead. |
 | `container_mode: kubernetes` | +50–100 MB per node (kubelet, kube-proxy) | negligible | Requires 3+ nodes for a fault-tolerant control-plane quorum. |
 
-The external **Prometheus + Grafana** monitoring server (`docs/monitoring-server/`)
-runs on a separate host. Expect ~50 MB/day of Prometheus storage per monitored
-host at the default 10-second scrape interval, and roughly 5 GB total for
-90-day retention of a single host.
+The monitoring server can be any host in the `[monitoring_server]` group, also one that runs other
+services; add its row above to that host's budget.
 
 ---
 

@@ -1,0 +1,40 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
+# /etc/systemd/system/monitoring-alert-bridge.socket
+#
+# Listening socket of the alert bridge. systemd (not the bridge) owns it and
+# starts one short-lived, sandboxed monitoring-alert-bridge@.service per
+# connection (Accept=yes), so no bridge process runs between alerts and
+# each request is handled by a fresh process.
+#
+# Where it listens: ONLY on this host's address on the monitoring stack's
+# internal Docker network ({{ monitoring_server_internal_gateway }}), never on a public interface.
+# Who may connect: ONLY the Alertmanager container ({{ monitoring_server_internal_alertmanager_ip }}) —
+# enforced three times: this IP filter (an eBPF filter systemd attaches to
+# the socket, independent of UFW), the UFW rule written by the role
+# (tasks/firewall.yml), and the bearer token the bridge checks.
+
+[Unit]
+Description=Alert bridge socket (Alertmanager → email + syslog)
+Documentation=file://{{ monitoring_server_bridge_script }}
+# The address belongs to a Docker bridge that exists only while the stack's
+# network does; FreeBind= below lets the socket start before it.
+After=network.target
+
+[Socket]
+ListenStream={{ monitoring_server_internal_gateway }}:{{ monitoring_alert_bridge_port }}
+# Bind even though the address is not configured yet (Docker creates the
+# bridge interface after this unit may have started at boot).
+FreeBind=yes
+Accept=yes
+# Alertmanager sends one request per notification; a handful in parallel is
+# plenty. Anything beyond is refused instead of forking without limit.
+MaxConnections=8
+MaxConnectionsPerSource=4
+# Stop accepting (for a while) if something floods the socket.
+TriggerLimitIntervalSec=10s
+TriggerLimitBurst=50
+IPAddressDeny=any
+IPAddressAllow={{ monitoring_server_internal_alertmanager_ip }}
+
+[Install]
+WantedBy=sockets.target

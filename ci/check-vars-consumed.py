@@ -34,11 +34,6 @@ CODE_EXT = ('.yml', '.yaml', '.j2', '.sh', '.py')
 
 # Exact key names, or prefixes ending in '*'.
 ALLOWED = {
-    # Alert thresholds for the monitoring server's Prometheus alert rules
-    # (docs/design/monitoring-plan.md, Phase 2: the monitoring_server role).
-    # Phase 1 (monitoring_exporter) does not read them. Remove this entry
-    # when the monitoring_server role lands and consumes them.
-    'monitoring_alert_*': 'consumed by the Phase 2 monitoring_server role',
     # Reserved for future Ansible-managed PersistentVolumeClaims (see
     # roles/k8s_storage/README.md); documented there as not used today.
     'k8s_storage_volumes': 'reserved, documented as unused',

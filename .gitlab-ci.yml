@@ -8,7 +8,7 @@
 #   lint.yml           -> lint stage (ansible-lint, yamllint, shellcheck,
 #                                     packer-validate, gitleaks)
 #   config-validate.yml -> validate stage (conflict-check, packer-fmt-check)
-#   molecule.yml       -> test stage (molecule tests for ssh, firewall, mail_relay, ids, gui, docker, webhook and monitoring_exporter roles)
+#   molecule.yml       -> test stage (molecule tests for ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter and monitoring_server roles)
 #   security-scan.yml  -> scan stage (trivy CVE scan, collections audit)
 #   packer-build.yml   -> build stage (Linode and Hetzner golden image builds)
 #
@@ -348,6 +348,10 @@ packer-fmt-check:
 #       together and checks what two local webhook targets receive: real
 #       fail2ban bans, audit records replayed through audisp-syslog (first
 #       alert + one digest per admin), and the per-target alert_level.
+#     - The monitoring_server scenario runs Prometheus, Alertmanager and
+#       Grafana in Docker inside a Debian 13 container and proves the
+#       hardening, the self and remote TLS scrapes, and that a failed unit
+#       on a Rocky 10 host arrives as an email and as webhook posts.
 #
 # DOCKER IMAGES:
 #   geerlingguy/docker-*-ansible images are purpose-built for Ansible testing
@@ -369,7 +373,7 @@ packer-fmt-check:
 # =============================================================================
 
 # ---------------------------------------------------------------------------
-# Job: molecule tests (ssh, firewall, mail_relay, ids, gui, docker, webhook and monitoring_exporter roles)
+# Job: molecule tests (ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter and monitoring_server roles)
 # ---------------------------------------------------------------------------
 molecule:
   stage: test
@@ -387,7 +391,7 @@ molecule:
     - docker:29.8.2-dind
   parallel:
     matrix:
-      - ROLE: [ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter]
+      - ROLE: [ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server]
   before_script:
     - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml
@@ -439,7 +443,8 @@ molecule:
 # Scans pinned container images used by this playbook for CRITICAL and HIGH
 # severity CVEs using Aqua Security's Trivy scanner.
 #
-# Images scanned: BunkerWeb (the only container image managed by this playbook).
+# Images scanned: BunkerWeb, and Prometheus, Alertmanager and Grafana
+# (monitoring_server role; same tags as roles/monitoring_server/vars/main.yml).
 # Additional images can be added to the parallel matrix as more features use
 # containers.
 #
@@ -457,6 +462,9 @@ trivy-scan:
     matrix:
       - IMAGE:
           - "bunkerity/bunkerweb:1.6.15"
+          - "prom/prometheus:v3.15.0-distroless"
+          - "prom/alertmanager:v0.34.1"
+          - "grafana/grafana:13.2.3"
           # Add additional images here as more features use managed containers.
           # Format: "registry/image:tag" — use pinned tags for reproducibility.
   script:

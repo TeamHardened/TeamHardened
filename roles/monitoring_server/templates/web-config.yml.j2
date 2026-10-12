@@ -1,0 +1,20 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
+# Web configuration of the {{ item }} container (Prometheus exporter-toolkit
+# format), mounted read-only. Re-read on every request, so a change needs
+# no restart.
+#
+# WHY a password on a service that listens only inside Docker networks and
+# on 127.0.0.1: every local account on this host can connect to container
+# addresses and to 127.0.0.1. Without it, any of them could read every host's
+# metrics — or, on Alertmanager, SILENCE alerts before doing something
+# noisy. The password is generated on this host
+# ({{ monitoring_server_dir }}/secrets/web_password, root only); Prometheus,
+# Grafana and the health checks read their own copy.
+basic_auth_users:
+  {{ monitoring_server_web_user }}: "{{ monitoring_server_web_password
+      | password_hash('bcrypt', salt=((inventory_hostname ~ ':monitoring-web') | hash('sha256'))[:21] ~ 'e', rounds=10) }}"
+
+http_server_config:
+  headers:
+    X-Content-Type-Options: nosniff
+    X-Frame-Options: deny

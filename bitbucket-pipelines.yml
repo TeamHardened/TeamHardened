@@ -9,7 +9,7 @@
 #   lint.yml           → default pipeline (ansible-lint, yamllint, shellcheck,
 #                        packer-validate, gitleaks secret scan)
 #   config-validate.yml→ default pipeline (conflict-check, packer-fmt-check)
-#   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter)
+#   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server)
 #   security-scan.yml  → branches: main pipeline (Trivy CVE scan, collections audit)
 #   packer-build.yml   → custom pipeline (manual Packer golden image builds)
 #
@@ -298,7 +298,7 @@ pipelines:
     # =========================================================================
     # MOLECULE ROLE TESTS (from molecule.yml)
     #
-    # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter) against
+    # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server) against
     # Debian 13, Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker
     # containers with systemd.
     #
@@ -332,6 +332,10 @@ pipelines:
     #       together and checks what two local webhook targets receive: real
     #       fail2ban bans, audit records replayed through audisp-syslog (first
     #       alert + one digest per admin), and the per-target alert_level.
+    #     - The monitoring_server scenario runs Prometheus, Alertmanager and
+    #       Grafana in Docker inside a Debian 13 container and proves the
+    #       hardening, the self and remote TLS scrapes, and that a failed unit
+    #       on a Rocky 10 host arrives as an email and as webhook posts.
     #
     # parallel: runs all roles simultaneously — equivalent to GitHub Actions'
     # strategy: matrix with fail-fast: false . Each parallel step gets its own
@@ -471,6 +475,23 @@ pipelines:
               - ansible-galaxy collection install -r requirements.yml
               - ANSIBLE_FORCE_COLOR=1 molecule test -s monitoring_exporter
 
+        - step:
+            name: "Molecule: monitoring_server"
+            image: python:3.14.8-slim
+            # 8 GB step with the docker-large service: the monitoring server
+            # container runs its own dockerd with Prometheus, Alertmanager
+            # and Grafana (Docker in Docker).
+            size: 2x
+            caches:
+              - pip
+              - docker
+            services:
+              - docker-large
+            script:
+              - pip install -r ci/requirements.txt
+              - ansible-galaxy collection install -r requirements.yml
+              - ANSIBLE_FORCE_COLOR=1 molecule test -s monitoring_server
+
   # ===========================================================================
   # BRANCH-SPECIFIC PIPELINES
   #
@@ -527,6 +548,28 @@ pipelines:
             - cat trivy-results.txt
           artifacts:
             - trivy-results.txt
+
+      # ---------------------------------------------------------------------
+      # Trivy CVE scan: the monitoring_server images (Prometheus,
+      # Alertmanager, Grafana) — same tags as roles/monitoring_server/vars/main.yml
+      # ---------------------------------------------------------------------
+      - step:
+          name: "Trivy CVE scan: monitoring_server images"
+          image: aquasec/trivy:0.75.0
+          condition:
+            changesets:
+              includePaths:
+                - "roles/monitoring_server/**"
+                - "ci/image-digests.lock"
+          script:
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-prometheus.txt prom/prometheus:v3.15.0-distroless
+            - cat trivy-prometheus.txt
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-alertmanager.txt prom/alertmanager:v0.34.1
+            - cat trivy-alertmanager.txt
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-grafana.txt grafana/grafana:13.2.3
+            - cat trivy-grafana.txt
+          artifacts:
+            - trivy-*.txt
 
       # ---------------------------------------------------------------------
       # Ansible collections version audit
@@ -668,6 +711,19 @@ pipelines:
             - cat trivy-results.txt
           artifacts:
             - trivy-results.txt
+
+      - step:
+          name: "Trivy CVE scan: monitoring_server images"
+          image: aquasec/trivy:0.75.0
+          script:
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-prometheus.txt prom/prometheus:v3.15.0-distroless
+            - cat trivy-prometheus.txt
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-alertmanager.txt prom/alertmanager:v0.34.1
+            - cat trivy-alertmanager.txt
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-grafana.txt grafana/grafana:13.2.3
+            - cat trivy-grafana.txt
+          artifacts:
+            - trivy-*.txt
 
       - step:
           name: Ansible collections version audit

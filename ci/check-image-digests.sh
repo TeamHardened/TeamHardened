@@ -69,9 +69,13 @@
 #   lockfile has a signed image; install a pinned, checksum-verified release
 #   as described in ci/README.md .
 #
-# SCOPE: CI pipeline images only (GitHub, Bitbucket, GitLab, Forgejo, Gitea
-#   configs). Molecule test images and docs/ compose examples are out of
-#   scope; see ci/README.md for why.
+# SCOPE: CI pipeline images (GitHub, Bitbucket, GitLab, Forgejo, Gitea
+#   configs) and the images roles deploy with an exact tag, declared as
+#   `image: "<image:tag>"` lines in roles/*/vars/main.yml (the
+#   monitoring_server role deploys "<tag>@<digest>" with the digest read
+#   from this lockfile, so the lockfile is what production runs). Molecule
+#   test images and docs/ compose examples are out of scope; see
+#   ci/README.md for why.
 # =============================================================================
 set -euo pipefail
 
@@ -86,6 +90,8 @@ CI_GLOBS=(
   ".gitlab-ci.yml"
   ".forgejo/workflows/*.yml"
   ".gitea/workflows/*.yml"
+  # Role-deployed images (see SCOPE above).
+  "roles/*/vars/main.yml"
 )
 
 # An image reference: optional registry host, path components, and a tag.
