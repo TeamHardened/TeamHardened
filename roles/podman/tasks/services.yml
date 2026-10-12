@@ -127,3 +127,44 @@
   loop: "{{ podman_projects }}"
   loop_control:
     label: "{{ item.name }}"
+
+# `state: started` also accepts a unit that is "activating" — a start still
+# in progress, or a failed start waiting for its automatic retry
+# (Restart=on-failure) — so a project that cannot start would otherwise pass
+# silently (found in testing). Wait until each unit is really active.
+- name: Wait until every project is running
+  ansible.builtin.command:
+    argv: [systemctl, is-active, "podman-project-{{ item.name }}.service"]
+  register: _podman_active
+  changed_when: false
+  failed_when: false
+  until: _podman_active.stdout == 'active'
+  retries: 60
+  delay: 10
+  loop: "{{ podman_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Require every project to be running
+  ansible.builtin.assert:
+    that: item.stdout == 'active'
+    fail_msg: >-
+      podman-project-{{ item.item.name }}.service is {{ item.stdout }}, not active,
+      after 10 minutes. See: journalctl -u podman-project-{{ item.item.name }}
+    quiet: true
+  loop: "{{ _podman_active.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+# A changed WAF setting (a new site, a new upstream) is in the scheduler's
+# environment; `podman-project start` runs `compose up`, which recreates
+# exactly the containers whose configuration changed. (Image changes are the
+# update timer's job, with health checks and rollback.)
+- name: Apply changed WAF settings
+  ansible.builtin.command:
+    argv: ["{{ podman_helper }}", start, bunkerweb]
+  changed_when: true
+  when:
+    - bunkerweb_enabled | default(false) | bool
+    - bunkerweb_podman_files is defined
+    - bunkerweb_podman_files is changed

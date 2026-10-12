@@ -1,6 +1,6 @@
 # Plan: Podman as the container runtime
 
-**Status:** decided (2026-10-12): P1–P6 and P8–P9 decided, P7 deferred. Phase 0 done (results in section 8); its findings have been folded into section 4. Phase 1 done: the `podman` role, tested on all four distributions (section 7). Decisions are recorded in section 6. This plan replaces Layer B ("the web tier on a rootless Docker daemon") of [bunkerweb-rootless-plan.md](bunkerweb-rootless-plan.md) .
+**Status:** decided (2026-10-12): P1–P6 and P8–P9 decided, P7 deferred. Phase 0 done (results in section 8); its findings have been folded into section 4. Phase 1 done: the `podman` role, tested on all four distributions (section 7). Phase 2 done: BunkerWeb on Podman (section 7b). Decisions are recorded in section 6. This plan replaces Layer B ("the web tier on a rootless Docker daemon") of [bunkerweb-rootless-plan.md](bunkerweb-rootless-plan.md) .
 
 ## 1. Why
 
@@ -137,7 +137,7 @@ flowchart LR
 
   | Place | Keeps | Removed when |
   |---|---|---|
-  | Project account's storage | the IDs in its `current` and `previous` sets | right after an update passes its health check, the set that just fell out of `previous` is removed with `podman image rm` (no `--force`, so an image still used by a container is kept and logged), then `podman image prune` clears dangling layers |
+  | Project account's storage | the IDs in its `current` and `previous` sets | right after an update passes its health check, the set that just fell out of `previous` is removed with `podman image rm` by ID (no `--force`, so an image still used by a container is kept and logged). Phase 2 dropped the planned `podman image prune`: it deletes every untagged image, including a rollback target whose tag moved to a newer release; kept images are tagged `localhost/podman-host/<project>:<id>` instead |
   | Archive directories (shared and per-project) | only archives an update in progress still has to load | at the end of each update run. Archives are a hand-off area, not storage: a rollback restarts images already in the account's storage, so it never needs an archive |
   | `ct-pull`'s storage (the download cache) | every ID in any project's `current` set | by the nightly sweep below; an image another project still runs is never removed |
 
@@ -219,6 +219,25 @@ Found and fixed while testing (molecule `podman` scenario):
 - **IPv6 chain names.** UFW's IPv6 chains are `ufw6-before-*`; hooking `ufw-before-*` made `ufw reload` fail. Because a block UFW cannot load would leave the host without a firewall at the next boot, the block is now rendered to a staging file and loaded into a throwaway network namespace before it is written (`iptables-restore --test` only parses, and accepted the broken block).
 - **Failure emails** (also on Docker hosts): systemd expanded `${PROJECT}` in the notifier's `ExecStart=` before bash ran, so the subject was empty. Both notifier units now escape `$` and `%`.
 - **Exit status.** `podman-project update` now exits non-zero when any project's update fails, so the timer unit shows as failed.
+
+## 7b. Phase 2 as built: BunkerWeb on Podman (2026-10-12)
+
+The WAF runs as the podman role's internal project `bunkerweb` (account `ct-bunkerweb`), as §4.4 planned; the bunkerweb role validates `docker_projects[].waf` and renders the Compose file and secrets ([roles/bunkerweb/README.md](../../roles/bunkerweb/README.md#bunkerweb-on-podman)). Checked before building it: `docker-compose` passes `network_mode: "pasta:-T,<port>"` and `network_mode: "service:<svc>"` through Podman's Docker API (Podman 5.4, Compose 2.26), and BunkerWeb 1.6.15 runs rootless with all capabilities dropped, proxies a loopback upstream, and blocks an XSS probe.
+
+- **Sites from the inventory:** `waf: {server_names, upstream_port, settings}`; multisite settings on the scheduler, `DISABLE_DEFAULT_SERVER`, no container-engine socket anywhere.
+- **Networking:** the WAF container on `pasta` (real client addresses) with one `-T` forward per upstream; the scheduler joins its namespace, and the API listens on loopback only.
+- **Firewall:** public 80/443 (tcp, and udp for HTTP/3) redirected to 8080/8443, also for connections made on the host (nat OUTPUT, for cloudflared); each upstream's loopback port accepts only the WAF, the project and root; WAF egress is DNS + tcp/443.
+- **Images:** pinned by digest (`roles/bunkerweb/vars/main.yml` + `ci/image-digests.lock`).
+- **Not yet:** the admin UI (`bunkerweb_ui_enabled` is refused: BunkerWeb 1.6's UI needs a database shared with the scheduler).
+
+Found and fixed while testing:
+
+- **Digest-pinned images could not be handed over.** An archive saved by name records the registry digest, which no longer matches the re-encoded manifest, so `podman load` refused it. Archives are now saved by image ID, and root tags each loaded image.
+- **Cleanup could delete a rollback target.** `podman image prune` removes every untagged image, and an image whose tag moved to a newer release is untagged while it is still the rollback target. It is no longer used; images are removed by ID only, and an image with several names is untagged first (rmi by ID refuses it without `--force`, which would also remove containers).
+- **Shared network namespaces.** Podman refuses to remove a container whose network namespace another container uses, so a change to the WAF's network (a new site) made Compose fail halfway, with the WAF container already removed: the WAF was down. `podman-project` now removes the services inside a namespace (`network_mode: service:<svc>`, like the WAF's scheduler) before every start and before an update recreates their parent, and starts them again inside the new namespace. Recovering after the failure instead is not safe: Compose 2.40 leaves a half-renamed copy of the parent and starts that.
+- **Container logs for project-admins.** The project accounts are system accounts, so their containers' journald output is in the system journal, which they cannot read: `podman logs` printed nothing. A root helper, `podman-project-logs <project>`, shows one project's entries (`_UID=<account>`) with a fixed set of options and no pager, through a scoped sudo rule. (Rejected: the `systemd-journal` group, which reads every log on the host; and the `k8s-file` log driver, which takes container logs out of the journal and the central log pipeline.)
+- **A project that cannot start no longer passes converge.** `state: started` accepted a unit waiting for its automatic retry; the role now waits until every project unit is active.
+- **Archives left by an interrupted run** are replaced by a fresh save if they do not load or match, instead of failing every retry.
 
 ## 8. Phase 0 results (2026-10-12)
 

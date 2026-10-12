@@ -1302,7 +1302,10 @@
     # -------------------------------------------------------------------------
     - role: bunkerweb
       tags: [bunkerweb, waf]
-      when: bunkerweb_enabled | bool
+      # On Podman hosts the podman role runs the WAF (its own rootless
+      # project, sites from docker_projects[].waf) and calls this role's
+      # tasks/podman.yml itself; see roles/bunkerweb/README.md .
+      when: bunkerweb_enabled | bool and container_runtime == 'docker'
 
     # -------------------------------------------------------------------------
     # 23. Monitoring exporter — Prometheus node_exporter for the monitoring

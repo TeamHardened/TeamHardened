@@ -84,8 +84,11 @@ Defaults:{{ username }}    log_host
     the account's home: rootless Podman cannot run from a directory the
     account cannot enter, such as the admin's own home. #}
 
-# Podman: `sudo -u ct-<project> podman ...` (ps, logs, exec, inspect,
-# secret ...) for assigned projects, plus starting/stopping the project unit.
+# Podman: `sudo -u ct-<project> podman ...` (ps, exec, inspect, secret ...)
+# for assigned projects, starting/stopping the project unit, and
+# `sudo podman-project-logs <project>` for its container logs (they are in
+# the system journal; the helper shows that project's entries only and
+# never starts a pager).
 {% for project in docker_projects | default([]) -%}
 {%   if project.project_admins | default([]) | select('in', _pa_names) | list | length > 0 %}
 Defaults>ct-{{ project.name }}    runcwd=~
@@ -93,7 +96,7 @@ Defaults>ct-{{ project.name }}    runcwd=~
 {%   for username in project.project_admins | default([]) -%}
 {%     if username in _pa_names %}
 {{ username }}    ALL=(ct-{{ project.name }}) NOPASSWD: /usr/bin/podman
-{{ username }}    ALL=(root) NOPASSWD: /usr/bin/systemctl start podman-project-{{ project.name }}.service, /usr/bin/systemctl stop podman-project-{{ project.name }}.service, /usr/bin/systemctl restart podman-project-{{ project.name }}.service
+{{ username }}    ALL=(root) NOPASSWD: /usr/bin/systemctl start podman-project-{{ project.name }}.service, /usr/bin/systemctl stop podman-project-{{ project.name }}.service, /usr/bin/systemctl restart podman-project-{{ project.name }}.service, /usr/local/sbin/podman-project-logs {{ project.name }}, /usr/local/sbin/podman-project-logs {{ project.name }} *
 {%     endif -%}
 {%   endfor -%}
 {% endfor -%}

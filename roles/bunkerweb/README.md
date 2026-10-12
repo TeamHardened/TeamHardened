@@ -2,6 +2,50 @@
 
 Deploys [BunkerWeb 🡽](https://www.bunkerweb.io/) — an NGINX-based Web Application Firewall — as a Docker Compose stack. Provides OWASP ModSecurity Core Rule Set protection, automatic Let's Encrypt TLS, DDoS mitigation, bot filtering, and an optional CrowdSec integration.
 
+On a Podman host (`container_runtime: podman`) it runs differently: see [BunkerWeb on Podman](#bunkerweb-on-podman). The rest of this README describes Docker hosts unless a section says otherwise.
+
+## BunkerWeb on Podman
+
+With `container_runtime: podman`, the [podman role](../podman/README.md) runs BunkerWeb as one more rootless project, under its own unprivileged account `ct-bunkerweb`, and this role only validates the WAF configuration and renders it (`tasks/podman.yml`). The design is in [docs/design/podman-plan.md](../../docs/design/podman-plan.md) (§4.4).
+
+**Sites come from the inventory, not from container labels.** Each protected project gets a `waf:` section in its `docker_projects` entry, and publishes its service on loopback only:
+
+```yaml
+docker_projects:
+  - name: shop
+    repo: "https://github.com/your-org/shop.git"
+    waf:
+      server_names: [shop.example.com, www.shop.example.com]
+      upstream_port: 20001          # the compose file publishes "127.0.0.1:20001:<container port>"
+      settings:                     # optional: BunkerWeb settings for this site only
+        USE_ANTIBOT: "no"
+```
+
+**Why no autodiscovery:**
+
+- **No API access in the WAF.** BunkerWeb's autoconf watches one container API, and on a Podman host every project has its own. Generating the configuration instead means no WAF container holds a container-engine socket, so the env-var secrets of other projects cannot be read through it either.
+- **No hostname hijacking.** With labels, any project's repository could claim another project's host name. Here, host names are set in the inventory, which only superusers edit, and each name may belong to one site only.
+
+**What protects each site:**
+
+| Layer | What it does |
+|---|---|
+| Firewall redirect | Public 80/tcp, 443/tcp and 443/udp go to the WAF's 8080/8443 (the account cannot bind ports below 1024). Port 8080 itself is closed from outside. Connections from the host itself to `localhost:80`/`443` (cloudflared, health checks) are redirected too |
+| `pasta` networking | The WAF sees the **real client address**, so rate limits, bad-behaviour bans and logs work. (A Compose bridge network would show every client as one gateway address.) |
+| Upstream guard | Each project's upstream port on `127.0.0.1` accepts connections only from `ct-bunkerweb`, the project's own account and root. Every other account, including every other project, is refused, so nothing on the host can reach a project around the WAF |
+| Settings | Every site gets the global `bunkerweb_*` WAF settings below (ModSecurity CRS, bad behaviour, rate limits, …), `DISABLE_DEFAULT_SERVER: yes` (requests for any other host name are refused), and its own `waf.settings` |
+| Egress | `ct-bunkerweb` may reach DNS and tcp/443 only: Let's Encrypt, rule-set and blocklist updates, CrowdSec |
+| Images | Pinned by digest in `vars/main.yml` + `ci/image-digests.lock`, pulled by `ct-pull`, ID-checked, and updated with rollback by the podman role |
+
+The scheduler holds every setting and shares the WAF container's network namespace, so BunkerWeb's internal API only listens on loopback. Settings and secrets are in `/etc/podman-host/bunkerweb/` (`compose.yml`, `bw.env`), owned by root and readable by `ct-bunkerweb` only.
+
+**Differences from Docker hosts:**
+
+- `bunkerweb_server_names` is ignored; the sites are the `waf:` sections.
+- **Not supported yet:** `bunkerweb_ui_enabled`. BunkerWeb 1.6's UI needs a database shared with the scheduler, and the role refuses to run with it until that is built.
+- `bunkerweb_version`, `bunkerweb_auto_update_*` and `bunkerweb_log_to_volume` do not apply. Versions are pinned in `vars/main.yml` and updated by the podman role's update timer, and logs go to the journal (`sudo journalctl CONTAINER_NAME=bunkerweb-bunkerweb-1`).
+- **Behind a Cloudflare Tunnel,** point the tunnel at `http://localhost:80` as before; the local redirect delivers it to the WAF, which trusts `CF-Connecting-IP` only from loopback and the host's own addresses.
+
 ## Security threats addressed
 
 | Threat | Mitigation |

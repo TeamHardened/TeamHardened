@@ -52,7 +52,7 @@ flowchart LR
 
 | Place | Keeps | Removed |
 |---|---|---|
-| Project account | running set + previous set(s) | right after a successful update: the set that fell out of "previous", then dangling layers |
+| Project account | running set + previous set(s), each tagged `localhost/podman-host/<project>:<id>` | right after a successful update: the set that fell out of "previous", by image ID. Never `podman image prune`: an image whose tag moved to a newer release is still the rollback target |
 | Archive directories | nothing between runs | at the end of every update run: archives are a hand-off area; a rollback restarts images already in the account |
 | `ct-pull` cache | every image some project runs | at the end of every update run, and daily (`podman-images-gc.timer`) |
 
@@ -63,8 +63,17 @@ With one generation, update N+1 removes N−1's images; N stays the rollback tar
 The role adds a block to `/etc/ufw/before.rules` and `before6.rules`, and installs `/etc/ufw/before.init`:
 
 - **Per-account egress chains**, hooked in **first** in UFW's output chain, so a host-wide egress allowance (`firewall_egress_allow`) can never open anything for a project account. Blocked attempts are logged with the prefix `[UFW PODMAN EGRESS BLOCK]`. This applies whatever `egress_filtering_enabled` says. `egress_ports: [{port: any}]` lifts the restriction for one project.
-- **Ports below 1024.** An unprivileged account cannot bind them, so each `public_ports` entry below 1024 is redirected to port + `podman_low_port_offset` (8000): 443 → 8443. The project publishes `"8443:443"` instead of `"443:443"`. The redirect target is accepted **only** for redirected traffic (`--ctstate DNAT --ctorigdstport 443`): a connection sent straight to 8443 is dropped. The redirect keeps the client's IP address, but a container on a Compose network (the default) sees Podman's gateway address instead, because rootless bridge networks forward published ports through a user-space proxy. Only a container using Podman's `pasta` networking sees the real client address; the WAF in phase 2 of the plan will use that. `before.init` adds the redirect jump when UFW starts and removes it when UFW stops; UFW does not flush the built-in nat chain, so a jump written in `before.rules` would be duplicated on every reload.
+- **Ports below 1024.** An unprivileged account cannot bind them, so each `public_ports` entry below 1024 is redirected to port + `podman_low_port_offset` (8000): 443 → 8443. The project publishes `"8443:443"` instead of `"443:443"`. The redirect target is accepted **only** for redirected traffic (`--ctstate DNAT --ctorigdstport 443`): a connection sent straight to 8443 is dropped. The redirect keeps the client's IP address, but a container on a Compose network (the default) sees Podman's gateway address instead, because rootless bridge networks forward published ports through a user-space proxy. Only a container using Podman's `pasta` networking sees the real client address; the [WAF](#the-bunkerweb-waf) uses it. Connections made on the host itself to a redirected port (`curl http://localhost/`, cloudflared) are redirected too. `before.init` adds the redirect jumps (nat PREROUTING and OUTPUT) when UFW starts and removes them when UFW stops; UFW does not flush built-in nat chains, so a jump written in `before.rules` would be duplicated on every reload.
 - **Published ports are not opened automatically** (unlike the docker role). List them in `public_ports` or `peer_ports`; the firewall role opens them as normal INPUT rules.
+
+- **WAF upstream guard.** A project behind the WAF publishes its upstream on `127.0.0.1`, which every local account could otherwise reach. Only `ct-bunkerweb`, the project's own account and root may connect to it; everyone else is refused (`WAF upstream of <project>: WAF only`).
+- **The block is tested before UFW sees it.** It is rendered to `/etc/podman-host/ufw-block-v4.rules` / `-v6.rules` and loaded into a throwaway network namespace first (`/usr/local/sbin/podman-ufw-validate`). A block UFW cannot load would leave the host without a firewall at the next boot.
+
+## The BunkerWeb WAF
+
+With `bunkerweb_enabled: true`, the WAF runs as the internal project `bunkerweb` under the account `ct-bunkerweb`, with the same image hand-off, updates and rollback as every project. Public 80/443 belong to it, and projects join it with a `waf:` section in their `docker_projects` entry instead of publishing ports themselves. Its settings, why there is no autodiscovery, and what protects each site are described in [roles/bunkerweb/README.md](../bunkerweb/README.md#bunkerweb-on-podman).
+
+`podman-project` keeps the WAF's scheduler working when the WAF container is recreated (an image update, or a new site changing its network). The scheduler shares the WAF container's network namespace (`network_mode: service:bunkerweb`), and Podman refuses to remove a container whose namespace another one uses. So the services inside a namespace are removed first and started again in the new one. Without this, Compose failed halfway and left the WAF down. Any project can use that Compose pattern.
 
 ## Writing Compose files for a Podman host
 
@@ -83,7 +92,7 @@ Other differences:
 - **Keep secrets out of the repository.** The project directory is closed to other accounts (mode 2770), but files inside keep `o=rX`, because non-root users inside a rootless container read bind-mounted files through those bits. Prefer `podman secret` (a project-admin can create them with `sudo -u ct-<project> podman secret create …`) or named volumes over secrets in `.env` files.
 - **Mounting the whole project directory** (`./:/app`) into a container that runs as a non-root user fails: that user cannot enter the directory (mode 2770). Mount a subdirectory instead.
 - **Short image names mean Docker Hub,** as with Docker: `nginx:1.27` is `docker.io/library/nginx:1.27`. Podman is configured with Docker Hub as its only search registry, so a short name can never resolve to a look-alike image on another registry.
-- **Container logs go to the journal:** `sudo journalctl -t <container-name>` or `sudo -u ct-<project> podman logs <container>`.
+- **Container logs go to the journal** (rotated by journald and forwarded by the logging role). Because the project accounts are system accounts, their entries are in the system journal, which they cannot read, so `podman logs` shows nothing. Use `sudo podman-project-logs <project> [-c <container>]`: it shows only that project's entries, accepts a fixed set of options and never starts a pager (a pager run as root can open a root shell).
 - **`build_network: false`** on a `docker_projects` entry runs its `RUN` steps with no network. Base images are still pulled by the builder.
 
 ## Project-admins
@@ -91,8 +100,9 @@ Other differences:
 A project-admin assigned to a project (`docker_projects[].project_admins`) gets, on a Podman host:
 
 ```text
-sudo -u ct-<project> podman ps | logs | exec | inspect | secret … # full Podman control of THAT account
+sudo -u ct-<project> podman ps | exec | inspect | secret …  # full Podman control of THAT account
 sudo systemctl start|stop|restart podman-project-<project>.service
+sudo podman-project-logs <project> [-n LINES] [-f] [-c CONTAINER] [-s SINCE]  # its container logs
 ```
 
 They become that project's account, which can reach that project's containers, images, volumes and secrets, and nothing else. They cannot run commands other than `podman` as the account, cannot reach other projects, and cannot gain root. Compose file changes still go through git, reviewed by a superuser.
@@ -129,7 +139,8 @@ On Podman 5.4 (Debian 13, Leap 16), Podman's own `auto-update` rollback leaves a
 
 From [docs/design/podman-plan.md](../../docs/design/podman-plan.md):
 
-- **BunkerWeb** and the **monitoring server** still need Docker (phases 2 and 3); the role refuses to run on a host that enables them.
+- The **monitoring server** still needs Docker (phase 3); the role refuses to run on a host in `[monitoring_server]` with `monitoring_enabled`.
+- **BunkerWeb's admin UI** (`bunkerweb_ui_enabled`) is not supported on Podman hosts yet.
 - **Migrating an existing Docker host** is manual. Stop each project, copy its volumes (`docker run --rm -v vol:/v -v $PWD:/b busybox tar cf /b/vol.tar -C /v .`), switch `container_runtime`, run the playbook, then restore each volume as the project account (`sudo -u ct-<project> podman volume import <volume> vol.tar`). Remove Docker afterwards; the role warns while `docker.service` is still running.
 - `auditd`, `sbom_scan`, `backup` and `crowdsec` do not yet have Podman-specific integrations (phase 3).
 

@@ -51,6 +51,17 @@
         {%- endfor -%}
       {%- endfor -%}
       {{ out | unique }}
+    podman_fw_upstreams: >-
+      {%- set out = [] -%}
+      {%- for p in podman_projects -%}
+        {%- for u in p.waf_upstreams | default([]) -%}
+          {%- set _ = out.append({'port': u.upstream_port | int,
+                                  'waf_uid': ansible_facts.getent_passwd[p.account][1],
+                                  'project_uid': ansible_facts.getent_passwd['ct-' ~ u.project][1],
+                                  'project': u.project}) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
 
 - name: Deploy the UFW block validator
   ansible.builtin.copy:
@@ -75,6 +86,7 @@
   vars:
     ufw_podman_family: "{{ item }}"
     ufw_podman_redirects: "{{ podman_fw_redirects }}"
+    ufw_podman_upstreams: "{{ podman_fw_upstreams }}"
     ufw_podman_accounts: "{{ podman_fw_accounts }}"
   loop: ["4", "6"]
 
@@ -87,6 +99,7 @@
       {{ lookup('ansible.builtin.template', 'ufw-podman-before.rules.j2',
                 template_vars={'ufw_podman_family': item.family,
                                'ufw_podman_redirects': podman_fw_redirects,
+                               'ufw_podman_upstreams': podman_fw_upstreams,
                                'ufw_podman_accounts': podman_fw_accounts}) }}
     owner: root
     group: root

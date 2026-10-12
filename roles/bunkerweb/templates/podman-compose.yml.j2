@@ -1,0 +1,145 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: bunkerweb | Template: podman-compose.yml.j2
+# Deployed to: {{ bunkerweb_podman_dir }}/compose.yml (root:{{ bunkerweb_podman_account }} 0640)
+#
+# BunkerWeb on a Podman host (container_runtime: podman). Run by the podman
+# role as the internal project "bunkerweb", rootless, as the unprivileged
+# account {{ bunkerweb_podman_account }}: images are pulled by ct-pull and
+# ID-checked, updates roll back on failed health checks (podman-project).
+#
+# NO AUTODISCOVERY: every site comes from docker_projects[].waf in the
+# inventory, so no container needs access to a container-engine API, and a
+# project cannot claim another project's host name through its own labels.
+#
+# Sites ({{ bunkerweb_sites | length }}):
+{% for s in bunkerweb_sites %}
+#   {{ s.server_names | join(' ') }} → project {{ s.project }} on 127.0.0.1:{{ s.upstream_port }}
+{% endfor %}
+
+x-bunkerweb-api: &bunkerweb-api
+  # The scheduler pushes configuration to BunkerWeb's API. Both share one
+  # network namespace (network_mode: service:bunkerweb below), so the API
+  # only needs to answer on loopback, and only loopback is trusted.
+  API_LISTEN_IP: "127.0.0.1"
+  API_WHITELIST_IP: "127.0.0.0/8"
+
+services:
+
+  # ===========================================================================
+  # bunkerweb — the WAF / reverse proxy (UID 101 inside, an unprivileged
+  # subordinate UID of {{ bunkerweb_podman_account }} on the host).
+  # ===========================================================================
+  bunkerweb:
+    image: "{{ bunkerweb_image_refs.bunkerweb }}"
+    # pasta networking: published ports keep the REAL client address (rate
+    # limits, bad-behaviour bans and logs need it; Compose bridge networks
+    # replace it with a gateway address). Each -T forwards the container's
+    # 127.0.0.1:<port> to the HOST's 127.0.0.1:<port> — one per protected
+    # project's upstream. The connection then belongs to this account, which
+    # is what the podman role's firewall lets through to the upstream.
+    network_mode: "{{ bunkerweb_podman_network }}"
+    ports:
+      # Public 80/443 are redirected to these by the firewall (an
+      # unprivileged account cannot bind ports below 1024).
+      - "{{ bunkerweb_podman_http_port }}:8080/tcp"
+      - "{{ bunkerweb_podman_https_port }}:8443/tcp"
+      - "{{ bunkerweb_podman_https_port }}:8443/udp" # HTTP/3 (QUIC)
+    environment:
+      <<: *bunkerweb-api
+    cap_drop: [ALL]
+    restart: unless-stopped
+
+  # ===========================================================================
+  # bw-scheduler — holds every setting, generates the NGINX configuration,
+  # pushes it to bunkerweb, renews Let's Encrypt certificates and updates
+  # the rule sets. It needs no container-engine socket.
+  # ===========================================================================
+  bw-scheduler:
+    image: "{{ bunkerweb_image_refs.scheduler }}"
+    network_mode: "service:bunkerweb"
+    depends_on: [bunkerweb]
+    env_file:
+      # Secrets (Let's Encrypt contact, CrowdSec key): root:{{ bunkerweb_podman_account }} 0640.
+      - bw.env
+    environment:
+      <<: *bunkerweb-api
+      BUNKERWEB_INSTANCES: "127.0.0.1"
+
+      # --- Sites --------------------------------------------------------------
+      # MULTISITE: each protected project is its own site with its own
+      # settings; settings prefixed with a site's first host name apply to
+      # that site only.
+      MULTISITE: "yes"
+      SERVER_NAME: "{{ bunkerweb_sites | map(attribute='server_names') | map('first') | join(' ') }}"
+      # Requests for any other host name are refused instead of answered by
+      # a default site: a scanner probing by IP address learns nothing.
+      DISABLE_DEFAULT_SERVER: "yes"
+{% for s in bunkerweb_sites %}
+{%   set id = s.server_names | first %}
+
+      # {{ s.project }}
+      {{ id }}_SERVER_NAME: "{{ s.server_names | join(' ') }}"
+      {{ id }}_USE_REVERSE_PROXY: "yes"
+      {{ id }}_REVERSE_PROXY_HOST: "http://127.0.0.1:{{ s.upstream_port }}"
+      {{ id }}_REVERSE_PROXY_URL: "/"
+{%   for k, v in (s.settings | default({})).items() %}
+      {{ id }}_{{ k }}: {{ v | string | to_json }}
+{%   endfor %}
+{% endfor %}
+
+      # --- TLS / Let's Encrypt ---------------------------------------------------
+      # Certificates via ACME HTTP-01: public port 80 must reach this host.
+      AUTO_LETS_ENCRYPT: "{{ bunkerweb_auto_lets_encrypt | ternary('yes', 'no') }}"
+
+      # --- ModSecurity + OWASP Core Rule Set -------------------------------------
+      # Inspects every request for SQL injection, XSS, command injection,
+      # path traversal and the rest of the OWASP Top 10.
+      USE_MODSECURITY: "{{ bunkerweb_use_modsecurity | ternary('yes', 'no') }}"
+      USE_MODSECURITY_CRS: "{{ bunkerweb_use_modsecurity_crs | ternary('yes', 'no') }}"
+      # 1: broad coverage, few false positives. Test 2-4 before raising.
+      MODSECURITY_CRS_PARANOIA_LEVEL: "{{ bunkerweb_crs_paranoia_level }}"
+
+      # --- Bad behaviour auto-ban -----------------------------------------------
+      # Temporarily bans IPs that produce too many errors (scanners,
+      # brute-force tools).
+      USE_BAD_BEHAVIOR: "{{ bunkerweb_use_bad_behavior | ternary('yes', 'no') }}"
+      BAD_BEHAVIOR_THRESHOLD: "{{ bunkerweb_bad_behavior_threshold }}"
+
+      # --- Bots, rate limits, request limits --------------------------------------
+      # Antibot: JavaScript challenge for bot-like clients (disable per site
+      # with waf.settings: {USE_ANTIBOT: "no"} for APIs).
+      USE_ANTIBOT: "{{ bunkerweb_use_antibot | ternary('javascript', 'no') }}"
+      USE_LIMIT_REQ: "{{ bunkerweb_use_limit_req | ternary('yes', 'no') }}"
+      LIMIT_REQ_RATE: "{{ bunkerweb_limit_req_rate }}"
+      ALLOWED_METHODS: "{{ bunkerweb_allowed_methods }}"
+      MAX_CLIENT_SIZE: "{{ bunkerweb_max_client_size }}"
+      USE_GZIP: "{{ bunkerweb_use_gzip | ternary('yes', 'no') }}"
+{% if bunkerweb_blacklist_countries | length > 0 %}
+      # Block whole countries (ISO 3166-1 alpha-2). CDN edges and corporate
+      # VPNs can appear to come from a blocked country.
+      BLACKLIST_COUNTRY: "{{ bunkerweb_blacklist_countries | join(' ') }}"
+{% endif %}
+{% if bunkerweb_use_crowdsec | bool %}
+      # CrowdSec community threat feed (API key in bw.env).
+      USE_CROWDSEC: "yes"
+{% endif %}
+{% if cloudflared_enabled | default(false) | bool %}
+
+      # --- Cloudflare Tunnel -----------------------------------------------------
+      # cloudflared connects from this host. pasta shows such a connection as
+      # coming from loopback or the host's own address, so those are the
+      # only sources whose CF-Connecting-IP header (the real client, set by
+      # Cloudflare's edge) is believed.
+      USE_REAL_IP: "yes"
+      REAL_IP_FROM: "127.0.0.1 {{ ansible_facts.all_ipv4_addresses | join(' ') }}"
+      REAL_IP_HEADER: "CF-Connecting-IP"
+{% endif %}
+    volumes:
+      # Certificates, rule-set updates and BunkerWeb's internal database.
+      # A named volume in {{ bunkerweb_podman_account }}'s private home.
+      - bw-storage:/data
+    cap_drop: [ALL]
+    restart: unless-stopped
+
+volumes:
+  bw-storage: {}

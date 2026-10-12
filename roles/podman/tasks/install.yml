@@ -117,13 +117,21 @@
     group: root
     mode: "0644"
 
-- name: Deploy the podman-project helper
+- name: Deploy the podman-project helpers
   ansible.builtin.copy:
-    src: podman-project.py
-    dest: "{{ podman_helper }}"
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
     owner: root
     group: root
     mode: "0750"
+  loop:
+    - { src: podman-project.py, dest: "{{ podman_helper }}" }
+    # Container logs for project-admins (scoped sudo, users role): the
+    # accounts' container output is in the system journal, which they
+    # cannot read — this shows one project's entries only.
+    - { src: podman-project-logs.py, dest: /usr/local/sbin/podman-project-logs }
+  loop_control:
+    label: "{{ item.dest }}"
 
 # The cgroup delegation drop-in must be loaded before accounts.yml starts
 # (or restarts) any user manager.

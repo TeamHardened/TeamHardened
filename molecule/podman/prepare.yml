@@ -73,8 +73,8 @@
           [[registry.mirror]]
           location = "mirror.gcr.io"
 
-    # webtest: web    — busybox httpd on 8080, published 8443 (the redirect
-    #                   target of public port 443) and 127.0.0.1:20001
+    # webtest: web    — busybox httpd on 8080, published on 127.0.0.1:20001
+    #                   only: it is reached from outside through the WAF
     #          app    — built from ./app (a `build:` service → builder account)
     #          probe  — idle container used to test egress from the project
     # second:  probe  — a second project with no egress at all
@@ -98,7 +98,8 @@
                 image: docker.io/library/busybox:1.37
                 command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
                 ports:
-                  - "8443:8080"
+                  # The WAF's upstream: loopback only (the role refuses
+                  # anything else for a project with a waf: section).
                   - "127.0.0.1:20001:8080"
                 volumes:
                   - ./www:/www:ro

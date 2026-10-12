@@ -3,8 +3,9 @@
 # after it removes them (stop).
 # Managed by Ansible (podman role) — do not edit manually.
 #
-# Hooks the podman role's redirect chain (ufw-podman-redirect, filled from
-# before.rules / before6.rules) into the built-in nat PREROUTING chain.
+# Hooks the podman role's redirect chains (ufw-podman-redirect and
+# ufw-podman-redirect-local, filled from before.rules / before6.rules) into
+# the built-in nat PREROUTING and OUTPUT chains.
 # UFW never flushes built-in nat chains, so the jump cannot live in
 # before.rules: it would be added again on every `ufw reload`. Here it is
 # added only if missing, and removed when UFW stops — so the redirect exists
@@ -15,12 +16,19 @@ hook() { # $1 = iptables | ip6tables
     "$1" -t nat -N ufw-podman-redirect 2>/dev/null || true
     "$1" -t nat -C PREROUTING -j ufw-podman-redirect 2>/dev/null \
         || "$1" -t nat -I PREROUTING 1 -j ufw-podman-redirect
+    # Connections made on this host to its own public ports (OUTPUT).
+    "$1" -t nat -N ufw-podman-redirect-local 2>/dev/null || true
+    "$1" -t nat -C OUTPUT -j ufw-podman-redirect-local 2>/dev/null \
+        || "$1" -t nat -I OUTPUT 1 -j ufw-podman-redirect-local
 }
 
 unhook() {
     while "$1" -t nat -D PREROUTING -j ufw-podman-redirect 2>/dev/null; do :; done
-    "$1" -t nat -F ufw-podman-redirect 2>/dev/null || true
-    "$1" -t nat -X ufw-podman-redirect 2>/dev/null || true
+    while "$1" -t nat -D OUTPUT -j ufw-podman-redirect-local 2>/dev/null; do :; done
+    for c in ufw-podman-redirect ufw-podman-redirect-local; do
+        "$1" -t nat -F "$c" 2>/dev/null || true
+        "$1" -t nat -X "$c" 2>/dev/null || true
+    done
 }
 
 case "$1" in

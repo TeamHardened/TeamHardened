@@ -230,6 +230,9 @@
   # Falco's container plugin reads it for container metadata. ct-pull and
   # builders run no containers and get no socket.
 
+# Internal projects (the WAF) are left out: their directory is rendered by
+# Ansible, root:<account> 0750, and needs no ACL.
+#
 # Each project account reads ITS OWN project directory (Compose file, .env,
 # build contexts) and nothing else. The directory stays root-owned, so the
 # account cannot change the Compose file it runs.
@@ -250,7 +253,7 @@
     state: present
   loop: >-
     {%- set out = [] -%}
-    {%- for p in podman_projects -%}
+    {%- for p in podman_projects | selectattr('dir', 'equalto', '') -%}
       {%- for acct in [p.account] + ([p.build_account] if p.build_account else []) -%}
         {%- set _ = out.append([p, acct]) -%}
       {%- endfor -%}
@@ -274,6 +277,6 @@
     permissions: rx
     default: true
     state: present
-  loop: "{{ podman_projects }}"
+  loop: "{{ podman_projects | selectattr('dir', 'equalto', '') | list }}"
   loop_control:
     label: "{{ item.name }}"

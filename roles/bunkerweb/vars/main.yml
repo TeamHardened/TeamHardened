@@ -1,0 +1,36 @@
+---
+# =============================================================================
+# Internal constants for the bunkerweb role (not user configuration — the
+# user-facing settings are bunkerweb_* in group_vars/all/).
+# =============================================================================
+
+# --- Container images on Podman hosts (container_runtime: podman) -------------
+#
+# Exact release tags, each ALSO pinned to the sha256 digest recorded in
+# ci/image-digests.lock: the role deploys "<tag>@<digest>", so a tag the
+# publisher's registry account republishes with different content is never
+# pulled, and the hourly update never asks the registry about them again
+# (podman-project skips digest-pinned images it already has). An upgrade is
+# a reviewed change: bump the tags here, run
+# `ci/check-image-digests.sh update <image:tag>` for each, review, and commit
+# both files together. The CI "Trivy CVE scan" jobs scan the same tags.
+#
+# (Docker hosts still use bunkerweb_version from advanced.yml and the
+# bunkerweb-update timer — see README.md.)
+bunkerweb_podman_images:
+  bunkerweb:
+    image: "bunkerity/bunkerweb:1.6.15"
+  scheduler:
+    image: "bunkerity/bunkerweb-scheduler:1.6.15"
+
+bunkerweb_image_lockfile: "{{ role_path }}/../../ci/image-digests.lock"
+
+# Where the podman role's internal WAF project lives. Root-owned and readable
+# by the ct-bunkerweb account only: it holds the WAF settings and secrets.
+bunkerweb_podman_dir: /etc/podman-host/bunkerweb
+bunkerweb_podman_account: ct-bunkerweb
+
+# Ports inside the BunkerWeb container; the podman role redirects public
+# 80/443 to these (podman_low_port_offset 8000).
+bunkerweb_podman_http_port: 8080
+bunkerweb_podman_https_port: 8443

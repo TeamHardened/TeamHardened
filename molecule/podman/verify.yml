@@ -54,7 +54,7 @@
       ansible.builtin.shell: |
         python3 - <<'EOF'
         import pwd, os
-        accts = ["ct-pull", "ct-webtest", "ct-build-webtest", "ct-second"]
+        accts = ["ct-pull", "ct-webtest", "ct-build-webtest", "ct-second", "ct-bunkerweb"]
         def ranges(p):
             return {l.split(":")[0]: (int(l.split(":")[1]), int(l.split(":")[2]))
                     for l in open(p) if l.count(":") == 2}
@@ -166,32 +166,82 @@
           - "'root-4444=open' in egress.stdout"          # the host itself: unrestricted here
         fail_msg: "{{ egress.stdout }}"
 
-    # ---- inbound: 443 -> 8443 ---------------------------------------------------
-    - name: Connect to the peer's public port 443 and its redirect target 8443
+    # ---- inbound: public 80 -> WAF (8080) -> webtest on 127.0.0.1:20001 ------
+    # BunkerWeb generates its configuration after it starts; wait until it
+    # serves the site (from the peer, i.e. through the redirect).
+    - name: Wait until the peer's WAF serves webtest
+      ansible.builtin.uri:
+        url: "http://{{ peer_ip }}:80/"
+        headers:
+          Host: webtest.molecule.test
+        return_content: true
+      register: waf_ready
+      until: "'webtest-ok' in (waf_ready.content | default(''))"
+      retries: 60
+      delay: 5
+
+    - name: Connect to the peer through and around the WAF
       ansible.builtin.shell: |
-        printf 'via-443: %s\n' "$(curl -s -m 5 http://{{ peer_ip }}:443/ || echo FAIL)"
-        printf 'direct-8443: %s\n' "$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://{{ peer_ip }}:8443/ || true)"
-        printf 'loopback-20001-remote: %s\n' "$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://{{ peer_ip }}:20001/ || true)"
-        printf 'local-20001: %s\n' "$(curl -s -m 5 http://127.0.0.1:20001/ || echo FAIL)"
+        c() { curl -s -m 5 -o /dev/null -w '%{http_code}' "$@" || true; }
+        printf 'via-80: %s\n' "$(curl -s -m 5 -H 'Host: webtest.molecule.test' http://{{ peer_ip }}:80/ || echo FAIL)"
+        printf 'xss: %s\n' "$(c -H 'Host: webtest.molecule.test' 'http://{{ peer_ip }}:80/?q=<script>alert(1)</script>')"
+        printf 'unknown-host: %s\n' "$(c -H 'Host: elsewhere.example' http://{{ peer_ip }}:80/)"
+        printf 'direct-8080: %s\n' "$(c -H 'Host: webtest.molecule.test' http://{{ peer_ip }}:8080/)"
+        printf 'upstream-20001-remote: %s\n' "$(c http://{{ peer_ip }}:20001/)"
       register: inbound
       changed_when: false
 
-    - name: Assert 443 reaches the project, 8443 only through the redirect
+    - name: Assert the project is reachable from outside only through the WAF
       ansible.builtin.assert:
         that:
-          - "'via-443: webtest-ok' in inbound.stdout"
-          - "'direct-8443: 000' in inbound.stdout"
-          - "'loopback-20001-remote: 000' in inbound.stdout"
-          - "'local-20001: webtest-ok' in inbound.stdout"
+          - "'via-80: webtest-ok' in inbound.stdout"
+          - "'xss: 403' in inbound.stdout"                  # ModSecurity CRS
+          - "'unknown-host: 200' not in inbound.stdout"     # DISABLE_DEFAULT_SERVER
+          - "'direct-8080: 000' in inbound.stdout"          # only redirected traffic
+          - "'upstream-20001-remote: 000' in inbound.stdout"
         fail_msg: "{{ inbound.stdout }}"
+
+    - name: Check what the WAF saw and what reaches the upstream locally
+      ansible.builtin.shell: |
+        printf 'local-80: %s\n' "$(curl -s -m 5 -H 'Host: webtest.molecule.test' http://127.0.0.1:80/ || echo FAIL)"
+        u() { if runuser -u "$1" -- curl -s -m 5 -o /dev/null http://127.0.0.1:20001/ 2>/dev/null; then echo "$1=open"; else echo "$1=refused"; fi; }
+        u ct-second; u ct-pull; u nobody; u ct-webtest
+        printf 'root-20001: %s\n' "$(curl -s -m 5 http://127.0.0.1:20001/ || echo FAIL)"
+        printf 'waf-egress-4443: %s\n' "$(molecule-as ct-bunkerweb curl -s -m 5 -o /dev/null -w '%{http_code}' http://{{ peer_ip }}:4443/ || true)"
+      register: waf
+      changed_when: false
+
+    # This host was the client of the PEER's WAF above, so the peer's WAF
+    # log must show this host's address — not a gateway or loopback address.
+    - name: Read the peer's WAF log for this host's address
+      ansible.builtin.shell: |
+        /usr/local/sbin/podman-project-logs bunkerweb -n 2000 -c bunkerweb-bunkerweb-1 | grep -c '{{ ansible_facts.default_ipv4.address }}' || true
+      delegate_to: "{{ peer }}"
+      register: client_ip
+      changed_when: false
+
+    - name: Assert the WAF keeps client addresses and guards the upstream
+      ansible.builtin.assert:
+        that:
+          - client_ip.stdout | trim | int > 0                 # pasta keeps the client address
+          - "'local-80: webtest-ok' in waf.stdout"          # host processes reach the WAF too
+          - "'ct-second=refused' in waf.stdout"             # other projects cannot bypass it
+          - "'ct-pull=refused' in waf.stdout"
+          - "'nobody=refused' in waf.stdout"
+          - "'ct-webtest=open' in waf.stdout"               # the project itself (health checks)
+          - "'root-20001: webtest-ok' in waf.stdout"
+          - "'waf-egress-4443: 000' in waf.stdout"          # WAF egress: DNS + 443 only
+        fail_msg: "{{ waf.stdout }} / client address lines in the peer's WAF log: {{ client_ip.stdout }}"
 
     # ---- UFW hooks survive reloads, follow enable/disable ----------------------
     - name: Reload and toggle UFW, counting the Podman hooks
       ansible.builtin.shell: |
         c() { "$1" -S "$2" 2>/dev/null | grep -c -- "-j $3"; }
-        n() { printf '%s nat=%s/%s in=%s/%s out=%s/%s\n' "$1" \
-          "$(iptables -t nat -S PREROUTING | grep -c -- '-j ufw-podman-redirect')" \
-          "$(ip6tables -t nat -S PREROUTING | grep -c -- '-j ufw-podman-redirect')" \
+        n() { printf '%s nat=%s/%s local=%s/%s in=%s/%s out=%s/%s\n' "$1" \
+          "$(iptables -t nat -S PREROUTING | grep -c -- '-j ufw-podman-redirect$')" \
+          "$(ip6tables -t nat -S PREROUTING | grep -c -- '-j ufw-podman-redirect$')" \
+          "$(iptables -t nat -S OUTPUT | grep -c -- '-j ufw-podman-redirect-local')" \
+          "$(ip6tables -t nat -S OUTPUT | grep -c -- '-j ufw-podman-redirect-local')" \
           "$(c iptables ufw-before-input ufw-podman-input)" "$(c ip6tables ufw6-before-input ufw-podman-input)" \
           "$(c iptables ufw-before-output ufw-podman-output)" "$(c ip6tables ufw6-before-output ufw-podman-output)"; }
         n start; ufw reload >/dev/null; ufw reload >/dev/null; n reloaded
@@ -205,11 +255,11 @@
     - name: Assert exactly one hook each while UFW is on, none while off
       ansible.builtin.assert:
         that:
-          - "'start nat=1/1 in=1/1 out=1/1' in hooks.stdout"
-          - "'reloaded nat=1/1 in=1/1 out=1/1' in hooks.stdout"
-          - "'restarted nat=1/1 in=1/1 out=1/1' in hooks.stdout"
-          - "'disabled nat=0/0 in=0/0 out=0/0' in hooks.stdout"
-          - "'enabled nat=1/1 in=1/1 out=1/1' in hooks.stdout"
+          - "'start nat=1/1 local=1/1 in=1/1 out=1/1' in hooks.stdout"
+          - "'reloaded nat=1/1 local=1/1 in=1/1 out=1/1' in hooks.stdout"
+          - "'restarted nat=1/1 local=1/1 in=1/1 out=1/1' in hooks.stdout"
+          - "'disabled nat=0/0 local=0/0 in=0/0 out=0/0' in hooks.stdout"
+          - "'enabled nat=1/1 local=1/1 in=1/1 out=1/1' in hooks.stdout"
           - "'first-in-output: -A ufw-before-output -j ufw-podman-output' in hooks.stdout"
         fail_msg: "{{ hooks.stdout }}"
 
@@ -248,6 +298,9 @@
         printf 'shell-as-account: %s\n' "$(s -u ct-webtest /bin/sh -c id)"
         printf 'restart-own: %s\n' "$(s /usr/bin/systemctl restart podman-project-webtest.service)"
         printf 'restart-other: %s\n' "$(s /usr/bin/systemctl restart podman-project-second.service)"
+        printf 'own-logs: %s\n' "$(s /usr/local/sbin/podman-project-logs webtest -n 5)"
+        printf 'own-logs-bad-arg: %s\n' "$(s /usr/local/sbin/podman-project-logs webtest --file /etc/shadow)"
+        printf 'other-logs: %s\n' "$(s /usr/local/sbin/podman-project-logs second)"
         printf 'after-restart: %s\n' "$(systemctl is-active podman-project-webtest.service)"
       register: sudo_out
       changed_when: false
@@ -262,6 +315,9 @@
           - "'shell-as-account: denied' in sudo_out.stdout"
           - "'restart-own: allowed' in sudo_out.stdout"
           - "'restart-other: denied' in sudo_out.stdout"
+          - "'own-logs: allowed' in sudo_out.stdout"
+          - "'own-logs-bad-arg: denied' in sudo_out.stdout"   # only whitelisted options
+          - "'other-logs: denied' in sudo_out.stdout"
           - "'after-restart: active' in sudo_out.stdout"
         fail_msg: "{{ sudo_out.stdout }}"
 

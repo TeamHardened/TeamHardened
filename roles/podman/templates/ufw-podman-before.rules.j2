@@ -2,6 +2,7 @@
     ("6"), written by the podman role (firewall.yml). Variables:
       ufw_podman_family     "4" or "6"
       ufw_podman_redirects  [{port, proto, target}]
+      ufw_podman_upstreams  [{port, waf_uid, project_uid, project}]
       ufw_podman_accounts   [{name, uid, kind, egress_any, egress}]
 -#}
 # Rootless Podman — per-account egress and the low-port redirect.
@@ -15,10 +16,16 @@
 # /etc/ufw/before.init when UFW starts and removed when it stops: UFW never
 # flushes the built-in PREROUTING chain, so a jump written here would be
 # duplicated on every `ufw reload` (tested).
+#
+# ufw-podman-redirect-local does the same for connections made ON this host
+# (cloudflared, health checks, `curl http://localhost/`): they never pass
+# PREROUTING. before.init hooks it into nat OUTPUT for loopback traffic.
 *nat
 :ufw-podman-redirect - [0:0]
+:ufw-podman-redirect-local - [0:0]
 {% for r in ufw_podman_redirects %}
 -A ufw-podman-redirect -p {{ r.proto }} --dport {{ r.port }} -m addrtype --dst-type LOCAL -j REDIRECT --to-ports {{ r.target }}
+-A ufw-podman-redirect-local -o lo -p {{ r.proto }} --dport {{ r.port }} -j REDIRECT --to-ports {{ r.target }}
 {% endfor %}
 COMMIT
 
@@ -46,6 +53,21 @@ COMMIT
 # egress allowance (firewall_egress_allow) cannot open anything for a
 # project account. Replies and loopback are left to UFW.
 -A ufw-podman-output -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+{% if ufw_podman_upstreams %}
+
+# WAF upstreams. A protected project publishes its upstream on loopback, and
+# loopback is reachable by every local account and by every other project
+# (a container on pasta can be forwarded to the host's loopback). Only the
+# WAF's account, the project's own account (its health checks) and root may
+# connect; anyone else would bypass the WAF.
+{% for u in ufw_podman_upstreams %}
+-A ufw-podman-output -o lo -p tcp --dport {{ u.port }} -m owner --uid-owner {{ u.waf_uid }} -j RETURN
+-A ufw-podman-output -o lo -p tcp --dport {{ u.port }} -m owner --uid-owner {{ u.project_uid }} -j RETURN
+-A ufw-podman-output -o lo -p tcp --dport {{ u.port }} -m owner --uid-owner 0 -j RETURN
+-A ufw-podman-output -o lo -p tcp --dport {{ u.port }} -m comment --comment "WAF upstream of {{ u.project }}: WAF only" -j REJECT --reject-with tcp-reset
+{% endfor %}
+
+{% endif %}
 -A ufw-podman-output -o lo -j RETURN
 {% for a in ufw_podman_accounts %}
 -A ufw-podman-output -m owner --uid-owner {{ a.uid }} -j ufw-podman-uid-{{ a.uid }}

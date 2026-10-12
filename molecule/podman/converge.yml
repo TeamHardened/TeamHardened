@@ -9,6 +9,8 @@
 #       webtest only), to test the scoped `sudo -u ct-webtest podman` rule
 #   egress_filtering_enabled: false — the HOST may send anywhere; the
 #       per-account restrictions must apply anyway
+#   bunkerweb_enabled — the WAF as an internal project (ct-bunkerweb), with
+#       webtest behind it (waf: section)
 #   ufw_allowed_ports — the hosts serve tcp/4443 and tcp/4444 to each other
 #       (the "internet" for the egress tests)
 # =============================================================================
@@ -53,6 +55,13 @@
       gui_x11_forwarding: false
       syslog_remote_host: ""
       egress_filtering_enabled: false
+      # BunkerWeb (Podman): HTTP only — the test names do not resolve
+      # publicly, so Let's Encrypt cannot issue; no JavaScript challenge,
+      # so plain curl requests reach the project.
+      bunkerweb_enabled: true
+      bunkerweb_auto_lets_encrypt: false
+      bunkerweb_use_antibot: false
+      bunkerweb_use_limit_req: false
       ufw_allowed_ports:
         - { port: "22", proto: tcp, comment: "SSH" }
         - { port: "4443", proto: tcp, comment: "test: egress target (allowed for webtest)" }
@@ -67,8 +76,11 @@
       update_enabled: true
       rollback_wait_seconds: 40
       project_admins: [padmin]
-      public_ports:
-        - { port: 443, proto: tcp, comment: "test: redirected to 8443" }
+      # Behind the WAF: public 80/443 belong to BunkerWeb, which proxies
+      # webtest.molecule.test to 127.0.0.1:20001.
+      waf:
+        server_names: [webtest.molecule.test]
+        upstream_port: 20001
       egress_ports:
         - { port: 4443, proto: tcp, dest: any, comment: "test: the one allowed egress port" }
     _second:

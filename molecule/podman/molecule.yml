@@ -4,14 +4,17 @@
 #
 # Runs rootless Podman inside the Debian 13 and Rocky Linux 10 test
 # containers, converges the users, firewall and podman roles with two
-# Compose projects (one with a public port below 1024, an egress port and a
-# `build:` service; one with no egress at all), then proves the isolation:
+# Compose projects (one behind the BunkerWeb WAF, with an egress port and a
+# `build:` service; one with no egress at all) and the WAF itself, then
+# proves the isolation:
 # each project runs as its own account with its own UID range, project
 # accounts cannot pull or reach anything but their egress ports, the image
-# hand-off is ID-checked, the 443 → 8443 redirect works only for redirected
-# traffic, the UFW hooks survive reloads, and a project-admin can drive
+# hand-off is ID-checked, public 80 reaches the project only through the WAF
+# (which keeps the client address and blocks attacks), the project's
+# upstream port refuses every other account, the UFW hooks survive
+# reloads, and a project-admin can drive
 # exactly their own project's Podman. side_effect.yml then runs a failing
-# update (rollback + hold), two good ones (cleanup of old images) and the
+# update (rollback + hold), three good ones (cleanup of old images) and the
 # removal of a project. The two hosts act as each other's "internet".
 #
 # Test-only adjustments to the containers (prepare.yml), none needed on a
@@ -20,11 +23,13 @@
 #     this at boot on a real host)
 #   * Rocky: newuidmap/newgidmap get their file capabilities back — rpm
 #     cannot set them inside a container image build
-#   * /var/lib/podman-accounts is a tmpfs: the accounts' overlay image
-#     stores cannot stack on the outer container's overlay filesystem
+#   * /var/lib/podman-accounts is an anonymous volume: the accounts'
+#     overlay image stores cannot stack on the outer container's overlay
+#     filesystem. `molecule destroy` leaves these volumes behind; remove
+#     them afterwards on a workstation (`docker volume prune`)
 #
-# Needs internet access (packages, busybox/alpine images, the pinned
-# docker-compose binary on Rocky).
+# Needs internet access (packages, busybox/alpine and BunkerWeb images, the
+# pinned docker-compose binary on Rocky) and ~4 GB of free disk.
 # Run from the project root:
 #   molecule test -s podman
 # =============================================================================
@@ -44,8 +49,12 @@ platforms:
     privileged: true
     cgroupns_mode: private
     command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
-    tmpfs:
-      - /var/lib/podman-accounts:rw,exec,size=2g
+    # Anonymous volume (disk-backed): the accounts' image stores need a
+    # filesystem Podman's overlay driver can use (not the container's own
+    # overlayfs), and the BunkerWeb images (~0.9 GB, kept by ct-pull and by
+    # ct-bunkerweb) are too large for a RAM-backed tmpfs.
+    volumes:
+      - /var/lib/podman-accounts
 
   - name: podman-rockylinux10
     image: "geerlingguy/docker-rockylinux10-ansible:latest"
@@ -53,8 +62,12 @@ platforms:
     privileged: true
     cgroupns_mode: private
     command: /bin/sh -c 'umount /sys/fs/cgroup && exec /usr/lib/systemd/systemd'
-    tmpfs:
-      - /var/lib/podman-accounts:rw,exec,size=2g
+    # Anonymous volume (disk-backed): the accounts' image stores need a
+    # filesystem Podman's overlay driver can use (not the container's own
+    # overlayfs), and the BunkerWeb images (~0.9 GB, kept by ct-pull and by
+    # ct-bunkerweb) are too large for a RAM-backed tmpfs.
+    volumes:
+      - /var/lib/podman-accounts
 
 provisioner:
   name: ansible

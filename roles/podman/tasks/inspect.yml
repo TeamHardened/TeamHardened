@@ -8,6 +8,12 @@
 # — no daemon, no network, nothing is started.
 # =============================================================================
 
+# docker_projects plus the internal projects other roles add (the WAF,
+# waf.yml), which live in their own directory instead of docker_projects_dir.
+- name: List the projects to run
+  ansible.builtin.set_fact:
+    _podman_sources: "{{ docker_projects + (podman_internal_projects | default([])) }}"
+
 - name: Normalise each project's Compose file
   ansible.builtin.command:
     argv:
@@ -15,15 +21,15 @@
       - -p
       - "{{ item.name }}"
       - -f
-      - "{{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }}"
+      - "{{ item.dir | default(docker_projects_dir ~ '/' ~ item.name) }}/{{ item.compose_file | default('docker-compose.yml') }}"
       - config
       - --format
       - json
-    chdir: "{{ docker_projects_dir }}/{{ item.name }}"
+    chdir: "{{ item.dir | default(docker_projects_dir ~ '/' ~ item.name) }}"
   register: _podman_compose_models
   changed_when: false
   failed_when: false
-  loop: "{{ docker_projects }}"
+  loop: "{{ _podman_sources }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -48,7 +54,7 @@
       {%- set out = [] -%}
       {%- for r in _podman_compose_models.results -%}
         {%- set m = r.stdout | from_json -%}
-        {%- set ns = namespace(build=false, low=[], host=[], sock=[], published=[]) -%}
+        {%- set ns = namespace(build=false, low=[], host=[], sock=[], published=[], loopback=[]) -%}
         {%- for svc, s in (m.services | default({})).items() -%}
           {%- if s.build is defined -%}{%- set ns.build = true -%}{%- endif -%}
           {%- if s.network_mode | default('') == 'host' -%}{%- set ns.host = ns.host + [svc] -%}{%- endif -%}
@@ -61,6 +67,9 @@
             {%- if p.published | default('') | string | length > 0 -%}
               {%- set pub = p.published | string -%}
               {%- set ns.published = ns.published + [pub ~ '/' ~ (p.protocol | default('tcp'))] -%}
+              {%- if p.host_ip | default('') in ['127.0.0.1', '::1'] -%}
+                {%- set ns.loopback = ns.loopback + [pub ~ '/' ~ (p.protocol | default('tcp'))] -%}
+              {%- endif -%}
               {%- if (pub.split('-') | first | int) < 1024 -%}
                 {%- set ns.low = ns.low + [svc ~ ':' ~ pub] -%}
               {%- endif -%}
@@ -69,6 +78,7 @@
         {%- endfor -%}
         {%- set _ = out.append({
           'name': r.item.name,
+          'dir': r.item.dir | default(''),
           'account': 'ct-' ~ r.item.name,
           'build_account': ('ct-build-' ~ r.item.name) if ns.build else '',
           'build_network': r.item.build_network | default(true) | bool,
@@ -81,7 +91,10 @@
           'low_published': ns.low,
           'host_network': ns.host,
           'socket_mounts': ns.sock,
-          'published': ns.published
+          'published': ns.published,
+          'loopback_published': ns.loopback,
+          'waf': r.item.waf | default({}),
+          'waf_upstreams': r.item.waf_upstreams | default([])
         }) -%}
       {%- endfor -%}
       {{ out }}
@@ -129,6 +142,24 @@
       let it start containers with any setting. Remove the mount.
     quiet: true
   loop: "{{ podman_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# The WAF reaches a protected project on 127.0.0.1:<upstream_port>. Bound
+# to any other address, the project would be reachable around the WAF.
+- name: Require WAF-protected projects to publish their upstream on loopback only
+  ansible.builtin.assert:
+    that:
+      - (item.waf.upstream_port | string ~ '/tcp') in item.loopback_published
+      - (item.published | select('equalto', item.waf.upstream_port | string ~ '/tcp') | list | length)
+        == (item.loopback_published | select('equalto', item.waf.upstream_port | string ~ '/tcp') | list | length)
+    fail_msg: >-
+      Project '{{ item.name }}' has waf.upstream_port {{ item.waf.upstream_port }},
+      so its Compose file must publish it on loopback only, e.g.
+      "127.0.0.1:{{ item.waf.upstream_port }}:<container port>" — and not on
+      any other address, where it would be reachable without the WAF.
+    quiet: true
+  loop: "{{ podman_projects | selectattr('waf.upstream_port', 'defined') | list }}"
   loop_control:
     label: "{{ item.name }}"
 

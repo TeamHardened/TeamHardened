@@ -32,6 +32,7 @@
 # verified routine rebuild). See ci/README.md for the procedure.
 # =============================================================================
 aquasec/trivy:0.75.0 sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa cosign-identity-regexp=^https://github\.com/aquasecurity/trivy/\.github/workflows/reusable-release\.yaml@refs/tags/v{tag}$ cosign-oidc-issuer=https://token.actions.githubusercontent.com cosign-github-workflow-sha=591e9799316a602e703f0b484f6c6d7b234ec8f3
+bunkerity/bunkerweb-scheduler:1.6.15 sha256:321867d8db44d3a4ca1edfa3ff2c5b50163d3ebd5c67ed0d107161319d5ee860
 bunkerity/bunkerweb:1.6.15 sha256:1b96f672660cc32bfae93604ac297371222dc9039b2b09b8eee5e40ba9d35c35
 docker:29.8.2-dind sha256:1e08cdb63405ca788aea94ef35b792d1e299607c667d33d7bcbcae1fd2611ced
 grafana/grafana:13.2.3 sha256:b28bae15e219c998fb0e0424ed724930cc61b1f61fb404d47c862f9a23f9e572

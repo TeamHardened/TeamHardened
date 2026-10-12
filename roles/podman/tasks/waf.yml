@@ -1,0 +1,38 @@
+---
+# =============================================================================
+# podman role — the BunkerWeb WAF as an internal project (bunkerweb_enabled)
+#
+# The bunkerweb role validates docker_projects[].waf and renders the WAF's
+# Compose file and secrets (roles/bunkerweb/tasks/podman.yml); this role
+# then runs it like any project, as the account ct-bunkerweb:
+#   - public 80/tcp, 443/tcp and 443/udp are redirected to 8080/8443
+#   - its egress is DNS and tcp/443 only (Let's Encrypt, rule-set and
+#     blocklist updates, CrowdSec)
+#   - each protected project's upstream port on 127.0.0.1 accepts only the
+#     WAF, the project's own account and root (firewall.yml), so nothing on
+#     the host can reach a project around the WAF
+# =============================================================================
+
+- name: Validate the WAF sites and render the WAF project (bunkerweb role)
+  ansible.builtin.include_role:
+    name: bunkerweb
+    tasks_from: podman.yml
+    public: true
+
+- name: Add the WAF as an internal project
+  ansible.builtin.set_fact:
+    podman_internal_projects:
+      - name: bunkerweb
+        dir: "{{ bunkerweb_podman_dir }}"
+        compose_file: compose.yml
+        update_enabled: true
+        # BunkerWeb generates its configuration on first start; its health
+        # check passes only once it serves.
+        rollback_wait_seconds: 180
+        public_ports:
+          - { port: 80, proto: tcp, comment: "WAF: HTTP (Let's Encrypt, redirect to HTTPS)" }
+          - { port: 443, proto: tcp, comment: "WAF: HTTPS" }
+          - { port: 443, proto: udp, comment: "WAF: HTTP/3" }
+        egress_ports:
+          - { port: 443, proto: tcp, dest: any, comment: "WAF: Let's Encrypt, rule and blocklist updates" }
+        waf_upstreams: "{{ bunkerweb_sites }}"

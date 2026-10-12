@@ -97,3 +97,11 @@
     argv: ["{{ podman_helper }}", gc]
   changed_when: true
   when: _podman_stale_accounts | length > 0 or _podman_stale_units | length > 0
+
+# The WAF's rendered settings and secrets (bunkerweb role) once the WAF is
+# switched off. Its account, volumes and unit go with the steps above.
+- name: Remove the WAF project directory when the WAF is disabled
+  ansible.builtin.file:
+    path: /etc/podman-host/bunkerweb
+    state: absent
+  when: not (bunkerweb_enabled | default(false) | bool)

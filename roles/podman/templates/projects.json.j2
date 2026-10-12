@@ -4,6 +4,7 @@
 {%- for p in podman_projects -%}
 {%-   set _ = projects.update({p.name: {
         'account': p.account,
+        'dir': p.dir,
         'build_account': p.build_account,
         'build_network': p.build_network,
         'compose_file': p.compose_file,

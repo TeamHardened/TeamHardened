@@ -177,7 +177,9 @@ def project(name):
 
 
 def project_dir(name):
-    return os.path.join(S["projects_dir"], name)
+    """A docker_projects checkout, or (internal projects such as the WAF)
+    the directory the role rendered the Compose file into."""
+    return project(name).get("dir") or os.path.join(S["projects_dir"], name)
 
 
 def compose_file(name):
@@ -303,25 +305,56 @@ def hand_over(name, producer, ref, image, out_dir):
     if image_id(account, image) == image:
         return
     final = os.path.join(out_dir, bare(image) + ".tar")
-    if not os.path.exists(final):
-        partial = final + ".partial"
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(partial)
-        # Save in the image's OWN format. `podman save --format oci-archive`
-        # converts an image published with Docker's v2 manifest (much of
-        # Docker Hub) and rewrites its configuration, so its ID changes and
-        # the check below would refuse a genuine image (found in testing:
-        # busybox:1.34). A matching archive format converts nothing.
-        mtype = podman(producer, "image", "inspect", "--format", "{{.ManifestType}}", ref).stdout
-        fmt = "docker-archive" if "docker" in mtype else "oci-archive"
-        podman(producer, "save", "--quiet", "--format", fmt, "-o", partial, ref)
-        os.chmod(partial, 0o640)  # group: ct-images (shared) or the project's own group
-        os.replace(partial, final)
-    podman(account, "load", "--quiet", "--input", final)
-    got = image_id(account, image)
-    if got != image:
+    # An archive left over from an earlier, interrupted run is used if it
+    # loads and passes the ID check. If it does not, it is replaced by a
+    # fresh one from the producer (the trusted source) and checked again;
+    # only a fresh archive that fails is refused.
+    for fresh in ([False, True] if os.path.exists(final) else [True]):
+        if fresh:
+            save_archive(producer, ref, image, final)
+        res = podman(account, "load", "--quiet", "--input", final, check=False)
+        got = image_id(account, image)
+        if res.returncode == 0 and got == image:
+            break
+        if not fresh:
+            log("    archive %s from an earlier run did not load or match — saving it again"
+                % os.path.basename(final))
+            os.unlink(final)
+            continue
+        if res.returncode != 0:
+            raise Failure("podman load of %s failed as %s: %s"
+                          % (ref, account, " | ".join(res.stderr.strip().splitlines()[-3:])))
         raise Failure("image ID check FAILED for %s: expected %s, loaded %s — the archive "
                       "was altered or replaced; refusing to use it" % (ref, image, got))
+    # A tag per kept image: an untagged ("dangling") image is what any
+    # image-prune would delete, and a rollback target must survive one.
+    podman(account, "tag", image, keep_tag(name, image))
+
+
+def save_archive(producer, ref, image, final):
+    """Write `image` as an archive, atomically (partial file, then rename)."""
+    partial = final + ".partial"
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(partial)
+    # Save in the image's OWN format. `podman save --format oci-archive`
+    # converts an image published with Docker's v2 manifest (much of
+    # Docker Hub) and rewrites its configuration, so its ID changes and
+    # the ID check would refuse a genuine image (found in testing:
+    # busybox:1.34). A matching archive format converts nothing.
+    mtype = podman(producer, "image", "inspect", "--format", "{{.ManifestType}}", image).stdout
+    fmt = "docker-archive" if "docker" in mtype else "oci-archive"
+    # Saved by image ID, not by name: an archive of "name:tag@sha256:<registry
+    # digest>" records that digest, and `podman load` refuses it because the
+    # saved manifest (re-encoded) no longer matches it (found in testing with
+    # the digest-pinned BunkerWeb images). The name is not needed: Compose
+    # runs the ID, and hand_over() tags the loaded image.
+    podman(producer, "save", "--quiet", "--format", fmt, "-o", partial, image)
+    os.chmod(partial, 0o640)  # group: ct-images (shared) or the project's own group
+    os.replace(partial, final)
+
+
+def keep_tag(name, image):
+    return "localhost/podman-host/%s:%s" % (name, bare(image)[:20])
 
 
 def pull_image(name, ref):
@@ -454,14 +487,59 @@ def service_status(name, svc):
     return None
 
 
-def start_service(name, svc, timeout):
+def netns_dependents(cfg, svc):
+    """Services that run inside `svc`'s network namespace
+    (network_mode: service:<svc>), such as the WAF's scheduler."""
+    return [d for d, dcfg in cfg.get("services", {}).items()
+            if dcfg.get("network_mode") == "service:" + svc]
+
+
+def compose_up(name, *args):
+    """`compose up`, retried when a port is still held.
+
+    A recreated container on pasta networking binds its published ports in
+    a new pasta process while the old container's pasta may still be
+    exiting: "Address already in use" for a few seconds (found in testing
+    when the WAF was recreated twice in a row)."""
+    for attempt in range(1, 5):
+        res = compose(name, "up", "-d", "--no-build", "--pull", "never", *args, check=False)
+        if res.returncode == 0 or "Address already in use" not in res.stderr or attempt == 4:
+            return res
+        log("    a published port is still held by the old container; retrying in %ds" % (3 * attempt))
+        time.sleep(3 * attempt)
+    return res
+
+
+def remove_netns_dependents(name, cfg, svcs):
+    """Stop and remove the services inside the network namespaces of `svcs`.
+
+    Podman refuses to remove a container whose network namespace another
+    container uses ("has dependent containers"), so Compose cannot recreate
+    such a service while they exist — and fails halfway, with the service
+    already gone (found in testing with the WAF and its scheduler)."""
+    deps = sorted({d for svc in svcs for d in netns_dependents(cfg, svc)})
+    if deps:
+        log("    removing %s first (they share the network namespace of %s)"
+            % (", ".join(deps), ", ".join(svcs)))
+        compose(name, "rm", "--stop", "--force", *deps, check=False)
+    return deps
+
+
+def start_service(name, svc, timeout, cfg=None):
     """`up` one service and wait until it is healthy. A failed `up` (the
-    container could not even start) fails at once instead of waiting."""
-    res = compose(name, "up", "-d", "--no-deps", "--no-build", "--pull", "never", svc, check=False)
-    if res.returncode != 0:
+    container could not even start) fails at once instead of waiting.
+
+    Recreating a container gives it a new network namespace, so the services
+    that share it (network_mode: service:<svc>) are removed first and
+    started again afterwards, inside the new namespace."""
+    deps = remove_netns_dependents(name, cfg or {}, [svc])
+    res = compose_up(name, "--no-deps", svc)
+    ok = res.returncode == 0
+    if not ok:
         log("    %s failed to start: %s" % (svc, " | ".join(res.stderr.strip().splitlines()[-3:])))
-        return False
-    return wait_healthy(name, svc, timeout)
+    for dep in deps:
+        compose_up(name, "--no-deps", dep)
+    return ok and wait_healthy(name, svc, timeout)
 
 
 def wait_healthy(name, svc, timeout):
@@ -518,7 +596,19 @@ def cmd_start(name):
             st["current"] = images
             save_state(name, st)
         write_override(name, images, list(cfg["services"]))
-        compose(name, "up", "-d", "--no-build", "--pull", "never", "--remove-orphans")
+        # Services inside another service's network namespace (the WAF's
+        # scheduler) are removed BEFORE `up`: if their parent has to be
+        # recreated (a new WAF site changes its network), Podman refuses
+        # while they exist, and Compose then fails halfway. Retrying after
+        # the failure is not safe either: Compose 2.40 leaves a half-renamed
+        # copy of the parent behind and starts that (found in testing). The
+        # cost is a restart of those services, not of the parent.
+        parents = [s for s in cfg["services"] if netns_dependents(cfg, s)]
+        remove_netns_dependents(name, cfg, parents)
+        res = compose_up(name, "--remove-orphans")
+        if res.returncode != 0:
+            raise Failure("compose up failed for %s: %s"
+                          % (name, " | ".join(res.stderr.strip().splitlines()[-3:])))
         log("%s started" % name)
 
 
@@ -543,12 +633,21 @@ def prune_account(account, keep):
         if image in keep:
             continue
         r = podman(account, "rmi", image, check=False)
+        if r.returncode != 0 and "more than one tag" in r.stderr:
+            # Several names (its tag plus the keep tag): rmi by ID refuses
+            # without --force, and --force would also remove containers.
+            # Drop the names, then remove it — still refused if in use.
+            podman(account, "untag", image, check=False)
+            r = podman(account, "rmi", image, check=False)
         if r.returncode == 0:
             log("    removed image %s from %s" % (image[:19], account))
         else:
             log("    WARNING: could not remove %s from %s: %s"
                 % (image[:19], account, r.stderr.strip()[-160:]))
-    podman(account, "image", "prune", "--force", check=False)
+    # Deliberately no `podman image prune`: it deletes every untagged image,
+    # and an image whose tag moved to a newer release (nginx:1.27 rebuilt)
+    # becomes untagged while it is still the rollback target. Only the image
+    # IDs above, which no state file keeps, are ever removed.
 
 
 def update_project(name):
@@ -556,14 +655,17 @@ def update_project(name):
     gens = int(S["rollback_generations"])
     host = S["hostname"]
     log("=== Checking %s ===" % name)
-    # umask 022 for git only: this program runs with 027, and files git
-    # rewrites would then become unreadable to the project's own account
-    # (the checkout keeps o=rX on files; see the docker role's
-    # project_repos.yml). Found by the molecule side_effect test.
-    pull = subprocess.run(["git", "-C", project_dir(name), "pull", "--ff-only", "--quiet"],
-                          capture_output=True, text=True, check=False,
-                          preexec_fn=lambda: os.umask(0o022))
-    if pull.returncode != 0:
+    if not os.path.isdir(os.path.join(project_dir(name), ".git")):
+        pull = None  # rendered by Ansible (internal project): nothing to pull
+    else:
+        # umask 022 for git only: this program runs with 027, and files git
+        # rewrites would then become unreadable to the project's own account
+        # (the checkout keeps o=rX on files; see the docker role's
+        # project_repos.yml). Found by the molecule side_effect test.
+        pull = subprocess.run(["git", "-C", project_dir(name), "pull", "--ff-only", "--quiet"],
+                              capture_output=True, text=True, check=False,
+                              preexec_fn=lambda: os.umask(0o022))
+    if pull is not None and pull.returncode != 0:
         log("  WARN: git pull failed for %s (continuing): %s" % (name, pull.stderr.strip()[-200:]))
     st = load_state(name)
     old = dict(st["current"])
@@ -586,7 +688,7 @@ def update_project(name):
         applied[svc] = new[svc]
         write_override(name, applied, services)
         log("  updating %s -> %s" % (svc, new[svc][:19]))
-        if start_service(name, svc, int(p["rollback_wait_seconds"])):
+        if start_service(name, svc, int(p["rollback_wait_seconds"]), cfg):
             updated.append(svc)
             continue
         # Roll back this service only, hold the failing image, stop here so
@@ -601,7 +703,7 @@ def update_project(name):
         if svc in old:
             applied[svc] = old[svc]
             write_override(name, applied, services)
-            ok = start_service(name, svc, int(p["rollback_wait_seconds"]))
+            ok = start_service(name, svc, int(p["rollback_wait_seconds"]), cfg)
         else:
             ok = False
         log("  rollback of %s %s" % (svc, "succeeded" if ok else "FAILED — manual intervention required"))

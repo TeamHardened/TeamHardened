@@ -34,6 +34,10 @@
   # root:root 0644 on production hosts. Only the tasks file is used — the
   # docker role itself (Docker CE, dockerd) does not run on a Podman host.
 
+- name: Render the BunkerWeb WAF project
+  ansible.builtin.include_tasks: waf.yml
+  when: bunkerweb_enabled | default(false) | bool
+
 - name: Inspect each project's Compose file
   ansible.builtin.include_tasks: inspect.yml
 

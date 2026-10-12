@@ -30,18 +30,29 @@
   loop_control:
     label: "{{ item.name }}"
 
-# Phase 2/3 of the plan move these onto Podman; until then they need Docker.
+# Phase 3 of the plan moves the monitoring server onto Podman; until then
+# it needs Docker.
 - name: Refuse roles that still require Docker
   ansible.builtin.assert:
     that:
-      - not (bunkerweb_enabled | default(false) | bool)
       - not ((monitoring_enabled | default(false) | bool)
              and inventory_hostname in (groups['monitoring_server'] | default([])))
     fail_msg: >-
-      bunkerweb_enabled and the monitoring server (a host in the
-      [monitoring_server] group with monitoring_enabled) still run on Docker.
-      Keep container_runtime: docker on this host for now; their move to
-      Podman is planned in docs/design/podman-plan.md (phases 2 and 3).
+      The monitoring server (a host in the [monitoring_server] group with
+      monitoring_enabled) still runs on Docker. Keep container_runtime: docker
+      on this host for now; its move to Podman is planned in
+      docs/design/podman-plan.md (phase 3).
+    quiet: true
+
+- name: Refuse waf sections without the WAF
+  ansible.builtin.assert:
+    that: >-
+      bunkerweb_enabled | default(false) | bool
+      or docker_projects | selectattr('waf', 'defined') | list | length == 0
+    fail_msg: >-
+      docker_projects entries {{ docker_projects | selectattr('waf', 'defined') | map(attribute='name') | list }}
+      have a waf: section, but bunkerweb_enabled is false. Enable the WAF or
+      remove the waf: sections.
     quiet: true
 
 # Public ports below 1024 cannot be bound by an unprivileged account. They
