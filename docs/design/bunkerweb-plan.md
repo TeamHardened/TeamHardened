@@ -1,6 +1,6 @@
 # Plan: BunkerWeb on every runtime, with an optional database
 
-**Status:** decided (2026-10-12). Phase 1 (Docker, the database option, the UI) and phase 2 (Kubernetes, without the Ingress controller) implemented and tested. Supersedes the draft [bunkerweb-rootless-plan.md](bunkerweb-rootless-plan.md) (its findings F1–F3 and decision P7 of [podman-plan.md](podman-plan.md)).
+**Status:** decided (2026-10-12). Phase 1 (Docker, the database option, the UI) and phase 2 (Kubernetes, without the Ingress controller) implemented and tested. Also settles decision P7 of [podman-plan.md](podman-plan.md): Docker hosts get no label autodiscovery and no Docker socket proxy.
 
 ## 1. Why
 
@@ -14,7 +14,7 @@
 |---|---|
 | B1 | **Docker hosts use the Podman design:** sites from `docker_projects[].waf` (no labels, no socket), multisite settings on the scheduler. |
 | B2 | **On Docker, the WAF uses host networking**, so the `waf:` contract is identical on both runtimes: a protected project publishes its upstream on `127.0.0.1:<upstream_port>`. The firewall is the Podman one: public 80/443 redirected to 8080/8443, each upstream accepts only the WAF (UID 101, BunkerWeb's container user, which is the host UID on Docker) and root, and the WAF's egress is DNS + tcp/443. Because the WAF shares the host's network, BunkerWeb's API (127.0.0.1:5000) is protected by an API token and the owner guard. Accepted trade-off: a compromised WAF can reach other services on host loopback. |
-| B3 | **Database option** `bunkerweb_database`: `sqlite` (default, as today), `mariadb` (a hardened MariaDB container run by the role), or `external` (an existing MariaDB/MySQL server, TLS required). |
+| B3 | **Database option** `bunkerweb_database`: `mariadb` (a hardened MariaDB container run by the role; the default since 2026-10-13, `sqlite` before), `sqlite`, or `external` (an existing MariaDB/MySQL server, TLS required). |
 | B4 | **Engine: MariaDB** (BunkerWeb's documented default). |
 | B5 | **Kubernetes: no Ingress controller.** BunkerWeb runs from its official Helm chart (pinned), but sites come from an Ansible variable (`bunkerweb_k8s_sites`: host names → Service, namespace, port), the same model as `waf:` on Docker and Podman. Replaces the first decision (BunkerWeb as the Ingress controller, 2026-10-12): the chart's controller watches Secrets in every namespace (`list_secret_for_all_namespaces`, whatever `NAMESPACES` says) and crash-loops without that right, so a compromised controller could read every Secret in the cluster. The user chose the variable model over accepting that or carrying a patched controller image (2026-10-13). |
 | B6 | **Kubernetes is tested** with a single-node k3s cluster inside a molecule container. |

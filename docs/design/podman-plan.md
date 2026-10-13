@@ -1,6 +1,6 @@
 # Plan: Podman as the container runtime
 
-**Status:** decided (2026-10-12): P1–P6 and P8–P9 decided, P7 deferred. Phase 0 done (results in section 8); its findings have been folded into section 4. Phase 1 done: the `podman` role, tested on all four distributions (section 7). Phase 2 done: BunkerWeb on Podman (section 7b). Decisions are recorded in section 6. This plan replaces Layer B ("the web tier on a rootless Docker daemon") of [bunkerweb-rootless-plan.md](bunkerweb-rootless-plan.md) .
+**Status:** decided (2026-10-12): P1–P6 and P8–P10 decided, P7 settled by [bunkerweb-plan.md](bunkerweb-plan.md). Phase 0 done (results in section 8); its findings have been folded into section 4. Phase 1 done: the `podman` role, tested on all four distributions (section 7). Phase 2 done: BunkerWeb on Podman (section 7b). Decisions are recorded in section 6. It replaces an earlier idea of running the web tier on a rootless Docker daemon.
 
 ## 1. Why
 
@@ -99,7 +99,7 @@ The `bunkerweb` role renders one `MULTISITE` configuration (BunkerWeb's [Linux/v
 
 What this buys:
 
-- **No container API access anywhere in the WAF tier.** No socket, no socket proxy, no `bw-autoconf`, no MariaDB. Findings F1–F3 and decision D1 (env-var secrets exposed through container inspection) in the BunkerWeb plan disappear rather than being mitigated.
+- **No container API access anywhere in the WAF tier.** No socket, no socket proxy, no `bw-autoconf`, and no database required. The earlier role's problems disappear rather than being mitigated: a Docker socket mounted into the scheduler for no use, label autodiscovery that BunkerWeb 1.6 no longer ran, and the socket proxy that would have fixed it while exposing every project's environment-variable secrets through container inspection.
 - **A project can't hijack another project's hostname.** With labels, any project repository could claim `bunkerweb.SERVER_NAME=shop.example.com`. Here, hostnames come from inventory that only superusers edit.
 - **Backends can't be reached around the WAF.** Each project publishes its upstream on `127.0.0.1:<port>`. Loopback is reachable by every local account, so the firewall role adds `meta skuid` (owner) rules that let only `ct-bunkerweb` connect to WAF upstream ports. BunkerWeb runs on `pasta` with one outbound forward per upstream (`--network pasta:-T,20001,-T,20002`): the container connects to its own `127.0.0.1:20001`, and `pasta` opens the matching connection on the host's loopback **as `ct-bunkerweb`**, which the owner rule matches. Phase 0 found that `host.containers.internal` does *not* reach the host's loopback (it maps to a link-local address), so `-T` is the mechanism. The BunkerWeb unit is re-rendered when an upstream port is added.
 
@@ -198,7 +198,7 @@ Ported in Phase 3. Each needs a per-account view, because there's no single daem
 - **P6: both runtimes behind `container_runtime: docker | podman`.** Kubernetes mode keeps Docker's containerd.
 - **P8: images come from one shared pull-only account** (§4.6). Project accounts get DNS-only egress plus their own `egress_ports`; public images are shared through one content-addressed archive directory, private images through per-project ones. Rejected: opening 443 per project while it pulls.
 - **P9: Compose `build:` runs in a per-project builder account** `ct-build-<project>`, with base images from `ct-pull`, egress only during builds (or none with `build_network: false`), and output only to the project's private archive directory (§4.6). Rejected: building as `ct-pull`, which would run project code in the account trusted with every project's images.
-- **P7: deferred.** Whether to still ship the BunkerWeb plan's Layer A for Docker hosts is decided after Phase 0.
+- **P7: settled by [bunkerweb-plan.md](bunkerweb-plan.md) (2026-10-12).** Docker hosts don't get BunkerWeb's label autodiscovery behind a read-only Docker socket proxy; their sites come from `waf:` sections, as on Podman hosts.
 - **P10 (2026-10-13): Podman is the default runtime.** `container_runtime` resolves to `podman` on `container_mode: compose` hosts and to `docker` where Podman cannot run yet: Kubernetes nodes, `container_mode: none` and the monitoring server (until phase 3). A host that still has `docker-project-<name>` services stops in the playbook's pre_tasks, before any role changes it, until `container_runtime: docker` is set or its projects are migrated. Rejected: a plain `podman` default (Kubernetes, `none` and monitoring hosts would all need a manual override) and a warning only (Podman projects would start beside the running Docker ones, on the same ports). Not yet covered on Podman hosts: `sbom_scan` (§4.8).
 
 ## 7. Phase 1 as built (2026-10-12)
