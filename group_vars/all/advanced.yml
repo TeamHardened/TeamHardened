@@ -188,6 +188,7 @@ backup_max_age_hours: 36
 backup_compression: auto
 
 # Stop docker-project-*.service units before backup for consistent snapshots.
+# Docker hosts only: Podman projects (podman-project-*) keep running.
 # Causes a brief outage during the backup window — see roles/backup/README.md
 # for the database-dump alternative that avoids downtime.
 backup_stop_compose: false
@@ -350,7 +351,8 @@ sbom_scan_severity_alert: "CRITICAL,HIGH"
 sbom_scan_severity_digest: "MEDIUM"
 
 # Scan running workloads in addition to host OS packages.
-#   container_mode: compose  → docker ps --filter status=running; per-container
+#   container_mode: compose  → Docker hosts only (Podman projects are not scanned
+#                              yet): docker ps --filter status=running; per-container
 #                              CycloneDX SBOM generated; trivy sbom scans each one.
 #                              Only status=running containers are included — stopped
 #                              or cached images that no container is using are skipped.

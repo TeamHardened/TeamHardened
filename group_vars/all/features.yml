@@ -133,7 +133,7 @@ docker_projects: []
 #     - { port: 443, proto: tcp, dest: any, comment: "HTTPS — push notifications, OAuth, link previews" }
 #     - { port: 587, proto: tcp, dest: any, comment: "SMTP submission — email integration"               }
 #
-# → In webhook_targets above:
+# → In webhook_targets below:
 #     - name: "Mattermost #security-alerts"
 #       url: "{{ vault_webhook_url_mattermost }}"
 #       type: mattermost
@@ -218,8 +218,8 @@ docker_projects: []
 #     - { port: 8080, proto: tcp, comment: "secrets API from app servers" }
 #   # accepted_from_groups: [all_hosts]   # optional: restrict to e.g. [app_servers]
 #   egress_ports:
-#     - { port: 443, proto: tcp, dest: infisical.com, comment: "HTTPS — licence check and telemetry" }
-#     - { port: 587, proto: tcp, dest: any,           comment: "SMTP — user invitation emails"       }
+#     - { port: 443, proto: tcp, dest: any, comment: "HTTPS — licence check and telemetry" }
+#     - { port: 587, proto: tcp, dest: any, comment: "SMTP — user invitation emails"       }
 #
 # → Browser access from your workstation (not a play peer): SSH tunnel
 #   ssh -L 8080:localhost:8080 admin1@your-server.example.com
@@ -231,8 +231,8 @@ docker_projects: []
 # Replaces Tailscale's hosted control plane with your own instance. All
 # Tailscale clients are unchanged; only the coordination server differs.
 # After deploying, set tailscale_login_server below to your Headscale URL
-# and generate a pre-auth key with: docker exec headscale headscale preauthkeys create --user <user>
-# See docs/headscale/ for the full compose file and setup guide.
+# and generate a pre-auth key (see the manage commands below). Compose setup:
+# Headscale's own documentation (https://github.com/juanfont/headscale).
 # ---------------------------------------------------------------------------
 # - name: headscale
 #   repo: "https://github.com/YOUR-ORG/headscale-compose.git"
@@ -249,7 +249,8 @@ docker_projects: []
 #
 # → Set in features.yml after deploying:
 #     tailscale_login_server: "https://headscale.example.com"
-# → Manage nodes via the headscale CLI:
+# → Manage nodes via the headscale CLI (on Podman hosts run
+#   `sudo -u ct-headscale podman exec ...` instead of `docker exec ...`):
 #     docker exec headscale headscale users create myuser
 #     docker exec headscale headscale preauthkeys create --user myuser --expiration 1h
 # -----------------------------------------------------------------------------
@@ -359,7 +360,7 @@ tailscale_login_server: ""
 #   Tailscale (tailscale_enabled) — simpler setup with automatic NAT traversal
 #     and a web admin console, but depends on Tailscale's coordination server
 #     (proprietary SaaS). A self-hosted alternative exists via Headscale
-#     (FOSS, Apache 2.0) — see the tailscale block below.
+#     (FOSS, Apache 2.0) — see the Tailscale block above.
 # Both can be enabled simultaneously — they use different interfaces (wg0 vs
 # tailscale0) — but running both is rarely useful.
 # -----------------------------------------------------------------------------

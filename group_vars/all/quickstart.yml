@@ -59,11 +59,15 @@ ssh_port: 22
 #   alerts for this account.
 #
 # role — controls the level of access this admin has on the server.
-#   superuser     — full sudo, docker group membership, access to all docker
-#                   projects. This is the default when role is omitted.
-#   project-admin — scoped access to assigned docker projects only. Can restart
-#                   project services and edit project config files, but cannot
-#                   run arbitrary sudo commands or use the docker CLI directly.
+#   superuser     — full sudo and access to all projects (plus docker group
+#                   membership on Docker hosts). The default when role is
+#                   omitted.
+#   project-admin — scoped access to assigned projects only: restart their
+#                   services and edit their config files, but no arbitrary
+#                   sudo. On Podman hosts (the default) also full Podman
+#                   control of each assigned project's own account
+#                   (`sudo -u ct-<project> podman ...`), which reaches nothing
+#                   else; on Docker hosts no docker CLI (root-equivalent).
 #                   Must be listed in a project's project_admins to access it.
 #
 # alert_level — controls which alerts are sent to this admin's email address.
@@ -149,7 +153,8 @@ alert_smtp_tls: starttls # starttls | ssl | none
 # Container mode
 #
 # Set this to avoid an interactive prompt on every playbook run.
-#   compose    — Standalone Docker Compose host (auto-update, systemd services)
+#   compose    — Compose projects with auto-update and systemd services, on
+#                rootless Podman by default (container_runtime, features.yml)
 #   kubernetes — Kubernetes node (host prerequisites only; bootstrap separately)
 #   none       — Docker CE only; no orchestration
 #
