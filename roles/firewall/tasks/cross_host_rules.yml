@@ -26,7 +26,9 @@
               {%- endif -%}
             {%- endfor -%}
             {%- if peer_allowed.found -%}
-              {%- set peer_ip = hostvars[peer].get('_vpn_ip', hostvars[peer]['ansible_host']) -%}
+              {#- default(), not .get(): get() evaluates its fallback even when
+                  _vpn_ip exists, and fails where ansible_host is unset -#}
+              {%- set peer_ip = hostvars[peer]['_vpn_ip'] | default(hostvars[peer]['ansible_host']) -%}
               {%- for port_entry in project.peer_ports -%}
                 {%- set _ = rules.append({
                   'src': peer_ip,
@@ -51,7 +53,11 @@
     src: "{{ item.src }}"
     port: "{{ item.port | string }}"
     proto: "{{ item.proto | default('tcp') }}"
-    comment: "{{ item.comment | default(item.port | string) }} [managed]"
+    # Quotes stripped: a comment with an apostrophe made the ufw module fail
+    # ("Invalid command syntax"). Same expression in the record below, so the
+    # prune step matches the rule exactly.
+    comment: >-
+      {{ item.comment | default(item.port | string) | regex_replace('[\"\']', '') }} [managed]
     state: enabled
   loop: "{{ firewall_merged_cross_host_rules }}"
   loop_control:
@@ -66,7 +72,7 @@
     firewall_ufw_managed_rules: >-
       {{ firewall_ufw_managed_rules + [{'from': item.src, 'port': item.port | string,
            'proto': item.proto | default('tcp'),
-           'comment': item.comment | default(item.port | string) ~ ' [managed]'}] }}
+           'comment': (item.comment | default(item.port | string) | regex_replace('[\"\']', '')) ~ ' [managed]'}] }}
   loop: "{{ firewall_merged_cross_host_rules }}"
   loop_control:
     label: "{{ item.src }} → {{ item.port }}/{{ item.proto | default('tcp') }}"

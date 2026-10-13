@@ -36,4 +36,7 @@ StandardError=journal
 SyslogIdentifier=bunkerweb
 
 [Install]
-WantedBy=multi-user.target
+# docker.service too: stopping Docker stops this unit (Requires=, and its
+# ExecStop removes the containers); without this, starting Docker again
+# would leave the WAF down until the next boot (found in testing).
+WantedBy=multi-user.target docker.service

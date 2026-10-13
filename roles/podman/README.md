@@ -67,7 +67,7 @@ The role adds a block to `/etc/ufw/before.rules` and `before6.rules`, and instal
 - **Published ports are not opened automatically** (unlike the docker role). List them in `public_ports` or `peer_ports`; the firewall role opens them as normal INPUT rules.
 
 - **WAF upstream guard.** A project behind the WAF publishes its upstream on `127.0.0.1`, which every local account could otherwise reach. Only `ct-bunkerweb`, the project's own account and root may connect to it; everyone else is refused (`WAF upstream of <project>: WAF only`).
-- **The block is tested before UFW sees it.** It is rendered to `/etc/podman-host/ufw-block-v4.rules` / `-v6.rules` and loaded into a throwaway network namespace first (`/usr/local/sbin/podman-ufw-validate`). A block UFW cannot load would leave the host without a firewall at the next boot.
+- **The block is tested before UFW sees it.** It is rendered to `/etc/podman-host/ufw/ufw-block-v4.rules` / `-v6.rules` and loaded into a throwaway network namespace first (`/usr/local/sbin/ufw-block-validate`). A block UFW cannot load would leave the host without a firewall at the next boot.
 
 ## The BunkerWeb WAF
 
@@ -140,7 +140,6 @@ On Podman 5.4 (Debian 13, Leap 16), Podman's own `auto-update` rollback leaves a
 From [docs/design/podman-plan.md](../../docs/design/podman-plan.md):
 
 - The **monitoring server** still needs Docker (phase 3); the role refuses to run on a host in `[monitoring_server]` with `monitoring_enabled`.
-- **BunkerWeb's admin UI** (`bunkerweb_ui_enabled`) is not supported on Podman hosts yet.
 - **Migrating an existing Docker host** is manual. Stop each project, copy its volumes (`docker run --rm -v vol:/v -v $PWD:/b busybox tar cf /b/vol.tar -C /v .`), switch `container_runtime`, run the playbook, then restore each volume as the project account (`sudo -u ct-<project> podman volume import <volume> vol.tar`). Remove Docker afterwards; the role warns while `docker.service` is still running.
 - `auditd`, `sbom_scan`, `backup` and `crowdsec` do not yet have Podman-specific integrations (phase 3).
 

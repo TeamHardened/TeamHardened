@@ -1,0 +1,255 @@
+{#- The WAF project on every Compose runtime (bunkerweb_runtime: docker |
+    podman). Rendered by tasks/settings.yml. -#}
+{% set podman = bunkerweb_runtime == 'podman' %}
+{% set ui_addr = '0.0.0.0' if (bunkerweb_ui_open_on_tailscale | bool and tailscale_enabled | default(false) | bool) else '127.0.0.1' %}
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: bunkerweb | Template: waf-compose.yml.j2
+# Deployed to: {{ bunkerweb_dir }} (root:{{ bunkerweb_group }} 0640)
+#
+{% if podman %}
+# BunkerWeb on a Podman host. Run by the podman role as the internal project
+# "bunkerweb", rootless, as the unprivileged account
+# {{ bunkerweb_podman_account }}: images are pulled by ct-pull and ID-checked,
+# updates roll back on failed health checks (podman-project).
+{% else %}
+# BunkerWeb on a Docker host, on the HOST's network (bunkerweb-plan.md, B2):
+# it reaches each protected project on 127.0.0.1:<upstream_port>, exactly as
+# on Podman hosts, and sees real client addresses. The firewall (ufw-waf block
+# in before.rules) redirects public 80/443 to 8080/8443, lets only BunkerWeb
+# (UID {{ bunkerweb_container_uid }}) and root reach the upstreams and the API, and limits
+# BunkerWeb's egress to DNS + 443.
+{% endif %}
+#
+# NO AUTODISCOVERY: every site comes from docker_projects[].waf in the
+# inventory, so no container needs access to a container-engine API, and a
+# project cannot claim another project's host name through its own labels.
+#
+# Database: {{ bunkerweb_database }}{{ ' (managed MariaDB, Unix socket only)' if bunkerweb_database == 'mariadb' else '' }}
+# Admin UI: {{ 'on, ' ~ ui_addr ~ ':' ~ bunkerweb_ui_port if bunkerweb_ui_enabled | bool else 'off' }}
+#
+# Sites ({{ bunkerweb_sites | length }}):
+{% for s in bunkerweb_sites %}
+#   {{ s.server_names | join(' ') }} → project {{ s.project }} on 127.0.0.1:{{ s.upstream_port }}
+{% endfor %}
+
+x-bunkerweb-api: &bunkerweb-api
+  # The scheduler pushes configuration to BunkerWeb's API, on loopback only.
+  # The token (in the env files) is checked on every call: on a Docker host
+  # loopback is the host's, shared with every local process.
+  API_LISTEN_IP: "127.0.0.1"
+  API_WHITELIST_IP: "127.0.0.0/8"
+
+x-hardening: &hardening
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+
+  # ===========================================================================
+  # bunkerweb — the WAF / reverse proxy (UID {{ bunkerweb_container_uid }} inside{{ ', an unprivileged subordinate UID of ' ~ bunkerweb_podman_account ~ ' on the host' if podman else ', and on the host' }}).
+  # ===========================================================================
+  bunkerweb:
+    image: "{{ bunkerweb_image_refs.bunkerweb }}"
+{% if podman %}
+    # pasta networking: published ports keep the REAL client address (rate
+    # limits, bad-behaviour bans and logs need it; Compose bridge networks
+    # replace it with a gateway address). Each -T forwards the container's
+    # 127.0.0.1:<port> to the HOST's 127.0.0.1:<port> — one per protected
+    # project's upstream. The connection then belongs to this account, which
+    # is what the podman role's firewall lets through to the upstream.
+    network_mode: "{{ bunkerweb_podman_network }}"
+    ports:
+      # Public 80/443 are redirected to these by the firewall (an
+      # unprivileged account cannot bind ports below 1024).
+      - "{{ bunkerweb_podman_http_port }}:8080/tcp"
+      - "{{ bunkerweb_podman_https_port }}:8443/tcp"
+      - "{{ bunkerweb_podman_https_port }}:8443/udp" # HTTP/3 (QUIC)
+{%   if bunkerweb_ui_enabled | bool %}
+      # The admin UI shares this network namespace; published here.
+      - "{{ ui_addr }}:{{ bunkerweb_ui_port }}:7000/tcp"
+{%   endif %}
+{% else %}
+    # Host networking: listens on the host's 8080/8443 (unprivileged ports;
+    # public 80/443 are redirected to them) and reaches the projects'
+    # loopback upstreams directly.
+    network_mode: host
+{% endif %}
+    env_file: [bunkerweb.env]
+    environment:
+      <<: *bunkerweb-api
+    <<: *hardening
+
+  # ===========================================================================
+  # bw-scheduler — holds every setting, generates the NGINX configuration,
+  # pushes it to bunkerweb, renews Let's Encrypt certificates and updates
+  # the rule sets. It needs no container-engine socket.
+  # ===========================================================================
+  bw-scheduler:
+    image: "{{ bunkerweb_image_refs.scheduler }}"
+    network_mode: "{{ 'service:bunkerweb' if podman else 'host' }}"
+    depends_on:
+      bunkerweb: { condition: service_started }
+{% if bunkerweb_database == 'mariadb' %}
+      bw-db: { condition: service_healthy }
+{% endif %}
+    env_file: [scheduler.env]
+    environment:
+      <<: *bunkerweb-api
+      BUNKERWEB_INSTANCES: "127.0.0.1"
+
+      # --- Sites --------------------------------------------------------------
+      # MULTISITE: each protected project is its own site with its own
+      # settings; settings prefixed with a site's first host name apply to
+      # that site only.
+      MULTISITE: "yes"
+      SERVER_NAME: "{{ bunkerweb_sites | map(attribute='server_names') | map('first') | join(' ') }}"
+      # Requests for any other host name are refused instead of answered by
+      # a default site: a scanner probing by IP address learns nothing.
+      DISABLE_DEFAULT_SERVER: "yes"
+{% for s in bunkerweb_sites %}
+{%   set id = s.server_names | first %}
+
+      # {{ s.project }}
+      {{ id }}_SERVER_NAME: "{{ s.server_names | join(' ') }}"
+      {{ id }}_USE_REVERSE_PROXY: "yes"
+      {{ id }}_REVERSE_PROXY_HOST: "http://127.0.0.1:{{ s.upstream_port }}"
+      {{ id }}_REVERSE_PROXY_URL: "/"
+{%   for k, v in (s.settings | default({})).items() %}
+      {{ id }}_{{ k }}: {{ v | string | to_json }}
+{%   endfor %}
+{% endfor %}
+
+      # --- TLS / Let's Encrypt ---------------------------------------------------
+      # Certificates via ACME HTTP-01: public port 80 must reach this host.
+      AUTO_LETS_ENCRYPT: "{{ bunkerweb_auto_lets_encrypt | ternary('yes', 'no') }}"
+
+      # --- ModSecurity + OWASP Core Rule Set -------------------------------------
+      # Inspects every request for SQL injection, XSS, command injection,
+      # path traversal and the rest of the OWASP Top 10.
+      USE_MODSECURITY: "{{ bunkerweb_use_modsecurity | ternary('yes', 'no') }}"
+      USE_MODSECURITY_CRS: "{{ bunkerweb_use_modsecurity_crs | ternary('yes', 'no') }}"
+      # 1: broad coverage, few false positives. Test 2-4 before raising.
+      MODSECURITY_CRS_PARANOIA_LEVEL: "{{ bunkerweb_crs_paranoia_level }}"
+
+      # --- Bad behaviour auto-ban -----------------------------------------------
+      # Temporarily bans IPs that produce too many errors (scanners,
+      # brute-force tools).
+      USE_BAD_BEHAVIOR: "{{ bunkerweb_use_bad_behavior | ternary('yes', 'no') }}"
+      BAD_BEHAVIOR_THRESHOLD: "{{ bunkerweb_bad_behavior_threshold }}"
+
+      # --- Bots, rate limits, request limits --------------------------------------
+      # Antibot: JavaScript challenge for bot-like clients (disable per site
+      # with waf.settings: {USE_ANTIBOT: "no"} for APIs).
+      USE_ANTIBOT: "{{ bunkerweb_use_antibot | ternary('javascript', 'no') }}"
+      USE_LIMIT_REQ: "{{ bunkerweb_use_limit_req | ternary('yes', 'no') }}"
+      LIMIT_REQ_RATE: "{{ bunkerweb_limit_req_rate }}"
+      ALLOWED_METHODS: "{{ bunkerweb_allowed_methods }}"
+      MAX_CLIENT_SIZE: "{{ bunkerweb_max_client_size }}"
+      USE_GZIP: "{{ bunkerweb_use_gzip | ternary('yes', 'no') }}"
+{% if bunkerweb_blacklist_countries | length > 0 %}
+      # Block whole countries (ISO 3166-1 alpha-2). CDN edges and corporate
+      # VPNs can appear to come from a blocked country.
+      BLACKLIST_COUNTRY: "{{ bunkerweb_blacklist_countries | join(' ') }}"
+{% endif %}
+{% if bunkerweb_use_crowdsec | bool %}
+      # CrowdSec community threat feed (API key in bw.env).
+      USE_CROWDSEC: "yes"
+{% endif %}
+{% if cloudflared_enabled | default(false) | bool %}
+
+      # --- Cloudflare Tunnel -----------------------------------------------------
+      # cloudflared connects from this host. pasta shows such a connection as
+      # coming from loopback or the host's own address, so those are the
+      # only sources whose CF-Connecting-IP header (the real client, set by
+      # Cloudflare's edge) is believed.
+      USE_REAL_IP: "yes"
+      REAL_IP_FROM: "127.0.0.1 {{ ansible_facts.all_ipv4_addresses | join(' ') }}"
+      REAL_IP_HEADER: "CF-Connecting-IP"
+{% endif %}
+    volumes:
+      # Certificates, rule-set updates and (with SQLite) BunkerWeb's settings.
+      - bw-storage:/data
+{% if bunkerweb_database == 'mariadb' %}
+      - bw-db-socket:/run/mysqld
+{% elif bunkerweb_database == 'external' %}
+      - ./database-ca.pem:/etc/bunkerweb-db/ca.pem:ro
+{% endif %}
+    <<: *hardening
+{% if bunkerweb_database == 'mariadb' %}
+
+  # ===========================================================================
+  # bw-db — MariaDB for BunkerWeb's settings (bunkerweb_database: mariadb).
+  # No network at all: network_mode none and --skip-networking. It serves the
+  # scheduler and the UI through a Unix socket in the bw-db-socket volume,
+  # which only they mount — nothing can connect to it over any network, and
+  # it cannot connect anywhere. Runs directly as the image's mysql user
+  # (UID 999), so it needs no capabilities.
+  # ===========================================================================
+  bw-db:
+    image: "{{ bunkerweb_image_refs.mariadb }}"
+    user: "999:999"
+    network_mode: none
+    command: ["--skip-networking", "--socket=/run/mysqld/mysqld.sock"]
+    env_file: [db.env]
+    volumes:
+      - bw-db:/var/lib/mysql
+      - bw-db-socket:/run/mysqld
+    healthcheck:
+      # Through the socket, with the image's own local "healthcheck" account.
+      # (Not the image's healthcheck.sh: it always also tries TCP, which this
+      # database deliberately does not offer. No spaces in the arguments:
+      # Podman's Docker API splits them.)
+      test: ["CMD", "mariadb-admin", "--defaults-extra-file=/var/lib/mysql/.my-healthcheck.cnf", "--protocol=socket", "ping"]
+      interval: 10s
+      retries: 30
+    <<: *hardening
+{% endif %}
+{% if bunkerweb_ui_enabled | bool %}
+
+  # ===========================================================================
+  # bw-ui — the admin UI (bunkerweb_ui_enabled). Shares the scheduler's
+  # database. Listens on {{ ui_addr }}:{{ bunkerweb_ui_port }} only{{ ' (Tailscale: the firewall opens it on tailscale0 alone)' if ui_addr == '0.0.0.0' else ' — reach it through an SSH tunnel' }}.
+  # Login with vault_bunkerweb_ui_user / _password; enable 2FA in the UI.
+  # ===========================================================================
+  bw-ui:
+    image: "{{ bunkerweb_image_refs.ui }}"
+    network_mode: "{{ 'service:bunkerweb' if podman else 'host' }}"
+    depends_on:
+{% if bunkerweb_database == 'mariadb' %}
+      bw-db: { condition: service_healthy }
+{% else %}
+      bw-scheduler: { condition: service_started }
+{% endif %}
+    env_file: [ui.env]
+    environment:
+      UI_LISTEN_ADDR: "{{ ui_addr if not podman else '0.0.0.0' }}"
+      UI_LISTEN_PORT: "{{ bunkerweb_ui_port if not podman else 7000 }}"
+    volumes:
+      # Session secret and 2FA encryption keys: kept across recreation, or
+      # every update would sign everyone out and break 2FA.
+      - bw-ui:/var/lib/bunkerweb
+{% if bunkerweb_database == 'mariadb' %}
+      - bw-db-socket:/run/mysqld
+{% elif bunkerweb_database == 'external' %}
+      - ./database-ca.pem:/etc/bunkerweb-db/ca.pem:ro
+{% endif %}
+    <<: *hardening
+{% endif %}
+
+volumes:
+{% if podman %}
+  bw-storage: {}
+{% else %}
+  bw-storage:
+    # The name earlier versions of this role used: certificates survive the
+    # move to this layout.
+    name: bw-data
+{% endif %}
+{% if bunkerweb_database == 'mariadb' %}
+  bw-db: {}
+  bw-db-socket: {}
+{% endif %}
+{% if bunkerweb_ui_enabled | bool %}
+  bw-ui: {}
+{% endif %}

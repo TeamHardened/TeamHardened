@@ -3,144 +3,14 @@
 # BunkerWeb on a Podman host (container_runtime: podman)
 #
 # Called by the podman role (roles/podman/tasks/waf.yml) BEFORE it inspects
-# and starts its projects: this file only validates the WAF configuration
-# and renders the Compose file and secrets; the podman role runs them as
-# the internal project "bunkerweb" (account ct-bunkerweb). The bunkerweb
-# role itself does not run on Podman hosts (playbook.yml).
-#
-# Sites come from docker_projects[].waf:
-#   waf:
-#     server_names: [app.example.com, www.app.example.com]
-#     upstream_port: 20001     # the project publishes "127.0.0.1:20001:<port>"
-#     settings: {}             # extra BunkerWeb settings for this site only
+# and starts its projects: this file validates the WAF configuration and
+# renders the Compose file and secrets; the podman role runs them as the
+# internal project "bunkerweb" (account ct-bunkerweb), with the image
+# hand-off, updates and rollback every project gets.
 # =============================================================================
 
-- name: Collect the WAF sites from docker_projects
-  ansible.builtin.set_fact:
-    bunkerweb_sites: >-
-      {%- set out = [] -%}
-      {%- for p in docker_projects | default([]) if p.waf is defined -%}
-        {%- set _ = out.append({'project': p.name,
-                                'server_names': p.waf.server_names | default([]),
-                                'upstream_port': p.waf.upstream_port | default(0) | int,
-                                'settings': p.waf.settings | default({})}) -%}
-      {%- endfor -%}
-      {{ out }}
-
-- name: Require at least one WAF site
-  ansible.builtin.assert:
-    that: bunkerweb_sites | length > 0
-    fail_msg: >-
-      bunkerweb_enabled with container_runtime: podman needs at least one
-      docker_projects entry with a waf: section (server_names, upstream_port).
-      On Podman hosts the WAF's sites come from the inventory, not from
-      bunkerweb_server_names or container labels — see
-      roles/bunkerweb/README.md ("BunkerWeb on Podman").
-    quiet: true
-
-# Host names become nginx server names and environment variable names
-# (<name>_SETTING), so they are checked strictly. Upstream ports must be
-# unique, unprivileged, and not the WAF's own ports.
-- name: Validate each WAF site
-  ansible.builtin.assert:
-    that:
-      - item.server_names | length > 0
-      - item.server_names | reject('match', '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$') | list | length == 0
-      - item.upstream_port >= 1024
-      - item.upstream_port <= 65535
-      - item.upstream_port not in [bunkerweb_podman_http_port, bunkerweb_podman_https_port]
-      - bunkerweb_sites | selectattr('upstream_port', 'equalto', item.upstream_port) | list | length == 1
-      - item.settings.keys() | reject('match', '^[A-Z][A-Z0-9_]*$') | list | length == 0
-      - item.settings.values() | map('string') | select('search', '[\n\r]') | list | length == 0
-    fail_msg: >-
-      docker_projects '{{ item.project }}' waf: server_names must be a non-empty
-      list of lowercase host names; upstream_port a port from 1024 to 65535,
-      unique across projects and not {{ bunkerweb_podman_http_port }} or
-      {{ bunkerweb_podman_https_port }}; settings keys BunkerWeb setting names
-      (A-Z, 0-9, _) with single-line values. Got: {{ item | to_json }}
-    quiet: true
-  loop: "{{ bunkerweb_sites }}"
-  loop_control:
-    label: "{{ item.project }}"
-
-- name: Require every host name to belong to one site only
-  ansible.builtin.assert:
-    that: _names | length == _names | unique | length
-    fail_msg: >-
-      A host name is listed in more than one docker_projects[].waf.server_names:
-      {{ _names | difference(_names | unique) }} — each name can be served by
-      one project only.
-    quiet: true
-  vars:
-    _names: "{{ bunkerweb_sites | map(attribute='server_names') | flatten }}"
-
-- name: Refuse settings the Podman WAF does not support yet
-  ansible.builtin.assert:
-    that:
-      - not (bunkerweb_ui_enabled | bool)
-      - docker_projects | selectattr('name', 'equalto', 'bunkerweb') | list | length == 0
-    fail_msg: >-
-      On Podman hosts: bunkerweb_ui_enabled is not supported yet (BunkerWeb
-      1.6's UI needs a database shared with the scheduler; planned), and no
-      docker_projects entry may be called "bunkerweb" (the WAF's own project).
-    quiet: true
-
-- name: Note that bunkerweb_server_names is not used on Podman hosts
-  ansible.builtin.debug:
-    msg: >-
-      bunkerweb_server_names ({{ bunkerweb_server_names | join(', ') }}) is
-      ignored with container_runtime: podman — the WAF's sites are the
-      docker_projects entries with a waf: section.
-  when: bunkerweb_server_names | default([]) | length > 0
-
-- name: "Assert Let's Encrypt email is set (required when auto_lets_encrypt: true)"
-  ansible.builtin.assert:
-    that:
-      - vault_bunkerweb_le_email is defined
-      - vault_bunkerweb_le_email | length > 0
-    fail_msg: >-
-      bunkerweb_auto_lets_encrypt: true requires vault_bunkerweb_le_email in
-      vault/secrets.yml .
-    quiet: true
-  when: bunkerweb_auto_lets_encrypt | bool
-
-- name: "Assert CrowdSec API key is set (required when bunkerweb_use_crowdsec: true)"
-  ansible.builtin.assert:
-    that:
-      - vault_bunkerweb_crowdsec_api_key is defined
-      - vault_bunkerweb_crowdsec_api_key | length > 0
-    fail_msg: >-
-      bunkerweb_use_crowdsec: true requires vault_bunkerweb_crowdsec_api_key in
-      vault/secrets.yml .
-    quiet: true
-  when: bunkerweb_use_crowdsec | bool
-
-# "<tag>@<digest>" from ci/image-digests.lock (see vars/main.yml).
-- name: Pin the BunkerWeb images to their reviewed digests
-  ansible.builtin.set_fact:
-    bunkerweb_image_refs: >-
-      {%- set lock = lookup('ansible.builtin.file', bunkerweb_image_lockfile).splitlines() -%}
-      {%- set out = {} -%}
-      {%- for key, spec in bunkerweb_podman_images.items() -%}
-        {%- set line = lock | select('match', '^' ~ (spec.image | regex_escape) ~ ' ') | first | default('') -%}
-        {%- if line -%}
-          {%- set _ = out.update({key: 'docker.io/' ~ spec.image ~ '@' ~ line.split()[1]}) -%}
-        {%- endif -%}
-      {%- endfor -%}
-      {{ out }}
-    bunkerweb_podman_network: >-
-      {{ 'pasta:' ~ (bunkerweb_sites | map(attribute='upstream_port') | map('string')
-                     | map('regex_replace', '^', '-T,') | join(',')) }}
-
-- name: Require a reviewed digest for every BunkerWeb image
-  ansible.builtin.assert:
-    that: bunkerweb_image_refs[item] is defined
-    fail_msg: >-
-      {{ bunkerweb_podman_images[item].image }} has no line in
-      ci/image-digests.lock . Run `ci/check-image-digests.sh update
-      {{ bunkerweb_podman_images[item].image }}`, review, and commit it.
-    quiet: true
-  loop: "{{ bunkerweb_podman_images.keys() | list }}"
+- name: Collect and check the WAF's sites
+  ansible.builtin.include_tasks: sites.yml
 
 # The account itself is created by the podman role; its group is created
 # here first so the files can be readable by it from the start.
@@ -150,25 +20,18 @@
     system: true
     state: present
 
-- name: Create the WAF project directory
-  ansible.builtin.file:
-    path: "{{ bunkerweb_podman_dir }}"
-    state: directory
-    owner: root
-    group: "{{ bunkerweb_podman_account }}"
-    mode: "0750"
+- name: Validate the database and UI settings and render the WAF project
+  ansible.builtin.include_tasks: settings.yml
+  vars:
+    bunkerweb_runtime: podman
+    bunkerweb_dir: "{{ bunkerweb_podman_dir }}"
+    bunkerweb_group: "{{ bunkerweb_podman_account }}"
 
-- name: Render the WAF Compose file and secrets
-  ansible.builtin.template:
-    src: "{{ item.src }}"
-    dest: "{{ bunkerweb_podman_dir }}/{{ item.dest }}"
-    owner: root
-    group: "{{ bunkerweb_podman_account }}"
-    mode: "0640"
-  loop:
-    - { src: podman-compose.yml.j2, dest: compose.yml }
-    - { src: podman-bw.env.j2, dest: bw.env }
-  loop_control:
-    label: "{{ item.dest }}"
-  register: bunkerweb_podman_files
-  # Root-owned: the account runs the WAF but cannot change what it runs.
+- name: Open the admin UI on the Tailscale interface (if enabled)
+  ansible.builtin.include_tasks: ui_firewall.yml
+
+- name: Remember the files for the podman role
+  ansible.builtin.set_fact:
+    # The podman role applies a changed configuration (podman-project start)
+    # after its projects are up.
+    bunkerweb_podman_files_changed: "{{ bunkerweb_files_changed }}"

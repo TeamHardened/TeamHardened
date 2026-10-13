@@ -166,5 +166,4 @@
   changed_when: true
   when:
     - bunkerweb_enabled | default(false) | bool
-    - bunkerweb_podman_files is defined
-    - bunkerweb_podman_files is changed
+    - bunkerweb_podman_files_changed | default(false) | bool

@@ -83,7 +83,7 @@
         path: "{{ item }}"
         state: directory
         mode: "0755"
-      loop: [/srv/webtest/www, /srv/webtest/app, /srv/second]
+      loop: [/srv/webtest/www, /srv/webtest/app, /srv/second, /srv/extdb/tls]
 
     - name: Write the test projects
       ansible.builtin.copy:
@@ -134,6 +134,61 @@
       loop_control:
         label: "{{ item.dest }}"
 
+    # The external database for Debian's WAF (bunkerweb_database: external):
+    # a MariaDB on the Rocky host that requires TLS, with a certificate for
+    # Rocky's address signed by a throwaway CA made on the control machine.
+    - name: Make a throwaway CA and a server certificate for the external database
+      ansible.builtin.shell: |
+        set -e
+        d="$MOLECULE_EPHEMERAL_DIRECTORY/extdb-tls"
+        [ -f "$d/server.pem" ] && exit 0
+        mkdir -p "$d" && cd "$d"
+        openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=molecule extdb CA" -keyout ca-key.pem -out ca.pem 2>/dev/null
+        openssl req -newkey rsa:2048 -nodes -subj "/CN={{ _rocky_ip }}" -keyout server-key.pem -out server.csr 2>/dev/null
+        printf 'subjectAltName=IP:%s\n' '{{ _rocky_ip }}' > san.ext
+        openssl x509 -req -in server.csr -CA ca.pem -CAkey ca-key.pem -CAcreateserial -days 2 -extfile san.ext -out server.pem 2>/dev/null
+        echo created
+      vars:
+        _rocky_ip: "{{ hostvars['podman-rockylinux10'].ansible_facts.default_ipv4.address }}"
+      delegate_to: localhost
+      become: false
+      run_once: true
+      register: _extdb_tls
+      changed_when: "'created' in _extdb_tls.stdout"
+
+    - name: Write the external database project (Rocky)
+      ansible.builtin.copy:
+        dest: "{{ item.dest }}"
+        content: "{{ item.content | default(omit) }}"
+        src: "{{ item.src | default(omit) }}"
+        mode: "0644"
+      loop:
+        - dest: /srv/extdb/docker-compose.yml
+          content: |
+            services:
+              db:
+                image: docker.io/library/mariadb:11.8
+                command: ["--ssl-ca=/tls/ca.pem", "--ssl-cert=/tls/server.pem", "--ssl-key=/tls/server-key.pem",
+                          "--require-secure-transport=ON"]
+                environment:
+                  MARIADB_DATABASE: bunkerweb
+                  MARIADB_USER: bunkerweb
+                  MARIADB_PASSWORD: molecule-db-password-1234
+                  MARIADB_RANDOM_ROOT_PASSWORD: "yes"
+                  MARIADB_MYSQL_LOCALHOST_USER: "1"
+                ports: ["3306:3306"]
+                volumes: ["./tls:/tls:ro"]
+                healthcheck:
+                  test: ["CMD", "mariadb-admin", "--defaults-extra-file=/var/lib/mysql/.my-healthcheck.cnf", "ping"]
+                  interval: 5s
+                  retries: 30
+        - { dest: /srv/extdb/tls/ca.pem, src: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/extdb-tls/ca.pem" }
+        - { dest: /srv/extdb/tls/server.pem, src: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/extdb-tls/server.pem" }
+        - { dest: /srv/extdb/tls/server-key.pem, src: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/extdb-tls/server-key.pem" }
+      loop_control:
+        label: "{{ item.dest }}"
+      when: inventory_hostname == 'podman-rockylinux10'
+
     - name: Commit the test projects to local git repositories
       ansible.builtin.shell: |
         set -e
@@ -145,4 +200,4 @@
         echo created
       register: _git_init
       changed_when: "'created' in _git_init.stdout"
-      loop: [/srv/webtest, /srv/second]
+      loop: "{{ ['/srv/webtest', '/srv/second'] + (['/srv/extdb'] if inventory_hostname == 'podman-rockylinux10' else []) }}"

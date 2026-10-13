@@ -182,11 +182,13 @@
       retries: 36
       delay: 5
 
-    - name: Assert the scheduler was moved into the new namespace
+    # Every container in the WAF's namespace is named (Rocky also runs the UI).
+    - name: Assert the scheduler (and the UI) were moved into the new namespace
       ansible.builtin.assert:
         that:
           - "'same-netns' in waf_change.stdout"
-          - "'removing bw-scheduler first' in waf_change.stdout"
+          - waf_change.stdout is search('removing bw-scheduler(, bw-ui)? first')
+          - (ansible_facts.distribution != 'Rocky') or ('bw-ui' in waf_change.stdout)
         fail_msg: "{{ waf_change.stdout }}"
 
     - name: Put the WAF's Compose file back

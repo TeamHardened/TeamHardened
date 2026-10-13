@@ -2,11 +2,3 @@
 - name: Reload systemd
   ansible.builtin.systemd:
     daemon_reload: true
-
-# Restart BunkerWeb by re-applying the compose file.
-# Equivalent to `docker compose up -d --remove-orphans`.
-- name: Restart BunkerWeb
-  ansible.builtin.systemd:
-    name: bunkerweb.service
-    state: restarted
-    daemon_reload: true

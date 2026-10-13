@@ -1,22 +1,18 @@
 ---
 # =============================================================================
-# Role: bunkerweb — NGINX-based Web Application Firewall
+# Role: bunkerweb — the BunkerWeb Web Application Firewall
 #
-# Deploys the BunkerWeb WAF stack via Docker Compose. Provides OWASP ModSecurity
-# CRS, automatic Let's Encrypt TLS, DDoS mitigation, bot filtering, CrowdSec
-# integration, and an optional web administration UI.
+# NGINX + ModSecurity/OWASP CRS, Let's Encrypt, rate limits, bad-behaviour
+# bans, bot challenges, optional CrowdSec, optional admin UI and database.
+# Design: docs/design/bunkerweb-plan.md .
 #
-# Requirements:
-#   - Docker CE must be installed (docker role, runs before this one)
-#   - UFW must be active (firewall role)
-#   - container_mode must be 'compose'
+# Sites come from docker_projects[].waf (never from container labels). This
+# file runs on DOCKER hosts (container_runtime: docker); on Podman hosts the
+# podman role calls tasks/podman.yml instead and runs the WAF itself.
 #
-# Backend services connect to the 'bw-services' Docker network and declare
-# their routing config via Docker labels. See README.md for the label pattern.
-#
-# Manual operations:
+# Manual operations (Docker hosts):
 #   Status  : docker compose -f /opt/bunkerweb/docker-compose.yml ps
-#   Logs    : journalctl -u bunkerweb.service
+#   Logs    : journalctl -u bunkerweb.service ; docker logs bunkerweb-bunkerweb-1
 #   Restart : systemctl restart bunkerweb.service
 # =============================================================================
 
@@ -27,14 +23,24 @@
 # later role and post_tasks, not just this role. CI rejects it
 # (ci/check-no-end-host.sh).
 
-- name: Validate BunkerWeb prerequisites
-  ansible.builtin.include_tasks: validate.yml
+- name: Assert container_mode is compose (BunkerWeb runs as a Compose project)
+  ansible.builtin.assert:
+    that: container_mode == 'compose'
+    fail_msg: >-
+      bunkerweb_enabled: true requires container_mode: compose on this role's
+      path. On Kubernetes nodes the WAF is the cluster's Ingress controller
+      instead (see roles/bunkerweb/README.md). Current value: '{{ container_mode }}'.
+    quiet: true
 
-- name: Install BunkerWeb stack
-  ansible.builtin.include_tasks: install.yml
+- name: Collect and check the WAF's sites
+  ansible.builtin.include_tasks: sites.yml
 
-- name: Configure UFW rules for BunkerWeb
-  ansible.builtin.include_tasks: firewall.yml
+- name: Validate the database and UI settings and render the WAF project
+  ansible.builtin.include_tasks: settings.yml
+  vars:
+    bunkerweb_runtime: docker
+    bunkerweb_dir: "{{ bunkerweb_docker_dir }}"
+    bunkerweb_group: root
 
-- name: Configure log rotation for BunkerWeb
-  ansible.builtin.include_tasks: logrotate.yml
+- name: Run the WAF on Docker
+  ansible.builtin.include_tasks: docker.yml

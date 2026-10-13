@@ -7,7 +7,8 @@
 # then runs it like any project, as the account ct-bunkerweb:
 #   - public 80/tcp, 443/tcp and 443/udp are redirected to 8080/8443
 #   - its egress is DNS and tcp/443 only (Let's Encrypt, rule-set and
-#     blocklist updates, CrowdSec)
+#     blocklist updates, CrowdSec), plus the database server with
+#     bunkerweb_database: external
 #   - each protected project's upstream port on 127.0.0.1 accepts only the
 #     WAF, the project's own account and root (firewall.yml), so nothing on
 #     the host can reach a project around the WAF
@@ -33,6 +34,9 @@
           - { port: 80, proto: tcp, comment: "WAF: HTTP (Let's Encrypt, redirect to HTTPS)" }
           - { port: 443, proto: tcp, comment: "WAF: HTTPS" }
           - { port: 443, proto: udp, comment: "WAF: HTTP/3" }
-        egress_ports:
-          - { port: 443, proto: tcp, dest: any, comment: "WAF: Let's Encrypt, rule and blocklist updates" }
+        egress_ports: >-
+          {{ [{'port': 443, 'proto': 'tcp', 'dest': 'any', 'comment': "WAF: Let's Encrypt, rule and blocklist updates"}]
+             + ([{'port': bunkerweb_database_port | int, 'proto': 'tcp', 'dest': bunkerweb_database_address,
+                  'comment': 'WAF: external database ' ~ bunkerweb_database_host}]
+                if bunkerweb_database == 'external' else []) }}
         waf_upstreams: "{{ bunkerweb_sites }}"

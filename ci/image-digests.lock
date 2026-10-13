@@ -33,11 +33,13 @@
 # =============================================================================
 aquasec/trivy:0.75.0 sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa cosign-identity-regexp=^https://github\.com/aquasecurity/trivy/\.github/workflows/reusable-release\.yaml@refs/tags/v{tag}$ cosign-oidc-issuer=https://token.actions.githubusercontent.com cosign-github-workflow-sha=591e9799316a602e703f0b484f6c6d7b234ec8f3
 bunkerity/bunkerweb-scheduler:1.6.15 sha256:321867d8db44d3a4ca1edfa3ff2c5b50163d3ebd5c67ed0d107161319d5ee860
+bunkerity/bunkerweb-ui:1.6.15 sha256:df59c7163d726070f2f62980c16863505ff3c9058783785db0be9996a54a9ad4
 bunkerity/bunkerweb:1.6.15 sha256:1b96f672660cc32bfae93604ac297371222dc9039b2b09b8eee5e40ba9d35c35
 docker:29.8.2-dind sha256:1e08cdb63405ca788aea94ef35b792d1e299607c667d33d7bcbcae1fd2611ced
 grafana/grafana:13.2.3 sha256:b28bae15e219c998fb0e0424ed724930cc61b1f61fb404d47c862f9a23f9e572
 hashicorp/packer:1.16.1 sha256:9fd66d5a4ea0598036e6b50ac6f8c0e72c27746648a5abe480463119e9486ea7
 koalaman/shellcheck-alpine:v0.11.0 sha256:9955be09ea7f0dbf7ae942ac1f2094355bb30d96fffba0ec09f5432207544002
+mariadb:11.8 sha256:6422478cb8e159f080fb1d8ccf65101e26fe51385787fde7d16c3b165a331f15
 prom/alertmanager:v0.34.1 sha256:e9733bafb1bdef9b00e25a21f8f99dc26a22224bf16641ad754d1649f4c3357a
 prom/prometheus:v3.15.0-distroless sha256:b2a413d5a03ea6a76782a508d1c7947440bba3b973931a25676e278431891b01
 python:3.14.8-slim sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170

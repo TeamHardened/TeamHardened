@@ -1,0 +1,26 @@
+---
+# =============================================================================
+# bunkerweb role — the admin UI on the Tailscale interface (every runtime)
+#
+# The UI listens on 127.0.0.1 only, unless bunkerweb_ui_open_on_tailscale
+# (with tailscale_enabled): then it listens on all interfaces, and UFW opens
+# its port on tailscale0 ALONE — the WireGuard interface, reachable only by
+# authenticated tailnet peers. UFW's default deny keeps it closed everywhere
+# else. Without Tailscale, use an SSH tunnel:
+#   ssh -L <port>:localhost:<port> admin@server
+# =============================================================================
+
+- name: Open the BunkerWeb UI port on the Tailscale interface (tailnet-only access)
+  community.general.ufw:
+    rule: allow
+    interface: tailscale0
+    direction: in
+    port: "{{ bunkerweb_ui_port | string }}"
+    proto: tcp
+    comment: >-
+      BunkerWeb UI ({{ bunkerweb_ui_port }}) — Tailscale only.
+      SSH tunnel if no Tailscale: ssh -L {{ bunkerweb_ui_port }}:localhost:{{ bunkerweb_ui_port }} admin@server
+  when:
+    - bunkerweb_ui_enabled | bool
+    - tailscale_enabled | default(false) | bool
+    - bunkerweb_ui_open_on_tailscale | bool

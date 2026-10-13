@@ -207,3 +207,108 @@
       register: filters
       changed_when: false
       failed_when: filters.stdout | int != 2
+
+# =============================================================================
+# BunkerWeb on the host's network (bunkerweb role). After the reload/restart
+# checks above, so it also proves the WAF came back after them.
+# =============================================================================
+- name: Verify — the WAF in front of the test project (one host at a time)
+  hosts: all
+  become: true
+  serial: 1
+  vars:
+    peer: "{{ (groups['all'] | difference([inventory_hostname])) | first }}"
+    peer_ip: "{{ hostvars[peer].ansible_facts.default_ipv4.address }}"
+  tasks:
+    - name: Wait until the peer's WAF serves webtest through its port 80
+      ansible.builtin.uri:
+        url: "http://{{ peer_ip }}:80/"
+        headers:
+          Host: webtest.molecule.test
+        return_content: true
+      register: waf_ready
+      until: "'web-ok' in (waf_ready.content | default(''))"
+      retries: 60
+      delay: 5
+
+    - name: Connect to the peer through and around the WAF
+      ansible.builtin.shell: |
+        c() { curl -s -m 5 -o /dev/null -w '%{http_code}' "$@" || true; }
+        printf 'xss: %s\n' "$(c -H 'Host: webtest.molecule.test' 'http://{{ peer_ip }}:80/?q=<script>alert(1)</script>')"
+        printf 'unknown-host: %s\n' "$(c -H 'Host: elsewhere.example' http://{{ peer_ip }}:80/)"
+        printf 'direct-8080: %s\n' "$(c -H 'Host: webtest.molecule.test' http://{{ peer_ip }}:8080/)"
+        printf 'api-5000: %s\n' "$(c http://{{ peer_ip }}:5000/)"
+      register: waf_in
+      changed_when: false
+
+    - name: Assert the project is reachable from outside only through the WAF
+      ansible.builtin.assert:
+        that:
+          - "'xss: 403' in waf_in.stdout"               # ModSecurity CRS
+          - "'unknown-host: 200' not in waf_in.stdout"  # DISABLE_DEFAULT_SERVER
+          - "'direct-8080: 000' in waf_in.stdout"       # only redirected traffic
+          - "'api-5000: 000' in waf_in.stdout"          # the API is loopback-only
+        fail_msg: "{{ waf_in.stdout }}"
+
+    - name: Read the peer's WAF log for this host's address
+      ansible.builtin.shell: |
+        docker logs bunkerweb-bunkerweb-1 2>&1 | grep -c '{{ ansible_facts.default_ipv4.address }}' || true
+      delegate_to: "{{ peer }}"
+      register: waf_client
+      changed_when: false
+
+    - name: Check the loopback guards, the local redirect and the retired rules
+      ansible.builtin.shell: |
+        u() { if runuser -u "$1" -- curl -s -m 5 -o /dev/null "$2" 2>/dev/null; then echo "$1 $2=open"; else echo "$1 $2=refused"; fi; }
+        u nobody http://127.0.0.1:8090/
+        u nobody http://127.0.0.1:5000/
+        printf 'root-8090: %s\n' "$(curl -s -m 5 http://127.0.0.1:8090/ || echo FAIL)"
+        printf 'local-80: %s\n' "$(curl -s -m 5 -H 'Host: webtest.molecule.test' http://127.0.0.1:80/ || echo FAIL)"
+        printf 'route-rules: %s\n' "$(ufw status | grep -cE '^(8080|8443)/tcp +ALLOW FWD')"
+        printf 'waf-netmode: %s\n' "$(docker inspect -f '{{ '{{' }}.HostConfig.NetworkMode{{ '}}' }}' bunkerweb-bunkerweb-1)"
+        m='{{ '{{' }}range .Mounts{{ '}}' }}{{ '{{' }}.Source{{ '}}' }} {{ '{{' }}end{{ '}}' }}'
+        printf 'socket-mounts: %s\n' "$(docker inspect -f "$m" $(docker ps -q) | grep -c docker.sock)"
+      register: waf_host
+      changed_when: false
+
+    - name: Assert the WAF keeps client addresses and guards its loopback services
+      ansible.builtin.assert:
+        that:
+          - waf_client.stdout | trim | int > 0                       # real client address
+          - "'nobody http://127.0.0.1:8090/=refused' in waf_host.stdout"  # no bypass of the WAF
+          - "'nobody http://127.0.0.1:5000/=refused' in waf_host.stdout"  # nor its API
+          - "'root-8090: web-ok' in waf_host.stdout"
+          - "'local-80: web-ok' in waf_host.stdout"                  # cloudflared path
+          - "'route-rules: 0' in waf_host.stdout"                    # old 8080/8443 route rules gone
+          - "'waf-netmode: host' in waf_host.stdout"
+          - "'socket-mounts: 0' in waf_host.stdout"                  # no container holds docker.sock
+        fail_msg: "{{ waf_host.stdout }} / client address lines in the peer's WAF log: {{ waf_client.stdout }}"
+
+    # Debian: bunkerweb_database: mariadb and the admin UI.
+    - name: Check the managed database and the admin UI
+      ansible.builtin.shell: |
+        printf 'db-netmode: %s\n' "$(docker inspect -f '{{ '{{' }}.HostConfig.NetworkMode{{ '}}' }}' bunkerweb-bw-db-1)"
+        printf 'db-user: %s\n' "$(docker inspect -f '{{ '{{' }}.Config.User{{ '}}' }}' bunkerweb-bw-db-1)"
+        q='SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA="bunkerweb"'
+        db="mariadb --socket=/run/mysqld/mysqld.sock -u bunkerweb -p\$MARIADB_PASSWORD -N"
+        printf 'db-tables: %s\n' "$(docker exec bunkerweb-bw-db-1 sh -c "$db -e '$q'")"
+        printf 'scheduler-has-db-pw: %s\n' "$(docker exec bunkerweb-bw-scheduler-1 env | grep -c '^MARIADB_PASSWORD=')"
+        printf 'db-has-api-token: %s\n' "$(docker exec bunkerweb-bw-db-1 env | grep -c '^API_TOKEN=')"
+        printf 'ui: %s\n' "$(curl -s -m 5 -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:7000/)"
+        printf 'ui-listen: %s\n' "$(ss -ltnH 'sport = :7000' | awk '{print $4}' | sort -u | tr '\n' ' ')"
+      register: waf_db
+      changed_when: false
+      when: inventory_hostname == 'docker-debian13'
+
+    - name: Assert the database has no network and every container only its own secrets
+      ansible.builtin.assert:
+        that:
+          - "'db-netmode: none' in waf_db.stdout"
+          - "'db-user: 999:999' in waf_db.stdout"
+          - "waf_db.stdout is search('db-tables: [1-9]')"            # the scheduler wrote its settings
+          - "'scheduler-has-db-pw: 0' in waf_db.stdout"
+          - "'db-has-api-token: 0' in waf_db.stdout"
+          - "'ui: 303 http://127.0.0.1:7000/login' in waf_db.stdout"
+          - "'ui-listen: 127.0.0.1:7000 ' in waf_db.stdout"           # loopback only
+        fail_msg: "{{ waf_db.stdout }}"
+      when: inventory_hostname == 'docker-debian13'

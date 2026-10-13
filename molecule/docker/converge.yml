@@ -60,6 +60,22 @@
           update_enabled: false
           egress_ports:
             - { port: 4443, proto: tcp, dest: any, comment: "test: the one allowed egress port" }
+          # Behind the WAF (bunkerweb role): its loopback port 8090.
+          waf:
+            server_names: [webtest.molecule.test]
+            upstream_port: 8090
+      # BunkerWeb on the host's network. HTTP only (the test names do not
+      # resolve publicly); no JavaScript challenge or rate limit, so plain
+      # curl requests pass. Debian: managed MariaDB + admin UI; Rocky: SQLite.
+      bunkerweb_enabled: true
+      bunkerweb_auto_lets_encrypt: false
+      bunkerweb_use_antibot: false
+      bunkerweb_use_limit_req: false
+      bunkerweb_database: "{{ 'mariadb' if inventory_hostname == 'docker-debian13' else 'sqlite' }}"
+      bunkerweb_ui_enabled: "{{ inventory_hostname == 'docker-debian13' }}"
+      vault_bunkerweb_db_password: "molecule-db-password-1234"
+      vault_bunkerweb_ui_user: molecule
+      vault_bunkerweb_ui_password: "Molecule-UI-pass-9!"
 
   roles:
     - role: firewall
@@ -67,6 +83,8 @@
     - role: logging
       vars: *test_vars
     - role: docker
+      vars: *test_vars
+    - role: bunkerweb
       vars: *test_vars
 
   # The firewall prune step, as playbook.yml post_tasks runs it. Every rule

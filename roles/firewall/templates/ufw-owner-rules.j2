@@ -1,0 +1,111 @@
+{#- Block in /etc/ufw/before.rules (firewall_owner_rules_family "4") and before6.rules
+    ("6"), written through tasks/owner_rules.yml by the podman role (Podman
+    hosts) or the bunkerweb role (the WAF on Docker hosts). Variables:
+      firewall_owner_rules_family     "4" or "6"
+      firewall_owner_rules_prefix     chain name prefix, e.g. ufw-podman
+      firewall_owner_rules_title      what the block is for (comment)
+      firewall_owner_rules_redirects  [{port, proto, target}]
+      firewall_owner_rules_guards     [{port, allowed_uids, label}]
+      firewall_owner_rules_accounts   [{name, uid, kind, egress_any, egress}]
+-#}
+{% set p = firewall_owner_rules_prefix %}
+{% set lo = '::1' if firewall_owner_rules_family == '6' else '127.0.0.0/8' %}
+# {{ firewall_owner_rules_title }}
+#
+# REDIRECT (nat): an unprivileged process cannot bind ports below 1024, so a
+# public port like 443 is redirected to 443 + offset, where the service
+# listens. The jump from PREROUTING into {{ p }}-redirect is added by
+# /etc/ufw/before.init when UFW starts and removed when it stops: UFW never
+# flushes the built-in nat chains, so a jump written here would be
+# duplicated on every `ufw reload` (tested).
+#
+# {{ p }}-redirect-local does the same for connections made ON this host
+# (cloudflared, health checks, `curl http://localhost/`): they never pass
+# PREROUTING. before.init hooks it into nat OUTPUT for loopback traffic.
+*nat
+:{{ p }}-redirect - [0:0]
+:{{ p }}-redirect-local - [0:0]
+{% for r in firewall_owner_rules_redirects %}
+-A {{ p }}-redirect -p {{ r.proto }} --dport {{ r.port }} -m addrtype --dst-type LOCAL -j REDIRECT --to-ports {{ r.target }}
+-A {{ p }}-redirect-local -o lo -p {{ r.proto }} --dport {{ r.port }} -j REDIRECT --to-ports {{ r.target }}
+{% endfor %}
+COMMIT
+
+*filter
+:{{ p }}-input - [0:0]
+:{{ p }}-output - [0:0]
+{% for a in firewall_owner_rules_accounts %}
+:{{ p }}-uid-{{ a.uid }} - [0:0]
+{% endfor %}
+{% set ufw = 'ufw6' if firewall_owner_rules_family == '6' else 'ufw' %}
+# First in UFW's own chains (named ufw6-... for IPv6). UFW recreates them on
+# every reload, so these inserts never pile up.
+-I {{ ufw }}-before-input 1 -j {{ p }}-input
+-I {{ ufw }}-before-output 1 -j {{ p }}-output
+
+# Accept a redirect target ONLY for traffic that arrived on the public port
+# and was redirected (conntrack remembers the original port). A connection
+# sent straight to the target port is not accepted here; it is dropped by
+# UFW's default policy unless something else allows it.
+{% for r in firewall_owner_rules_redirects %}
+-A {{ p }}-input -p {{ r.proto }} --dport {{ r.target }} -m conntrack --ctstate DNAT --ctorigdstport {{ r.port }} -j ACCEPT
+{% endfor %}
+
+# Per-account egress. This runs BEFORE UFW's own output rules, so a host-wide
+# egress allowance (firewall_egress_allow) cannot open anything for these
+# accounts. Replies are left to UFW.
+-A {{ p }}-output -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+{% if firewall_owner_rules_guards %}
+
+# Loopback guards: services that listen on loopback for ONE client only,
+# such as a project behind the WAF (its upstream) or the WAF's own API.
+# Loopback is reachable by every local account and by every container that
+# can be forwarded to it, so only the listed accounts may connect; anyone
+# else would bypass the WAF. Matched on the ORIGINAL destination
+# (conntrack): Docker rewrites a loopback-published port to the container's
+# address before this chain sees the packet.
+{% for g in firewall_owner_rules_guards %}
+{%   for uid in g.allowed_uids | unique %}
+-A {{ p }}-output -p tcp -m conntrack --ctorigdst {{ lo }} --ctorigdstport {{ g.port }} -m owner --uid-owner {{ uid }} -j ACCEPT
+{%   endfor %}
+-A {{ p }}-output -p tcp -m conntrack --ctorigdst {{ lo }} --ctorigdstport {{ g.port }} -m comment --comment "{{ g.label | regex_replace('[^A-Za-z0-9 ._:/+()-]', '') | truncate(200, true, '') }}" -j REJECT --reject-with tcp-reset
+{% endfor %}
+
+{% endif %}
+-A {{ p }}-output -o lo -j RETURN
+{% for a in firewall_owner_rules_accounts %}
+-A {{ p }}-output -m owner --uid-owner {{ a.uid }} -j {{ p }}-uid-{{ a.uid }}
+{% endfor %}
+{% for a in firewall_owner_rules_accounts %}
+
+# {{ a.name }} ({{ a.kind }})
+-A {{ p }}-uid-{{ a.uid }} -p udp --dport 53 -j ACCEPT
+-A {{ p }}-uid-{{ a.uid }} -p tcp --dport 53 -j ACCEPT
+{%   if a.kind == 'pull' %}
+# Image downloads: registries are HTTPS-only. Registries sit behind CDNs
+# whose addresses change, so this account — and only this one — gets
+# tcp/443 to anywhere. It runs no containers.
+-A {{ p }}-uid-{{ a.uid }} -p tcp --dport 443 -j ACCEPT
+{%   elif a.kind == 'build' %}
+# Image builds: base images and package installs in RUN steps. This account
+# only ever produces its own project's images.
+-A {{ p }}-uid-{{ a.uid }} -p tcp --dport 80 -j ACCEPT
+-A {{ p }}-uid-{{ a.uid }} -p tcp --dport 443 -j ACCEPT
+{%   elif a.egress_any %}
+# egress_ports contains port "any": this account is not restricted beyond
+# the host's own egress policy.
+-A {{ p }}-uid-{{ a.uid }} -j RETURN
+{%   else %}
+{%     for e in a.egress %}
+{%       set dest = e.dest | default('any') | string %}
+{%       if dest == 'any' or (firewall_owner_rules_family == '6') == (':' in dest) %}
+{%         for proto in (['tcp', 'udp'] if e.proto == 'any' else [e.proto]) %}
+-A {{ p }}-uid-{{ a.uid }} -p {{ proto }}{{ (' -d ' ~ dest) if dest != 'any' else '' }} --dport {{ e.port }} -m comment --comment "{{ e.comment | regex_replace('[^A-Za-z0-9 ._:/+()-]', '') | truncate(200, true, '') }}" -j ACCEPT
+{%         endfor %}
+{%       endif %}
+{%     endfor %}
+{%   endif %}
+-A {{ p }}-uid-{{ a.uid }} -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[{{ p | upper | replace('-', ' ') }} EGRESS BLOCK] "
+-A {{ p }}-uid-{{ a.uid }} -j REJECT
+{% endfor %}
+COMMIT

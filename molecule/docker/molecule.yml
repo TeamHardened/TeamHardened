@@ -13,10 +13,15 @@
 #
 # privileged: true + a private cgroup namespace let systemd run as PID 1 and
 # dockerd manage its own containers (see molecule/firewall/molecule.yml for
-# the cgroup recipe). /var/lib/docker is a tmpfs: Docker's overlay2 storage
-# driver cannot stack on the outer container's overlay filesystem.
+# the cgroup recipe). /var/lib/docker is an anonymous volume: Docker's
+# overlay2 storage driver cannot stack on the outer container's overlay
+# filesystem.
 #
-# Needs internet access (Docker CE packages, the busybox image).
+# BunkerWeb (bunkerweb role): the WAF on the host's network in front of the
+# test project's loopback port 8090 — Debian with the managed MariaDB and
+# the admin UI, Rocky with SQLite. verify.yml's last play checks it.
+#
+# Needs internet access (Docker CE packages, the busybox and BunkerWeb images).
 # Run from the project root:
 #   molecule test -s docker
 # =============================================================================
@@ -36,8 +41,12 @@ platforms:
     privileged: true
     cgroupns_mode: private
     command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
-    tmpfs:
-      - /var/lib/docker:rw,exec,size=1g
+    # Anonymous volume (disk-backed): Docker's overlay2 storage cannot stack
+    # on the outer container's overlay filesystem, and the BunkerWeb images
+    # (~1.5 GB with the UI and MariaDB) do not fit a RAM-backed tmpfs.
+    # `molecule destroy` leaves these volumes behind (`docker volume prune`).
+    volumes:
+      - /var/lib/docker
 
   - name: docker-rockylinux10
     image: "geerlingguy/docker-rockylinux10-ansible:latest"
@@ -45,8 +54,12 @@ platforms:
     privileged: true
     cgroupns_mode: private
     command: /bin/sh -c 'umount /sys/fs/cgroup && exec /usr/lib/systemd/systemd'
-    tmpfs:
-      - /var/lib/docker:rw,exec,size=1g
+    # Anonymous volume (disk-backed): Docker's overlay2 storage cannot stack
+    # on the outer container's overlay filesystem, and the BunkerWeb images
+    # (~1.5 GB with the UI and MariaDB) do not fit a RAM-backed tmpfs.
+    # `molecule destroy` leaves these volumes behind (`docker volume prune`).
+    volumes:
+      - /var/lib/docker
 
 provisioner:
   name: ansible

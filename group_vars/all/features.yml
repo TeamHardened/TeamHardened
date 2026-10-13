@@ -93,11 +93,11 @@ docker_projects: []
 #   egress_ports: []                   # e.g. [{port: 443, proto: tcp, dest: any, comment: "HTTPS"}]
 #   build_network: true                # container_runtime: podman only — false runs the RUN
 #                                      # steps of `build:` services with no network at all
-#   waf:                               # container_runtime: podman + bunkerweb_enabled only:
+#   waf:                               # bunkerweb_enabled only (Docker and Podman):
 #     server_names: [app.example.com]  # serve this project through the BunkerWeb WAF.
 #     upstream_port: 20001             # Publish it as "127.0.0.1:20001:<port>" (loopback
 #     settings: {}                     # only); extra BunkerWeb settings for this site.
-#                                      # See roles/bunkerweb/README.md ("BunkerWeb on Podman").
+#                                      # See roles/bunkerweb/README.md ("Sites").
 #
 # Companion service examples — complete Docker Compose files, .env templates,
 # and setup guides are in docs/ for each service listed below.
@@ -444,19 +444,13 @@ sbom_scan_enabled: false
 #
 # NGINX-based reverse proxy with OWASP ModSecurity CRS, automatic Let's
 # Encrypt TLS, rate limiting, and bot filtering.
-# Requires container_mode: compose. For Kubernetes use an Ingress
-# Controller. LE email and UI credentials go in vault/secrets.yml .
-# container_runtime: podman — sites come from docker_projects[].waf instead
-# of bunkerweb_server_names, and the WAF runs rootless as its own account
-# (roles/bunkerweb/README.md, "BunkerWeb on Podman").
+# The sites are the docker_projects entries with a waf: section (each
+# publishes its service on 127.0.0.1:<upstream_port>). Docker hosts run
+# the WAF on the host's network; Podman hosts run it rootless as its own
+# account. LE email and UI credentials go in vault/secrets.yml .
 # See roles/bunkerweb/README.md .
 # -----------------------------------------------------------------------------
 bunkerweb_enabled: false
-
-bunkerweb_server_names: [] # ← Required when enabled. All names must resolve
-# to this host's public IP before first deploy.
-# - "example.com"
-# - "www.example.com"
 
 # -----------------------------------------------------------------------------
 # Monitoring (Prometheus) — see roles/monitoring_exporter/README.md and

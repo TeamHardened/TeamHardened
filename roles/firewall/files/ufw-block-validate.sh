@@ -1,9 +1,10 @@
 #!/bin/sh
-# /usr/local/sbin/podman-ufw-validate <4|6> <rules file>
-# Managed by Ansible (podman role) — do not edit manually.
+# /usr/local/sbin/ufw-block-validate <4|6> <rules file>
+# Managed by Ansible (firewall role, tasks/owner_rules.yml) — do not edit manually.
 #
-# Loads the podman role's UFW block into a THROWAWAY network namespace (empty
-# tables, nothing on the host is touched) before it is written into
+# Loads a UFW block (podman role, or the WAF on Docker hosts) into a
+# THROWAWAY network namespace (empty tables, nothing on the host is
+# touched) before it is written into
 # /etc/ufw/before*.rules. A block UFW cannot load would make UFW fail at the
 # next reload or boot — leaving the host without its firewall — so it is
 # rejected here instead. `iptables-restore --test` is not enough: it only

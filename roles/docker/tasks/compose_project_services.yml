@@ -87,8 +87,21 @@
   loop: "{{ docker_projects }}"
   loop_control:
     label: "{{ item.name }}"
+  register: _docker_project_units
   notify: Reload systemd
   when: docker_projects | length > 0
+
+- name: Apply systemd changes before enabling projects
+  ansible.builtin.meta: flush_handlers
+
+# `enabled: true` does not add the links of a changed [Install] section
+# (WantedBy=docker.service) to a unit that is already enabled; reenable does.
+- name: Re-enable project services whose unit changed # noqa: command-instead-of-module (the systemd module has no reenable)
+  ansible.builtin.command: "systemctl reenable docker-project-{{ item.item.name }}.service"
+  changed_when: true
+  loop: "{{ _docker_project_units.results | default([]) | selectattr('changed') | list }}"
+  loop_control:
+    label: "{{ item.item.name }}"
 
 - name: Enable and start each project service
   ansible.builtin.systemd:

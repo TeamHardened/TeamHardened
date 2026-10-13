@@ -1,0 +1,111 @@
+---
+# =============================================================================
+# firewall role — a per-account egress / redirect / loopback-guard block in
+# UFW's before.rules and before6.rules (with its before.init hook)
+#
+# Included by the podman role (Podman hosts: every project account) and by
+# the bunkerweb role (the WAF on Docker hosts, which uses host networking).
+# A host runs one container runtime, so only one of them writes the block.
+#
+# Parameters:
+#   firewall_owner_rules_prefix     chain name prefix (ufw-podman, ufw-waf)
+#   firewall_owner_rules_owner      who writes it, for comments ("podman role")
+#   firewall_owner_rules_title      first comment line of the block
+#   firewall_owner_rules_redirects  [{port, proto, target}]   public port -> local port
+#   firewall_owner_rules_guards     [{port, allowed_uids, label}] loopback services for
+#                          the listed accounts only
+#   firewall_owner_rules_accounts   [{name, uid, kind, egress_any, egress}]
+#   firewall_owner_rules_stage_dir  where the checked copies are kept
+#
+# Written like the docker role's DOCKER-USER block in after.rules: UFW
+# restores it at boot and on every reload, and the rest of UFW's files stay
+# exactly as the package ships them.
+# =============================================================================
+
+- name: Check that UFW is installed
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: [/usr/sbin/ufw, /etc/ufw/before.rules, /etc/ufw/before6.rules]
+  register: firewall_owner_rules_ufw
+
+- name: Require UFW for the account rules
+  ansible.builtin.assert:
+    that: firewall_owner_rules_ufw.results | map(attribute='stat.exists') | min
+    fail_msg: >-
+      UFW is not installed. The {{ firewall_owner_rules_owner }}'s egress rules, port
+      redirect and loopback guards live in UFW's before.rules; without them the
+      accounts they cover would be unrestricted. Run the firewall role first.
+    quiet: true
+
+- name: Deploy the UFW block validator
+  ansible.builtin.copy:
+    src: ufw-block-validate.sh
+    dest: /usr/local/sbin/ufw-block-validate
+    owner: root
+    group: root
+    mode: "0750"
+
+# A directory of its own: this task sets it to root-only, so it must never
+# be a directory other accounts need to traverse (found in testing: passing
+# /etc/podman-host itself locked the project accounts out of it).
+- name: Create the staging directory for the checked blocks
+  ansible.builtin.file:
+    path: "{{ firewall_owner_rules_stage_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+# Rendered to a staging file first and loaded into a throwaway network
+# namespace (validate:). Only a block that loads cleanly reaches
+# before.rules: one UFW cannot load would make UFW fail at the next reload
+# or boot, and the host would run without a firewall.
+- name: Render and check the UFW block
+  ansible.builtin.template:
+    src: ufw-owner-rules.j2
+    dest: "{{ firewall_owner_rules_stage_dir }}/ufw-block-v{{ item }}.rules"
+    owner: root
+    group: root
+    mode: "0640"
+    validate: "/usr/local/sbin/ufw-block-validate {{ item }} %s"
+  vars:
+    firewall_owner_rules_family: "{{ item }}"
+  loop: ["4", "6"]
+
+- name: Write the block in before.rules / before6.rules
+  ansible.builtin.blockinfile:
+    path: "/etc/ufw/{{ item.file }}"
+    marker: "# {mark} ANSIBLE MANAGED BLOCK — {{ firewall_owner_rules_owner }}: per-account egress and low-port redirect"
+    insertafter: EOF
+    block: >-
+      {{ lookup('ansible.builtin.template', 'ufw-owner-rules.j2',
+                template_vars={'firewall_owner_rules_family': item.family}) }}
+    owner: root
+    group: root
+    mode: "0640"
+  loop:
+    - { file: before.rules, family: "4" }
+    - { file: before6.rules, family: "6" }
+  loop_control:
+    label: "{{ item.file }}"
+  register: firewall_owner_rules_block
+
+- name: Install the UFW start/stop hook for the redirect chains
+  ansible.builtin.template:
+    src: ufw-before.init.j2
+    dest: /etc/ufw/before.init
+    owner: root
+    group: root
+    mode: "0750"
+  register: firewall_owner_rules_init
+  # UFW runs before.init only when it is executable. On Rocky and openSUSE
+  # it is a configuration file of the ufw package (rpm keeps this version on
+  # updates and writes the packaged one as before.init.rpmnew); Debian
+  # creates it once from a template. Every shipped version is an empty stub.
+
+# Apply now (not in a handler), so the rules are live before the services
+# they protect start.
+- name: Reload UFW so it loads the block
+  ansible.builtin.command: ufw reload
+  changed_when: true
+  when: firewall_owner_rules_block is changed or firewall_owner_rules_init is changed

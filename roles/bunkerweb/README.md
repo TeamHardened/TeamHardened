@@ -1,14 +1,31 @@
 # Role: bunkerweb
 
-Deploys [BunkerWeb 🡽](https://www.bunkerweb.io/) — an NGINX-based Web Application Firewall — as a Docker Compose stack. Provides OWASP ModSecurity Core Rule Set protection, automatic Let's Encrypt TLS, DDoS mitigation, bot filtering, and an optional CrowdSec integration.
+Deploys [BunkerWeb 🡽](https://www.bunkerweb.io/), an NGINX-based Web Application Firewall, in front of your `docker_projects`. It provides the OWASP ModSecurity Core Rule Set, automatic Let's Encrypt TLS, rate limiting, bad-behaviour bans, bot challenges, an optional CrowdSec feed, an optional admin UI, and an optional database server for its settings. The design and its decisions are in [docs/design/bunkerweb-plan.md](../../docs/design/bunkerweb-plan.md) .
 
-On a Podman host (`container_runtime: podman`) it runs differently: see [BunkerWeb on Podman](#bunkerweb-on-podman). The rest of this README describes Docker hosts unless a section says otherwise.
+It runs on both Compose runtimes:
 
-## BunkerWeb on Podman
+- **Docker hosts** (`container_runtime: docker`): this role runs the WAF on the host's network.
+- **Podman hosts** (`container_runtime: podman`): the [podman role](../podman/README.md#the-bunkerweb-waf) runs it rootless, as its own account `ct-bunkerweb`, and calls this role only to check and render the configuration.
 
-With `container_runtime: podman`, the [podman role](../podman/README.md) runs BunkerWeb as one more rootless project, under its own unprivileged account `ct-bunkerweb`, and this role only validates the WAF configuration and renders it (`tasks/podman.yml`). The design is in [docs/design/podman-plan.md](../../docs/design/podman-plan.md) (§4.4).
+## Security threats addressed
 
-**Sites come from the inventory, not from container labels.** Each protected project gets a `waf:` section in its `docker_projects` entry, and publishes its service on loopback only:
+| Threat | Mitigation |
+|---|---|
+| OWASP Top 10 (SQLi, XSS, RCE, path traversal, …) | ModSecurity + OWASP CRS, every request inspected |
+| Application-layer DDoS and floods | Rate limiting (`LIMIT_REQ_RATE`), bad-behaviour bans (`BAD_BEHAVIOR_THRESHOLD`) |
+| Bot scraping, credential-stuffing bots | JavaScript challenge (`USE_ANTIBOT`) |
+| Known malicious IPs | CrowdSec community threat feed (optional) |
+| Oversized bodies, disallowed methods | `MAX_CLIENT_SIZE`, `ALLOWED_METHODS` |
+| Expired or self-signed TLS | Automatic Let's Encrypt issuance and renewal |
+| Scanners probing by IP address | `DISABLE_DEFAULT_SERVER`: requests for host names that are not a site are refused |
+| A project reached around the WAF | Projects publish their upstream on `127.0.0.1` only, and the firewall lets only the WAF (and root) connect to it |
+| A project claiming another's host name | Host names are set in the inventory, not in project labels; each name belongs to one site |
+| A compromised WAF taking over the host | No container-engine socket in any WAF container; all capabilities dropped, `no-new-privileges`; on Podman hosts an unprivileged account |
+| Admin UI exposed | Off by default; on, it listens on `127.0.0.1` (or the Tailscale interface only) and needs a password |
+
+## Sites
+
+The WAF's sites are the `docker_projects` entries with a `waf:` section, not container labels. Each protected project publishes its service on loopback only:
 
 ```yaml
 docker_projects:
@@ -21,211 +38,131 @@ docker_projects:
         USE_ANTIBOT: "no"
 ```
 
+The same `waf:` section works on Docker and Podman hosts. The role refuses:
+
+- a host name used by two sites;
+- an upstream port used twice, below 1024, or equal to the WAF's own 8080/8443;
+- setting names that are not BunkerWeb settings (`A-Z0-9_`).
+
+On Podman hosts it also refuses an upstream published anywhere but loopback.
+
+Every site gets the global WAF settings below, plus its own `waf.settings`. Requests for any other host name are refused.
+
 **Why no autodiscovery:**
 
-- **No API access in the WAF.** BunkerWeb's autoconf watches one container API, and on a Podman host every project has its own. Generating the configuration instead means no WAF container holds a container-engine socket, so the env-var secrets of other projects cannot be read through it either.
-- **No hostname hijacking.** With labels, any project's repository could claim another project's host name. Here, host names are set in the inventory, which only superusers edit, and each name may belong to one site only.
+- **No API access.** BunkerWeb's autoconf watches one container API, so it would need the Docker socket (root-equivalent) or a socket proxy. A Podman host has one API per project, and autoconf couldn't see them at all.
+- **No hostname hijacking.** With labels, any project's repository could claim any host name. Here only the inventory can, and only superusers edit it.
 
-**What protects each site:**
+## How it runs
 
-| Layer | What it does |
-|---|---|
-| Firewall redirect | Public 80/tcp, 443/tcp and 443/udp go to the WAF's 8080/8443 (the account cannot bind ports below 1024). Port 8080 itself is closed from outside. Connections from the host itself to `localhost:80`/`443` (cloudflared, health checks) are redirected too |
-| `pasta` networking | The WAF sees the **real client address**, so rate limits, bad-behaviour bans and logs work. (A Compose bridge network would show every client as one gateway address.) |
-| Upstream guard | Each project's upstream port on `127.0.0.1` accepts connections only from `ct-bunkerweb`, the project's own account and root. Every other account, including every other project, is refused, so nothing on the host can reach a project around the WAF |
-| Settings | Every site gets the global `bunkerweb_*` WAF settings below (ModSecurity CRS, bad behaviour, rate limits, …), `DISABLE_DEFAULT_SERVER: yes` (requests for any other host name are refused), and its own `waf.settings` |
-| Egress | `ct-bunkerweb` may reach DNS and tcp/443 only: Let's Encrypt, rule-set and blocklist updates, CrowdSec |
-| Images | Pinned by digest in `vars/main.yml` + `ci/image-digests.lock`, pulled by `ct-pull`, ID-checked, and updated with rollback by the podman role |
+| | Docker hosts | Podman hosts |
+|---|---|---|
+| Runs as | Containers on the host's network; processes are UID 101 on the host | The rootless account `ct-bunkerweb`; UID 101 inside maps to an unprivileged ID |
+| Reaches upstreams | `127.0.0.1:<upstream_port>` directly | `127.0.0.1:<upstream_port>` through `pasta` forwards (`-T`) |
+| Client addresses | Real (host network) | Real (`pasta`) |
+| Public ports | 80/tcp, 443/tcp, 443/udp redirected to 8080/8443 by the firewall | The same |
+| Upstream guard | Only UID 101 and root may connect to an upstream port | Only `ct-bunkerweb`, the project's own account and root |
+| BunkerWeb API | `127.0.0.1:5000`, token required, reachable by UID 101 and root only | Inside the WAF's own network namespace, token required |
+| Egress | DNS and tcp/443 (Let's Encrypt, rule and blocklist updates, CrowdSec), plus the database server with `external` | The same |
+| Files | `/opt/bunkerweb/` (root only) | `/etc/podman-host/bunkerweb/` (root:ct-bunkerweb) |
+| Updates | `systemctl restart bunkerweb` after a role change pins new images | The podman role's update timer, with rollback |
 
-The scheduler holds every setting and shares the WAF container's network namespace, so BunkerWeb's internal API only listens on loopback. Settings and secrets are in `/etc/podman-host/bunkerweb/` (`compose.yml`, `bw.env`), owned by root and readable by `ct-bunkerweb` only.
+**Accepted trade-off on Docker:** on the host's network, a compromised WAF can reach other services on the host's loopback. Podman hosts don't have this: the WAF has its own network namespace and account. If the host also runs a service as UID 101, the role warns, because the firewall's WAF rules would apply to it too.
 
-**Differences from Docker hosts:**
+The firewall rules live in UFW's `before.rules` (the `ufw-waf` block on Docker hosts, the `ufw-podman` block on Podman hosts), written through the firewall role's [shared account-rules task](../firewall/tasks/owner_rules.yml) and tested in a throwaway network namespace before UFW loads them.
 
-- `bunkerweb_server_names` is ignored; the sites are the `waf:` sections.
-- **Not supported yet:** `bunkerweb_ui_enabled`. BunkerWeb 1.6's UI needs a database shared with the scheduler, and the role refuses to run with it until that is built.
-- `bunkerweb_version`, `bunkerweb_auto_update_*` and `bunkerweb_log_to_volume` do not apply. Versions are pinned in `vars/main.yml` and updated by the podman role's update timer, and logs go to the journal (`sudo journalctl CONTAINER_NAME=bunkerweb-bunkerweb-1`).
-- **Behind a Cloudflare Tunnel,** point the tunnel at `http://localhost:80` as before; the local redirect delivers it to the WAF, which trusts `CF-Connecting-IP` only from loopback and the host's own addresses.
+## The database (`bunkerweb_database`)
 
-## Security threats addressed
+| Value | What it is | When to use |
+|---|---|---|
+| `sqlite` (default) | A file in the scheduler's private volume | One WAF, no admin UI |
+| `mariadb` | A MariaDB 11.8 container next to the WAF, run by this role | The admin UI, or settings you want in a real database |
+| `external` | An existing MariaDB/MySQL server | A shared or managed database (several WAFs, the Kubernetes WAF) |
 
-| Threat | Mitigation |
-|---|---|
-| OWASP Top 10 (SQLi, XSS, RCE, path traversal, …) | ModSecurity + OWASP CRS ruleset, inspects every request |
-| Application-layer DDoS and floods | Rate limiting (`LIMIT_REQ_RATE`), bad behaviour auto-ban (`BAD_BEHAVIOR_THRESHOLD`) |
-| Bot scraping, credential stuffing bots | JavaScript challenge (`USE_ANTIBOT`) |
-| Known malicious IPs | CrowdSec community threat feed (optional, `bunkerweb_use_crowdsec`) |
-| Oversized request bodies | `MAX_CLIENT_SIZE` cap |
-| Disallowed HTTP methods | `ALLOWED_METHODS` allowlist |
-| Expired or self-signed TLS | Automatic Let's Encrypt certificate issuance and renewal |
-| Insecure admin UI exposure | UI bound to `127.0.0.1` only; never publicly reachable |
+**The managed MariaDB has no network at all.** It runs with `network_mode: none` and `--skip-networking`, and serves the scheduler and the UI through a Unix socket in a volume that only they mount. No port is open anywhere, so nothing can connect to it, and it cannot connect anywhere. It runs directly as the image's `mysql` user (UID 999), so it needs no capabilities. Its root password is random and never stored, because nothing needs it. The BunkerWeb account's password is `vault_bunkerweb_db_password`.
 
-## Prerequisites
+**An external server** is reached over TLS with certificate and host-name verification. Set:
 
-- `container_mode: compose` — the role fails validation if `container_mode` is not `compose`
-- At least one entry in `bunkerweb_server_names` that resolves to this host's public IP
-- Ports 80 and 443 reachable through UFW (added automatically by this role). BunkerWeb is a container that publishes host 80 → container 8080 and host 443 → container 8443, and the [docker role](../docker/README.md#container-traffic-and-ufw) hands container traffic to UFW, so the role adds UFW **route** rules for the container ports: `ufw route allow proto tcp to any port 8080` and `… port 8443` (route rules are matched after Docker rewrites the destination, so they name the container port). A plain `ufw allow 80` would not affect a container. If you change the port mapping in `templates/docker-compose.yml.j2` , change `tasks/firewall.yml` too.
-- mail_relay role configured (for Let's Encrypt expiry notifications)
+- `bunkerweb_database_host` — the name its certificate is issued for, or its IP address if the certificate has an IP SAN;
+- `bunkerweb_database_address` — its IP address or network. The firewall opens it for the WAF only; UFW loads rules before DNS works, so no host names;
+- `bunkerweb_database_port`, `bunkerweb_database_name`, `bunkerweb_database_user`;
+- `bunkerweb_database_ca_file` — the CA certificate on the control machine;
+- `vault_bunkerweb_db_password`.
+
+**Each container holds only the secrets it needs.** The WAF, the scheduler, the database and the UI each get their own env file (`bunkerweb.env`, `scheduler.env`, `db.env`, `ui.env`):
+
+- the API token: the WAF and the scheduler;
+- the database connection: the scheduler and the UI;
+- the Let's Encrypt contact and the CrowdSec key: the scheduler;
+- the UI's admin password: the UI;
+- MariaDB's own setup values: the database, which sees nothing else.
+
+## The admin UI (`bunkerweb_ui_enabled`)
+
+The UI needs `bunkerweb_database: mariadb` or `external`, because it shares the scheduler's database. It listens on `127.0.0.1:<bunkerweb_ui_port>`. With `tailscale_enabled` and `bunkerweb_ui_open_on_tailscale`, it listens on all interfaces and UFW opens its port on `tailscale0` alone. Log in with `vault_bunkerweb_ui_user` / `vault_bunkerweb_ui_password`. The password needs lowercase, uppercase, a digit and a special character other than a single quote, 12 characters to 72 bytes. Turn on 2FA in the UI. Its session secret and 2FA keys are kept in their own volume, so recreating the container signs nobody out.
+
+```bash
+ssh -L 7000:localhost:7000 admin@your-server.example.com   # then open http://localhost:7000
+```
 
 ## Variables
 
-All variables are defined under `group_vars/all/` (`features.yml` and `advanced.yml`).
-
-### Core
+All in `group_vars/all/` (`bunkerweb_enabled` in `features.yml`, the rest in `advanced.yml`).
 
 | Variable | Default | Description |
 |---|---|---|
 | `bunkerweb_enabled` | `false` | Master switch |
-| `bunkerweb_version` | `"1"` | BunkerWeb image tag. `"1"` floats across 1.x minor releases, `"1.6"` across patches, `"1.6.1"` pins one release (see [Automatic upgrades](#automatic-upgrades-bunkerweb_auto_update_enabled)). |
-| `bunkerweb_server_names` | `[]` | Domain names BunkerWeb handles (required) |
+| `bunkerweb_auto_lets_encrypt` | `true` | Let's Encrypt for every `waf.server_names` entry (public port 80 must reach the host) |
+| `bunkerweb_use_modsecurity` / `_crs` | `true` | ModSecurity engine / OWASP Core Rule Set |
+| `bunkerweb_crs_paranoia_level` | `1` | 1 = broad coverage, few false positives; test 2–4 before raising |
+| `bunkerweb_use_bad_behavior` / `_threshold` | `true` / `10` | Ban IPs that produce too many errors |
+| `bunkerweb_use_antibot` | `true` | JavaScript challenge (turn off per site for APIs: `waf.settings: {USE_ANTIBOT: "no"}`) |
+| `bunkerweb_use_limit_req` / `bunkerweb_limit_req_rate` | `true` / `2r/s` | Per-IP rate limit |
+| `bunkerweb_allowed_methods` | `GET POST HEAD` | Allowed HTTP methods |
+| `bunkerweb_max_client_size` | `10m` | Max request body |
+| `bunkerweb_use_gzip` | `true` | Compression |
+| `bunkerweb_blacklist_countries` | `[]` | ISO 3166-1 alpha-2 codes to block |
+| `bunkerweb_use_crowdsec` | `false` | CrowdSec feed (`vault_bunkerweb_crowdsec_api_key`) |
+| `bunkerweb_database` | `sqlite` | `sqlite`, `mariadb` or `external` (see above) |
+| `bunkerweb_database_*` | | `name`, `user`; for `external`: `host`, `address`, `port`, `ca_file` |
+| `bunkerweb_ui_enabled` | `false` | The admin UI (needs a database server) |
+| `bunkerweb_ui_port` | `7000` | UI port |
+| `bunkerweb_ui_open_on_tailscale` | `true` | Open the UI on `tailscale0` when `tailscale_enabled` |
 
-### TLS
-
-| Variable | Default | Description |
-|---|---|---|
-| `bunkerweb_auto_lets_encrypt` | `true` | Obtain and auto-renew Let's Encrypt certificates |
-
-### WAF tuning
-
-| Variable | Default | Description |
-|---|---|---|
-| `bunkerweb_use_modsecurity` | `true` | Enable the ModSecurity WAF engine |
-| `bunkerweb_use_modsecurity_crs` | `true` | Apply the OWASP Core Rule Set |
-| `bunkerweb_crs_paranoia_level` | `1` | CRS paranoia level 1–4. Level 1 = broad coverage, low false positives. Level 2+ = stricter; test before deploying. |
-| `bunkerweb_use_bad_behavior` | `true` | Auto-ban IPs with high error rates |
-| `bunkerweb_bad_behavior_threshold` | `10` | Bad requests per window before auto-ban |
-| `bunkerweb_use_antibot` | `true` | JavaScript challenge for bot user-agents |
-| `bunkerweb_use_limit_req` | `true` | Per-IP request rate limiting |
-| `bunkerweb_limit_req_rate` | `2r/s` | Requests per second per client IP |
-| `bunkerweb_allowed_methods` | `GET POST HEAD` | Allowed HTTP methods (others get 405) |
-| `bunkerweb_max_client_size` | `10m` | Max request body size |
-| `bunkerweb_use_gzip` | `true` | Gzip response compression |
-| `bunkerweb_blacklist_countries` | `[]` | ISO 3166-1 alpha-2 country codes to block |
-
-### CrowdSec
-
-| Variable | Default | Description |
-|---|---|---|
-| `bunkerweb_use_crowdsec` | `false` | Enable CrowdSec threat intelligence feed |
-
-### Admin UI
-
-| Variable | Default | Description |
-|---|---|---|
-| `bunkerweb_ui_enabled` | `false` | Deploy the web administration UI |
-| `bunkerweb_ui_port` | `7000` | UI port (bound to 127.0.0.1 only) |
-| `bunkerweb_ui_open_on_tailscale` | `true` | Open UI port on `tailscale0` interface when `tailscale_enabled: true` |
-
-### Logging
-
-| Variable | Default | Description |
-|---|---|---|
-| `bunkerweb_log_to_volume` | `false` | Write NGINX-format access/error logs to the `bw-data` volume (managed by logrotate) |
+Retired: `bunkerweb_server_names` (use `waf:` sections), `bunkerweb_version` and `bunkerweb_auto_update_*` (versions are pinned in `vars/main.yml`), `bunkerweb_log_to_volume` and `bunkerweb_cloudflared_real_ip_from`. The role stops with an explanation if `bunkerweb_server_names` or `bunkerweb_version` is still set.
 
 ## Vault secrets (`vault/secrets.yml`)
 
 | Variable | Required when | Description |
 |---|---|---|
-| `vault_bunkerweb_le_email` | `bunkerweb_auto_lets_encrypt: true` | Let's Encrypt contact email (receives expiry warnings) |
-| `vault_bunkerweb_ui_user` | `bunkerweb_ui_enabled: true` | Admin UI username |
-| `vault_bunkerweb_ui_password` | `bunkerweb_ui_enabled: true` | Admin UI password |
-| `vault_bunkerweb_crowdsec_api_key` | `bunkerweb_use_crowdsec: true` | CrowdSec API key (from https://app.crowdsec.net/) |
-
-## Connecting backend services
-
-Backend services join the `bw-services` Docker network and declare their routing configuration via Docker labels. BunkerWeb's scheduler auto-discovers them — no NGINX config editing required.
-
-In `docker-compose.yml` of your application stack:
-
-```yaml
-networks:
-  bw-services:
-    external: true   # created and managed by the bunkerweb role
-
-services:
-  myapp:
-    image: myapp:latest
-    networks:
-      - bw-services
-    labels:
-      - "bunkerweb.SERVER_NAME=myapp.example.com"
-      - "bunkerweb.USE_REVERSE_PROXY=yes"
-      - "bunkerweb.REVERSE_PROXY_URL=/"
-      - "bunkerweb.REVERSE_PROXY_HOST=http://myapp:8080"
-```
+| `vault_bunkerweb_le_email` | `bunkerweb_auto_lets_encrypt` | Let's Encrypt contact (expiry warnings) |
+| `vault_bunkerweb_db_password` | `bunkerweb_database: mariadb` or `external` | 16–128 of `A-Z a-z 0-9 _ . ~ + = -` |
+| `vault_bunkerweb_ui_user` / `_password` | `bunkerweb_ui_enabled` | Admin UI login |
+| `vault_bunkerweb_crowdsec_api_key` | `bunkerweb_use_crowdsec` | From [app.crowdsec.net 🡽](https://app.crowdsec.net/) |
 
 ## Behind a Cloudflare Tunnel (`cloudflared_enabled: true`)
 
-The playbook does **not** route tunnel traffic to BunkerWeb by itself. The tunnel is managed from the Cloudflare dashboard, so for each hostname in `bunkerweb_server_names` add a published application route on the tunnel with Service URL `http://localhost:80` (BunkerWeb). A route that points straight at a container port bypasses the WAF. Step-by-step instructions are in the [cloudflared role README](../cloudflared/README.md#routing-is-configured-in-the-cloudflare-dashboard).
-
-What the playbook does configure automatically is real-IP passthrough: BunkerWeb trusts the `CF-Connecting-IP` header from localhost and the Docker bridge (`bunkerweb_cloudflared_real_ip_from`), so rate limiting and bad-behaviour bans apply to the real visitor, not to the tunnel.
-
-## Accessing the BunkerWeb UI
-
-The UI is bound to `127.0.0.1` and is never reachable from the public internet. There are two access methods:
-
-### Via SSH tunnel (always available)
-
-```bash
-ssh -L 7000:localhost:7000 admin@your-server.example.com
-# Then open: http://localhost:7000
-```
-
-### Via Tailscale (when `tailscale_enabled: true` and `bunkerweb_ui_open_on_tailscale: true`)
-
-```bash
-# Get the server's Tailscale IP:
-tailscale ip -4   # run this on the server
-# Then open: http://100.x.x.x:7000
-```
-
-## Backup
-
-The `bw-data` Docker volume contains Let's Encrypt certificates and BunkerWeb's configuration database. Add it to `backup_sources` in `group_vars/all/features.yml`:
-
-```yaml
-backup_sources:
-  - /opt/docker-projects
-  - /etc
-  - /var/log
-  - /var/lib/docker/volumes/bw-data   # add this line
-```
+Point each hostname's tunnel route at `http://localhost:80` in the Cloudflare dashboard ([cloudflared role](../cloudflared/README.md#routing-is-configured-in-the-cloudflare-dashboard)). The firewall's local redirect delivers it to the WAF. BunkerWeb trusts the `CF-Connecting-IP` header (the real visitor) only from loopback and the host's own addresses. A route pointed straight at a project's port can't reach it: the upstream guard refuses cloudflared's account.
 
 ## Upgrading BunkerWeb
 
-### Manual upgrade (always available)
+Versions are pinned, image by image, with their digests: [vars/main.yml](vars/main.yml) and `ci/image-digests.lock`. To upgrade:
 
-Update `bunkerweb_version` in `group_vars/all/advanced.yml` and re-run:
+1. Change the tags in `vars/main.yml`.
+2. Run `ci/check-image-digests.sh update <image:tag>` for each image.
+3. Review the result, and commit both files together.
+4. Run the playbook.
 
-```bash
-ansible-playbook playbook.yml -i inventory/hosts.ini --tags bunkerweb --ask-vault-pass
-```
+On Podman hosts the update timer then also restarts the WAF with rollback.
 
-### Automatic upgrades (`bunkerweb_auto_update_enabled`)
+## Migrating a Docker host from earlier versions
 
-When `bunkerweb_auto_update_enabled: true`, a systemd timer runs on `bunkerweb_auto_update_schedule` (default Tuesday 06:30). It pulls the `bunkerweb_version` image tag and restarts the stack only when a newer digest is available. An email alert is sent after each successful update. No action is taken when images are already up to date.
+The earlier layout (sites from `bunkerweb_server_names` and project labels, Docker publishing 80/443, a Docker socket in the scheduler) is replaced in place on the next run:
 
-The **upgrade range** is controlled entirely by the image tag in `bunkerweb_version`:
+- **Sites:** add a `waf:` section to each protected project, and publish its service on `127.0.0.1:<upstream_port>` instead of joining the `bw-services` network.
+- **Certificates:** the `bw-data` volume is kept, and the new layout uses it.
+- **Removed:** the old UFW route rules for container ports 8080/8443, the auto-update timer and the old `bw.env`. Left in place, those route rules would open any other container that publishes 8080 or 8443.
 
-| `bunkerweb_version` | Upgrade range | Example: current `1.6.1`, new release `1.6.2` |
-|---|---|---|
-| `"1.6.1"` | Pinned — never upgrades | No update |
-| `"1.6"` | Minor-floating — upgrades patch releases | Updates to `1.6.2` |
-| `"1"` | Major-floating — upgrades minor and patch releases | Updates to `1.6.2`, and later to `1.7.0` |
+## Backup
 
-**Recommendation:** use `"1.6"` (minor-floating) as the default. Patch releases contain bug fixes and security patches; minor releases may contain breaking changes to WAF configuration or plugin behaviour that warrant a manual review before upgrading.
-
-To pin after an auto-update installs an unwanted version, set `bunkerweb_version: "1.6.2"` (exact) and re-run `--tags bunkerweb`.
-
-Check auto-update history:
-```bash
-journalctl -u bunkerweb-update.service
-cat /var/log/bunkerweb-update.log
-```
-
-## Security tradeoffs
-
-**Docker socket mount on `bw-scheduler`:** `bw-scheduler` mounts `/var/run/docker.sock:ro` to discover containers by label. Even read-only socket access grants wide visibility into the host's container metadata. Mitigations: official image only, `:ro` prevents state modification, `no-new-privileges: true` in `daemon.json`.
-
-**`docker inspect` env exposure:** Secrets passed via `env_file:` are still visible in `docker inspect <container>` under the `Env` array. Mitigating factors: `bw.env` on the host is `0600` (non-root processes cannot read it), and `docker` group membership is restricted to admins by the `docker` role. Do not add untrusted users to the `docker` group.
-
-**Paranoia level 1:** The OWASP CRS at level 1 blocks the most common attacks with low false-positive rates. Higher levels block more but require application-specific exclusion rules. Test any level above 1 in a staging environment before production deployment.
+The WAF's data volumes hold certificates and (with SQLite) its settings: `bw-data` on Docker hosts, `bunkerweb_bw-storage` (and `bunkerweb_bw-db` with the managed MariaDB) under `/var/lib/podman-accounts/ct-bunkerweb` on Podman hosts.

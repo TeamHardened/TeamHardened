@@ -976,12 +976,12 @@ gui_rdp_channel_audio: false # Play server audio through local speakers
 # (only active when bunkerweb_enabled: true in features.yml)
 # =============================================================================
 
-# Version tag. Controls auto-upgrade range when bunkerweb_auto_update_enabled:
-#   "1.6.1" = pinned   "1.6" = patch-floating   "1" = minor-floating
-bunkerweb_version: "1"
+# BunkerWeb's version is pinned (with image digests) in
+# roles/bunkerweb/vars/main.yml and changes with a reviewed commit.
 
-# Automatically obtain and renew Let's Encrypt certificates for all
-# bunkerweb_server_names. Requires port 80 open (added automatically).
+# Automatically obtain and renew Let's Encrypt certificates for every
+# docker_projects[].waf.server_names entry. Public port 80 must reach the
+# host (the firewall redirects it to the WAF).
 bunkerweb_auto_lets_encrypt: true
 
 # ModSecurity WAF engine + OWASP Core Rule Set (SQLi, XSS, OWASP Top 10).
@@ -1025,25 +1025,31 @@ bunkerweb_blacklist_countries: []
 # and API key in vault/secrets.yml . Register at: https://app.crowdsec.net/
 bunkerweb_use_crowdsec: false
 
+# BunkerWeb's settings database.
+#   sqlite   — a file in the scheduler's private volume (default). Enough for
+#              one WAF without the admin UI.
+#   mariadb  — a MariaDB container next to the WAF, with NO network at all:
+#              it serves the scheduler and the UI through a Unix socket in a
+#              volume only they mount. Needed for the admin UI.
+#   external — an existing MariaDB/MySQL server, over TLS with certificate
+#              and host-name verification. For a shared or managed database.
+# mariadb and external need vault_bunkerweb_db_password in vault/secrets.yml .
+bunkerweb_database: sqlite
+bunkerweb_database_name: bunkerweb
+bunkerweb_database_user: bunkerweb
+# external only:
+bunkerweb_database_host: ""      # the name its TLS certificate is issued for
+bunkerweb_database_address: ""   # its IP address/network, for the firewall (no host names)
+bunkerweb_database_port: 3306
+bunkerweb_database_ca_file: ""   # CA certificate on the control machine that signed it
+
 # Web UI (bound to 127.0.0.1 only — access via SSH tunnel or Tailscale).
-# Credentials go in vault/secrets.yml .
+# Needs bunkerweb_database: mariadb or external (the UI shares the
+# scheduler's database). Credentials go in vault/secrets.yml .
 bunkerweb_ui_enabled: false
 bunkerweb_ui_port: 7000
 bunkerweb_ui_open_on_tailscale: true # Reachable at http://100.x.x.x:7000 on tailnet
 
-# NGINX access/error logs written to bw-data volume (in addition to Docker logs).
-bunkerweb_log_to_volume: false
-
-# Auto-update: pull bunkerweb_version tag periodically; restart only on digest change.
-bunkerweb_auto_update_enabled: false
-bunkerweb_auto_update_schedule: "Tue *-*-* 06:30:00"
-
-# Source IPs to trust when extracting the real client IP from the
-# CF-Connecting-IP header (only active when cloudflared_enabled: true).
-# Covers localhost (cloudflared → Docker userland proxy) and Docker's default
-# bridge CIDR (Docker NAT rewrites the source to the bridge gateway). Adjust
-# if your Docker daemon uses a custom --bip or fixed-cidr-v4 value.
-bunkerweb_cloudflared_real_ip_from: "127.0.0.1 172.16.0.0/12"
 
 # =============================================================================
 # Monitoring — node_exporter on every host (roles/monitoring_exporter/README.md)

@@ -8,22 +8,6 @@
 # rest of UFW's files stay exactly as the package ships them.
 # =============================================================================
 
-- name: Check that UFW is installed (firewall role)
-  ansible.builtin.stat:
-    path: "{{ item }}"
-  loop: [/usr/sbin/ufw, /etc/ufw/before.rules, /etc/ufw/before6.rules]
-  register: _podman_ufw_files
-
-- name: Require UFW before Podman projects start
-  ansible.builtin.assert:
-    that: _podman_ufw_files.results | map(attribute='stat.exists') | min
-    fail_msg: >-
-      UFW is not installed. The podman role's per-project egress rules and
-      the redirect for public ports below 1024 live in UFW's before.rules;
-      without them project accounts would have unrestricted egress. Run the
-      firewall role first: --tags firewall,podman
-    quiet: true
-
 - name: Build the firewall data for each account
   ansible.builtin.set_fact:
     podman_fw_accounts: >-
@@ -51,82 +35,33 @@
         {%- endfor -%}
       {%- endfor -%}
       {{ out | unique }}
-    podman_fw_upstreams: >-
+    # Each WAF upstream on loopback: only the WAF's account, the project's
+    # own account (its health checks) and root may connect.
+    podman_fw_guards: >-
       {%- set out = [] -%}
       {%- for p in podman_projects -%}
         {%- for u in p.waf_upstreams | default([]) -%}
           {%- set _ = out.append({'port': u.upstream_port | int,
-                                  'waf_uid': ansible_facts.getent_passwd[p.account][1],
-                                  'project_uid': ansible_facts.getent_passwd['ct-' ~ u.project][1],
-                                  'project': u.project}) -%}
+                                  'allowed_uids': [ansible_facts.getent_passwd[p.account][1],
+                                                   ansible_facts.getent_passwd['ct-' ~ u.project][1], '0'],
+                                  'label': 'WAF upstream of ' ~ u.project ~ ': WAF only'}) -%}
         {%- endfor -%}
       {%- endfor -%}
       {{ out }}
 
-- name: Deploy the UFW block validator
-  ansible.builtin.copy:
-    src: podman-ufw-validate.sh
-    dest: /usr/local/sbin/podman-ufw-validate
-    owner: root
-    group: root
-    mode: "0750"
-
-# The block is rendered to a staging file first and loaded into a throwaway
-# network namespace (validate:). Only a block that loads cleanly reaches
-# before.rules: one UFW cannot load would make UFW fail at the next reload or
-# boot, and the host would run without a firewall.
-- name: Render and check the Podman UFW block
-  ansible.builtin.template:
-    src: ufw-podman-before.rules.j2
-    dest: "{{ podman_config_dir }}/ufw-block-v{{ item }}.rules"
-    owner: root
-    group: root
-    mode: "0640"
-    validate: "/usr/local/sbin/podman-ufw-validate {{ item }} %s"
+- name: Apply the per-account egress rules, redirect and loopback guards
+  ansible.builtin.include_role:
+    name: firewall
+    tasks_from: owner_rules.yml
   vars:
-    ufw_podman_family: "{{ item }}"
-    ufw_podman_redirects: "{{ podman_fw_redirects }}"
-    ufw_podman_upstreams: "{{ podman_fw_upstreams }}"
-    ufw_podman_accounts: "{{ podman_fw_accounts }}"
-  loop: ["4", "6"]
-
-- name: Write the Podman block in before.rules / before6.rules
-  ansible.builtin.blockinfile:
-    path: "/etc/ufw/{{ item.file }}"
-    marker: "# {mark} ANSIBLE MANAGED BLOCK — podman role: per-account egress and low-port redirect"
-    insertafter: EOF
-    block: >-
-      {{ lookup('ansible.builtin.template', 'ufw-podman-before.rules.j2',
-                template_vars={'ufw_podman_family': item.family,
-                               'ufw_podman_redirects': podman_fw_redirects,
-                               'ufw_podman_upstreams': podman_fw_upstreams,
-                               'ufw_podman_accounts': podman_fw_accounts}) }}
-    owner: root
-    group: root
-    mode: "0640"
-  loop:
-    - { file: before.rules, family: "4" }
-    - { file: before6.rules, family: "6" }
-  loop_control:
-    label: "{{ item.file }}"
-  register: _podman_ufw_block
-
-- name: Install the UFW start/stop hook for the redirect chain
-  ansible.builtin.template:
-    src: ufw-before.init.j2
-    dest: /etc/ufw/before.init
-    owner: root
-    group: root
-    mode: "0750"
-  register: _podman_ufw_init
-  # UFW runs before.init only when it is executable. On Rocky and openSUSE
-  # it is a configuration file of the ufw package (rpm keeps this version on
-  # updates and writes the packaged one as before.init.rpmnew); Debian
-  # creates it once from a template. Every shipped version is an empty stub.
-
-# Apply now (not in a handler), so the rules are live before the first
-# container of this run starts.
-- name: Reload UFW so it loads the Podman block
-  ansible.builtin.command: ufw reload
-  changed_when: true
-  when: _podman_ufw_block is changed or _podman_ufw_init is changed
+    firewall_owner_rules_prefix: ufw-podman
+    firewall_owner_rules_owner: podman role
+    firewall_owner_rules_title: >-
+      Rootless Podman — per-account egress, the low-port redirect and the WAF
+      upstream guards. Rootless Podman writes no firewall rules itself: a
+      published port is an ordinary socket owned by the project account's
+      pasta/rootlessport process, so UFW's normal INPUT rules govern it.
+    firewall_owner_rules_redirects: "{{ podman_fw_redirects }}"
+    firewall_owner_rules_guards: "{{ podman_fw_guards }}"
+    firewall_owner_rules_accounts: "{{ podman_fw_accounts }}"
+    firewall_owner_rules_stage_dir: "{{ podman_config_dir }}/ufw"

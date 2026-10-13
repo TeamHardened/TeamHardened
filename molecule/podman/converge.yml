@@ -62,13 +62,25 @@
       bunkerweb_auto_lets_encrypt: false
       bunkerweb_use_antibot: false
       bunkerweb_use_limit_req: false
+      # Rocky: the managed MariaDB and the admin UI. Debian: the external
+      # database Rocky serves (extdb project, TLS required).
+      bunkerweb_database: "{{ 'mariadb' if inventory_hostname == 'podman-rockylinux10' else 'external' }}"
+      bunkerweb_ui_enabled: "{{ inventory_hostname == 'podman-rockylinux10' }}"
+      bunkerweb_database_host: "{{ hostvars['podman-rockylinux10'].ansible_facts.default_ipv4.address }}"
+      bunkerweb_database_address: "{{ hostvars['podman-rockylinux10'].ansible_facts.default_ipv4.address }}"
+      bunkerweb_database_ca_file: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/extdb-tls/ca.pem"
+      vault_bunkerweb_db_password: "molecule-db-password-1234"
+      vault_bunkerweb_ui_user: molecule
+      vault_bunkerweb_ui_password: "Molecule-UI-pass-9!"
       ufw_allowed_ports:
         - { port: "22", proto: tcp, comment: "SSH" }
         - { port: "4443", proto: tcp, comment: "test: egress target (allowed for webtest)" }
         - { port: "4444", proto: tcp, comment: "test: egress target (not allowed)" }
       # side_effect.yml re-runs this playbook with remove_second: true to
       # test the removal of a project.
-      docker_projects: "{{ [_webtest] + ([] if remove_second | default(false) | bool else [_second]) }}"
+      docker_projects: >-
+        {{ [_webtest] + ([] if remove_second | default(false) | bool else [_second])
+           + ([_extdb] if inventory_hostname == 'podman-rockylinux10' else []) }}
     _webtest:
       name: webtest
       repo: "file:///srv/webtest"
@@ -83,11 +95,27 @@
         upstream_port: 20001
       egress_ports:
         - { port: 4443, proto: tcp, dest: any, comment: "test: the one allowed egress port" }
+    # Rocky only: the external database Debian's WAF uses, reachable from
+    # the peer only (peer_ports), TLS required.
+    _extdb:
+      name: extdb
+      repo: "file:///srv/extdb"
+      branch: main
+      update_enabled: false
+      peer_ports:
+        - { port: 3306, proto: tcp, comment: "test: external database of the WAF" }
     _second:
       name: second
       repo: "file:///srv/second"
       branch: main
       update_enabled: true
+
+  # What playbook.yml's pre_tasks derive for cross-host firewall rules
+  # (docker_projects[].peer_ports): each host's address for its peers.
+  pre_tasks:
+    - name: Resolve each host's address for its peers (as playbook.yml does)
+      ansible.builtin.set_fact:
+        _vpn_ip: "{{ ansible_facts.default_ipv4.address }}"
 
   roles:
     - role: users

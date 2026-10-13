@@ -1,0 +1,50 @@
+#!/bin/sh
+# /etc/ufw/before.init — run by UFW before it loads its rules (start) and
+# after it removes them (stop).
+# Managed by Ansible (firewall role, tasks/owner_rules.yml) — do not edit manually.
+#
+# Hooks the redirect chains {{ firewall_owner_rules_prefix }}-redirect and
+# {{ firewall_owner_rules_prefix }}-redirect-local (filled from before.rules /
+# before6.rules by the {{ firewall_owner_rules_owner }}) into the built-in nat
+# PREROUTING and OUTPUT chains.
+# UFW never flushes built-in nat chains, so the jump cannot live in
+# before.rules: it would be added again on every `ufw reload`. Here it is
+# added only if missing, and removed when UFW stops — so the redirect exists
+# exactly while the firewall is on.
+set -e
+
+hook() { # $1 = iptables | ip6tables
+    "$1" -t nat -N {{ firewall_owner_rules_prefix }}-redirect 2>/dev/null || true
+    "$1" -t nat -C PREROUTING -j {{ firewall_owner_rules_prefix }}-redirect 2>/dev/null \
+        || "$1" -t nat -I PREROUTING 1 -j {{ firewall_owner_rules_prefix }}-redirect
+    # Connections made on this host to its own public ports (OUTPUT).
+    "$1" -t nat -N {{ firewall_owner_rules_prefix }}-redirect-local 2>/dev/null || true
+    "$1" -t nat -C OUTPUT -j {{ firewall_owner_rules_prefix }}-redirect-local 2>/dev/null \
+        || "$1" -t nat -I OUTPUT 1 -j {{ firewall_owner_rules_prefix }}-redirect-local
+}
+
+unhook() {
+    while "$1" -t nat -D PREROUTING -j {{ firewall_owner_rules_prefix }}-redirect 2>/dev/null; do :; done
+    while "$1" -t nat -D OUTPUT -j {{ firewall_owner_rules_prefix }}-redirect-local 2>/dev/null; do :; done
+    for c in {{ firewall_owner_rules_prefix }}-redirect {{ firewall_owner_rules_prefix }}-redirect-local; do
+        "$1" -t nat -F "$c" 2>/dev/null || true
+        "$1" -t nat -X "$c" 2>/dev/null || true
+    done
+}
+
+case "$1" in
+start)
+    hook iptables
+    hook ip6tables
+    ;;
+stop)
+    unhook iptables
+    unhook ip6tables
+    ;;
+status|flush-all)
+    ;;
+*)
+    echo "'$1' not supported"
+    echo "Usage: before.init {start|stop|flush-all|status}"
+    ;;
+esac

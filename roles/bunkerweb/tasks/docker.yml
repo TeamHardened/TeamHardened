@@ -1,0 +1,165 @@
+---
+# =============================================================================
+# bunkerweb role — the WAF on a Docker host (host networking, bunkerweb-plan.md B2)
+# =============================================================================
+
+- name: Read the host accounts
+  ansible.builtin.getent:
+    database: passwd
+
+# BunkerWeb's processes run as UID 101 on the host (host networking, no user
+# namespace), and the firewall's WAF rules match that UID. A host account
+# with the same UID would share those rules: it could reach the projects'
+# upstreams around the WAF.
+- name: Warn when a host account has the WAF's UID
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: host account '{{ _bunkerweb_uid_owner | first }}' has UID
+      {{ bunkerweb_container_uid }}, the UID BunkerWeb's processes run as on this
+      Docker host. The firewall lets that UID reach every protected project's
+      upstream port, so this account can bypass the WAF. Give it another UID,
+      or use container_runtime: podman, where the WAF has its own account.
+  vars:
+    _bunkerweb_uid_owner: >-
+      {{ ansible_facts.getent_passwd | dict2items
+         | selectattr('value.1', 'equalto', bunkerweb_container_uid | string)
+         | map(attribute='key') | list }}
+  when: _bunkerweb_uid_owner | length > 0
+
+# --- Retire what earlier versions of this role installed ------------------------
+#
+# The auto-update timer pulled a moving tag; versions are pinned now and
+# change with a reviewed commit (vars/main.yml).
+- name: Stop the retired auto-update timer
+  ansible.builtin.systemd:
+    name: bunkerweb-update.timer
+    state: stopped
+    enabled: false
+  failed_when: false
+
+- name: Remove the retired auto-update units and script
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/bunkerweb-update.timer
+    - /etc/systemd/system/bunkerweb-update.service
+    - /usr/local/sbin/bunkerweb-update.sh
+    - /opt/bunkerweb/bw.env
+  notify: Reload systemd
+
+# The old layout published 80/443 through Docker and opened container ports
+# 8080/8443 with UFW ROUTE rules. A route rule matches the CONTAINER port, so
+# left in place they would open any other container that publishes port
+# 8080 or 8443 to the internet. The WAF now uses host networking and the
+# redirect below; these rules go.
+- name: Delete the retired route rules for container ports 8080/8443
+  community.general.ufw:
+    rule: allow
+    route: true
+    proto: tcp
+    to_port: "{{ item }}"
+    delete: true
+  loop: ["8080", "8443"]
+
+# --- Firewall ----------------------------------------------------------------------
+
+- name: Build the WAF's firewall data
+  ansible.builtin.set_fact:
+    _bunkerweb_fw_redirects:
+      - { port: 80, proto: tcp, target: "{{ bunkerweb_podman_http_port }}" }
+      - { port: 443, proto: tcp, target: "{{ bunkerweb_podman_https_port }}" }
+      - { port: 443, proto: udp, target: "{{ bunkerweb_podman_https_port }}" }
+    # Loopback services for the WAF only: each protected project's upstream
+    # and BunkerWeb's own API (the scheduler, also UID 101, is its client).
+    _bunkerweb_fw_guards: >-
+      {{ (bunkerweb_sites | map(attribute='upstream_port')
+          | map('community.general.dict_kv', 'port')
+          | map('combine', {'allowed_uids': [bunkerweb_container_uid | string, '0'],
+                            'label': 'WAF upstream: WAF only'}) | list)
+         + [{'port': 5000, 'allowed_uids': [bunkerweb_container_uid | string, '0'],
+             'label': 'BunkerWeb API: scheduler only'}] }}
+    _bunkerweb_fw_accounts:
+      - name: "BunkerWeb (UID {{ bunkerweb_container_uid }})"
+        uid: "{{ bunkerweb_container_uid }}"
+        kind: waf
+        egress_any: false
+        egress: >-
+          {{ [{'port': '443', 'proto': 'tcp', 'dest': 'any', 'comment': "WAF: Let's Encrypt, rule and blocklist updates"}]
+             + ([{'port': bunkerweb_database_port | string, 'proto': 'tcp', 'dest': bunkerweb_database_address,
+                  'comment': 'WAF: external database ' ~ bunkerweb_database_host}]
+                if bunkerweb_database == 'external' else []) }}
+
+- name: Apply the WAF's redirect, loopback guards and egress rules
+  ansible.builtin.include_role:
+    name: firewall
+    tasks_from: owner_rules.yml
+  vars:
+    firewall_owner_rules_prefix: ufw-waf
+    firewall_owner_rules_owner: bunkerweb role
+    firewall_owner_rules_title: >-
+      BunkerWeb on a Docker host (host networking) — public 80/443 redirected
+      to 8080/8443, the projects' loopback upstreams and BunkerWeb's API
+      reachable only by the WAF (UID {{ bunkerweb_container_uid }}) and root, and
+      the WAF's egress limited to DNS and tcp/443.
+    firewall_owner_rules_redirects: "{{ _bunkerweb_fw_redirects }}"
+    firewall_owner_rules_guards: "{{ _bunkerweb_fw_guards }}"
+    firewall_owner_rules_accounts: "{{ _bunkerweb_fw_accounts }}"
+    firewall_owner_rules_stage_dir: "{{ bunkerweb_docker_dir }}/ufw"
+
+- name: Open the admin UI on the Tailscale interface (if enabled)
+  ansible.builtin.include_tasks: ui_firewall.yml
+
+# --- Run --------------------------------------------------------------------------
+
+- name: Deploy the BunkerWeb systemd unit
+  ansible.builtin.template:
+    src: bunkerweb.service.j2
+    dest: /etc/systemd/system/bunkerweb.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: _bunkerweb_unit
+  notify: Reload systemd
+
+- name: Apply systemd changes
+  ansible.builtin.meta: flush_handlers
+
+# `enabled: true` does not add the links of a changed [Install] section to
+# a unit that is already enabled; reenable does.
+- name: Re-enable BunkerWeb after its unit changed # noqa: command-instead-of-module (the systemd module has no reenable)
+  ansible.builtin.command: systemctl reenable bunkerweb.service
+  changed_when: true
+  when: _bunkerweb_unit is changed
+
+- name: Enable and start BunkerWeb
+  ansible.builtin.systemd:
+    name: bunkerweb.service
+    state: started
+    enabled: true
+
+# The unit runs `docker compose up`, which recreates exactly the containers
+# whose configuration changed (a new site, a database or UI change).
+- name: Apply a changed WAF configuration
+  ansible.builtin.systemd:
+    name: bunkerweb.service
+    state: reloaded
+  when: bunkerweb_files_changed | bool
+
+- name: Wait until BunkerWeb is running
+  ansible.builtin.command:
+    argv: [systemctl, is-active, bunkerweb.service]
+  register: _bunkerweb_active
+  changed_when: false
+  failed_when: false
+  until: _bunkerweb_active.stdout == 'active'
+  retries: 60
+  delay: 10
+
+- name: Require BunkerWeb to be running
+  ansible.builtin.assert:
+    that: _bunkerweb_active.stdout == 'active'
+    fail_msg: >-
+      bunkerweb.service is {{ _bunkerweb_active.stdout }}, not active. See:
+      journalctl -u bunkerweb.service
+    quiet: true

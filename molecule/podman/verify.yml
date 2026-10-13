@@ -233,6 +233,71 @@
           - "'waf-egress-4443: 000' in waf.stdout"          # WAF egress: DNS + 443 only
         fail_msg: "{{ waf.stdout }} / client address lines in the peer's WAF log: {{ client_ip.stdout }}"
 
+    # ---- the WAF's database ------------------------------------------------------
+    # Rocky: bunkerweb_database: mariadb (no network) and the admin UI.
+    - name: Check the managed database and the admin UI (Rocky)
+      ansible.builtin.shell: |
+        i() { molecule-as ct-bunkerweb podman inspect -f "$2" "$1"; }
+        printf 'db-netmode: %s\n' "$(i bunkerweb-bw-db-1 '{% raw %}{{.HostConfig.NetworkMode}}{% endraw %}')"
+        printf 'db-user: %s\n' "$(i bunkerweb-bw-db-1 '{% raw %}{{.Config.User}}{% endraw %}')"
+        l='cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep -c " 0A "'
+        printf 'db-tcp-listeners: %s\n' "$(molecule-as ct-bunkerweb podman exec bunkerweb-bw-db-1 sh -c "$l")"
+        q='SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA="bunkerweb"'
+        db='mariadb --socket=/run/mysqld/mysqld.sock -u bunkerweb -p$MARIADB_PASSWORD -N'
+        printf 'db-tables: %s\n' "$(molecule-as ct-bunkerweb podman exec bunkerweb-bw-db-1 sh -c "$db -e '$q'")"
+        printf 'scheduler-has-db-pw: %s\n' "$(molecule-as ct-bunkerweb podman exec bunkerweb-bw-scheduler-1 env | grep -c '^MARIADB_PASSWORD=')"
+        printf 'db-has-api-token: %s\n' "$(molecule-as ct-bunkerweb podman exec bunkerweb-bw-db-1 env | grep -c '^API_TOKEN=')"
+        printf 'ui: %s\n' "$(curl -s -m 5 -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:7000/)"
+        printf 'ui-listen: %s\n' "$(ss -ltnH 'sport = :7000' | awk '{print $4}' | sort -u | tr '\n' ' ')"
+      register: waf_db
+      changed_when: false
+      when: inventory_hostname == 'podman-rockylinux10'
+
+    - name: Assert the database has no network and every container only its own secrets
+      ansible.builtin.assert:
+        that:
+          - "'db-netmode: none' in waf_db.stdout"
+          - "'db-user: 999:999' in waf_db.stdout"
+          - "'db-tcp-listeners: 0' in waf_db.stdout"
+          - "waf_db.stdout is search('db-tables: [1-9]')"
+          - "'scheduler-has-db-pw: 0' in waf_db.stdout"
+          - "'db-has-api-token: 0' in waf_db.stdout"
+          - "'ui: 303 http://127.0.0.1:7000/login' in waf_db.stdout"
+          - "'ui-listen: 127.0.0.1:7000 ' in waf_db.stdout"
+        fail_msg: "{{ waf_db.stdout }}"
+      when: inventory_hostname == 'podman-rockylinux10'
+
+    # Debian: bunkerweb_database: external — the MariaDB on Rocky (extdb
+    # project), which only accepts TLS: settings stored there prove the
+    # WAF connected with TLS and accepted the server's certificate.
+    - name: Count the WAF's tables in the external database (on Rocky)
+      ansible.builtin.shell: |
+        q='SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA="bunkerweb"'
+        molecule-as ct-extdb podman exec extdb-db-1 sh -c "mariadb -u bunkerweb -p\$MARIADB_PASSWORD -N -e '$q'"
+      delegate_to: podman-rockylinux10
+      register: ext_tables
+      changed_when: false
+      until: ext_tables.stdout | trim | int > 0
+      retries: 30
+      delay: 10
+      when: inventory_hostname == 'podman-debian13'
+
+    - name: Try the external database port from other accounts (Debian)
+      ansible.builtin.shell: |
+        t() { if molecule-as "$1" timeout 5 bash -c "exec 3<>/dev/tcp/{{ peer_ip }}/3306" 2>/dev/null; then echo "$1=open"; else echo "$1=blocked"; fi; }
+        t ct-bunkerweb; t ct-webtest
+      register: ext_egress
+      changed_when: false
+      when: inventory_hostname == 'podman-debian13'
+
+    - name: Assert only the WAF may reach its external database
+      ansible.builtin.assert:
+        that:
+          - "'ct-bunkerweb=open' in ext_egress.stdout"
+          - "'ct-webtest=blocked' in ext_egress.stdout"
+        fail_msg: "{{ ext_egress.stdout }}"
+      when: inventory_hostname == 'podman-debian13'
+
     # ---- UFW hooks survive reloads, follow enable/disable ----------------------
     - name: Reload and toggle UFW, counting the Podman hooks
       ansible.builtin.shell: |

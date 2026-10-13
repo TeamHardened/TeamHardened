@@ -257,7 +257,7 @@ def save_state(name, st):
     os.replace(tmp, state_path(name))
 
 
-def write_override(name, images, services):
+def write_override(name, images, services, cfg):
     """Point every service at a verified image ID; add no-new-privileges.
 
     The project's Compose file is never modified. This file is root-owned
@@ -269,11 +269,14 @@ def write_override(name, images, services):
         if svc in images:
             entry["image"] = images[svc]
             entry["pull_policy"] = "never"
-        if S["no_new_privileges"]:
+        own = cfg.get("services", {}).get(svc, {}).get("security_opt") or []
+        if S["no_new_privileges"] and not any(str(o).startswith("no-new-privileges") for o in own):
             # Podman has no host-wide no-new-privileges switch (Docker's
             # daemon.json has one), so it is added per service. It stops a
             # process inside the container from gaining privileges through
-            # setuid/setgid binaries or file capabilities.
+            # setuid/setgid binaries or file capabilities. Not added where the
+            # Compose file already sets it: Compose merges security_opt lists
+            # and rejects a duplicate entry (found in testing).
             entry["security_opt"] = ["no-new-privileges:true"]
         out["services"][svc] = entry
     path = override_file(name)
@@ -595,7 +598,7 @@ def cmd_start(name):
             hand_over_all(name, images, sources, list(images))
             st["current"] = images
             save_state(name, st)
-        write_override(name, images, list(cfg["services"]))
+        write_override(name, images, list(cfg["services"]), cfg)
         # Services inside another service's network namespace (the WAF's
         # scheduler) are removed BEFORE `up`: if their parent has to be
         # recreated (a new WAF site changes its network), Podman refuses
@@ -686,7 +689,7 @@ def update_project(name):
     updated = []
     for svc in changed:
         applied[svc] = new[svc]
-        write_override(name, applied, services)
+        write_override(name, applied, services, cfg)
         log("  updating %s -> %s" % (svc, new[svc][:19]))
         if start_service(name, svc, int(p["rollback_wait_seconds"]), cfg):
             updated.append(svc)
@@ -702,7 +705,7 @@ def update_project(name):
         st["held"][svc] = new[svc]
         if svc in old:
             applied[svc] = old[svc]
-            write_override(name, applied, services)
+            write_override(name, applied, services, cfg)
             ok = start_service(name, svc, int(p["rollback_wait_seconds"]), cfg)
         else:
             ok = False

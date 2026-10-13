@@ -228,7 +228,7 @@ The WAF runs as the podman role's internal project `bunkerweb` (account `ct-bunk
 - **Networking:** the WAF container on `pasta` (real client addresses) with one `-T` forward per upstream; the scheduler joins its namespace, and the API listens on loopback only.
 - **Firewall:** public 80/443 (tcp, and udp for HTTP/3) redirected to 8080/8443, also for connections made on the host (nat OUTPUT, for cloudflared); each upstream's loopback port accepts only the WAF, the project and root; WAF egress is DNS + tcp/443.
 - **Images:** pinned by digest (`roles/bunkerweb/vars/main.yml` + `ci/image-digests.lock`).
-- **Not yet:** the admin UI (`bunkerweb_ui_enabled` is refused: BunkerWeb 1.6's UI needs a database shared with the scheduler).
+- **The admin UI** came later, with the database option ([bunkerweb-plan.md](bunkerweb-plan.md)): it needs `bunkerweb_database: mariadb` or `external`.
 
 Found and fixed while testing:
 
