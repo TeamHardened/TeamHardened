@@ -116,7 +116,6 @@ If you really need VNC, set it up yourself outside this role and keep it off the
 | Variable | Default | Description |
 |---|---|---|
 | `gui_enabled` | `false` | Enable the GUI role |
-| `gui_desktop` | `xfce` | Desktop environment (`xfce` only in v1) |
 | `gui_remote_access` | `xrdp` | Remote access method: `xrdp` (RDP; the only value on Rocky/AlmaLinux 10) or `x11` (SSH X11 forwarding) |
 | `gui_rdp_port` | `3389` | RDP listen port (xrdp, or gnome-remote-desktop on Rocky/AlmaLinux 10) |
 | `gui_rdp_allowed_sources` | `[]` | With `gui_open_remote_port: true`, only these addresses/CIDRs may reach the RDP port (empty = any) |
@@ -130,7 +129,7 @@ If you really need VNC, set it up yourself outside this role and keep it off the
 | `gui_rdp_channel_audio` | `false` | RDP audio redirection |
 | `vault_gui_rdp_username` / `vault_gui_rdp_password` | — | Rocky/AlmaLinux 10 only: RDP gateway credentials, in `vault/secrets.yml` (password ≥ 16 characters) |
 
-On Rocky/AlmaLinux 10 `gui_desktop`, `gui_display_manager`, `gui_x11_forwarding` and `gui_fail2ban_jail` have no effect, and the channel toggles are only partly enforceable — see [Channel toggles on Rocky/AlmaLinux 10](#channel-toggles-on-rockyalmalinux-10).
+On Rocky/AlmaLinux 10 `gui_display_manager`, `gui_x11_forwarding` and `gui_fail2ban_jail` have no effect, and the channel toggles are only partly enforceable — see [Channel toggles on Rocky/AlmaLinux 10](#channel-toggles-on-rockyalmalinux-10).
 
 ## Security model
 

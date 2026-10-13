@@ -21,7 +21,7 @@
 #   wireguard       — wireguard_enabled: true
 #   tailscale       — tailscale_enabled: true
 #   kubernetes      — container_mode: kubernetes (per inventory peer)
-#   longhorn        — k8s_storage_mode: longhorn (per inventory peer)
+#   longhorn        — k8s_storage_enabled: true (per inventory peer)
 #
 # docker_user entries in firewall_egress_allow are intentionally skipped here —
 # the docker role writes them into its UFW-owned DOCKER-USER block in
@@ -50,13 +50,6 @@
     # Set true below when the SMTP relay rules come from DNS; main.yml
     # removes the refresh timer whenever it stays false.
     firewall_smtp_resolve: false
-
-# Resolve the effective storage mode. When k8s_storage_mode is explicitly set in
-# group_vars/all/advanced.yml it is used as-is. When unset, we default to 'longhorn'
-# (the only supported backend; requires container_mode: kubernetes).
-- name: Resolve effective storage mode
-  ansible.builtin.set_fact:
-    firewall_effective_k8s_storage_mode: "{{ k8s_storage_mode | default('longhorn') }}"
 
 # Allow loopback unconditionally. Blocking lo output breaks unix-socket
 # communication, systemd notification paths, and any service that connects
@@ -537,7 +530,7 @@
 # Rules are scoped to inventory peer IPs.
 # The Longhorn UI (also port 9500) is typically accessed via a NodePort or
 # kubectl port-forward — no separate public UFW rule is needed.
-- name: Collect Longhorn egress rules per inventory peer (k8s_storage_mode=longhorn)
+- name: Collect Longhorn egress rules per inventory peer (k8s_storage_enabled)
   ansible.builtin.set_fact:
     firewall_egress_candidates: >-
       {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': item.1.port | string,
@@ -554,7 +547,6 @@
     label: "{{ item.1.comment }} → {{ item.0 }}"
   when:
     - k8s_storage_enabled | bool
-    - firewall_effective_k8s_storage_mode == 'longhorn'
     - (firewall_egress_allow | selectattr('process', 'equalto', 'longhorn') | list | length) == 0
 
 # =============================================================================

@@ -93,7 +93,6 @@ ssh_port: 22
 admin_group: admins
 docker_projects_group: docker-projects
 
-# Next available UID: 1002
 admin_users: # ← CHANGE THIS
   - name: admin1
     uid: 1001

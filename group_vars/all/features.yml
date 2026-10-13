@@ -194,7 +194,7 @@ docker_projects: []
 # → syslog_remote_port: 6514
 #
 # ---------------------------------------------------------------------------
-# Prometheus + Grafana — NOT a docker_projects entry any more: the
+# Prometheus + Grafana — not a docker_projects entry: the
 # monitoring_server role deploys the stack on the [monitoring_server] host
 # when monitoring_enabled: true (roles/monitoring_server/README.md).
 # Do not name a project "monitoring-server" (the role's Compose project).
@@ -227,9 +227,8 @@ docker_projects: []
 #   infisical run --projectId <id> --env prod -- ansible-playbook playbook.yml
 #
 # ---------------------------------------------------------------------------
-# Headscale — self-hosted Tailscale coordination server (Apache 2.0)
-# Replaces Tailscale's hosted control plane with your own instance. All
-# Tailscale clients are unchanged; only the coordination server differs.
+# Headscale — self-hosted Tailscale coordination server (Apache 2.0; see
+# the Tailscale block below).
 # After deploying, set tailscale_login_server below to your Headscale URL
 # and generate a pre-auth key (see the manage commands below). Compose setup:
 # Headscale's own documentation (https://github.com/juanfont/headscale).
@@ -302,7 +301,7 @@ backup_restic_repo: ""
   #   "s3:s3.amazonaws.com/my-bucket/{{ inventory_hostname }}"
 
 backup_sources:
-  - /opt/docker-projects # Compose project files and git repos
+  - "{{ docker_projects_dir }}" # Compose project files and git repos
   - /etc # System configuration
   - /var/log # Audit and security logs
 
@@ -314,13 +313,10 @@ backup_sources:
 # monitoring endpoints, admin panels, and internal APIs.
 #
 # Default: uses Tailscale's hosted coordination server (login.tailscale.com).
-#
-# Self-hosted alternative — Headscale (FOSS, Apache 2.0):
-#   Set tailscale_login_server to your Headscale instance URL. Headscale
-#   reimplements the Tailscale coordination protocol and gives you full
-#   control over the server. The Tailscale client (installed by this role)
-#   is unchanged; only the coordination server differs.
-#   https://github.com/juanfont/headscale
+# Self-hosted alternative: Headscale (FOSS, Apache 2.0,
+# https://github.com/juanfont/headscale) reimplements the coordination
+# protocol; set tailscale_login_server to its URL. The Tailscale client is
+# unchanged either way.
 #
 # Get a Tailscale auth key at: https://login.tailscale.com/admin/settings/keys
 # For Headscale: generate a pre-auth key in the Headscale admin UI or CLI.
@@ -331,9 +327,8 @@ tailscale_enabled: false
 tailscale_hostname: "{{ server_hostname }}"
 tailscale_tags: [] # e.g. ["tag:server"] — must be defined in Tailscale/Headscale admin console
 
-# Coordination server URL. Leave empty to use Tailscale's default hosted server.
-# Set to your Headscale URL to use the self-hosted FOSS alternative:
-#   tailscale_login_server: "https://headscale.example.com"
+# Coordination server URL; empty = Tailscale's hosted server.
+# e.g. "https://headscale.example.com"
 tailscale_login_server: ""
 
 # -----------------------------------------------------------------------------
@@ -358,9 +353,8 @@ tailscale_login_server: ""
 #   WireGuard (this role) — fully self-hosted, no external account or
 #     coordination server. Requires assigning IPs and managing peers manually.
 #   Tailscale (tailscale_enabled) — simpler setup with automatic NAT traversal
-#     and a web admin console, but depends on Tailscale's coordination server
-#     (proprietary SaaS). A self-hosted alternative exists via Headscale
-#     (FOSS, Apache 2.0) — see the Tailscale block above.
+#     and a web admin console, but depends on a coordination server:
+#     Tailscale's (proprietary SaaS) or your own Headscale (see above).
 # Both can be enabled simultaneously — they use different interfaces (wg0 vs
 # tailscale0) — but running both is rarely useful.
 # -----------------------------------------------------------------------------
@@ -510,7 +504,7 @@ monitoring_enabled: false
 # -----------------------------------------------------------------------------
 gui_enabled: false
 
-gui_remote_access: xrdp # xrdp (recommended; RDP on every distro) | x11 (SSH X11 forwarding; not on Rocky/AlmaLinux 10). tigervnc was removed
+gui_remote_access: xrdp # xrdp (recommended; RDP on every distro) | x11 (SSH X11 forwarding; not on Rocky/AlmaLinux 10)
 gui_open_remote_port: false # Keep false — access via SSH tunnel or Tailscale
 gui_display_manager: false # Only for physical workstations with a local monitor
 
@@ -545,8 +539,13 @@ port_knocking_sequence: # ← CHANGE THESE before enabling
   - 9000
 
 # -----------------------------------------------------------------------------
-# Suricata home network (network IDS — opt-in, see suricata_enabled in
-# advanced.yml)
+# Suricata network IDS
+#
+# Passive: it alerts, never blocks. Needs ~600 MB RAM (≈1.2 GB briefly during
+# the daily rule reload) and some CPU per packet; see roles/ids/README.md
+# before enabling on a small VPS. Skipped with a warning on openSUSE (not
+# packaged there). Tuning (interface, threads, alert threshold) is in
+# advanced.yml .
 #
 # HOME_NET tells Suricata which addresses are "ours": most Emerging Threats
 # rules look for attacks from outside against HOME_NET, or for HOME_NET
@@ -557,6 +556,8 @@ port_knocking_sequence: # ← CHANGE THESE before enabling
 # fc00::/7) plus every address configured on this host — right for almost
 # every server. Otherwise list CIDRs, e.g. "203.0.113.10/32, 10.0.0.0/8".
 # -----------------------------------------------------------------------------
+suricata_enabled: false
+
 suricata_home_net: ""
 
 # -----------------------------------------------------------------------------

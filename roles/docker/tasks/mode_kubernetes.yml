@@ -23,7 +23,7 @@
 #   - Install kubeadm, kubelet, kubectl from the Kubernetes apt/yum repo
 #   - kubeadm init (control plane) or kubeadm join (worker node)
 #   - Install a CNI plugin (Calico, Cilium, or Flannel)
-#   - If k8s_storage_mode: longhorn — install Longhorn via Helm after cluster is up
+#   - If k8s_storage_enabled: true — install Longhorn via Helm after cluster is up
 #   - Apply default-deny NetworkPolicy to all workload namespaces
 #   - Label namespaces with pod-security.kubernetes.io/enforce: restricted
 #

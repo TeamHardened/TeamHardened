@@ -65,7 +65,7 @@ sudo logrotate -d /etc/logrotate.conf 2>&1 | grep '^error'
 
 ### 2. Remote syslog forwarding (`tasks/remote_syslog.yml`)
 
-When `syslog_remote_host` is set, deploys the syslog-ng drop-in `/etc/syslog-ng/conf.d/50-remote.conf` (syslog-ng's TLS support is built in, so no extra driver package is needed). Only security-relevant syslog facilities are forwarded (auth, kern, daemon.warn/err, local6 for auditd, local4 for Samhain, local5 for Suricata), plus fail2ban's ban log (below). Messages are encrypted with TLS; the CA certificate you provide is used to verify the server. If the server is unreachable, syslog-ng queues messages in a disk buffer (`syslog_queue_dir`) and replays them when connectivity returns.
+When `syslog_remote_host` is set, deploys the syslog-ng drop-in `/etc/syslog-ng/conf.d/50-remote.conf` (syslog-ng's TLS support is built in, so no extra driver package is needed). Only security-relevant syslog facilities are forwarded (auth, kern, daemon.warn/err, local6 for auditd, local4 for Samhain, local5 for Suricata; the filter is in [syslog-ng-remote.conf.j2](templates/syslog-ng-remote.conf.j2)), plus fail2ban's ban log (below). Messages are encrypted with TLS; the CA certificate you provide is used to verify the server. If the server is unreachable, syslog-ng queues messages in a disk buffer (`syslog_queue_dir`) and replays them when connectivity returns.
 
 Mutual TLS is available (set `syslog_mtls_enabled: true`) for environments where the log collector authenticates clients by certificate.
 
@@ -95,7 +95,6 @@ It lives in this role rather than the firewall role because the drop-in needs sy
 | `log_rotate_keep` | `52` | Number of rotated archives to keep |
 | `syslog_remote_host` | `""` | Hostname/IP of remote log server; leave blank to disable forwarding |
 | `syslog_remote_port` | `6514` | TLS syslog port (IANA standard, RFC 5425) |
-| `syslog_remote_facilities` | `auth,authpriv.*;kern.*;daemon.warn;daemon.err;local6.*;local4.*;local5.*` | Informational: records which facilities are forwarded. The filter itself is in `templates/syslog-ng-remote.conf.j2` ; change both together |
 | `syslog_mtls_enabled` | `false` | Enable mutual TLS (client cert required) |
 | `syslog_queue_dir` | `/var/spool/syslog-ng` | Disk queue directory for queued messages |
 | `syslog_queue_max_mb` | `256` | Maximum disk queue size in MiB |

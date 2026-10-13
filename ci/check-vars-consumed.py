@@ -33,14 +33,9 @@ KEY_RE = re.compile(r'^([a-z_][a-z0-9_]*):')
 CODE_EXT = ('.yml', '.yaml', '.j2', '.sh', '.py')
 
 # Exact key names, or prefixes ending in '*'.
-ALLOWED = {
-    # Reserved for future Ansible-managed PersistentVolumeClaims (see
-    # roles/k8s_storage/README.md); documented there as not used today.
-    'k8s_storage_volumes': 'reserved, documented as unused',
-    # Documents which facilities the logging role forwards; the filter itself
-    # is written out in roles/logging/templates/syslog-ng-remote.conf.j2 .
-    'syslog_remote_facilities': 'informational, mirrors the syslog-ng filter',
-}
+# Empty: every setting must be read by something. Add an entry only for a
+# setting that is deliberately read by nothing, with the reason.
+ALLOWED = {}
 
 
 def allowed(key):

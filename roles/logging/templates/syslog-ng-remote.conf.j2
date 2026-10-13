@@ -99,7 +99,7 @@ destination d_remote_syslog {
 };
 
 # =============================================================================
-# Facility filter — the same set as syslog_remote_facilities (advanced.yml)
+# Facility filter
 #
 # Only security-relevant facilities are forwarded. Forwarding *.* would send
 # mail, cron, user, and debug traffic to the remote collector, increasing
@@ -116,7 +116,6 @@ destination d_remote_syslog {
 #                    per alert; only present when suricata_enabled).
 # fail2ban's own log file is forwarded by a separate log path (below), since
 # it is read from a file rather than from the system log.
-# Keep syslog_remote_facilities in group_vars/all/advanced.yml in step.
 # =============================================================================
 
 filter f_remote_forward {

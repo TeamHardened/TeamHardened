@@ -82,13 +82,11 @@
 - name: Validate gui role configuration (XFCE stack)
   ansible.builtin.assert:
     that:
-      - gui_desktop in ['xfce']
       - gui_remote_access in ['xrdp', 'x11']
       - not (gui_remote_access == 'x11' and not gui_x11_forwarding | bool)
       - not (gui_fail2ban_jail | bool and not ids_enabled | default(true) | bool)
     fail_msg: >-
       gui role configuration error. Check:
-        gui_desktop must be 'xfce'.
         gui_remote_access must be xrdp or x11.
         If gui_remote_access is x11, gui_x11_forwarding must also be true.
         If gui_fail2ban_jail is true, ids_enabled must also be true.

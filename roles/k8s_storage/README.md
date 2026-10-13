@@ -40,13 +40,10 @@ or compose deployments are unaffected. Set it in `group_vars/all/advanced.yml`:
 
 ```yaml
 k8s_storage_enabled: true
-k8s_storage_mode: longhorn    # only valid value
 ```
 
 Then define volumes as PersistentVolumeClaims in your Kubernetes manifests or Helm
-values after the Longhorn chart is installed. The `k8s_storage_volumes` variable in
-`advanced.yml` is reserved for future Ansible-managed PVC creation; it is not used
-by this role today.
+values after the Longhorn chart is installed.
 
 ## Variables
 
@@ -55,7 +52,6 @@ All variables are defined in `group_vars/all/advanced.yml` .
 | Variable | Default | Description |
 |---|---|---|
 | `k8s_storage_enabled` | `false` | Master switch. Must be explicitly set to `true`. |
-| `k8s_storage_mode` | `longhorn` | Storage backend. Only `longhorn` is supported. |
 | `longhorn_manager_port_start` | `9500` | Longhorn Manager API and gRPC port range start. UFW-restricted to inventory peer IPs only. |
 | `longhorn_manager_port_end` | `9503` | Longhorn Manager API and gRPC port range end. |
 | `longhorn_iscsi_port` | `3260` | iSCSI data replication port. UFW-restricted to inventory peer IPs only. |

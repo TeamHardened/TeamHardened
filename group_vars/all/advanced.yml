@@ -130,20 +130,6 @@ podman_no_new_privileges_enabled: true
 # container_mode: kubernetes.
 k8s_storage_enabled: false
 
-# Backend: `longhorn` is the only value currently implemented (Kubernetes only).
-# This exists as a placeholder for a possible future second backend — there
-# isn't one yet, so any other value silently no-ops every task in the
-# k8s_storage role instead of failing with an error.
-k8s_storage_mode: longhorn
-
-# Volumes to create. Each entry becomes a Longhorn PersistentVolumeClaim
-# managed by the Longhorn Helm chart.
-k8s_storage_volumes: []
-# - name: myapp-data
-#   mode: "0750"
-#   owner: root
-#   group: docker-projects
-
 # --- Longhorn ----------------------------------------------------------------
 
 # Longhorn Manager API and internal gRPC port range (node-to-node).
@@ -220,7 +206,7 @@ ufw_blocked_ports: []
 #   process: tailscale       — tailscale_enabled: true  (udp/41641 + tcp/443)
 #   process: cloudflared     — cloudflared_enabled: true
 #   process: kubernetes      — container_mode: kubernetes (per inventory peer)
-#   process: longhorn        — k8s_storage_mode: longhorn    (per inventory peer)
+#   process: longhorn        — k8s_storage_enabled: true     (per inventory peer)
 #
 # Container egress is declared per-project via egress_ports on each
 # docker_projects entry in features.yml (plus process: docker_user entries
@@ -378,12 +364,6 @@ sbom_scan_schedule: "Mon *-*-* 07:00:00"
 ids_enabled: true
 
 fail2ban_enabled: true
-# Suricata network IDS — OFF by default (opt-in). Passive: it alerts, never
-# blocks. Needs ~600 MB RAM (≈1.2 GB briefly during the daily rule reload)
-# and some CPU per packet; see roles/ids/README.md before enabling on a
-# small VPS. Skipped with a warning on openSUSE (not packaged there).
-# (Replaces Snort, which no supported release packages any more.)
-suricata_enabled: false
 samhain_enabled: true # Skipped automatically on RHEL/SUSE
 
 # --- fail2ban ----------------------------------------------------------------
@@ -397,7 +377,7 @@ fail2ban_findtime: 600 # Sliding window in seconds (10 minutes)
 # rather than sending one email per ban event during bot surges.
 fail2ban_digest_interval_minutes: 15
 
-# --- Suricata (only when suricata_enabled: true) ---------------------------
+# --- Suricata (only when suricata_enabled: true in features.yml) ----------
 # Interface to monitor. Leave blank to auto-detect the interface of the
 # default route. Override for multi-interface servers.
 suricata_interface: ""
@@ -514,11 +494,10 @@ auditd_container_runtime_monitoring_enabled: true
 
 # Audit rule immutability (-e 2). This is qualitatively different from the
 # toggles above: it's what makes the other rules tamper-resistant (not even
-# root can clear them without a reboot). Kept as a real, git-diffable variable
-# rather than the previous undocumented "hand-comment this line during
-# rollout" escape hatch — anyone with access to flip it already has repo/vault
-# write access, a far more direct compromise path than fighting -e 2. Treat
-# any change to this as short-lived and confirm it is re-enabled afterward.
+# root can clear them without a reboot). Anyone able to flip it already has
+# repo/vault write access, a far more direct compromise path than fighting
+# -e 2. Treat any change to this as short-lived and confirm it is
+# re-enabled afterward.
 auditd_immutable_enabled: true
 
 # =============================================================================
@@ -916,15 +895,9 @@ log_rotate_keep: 52 # 52 weekly rotations = 1 year (satisfies PCI-DSS 10.7)
 # --- Remote syslog — advanced options ----------------------------------------
 # (syslog_remote_host and syslog_remote_port are in features.yml)
 
-# Syslog facilities to forward. This is informational — the syslog-ng template
-# encodes the equivalent filter directly. Update both here and in
-# roles/logging/templates/syslog-ng-remote.conf.j2 if you add facilities.
-#   auth/authpriv = SSH, sudo, PAM | kern = iptables DROPs
-#   local6 = auditd via audisp-syslog | local4 = Samhain HIDS
-#   local5 = Suricata IDS alerts
-# /var/log/fail2ban.log (fail2ban never writes to syslog) is forwarded as
-# well, as facility auth, by its own log path in 50-remote.conf .
-syslog_remote_facilities: "auth,authpriv.*;kern.*;daemon.warn;daemon.err;local6.*;local4.*;local5.*"
+# Forwarded: auth/authpriv, kern, daemon warnings and errors, local6 (auditd),
+# local4 (Samhain), local5 (Suricata) and fail2ban's ban log. The filter and
+# the reasons are in roles/logging/templates/syslog-ng-remote.conf.j2 .
 
 # Mutual TLS: this host presents a client certificate to the remote server.
 # Requires vault_syslog_client_cert and vault_syslog_client_key in vault/secrets.yml .
@@ -955,7 +928,6 @@ webhook_grouping_window_seconds: 120
 # (only active when gui_enabled: true in features.yml)
 # =============================================================================
 
-gui_desktop: xfce # Only xfce is currently supported (Rocky/AlmaLinux 10 always use GNOME)
 gui_rdp_port: 3389 # xrdp, or gnome-remote-desktop on Rocky/AlmaLinux 10
 
 # Restrict who may reach the RDP port when gui_open_remote_port: true.

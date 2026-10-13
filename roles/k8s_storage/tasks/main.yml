@@ -2,14 +2,10 @@
 # =============================================================================
 # Role: k8s_storage — replicated block storage for Kubernetes workloads
 #
-# Supported backend:
-#
-#   longhorn — Block storage prerequisites only. Requires container_mode: kubernetes.
-#              Installs open-iscsi and enables iscsid. The Longhorn Helm chart is
-#              applied separately after cluster bootstrap — this role only satisfies
-#              node prerequisites.
-#
-# k8s_storage_mode defaults to 'longhorn' when unset.
+# Backend: Longhorn. Block storage prerequisites only; requires
+# container_mode: kubernetes. Installs open-iscsi and enables iscsid. The
+# Longhorn Helm chart is applied separately after cluster bootstrap — this
+# role only satisfies node prerequisites.
 # =============================================================================
 
 # NOTE: enablement is gated at the play level (playbook.yml: `when:
@@ -18,12 +14,6 @@
 # end_host ends the WHOLE play for the host, silently skipping every
 # later role and post_tasks, not just this role. CI rejects it
 # (ci/check-no-end-host.sh).
-
-# Resolve the effective storage mode using the same logic as egress.yml so
-# both files stay in sync without duplicating defaults in multiple places.
-- name: Resolve effective storage mode
-  ansible.builtin.set_fact:
-    k8s_storage_effective_mode: "{{ k8s_storage_mode | default('longhorn') }}"
 
 # =============================================================================
 # Longhorn path — host prerequisites only
@@ -38,7 +28,6 @@
       - nfs-common # NFS client — required for Longhorn RWX volumes via NFS provisioner
     state: present
   when:
-    - k8s_storage_effective_mode == 'longhorn'
     - ansible_facts.os_family == 'Debian'
 
 - name: Install Longhorn node prerequisites (RHEL/Rocky/AlmaLinux)
@@ -48,7 +37,6 @@
       - nfs-utils
     state: present
   when:
-    - k8s_storage_effective_mode == 'longhorn'
     - ansible_facts.os_family == 'RedHat'
 
 - name: Install Longhorn node prerequisites (SUSE/openSUSE)
@@ -58,7 +46,6 @@
       - nfs-client
     state: present
   when:
-    - k8s_storage_effective_mode == 'longhorn'
     - ansible_facts.os_family == 'Suse'
 
 # iscsid must be running so Longhorn Engine can attach volumes. Without it,
@@ -68,7 +55,6 @@
     name: iscsid
     state: started
     enabled: true
-  when: k8s_storage_effective_mode == 'longhorn'
 
 - name: Confirm Longhorn prerequisites installed
   ansible.builtin.debug:
@@ -78,4 +64,3 @@
       - "  helm repo add longhorn https://charts.longhorn.io"
       - "  helm repo update"
       - "  helm install longhorn longhorn/longhorn --namespace longhorn-system --create-namespace"
-  when: k8s_storage_effective_mode == 'longhorn'
