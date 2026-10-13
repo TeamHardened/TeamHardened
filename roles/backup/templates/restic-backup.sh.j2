@@ -13,7 +13,7 @@ log() {
 
 {% if backup_stop_compose %}
 # =============================================================================
-# Stop Docker Compose stacks before backing up.
+# Stop the Compose projects before backing up.
 # backup_stop_compose: true ensures stateful services (databases, queues) are
 # not writing to disk during the backup, preventing inconsistent snapshots.
 # A trap guarantees stacks are restarted even if the backup itself fails.
@@ -22,7 +22,17 @@ log() {
 # the backup window. Set backup_stop_compose: false for hosts where uptime
 # is more important than snapshot consistency, and use database-native dump
 # scripts instead (pg_dump, mysqldump) to a directory that restic captures.
+#
+# The units are the docker_projects entries: docker-project-<name> on Docker
+# hosts, podman-project-<name> on Podman hosts. Only these are stopped — not
+# the WAF (bunkerweb.service / podman-project-bunkerweb) and not the
+# *-project-notify@ failure notifiers.
 # =============================================================================
+PROJECT_UNITS=(
+{% for project in docker_projects | default([]) %}
+    "{{ 'podman' if container_runtime | default('docker') == 'podman' else 'docker' }}-project-{{ project.name }}.service"
+{% endfor %}
+)
 {# Bash's ${#array[@]} would read as a Jinja comment tag: no templating in this part. #}
 {% raw %}
 STOPPED_SERVICES=()
@@ -31,15 +41,17 @@ restart_services() {
     if [[ ${#STOPPED_SERVICES[@]} -gt 0 ]]; then
         log "Restarting stopped services: ${STOPPED_SERVICES[*]}"
         systemctl start "${STOPPED_SERVICES[@]}" || \
-            log "WARNING: one or more services failed to restart — check: systemctl status docker-project-\\*.service"
+            log "WARNING: one or more services failed to restart — check: systemctl status ${STOPPED_SERVICES[*]}"
     fi
 }
 trap restart_services EXIT
 
-mapfile -t STOPPED_SERVICES < <(
-    systemctl list-units --state=active 'docker-project-*.service' \
-        --no-legend --plain | awk '{print $1}'
-)
+# Only the running ones: a project stopped by hand stays stopped afterwards.
+for unit in "${PROJECT_UNITS[@]}"; do
+    if systemctl is-active --quiet "$unit"; then
+        STOPPED_SERVICES+=("$unit")
+    fi
+done
 
 if [[ ${#STOPPED_SERVICES[@]} -gt 0 ]]; then
     log "Stopping services for consistent backup: ${STOPPED_SERVICES[*]}"

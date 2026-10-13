@@ -65,7 +65,7 @@ Controlled by `backup_sources` in `group_vars/all/features.yml` . Defaults:
 | `/etc` | System configuration |
 | `/var/log` | Audit and security logs |
 
-For Docker Compose hosts, also add `/var/lib/docker/volumes` to `backup_sources` if services use Docker-managed volumes.
+Projects' named volumes are not in the defaults. If services keep data in them, add them to `backup_sources`: `/var/lib/docker/volumes` on Docker hosts; on Podman hosts each project account's `/var/lib/podman-accounts/ct-<project>/.local/share/containers/storage/volumes` (or `/var/lib/podman-accounts` as a whole, which also holds the images).
 
 ## Scheduled operations
 
@@ -100,7 +100,7 @@ Test the alert path by hand: `sudo /usr/local/sbin/restic-alert.sh restic-backup
 
 Restic copies files as they exist on disk at backup time. For running databases, this may produce an inconsistent snapshot. Two approaches:
 
-**Option 1 — Stop compose stacks** (`backup_stop_compose: true`): The backup script stops all `docker-project-*.service` units before backing up and restarts them after (a `trap` ensures restart even on backup failure). Causes a brief outage during the backup window.
+**Option 1 — Stop the projects** (`backup_stop_compose: true`): The backup script stops the service of every running `docker_projects` entry before backing up (`docker-project-<name>` on Docker hosts, `podman-project-<name>` on Podman hosts) and restarts them after (a `trap` ensures restart even on backup failure). A project you stopped by hand stays stopped. The WAF is not stopped. Causes a brief outage of every project during the backup window.
 
 **Option 2 — Database dumps** (`backup_stop_compose: false`, default): Add a pre-backup script (cron or systemd) that runs `pg_dump` / `mysqldump` into a directory under `/opt/docker-projects/<name>/dumps/`. Restic captures the dump without stopping the service. No outage, but requires per-database configuration.
 
@@ -157,7 +157,7 @@ it. Avoid contention with either:
 | `backup_check_schedule` | `Sun *-*-* 04:00:00` | systemd OnCalendar expression for check timer |
 | `backup_max_age_hours` | `36` | Email an alert when no backup has succeeded for this many hours |
 | `backup_compression` | `auto` | `auto`, `zstd`, `zlib`, or `off` |
-| `backup_stop_compose` | `false` | Stop Docker Compose stacks before backup for consistency |
+| `backup_stop_compose` | `false` | Stop the projects' services (Docker or Podman) before backup for consistency |
 
 ## Vault secrets
 
