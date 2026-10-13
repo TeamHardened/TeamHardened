@@ -287,11 +287,11 @@ ansible-playbook playbook.yml -i inventory/hosts.ini \
 
 ```ini
 [webservers]
-web1  ansible_host=203.0.113.10  ansible_port=22  ansible_python_interpreter=/usr/bin/python3
-web2  ansible_host=203.0.113.11  ansible_port=22  ansible_python_interpreter=/usr/bin/python3
+web1  ansible_host=203.0.113.10  ansible_port=22
+web2  ansible_host=203.0.113.11  ansible_port=22
 
 [databases]
-db1   ansible_host=203.0.113.20  ansible_port=22  ansible_python_interpreter=/usr/bin/python3
+db1   ansible_host=203.0.113.20  ansible_port=22
 ```
 
 Groups let you run against a subset of hosts: `-l webservers` targets only the web servers.

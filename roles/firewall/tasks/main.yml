@@ -241,14 +241,10 @@
 # -----------------------------------------------------------------------------
 # Step 5: Open ports from ufw_allowed_ports
 #
-# The ufw_allowed_ports list in group_vars/all/quickstart.yml defaults to SSH only.
-# Users add ports here when a service genuinely needs to be reachable from
-# the public internet. Each entry has port, proto, and comment fields.
-#
-# The SSH entry in ufw_allowed_ports is processed here as a plain "allow" rule.
-# The "limit" rule above takes precedence over the "allow" rule in iptables
-# ordering, so rate limiting is still enforced — the allow entry just ensures
-# the port appears in `ufw status` output under the expected comment.
+# The ufw_allowed_ports list in group_vars/all/quickstart.yml is empty by
+# default. Users add ports there when a service genuinely needs to be
+# reachable from the public internet. Each entry has port, proto, and comment
+# fields. An entry for the SSH port is skipped (see the task below).
 # -----------------------------------------------------------------------------
 
 # Threat model: without this whitelist mechanism, ufw_allowed_ports and

@@ -175,15 +175,12 @@ fail2ban_ignoreip: "127.0.0.1/8 ::1" # ← ADD YOUR WORKSTATION IP
 # -----------------------------------------------------------------------------
 # Inbound firewall ports — publicly reachable services
 #
-# Only SSH is opened by default. Add ports only when a service genuinely needs
-# to be reachable from the public internet. Reach admin tools via SSH tunnel:
+# Only SSH is open by default, through its own rate-limited rule (ssh_port);
+# do not list it here. Add ports only when a service genuinely needs to be
+# reachable from the public internet. Reach admin tools via SSH tunnel:
 #   ssh -L 8080:localhost:8080 admin1@server.example.com
 # -----------------------------------------------------------------------------
-ufw_allowed_ports:
-  # The SSH entry is informational: the firewall role always skips it here and
-  # installs a rate-limited LIMIT rule for ssh_port instead (a plain ALLOW
-  # would replace the LIMIT rule — UFW rule identity ignores the action).
-  - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
+ufw_allowed_ports: []
   # - { port: 80,  proto: tcp, comment: "HTTP  — add only if running a web server" }
   # - { port: 443, proto: tcp, comment: "HTTPS — add only if running a web server" }
 
