@@ -1,0 +1,196 @@
+{#- Values for BunkerWeb's Helm chart (bunkerweb_k8s_chart_version), without its
+    Ingress controller. What the chart cannot set is changed by the
+    post-renderer (k8s-kustomization.yaml.j2). -#}
+{% set fqdn = bunkerweb_k8s_namespace ~ '.svc.' ~ bunkerweb_k8s_cluster_domain %}
+{% set secret = bunkerweb_k8s_release ~ '-settings' %}
+{% macro image(key) %}
+{%   set ref = bunkerweb_image_refs[key] %}
+  repository: {{ ref.split('@')[0].rsplit(':', 1)[0] }}
+  # "<tag>@<digest>": the chart writes repository:tag, so the reviewed
+  # digest (ci/image-digests.lock) rides on the tag.
+  tag: "{{ ref.split('@')[0].rsplit(':', 1)[1] }}@{{ ref.split('@')[1] }}"
+  pullPolicy: IfNotPresent
+{%- endmacro %}
+{% macro hardened(uid) %}
+    runAsUser: {{ uid }}
+    runAsGroup: {{ uid }}
+    runAsNonRoot: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+    seccompProfile:
+      type: RuntimeDefault
+{%- endmacro %}
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: bunkerweb | Template: k8s-values.yaml.j2
+
+# No LoadBalancer Service: every BunkerWeb pod listens on its node's ports
+# 80/443 (hostPort, added by the post-renderer).
+service:
+  enabled: false
+
+settings:
+  # All secrets come from the Secret the role applies (k8s-secret.yaml.j2);
+  # nothing secret is in these values or in Helm's release history.
+  existingSecret: {{ secret }}
+  apiToken:
+    generate: false
+    fromExistingSecret: true
+  kubernetes:
+    domainName: {{ bunkerweb_k8s_cluster_domain }}
+  misc:
+    dnsResolvers: "kube-dns.kube-system.svc.{{ bunkerweb_k8s_cluster_domain }}"
+    # BunkerWeb's API accepts the scheduler{{ ' and the UI' if bunkerweb_ui_enabled | bool else '' }} by address (pod
+    # network) AND token; the NetworkPolicy lets nothing else connect.
+    apiWhitelistIp: "127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16"
+  redis:
+    # Several BunkerWeb pods share bans, rate-limit counters and sessions.
+    useRedis: "yes"
+  ui:
+    # No first-run wizard: the admin account comes from the vault.
+    wizard: false
+    overrideAdminCreds: "yes"
+
+bunkerweb:
+  # StatefulSet: each pod has a stable DNS name the scheduler can address
+  # (BUNKERWEB_INSTANCES below). A DaemonSet's pods have none.
+  kind: StatefulSet
+  replicas: {{ bunkerweb_k8s_replicas }}
+{{ image('bunkerweb') }}
+  service:
+    headless: true
+  # Only these nodes get their ports 80/443 opened by a BunkerWeb pod.
+  nodeSelector: {{ bunkerweb_k8s_node_selector | to_json }}
+  securityContext:
+{{ hardened(101) }}
+
+# The Ingress controller is not used: it needs to read Secrets in every
+# namespace (docs/design/bunkerweb-plan.md, B5).
+controller:
+  enabled: false
+
+scheduler:
+{{ image('scheduler') }}
+  securityContext:
+{{ hardened(101) }}
+  extraEnvs:
+    # The BunkerWeb pods the scheduler configures, by their stable names.
+    - name: BUNKERWEB_INSTANCES
+      value: "{% for i in range(bunkerweb_k8s_replicas | int) %}{{ bunkerweb_k8s_release }}-{{ i }}.{{ bunkerweb_k8s_release }}-internal.{{ fqdn }}{{ ' ' if not loop.last else '' }}{% endfor %}"
+{% if bunkerweb_auto_lets_encrypt | bool %}
+    - name: EMAIL_LETS_ENCRYPT
+      valueFrom:
+        secretKeyRef: {name: {{ secret }}, key: lets-encrypt-email}
+{% endif %}
+{% if bunkerweb_use_crowdsec | bool %}
+    - name: CROWDSEC_API_KEY
+      valueFrom:
+        secretKeyRef: {name: {{ secret }}, key: crowdsec-api-key}
+{% endif %}
+
+    # --- Sites ----------------------------------------------------------------
+    # MULTISITE (set by the chart): each site has its own settings; settings
+    # prefixed with a site's first host name apply to that site only.
+    - name: SERVER_NAME
+      value: "{{ bunkerweb_k8s_sites | map(attribute='server_names') | map('first') | join(' ') }}"
+    # Requests for any other host name are refused instead of answered by a
+    # default site: a scanner probing by IP address learns nothing.
+    - name: DISABLE_DEFAULT_SERVER
+      value: "yes"
+{% for s in bunkerweb_k8s_sites %}
+{%   set id = s.server_names | first %}
+    # {{ id }} → Service {{ s.namespace }}/{{ s.service }}:{{ s.port }}
+    - name: {{ id }}_SERVER_NAME
+      value: "{{ s.server_names | join(' ') }}"
+    - name: {{ id }}_USE_REVERSE_PROXY
+      value: "yes"
+    - name: {{ id }}_REVERSE_PROXY_HOST
+      value: "http://{{ s.service }}.{{ s.namespace }}.svc.{{ bunkerweb_k8s_cluster_domain }}:{{ s.port }}"
+    - name: {{ id }}_REVERSE_PROXY_URL
+      value: "/"
+{%   for k, v in (s.settings | default({})).items() %}
+    - name: {{ id }}_{{ k }}
+      value: {{ v | string | to_json }}
+{%   endfor %}
+{% endfor %}
+
+    # --- WAF settings (vars/main.yml: bunkerweb_waf_global_settings) ----------
+{% for g in bunkerweb_waf_global_settings if g.when | default(true) | bool %}
+{%   if g.why is defined %}
+    # {{ g.why | wordwrap(72) | replace('\n', '\n    # ') }}
+{%   endif %}
+    - name: {{ g.name }}
+      value: {{ g.value | string | to_json }}
+{% endfor %}
+{% if bunkerweb_database == 'external' %}
+  volumes:
+    - name: database-ca
+      secret:
+        secretName: {{ secret }}
+        items: [{key: database-ca.pem, path: ca.pem}]
+  volumeMounts:
+    - {name: database-ca, mountPath: /etc/bunkerweb-db, readOnly: true}
+{% endif %}
+
+ui:
+  enabled: {{ bunkerweb_ui_enabled | bool | to_json }}
+{{ image('ui') }}
+  securityContext:
+{{ hardened(101) }}
+  logs:
+    # The log collector (syslog-ng and a logrotate CronJob running
+    # alpine:latest, an unpinned image) is not used.
+    enabled: false
+{% if bunkerweb_ui_enabled | bool and bunkerweb_database == 'external' %}
+  volumes:
+    - name: database-ca
+      secret:
+        secretName: {{ secret }}
+        items: [{key: database-ca.pem, path: ca.pem}]
+  volumeMounts:
+    - {name: database-ca, mountPath: /etc/bunkerweb-db, readOnly: true}
+{% endif %}
+
+mariadb:
+  enabled: {{ (bunkerweb_database == 'mariadb') | to_json }}
+{{ image('mariadb') }}
+  config:
+    database: {{ bunkerweb_database_name }}
+  persistence:
+    size: 5Gi
+    storageClass: "{{ bunkerweb_k8s_storage_class }}"
+  # The image's mysql user (999) from the start: the entrypoint then needs
+  # no root and no capabilities to drop privileges. fsGroup makes the
+  # volume writable for it.
+  securityContext:
+    runAsUser: 999
+    runAsGroup: 999
+    fsGroup: 999
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+
+redis:
+  enabled: true
+{{ image('redis') }}
+  persistence:
+    size: 1Gi
+    storageClass: "{{ bunkerweb_k8s_storage_class }}"
+
+# Not used: the API service, the MCP server, the bundled Prometheus and
+# Grafana, the chart's own NetworkPolicy (the role applies stricter ones),
+# Gateway API objects.
+api:
+  enabled: false
+mcp:
+  enabled: false
+prometheus:
+  enabled: false
+grafana:
+  enabled: false
+networkPolicy:
+  enabled: false
+gatewayClass:
+  enabled: false
+ingressClass:
+  enabled: false

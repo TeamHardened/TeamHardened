@@ -1,0 +1,352 @@
+---
+# =============================================================================
+# bunkerweb role — install the WAF into the cluster (first kube_control_plane
+# host only; included from kubernetes.yml)
+# =============================================================================
+
+# --- Sites and settings ---------------------------------------------------------
+
+# Each site: host names → a Service (namespace, port). Names become nginx
+# server names and environment variable names (<name>_SETTING), and the
+# Service and namespace part of a cluster DNS name, so all are checked
+# strictly.
+- name: Validate the WAF's Kubernetes sites
+  ansible.builtin.assert:
+    that:
+      - bunkerweb_k8s_sites | length > 0
+      - bunkerweb_k8s_sites | rejectattr('server_names', 'defined') | list | length == 0
+    fail_msg: >-
+      bunkerweb_enabled on Kubernetes needs at least one bunkerweb_k8s_sites
+      entry (features.yml): server_names, service, namespace, port. See
+      roles/bunkerweb/README.md ("Kubernetes").
+    quiet: true
+
+- name: Validate each Kubernetes site
+  ansible.builtin.assert:
+    that:
+      - item.server_names | length > 0
+      - item.server_names | reject('match', '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$') | list | length == 0
+      - item.service | default('') is match('^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$')
+      - item.namespace | default('') is match('^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$')
+      - item.namespace != bunkerweb_k8s_namespace
+      - item.port | default(0) | int >= 1
+      - item.port | default(0) | int <= 65535
+      - (item.settings | default({})).keys() | reject('match', '^[A-Z][A-Z0-9_]*$') | list | length == 0
+      - (item.settings | default({})).values() | map('string') | select('search', '[\n\r]') | list | length == 0
+    fail_msg: >-
+      bunkerweb_k8s_sites entry {{ item.server_names | default(['?']) | first }}:
+      server_names must be a non-empty list of lowercase host names; service
+      and namespace Kubernetes names (lowercase letters, digits, -), the
+      namespace not the WAF's own ({{ bunkerweb_k8s_namespace }}); port the
+      Service's port (1-65535); settings keys BunkerWeb setting names with
+      single-line values. Got: {{ item | to_json }}
+    quiet: true
+  loop: "{{ bunkerweb_k8s_sites }}"
+  loop_control:
+    label: "{{ item.server_names | default(['?']) | first }}"
+
+- name: Require every host name to belong to one site only
+  ansible.builtin.assert:
+    that: _names | length == _names | unique | length
+    fail_msg: >-
+      A host name is listed in more than one bunkerweb_k8s_sites entry:
+      {{ _names | difference(_names | unique) }}.
+    quiet: true
+  vars:
+    _names: "{{ bunkerweb_k8s_sites | map(attribute='server_names') | flatten }}"
+
+- name: Validate the WAF settings
+  ansible.builtin.include_tasks: validate.yml
+
+# The chart gives the scheduler no persistent volume: with SQLite, its
+# database (settings, Let's Encrypt certificates) would be lost on every
+# restart, and several BunkerWeb pods could not share it.
+- name: Require a database server on Kubernetes
+  ansible.builtin.assert:
+    that: bunkerweb_database in ['mariadb', 'external']
+    fail_msg: >-
+      On Kubernetes, BunkerWeb needs bunkerweb_database: mariadb (the chart's
+      MariaDB, with a persistent volume) or external — not sqlite, which the
+      chart would keep in a pod's temporary storage.
+    quiet: true
+
+- name: Validate the Kubernetes settings
+  ansible.builtin.assert:
+    that:
+      - bunkerweb_k8s_namespace is match('^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$')
+      - bunkerweb_k8s_replicas | int >= 1
+      - bunkerweb_k8s_node_selector is mapping
+      - bunkerweb_k8s_cluster_domain is match('^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$')
+      - bunkerweb_k8s_storage_class == '' or bunkerweb_k8s_storage_class is match('^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$')
+      - _bunkerweb_k8s_arch in ['amd64', 'arm64']
+    fail_msg: >-
+      bunkerweb_k8s_namespace, bunkerweb_k8s_cluster_domain and
+      bunkerweb_k8s_storage_class must be Kubernetes names,
+      bunkerweb_k8s_replicas at least 1, bunkerweb_k8s_node_selector a mapping
+      (label: value), and the host amd64 or arm64 (Helm's
+      pinned checksums). Architecture: {{ ansible_facts.architecture }}.
+    quiet: true
+  vars:
+    _bunkerweb_k8s_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts.architecture] | default('unsupported') }}"
+
+# --- Tools on the control-plane host ----------------------------------------------
+
+- name: Create the WAF's Kubernetes directory
+  ansible.builtin.file:
+    path: "{{ bunkerweb_k8s_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  # Holds the rendered Secret and the generated tokens: root only.
+
+# The same search order as the CVE scan's cluster scan (sbom_scan role).
+- name: Find the cluster-admin kubeconfig
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: >-
+    {{ [bunkerweb_k8s_kubeconfig] if bunkerweb_k8s_kubeconfig | length > 0 else
+       ['/etc/kubernetes/admin.conf', '/etc/rancher/k3s/k3s.yaml',
+        '/etc/rancher/rke2/rke2.yaml', '/root/.kube/config'] }}
+  register: _bunkerweb_k8s_kubeconfigs
+
+- name: Require a kubeconfig
+  ansible.builtin.assert:
+    that: _bunkerweb_k8s_found | length > 0
+    fail_msg: >-
+      No cluster-admin kubeconfig on {{ inventory_hostname }} (looked for
+      {{ _bunkerweb_k8s_kubeconfigs.results | map(attribute='item') | join(', ') }}).
+      Bootstrap the cluster first, or set bunkerweb_k8s_kubeconfig.
+    quiet: true
+  vars:
+    _bunkerweb_k8s_found: "{{ _bunkerweb_k8s_kubeconfigs.results | selectattr('stat.exists') | map(attribute='item') | list }}"
+
+- name: Remember the kubeconfig
+  ansible.builtin.set_fact:
+    _bunkerweb_k8s_kubeconfig: "{{ _bunkerweb_k8s_kubeconfigs.results | selectattr('stat.exists') | map(attribute='item') | first }}"
+    _bunkerweb_k8s_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts.architecture] }}"
+
+# kubectl comes with the cluster (k3s and RKE2 ship it, kubeadm clusters
+# install it); its built-in kustomize is what the post-renderer uses.
+- name: Find kubectl
+  ansible.builtin.shell: |
+    set -eu
+    for k in "$(command -v kubectl || true)" /var/lib/rancher/rke2/bin/kubectl; do
+      if [ -n "$k" ] && [ -x "$k" ]; then echo "$k"; exit 0; fi
+    done
+    exit 1
+  args:
+    executable: /bin/bash
+  register: _bunkerweb_k8s_kubectl
+  changed_when: false
+  failed_when: _bunkerweb_k8s_kubectl.rc != 0 or _bunkerweb_k8s_kubectl.stdout | length == 0
+
+# Helm from its release archive, checked against the published SHA-256
+# (advanced.yml), kept in the role's own directory: nothing else on the
+# host uses it.
+- name: Download Helm
+  ansible.builtin.get_url:
+    url: "https://get.helm.sh/helm-v{{ helm_version }}-linux-{{ _bunkerweb_k8s_arch }}.tar.gz"
+    dest: "{{ bunkerweb_k8s_dir }}/helm-v{{ helm_version }}.tar.gz"
+    checksum: "sha256:{{ {'amd64': helm_checksum_amd64, 'arm64': helm_checksum_arm64}[_bunkerweb_k8s_arch] }}"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Unpack Helm
+  ansible.builtin.unarchive:
+    src: "{{ bunkerweb_k8s_dir }}/helm-v{{ helm_version }}.tar.gz"
+    dest: "{{ bunkerweb_k8s_dir }}"
+    remote_src: true
+    include: ["linux-{{ _bunkerweb_k8s_arch }}/helm"]
+    creates: "{{ bunkerweb_k8s_dir }}/linux-{{ _bunkerweb_k8s_arch }}/helm"
+
+- name: Remember the tool paths
+  ansible.builtin.set_fact:
+    _bunkerweb_k8s_helm: "{{ bunkerweb_k8s_dir }}/linux-{{ _bunkerweb_k8s_arch }}/helm"
+    _bunkerweb_k8s_kubectl_bin: "{{ _bunkerweb_k8s_kubectl.stdout | trim }}"
+    _bunkerweb_k8s_chart: "{{ bunkerweb_k8s_dir }}/bunkerweb-{{ bunkerweb_k8s_chart_version }}.tgz"
+
+# The chart archive by version, checked against the SHA-256 in vars/main.yml
+# and installed from this file: a chart re-uploaded under the same version
+# is refused here instead of installed.
+- name: Download the BunkerWeb Helm chart
+  ansible.builtin.get_url:
+    url: "{{ bunkerweb_k8s_chart_url }}"
+    dest: "{{ _bunkerweb_k8s_chart }}"
+    checksum: "sha256:{{ bunkerweb_k8s_chart_sha256 }}"
+    owner: root
+    group: root
+    mode: "0600"
+  register: _bunkerweb_k8s_chart_file
+
+# --- Secrets ------------------------------------------------------------------------
+
+# Generated once on this host and kept (root only): the API token the
+# scheduler presents to BunkerWeb, Redis's password, and the UI's session
+# and 2FA encryption keys. Rotating one: delete the file and re-run.
+- name: Generate the WAF's cluster secrets
+  ansible.builtin.shell: |
+    set -eu
+    umask 077
+    python3 -c 'import secrets; print(secrets.token_urlsafe(48))' > {{ item }}
+  args:
+    chdir: "{{ bunkerweb_k8s_dir }}"
+    creates: "{{ bunkerweb_k8s_dir }}/{{ item }}"
+  loop: [api-token, redis-password, flask-secret, totp-secret]
+
+- name: Read the WAF's cluster secrets
+  ansible.builtin.slurp:
+    src: "{{ bunkerweb_k8s_dir }}/{{ item }}"
+  loop: [api-token, redis-password, flask-secret, totp-secret]
+  register: _bunkerweb_k8s_secret_files
+  no_log: true
+
+- name: Set the database connection
+  ansible.builtin.set_fact:
+    # The chart's MariaDB by its Service name (reachable by the scheduler and
+    # UI only, NetworkPolicy below); an external server over TLS with
+    # certificate and host-name verification.
+    bunkerweb_database_uri: >-
+      {%- set pw = vault_bunkerweb_db_password -%}
+      {%- if bunkerweb_database == 'mariadb' -%}
+      {%- set server = 'mariadb-' ~ bunkerweb_k8s_release ~ '.' ~ bunkerweb_k8s_namespace ~ '.svc.' ~ bunkerweb_k8s_cluster_domain -%}
+      mariadb+pymysql://{{ bunkerweb_database_user }}:{{ pw }}@{{ server }}:3306/{{ bunkerweb_database_name }}
+      {%- else -%}
+      {%- set server = bunkerweb_database_host ~ ':' ~ bunkerweb_database_port -%}
+      {%- set tls = 'ssl_ca=/etc/bunkerweb-db/ca.pem&ssl_check_hostname=true' -%}
+      mariadb+pymysql://{{ bunkerweb_database_user }}:{{ pw }}@{{ server }}/{{ bunkerweb_database_name }}?{{ tls }}
+      {%- endif -%}
+    _bunkerweb_k8s_secrets: >-
+      {{ dict(_bunkerweb_k8s_secret_files.results | map(attribute='item')
+              | zip(_bunkerweb_k8s_secret_files.results | map(attribute='content') | map('b64decode') | map('trim'))) }}
+  no_log: true
+
+- name: Render the WAF's namespace, Secret and NetworkPolicies
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ bunkerweb_k8s_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: [k8s-namespace.yaml, k8s-secret.yaml, k8s-network-policies.yaml]
+  no_log: true # the Secret's content would be shown in the diff
+
+# `kubectl apply` reports "unchanged" for an object that already matches.
+# The NetworkPolicies go in before the release, so no BunkerWeb pod ever
+# runs without them.
+- name: Apply the WAF's namespace, Secret and NetworkPolicies
+  ansible.builtin.command:
+    argv:
+      - "{{ _bunkerweb_k8s_kubectl_bin }}"
+      - --kubeconfig={{ _bunkerweb_k8s_kubeconfig }}
+      - apply
+      - -f
+      - "{{ bunkerweb_k8s_dir }}/{{ item }}"
+  loop: [k8s-namespace.yaml, k8s-secret.yaml, k8s-network-policies.yaml]
+  register: _bunkerweb_k8s_applied
+  changed_when: _bunkerweb_k8s_applied.stdout_lines | reject('search', ' unchanged$') | list | length > 0
+
+# A NetworkPolicy of an earlier version (a removed site) is not in the file
+# any more: delete the role's policies that the file no longer has.
+- name: Remove the WAF's NetworkPolicies that are no longer rendered
+  ansible.builtin.shell: |
+    set -euo pipefail
+    k() { "{{ _bunkerweb_k8s_kubectl_bin }}" --kubeconfig="{{ _bunkerweb_k8s_kubeconfig }}" "$@"; }
+    want=$(k apply --dry-run=client -o name -f "{{ bunkerweb_k8s_dir }}/k8s-network-policies.yaml" | sort)
+    have=$(k -n "{{ bunkerweb_k8s_namespace }}" get networkpolicy -l app.kubernetes.io/managed-by=ansible-bunkerweb -o name | sort)
+    for np in $(comm -13 <(echo "$want") <(echo "$have")); do
+      k -n "{{ bunkerweb_k8s_namespace }}" delete "$np"
+      echo "removed $np"
+    done
+  args:
+    executable: /bin/bash
+  register: _bunkerweb_k8s_np_pruned
+  changed_when: "'removed' in _bunkerweb_k8s_np_pruned.stdout"
+
+# --- The release --------------------------------------------------------------------
+
+- name: Render the chart's values and the post-renderer
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ bunkerweb_k8s_dir }}/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: k8s-values.yaml.j2, dest: values.yaml, mode: "0600" }
+    - { src: k8s-post-renderer.sh.j2, dest: post-renderer.sh, mode: "0700" }
+    - { src: k8s-kustomization.yaml.j2, dest: kustomization.yaml, mode: "0600" }
+  loop_control:
+    label: "{{ item.dest }}"
+  register: _bunkerweb_k8s_release_files
+
+- name: Check whether the release exists
+  ansible.builtin.command:
+    argv:
+      - "{{ _bunkerweb_k8s_helm }}"
+      - --kubeconfig={{ _bunkerweb_k8s_kubeconfig }}
+      - --namespace={{ bunkerweb_k8s_namespace }}
+      - status
+      - "{{ bunkerweb_k8s_release }}"
+  register: _bunkerweb_k8s_status
+  changed_when: false
+  failed_when: false
+
+# `helm upgrade` always creates a new revision, so it runs only when the
+# chart, the values or the post-renderer changed, the release is missing,
+# or its last upgrade did not finish ("deployed" is the only good state).
+- name: Install or upgrade the BunkerWeb release
+  ansible.builtin.command:
+    argv:
+      - "{{ _bunkerweb_k8s_helm }}"
+      - --kubeconfig={{ _bunkerweb_k8s_kubeconfig }}
+      - --namespace={{ bunkerweb_k8s_namespace }}
+      - upgrade
+      - --install
+      - "{{ bunkerweb_k8s_release }}"
+      - "{{ _bunkerweb_k8s_chart }}"
+      - --values={{ bunkerweb_k8s_dir }}/values.yaml
+      - --post-renderer={{ bunkerweb_k8s_dir }}/post-renderer.sh
+      - --wait
+      - --timeout=15m
+  when: >-
+    _bunkerweb_k8s_chart_file is changed
+    or _bunkerweb_k8s_release_files is changed
+    or _bunkerweb_k8s_status.rc != 0
+    or 'STATUS: deployed' not in _bunkerweb_k8s_status.stdout
+  changed_when: true
+
+# A Secret change (a new database or UI password) reaches pods only when
+# they start: restart those that read it.
+- name: Restart the WAF's pods after a Secret change
+  ansible.builtin.command:
+    argv:
+      - "{{ _bunkerweb_k8s_kubectl_bin }}"
+      - --kubeconfig={{ _bunkerweb_k8s_kubeconfig }}
+      - --namespace={{ bunkerweb_k8s_namespace }}
+      - rollout
+      - restart
+      - "{{ item }}"
+  loop: >-
+    {{ ['statefulset/' ~ bunkerweb_k8s_release, 'deployment/scheduler-' ~ bunkerweb_k8s_release,
+        'deployment/redis-' ~ bunkerweb_k8s_release]
+       + (['deployment/mariadb-' ~ bunkerweb_k8s_release] if bunkerweb_database == 'mariadb' else [])
+       + (['deployment/ui-' ~ bunkerweb_k8s_release] if bunkerweb_ui_enabled | bool else []) }}
+  when: _bunkerweb_k8s_applied.results[1] is changed
+  changed_when: true
+
+- name: Wait until the WAF is running
+  ansible.builtin.command:
+    argv:
+      - "{{ _bunkerweb_k8s_kubectl_bin }}"
+      - --kubeconfig={{ _bunkerweb_k8s_kubeconfig }}
+      - --namespace={{ bunkerweb_k8s_namespace }}
+      - rollout
+      - status
+      - --timeout=10m
+      - "{{ item }}"
+  loop:
+    - "statefulset/{{ bunkerweb_k8s_release }}"
+    - "deployment/scheduler-{{ bunkerweb_k8s_release }}"
+  changed_when: false

@@ -2,10 +2,11 @@
 
 Deploys [BunkerWeb 🡽](https://www.bunkerweb.io/), an NGINX-based Web Application Firewall, in front of your `docker_projects`. It provides the OWASP ModSecurity Core Rule Set, automatic Let's Encrypt TLS, rate limiting, bad-behaviour bans, bot challenges, an optional CrowdSec feed, an optional admin UI, and an optional database server for its settings. The design and its decisions are in [docs/design/bunkerweb-plan.md](../../docs/design/bunkerweb-plan.md) .
 
-It runs on both Compose runtimes:
+It runs on both Compose runtimes and on Kubernetes:
 
 - **Docker hosts** (`container_runtime: docker`): this role runs the WAF on the host's network.
 - **Podman hosts** (`container_runtime: podman`): the [podman role](../podman/README.md#the-bunkerweb-waf) runs it rootless, as its own account `ct-bunkerweb`, and calls this role only to check and render the configuration.
+- **Kubernetes** (`container_mode: kubernetes`): this role installs it into the cluster from BunkerWeb's Helm chart, without the chart's Ingress controller ([Kubernetes](#kubernetes)).
 
 ## Security threats addressed
 
@@ -20,6 +21,8 @@ It runs on both Compose runtimes:
 | Scanners probing by IP address | `DISABLE_DEFAULT_SERVER`: requests for host names that are not a site are refused |
 | A project reached around the WAF | Projects publish their upstream on `127.0.0.1` only, and the firewall lets only the WAF (and root) connect to it |
 | A project claiming another's host name | Host names are set in the inventory, not in project labels; each name belongs to one site |
+| A compromised WAF reading the cluster's Secrets (Kubernetes) | No Ingress controller; the chart's ClusterRole deleted; no API token in any pod |
+| A compromised WAF pod moving through the cluster (Kubernetes) | NetworkPolicies: each component reaches only what it needs; DNS through CoreDNS only |
 | A compromised WAF taking over the host | No container-engine socket in any WAF container; all capabilities dropped, `no-new-privileges`; on Podman hosts an unprivileged account |
 | Admin UI exposed | Off by default; on, it listens on `127.0.0.1` (or the Tailscale interface only) and needs a password |
 
@@ -71,13 +74,77 @@ Every site gets the global WAF settings below, plus its own `waf.settings`. Requ
 
 The firewall rules live in UFW's `before.rules` (the `ufw-waf` block on Docker hosts, the `ufw-podman` block on Podman hosts), written through the firewall role's [shared account-rules task](../firewall/tasks/owner_rules.yml) and tested in a throwaway network namespace before UFW loads them.
 
+## Kubernetes
+
+On `container_mode: kubernetes`, the role installs BunkerWeb from its official [Helm chart 🡽](https://github.com/bunkerity/bunkerweb-helm) (pinned version, archive checked against its SHA-256) from the **first host of the `[kube_control_plane]` inventory group**, with the cluster-admin kubeconfig it finds there (`/etc/kubernetes/admin.conf`, `/etc/rancher/k3s/k3s.yaml`, `/etc/rancher/rke2/rke2.yaml`, `/root/.kube/config`) or `bunkerweb_k8s_kubeconfig`. The playbook does not create the cluster.
+
+**Sites come from `bunkerweb_k8s_sites`, not from Ingress objects.** The chart's Ingress controller watches Secrets in every namespace and cannot run with less, so a compromised controller could read every Secret in the cluster. The role doesn't install it. Each site names the Service it protects:
+
+```yaml
+bunkerweb_k8s_sites:
+  - server_names: [shop.example.com, www.shop.example.com]
+    service: shop          # the Service in front of the app
+    namespace: shop
+    port: 80               # the Service's port
+    settings: {}           # extra BunkerWeb settings for this site only
+```
+
+**How it runs:**
+
+- BunkerWeb is a StatefulSet of `bunkerweb_k8s_replicas` pods, at most one per node, each listening on its node's ports 80/443 (hostPort). Point the sites' DNS at those nodes. Client addresses are kept.
+- The scheduler configures each pod by its stable name (`bunkerweb-0.bunkerweb-internal.bunkerweb.svc…`) and keeps the settings in the database. Redis shares bans and rate-limit counters between the pods.
+- `bunkerweb_database` must be `mariadb` (the chart's MariaDB, with a persistent volume) or `external`. SQLite is refused: the chart gives the scheduler no persistent volume, so certificates would be lost on every restart.
+- The admin UI is a ClusterIP Service only: `kubectl -n bunkerweb port-forward svc/ui-bunkerweb 7000:7000` on the control-plane host, then an SSH tunnel to it.
+
+**What the role changes in the chart** (a Helm post-renderer, [k8s-kustomization.yaml.j2](templates/k8s-kustomization.yaml.j2)):
+
+- deletes the chart's ClusterRole and its binding: they grant read access to Secrets, Pods and ConfigMaps in every namespace, even with the controller off, and nothing the release runs uses the Kubernetes API;
+- mounts no API token in any pod;
+- adds the hostPorts, and lets pods have DNS names before they are ready (BunkerWeb is ready only once the scheduler has configured it);
+- runs Redis and MariaDB as their images' unprivileged users, like the other components (UID 101): no capabilities, no privilege escalation, the runtime's seccomp profile.
+
+**NetworkPolicies** ([k8s-network-policies.yaml.j2](templates/k8s-network-policies.yaml.j2)): everything in the `bunkerweb` namespace is denied except what each component needs. The policies need a network plugin that enforces them (k3s's built-in one does; plain flannel does not):
+
+| Component | May receive | May reach |
+|---|---|---|
+| BunkerWeb | the web ports from anywhere; its API from the scheduler and UI | the sites' namespaces, Redis, tcp/443 on the internet |
+| Scheduler | nothing | BunkerWeb's API, the database, Redis, tcp/443 on the internet |
+| MariaDB | the scheduler and UI | nothing |
+| Redis | BunkerWeb and the scheduler | nothing |
+| UI | nothing (port-forward only) | BunkerWeb's API, the database |
+
+DNS goes to `kube-system` only, and "the internet" excludes private and link-local ranges, so no component can reach other Services in the cluster, the Kubernetes API or your LAN.
+
+**Protect the sites' backends too.** The role does not touch the applications' namespaces. A site's Service is still reachable by any pod that may reach it, which would bypass the WAF. A NetworkPolicy in each application's namespace closes that:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: only-the-waf, namespace: shop}
+spec:
+  podSelector: {matchLabels: {app: shop}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: bunkerweb}}
+          podSelector: {matchLabels: {bunkerweb.io/component: bunkerweb}}
+```
+
+**UFW does not control the hostPorts.** Traffic to a node's port 80/443 is redirected to the BunkerWeb pod in `PREROUTING` and passes the cluster's own `FORWARD` rules (kube-proxy, the network plugin), which come before UFW's chains. The ports are open as soon as a BunkerWeb pod runs on the node, whatever `ufw status` says (tested with k3s and UFW active). To keep a node's 80/443 closed, keep BunkerWeb off it with `bunkerweb_k8s_node_selector`.
+
+**Pod Security:** the namespace is labelled `enforce: privileged` because the "baseline" level forbids hostPorts; the pods themselves run unprivileged, and `warn`/`audit: baseline` report anything else.
+
+**Re-runs** change nothing: `helm upgrade` runs only when the chart, the values or the post-renderer changed, or the release is not in the `deployed` state. Secrets (the API token, Redis's password, the UI's session and 2FA keys) are generated once on the control-plane host under `/opt/bunkerweb-k8s/` (root only); a changed Secret restarts the pods that read it.
+
 ## The database (`bunkerweb_database`)
 
 | Value | What it is | When to use |
 |---|---|---|
-| `sqlite` (default) | A file in the scheduler's private volume | One WAF, no admin UI |
-| `mariadb` | A MariaDB 11.8 container next to the WAF, run by this role | The admin UI, or settings you want in a real database |
+| `mariadb` (default) | A MariaDB 11.8 container next to the WAF, run by this role | Most hosts; needed for the admin UI |
+| `sqlite` | A file in the scheduler's private volume | One WAF without the admin UI, when you would rather not keep a database password |
 | `external` | An existing MariaDB/MySQL server | A shared or managed database (several WAFs, the Kubernetes WAF) |
+
+`mariadb` and `external` need `vault_bunkerweb_db_password`; the role stops with instructions when it is missing. A WAF that used the earlier `sqlite` default moves to MariaDB on its next run: its settings come from `group_vars` as before, but nothing in the SQLite file is carried over (it stays in the scheduler's volume, unused), so Let's Encrypt certificates may be requested again. Set `bunkerweb_database: sqlite` to keep it.
 
 **The managed MariaDB has no network at all.** It runs with `network_mode: none` and `--skip-networking`, and serves the scheduler and the UI through a Unix socket in a volume that only they mount. No port is open anywhere, so nothing can connect to it, and it cannot connect anywhere. It runs directly as the image's `mysql` user (UID 999), so it needs no capabilities. Its root password is random and never stored, because nothing needs it. The BunkerWeb account's password is `vault_bunkerweb_db_password`.
 
@@ -114,20 +181,27 @@ All in `group_vars/all/` (`bunkerweb_enabled` in `features.yml`, the rest in `ad
 | `bunkerweb_enabled` | `false` | Master switch |
 | `bunkerweb_auto_lets_encrypt` | `true` | Let's Encrypt for every `waf.server_names` entry (public port 80 must reach the host) |
 | `bunkerweb_use_modsecurity` / `_crs` | `true` | ModSecurity engine / OWASP Core Rule Set |
-| `bunkerweb_crs_paranoia_level` | `1` | 1 = broad coverage, few false positives; test 2–4 before raising |
 | `bunkerweb_use_bad_behavior` / `_threshold` | `true` / `10` | Ban IPs that produce too many errors |
 | `bunkerweb_use_antibot` | `true` | JavaScript challenge (turn off per site for APIs: `waf.settings: {USE_ANTIBOT: "no"}`) |
 | `bunkerweb_use_limit_req` / `bunkerweb_limit_req_rate` | `true` / `2r/s` | Per-IP rate limit |
-| `bunkerweb_allowed_methods` | `GET POST HEAD` | Allowed HTTP methods |
+| `bunkerweb_allowed_methods` | `GET POST HEAD` | Allowed HTTP methods, separated by spaces; every other method gets 405 |
 | `bunkerweb_max_client_size` | `10m` | Max request body |
 | `bunkerweb_use_gzip` | `true` | Compression |
 | `bunkerweb_blacklist_countries` | `[]` | ISO 3166-1 alpha-2 codes to block |
 | `bunkerweb_use_crowdsec` | `false` | CrowdSec feed (`vault_bunkerweb_crowdsec_api_key`) |
-| `bunkerweb_database` | `sqlite` | `sqlite`, `mariadb` or `external` (see above) |
+| `bunkerweb_database` | `mariadb` | `mariadb`, `sqlite` or `external` (see above) |
 | `bunkerweb_database_*` | | `name`, `user`; for `external`: `host`, `address`, `port`, `ca_file` |
 | `bunkerweb_ui_enabled` | `false` | The admin UI (needs a database server) |
 | `bunkerweb_ui_port` | `7000` | UI port |
 | `bunkerweb_ui_open_on_tailscale` | `true` | Open the UI on `tailscale0` when `tailscale_enabled` |
+| `bunkerweb_k8s_sites` | `[]` | Kubernetes: the protected Services (`features.yml`, see [Kubernetes](#kubernetes)) |
+| `bunkerweb_k8s_namespace` | `bunkerweb` | Kubernetes: the WAF's namespace |
+| `bunkerweb_k8s_replicas` | `1` | Kubernetes: BunkerWeb pods, at most one per node |
+| `bunkerweb_k8s_node_selector` | `{}` | Kubernetes: the nodes BunkerWeb may run on (their 80/443 are opened) |
+| `bunkerweb_k8s_kubeconfig` | `""` | Kubernetes: cluster-admin kubeconfig on the control-plane host (empty: found automatically) |
+| `bunkerweb_k8s_storage_class` | `""` | Kubernetes: StorageClass for the MariaDB and Redis volumes (empty: the default) |
+| `bunkerweb_k8s_cluster_domain` | `cluster.local` | Kubernetes: the cluster's DNS domain |
+| `helm_version` / `helm_checksum_*` | | Kubernetes: the pinned Helm release (advanced.yml, "Standalone tools") |
 
 Retired: `bunkerweb_server_names` (use `waf:` sections), `bunkerweb_version` and `bunkerweb_auto_update_*` (versions are pinned in `vars/main.yml`), `bunkerweb_log_to_volume` and `bunkerweb_cloudflared_real_ip_from`. The role stops with an explanation if `bunkerweb_server_names` or `bunkerweb_version` is still set.
 

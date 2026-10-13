@@ -716,6 +716,14 @@ kube_bench_version: "0.16.0"
 kube_bench_checksum_amd64: "82dbc7e598740dc9344d41f8ad0b8210d57c4c00bdb2c5f1d8a69a2b98baddcf"
 kube_bench_checksum_arm64: "64500561f5fcaa3f86fe951ed26bbfc28f7bbf3d2eac13843abfd2924955d10b"
 
+# Helm (only with bunkerweb_enabled on container_mode: kubernetes; installed
+# on the first kube_control_plane host). Checksums: the .sha256sum files
+# next to each archive:
+#   curl -sL https://get.helm.sh/helm-v3.21.4-linux-amd64.tar.gz.sha256sum
+helm_version: "3.21.4"
+helm_checksum_amd64: "61f88ab166748cb19604d7884cb100ae9ccb13804ddeb98e08af167eacbb6a14"
+helm_checksum_arm64: "b54c04b4e0b2540bbdc08c17a121dab70e9a2ed0de5705528fec68a5fd3b85a7"
+
 # Proton Mail Bridge (only with alert_smtp_provider: protonmail; amd64 only).
 # Proton publishes GPG signatures, not checksum files. These are the sha256sum
 # of the v3.27.0 packages downloaded 2026-10-04 after verifying their
@@ -985,14 +993,11 @@ gui_rdp_channel_audio: false # Play server audio through local speakers
 bunkerweb_auto_lets_encrypt: true
 
 # ModSecurity WAF engine + OWASP Core Rule Set (SQLi, XSS, OWASP Top 10).
-# Disable CRS only if your application generates too many false positives at
-# paranoia level 1 — prefer adding CRS exclusion rules first.
+# Disable CRS only if your application generates too many false positives —
+# prefer adding CRS exclusion rules first. The rules run at paranoia level 1
+# (broad coverage, few false positives); BunkerWeb 1.6 has no setting for it.
 bunkerweb_use_modsecurity: true
 bunkerweb_use_modsecurity_crs: true
-
-# CRS paranoia level: 1 = broad coverage, low false positives (recommended).
-# 2+ = stricter; test before production. 3/4 = expect false positives.
-bunkerweb_crs_paranoia_level: 1
 
 # Per-IP bad behaviour auto-ban. Tracks 4xx/5xx error rates and scan patterns.
 bunkerweb_use_bad_behavior: true
@@ -1006,7 +1011,9 @@ bunkerweb_use_antibot: true
 bunkerweb_use_limit_req: true
 bunkerweb_limit_req_rate: "2r/s" # Raise for high-traffic APIs
 
-# HTTP verb allowlist. Add verbs only if your API genuinely requires them.
+# HTTP verb allowlist, separated by spaces. Every other method gets 405, so
+# rarely used verbs (TRACE, PUT, DELETE, PROPFIND) cannot reach the
+# application. Add verbs only if your API genuinely requires them.
 bunkerweb_allowed_methods: "GET POST HEAD"
 
 # Request body size cap. Increase for file upload services; decrease for
@@ -1026,15 +1033,15 @@ bunkerweb_blacklist_countries: []
 bunkerweb_use_crowdsec: false
 
 # BunkerWeb's settings database.
-#   sqlite   — a file in the scheduler's private volume (default). Enough for
-#              one WAF without the admin UI.
 #   mariadb  — a MariaDB container next to the WAF, with NO network at all:
 #              it serves the scheduler and the UI through a Unix socket in a
-#              volume only they mount. Needed for the admin UI.
+#              volume only they mount (default). Needed for the admin UI.
+#   sqlite   — a file in the scheduler's private volume. Enough for one WAF
+#              without the admin UI; no database password needed.
 #   external — an existing MariaDB/MySQL server, over TLS with certificate
 #              and host-name verification. For a shared or managed database.
 # mariadb and external need vault_bunkerweb_db_password in vault/secrets.yml .
-bunkerweb_database: sqlite
+bunkerweb_database: mariadb
 bunkerweb_database_name: bunkerweb
 bunkerweb_database_user: bunkerweb
 # external only:
@@ -1049,6 +1056,29 @@ bunkerweb_database_ca_file: ""   # CA certificate on the control machine that si
 bunkerweb_ui_enabled: false
 bunkerweb_ui_port: 7000
 bunkerweb_ui_open_on_tailscale: true # Reachable at http://100.x.x.x:7000 on tailnet
+# (On Kubernetes the UI is a ClusterIP Service only: kubectl port-forward.)
+
+# Kubernetes (container_mode: kubernetes) — BunkerWeb in the cluster, from
+# its Helm chart, installed from the first host of the kube_control_plane
+# inventory group. Sites: bunkerweb_k8s_sites in features.yml . Needs
+# bunkerweb_database: mariadb or external (the chart gives the scheduler
+# no persistent volume, so SQLite would lose certificates on restart).
+bunkerweb_k8s_namespace: bunkerweb
+# BunkerWeb pods, at most one per node: each listens on its node's ports
+# 80/443 (hostPort). Point DNS at the nodes that run one.
+bunkerweb_k8s_replicas: 1
+# Nodes the BunkerWeb pods may run on (a node selector, e.g.
+# {node-role.example.com/edge: "true"}). Their ports 80/443 are open
+# whatever UFW says while a BunkerWeb pod runs there; {} = any node.
+bunkerweb_k8s_node_selector: {}
+# Cluster-admin kubeconfig on that host. Empty: the first that exists of
+# /etc/kubernetes/admin.conf (kubeadm), /etc/rancher/k3s/k3s.yaml,
+# /etc/rancher/rke2/rke2.yaml, /root/.kube/config .
+bunkerweb_k8s_kubeconfig: ""
+# StorageClass for the MariaDB and Redis volumes ("" = the cluster default).
+bunkerweb_k8s_storage_class: ""
+# The cluster's DNS domain (kubelet --cluster-domain).
+bunkerweb_k8s_cluster_domain: cluster.local
 
 
 # =============================================================================

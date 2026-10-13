@@ -1,140 +1,22 @@
 ---
 # =============================================================================
 # bunkerweb role — database, UI, images, secrets; render the WAF project
-# (every runtime). Parameters:
+# (Docker and Podman). Parameters:
 #   bunkerweb_runtime   docker | podman
 #   bunkerweb_dir       where compose.yml and bw.env go
 #   bunkerweb_group     group that may read them (root on Docker hosts, the
 #                       WAF's account on Podman hosts)
 # =============================================================================
 
-# Earlier versions configured Docker hosts through bunkerweb_server_names and
-# project labels (which BunkerWeb 1.6 no longer reads). Stop instead of
-# silently serving nothing.
-- name: Refuse the retired site settings
-  ansible.builtin.assert:
-    that:
-      - bunkerweb_server_names | default([]) | length == 0
-      - bunkerweb_version is not defined
-    fail_msg: >-
-      bunkerweb_server_names and bunkerweb_version are no longer used. Sites now
-      come from a waf: section in each protected docker_projects entry (see
-      roles/bunkerweb/README.md, "Sites"), and BunkerWeb's version is pinned in
-      roles/bunkerweb/vars/main.yml . Remove both from group_vars.
-    quiet: true
+- name: Validate the WAF settings
+  ansible.builtin.include_tasks: validate.yml
 
-- name: Validate the database choice
-  ansible.builtin.assert:
-    that:
-      - bunkerweb_database in ['sqlite', 'mariadb', 'external']
-      - bunkerweb_database == 'sqlite' or (vault_bunkerweb_db_password | default('') is match('^[A-Za-z0-9_.~+=-]{16,128}$'))
-      - bunkerweb_database != 'external' or (bunkerweb_database_host | default('') | length > 0)
-      - bunkerweb_database != 'external' or (bunkerweb_database_address | default('') is match('^[0-9.]+(/[0-9]{1,2})?$|^[0-9A-Fa-f:]+(/[0-9]{1,3})?$'))
-      - bunkerweb_database != 'external' or (bunkerweb_database_ca_file | default('') | length > 0)
-      - bunkerweb_database_name is match('^[A-Za-z0-9_]{1,64}$')
-      - bunkerweb_database_user is match('^[A-Za-z0-9_]{1,32}$')
-    fail_msg: >-
-      bunkerweb_database must be sqlite, mariadb or external. mariadb and
-      external need vault_bunkerweb_db_password in vault/secrets.yml : 16 to
-      128 characters of A-Z, a-z, 0-9 and _ . ~ + = - (it is used in a
-      connection URI and an environment file, where other characters would
-      need escaping; generate one with `openssl rand -base64 32 | tr -d '/'`). external also needs bunkerweb_database_host (the
-      name its TLS certificate is issued for), bunkerweb_database_address
-      (its IP address or network, for the firewall — no host names) and
-      bunkerweb_database_ca_file (the CA certificate that signed it).
-    quiet: true
-
-# BunkerWeb 1.6's UI keeps its accounts and settings in the database it
-# shares with the scheduler; with SQLite that file is private to the
-# scheduler's volume.
-- name: Require a database server for the admin UI
-  ansible.builtin.assert:
-    that: not (bunkerweb_ui_enabled | bool) or bunkerweb_database in ['mariadb', 'external']
-    fail_msg: >-
-      bunkerweb_ui_enabled needs bunkerweb_database: mariadb (a database run
-      next to the WAF) or external: the UI shares the scheduler's database,
-      which SQLite cannot provide across containers.
-    quiet: true
-
-# BunkerWeb rejects weak UI passwords on its own; checking here gives a
-# clear message before anything is deployed.
-- name: "Validate the UI credentials (required when bunkerweb_ui_enabled: true)"
-  ansible.builtin.assert:
-    that:
-      - vault_bunkerweb_ui_user | default('') is match('^[A-Za-z0-9_.-]{3,64}$')
-      - vault_bunkerweb_ui_password | default('') is search('[a-z]')
-      - vault_bunkerweb_ui_password is search('[A-Z]')
-      - vault_bunkerweb_ui_password is search('[0-9]')
-      - vault_bunkerweb_ui_password is search('[^A-Za-z0-9]')
-      - vault_bunkerweb_ui_password | length >= 12
-      - vault_bunkerweb_ui_password is not search("'")
-      # bcrypt uses the first 72 BYTES; base64 of n bytes is 4*ceil(n/3)
-      # characters, so 96 base64 characters is exactly 72 bytes.
-      - (vault_bunkerweb_ui_password | b64encode | length) <= 96
-    fail_msg: >-
-      bunkerweb_ui_enabled needs vault_bunkerweb_ui_user (3-64 of A-Z, a-z,
-      0-9, _ . -) and vault_bunkerweb_ui_password: at least 12 characters with
-      lowercase, uppercase, a digit and a special character other than a
-      single quote, and at most 72 bytes (bcrypt ignores the rest).
-    quiet: true
-  when: bunkerweb_ui_enabled | bool
-
-- name: "Assert Let's Encrypt email is set (required when auto_lets_encrypt: true)"
-  ansible.builtin.assert:
-    that:
-      - vault_bunkerweb_le_email is defined
-      - vault_bunkerweb_le_email | length > 0
-    fail_msg: >-
-      bunkerweb_auto_lets_encrypt: true requires vault_bunkerweb_le_email in
-      vault/secrets.yml .
-    quiet: true
-  when: bunkerweb_auto_lets_encrypt | bool
-
-- name: "Assert CrowdSec API key is set (required when bunkerweb_use_crowdsec: true)"
-  ansible.builtin.assert:
-    that:
-      - vault_bunkerweb_crowdsec_api_key is defined
-      - vault_bunkerweb_crowdsec_api_key | length > 0
-    fail_msg: >-
-      bunkerweb_use_crowdsec: true requires vault_bunkerweb_crowdsec_api_key in
-      vault/secrets.yml .
-    quiet: true
-  when: bunkerweb_use_crowdsec | bool
-
-- name: Warn if paranoia level is above 1 (expect false positives)
-  ansible.builtin.debug:
-    msg: >-
-      WARNING: bunkerweb_crs_paranoia_level is {{ bunkerweb_crs_paranoia_level }}.
-      Levels above 1 are significantly more strict and will produce false positives
-      for most applications. Test thoroughly before deploying to production.
-  when: bunkerweb_crs_paranoia_level | int > 1
-
-# "<tag>@<digest>" from ci/image-digests.lock (see vars/main.yml).
-- name: Pin the BunkerWeb images to their reviewed digests
+# Podman hosts: pasta forwards each upstream port to the host's loopback.
+- name: Set the WAF's Podman network
   ansible.builtin.set_fact:
-    bunkerweb_image_refs: >-
-      {%- set lock = lookup('ansible.builtin.file', bunkerweb_image_lockfile).splitlines() -%}
-      {%- set out = {} -%}
-      {%- for key, spec in bunkerweb_images.items() -%}
-        {%- set line = lock | select('match', '^' ~ (spec.image | regex_escape) ~ ' ') | first | default('') -%}
-        {%- if line -%}
-          {%- set _ = out.update({key: 'docker.io/' ~ spec.image ~ '@' ~ line.split()[1]}) -%}
-        {%- endif -%}
-      {%- endfor -%}
-      {{ out }}
     bunkerweb_podman_network: >-
       {{ 'pasta:' ~ (bunkerweb_sites | map(attribute='upstream_port') | map('string')
                      | map('regex_replace', '^', '-T,') | join(',')) }}
-
-- name: Require a reviewed digest for every BunkerWeb image
-  ansible.builtin.assert:
-    that: bunkerweb_image_refs[item] is defined
-    fail_msg: >-
-      {{ bunkerweb_images[item].image }} has no line in
-      ci/image-digests.lock . Run `ci/check-image-digests.sh update
-      {{ bunkerweb_images[item].image }}`, review, and commit it.
-    quiet: true
-  loop: "{{ bunkerweb_images.keys() | list }}"
 
 - name: Create the WAF project directory
   ansible.builtin.file:

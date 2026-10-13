@@ -1,0 +1,95 @@
+{#- kustomize changes applied by the post-renderer to the chart's manifests.
+    They depend on the chart's object names: re-check them when
+    bunkerweb_k8s_chart_version changes (vars/main.yml). -#}
+{% set r = bunkerweb_k8s_release %}
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: bunkerweb | Template: k8s-kustomization.yaml.j2
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [chart.yaml]
+patches:
+  # BunkerWeb on its node's ports 80/443. The chart adds hostPorts only to a
+  # DaemonSet, whose pods have no stable names for the scheduler; this is a
+  # StatefulSet. Two pods with the same hostPort never share a node.
+  - target: {kind: StatefulSet, name: {{ r }}}
+    # The tests stop the release if a new chart version reorders the ports.
+    patch: |-
+      - op: test
+        path: /spec/template/spec/containers/0/ports/1/containerPort
+        value: 8080
+      - op: test
+        path: /spec/template/spec/containers/0/ports/2/containerPort
+        value: 8443
+      - op: add
+        path: /spec/template/spec/containers/0/ports/1/hostPort
+        value: 80
+      - op: add
+        path: /spec/template/spec/containers/0/ports/2/hostPort
+        value: 443
+
+  # A pod has a DNS name only once it is ready, and BunkerWeb is ready only
+  # once the scheduler has configured it: publish the names before.
+  - target: {kind: Service, name: {{ r }}-internal}
+    patch: |-
+      - op: add
+        path: /spec/publishNotReadyAddresses
+        value: true
+
+  # The chart creates a ClusterRole for its Ingress controller (read Secrets,
+  # Pods, Services and ConfigMaps in EVERY namespace) even when the controller
+  # is disabled, and binds it to the scheduler's service account. Nothing
+  # this release runs uses the Kubernetes API: delete both.
+  - patch: |-
+      $patch: delete
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata:
+        name: {{ r }}
+  - patch: |-
+      $patch: delete
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata:
+        name: {{ r }}
+
+  # No pod gets a Kubernetes API token: a compromised pod then has no
+  # credentials for the API server at all.
+  - target: {kind: ServiceAccount, name: {{ r }}}
+    patch: |-
+      - op: add
+        path: /automountServiceAccountToken
+        value: false
+  - target: {kind: "(Deployment|StatefulSet)"}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/automountServiceAccountToken
+        value: false
+
+  # Redis: the chart sets no security context. The image's redis user (999)
+  # from the start, no capabilities, no privilege escalation.
+  - target: {kind: Deployment, name: redis-{{ r }}}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/securityContext
+        value:
+          runAsUser: 999
+          runAsGroup: 999
+          fsGroup: 999
+          runAsNonRoot: true
+          seccompProfile: {type: RuntimeDefault}
+      - op: add
+        path: /spec/template/spec/containers/0/securityContext
+        value:
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+{% if bunkerweb_database == 'mariadb' %}
+
+  # MariaDB: the chart sets only the pod's security context (values).
+  - target: {kind: Deployment, name: mariadb-{{ r }}}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/securityContext
+        value:
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+{% endif %}

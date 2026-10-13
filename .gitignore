@@ -1,6 +1,8 @@
 # Claude Code internal state — never commit worktrees or local settings
 .claude/worktrees/
 .claude/settings.local.json
+# Permission allowlists hold absolute paths of this machine — keep them local
+.claude/settings.json
 
 # Ansible runtime artifacts
 *.retry

@@ -1,0 +1,86 @@
+---
+# =============================================================================
+# molecule/bunkerweb_k8s/molecule.yml — BunkerWeb on Kubernetes (bunkerweb role)
+#
+# One Debian 13 container runs a single-node k3s cluster (prepare.yml, a
+# test fixture: the playbook does not bootstrap clusters) with UFW active
+# (firewall role). The bunkerweb role installs the WAF from the chart
+# without its Ingress controller, with the chart's MariaDB and the admin UI,
+# in front of a test Service; verify.yml checks the WAF from a second
+# container (k8s-client), the RBAC and token removal, the NetworkPolicies and the pods'
+# users. Design: docs/design/bunkerweb-plan.md (B5, 3.4).
+#
+# privileged + a private cgroup namespace for systemd and k3s (as the other
+# scenarios). /var/lib/rancher and /var/lib/kubelet are anonymous volumes:
+# containerd's overlay snapshotter cannot stack on the outer container's
+# overlay filesystem, and the images (~1.5 GB) do not fit a RAM-backed
+# tmpfs. `molecule destroy` leaves these volumes behind (`docker volume prune`).
+#
+# Needs internet access (k3s, Helm, the chart, Docker Hub images) and about
+# 2.5 GB of free memory. Run from the project root:
+#   molecule test -s bunkerweb_k8s
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  - name: k8s-debian13
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    cgroupns_mode: private
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
+    groups: [kube_control_plane]
+    volumes:
+      - /var/lib/rancher
+      - /var/lib/kubelet
+
+  # The "internet": a plain container that sends the outside requests (the
+  # machine running molecule cannot reach container addresses everywhere,
+  # e.g. with Docker Desktop on WSL).
+  - name: k8s-client
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
+    privileged: true
+    cgroupns_mode: private
+
+provisioner:
+  name: ansible
+  inventory:
+    group_vars:
+      all:
+        ansible_user: root
+    host_vars:
+      k8s-debian13:
+        ansible_python_interpreter: /usr/bin/python3
+      k8s-client:
+        ansible_python_interpreter: /usr/bin/python3
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+    # As every scenario: a top-level fact variable fails instead of
+    # breaking in ansible-core 2.24 (see molecule/docker/molecule.yml).
+    ANSIBLE_INJECT_FACT_VARS: "False"
+
+verifier:
+  name: ansible
+
+# idempotence: a second converge must not upgrade the Helm release (a new
+# revision every run) or re-apply the Secret and NetworkPolicies.
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - destroy

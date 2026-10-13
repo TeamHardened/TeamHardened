@@ -1,0 +1,230 @@
+{#- NetworkPolicies of the WAF's namespace (applied before the Helm release).
+    Pods are selected by the chart's component label. -#}
+{% set ns = bunkerweb_k8s_namespace %}
+{% set c = 'bunkerweb.io/component' %}
+{#- tcp/443 to the internet only: private and link-local ranges (other
+    Services and pods of the cluster, the LAN) are excluded. -#}
+{% set internet_443 %}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
+        - ipBlock:
+            cidr: ::/0
+            except: ["fc00::/7", "fe80::/10"]
+      ports:
+        - {protocol: TCP, port: 443}
+{% endset %}
+{% set db_cidr = bunkerweb_database_address if '/' in bunkerweb_database_address
+                 else bunkerweb_database_address ~ ('/128' if ':' in bunkerweb_database_address else '/32') %}
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: bunkerweb | Template: k8s-network-policies.yaml.j2
+#
+# Every pod in {{ ns }} may talk only to what it needs. Without policies,
+# any pod in the cluster could reach MariaDB, Redis and BunkerWeb's API, and
+# a compromised WAF pod could reach every Service in the cluster. (The
+# chart's own policy lets every component reach the internet and does not
+# restrict who reaches MariaDB or Redis, so it is not used.)
+#
+# Policies add up: a connection is allowed when ANY policy allows it, and
+# with the first policy below everything else is denied.
+---
+# Deny everything that the policies below do not allow, in both directions.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: waf-default-deny
+  namespace: {{ ns }}
+  labels: {app.kubernetes.io/managed-by: ansible-bunkerweb}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Name resolution, through the cluster's DNS service only (CoreDNS in
+# kube-system): an open port 53 to anywhere would let a compromised pod
+# tunnel data out through an outside resolver.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: waf-dns
+  namespace: {{ ns }}
+  labels: {app.kubernetes.io/managed-by: ansible-bunkerweb}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+# BunkerWeb: the public web ports from anywhere (they are its node's ports
+# 80/443, hostPort); its API only from the scheduler{{ ' and the UI' if bunkerweb_ui_enabled | bool else '' }}.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: waf-bunkerweb-ingress
+  namespace: {{ ns }}
+  labels: {app.kubernetes.io/managed-by: ansible-bunkerweb}
+spec:
+  podSelector:
+    matchLabels: {{ {c: 'bunkerweb'} | to_json }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 8443}
+        - {protocol: UDP, port: 8443}
+    - from:
+        - podSelector:
+            matchLabels: {{ {c: 'scheduler'} | to_json }}
+{% if bunkerweb_ui_enabled | bool %}
+        - podSelector:
+            matchLabels: {{ {c: 'ui'} | to_json }}
+{% endif %}
+      ports:
+        - {protocol: TCP, port: 5000}
+---
+# BunkerWeb's way out: the protected sites' namespaces (any port: the
+# policy sees the pod's port, not the Service's), Redis (shared bans and
+# counters), and tcp/443 on the internet (CrowdSec, captcha providers).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: waf-bunkerweb-egress
+  namespace: {{ ns }}
+  labels: {app.kubernetes.io/managed-by: ansible-bunkerweb}
+spec:
+  podSelector:
+    matchLabels: {{ {c: 'bunkerweb'} | to_json }}
+  policyTypes: [Egress]
+  egress:
+{% for n in bunkerweb_k8s_sites | map(attribute='namespace') | unique | sort %}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ n }}}
+{% endfor %}
+    - to:
+        - podSelector:
+            matchLabels: {{ {c: 'redis'} | to_json }}
+      ports:
+        - {protocol: TCP, port: 6379}
+{{ internet_443 }}---
+# The scheduler: pushes the configuration to BunkerWeb's API, keeps it in
+# the database, shares state through Redis, and downloads rule sets,
+# blocklists and Let's Encrypt certificates over tcp/443 (internet
+# addresses only). Nothing connects to it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: waf-scheduler
+  namespace: {{ ns }}
+  labels: {app.kubernetes.io/managed-by: ansible-bunkerweb}
+spec:
+  podSelector:
+    matchLabels: {{ {c: 'scheduler'} | to_json }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {{ {c: 'bunkerweb'} | to_json }}
+      ports:
+        - {protocol: TCP, port: 5000}
+    - to:
+        - podSelector:
+            matchLabels: {{ {c: 'redis'} | to_json }}
+      ports:
+        - {protocol: TCP, port: 6379}
+{% if bunkerweb_database == 'mariadb' %}
+    - to:
+        - podSelector:
+            matchLabels: {{ {c: 'mariadb'} | to_json }}
+      ports:
+        - {protocol: TCP, port: 3306}
+{% else %}
+    - to:
+        - ipBlock: {cidr: "{{ db_cidr }}"}
+      ports:
+        - {protocol: TCP, port: {{ bunkerweb_database_port }}}
+{% endif %}
+{{ internet_443 }}---
+# Redis: only BunkerWeb and the scheduler connect; it connects to nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: waf-redis
+  namespace: {{ ns }}
+  labels: {app.kubernetes.io/managed-by: ansible-bunkerweb}
+spec:
+  podSelector:
+    matchLabels: {{ {c: 'redis'} | to_json }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{ {c: 'bunkerweb'} | to_json }}
+        - podSelector:
+            matchLabels: {{ {c: 'scheduler'} | to_json }}
+      ports:
+        - {protocol: TCP, port: 6379}
+{% if bunkerweb_database == 'mariadb' %}
+---
+# MariaDB: only the scheduler{{ ' and the UI' if bunkerweb_ui_enabled | bool else '' }} connect; it connects to nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: waf-mariadb
+  namespace: {{ ns }}
+  labels: {app.kubernetes.io/managed-by: ansible-bunkerweb}
+spec:
+  podSelector:
+    matchLabels: {{ {c: 'mariadb'} | to_json }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{ {c: 'scheduler'} | to_json }}
+{% if bunkerweb_ui_enabled | bool %}
+        - podSelector:
+            matchLabels: {{ {c: 'ui'} | to_json }}
+{% endif %}
+      ports:
+        - {protocol: TCP, port: 3306}
+{% endif %}
+{% if bunkerweb_ui_enabled | bool %}
+---
+# The admin UI: reads and writes the database and calls BunkerWeb's API.
+# Nothing in the cluster connects to it: it is reached with
+# `kubectl port-forward`, which enters the pod through the kubelet, not
+# the pod network.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: waf-ui
+  namespace: {{ ns }}
+  labels: {app.kubernetes.io/managed-by: ansible-bunkerweb}
+spec:
+  podSelector:
+    matchLabels: {{ {c: 'ui'} | to_json }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {{ {c: 'bunkerweb'} | to_json }}
+      ports:
+        - {protocol: TCP, port: 5000}
+{%   if bunkerweb_database == 'mariadb' %}
+    - to:
+        - podSelector:
+            matchLabels: {{ {c: 'mariadb'} | to_json }}
+      ports:
+        - {protocol: TCP, port: 3306}
+{%   else %}
+    - to:
+        - ipBlock: {cidr: "{{ db_cidr }}"}
+      ports:
+        - {protocol: TCP, port: {{ bunkerweb_database_port }}}
+{%   endif %}
+{% endif %}

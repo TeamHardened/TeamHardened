@@ -846,7 +846,8 @@
 
               container_mode is set to "compose". Confirm this or choose another.
 
-                compose    — Standalone Docker Compose host with auto-update and rollback
+                compose    — Compose projects with auto-update and rollback, on rootless
+                             Podman (container_runtime in group_vars/all/features.yml)
                 kubernetes — Kubernetes node (configures host prerequisites; cluster
                              bootstrap is performed separately via kubeadm or similar)
                 none       — Docker CE installed only; no orchestration configured
@@ -880,6 +881,34 @@
             fail_msg: >-
               container_runtime (group_vars/all/features.yml) must be docker or
               podman. Got: '{{ container_runtime }}'
+
+        # container_runtime defaults to podman. A host provisioned with Docker
+        # would otherwise get Podman projects next to its running Docker
+        # ones, both claiming the same ports — stop before any role changes
+        # the host.
+        - name: Find Docker projects installed on this host
+          ansible.builtin.find:
+            paths: /etc/systemd/system
+            patterns: "docker-project-*.service"
+            excludes: "docker-project-notify@*"
+          register: _installed_docker_projects
+          when: container_runtime == 'podman'
+
+        - name: Refuse to switch a host with Docker projects to Podman
+          ansible.builtin.assert:
+            that: _installed_docker_projects.files | default([]) | length == 0
+            fail_msg: >-
+              container_runtime is podman (the default for Compose hosts), but
+              this host runs Docker projects
+              ({{ _installed_docker_projects.files | map(attribute='path') | map('basename') | join(', ') }}).
+              To keep Docker, set container_runtime: docker in
+              group_vars/all/features.yml (or for this host only, in its
+              host_vars). To move to rootless Podman, follow
+              "Migrating an existing Docker host" in roles/podman/README.md :
+              stop and remove each docker-project-<name> service first, then
+              run the playbook again.
+            quiet: true
+          when: container_runtime == 'podman'
 
         # Detect when the Ansible controller's IP is not covered by fail2ban_ignoreip.
         # SSH_CONNECTION contains "src_ip src_port dst_ip dst_port" — the first field
@@ -1292,9 +1321,10 @@
     # -------------------------------------------------------------------------
     # 22. BunkerWeb WAF — NGINX-based Web Application Firewall with OWASP CRS,
     #    automatic Let's Encrypt TLS, rate limiting, bot filtering, and optional
-    #    CrowdSec integration. Deployed as a Docker Compose or Swarm stack.
-    #    Ports 80/443 opened in UFW. Admin UI (port 7000) bound to 127.0.0.1
-    #    only — access via SSH tunnel or Tailscale.
+    #    CrowdSec integration. A Compose project on Docker and Podman hosts
+    #    (public 80/443 redirected to it in UFW's before.rules), the Helm
+    #    chart on Kubernetes. Admin UI bound to 127.0.0.1 only — access via
+    #    SSH tunnel or Tailscale (kubectl port-forward on Kubernetes).
     #    Must run after docker (stack requires dockerd), firewall (UFW must be
     #    active), tailscale (for conditional tailscale0 interface rule), and
     #    mail_relay (for Let's Encrypt expiry notifications).
@@ -1304,8 +1334,12 @@
       tags: [bunkerweb, waf]
       # On Podman hosts the podman role runs the WAF (its own rootless
       # project, sites from docker_projects[].waf) and calls this role's
-      # tasks/podman.yml itself; see roles/bunkerweb/README.md .
-      when: bunkerweb_enabled | bool and container_runtime == 'docker'
+      # tasks/podman.yml itself; see roles/bunkerweb/README.md . On
+      # Kubernetes nodes it installs the WAF into the cluster (from the
+      # first kube_control_plane host).
+      when: >-
+        bunkerweb_enabled | bool
+        and (container_mode == 'kubernetes' or container_runtime == 'docker')
 
     # -------------------------------------------------------------------------
     # 23. Monitoring exporter — Prometheus node_exporter for the monitoring

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: bunkerweb | Template: k8s-post-renderer.sh.j2
+#
+# Helm post-renderer: Helm pipes the chart's rendered manifests in and
+# installs what this prints. kustomize (built into kubectl) applies the
+# changes in {{ bunkerweb_k8s_dir }}/kustomization.yaml — what the chart
+# cannot set through its values.
+set -eu
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cat > "$work/chart.yaml"
+cp {{ bunkerweb_k8s_dir }}/kustomization.yaml "$work/kustomization.yaml"
+{{ _bunkerweb_k8s_kubectl_bin }} kustomize "$work"

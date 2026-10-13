@@ -1,0 +1,55 @@
+---
+# =============================================================================
+# molecule/bunkerweb_k8s/converge.yml — firewall + bunkerweb roles on a k3s node
+#
+# The real group_vars/all/*.yml files are loaded; only what the test needs is
+# overridden. The WAF protects app/web (prepare.yml) over HTTP only (the test
+# name does not resolve publicly), with the antibot challenge and rate limit
+# off so plain curl requests pass, the chart's MariaDB and the admin UI.
+# =============================================================================
+
+- name: Converge — firewall and bunkerweb roles on Kubernetes
+  hosts: kube_control_plane
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  vars:
+    test_vars: &test_vars
+      ssh_port: 22
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      from_email: alerts@molecule.test
+      alert_email: ops@molecule.test
+      container_mode: kubernetes
+      port_knocking_enabled: false
+      tailscale_enabled: false
+      cloudflared_enabled: false
+      wireguard_enabled: false
+      webhook_enabled: false
+      ids_enabled: false
+      k8s_storage_enabled: false
+      syslog_remote_host: ""
+      egress_filtering_enabled: false
+      ufw_allowed_ports:
+        - { port: "22", proto: tcp, comment: "SSH" }
+      bunkerweb_enabled: true
+      bunkerweb_k8s_sites:
+        - server_names: [web.k8s.molecule.test]
+          service: web
+          namespace: app
+          port: 80
+      bunkerweb_auto_lets_encrypt: false
+      bunkerweb_use_antibot: false
+      bunkerweb_use_limit_req: false
+      bunkerweb_database: mariadb
+      bunkerweb_ui_enabled: true
+      vault_bunkerweb_db_password: "molecule-db-password-1234"
+      vault_bunkerweb_ui_user: molecule
+      vault_bunkerweb_ui_password: "Molecule-UI-pass-9!"
+
+  roles:
+    - role: firewall
+      vars: *test_vars
+    - role: bunkerweb
+      vars: *test_vars

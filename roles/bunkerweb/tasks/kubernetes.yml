@@ -1,0 +1,37 @@
+---
+# =============================================================================
+# bunkerweb role — the WAF in a Kubernetes cluster (container_mode: kubernetes)
+#
+# BunkerWeb's Helm chart WITHOUT its Ingress controller: the controller
+# watches Secrets in every namespace and cannot run with less, so a
+# compromised controller would read every Secret in the cluster. Sites come
+# from bunkerweb_k8s_sites instead, as docker_projects[].waf does on Docker
+# and Podman hosts. Design: docs/design/bunkerweb-plan.md (B5, 3.4).
+#
+# Runs on every Kubernetes node in the play but changes the cluster from the
+# first kube_control_plane host only (one Helm release per cluster).
+# =============================================================================
+
+- name: Require the kube_control_plane inventory group
+  ansible.builtin.assert:
+    that: groups['kube_control_plane'] | default([]) | length > 0
+    fail_msg: >-
+      bunkerweb_enabled on container_mode: kubernetes installs the WAF from the
+      first host of the inventory group [kube_control_plane] (see
+      inventory/hosts.ini), which has the cluster-admin kubeconfig. Add your
+      control-plane nodes to that group.
+    quiet: true
+
+- name: Install the WAF from the first control-plane host
+  ansible.builtin.include_tasks: k8s_install.yml
+  when: inventory_hostname == groups['kube_control_plane'] | first
+
+- name: Note that the first control-plane host is not in this run
+  ansible.builtin.debug:
+    msg: >-
+      The WAF is installed from {{ groups['kube_control_plane'] | first }},
+      which is not part of this run (--limit): the cluster's WAF was not
+      changed.
+  when:
+    - inventory_hostname == ansible_play_hosts | first
+    - groups['kube_control_plane'] | first not in ansible_play_hosts

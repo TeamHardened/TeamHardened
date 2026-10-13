@@ -185,6 +185,7 @@
         c() { curl -s -m 5 -o /dev/null -w '%{http_code}' "$@" || true; }
         printf 'via-80: %s\n' "$(curl -s -m 5 -H 'Host: webtest.molecule.test' http://{{ peer_ip }}:80/ || echo FAIL)"
         printf 'xss: %s\n' "$(c -H 'Host: webtest.molecule.test' 'http://{{ peer_ip }}:80/?q=<script>alert(1)</script>')"
+        printf 'query-method: %s\n' "$(c -X QUERY -H 'Host: webtest.molecule.test' http://{{ peer_ip }}:80/)"
         printf 'unknown-host: %s\n' "$(c -H 'Host: elsewhere.example' http://{{ peer_ip }}:80/)"
         printf 'direct-8080: %s\n' "$(c -H 'Host: webtest.molecule.test' http://{{ peer_ip }}:8080/)"
         printf 'upstream-20001-remote: %s\n' "$(c http://{{ peer_ip }}:20001/)"
@@ -196,10 +197,42 @@
         that:
           - "'via-80: webtest-ok' in inbound.stdout"
           - "'xss: 403' in inbound.stdout"                  # ModSecurity CRS
+          - "'query-method: 405' in inbound.stdout"         # bunkerweb_allowed_methods applied
           - "'unknown-host: 200' not in inbound.stdout"     # DISABLE_DEFAULT_SERVER
           - "'direct-8080: 000' in inbound.stdout"          # only redirected traffic
           - "'upstream-20001-remote: 000' in inbound.stdout"
         fail_msg: "{{ inbound.stdout }}"
+
+    # serial: 1 — the first host checks its own WAF before the peer has sent
+    # it a single request, so it may still be generating its configuration
+    # (slower with the database on the other host).
+    - name: Wait for this host's own WAF, with its logs if it never serves
+      block:
+        - name: Wait until this host's own WAF serves webtest
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:80/"
+            headers:
+              Host: webtest.molecule.test
+            return_content: true
+          register: own_waf_ready
+          until: "'webtest-ok' in (own_waf_ready.content | default(''))"
+          retries: 60
+          delay: 5
+      rescue:
+        # The containers are gone after `molecule test`: keep what explains
+        # why the WAF is still generating its configuration.
+        - name: Read the WAF's scheduler and BunkerWeb logs
+          ansible.builtin.shell: |
+            for c in bunkerweb-bw-scheduler-1 bunkerweb-bunkerweb-1; do
+              echo "== $c"
+              /usr/local/sbin/podman-project-logs bunkerweb -n 80 -c "$c" | sed 's/^.*\]: //' | grep -v 'PRO.DOWNLOAD'
+            done
+          register: waf_logs
+          changed_when: false
+
+        - name: Fail with the WAF's logs
+          ansible.builtin.fail:
+            msg: "{{ waf_logs.stdout_lines }}"
 
     - name: Check what the WAF saw and what reaches the upstream locally
       ansible.builtin.shell: |

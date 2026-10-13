@@ -120,42 +120,13 @@ services:
 {%   endfor %}
 {% endfor %}
 
-      # --- TLS / Let's Encrypt ---------------------------------------------------
-      # Certificates via ACME HTTP-01: public port 80 must reach this host.
-      AUTO_LETS_ENCRYPT: "{{ bunkerweb_auto_lets_encrypt | ternary('yes', 'no') }}"
-
-      # --- ModSecurity + OWASP Core Rule Set -------------------------------------
-      # Inspects every request for SQL injection, XSS, command injection,
-      # path traversal and the rest of the OWASP Top 10.
-      USE_MODSECURITY: "{{ bunkerweb_use_modsecurity | ternary('yes', 'no') }}"
-      USE_MODSECURITY_CRS: "{{ bunkerweb_use_modsecurity_crs | ternary('yes', 'no') }}"
-      # 1: broad coverage, few false positives. Test 2-4 before raising.
-      MODSECURITY_CRS_PARANOIA_LEVEL: "{{ bunkerweb_crs_paranoia_level }}"
-
-      # --- Bad behaviour auto-ban -----------------------------------------------
-      # Temporarily bans IPs that produce too many errors (scanners,
-      # brute-force tools).
-      USE_BAD_BEHAVIOR: "{{ bunkerweb_use_bad_behavior | ternary('yes', 'no') }}"
-      BAD_BEHAVIOR_THRESHOLD: "{{ bunkerweb_bad_behavior_threshold }}"
-
-      # --- Bots, rate limits, request limits --------------------------------------
-      # Antibot: JavaScript challenge for bot-like clients (disable per site
-      # with waf.settings: {USE_ANTIBOT: "no"} for APIs).
-      USE_ANTIBOT: "{{ bunkerweb_use_antibot | ternary('javascript', 'no') }}"
-      USE_LIMIT_REQ: "{{ bunkerweb_use_limit_req | ternary('yes', 'no') }}"
-      LIMIT_REQ_RATE: "{{ bunkerweb_limit_req_rate }}"
-      ALLOWED_METHODS: "{{ bunkerweb_allowed_methods }}"
-      MAX_CLIENT_SIZE: "{{ bunkerweb_max_client_size }}"
-      USE_GZIP: "{{ bunkerweb_use_gzip | ternary('yes', 'no') }}"
-{% if bunkerweb_blacklist_countries | length > 0 %}
-      # Block whole countries (ISO 3166-1 alpha-2). CDN edges and corporate
-      # VPNs can appear to come from a blocked country.
-      BLACKLIST_COUNTRY: "{{ bunkerweb_blacklist_countries | join(' ') }}"
-{% endif %}
-{% if bunkerweb_use_crowdsec | bool %}
-      # CrowdSec community threat feed (API key in bw.env).
-      USE_CROWDSEC: "yes"
-{% endif %}
+      # --- WAF settings (vars/main.yml: bunkerweb_waf_global_settings) ---------
+{% for g in bunkerweb_waf_global_settings if g.when | default(true) | bool %}
+{%   if g.why is defined %}
+      # {{ g.why | wordwrap(72) | replace('\n', '\n      # ') }}
+{%   endif %}
+      {{ g.name }}: {{ g.value | string | to_json }}
+{% endfor %}
 {% if cloudflared_enabled | default(false) | bool %}
 
       # --- Cloudflare Tunnel -----------------------------------------------------

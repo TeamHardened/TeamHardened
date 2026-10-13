@@ -27,6 +27,10 @@ bunkerweb_images:
     image: "bunkerity/bunkerweb-ui:1.6.15"
   mariadb:
     image: "mariadb:11.8"
+  # Redis: Kubernetes only (container_mode: kubernetes), where several
+  # BunkerWeb pods share bans, rate-limit counters and sessions through it.
+  redis:
+    image: "redis:8.10.2-alpine"
 
 bunkerweb_image_lockfile: "{{ role_path }}/../../ci/image-digests.lock"
 
@@ -47,3 +51,80 @@ bunkerweb_container_uid: 101
 # 80/443 to these (podman_low_port_offset 8000).
 bunkerweb_podman_http_port: 8080
 bunkerweb_podman_https_port: 8443
+
+# --- Kubernetes (container_mode: kubernetes) ------------------------------------
+#
+# BunkerWeb's official Helm chart, installed from a local copy of the
+# archive whose SHA-256 is recorded here, so a chart re-uploaded under the
+# same version is never installed. An upgrade is a reviewed change: read the
+# new chart's templates (the post-renderer depends on them — see
+# templates/k8s-post-renderer.sh.j2), bump both lines, and run the
+# bunkerweb_k8s molecule scenario.
+#   curl -sSLO https://repo.bunkerweb.io/charts/bunkerweb-<version>.tgz
+#   sha256sum bunkerweb-<version>.tgz
+bunkerweb_k8s_chart_version: "1.1.0"
+bunkerweb_k8s_chart_sha256: "16247fd42ff75a0455eae000a6d2736174230fc4c055fab269c1b15e164eb586"
+bunkerweb_k8s_chart_url: "https://repo.bunkerweb.io/charts/bunkerweb-{{ bunkerweb_k8s_chart_version }}.tgz"
+
+# Helm's release name: the chart names every object after it
+# (bunkerweb-0, scheduler-bunkerweb, mariadb-bunkerweb, ...).
+bunkerweb_k8s_release: bunkerweb
+
+# Root-only directory on the control-plane host: Helm, the chart archive,
+# the rendered values, Secret and post-renderer.
+bunkerweb_k8s_dir: /opt/bunkerweb-k8s
+
+# --- WAF settings shared by every runtime ----------------------------------------
+#
+# Global BunkerWeb settings from the bunkerweb_* variables, written to the
+# scheduler by the Compose template (Docker, Podman) and the Helm values
+# (Kubernetes). `why` becomes the comment above each one.
+bunkerweb_waf_global_settings:
+  - name: AUTO_LETS_ENCRYPT
+    value: "{{ bunkerweb_auto_lets_encrypt | ternary('yes', 'no') }}"
+    why: "Certificates via ACME HTTP-01: public port 80 must reach the WAF."
+  - name: USE_MODSECURITY
+    value: "{{ bunkerweb_use_modsecurity | ternary('yes', 'no') }}"
+    why: >-
+      ModSecurity + OWASP Core Rule Set: inspects every request for SQL
+      injection, XSS, command injection, path traversal and the rest of the
+      OWASP Top 10.
+  - name: USE_MODSECURITY_CRS
+    value: "{{ bunkerweb_use_modsecurity_crs | ternary('yes', 'no') }}"
+  - name: USE_BAD_BEHAVIOR
+    value: "{{ bunkerweb_use_bad_behavior | ternary('yes', 'no') }}"
+    why: >-
+      Temporarily bans IPs that produce too many errors (scanners,
+      brute-force tools).
+  - name: BAD_BEHAVIOR_THRESHOLD
+    value: "{{ bunkerweb_bad_behavior_threshold }}"
+  - name: USE_ANTIBOT
+    value: "{{ bunkerweb_use_antibot | ternary('javascript', 'no') }}"
+    why: >-
+      JavaScript challenge for bot-like clients (disable per site with
+      settings: {USE_ANTIBOT: "no"} for APIs).
+  - name: USE_LIMIT_REQ
+    value: "{{ bunkerweb_use_limit_req | ternary('yes', 'no') }}"
+    why: "Per-client request rate limit."
+  - name: LIMIT_REQ_RATE
+    value: "{{ bunkerweb_limit_req_rate }}"
+  - name: ALLOWED_METHODS
+    value: "{{ bunkerweb_allowed_methods | split | join('|') }}"
+    why: >-
+      Every other HTTP method gets 405. BunkerWeb wants the methods
+      separated by "|" and ignores the setting otherwise (its own default
+      also allows QUERY).
+  - name: MAX_CLIENT_SIZE
+    value: "{{ bunkerweb_max_client_size }}"
+  - name: USE_GZIP
+    value: "{{ bunkerweb_use_gzip | ternary('yes', 'no') }}"
+  - name: BLACKLIST_COUNTRY
+    value: "{{ bunkerweb_blacklist_countries | join(' ') }}"
+    why: >-
+      Block whole countries (ISO 3166-1 alpha-2). CDN edges and corporate
+      VPNs can appear to come from a blocked country.
+    when: "{{ bunkerweb_blacklist_countries | length > 0 }}"
+  - name: USE_CROWDSEC
+    value: "yes"
+    why: "CrowdSec community threat feed (its API key is a secret)."
+    when: "{{ bunkerweb_use_crowdsec | bool }}"

@@ -1,6 +1,6 @@
 # podman role
 
-Runs every `docker_projects` entry with **rootless Podman**, each project as its own unprivileged Linux account. It replaces the [docker role](../docker/README.md) for Compose projects when `container_runtime: podman` is set in `group_vars/all/features.yml`. The design, the decisions behind it and the test results it was built from are in [docs/design/podman-plan.md](../../docs/design/podman-plan.md) .
+Runs every `docker_projects` entry with **rootless Podman**, each project as its own unprivileged Linux account. It replaces the [docker role](../docker/README.md) for Compose projects, and is the default: `container_runtime` in `group_vars/all/features.yml` resolves to `podman` on every `container_mode: compose` host except the monitoring server. The design, the decisions behind it and the test results it was built from are in [docs/design/podman-plan.md](../../docs/design/podman-plan.md) .
 
 ## Why rootless Podman
 
@@ -113,7 +113,7 @@ All in `group_vars/all/`:
 
 | Variable | File | Default | Meaning |
 |---|---|---|---|
-| `container_runtime` | features.yml | `docker` | `podman` selects this role (requires `container_mode: compose`) |
+| `container_runtime` | features.yml | `podman` on Compose hosts, `docker` on Kubernetes nodes, `container_mode: none` and the monitoring server | `podman` selects this role (requires `container_mode: compose`) |
 | `docker_projects` | features.yml | `[]` | The projects; `build_network` is Podman-only (see above) |
 | `docker_update_interval_minutes` | advanced.yml | `60` | Update timer interval (shared with Docker hosts) |
 | `podman_accounts_home` | advanced.yml | `/var/lib/podman-accounts` | Where the accounts' image stores, volumes and secrets live |
@@ -140,7 +140,7 @@ On Podman 5.4 (Debian 13, Leap 16), Podman's own `auto-update` rollback leaves a
 From [docs/design/podman-plan.md](../../docs/design/podman-plan.md):
 
 - The **monitoring server** still needs Docker (phase 3); the role refuses to run on a host in `[monitoring_server]` with `monitoring_enabled`.
-- **Migrating an existing Docker host** is manual. Stop each project, copy its volumes (`docker run --rm -v vol:/v -v $PWD:/b busybox tar cf /b/vol.tar -C /v .`), switch `container_runtime`, run the playbook, then restore each volume as the project account (`sudo -u ct-<project> podman volume import <volume> vol.tar`). Remove Docker afterwards; the role warns while `docker.service` is still running.
+- **Migrating an existing Docker host** is manual. `container_runtime` defaults to `podman`, so the playbook stops on a host that still has `docker-project-<name>` services until you either set `container_runtime: docker` (keep Docker) or migrate: stop each project and remove its service (`systemctl disable --now docker-project-<name>` and `rm /etc/systemd/system/docker-project-<name>.service`), copy its volumes (`docker run --rm -v vol:/v -v $PWD:/b busybox tar cf /b/vol.tar -C /v .`), run the playbook, then restore each volume as the project account (`sudo -u ct-<project> podman volume import <volume> vol.tar`). Remove Docker afterwards; the role warns while `docker.service` is still running.
 - `auditd`, `sbom_scan`, `backup` and `crowdsec` do not yet have Podman-specific integrations (phase 3).
 
 ## Removing a project

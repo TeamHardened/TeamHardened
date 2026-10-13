@@ -18,11 +18,24 @@
 #            A container escape lands in an account that owns only its
 #            project. See roles/podman/README.md — compose files need small
 #            changes (ports below 1024, no host networking).
-#            Not yet supported on the monitoring server
-#            (docs/design/podman-plan.md). With bunkerweb_enabled, the WAF's
-#            sites are the docker_projects entries with a waf: section.
+#            With bunkerweb_enabled, the WAF's sites are the docker_projects
+#            entries with a waf: section.
+#
+# Default: podman wherever it can run, docker where it cannot yet —
+# Kubernetes nodes (kubelet needs containerd), container_mode: none (Docker
+# CE only), and the monitoring server (docs/design/podman-plan.md, phase 3).
+# Replace the expression with docker or podman to choose explicitly.
+#
+# A host that already runs Docker projects stops before anything changes
+# when this resolves to podman: set docker to keep them, or migrate them
+# first (roles/podman/README.md, "Migrating an existing Docker host").
 # -----------------------------------------------------------------------------
-container_runtime: docker # docker | podman
+container_runtime: >-
+  {{ 'docker'
+     if container_mode != 'compose'
+        or ((monitoring_enabled | default(false) | bool)
+            and inventory_hostname in (groups['monitoring_server'] | default([])))
+     else 'podman' }}
 
 # -----------------------------------------------------------------------------
 # Docker Compose projects (container_mode: compose)
@@ -447,10 +460,20 @@ sbom_scan_enabled: false
 # The sites are the docker_projects entries with a waf: section (each
 # publishes its service on 127.0.0.1:<upstream_port>). Docker hosts run
 # the WAF on the host's network; Podman hosts run it rootless as its own
-# account. LE email and UI credentials go in vault/secrets.yml .
-# See roles/bunkerweb/README.md .
+# account. On Kubernetes (container_mode: kubernetes) the sites are
+# bunkerweb_k8s_sites below. LE email and UI credentials go in
+# vault/secrets.yml . See roles/bunkerweb/README.md .
 # -----------------------------------------------------------------------------
 bunkerweb_enabled: false
+
+# Kubernetes only: the Services the WAF protects. Each entry:
+#   - server_names: [app.example.com]  # host names served by this site
+#     service: app                     # the Service in front of the app
+#     namespace: app                   # its namespace
+#     port: 80                         # the Service's port
+#     settings: {}                     # extra BunkerWeb settings for this site
+# See roles/bunkerweb/README.md ("Kubernetes").
+bunkerweb_k8s_sites: []
 
 # -----------------------------------------------------------------------------
 # Monitoring (Prometheus) — see roles/monitoring_exporter/README.md and

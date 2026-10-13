@@ -1,0 +1,212 @@
+---
+# =============================================================================
+# molecule/bunkerweb_k8s/verify.yml — BunkerWeb on Kubernetes
+#
+# From outside the node (the k8s-client container), with UFW active: the site is served
+# on port 80 through the WAF, an XSS probe is blocked, an unknown host name
+# is not served, and the WAF logs the real client address. Inside: no
+# ClusterRole, no API tokens in pods, the NetworkPolicies hold (a pod in
+# another namespace reaches neither MariaDB, Redis nor BunkerWeb's API;
+# BunkerWeb reaches its site but not the Kubernetes API), the components'
+# users, and the UI through `kubectl port-forward`.
+# =============================================================================
+
+- name: Verify — read both containers' addresses
+  hosts: all
+  gather_facts: true
+  tasks: []
+
+- name: Verify — BunkerWeb on Kubernetes
+  hosts: kube_control_plane
+  become: true
+  vars:
+    kubectl: [/usr/local/bin/k3s, kubectl, --kubeconfig=/etc/rancher/k3s/k3s.yaml]
+    ns: bunkerweb
+    node_ip: "{{ ansible_facts.default_ipv4.address }}"
+    client_ip: "{{ hostvars['k8s-client'].ansible_facts.default_ipv4.address }}"
+    site: web.k8s.molecule.test
+  tasks:
+    - name: Wait until every WAF pod is ready
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['-n', ns, 'wait', '--for=condition=Ready', 'pods', '--all', '--timeout=300s'] }}"
+      changed_when: false
+
+    - name: Read the WAF's components
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['-n', ns, 'get', 'pods', '-o', 'jsonpath={.items[*].metadata.labels.bunkerweb\\.io/component}'] }}"
+      register: _components
+      changed_when: false
+
+    - name: Assert the WAF runs exactly its expected components
+      ansible.builtin.assert:
+        that: _components.stdout.split() | sort == ['bunkerweb', 'mariadb', 'redis', 'scheduler', 'ui']
+        fail_msg: "{{ _components.stdout }}"
+
+    # --- From outside ---------------------------------------------------------
+
+    - name: Wait until the WAF serves the site on the node's port 80
+      ansible.builtin.uri:
+        url: "http://{{ node_ip }}/"
+        headers: {Host: "{{ site }}"}
+        return_content: true
+      delegate_to: k8s-client
+      register: _served
+      until: _served.status == 200 and 'k8s-webtest-ok' in _served.content
+      retries: 40
+      delay: 5
+
+    - name: Send an XSS probe and an unknown host name from outside
+      ansible.builtin.command:
+        argv: [curl, -s, -o, /dev/null, -w, "%{http_code}", -H, "Host: {{ item }}", "http://{{ node_ip }}/?q=<script>alert(1)</script>"]
+      loop: ["{{ site }}", unknown.molecule.test]
+      delegate_to: k8s-client
+      register: _probes
+      changed_when: false
+
+    - name: Assert the WAF blocked the attack and refused the unknown host
+      ansible.builtin.assert:
+        that:
+          - _probes.results[0].stdout == '403'
+          - _probes.results[1].stdout != '200'
+        fail_msg: "xss={{ _probes.results[0].stdout }} unknown host={{ _probes.results[1].stdout }}"
+
+    # UFW is active on the node (firewall role): the hostPort traffic is
+    # forwarded to the pod by k3s's rules, which come before UFW's.
+    - name: Read the WAF's log
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['-n', ns, 'logs', 'bunkerweb-0', '--tail=300'] }}"
+      register: _waf_log
+      changed_when: false
+
+    - name: Assert the WAF logged the client's own address
+      ansible.builtin.assert:
+        that: _waf_log.stdout is search(site ~ ' ' ~ (client_ip | regex_escape) ~ ' ')
+        fail_msg: >-
+          no request from {{ client_ip }} in:
+          {{ _waf_log.stdout_lines | select('search', site) | list | last | default('') }}
+
+    # --- RBAC and tokens ------------------------------------------------------------
+
+    - name: Look for the chart's ClusterRole and binding
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['get', 'clusterrole/bunkerweb', 'clusterrolebinding/bunkerweb'] }}"
+      register: _rbac
+      changed_when: false
+      failed_when: false
+
+    - name: Look for a Kubernetes API token in each WAF pod
+      ansible.builtin.shell: |
+        set -eu
+        k() { {{ kubectl | join(' ') }} -n {{ ns }} "$@"; }
+        for p in $(k get pods -o name); do
+          if k exec "$p" -- test -e /var/run/secrets/kubernetes.io/serviceaccount/token 2>/dev/null; then echo "token in $p"; fi
+        done
+        k get sa bunkerweb -o jsonpath='automount={.automountServiceAccountToken}'
+      args:
+        executable: /bin/bash
+      register: _tokens
+      changed_when: false
+
+    - name: Assert no ClusterRole and no API tokens
+      ansible.builtin.assert:
+        that:
+          - _rbac.rc != 0
+          - "'NotFound' in _rbac.stderr"
+          - "'token in' not in _tokens.stdout"
+          - "'automount=false' in _tokens.stdout"
+        fail_msg: "rbac={{ _rbac.stdout }} {{ _rbac.stderr }} tokens={{ _tokens.stdout }}"
+
+    # --- NetworkPolicies -------------------------------------------------------------
+
+    - name: Connect from a pod in another namespace, and from BunkerWeb
+      ansible.builtin.shell: |
+        k() { {{ kubectl | join(' ') }} "$@"; }
+        try() { if k exec "$@" >/dev/null 2>&1; then echo open; else echo closed; fi; }
+        echo "probe-web=$(try -n default probe -- nc -z -w 3 web.app.svc.cluster.local 80)"
+        echo "probe-mariadb=$(try -n default probe -- nc -z -w 3 mariadb-bunkerweb.{{ ns }}.svc.cluster.local 3306)"
+        echo "probe-redis=$(try -n default probe -- nc -z -w 3 redis-bunkerweb.{{ ns }}.svc.cluster.local 6379)"
+        echo "probe-api=$(try -n default probe -- nc -z -w 3 bunkerweb-0.bunkerweb-internal.{{ ns }}.svc.cluster.local 5000)"
+        echo "probe-ui=$(try -n default probe -- nc -z -w 3 ui-bunkerweb.{{ ns }}.svc.cluster.local 7000)"
+        echo "waf-web=$(try -n {{ ns }} bunkerweb-0 -- curl -s -m 5 -o /dev/null http://web.app.svc.cluster.local/)"
+        echo "waf-kubeapi=$(try -n {{ ns }} bunkerweb-0 -- curl -sk -m 5 -o /dev/null https://kubernetes.default.svc.cluster.local/)"
+        echo "scheduler-kubeapi=$(try -n {{ ns }} deploy/scheduler-bunkerweb -- curl -sk -m 5 -o /dev/null https://kubernetes.default.svc.cluster.local/)"
+      args:
+        executable: /bin/bash
+      register: _np
+      changed_when: false
+
+    - name: Assert the NetworkPolicies allow only the WAF's own connections
+      ansible.builtin.assert:
+        that:
+          - "'probe-web=open' in _np.stdout"
+          - "'probe-mariadb=closed' in _np.stdout"
+          - "'probe-redis=closed' in _np.stdout"
+          - "'probe-api=closed' in _np.stdout"
+          - "'probe-ui=closed' in _np.stdout"
+          - "'waf-web=open' in _np.stdout"
+          - "'waf-kubeapi=closed' in _np.stdout"
+          - "'scheduler-kubeapi=closed' in _np.stdout"
+        fail_msg: "{{ _np.stdout_lines }}"
+
+    # --- Users ---------------------------------------------------------------------------
+
+    - name: Read the user each component runs as
+      ansible.builtin.shell: |
+        set -eu
+        k() { {{ kubectl | join(' ') }} -n {{ ns }} "$@"; }
+        echo "bunkerweb=$(k exec bunkerweb-0 -- id -u)"
+        echo "scheduler=$(k exec deploy/scheduler-bunkerweb -- id -u)"
+        echo "ui=$(k exec deploy/ui-bunkerweb -- id -u)"
+        echo "mariadb=$(k exec deploy/mariadb-bunkerweb -- id -u)"
+        echo "redis=$(k exec deploy/redis-bunkerweb -- id -u)"
+      args:
+        executable: /bin/bash
+      register: _users
+      changed_when: false
+
+    - name: Assert no component runs as root
+      ansible.builtin.assert:
+        that:
+          - "'bunkerweb=101' in _users.stdout"
+          - "'scheduler=101' in _users.stdout"
+          - "'ui=101' in _users.stdout"
+          - "'mariadb=999' in _users.stdout"
+          - "'redis=999' in _users.stdout"
+        fail_msg: "{{ _users.stdout_lines }}"
+
+    # --- Database and UI -------------------------------------------------------------
+
+    - name: Read the scheduler's log
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['-n', ns, 'logs', 'deploy/scheduler-bunkerweb', '--tail=500'] }}"
+      register: _sched_log
+      changed_when: false
+
+    - name: Assert the scheduler uses MariaDB and configured BunkerWeb
+      ansible.builtin.assert:
+        that:
+          - _sched_log.stdout is search('Successfully sent API request to http://bunkerweb-0\.bunkerweb-internal\.')
+          - _sched_log.stdout is not search('(?i)sqlite')
+        fail_msg: "{{ _sched_log.stdout_lines[-30:] }}"
+
+    - name: Open the UI through kubectl port-forward
+      ansible.builtin.shell: |
+        set -eu
+        {{ kubectl | join(' ') }} -n {{ ns }} port-forward svc/ui-bunkerweb 17000:7000 >/dev/null 2>&1 &
+        pf=$!
+        trap 'kill $pf' EXIT
+        for i in $(seq 1 20); do
+          code=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:17000/ || true)
+          case "$code" in 30*) echo "$code"; exit 0;; esac
+          sleep 2
+        done
+        echo "$code"
+      args:
+        executable: /bin/bash
+      register: _ui
+      changed_when: false
+
+    - name: Assert the UI answers and asks for a login
+      ansible.builtin.assert:
+        that: _ui.stdout is search('^30[0-9] .*/login')
+        fail_msg: "{{ _ui.stdout }}"

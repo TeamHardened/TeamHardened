@@ -1,0 +1,131 @@
+---
+# =============================================================================
+# molecule/bunkerweb_k8s/prepare.yml — a single-node k3s cluster (test
+# fixture) and the test application the WAF protects
+#
+#   app/web      — busybox httpd behind the Service web:80 (the WAF's site)
+#   default/probe — an idle pod used to prove the NetworkPolicies: it must
+#                   NOT reach MariaDB, Redis or BunkerWeb's API
+# =============================================================================
+
+- name: Prepare — test tools on both containers
+  hosts: all
+  become: true
+  tasks:
+    - name: Install the test tools
+      ansible.builtin.apt:
+        name: [curl, ca-certificates]
+        update_cache: true
+
+- name: Prepare — k3s and the test application
+  hosts: kube_control_plane
+  become: true
+  vars:
+    # k3s release used by the test only. Checksum: sha256sum-amd64.txt of
+    # the GitHub release.
+    k3s_version: "v1.36.4+k3s1"
+    k3s_sha256: "835873f37245fc615f547a2fe2af9402a347875f13fa64a1f136de644955ea3f"
+    kubectl: [/usr/local/bin/k3s, kubectl, --kubeconfig=/etc/rancher/k3s/k3s.yaml]
+  tasks:
+    - name: Download k3s
+      ansible.builtin.get_url:
+        url: "https://github.com/k3s-io/k3s/releases/download/{{ k3s_version | urlencode }}/k3s"
+        dest: /usr/local/bin/k3s
+        checksum: "sha256:{{ k3s_sha256 }}"
+        mode: "0755"
+
+    - name: Link kubectl to k3s
+      ansible.builtin.file:
+        src: /usr/local/bin/k3s
+        dest: /usr/local/bin/kubectl
+        state: link
+
+    # No Traefik (an Ingress controller), no service load balancer (it takes
+    # ports 80/443 itself), no metrics server: the WAF owns 80/443.
+    - name: Install the k3s service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/k3s.service
+        mode: "0644"
+        content: |
+          [Unit]
+          After=network-online.target
+          [Service]
+          Type=notify
+          ExecStart=/usr/local/bin/k3s server --disable traefik --disable servicelb --disable metrics-server --write-kubeconfig-mode 0600
+          KillMode=process
+          Delegate=yes
+          LimitNOFILE=1048576
+          Restart=always
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Start k3s
+      ansible.builtin.systemd:
+        name: k3s
+        state: started
+        enabled: true
+        daemon_reload: true
+
+    - name: Wait until the node is ready
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['wait', '--for=condition=Ready', 'node', '--all', '--timeout=10s'] }}"
+      register: _node
+      until: _node.rc == 0
+      retries: 30
+      delay: 5
+      changed_when: false
+
+    # The controller manager creates each namespace's "default" service
+    # account shortly after the node is ready; pods are refused until then.
+    - name: Wait until the default service account exists
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['-n', 'default', 'get', 'serviceaccount', 'default'] }}"
+      register: _sa
+      until: _sa.rc == 0
+      retries: 30
+      delay: 2
+      changed_when: false
+
+    - name: Deploy the test application and the probe pod
+      ansible.builtin.shell: |
+        set -eu
+        {{ kubectl | join(' ') }} apply -f - <<'YAML'
+        apiVersion: v1
+        kind: Namespace
+        metadata: {name: app}
+        ---
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: web, namespace: app}
+        spec:
+          replicas: 1
+          selector: {matchLabels: {app: web}}
+          template:
+            metadata: {labels: {app: web}}
+            spec:
+              containers:
+                - name: web
+                  image: docker.io/library/busybox:1.37
+                  command: [sh, -c, "mkdir -p /w && echo k8s-webtest-ok > /w/index.html && exec httpd -f -p 8000 -h /w"]
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata: {name: web, namespace: app}
+        spec:
+          selector: {app: web}
+          ports: [{port: 80, targetPort: 8000}]
+        ---
+        apiVersion: v1
+        kind: Pod
+        metadata: {name: probe, namespace: default}
+        spec:
+          containers:
+            - name: probe
+              image: docker.io/library/busybox:1.37
+              command: [sleep, "86400"]
+        YAML
+        {{ kubectl | join(' ') }} -n app rollout status deploy/web --timeout=5m
+        {{ kubectl | join(' ') }} -n default wait --for=condition=Ready pod/probe --timeout=5m
+      args:
+        executable: /bin/bash
+      changed_when: true

@@ -163,15 +163,15 @@ Companion service guides (Docker Compose stacks for management services referenc
 <details>
 <summary><strong>Scaling: single host to cluster</strong></summary>
 
-> The same playbook provisions a single Docker Compose server and a multi-node Kubernetes cluster. The `container_mode` variable in `group_vars/all/quickstart.yml` controls which path the [docker](roles/docker/README.md) role takes:
+> The same playbook provisions a single Compose server and a multi-node Kubernetes cluster. The `container_mode` variable in `group_vars/all/quickstart.yml` controls which path it takes:
 >
 > | Mode | What happens |
 > |---|---|
-> | `compose` | Installs Docker CE, clones `docker_projects[]` repos, creates systemd services, enables auto-update with health-check rollback. Best for single-server or small multi-host deployments. |
+> | `compose` | Clones `docker_projects[]` repos, creates systemd services, enables auto-update with health-check rollback, on rootless Podman by default (see below). Best for single-server or small multi-host deployments. |
 > | `kubernetes` | Installs container runtime prerequisites and configures the host as a Kubernetes node. Cluster bootstrap (kubeadm, k3s, RKE2) is handled separately — this playbook hardens the host, not the control plane. |
 > | `none` | Installs Docker CE only. No orchestration, no project management. |
 >
-> In `compose` mode, `container_runtime: podman` (`group_vars/all/features.yml`) runs the same `docker_projects[]` with the [podman](roles/podman/README.md) role instead: rootless Podman, each project as its own unprivileged account with its own UID range and egress rules, and images pulled by a separate account. A container escape then reaches one project, not the host.
+> In `compose` mode, `container_runtime` (`group_vars/all/features.yml`) defaults to `podman`: the [podman](roles/podman/README.md) role runs `docker_projects[]` rootless, each project as its own unprivileged account with its own UID range and egress rules, and images pulled by a separate account. A container escape then reaches one project, not the host. Set `container_runtime: docker` to use the [docker](roles/docker/README.md) role instead (Docker CE, one root-owned daemon). The monitoring server, Kubernetes nodes and `none` hosts use Docker automatically. A host that already runs Docker projects stops with instructions until you choose (see the Podman README's migration notes).
 >
 > Every other role (hardening, firewall, auditd, IDS, scanning, logging) runs identically regardless of container mode. What changes is the infrastructure that connects the hosts:
 >
@@ -547,7 +547,7 @@ The [security_scanning](roles/security_scanning/README.md) role schedules five i
 
 ### Container and deployed service security
 
-The [docker](roles/docker/README.md) role hardens the Docker daemon itself (no-new-privileges, disabled inter-container communication). With `container_runtime: podman`, the [podman](roles/podman/README.md) role runs every project rootless instead, each as its own unprivileged account. The [sbom_scan](roles/sbom_scan/README.md) role generates a weekly Software Bill of Materials for every running Docker container and Kubernetes workload (Podman projects are not scanned yet) with immediate alerts for CRITICAL/HIGH CVEs.
+The [docker](roles/docker/README.md) role hardens the Docker daemon itself (no-new-privileges, disabled inter-container communication). On Compose hosts the [podman](roles/podman/README.md) role (the default `container_runtime`) runs every project rootless instead, each as its own unprivileged account. The [sbom_scan](roles/sbom_scan/README.md) role generates a weekly Software Bill of Materials for every running Docker container and Kubernetes workload (Podman projects are not scanned yet) with immediate alerts for CRITICAL/HIGH CVEs.
 
 ☑ [Docker daemon hardening](roles/docker/README.md#docker-daemon-hardening)<br>
 ☐ [Rootless Podman: one unprivileged account per project](roles/podman/README.md#why-rootless-podman)<br>
@@ -644,7 +644,7 @@ The [backup](roles/backup/README.md) role configures encrypted, deduplicated Res
 The [bunkerweb](roles/bunkerweb/README.md) role deploys an NGINX-based Web Application Firewall (OWASP ModSecurity Core Rule Set) in front of web services, with automatic TLS and optional CrowdSec-fed IP blocking.
 
 ☐ [Security threats addressed — OWASP Top 10, DDoS, bot scraping, and more](roles/bunkerweb/README.md#security-threats-addressed)<br>
-☐ [Security tradeoffs — Docker socket mount, env exposure, paranoia level](roles/bunkerweb/README.md#security-tradeoffs)
+☐ [How it runs — accounts, network isolation, firewall, and the accepted trade-off on Docker hosts](roles/bunkerweb/README.md#how-it-runs)
 
 ---
 
