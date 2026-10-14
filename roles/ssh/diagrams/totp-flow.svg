@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 296" width="800" role="img" aria-labelledby="title desc">
+  <title id="title">How sshd decides whether a login gets a session</title>
+  <desc id="desc">A client connects and passes five checks in order. Is the user in the admin group (AllowGroups)? If not, rejected. Does the key match one in authorized_keys? If not, rejected. Is TOTP on (ssh_totp_enabled)? If not, the session opens on the key alone. Has the admin enrolled, so a TOTP secret is on file? If not, the session opens on the key alone, but only while ssh_totp_allow_unenrolled allows the bootstrap window. Is the code from the phone valid? If yes, the session opens; if not, rejected. Every rejection is logged and counted by fail2ban.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="799" height="295" rx="12"/>
+  <!-- Start -->
+  <text class="ink" x="24" y="98">Client connects</text>
+  <line class="line" x1="88" y1="104" x2="88" y2="118" marker-end="url(#arrow)"/>
+
+  <!-- Check 1: Admin group? -->
+  <rect class="control" x="24" y="120" width="128" height="64" rx="8"/>
+  <text class="ink title" x="36" y="146">Admin group?</text>
+  <text class="muted small" x="36" y="168">AllowGroups</text>
+  <line class="line" x1="152" y1="152" x2="176" y2="152" marker-end="url(#arrow)"/>
+  <text class="muted small" x="155" y="146">yes</text>
+
+  <!-- Check 2: Key matches? -->
+  <rect class="control" x="178" y="120" width="128" height="64" rx="8"/>
+  <text class="ink title" x="190" y="146">Key matches?</text>
+  <text class="muted small" x="190" y="168">authorized_keys</text>
+  <line class="line" x1="306" y1="152" x2="330" y2="152" marker-end="url(#arrow)"/>
+  <text class="muted small" x="309" y="146">yes</text>
+
+  <!-- Check 3: TOTP on? -->
+  <rect class="control" x="332" y="120" width="128" height="64" rx="8"/>
+  <text class="ink title" x="344" y="146">TOTP on?</text>
+  <text class="muted small" x="344" y="168">ssh_totp_enabled</text>
+  <line class="line" x1="460" y1="152" x2="484" y2="152" marker-end="url(#arrow)"/>
+  <text class="muted small" x="463" y="146">yes</text>
+
+  <!-- Check 4: Enrolled? -->
+  <rect class="control" x="486" y="120" width="128" height="64" rx="8"/>
+  <text class="ink title" x="498" y="146">Enrolled?</text>
+  <text class="muted small" x="498" y="168">secret on file</text>
+  <line class="line" x1="614" y1="152" x2="638" y2="152" marker-end="url(#arrow)"/>
+  <text class="muted small" x="617" y="146">yes</text>
+
+  <!-- Check 5: Code valid? -->
+  <rect class="control" x="640" y="120" width="128" height="64" rx="8"/>
+  <text class="ink title" x="652" y="146">Code valid?</text>
+  <text class="muted small" x="652" y="168">from the phone</text>
+
+  <!-- Outcome: session -->
+  <rect class="protected" x="640" y="24" width="128" height="44" rx="8"/>
+  <text class="t-protected title" x="704" y="51" text-anchor="middle">Session opens</text>
+  <line class="line" x1="704" y1="118" x2="704" y2="70" marker-end="url(#arrow)"/>
+  <text class="muted small" x="712" y="100">yes</text>
+
+  <!-- TOTP switched off: key alone -->
+  <path class="line" d="M396 118 V36 H638" marker-end="url(#arrow)"/>
+  <text class="muted small" x="404" y="30">no: key alone (TOTP off)</text>
+
+  <!-- Not enrolled yet: key alone while ssh_totp_allow_unenrolled is true -->
+  <path class="line" d="M550 118 V58 H638" marker-end="url(#arrow)"/>
+  <text class="muted small" x="558" y="84">no: key alone,</text>
+  <text class="muted small" x="558" y="100">bootstrap only</text>
+
+  <!-- Outcome: rejected -->
+  <line class="line" x1="88" y1="184" x2="88" y2="236" marker-end="url(#arrow)"/>
+  <text class="muted small" x="96" y="214">no</text>
+  <line class="line" x1="242" y1="184" x2="242" y2="236" marker-end="url(#arrow)"/>
+  <text class="muted small" x="250" y="214">no</text>
+  <line class="line" x1="704" y1="184" x2="704" y2="236" marker-end="url(#arrow)"/>
+  <text class="muted small" x="712" y="214">no</text>
+  <rect class="untrusted" x="24" y="238" width="744" height="40" rx="8"/>
+  <text class="t-untrusted" x="396" y="263" text-anchor="middle">Rejected: logged, and counted by fail2ban</text>
+</svg>

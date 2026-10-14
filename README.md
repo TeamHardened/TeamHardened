@@ -243,7 +243,7 @@ If you are new to server administration or security, this section introduces the
 
 ---
 
-<details>
+<details id="the-cia-triad">
 <summary><strong>The CIA Triad — confidentiality, integrity, availability</strong></summary>
 
 > **Every security measure exists to protect one or more of three properties: keeping secrets secret, keeping data trustworthy, and keeping services running.**
@@ -260,7 +260,7 @@ If you are new to server administration or security, this section introduces the
 
 </details>
 
-<details>
+<details id="attack-surfaces">
 <summary><strong>Attack surfaces</strong></summary>
 
 > **Every piece of software listening on the network, every open port, and every running service is a door an attacker can try to open.**
@@ -276,7 +276,7 @@ If you are new to server administration or security, this section introduces the
 
 </details>
 
-<details>
+<details id="threat-modeling-and-threat-profiles">
 <summary><strong>Threat modeling and threat profiles</strong></summary>
 
 > **Not all attackers are the same — understanding who might target you determines which defenses are worth the operational cost.**
@@ -293,7 +293,7 @@ If you are new to server administration or security, this section introduces the
 
 </details>
 
-<details>
+<details id="defence-in-depth">
 <summary><strong>Defence in depth</strong></summary>
 
 > **No single security measure is sufficient — layers work together so that when one fails, others still protect you.**
@@ -333,7 +333,7 @@ If you are new to server administration or security, this section introduces the
 
 </details>
 
-<details>
+<details id="zero-trust">
 <summary><strong>Zero trust</strong></summary>
 
 > **Never trust, always verify — no user, device, or network segment gets implicit access to anything.**
@@ -349,7 +349,7 @@ If you are new to server administration or security, this section introduces the
 
 </details>
 
-<details>
+<details id="strong-authentication">
 <summary><strong>Strong authentication</strong></summary>
 
 > **A password alone is not authentication — it is a single secret that can be guessed, stolen, phished, or leaked.**
@@ -383,7 +383,7 @@ If you are new to server administration or security, this section introduces the
 
 </details>
 
-<details>
+<details id="principle-of-least-privilege">
 <summary><strong>Principle of least privilege</strong></summary>
 
 > **Every account, service, and container should have only the minimum access required to do its job — nothing more.**
@@ -401,7 +401,7 @@ If you are new to server administration or security, this section introduces the
 
 </details>
 
-<details>
+<details id="patching-and-updates">
 <summary><strong>Patching and updates</strong></summary>
 
 > **An unpatched vulnerability is an open invitation — the time between a CVE being published and a working exploit appearing is measured in hours, not weeks.**
@@ -416,7 +416,7 @@ If you are new to server administration or security, this section introduces the
 
 </details>
 
-<details>
+<details id="monitoring-audit-trails-and-accountability">
 <summary><strong>Monitoring, audit trails, and accountability</strong></summary>
 
 > **Security without visibility is guesswork — you need to know what is happening on your systems right now, what happened in the past, and who was responsible.**
@@ -672,7 +672,7 @@ The [backup](roles/backup/README.md) role configures encrypted, deduplicated Res
 The [bunkerweb](roles/bunkerweb/README.md) role deploys an NGINX-based Web Application Firewall (OWASP ModSecurity Core Rule Set) in front of web services, with automatic TLS and optional CrowdSec-fed IP blocking.
 
 ☐ [Security threats addressed — OWASP Top 10, DDoS, bot scraping, and more](roles/bunkerweb/README.md#security-threats-addressed)<br>
-☐ [How it runs — accounts, network isolation, firewall, and the accepted trade-off on Docker hosts](roles/bunkerweb/README.md#how-it-runs)
+☐ [On your runtime — Podman, Docker and Kubernetes: accounts, network isolation, firewall](roles/bunkerweb/README.md#on-your-runtime)
 
 ---
 

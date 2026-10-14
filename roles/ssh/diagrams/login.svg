@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 220" width="800" role="img" aria-labelledby="title desc">
+  <title id="title">An admin login, step by step</title>
+  <desc id="desc">An admin login passes six controls in order. 1, the firewall rate limit, stops floods of login attempts. 2, AllowGroups, lets only members of the admin group try, which stops service accounts. 3, the SSH key on the admin's laptop, stops anyone without the key. 4, the TOTP code on the admin's phone, stops a stolen key on its own. 5, sudo logs the session, which stops anonymous root actions. 6, the audit trail (auditd and syslog) stops an intruder erasing the evidence. Steps 3 and 4 are both required.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="799" height="219" rx="12"/>
+  <!-- Who starts the login -->
+  <text class="ink title" x="16" y="84">Admin</text>
+  <line class="line" x1="68" y1="79" x2="78" y2="79" marker-end="url(#arrow)"/>
+
+  <!-- Step 1: Firewall -->
+  <rect class="control" x="80" y="44" width="108" height="72" rx="8"/>
+  <text class="t-control small" x="90" y="62">1</text>
+  <text class="ink title" x="90" y="84">Firewall</text>
+  <text class="muted small" x="90" y="104">rate limit</text>
+  <text class="ink small" x="90" y="140">stops floods of</text>
+  <text class="ink small" x="90" y="156">login attempts</text>
+  <line class="line" x1="188" y1="79" x2="198" y2="79" marker-end="url(#arrow)"/>
+
+  <!-- Step 2: AllowGroups -->
+  <rect class="control" x="200" y="44" width="108" height="72" rx="8"/>
+  <text class="t-control small" x="210" y="62">2</text>
+  <text class="ink title" x="210" y="84">AllowGroups</text>
+  <text class="muted small" x="210" y="104">admins only</text>
+  <text class="ink small" x="210" y="140">stops service</text>
+  <text class="ink small" x="210" y="156">accounts</text>
+  <line class="line" x1="308" y1="79" x2="318" y2="79" marker-end="url(#arrow)"/>
+
+  <!-- Step 3: SSH key -->
+  <rect class="control" x="320" y="44" width="108" height="72" rx="8"/>
+  <text class="t-control small" x="330" y="62">3</text>
+  <text class="ink title" x="330" y="84">SSH key</text>
+  <text class="muted small" x="330" y="104">on your laptop</text>
+  <text class="ink small" x="330" y="140">stops anyone</text>
+  <text class="ink small" x="330" y="156">without the key</text>
+  <line class="line" x1="428" y1="79" x2="438" y2="79" marker-end="url(#arrow)"/>
+
+  <!-- Step 4: TOTP code -->
+  <rect class="control" x="440" y="44" width="108" height="72" rx="8"/>
+  <text class="t-control small" x="450" y="62">4</text>
+  <text class="ink title" x="450" y="84">TOTP code</text>
+  <text class="muted small" x="450" y="104">on your phone</text>
+  <text class="ink small" x="450" y="140">stops a stolen</text>
+  <text class="ink small" x="450" y="156">key on its own</text>
+  <line class="line" x1="548" y1="79" x2="558" y2="79" marker-end="url(#arrow)"/>
+
+  <!-- Step 5: sudo -->
+  <rect class="control" x="560" y="44" width="108" height="72" rx="8"/>
+  <text class="t-control small" x="570" y="62">5</text>
+  <text class="ink title" x="570" y="84">sudo</text>
+  <text class="muted small" x="570" y="104">session logged</text>
+  <text class="ink small" x="570" y="140">stops anonymous</text>
+  <text class="ink small" x="570" y="156">root actions</text>
+  <line class="line" x1="668" y1="79" x2="678" y2="79" marker-end="url(#arrow)"/>
+
+  <!-- Step 6: Audit trail -->
+  <rect class="detection" x="680" y="44" width="108" height="72" rx="8"/>
+  <text class="t-control small" x="690" y="62">6</text>
+  <text class="t-detection title" x="690" y="84">Audit trail</text>
+  <text class="muted small" x="690" y="104">auditd + syslog</text>
+  <text class="ink small" x="690" y="140">stops erasing</text>
+  <text class="ink small" x="690" y="156">the evidence</text>
+
+  <!-- The point of steps 3 and 4 -->
+  <text class="muted small" x="80" y="196">Steps 3 and 4 are both required: the key without the code, or the code without the key, gets no shell.</text>
+</svg>

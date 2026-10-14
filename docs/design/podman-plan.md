@@ -223,7 +223,7 @@ Found and fixed while testing (molecule `podman` scenario):
 
 ## 7b. Phase 2 as built: BunkerWeb on Podman (2026-10-12)
 
-The WAF runs as the podman role's internal project `bunkerweb` (account `ct-bunkerweb`), as §4.4 planned; the bunkerweb role validates `docker_projects[].waf` and renders the Compose file and secrets ([roles/bunkerweb/README.md](../../roles/bunkerweb/README.md#how-it-runs)). Checked before building it: `docker-compose` passes `network_mode: "pasta:-T,<port>"` and `network_mode: "service:<svc>"` through Podman's Docker API (Podman 5.4, Compose 2.26), and BunkerWeb 1.6.15 runs rootless with all capabilities dropped, proxies a loopback upstream, and blocks an XSS probe.
+The WAF runs as the podman role's internal project `bunkerweb` (account `ct-bunkerweb`), as §4.4 planned; the bunkerweb role validates `docker_projects[].waf` and renders the Compose file and secrets ([roles/bunkerweb/README.md](../../roles/bunkerweb/README.md#on-your-runtime)). Checked before building it: `docker-compose` passes `network_mode: "pasta:-T,<port>"` and `network_mode: "service:<svc>"` through Podman's Docker API (Podman 5.4, Compose 2.26), and BunkerWeb 1.6.15 runs rootless with all capabilities dropped, proxies a loopback upstream, and blocks an XSS probe.
 
 - **Sites from the inventory:** `waf: {server_names, upstream_port, settings}`; multisite settings on the scheduler, `DISABLE_DEFAULT_SERVER`, no container-engine socket anywhere.
 - **Networking:** the WAF container on `pasta` (real client addresses) with one `-T` forward per upstream; the scheduler joins its namespace, and the API listens on loopback only.

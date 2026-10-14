@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 224" width="800" role="img" aria-labelledby="title desc">
+  <title id="title">A visitor loads a website, step by step</title>
+  <desc id="desc">A request from a visitor, who may be an attacker, passes six controls before it reaches the project. 1, the firewall redirects port 443 to the WAF on 8443 and drops every port nothing serves. 2, BunkerWeb terminates HTTPS with the site's certificate, which stops eavesdropping and tampering. 3, it serves only known host names, which stops scans by IP address. 4, the OWASP Core Rule Set stops injection, cross-site scripting and path traversal. 5, rate limits and bans stop floods, bots and brute force. 6, the firewall lets only the WAF connect to the project's port on loopback, which stops requests that skip the WAF. 7, the project, running in its own account, gets only clean requests.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="799" height="223" rx="12"/>
+  <!-- Who sends the request -->
+  <text class="t-untrusted title" x="20" y="30">Visitor (or attacker)</text>
+  <line class="line" x1="66" y1="38" x2="66" y2="54" marker-end="url(#arrow)"/>
+
+  <!-- Step 1: Firewall -->
+  <rect class="control" x="20" y="56" width="92" height="84" rx="8"/>
+  <text class="t-control small" x="30" y="74">1</text>
+  <text class="ink title" x="30" y="94">Firewall</text>
+  <text class="muted small" x="30" y="112">443 → 8443</text>
+  <text class="muted small" x="30" y="128">redirect</text>
+  <text class="ink small" x="30" y="164">every port</text>
+  <text class="ink small" x="30" y="180">not served</text>
+  <line class="line" x1="112" y1="98" x2="124" y2="98" marker-end="url(#arrow)"/>
+
+  <!-- Step 2: TLS -->
+  <rect class="control" x="126" y="56" width="92" height="84" rx="8"/>
+  <text class="t-control small" x="136" y="74">2</text>
+  <text class="ink title" x="136" y="94">TLS</text>
+  <text class="muted small" x="136" y="112">HTTPS</text>
+  <text class="muted small" x="136" y="128">certificate</text>
+  <text class="ink small" x="136" y="164">eavesdropping</text>
+  <text class="ink small" x="136" y="180">and tampering</text>
+  <line class="line" x1="218" y1="98" x2="230" y2="98" marker-end="url(#arrow)"/>
+
+  <!-- Step 3: Site -->
+  <rect class="control" x="232" y="56" width="92" height="84" rx="8"/>
+  <text class="t-control small" x="242" y="74">3</text>
+  <text class="ink title" x="242" y="94">Site</text>
+  <text class="muted small" x="242" y="112">known host</text>
+  <text class="muted small" x="242" y="128">names only</text>
+  <text class="ink small" x="242" y="164">scans by IP</text>
+  <text class="ink small" x="242" y="180">address</text>
+  <line class="line" x1="324" y1="98" x2="336" y2="98" marker-end="url(#arrow)"/>
+
+  <!-- Step 4: Rules -->
+  <rect class="control" x="338" y="56" width="92" height="84" rx="8"/>
+  <text class="t-control small" x="348" y="74">4</text>
+  <text class="ink title" x="348" y="94">Rules</text>
+  <text class="muted small" x="348" y="112">OWASP Core</text>
+  <text class="muted small" x="348" y="128">Rule Set</text>
+  <text class="ink small" x="348" y="164">injection,</text>
+  <text class="ink small" x="348" y="180">XSS, traversal</text>
+  <line class="line" x1="430" y1="98" x2="442" y2="98" marker-end="url(#arrow)"/>
+
+  <!-- Step 5: Limits -->
+  <rect class="control" x="444" y="56" width="92" height="84" rx="8"/>
+  <text class="t-control small" x="454" y="74">5</text>
+  <text class="ink title" x="454" y="94">Limits</text>
+  <text class="muted small" x="454" y="112">rate limits</text>
+  <text class="muted small" x="454" y="128">and bans</text>
+  <text class="ink small" x="454" y="164">floods, bots,</text>
+  <text class="ink small" x="454" y="180">brute force</text>
+  <line class="line" x1="536" y1="98" x2="548" y2="98" marker-end="url(#arrow)"/>
+
+  <!-- Step 6: Guard -->
+  <rect class="control" x="550" y="56" width="92" height="84" rx="8"/>
+  <text class="t-control small" x="560" y="74">6</text>
+  <text class="ink title" x="560" y="94">Guard</text>
+  <text class="muted small" x="560" y="112">WAF only,</text>
+  <text class="muted small" x="560" y="128">on loopback</text>
+  <text class="ink small" x="560" y="164">requests that</text>
+  <text class="ink small" x="560" y="180">skip the WAF</text>
+  <line class="line" x1="642" y1="98" x2="654" y2="98" marker-end="url(#arrow)"/>
+
+  <!-- Step 7: Project -->
+  <rect class="protected" x="656" y="56" width="92" height="84" rx="8"/>
+  <text class="t-protected title" x="666" y="94">Project</text>
+  <text class="muted small" x="666" y="112">your app,</text>
+  <text class="muted small" x="666" y="128">own account</text>
+  <text class="t-protected small" x="666" y="164">gets only</text>
+  <text class="t-protected small" x="666" y="180">clean requests</text>
+
+  <!-- What the second row means -->
+  <text class="muted small" x="20" y="208">Under each step: what it stops. Steps 2 to 5 are BunkerWeb; step 6 is the firewall again, guarding the project's port.</text>
+</svg>

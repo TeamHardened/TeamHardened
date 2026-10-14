@@ -71,7 +71,7 @@ The role adds a block to `/etc/ufw/before.rules` and `before6.rules`, and instal
 
 ## The BunkerWeb WAF
 
-With `bunkerweb_enabled: true`, the WAF runs as the internal project `bunkerweb` under the account `ct-bunkerweb`, with the same image hand-off, updates and rollback as every project. Public 80/443 belong to it, and projects join it with a `waf:` section in their `docker_projects` entry instead of publishing ports themselves. Its settings, why there is no autodiscovery, and what protects each site are described in [roles/bunkerweb/README.md](../bunkerweb/README.md#how-it-runs).
+With `bunkerweb_enabled: true`, the WAF runs as the internal project `bunkerweb` under the account `ct-bunkerweb`, with the same image hand-off, updates and rollback as every project. Public 80/443 belong to it, and projects join it with a `waf:` section in their `docker_projects` entry instead of publishing ports themselves. Its settings, why there is no autodiscovery, and what protects each site are described in [roles/bunkerweb/README.md](../bunkerweb/README.md#on-your-runtime).
 
 `podman-project` keeps the WAF's scheduler working when the WAF container is recreated (an image update, or a new site changing its network). The scheduler shares the WAF container's network namespace (`network_mode: service:bunkerweb`), and Podman refuses to remove a container whose namespace another one uses. So the services inside a namespace are removed first and started again in the new one. Without this, Compose failed halfway and left the WAF down. Any project can use that Compose pattern.
 
