@@ -44,7 +44,15 @@ platforms:
     # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
     # containerized engine and would expose the host's cgroup tree.)
     cgroupns_mode: private
-    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
 
   - name: ids-ubuntu2604
     image: "geerlingguy/docker-ubuntu2604-ansible:latest"
@@ -57,7 +65,15 @@ platforms:
     # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
     # containerized engine and would expose the host's cgroup tree.)
     cgroupns_mode: private
-    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /lib/systemd/systemd'
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
 
   - name: ids-rockylinux10
     image: "geerlingguy/docker-rockylinux10-ansible:latest"
@@ -70,7 +86,15 @@ platforms:
     # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
     # containerized engine and would expose the host's cgroup tree.)
     cgroupns_mode: private
-    command: /bin/sh -c 'umount /sys/fs/cgroup && exec /usr/lib/systemd/systemd'
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /usr/lib/systemd/systemd'
 
 provisioner:
   name: ansible
