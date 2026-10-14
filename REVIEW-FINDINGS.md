@@ -83,10 +83,12 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
    custom-module tiers (and `files/syslog-ng-http.{te,pp}`) are gone; `selinux.yml` now runs
    on RedHat and Suse, removes the redundant `syslog-ng-http` module from older hosts, and
    warns about webhook URLs on ports outside `http_port_t` instead of relabelling ports.
-5. 🔧 **bunkerweb — `:ro` docker-socket comment is false.** Read-only on the socket *inode*
+5. ✅ **RESOLVED (eb468e1)** — ~~**bunkerweb — `:ro` docker-socket comment is false.**~~ Read-only on the socket *inode*
    does not restrict Docker API verbs; bw-scheduler socket access is root-equivalent. Correct
    the comment and recommend a socket-proxy (restrict to needed verbs).
-   [docker-compose.yml.j2:156-163](roles/bunkerweb/templates/docker-compose.yml.j2)
+   (`roles/bunkerweb/templates/docker-compose.yml.j2:156-163`). The BunkerWeb rewrite removed
+   the socket from every container: sites now come from `docker_projects[].waf`, so no
+   container needs the Docker API (docs/design/bunkerweb-plan.md, B1).
 6. ✅ **RESOLVED (88d3b24)** — ~~**cross-cutting — `--tags <role>` / `--tags bootstrap` break:~~ `pre_tasks` derive
    `alert_email`/`alert_email_ops` but carry no `tags: always`,** so targeted runs hit
    undefined-var failures (dnf-automatic, unattended-upgrades). *Fix:* `tags: always` on the

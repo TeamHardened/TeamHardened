@@ -39,7 +39,8 @@
 #   ansible-lint    — safety profile: risky patterns, bad modules, missing changed_when
 #                     + ci/check-no-end-host.sh (no play-ending meta in roles)
 #                     + ci/check-template-exists.py, check-vault-example-sync.py,
-#                       check-vars-consumed.py, check-role-parity.sh
+#                       check-vars-consumed.py, check-doc-links.py,
+#                       check-role-parity.sh
 #   yaml-lint       — YAML structure validation across all .yml files
 #   shellcheck      — static analysis for all bash scripts in packer/scripts/
 #   packer-validate — HCL syntax check for all packer build files
@@ -102,6 +103,9 @@ jobs:
 
       - name: Every group_vars/all setting is read by something
         run: python3 ci/check-vars-consumed.py
+
+      - name: Documentation links, anchors and diagrams resolve
+        run: python3 ci/check-doc-links.py
 
       - name: Every role has a README, a playbook entry and a README.md link
         run: bash ci/check-role-parity.sh

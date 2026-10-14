@@ -133,6 +133,7 @@ ansible-lint:
     - python3 ci/check-template-exists.py
     - python3 ci/check-vault-example-sync.py
     - python3 ci/check-vars-consumed.py
+    - python3 ci/check-doc-links.py
     - bash ci/check-role-parity.sh
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
