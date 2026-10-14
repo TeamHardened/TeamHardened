@@ -1,11 +1,39 @@
 # host
 
-An open-source Ansible playbook that provisions a Linux server with Docker and a comprehensive, layered security posture. Written for administrators working to understand every measure they deploy more than just run a script. Any proprietary tooling it integrates with is clearly marked, alongside open-source alternatives.
+An open-source Ansible playbook that provisions a Linux server for running containers (rootless Podman by default, or Docker or Kubernetes) with a comprehensive, layered security posture. Written for administrators working to understand every measure they deploy more than just run a script. Any proprietary tooling it integrates with is clearly marked, alongside open-source alternatives.
 
 **Design goals, in priority order:**
 1. **Security hardening** — defense-in-depth using well-understood Linux primitives
 2. **Ease of maintenance** — clear variable names, sensible defaults, minimal manual steps after first run
 3. **Education** — every security measure explains *why* it exists and *what threat* it mitigates
+
+## What this playbook does to your server
+
+![What this playbook adds to a server: six layers](docs/diagrams/layer-map.svg)
+
+A fresh server runs whatever its installer left on, accepts logins in whatever way it was set up, and keeps no record anyone could trust after a break-in. This playbook wraps it in layers. Anything arriving from the internet meets them from the outside in, and each layer assumes the one before it might fail:
+
+- **Network edge** — decides what may reach the server at all. A [firewall](roles/firewall/README.md) that denies everything not explicitly allowed, and optionally [port knocking](roles/knockd/README.md), a VPN ([Tailscale](roles/tailscale/README.md) or [WireGuard](roles/wireguard/README.md)), an outbound [Cloudflare tunnel](roles/cloudflared/README.md) and a [web application firewall](roles/bunkerweb/README.md).
+- **Access** — decides who may log in and records what they do. Named [admin accounts](roles/users/README.md) and [SSH](roles/ssh/README.md) with a key *and* a one-time code; every root command is recorded.
+- **Host** — makes the operating system itself harder to abuse: [kernel settings, fewer services, automatic updates](roles/base/README.md).
+- **Workloads** — runs your applications in containers. By default that is [rootless Podman](roles/podman/README.md) with each project in its own unprivileged account, so a compromised project cannot reach another's data; [Docker](roles/docker/README.md) and Kubernetes nodes are also supported.
+- **Detection** — watches the inner layers for what got through: the [audit log](roles/auditd/README.md), [intrusion detection](roles/ids/README.md), [integrity and malware scans](roles/security_scanning/README.md), and optionally [Falco](roles/falco/README.md), [CrowdSec](roles/crowdsec/README.md) and a [Wazuh agent](roles/wazuh_agent/README.md).
+- **Response and recovery** — makes sure a person finds out and can recover: alerts by [email](roles/mail_relay/README.md) and [webhook](roles/webhook/README.md), [logs copied off the server](roles/logging/README.md), [monitoring](roles/monitoring_exporter/README.md) and [backups](roles/backup/README.md).
+
+Ansible describes how the server *should* be and changes only what differs, so running the playbook again is safe and puts back anything that drifted. You choose what it does in three files in `group_vars/all/`: `quickstart.yml` (what every server needs), `features.yml` (optional features) and `advanced.yml` (tuning with safe defaults).
+
+**Reading the diagrams.** Every diagram in this project uses the same colours:
+
+![How to read the diagrams: colours and lines](docs/diagrams/legend.svg)
+
+Red is untrusted (the internet, attackers), blue a control that checks or blocks, green something protected, violet detection, orange the alert path. A solid arrow is traffic or the order of steps; a dashed one means "watches". See the [diagram style guide](docs/diagrams/README.md) to draw one.
+
+**Where to go next.** Each step builds on the one before:
+
+1. The layers above.
+2. [Cybersecurity fundamentals](#cybersecurity-fundamentals): the ideas behind every measure.
+3. A feature's README, linked from each layer above and from [Security measures](#security-measures): what the feature is for and how it is hardened, then its settings.
+4. The setting itself, in `group_vars/all/`, where each comment says what the value does.
 
 ---
 Expand (▶) sections below to read what each does and why it matters.

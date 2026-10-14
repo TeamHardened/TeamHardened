@@ -28,7 +28,9 @@
 #      bare #anchor is checked against the file it appears in.
 #   3. Every tracked .svg under docs/ or roles/ has role="img", a <title> and a
 #      <desc>, no <script>, no external reference (http:, https:, //,
-#      @import), and is shown by at least one Markdown file.
+#      @import), and is shown by at least one Markdown file. Its <style>
+#      contains docs/diagrams/palette.css unchanged, so every diagram uses
+#      the same colours for the same roles (docs/diagrams/README.md).
 #   Code blocks and inline code are skipped: an example link is not a link.
 #
 # USAGE:
@@ -138,6 +140,9 @@ def main():
                     if anchor not in anchors(resolved):
                         problems.append(f'{md}:{n}: no anchor #{anchor} in {resolved}')
 
+    palette_file = os.path.join('docs', 'diagrams', 'palette.css')
+    palette = open(palette_file, encoding='utf-8').read() if os.path.isfile(palette_file) else None
+
     for svg in tracked('*.svg'):
         if not svg.startswith(('docs/', 'roles/')):
             continue
@@ -154,6 +159,8 @@ def main():
             problems.append(f'{svg}:1: must not contain <script>')
         if re.search(r'(?:href\s*=\s*"|url\(\s*[\'"]?|@import\s+[\'"]?)(?:https?:|//)', text, re.I):
             problems.append(f'{svg}:1: must not load anything external (fonts, styles, images)')
+        if palette is not None and palette not in text:
+            problems.append(f'{svg}:1: <style> must contain {palette_file} unchanged')
         if os.path.normpath(svg) not in shown:
             problems.append(f'{svg}:1: not shown by any Markdown file')
 
