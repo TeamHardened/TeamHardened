@@ -1,0 +1,43 @@
+# Managed by Ansible — do not edit manually.
+# Role: logging | Template: syslog-ng-host-alerts.conf.j2
+# Deployed to: /etc/syslog-ng/conf.d/80-host-alerts.conf
+#
+{# §doc logging.host-alerts — Alerts collected for email #}
+# Collects every alert raised with host-alert (base role) into
+# /var/log/host-alerts.log, which the host-alert-mail service follows and
+# emails. Facility local3 is reserved for these alerts, so the filter is
+# the facility alone. (The remote copy of the same lines is sent by
+# 50-remote.conf, which forwards local3 too.)
+#
+# A file, not a program() destination that mails directly: the mailer then
+# runs as its own systemd service rather than inside syslog-ng, so
+# syslog-ng never runs sendmail (on SELinux hosts its domain may not), and
+# the file is a readable local record of every alert, kept like the other
+# security logs (/etc/logrotate.d/security).
+#
+# One line per log line, in the format the mailer reads:
+#   <ISO date> <host> <program>[<severity>]: <message>
+# host-alert allows only letters, digits, '.', '_' and '-' in the program
+# name, so the fields cannot run into each other.
+
+filter f_host_alerts {
+    facility(local3);
+};
+
+destination d_host_alerts {
+    file(
+        "/var/log/host-alerts.log"
+        owner("root")
+        group("{{ logging_syslog_group }}")
+        # Reports can name files, accounts and addresses: admins only.
+        perm(0640)
+        template("${ISODATE} ${HOST} ${PROGRAM}[${LEVEL}]: ${MESSAGE}\n")
+        create-dirs(no)
+    );
+};
+
+log {
+    source(s_system);
+    filter(f_host_alerts);
+    destination(d_host_alerts);
+};

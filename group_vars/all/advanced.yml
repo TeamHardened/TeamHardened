@@ -74,6 +74,13 @@ mail_relay_test_email: true
 # a note of how many lines were left out and where the full report is.
 alert_report_max_lines: 200
 
+# Most alert emails sent in one hour. A runaway script, or an intruder
+# trying to bury one alert under thousands, would otherwise flood the inboxes
+# and the provider's sending limit. Alerts over the cap are not mailed but
+# stay in /var/log/host-alerts.log and on the remote collector; one summary
+# email lists their subjects.
+alert_mail_max_per_hour: 30
+
 # =============================================================================
 # Docker daemon and project tuning
 # =============================================================================

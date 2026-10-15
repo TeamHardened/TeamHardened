@@ -1,6 +1,6 @@
 # Design: one alert pipeline through syslog-ng
 
-Status: **decided** (2026-10-15), not yet implemented. Delete this note once the work is done and the role READMEs describe the result.
+Status: **decided** (2026-10-15), phases 1–2 built. Delete this note once the work is done and the role READMEs describe the result.
 
 ## Goal
 
@@ -35,14 +35,13 @@ host-alert --tag <program> --severity <crit|err|warning|notice|info>
 
 `local3` is added to the remote forwarding filter, so every alert, with its full report, reaches the collector.
 
-### 2. Routing: a shared alert pipeline in the logging role
+### 2. Routing: syslog-ng collects, a mailer service sends (built)
 
-The webhook role's channels (auditd changes, privileged-command first alert plus digest, fail2ban, UFW egress, Suricata, CrowdSec, Falco, scans, monitoring) move to the **logging** role as one `alerts` pipeline, with `host-alert` reports as one more channel. Its outputs:
-
-- **email** (`d_alert_mail`): a `grouping-by(key(run-id))` that closes on `ALERT-END` or a timeout reassembles each report; event channels are grouped per window as the webhook does today. A `program()` destination, `/usr/local/sbin/syslog-alert-mail`, reads one alert per line, writes the headers (`From: from_email`, `To:` resolved from `to=`, `Subject: <prefix> <subject>`) and calls `sendmail -t -i`. It also enforces a per-hour mail cap and turns the excess into one "N alerts suppressed, see the logs" message.
-- **webhook** (when `webhook_targets` is set): the existing per-target branches, unchanged in behaviour.
-
-`flags(flow-control)` and a disk buffer on the mail destination keep alerts queued while Postfix is down.
+- `conf.d/80-host-alerts.conf` (logging role) writes every `local3` line to `/var/log/host-alerts.log`, kept for a year like the other security logs.
+- `host-alert-mail.service` follows that file, reassembles each alert by id (sent on its trailer, or marked incomplete after 120 s), and calls `sendmail -t -i`. An alert sendmail refuses is retried every minute. It records how far it has read and never past an unsent alert, so a restart or a log rotation loses nothing (a rare duplicate at worst). `alert_mail_max_per_hour` (default 30) caps the mail; the excess stays in the log and one summary lists it.
+- Not a `program()` destination: the mailer would then run inside syslog-ng's SELinux domain, which may not run sendmail.
+- `host-alert` writes `ALERT_MAIL=syslog` when the logging role runs and only logs; alerts it mails itself (`--direct`, or hosts without the logging role) carry `mailed=yes` and are not mailed twice.
+- The webhook filters stay in the webhook role: email carries the reports and digests, chat the individual events, as before. Moving the filters only becomes useful if email should also carry events.
 
 ### 3. Collector opt-in (A1)
 
@@ -75,8 +74,8 @@ Daily digests whose only job was to summarise syslog lines (fail2ban, Suricata, 
 
 ## Phases (one commit each, each verified in Molecule)
 
-1. `host-alert` helper (base) and the `local3` forwarding (logging). Nothing is converted yet.
-2. Alert pipeline in the logging role with the mail destination; the webhook role becomes the per-target branches only. Verify: the same webhook payloads as before, plus a `host-alert` report arriving by email on the mail sink.
+1. `host-alert` helper (base) and the `local3` forwarding (logging) (done).
+2. Alert collection and the mailer service in the logging role (done, see §2).
 3. Convert the senders, role by role, in the order of the table.
 4. Direct mail (A3): disk check timer, syslog-ng `OnFailure`.
 5. Collector opt-in (A1): `alert_email_source`, the collector example, pinned image.

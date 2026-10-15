@@ -1,0 +1,59 @@
+---
+# §doc logging.host-alerts-tasks — Alerts emailed through syslog-ng
+# =============================================================================
+# Alert email through syslog-ng
+#
+# Alert scripts raise alerts with host-alert (base role), which logs them on
+# facility local3. Here syslog-ng collects those lines into
+# /var/log/host-alerts.log, and the host-alert-mail service puts each alert
+# back together and emails it. Every alert is therefore in syslog (and on
+# the remote collector) whether or not its email arrives.
+#
+# The base role's /etc/host-alert.conf says ALERT_MAIL=syslog whenever this
+# role runs, so host-alert leaves the mailing to this path (apart from the
+# few alerts it sends with --direct).
+# =============================================================================
+
+- name: Deploy the syslog-ng drop-in that collects alerts
+  ansible.builtin.template:
+    src: syslog-ng-host-alerts.conf.j2
+    dest: /etc/syslog-ng/conf.d/80-host-alerts.conf
+    owner: root
+    group: root
+    mode: "0640"
+  notify: Reload syslog-ng
+
+- name: Ensure /var/log/host-alerts.log exists with correct permissions
+  ansible.builtin.file:
+    path: /var/log/host-alerts.log
+    state: touch
+    owner: root
+    group: "{{ logging_syslog_group }}"
+    mode: "0640"
+    modification_time: preserve
+    access_time: preserve
+
+- name: Deploy the alert mailer
+  ansible.builtin.copy:
+    src: host-alert-mail.py
+    dest: /usr/local/sbin/host-alert-mail
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart host-alert-mail
+
+- name: Deploy the alert mailer's systemd unit
+  ansible.builtin.template:
+    src: host-alert-mail.service.j2
+    dest: /etc/systemd/system/host-alert-mail.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart host-alert-mail
+
+- name: Enable and start the alert mailer
+  ansible.builtin.systemd:
+    name: host-alert-mail.service
+    state: started
+    enabled: true
+    daemon_reload: true

@@ -40,6 +40,9 @@
 
     # Small, so verify.yml can check that a longer report is cut.
     alert_report_max_lines: 5
+    # No logging role here, so host-alert mails directly (ALERT_MAIL=direct).
+    # The webhook scenario covers mail through syslog-ng.
+    logging_enabled: false
 
   roles:
     - role: mail_relay

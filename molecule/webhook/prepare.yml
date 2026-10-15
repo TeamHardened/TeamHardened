@@ -98,3 +98,25 @@
         state: started
         enabled: true
         daemon_reload: true
+
+    # No mail relay in this scenario: a stand-in for Postfix's sendmail keeps
+    # each message as a file, so verify.yml can read what the alert mailer
+    # sent. Under /var/spool/postfix, the one place the mailer's service may
+    # write to (ReadWritePaths in host-alert-mail.service), which must exist
+    # before the service starts. While /var/spool/postfix/molecule-fail
+    # exists it refuses every message, as a broken Postfix would.
+    - name: Create the stand-in's mail directory
+      ansible.builtin.file:
+        path: /var/spool/postfix/molecule-sent
+        state: directory
+        mode: "0755"
+
+    - name: Install a sendmail stand-in that keeps each message as a file
+      ansible.builtin.copy:
+        dest: /usr/sbin/sendmail
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Test stand-in for sendmail -t -i (molecule): one file per message.
+          [ -e /var/spool/postfix/molecule-fail ] && exit 75
+          cat > "/var/spool/postfix/molecule-sent/$(date +%s%N)-$$.eml"

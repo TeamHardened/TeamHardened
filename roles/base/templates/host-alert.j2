@@ -18,7 +18,7 @@
 # carries the alert's id, so syslog-ng (or the collector) can put the lines
 # back together into one email:
 #
-#   ALERT id=<id> to=<to> subject="<subject>"
+#   ALERT id=<id> to=<to> [mailed=yes] subject="<subject>"
 #   id=<id> | <report line>             (at most ALERT_MAX_LINES of them)
 #   ALERT-END id=<id> lines=<n>
 #
@@ -30,8 +30,13 @@
 # addresses then stay out of the logs and are looked up where the mail is
 # sent. Project notices name their project admins' addresses.
 #
-# Mail: with ALERT_MAIL=direct (/etc/host-alert.conf), or with --direct,
-# this script also hands the complete message to sendmail itself. --direct
+# Mail: normally (ALERT_MAIL=syslog in /etc/host-alert.conf) this script
+# only logs. syslog-ng collects the lines and the host-alert-mail service
+# (logging role) puts the alert back together and emails it, so what was
+# mailed is always what was logged. With ALERT_MAIL=direct (hosts without
+# the logging role), or with --direct, this script also hands the complete
+# message to sendmail itself, and marks the header mailed=yes so it is not
+# mailed a second time. --direct
 # is for alerts about conditions that can stop the logging path (a full
 # disk, syslog-ng failing): those must not depend on it.
 #
@@ -86,6 +91,8 @@ case "$to" in
     *[!A-Za-z0-9.@_%+,\ -]*) echo "host-alert: --to must be security, ops or email addresses" >&2; exit 2 ;;
 esac
 subject=$(printf '%s' "$subject" | tr -d '\000-\037\177"' | cut -c1-200)
+# No spaces in the header's to= field: "a@x, b@y" becomes "a@x,b@y".
+to=$(printf '%s' "$to" | tr -d ' ')
 case "$ALERT_MAX_LINES" in ''|*[!0-9]*) ALERT_MAX_LINES=200 ;; esac
 
 # A short id that is unique enough to tell concurrent alerts apart.
@@ -104,8 +111,18 @@ else
     total=0
 fi
 
+# Decided before logging, so the header can say the alert is mailed here.
+mailed=""
+if [ "$ALERT_MAIL" = direct ] || [ "$direct" = yes ]; then
+    if [ -x /usr/sbin/sendmail ]; then
+        mailed=" mailed=yes"
+    else
+        echo "host-alert: no /usr/sbin/sendmail (mail_relay_enabled: false?); alert $id is in the logs only" >&2
+    fi
+fi
+
 {
-    printf 'ALERT id=%s to=%s subject="%s"\n' "$id" "$to" "$subject"
+    printf 'ALERT id=%s to=%s%s subject="%s"\n' "$id" "$to" "$mailed" "$subject"
     if [ "$total" -gt 0 ]; then
         printf '%s\n' "$body" | head -n "$ALERT_MAX_LINES" | sed "s/^/id=$id | /"
         if [ "$total" -gt "$ALERT_MAX_LINES" ]; then
@@ -116,11 +133,7 @@ fi
     printf 'ALERT-END id=%s lines=%d\n' "$id" "$total"
 } | logger -t "$tag" -p "local3.$severity" --size 4096
 
-if [ "$ALERT_MAIL" = direct ] || [ "$direct" = yes ]; then
-    if [ ! -x /usr/sbin/sendmail ]; then
-        echo "host-alert: no /usr/sbin/sendmail (mail_relay_enabled: false?); alert $id is in the logs only" >&2
-        exit 0
-    fi
+if [ -n "$mailed" ]; then
     case "$to" in
         security) rcpt=${ALERT_TO_SECURITY:-root} ;;
         ops)      rcpt=${ALERT_TO_OPS:-root} ;;

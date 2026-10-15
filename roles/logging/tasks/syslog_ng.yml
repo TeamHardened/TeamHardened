@@ -105,9 +105,11 @@
     # an attacker would want. --check-startup (syslog-ng 4.x, all supported
     # distributions) loads the file and the conf.d drop-ins it includes the
     # way a start would — grammar AND references such as an undefined source
-    # (--syntax-only checks grammar only) — then exits without touching the
-    # running daemon. On failure the old file stays and the task fails.
-    validate: syslog-ng --check-startup --cfgfile=%s
+    # (--syntax-only checks grammar only) — then exits. It gets a control
+    # socket of its own: on the default one it would take over the running
+    # daemon's, and syslog-ng-ctl (logrotate's reopen) would stop working
+    # until the next restart. On failure the old file stays and the task fails.
+    validate: syslog-ng --check-startup --control=/run/syslog-ng-check.ctl --cfgfile=%s
   notify: Restart syslog-ng
 
 - name: Enable and start syslog-ng

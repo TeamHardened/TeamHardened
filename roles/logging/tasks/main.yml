@@ -45,6 +45,11 @@
         and (container_runtime | default('docker') == 'podman'
              or bunkerweb_enabled | default(false) | bool))
 
+# Every alert raised with host-alert is emailed from here, after syslog-ng
+# has recorded it (and forwarded it, with a remote collector).
+- name: Deploy alert email through syslog-ng
+  ansible.builtin.include_tasks: host_alerts.yml
+
 - name: Configure logrotate for security-relevant logs
   ansible.builtin.include_tasks: logrotate.yml
 
@@ -61,8 +66,10 @@
 # file and re-run. --check-startup resolves references too (an undefined
 # source or destination), which --syntax-only would let through. It takes
 # about 15 seconds (measured on all four distributions). (Skipped in
-# --check mode: nothing was written.)
+# --check mode: nothing was written.) The check gets a control socket of its
+# own: on the default one it takes over the running daemon's, and
+# syslog-ng-ctl (logrotate's reopen) stops working until the next restart.
 # §doc logging.check — Configuration checked before a restart
 - name: Check the complete syslog-ng configuration before restarting it
-  ansible.builtin.command: syslog-ng --check-startup
+  ansible.builtin.command: syslog-ng --check-startup --control=/run/syslog-ng-check.ctl
   changed_when: false

@@ -123,6 +123,27 @@
 }
 
 # -------------------------------------------------------------------------
+# Alerts raised with host-alert
+# Written by syslog-ng's 80-host-alerts.conf drop-in; the host-alert-mail
+# service follows it and emails each alert. A year of alerts, like the other
+# security logs. The mailer finishes reading the rotated copy before it
+# moves to the new file, so no alert is skipped.
+# -------------------------------------------------------------------------
+/var/log/host-alerts.log {
+    {{ log_rotate_frequency }}
+    rotate {{ log_rotate_keep }}
+    compress
+    delaycompress
+    missingok
+    notifempty
+    postrotate
+        # syslog-ng keeps the file open: make it reopen, or new alerts would
+        # keep landing in the rotated copy.
+        /usr/sbin/syslog-ng-ctl reopen >/dev/null 2>&1 || /usr/bin/systemctl kill -s HUP {{ logging_syslog_ng_service }}.service
+    endscript
+}
+
+# -------------------------------------------------------------------------
 # UFW blocked egress log
 # Written by syslog-ng's 70-egress-alert.conf drop-in (deployed by this
 # role) when egress_filtering_enabled: true. Each line records a

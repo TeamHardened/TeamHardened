@@ -15,3 +15,9 @@
   ansible.builtin.systemd:
     name: "{{ logging_syslog_ng_service }}"
     state: reloaded
+
+- name: Restart host-alert-mail
+  ansible.builtin.systemd:
+    name: host-alert-mail.service
+    state: restarted
+    daemon_reload: true

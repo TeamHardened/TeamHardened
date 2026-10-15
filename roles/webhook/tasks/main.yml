@@ -101,8 +101,9 @@
 # handler runs, so a broken drop-in fails the play instead of reaching
 # syslog-ng (which would then refuse it at the next restart or reboot and
 # stop logging altogether). Skipped in --check mode: nothing was written.
+# Its own control socket: see the same check in the logging role.
 - name: Check the complete syslog-ng configuration with the webhook drop-in
-  ansible.builtin.command: syslog-ng --check-startup
+  ansible.builtin.command: syslog-ng --check-startup --control=/run/syslog-ng-check.ctl
   changed_when: false
 
 # =============================================================================

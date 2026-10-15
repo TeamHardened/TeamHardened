@@ -2,9 +2,10 @@
 # Role: base | Template: host-alert.conf.j2
 # Read by /usr/local/sbin/host-alert (sourced as shell: KEY=value lines only).
 
-# direct: host-alert hands each alert to sendmail itself, as well as logging
-# it.
-ALERT_MAIL=direct
+# syslog: host-alert only logs the alert; syslog-ng collects it and the
+# host-alert-mail service (logging role) emails it. direct: host-alert hands
+# it to sendmail itself as well, for hosts without the logging role.
+ALERT_MAIL={{ 'syslog' if (logging_enabled | default(true) | bool) else 'direct' }}
 
 ALERT_FROM={{ from_email | quote }}
 ALERT_SUBJECT_PREFIX={{ alert_email_subject_prefix | default('') | quote }}

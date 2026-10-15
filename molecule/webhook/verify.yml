@@ -15,9 +15,16 @@
 #          change, crit scan line — no privileged-commands messages, no sshd
 #          summary, no info line
 # Then: fail2ban's log is rotated the way logrotate does it in production and
-# a new ban must still arrive; and `syslog-ng --check-startup` must pass
+# a new ban must still arrive; and `syslog-ng --check-startup --control=/run/syslog-ng-check.ctl` must pass
 # without the webhook drop-in and without the fail2ban log. Finally an
 # unknown alert_level must stop the webhook role with a clear message.
+#
+# A second play follows an alert raised with host-alert through syslog-ng
+# to the alert mailer (a sendmail stand-in keeps the mail, prepare.yml): one
+# complete email per report; an alert sent with --direct mailed only once;
+# nothing lost while the mailer is stopped, when its log is rotated, or
+# while sendmail refuses mail (it is retried); and
+# the hourly cap holding back alerts over it while they stay in the log.
 # =============================================================================
 
 - name: Verify — webhook alert routing
@@ -42,7 +49,7 @@
           container (molecule login --host {{ inventory_hostname }}).
 
     - name: Check the complete syslog-ng configuration
-      ansible.builtin.command: syslog-ng --check-startup
+      ansible.builtin.command: syslog-ng --check-startup --control=/run/syslog-ng-check.ctl
       changed_when: false
 
     # Re-runnable: a ban of an address that is already banned logs
@@ -204,16 +211,186 @@
         trap 'mv /root/90-webhook.conf.verify /etc/syslog-ng/conf.d/90-webhook.conf 2>/dev/null || true
               mv /var/log/fail2ban.log.verify /var/log/fail2ban.log 2>/dev/null || true' EXIT
         mv /etc/syslog-ng/conf.d/90-webhook.conf /root/90-webhook.conf.verify
-        syslog-ng --check-startup                       # webhook off, fail2ban log present
+        syslog-ng --check-startup --control=/run/syslog-ng-check.ctl                       # webhook off, fail2ban log present
         mv /var/log/fail2ban.log /var/log/fail2ban.log.verify
-        syslog-ng --check-startup                       # webhook off, no fail2ban log
+        syslog-ng --check-startup --control=/run/syslog-ng-check.ctl                       # webhook off, no fail2ban log
         mv /root/90-webhook.conf.verify /etc/syslog-ng/conf.d/90-webhook.conf
-        syslog-ng --check-startup                       # webhook on, no fail2ban log
+        syslog-ng --check-startup --control=/run/syslog-ng-check.ctl                       # webhook on, no fail2ban log
       changed_when: false
 
     - name: Lift the test bans
       ansible.builtin.command: fail2ban-client unban --all
       changed_when: true
+
+- name: Verify — alerts emailed through syslog-ng
+  hosts: all
+  become: true
+  vars:
+    sent: /var/spool/postfix/molecule-sent
+    marker: "molecule-{{ inventory_hostname }}-{{ ansible_facts.date_time.epoch }}"
+    cap: 4 # alert_mail_max_per_hour in converge.yml
+  tasks:
+    - name: Read the host-alert configuration
+      ansible.builtin.command: cat /etc/host-alert.conf
+      register: alert_conf
+      changed_when: false
+
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Assert host-alert leaves the mail to syslog-ng and the mailer runs
+      ansible.builtin.assert:
+        that:
+          - "alert_conf.stdout is search('(?m)^ALERT_MAIL=syslog$')"
+          - ansible_facts.services['host-alert-mail.service'].state == 'running'
+        fail_msg: >-
+          With the logging role, host-alert must only log (ALERT_MAIL=syslog)
+          and the host-alert-mail service must run, or alerts are mailed twice
+          or not at all. Service state:
+          {{ ansible_facts.services['host-alert-mail.service'] | default('missing') }}
+
+    # Every case below is one alert; the mailer is restarted first, so the
+    # hourly cap starts from zero.
+    - name: Start from a fresh mailer and no sent mail
+      ansible.builtin.shell: |
+        rm -f {{ sent }}/*.eml /var/spool/postfix/molecule-fail
+        systemctl restart host-alert-mail
+      changed_when: false
+
+    - name: Raise an alert with a seven-line report, and one sent directly
+      ansible.builtin.shell: |
+        set -o pipefail
+        printf 'line %s\n' 1 2 3 4 5 6 7 |
+          host-alert --tag molecule-alert --severity crit --subject '{{ marker }}-full'
+        echo urgent | host-alert --tag molecule-alert --direct --subject '{{ marker }}-direct'
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Wait for the report's email
+      ansible.builtin.shell: grep -l -- '{{ marker }}-full' {{ sent }}/*.eml
+      register: full_mail
+      changed_when: false
+      retries: 30
+      delay: 2
+      until: full_mail.rc == 0
+
+    - name: Read the report's email
+      ansible.builtin.command: cat {{ full_mail.stdout_lines | first }}
+      register: full_text
+      changed_when: false
+
+    - name: Assert the report was rebuilt into one complete email
+      ansible.builtin.assert:
+        that:
+          - full_mail.stdout_lines | length == 1
+          - "full_text.stdout is search('(?m)^To: ops@molecule\\.test$')"
+          - "full_text.stdout is search('(?m)^From: alerts@molecule\\.test$')"
+          - "full_text.stdout is search('(?m)^Subject: \\[MOLECULE\\] ' ~ marker ~ '-full$')"
+          - "full_text.stdout is search('(?m)^X-Host-Alert-Id: ')"
+          - "full_text.stdout is search('line 1\\nline 2\\nline 3\\nline 4\\nline 5\\nline 6\\nline 7\\n')"
+          - "full_text.stdout is not search('Incomplete')"
+        fail_msg: >-
+          The mailer should send ONE email per alert, to the security list,
+          with the subject prefix and every report line in order. Got
+          {{ full_mail.stdout_lines | length }} email(s):
+          {{ full_text.stdout }}
+
+    - name: Count the emails of the alert sent directly
+      ansible.builtin.shell: grep -l -- '{{ marker }}-direct' {{ sent }}/*.eml | wc -l
+      register: direct_count
+      changed_when: false
+
+    - name: Read the alert log
+      ansible.builtin.command: cat /var/log/host-alerts.log
+      register: alert_log
+      changed_when: false
+
+    - name: Assert the direct alert was logged but mailed only once
+      ansible.builtin.assert:
+        that:
+          - direct_count.stdout | int == 1
+          - "alert_log.stdout is search('ALERT id=\\S+ to=security mailed=yes subject=\"' ~ marker ~ '-direct\"')"
+        fail_msg: >-
+          An alert sent with --direct must be in /var/log/host-alerts.log,
+          marked mailed=yes, and mailed once (by host-alert), not again by
+          the mailer. Emails: {{ direct_count.stdout }}.
+
+    - name: Raise an alert while the mailer is stopped, then start it
+      ansible.builtin.shell: |
+        systemctl stop host-alert-mail
+        echo offline | host-alert --tag molecule-alert --subject '{{ marker }}-offline'
+        sleep 3
+        systemctl start host-alert-mail
+      changed_when: false
+
+    # syslog-ng-ctl alone, without logrotate's HUP fallback: it must still
+    # work after the --check-startup runs above, which used to take over the
+    # daemon's control socket.
+    - name: Rotate the alert log as logrotate does, then raise an alert
+      ansible.builtin.shell: |
+        sleep 3
+        mv /var/log/host-alerts.log /var/log/host-alerts.log.1
+        syslog-ng-ctl reopen
+        echo rotated | host-alert --tag molecule-alert --subject '{{ marker }}-rotated'
+      changed_when: false
+
+    - name: Wait for both emails
+      ansible.builtin.shell: |
+        grep -l -- '{{ marker }}-offline' {{ sent }}/*.eml &&
+        grep -l -- '{{ marker }}-rotated' {{ sent }}/*.eml
+      register: later_mail
+      changed_when: false
+      retries: 30
+      delay: 2
+      until: later_mail.rc == 0
+
+    - name: Raise an alert while sendmail refuses mail, then let it work again
+      ansible.builtin.shell: |
+        touch /var/spool/postfix/molecule-fail
+        echo retried | host-alert --tag molecule-alert --subject '{{ marker }}-retried'
+        sleep 6
+        rm -f /var/spool/postfix/molecule-fail
+      changed_when: false
+
+    - name: Wait for the refused alert to be sent on a retry
+      ansible.builtin.shell: grep -l -- '{{ marker }}-retried' {{ sent }}/*.eml
+      register: retried_mail
+      changed_when: false
+      retries: 45
+      delay: 2
+      until: retried_mail.rc == 0
+
+    - name: Raise six alerts at once with a cap of four an hour
+      ansible.builtin.shell: |
+        systemctl restart host-alert-mail
+        for n in 1 2 3 4 5 6; do
+          echo "burst $n" | host-alert --tag molecule-alert --subject "{{ marker }}-burst-$n"
+        done
+      changed_when: false
+
+    - name: Wait for the alerts to reach the log and four to be mailed
+      ansible.builtin.shell: |
+        grep -c -- 'subject="{{ marker }}-burst-' /var/log/host-alerts.log
+        grep -l -- '{{ marker }}-burst-' {{ sent }}/*.eml | wc -l
+      register: burst
+      changed_when: false
+      retries: 30
+      delay: 2
+      until: burst.stdout_lines == ['6', cap | string]
+
+    - name: Assert the cap held back the rest
+      ansible.builtin.shell: |
+        sleep 6
+        grep -l -- '{{ marker }}-burst-' {{ sent }}/*.eml | wc -l
+      register: burst_after
+      changed_when: false
+      failed_when: burst_after.stdout | int != cap
+
+    - name: Clean up the test alert logs
+      ansible.builtin.shell: |
+        rm -f /var/log/host-alerts.log.1 {{ sent }}/*.eml
+      changed_when: false
 
 - name: Verify — an unknown alert_level stops the webhook role
   hosts: all

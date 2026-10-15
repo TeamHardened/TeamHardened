@@ -39,7 +39,7 @@ Malware that lands on a server usually tries to contact its operator first. Wher
 | Logs lost while the collector is down | [a disk queue](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") |
 | A disk filled by logs, or rotation silently stopped | [one logrotate stanza per log](tasks/logrotate.yml#L2 "§doc logging.logrotate"), [checked on every run](../../playbook.yml#L1427 "§doc logging.logrotate-check") |
 | History too short for a late discovery | [a year for the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate") and [for every log this playbook creates](tasks/logrotate.yml#L46 "§doc logging.security-logrotate") |
-| A broken logging configuration stopping all logging | [checked before syslog-ng restarts](tasks/main.yml#L65 "§doc logging.check") |
+| A broken logging configuration stopping all logging | [checked before syslog-ng restarts](tasks/main.yml#L72 "§doc logging.check") |
 | A blocked call-out going unnoticed | [egress block log and daily digest](tasks/egress_alert.yml#L2 "§doc logging.egress-alert") |
 
 ### Security measures in detail
@@ -71,7 +71,7 @@ Malware that lands on a server usually tries to contact its operator first. Wher
 >
 > Many security frameworks (PCI-DSS 10.7, HIPAA) require 12 months of log retention. Logrotate is configured for weekly rotation with 52 historical copies, compressed to minimize disk use. Combined with remote syslog forwarding, logs exist in at least two independent locations for the full retention period, satisfying both the retention requirement and the integrity requirement.
 >
-> **Configurable:** `log_rotate_frequency` and `log_rotate_keep`. **In the code:** [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate"), [the setting](../../group_vars/all/advanced.yml#L908 "§doc logging.settings").
+> **Configurable:** `log_rotate_frequency` and `log_rotate_keep`. **In the code:** [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate"), [the setting](../../group_vars/all/advanced.yml#L915 "§doc logging.settings").
 
 </details>
 
@@ -107,10 +107,10 @@ These commands only read; they are safe on a production server.
 1. **syslog-ng is running a valid configuration:**
 
    ```bash
-   systemctl is-active syslog-ng && sudo syslog-ng --check-startup >/dev/null && echo ok
+   systemctl is-active syslog-ng && sudo syslog-ng --check-startup --control=/run/syslog-ng-check.ctl >/dev/null && echo ok
    ```
 
-   Expect `active` and `ok`.
+   Expect `active` and `ok`. The check gets a control socket of its own; on the default one it would take over the running daemon's, and `syslog-ng-ctl` would stop working until the next restart.
 
 2. **The three log files:**
 
@@ -154,16 +154,16 @@ Set `syslog_remote_host` and `syslog_remote_port` ([features.yml](../../group_va
 
 ### When something goes wrong
 
-- **A run fails on the syslog-ng configuration check:** the running syslog-ng keeps its last good configuration; the error names the file and line. `sudo syslog-ng --check-startup` repeats the check.
+- **A run fails on the syslog-ng configuration check:** the running syslog-ng keeps its last good configuration; the error names the file and line. `sudo syslog-ng --check-startup --control=/run/syslog-ng-check.ctl` repeats the check.
 - **Nothing reaches the collector:** `journalctl -u syslog-ng` shows TLS handshake errors; the collector's certificate must name `syslog_remote_host`.
 - **The disk queue keeps growing:** the collector is unreachable; it drains by itself once the connection is back.
 - **A run fails on the logrotate check:** two stanzas name the same log; the message names both. Each log has one owner ([the rule](tasks/logrotate.yml#L2 "§doc logging.logrotate")), so remove the extra one.
 
 ## Where it lives in the code
 
-- **Settings you change:** [the remote collector](../../group_vars/all/features.yml#L384 "§doc logging.remote-setting") (`features.yml`), [rotation and the queue](../../group_vars/all/advanced.yml#L908 "§doc logging.settings") (`advanced.yml`), [the certificates](../../vault/secrets.yml.example#L101 "§doc logging.vault") (`vault/secrets.yml`).
+- **Settings you change:** [the remote collector](../../group_vars/all/features.yml#L384 "§doc logging.remote-setting") (`features.yml`), [rotation and the queue](../../group_vars/all/advanced.yml#L915 "§doc logging.settings") (`advanced.yml`), [the certificates](../../vault/secrets.yml.example#L101 "§doc logging.vault") (`vault/secrets.yml`).
 - **syslog-ng**, `templates/syslog-ng.conf.j2`: [the system log](templates/syslog-ng.conf.j2#L65 "§doc logging.source-system") · [fail2ban's ban log](templates/syslog-ng.conf.j2#L120 "§doc logging.source-fail2ban") · [the three files](templates/syslog-ng.conf.j2#L172 "§doc logging.files"); the remote copy, `templates/syslog-ng-remote.conf.j2`: [TLS and the disk queue](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") · [what is forwarded](templates/syslog-ng-remote.conf.j2#L102 "§doc logging.remote-filter")
-- **The tasks:** [syslog-ng replaces rsyslog](tasks/syslog_ng.yml#L18 "§doc logging.syslog-ng") · [checked before a restart](tasks/main.yml#L65 "§doc logging.check") · [one stanza per log](tasks/logrotate.yml#L2 "§doc logging.logrotate") · [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate") · [logs this playbook creates](tasks/logrotate.yml#L46 "§doc logging.security-logrotate") · [remote forwarding](tasks/remote_syslog.yml#L26 "§doc logging.remote") · [egress block alerts](tasks/egress_alert.yml#L2 "§doc logging.egress-alert")
+- **The tasks:** [syslog-ng replaces rsyslog](tasks/syslog_ng.yml#L18 "§doc logging.syslog-ng") · [checked before a restart](tasks/main.yml#L72 "§doc logging.check") · [one stanza per log](tasks/logrotate.yml#L2 "§doc logging.logrotate") · [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate") · [logs this playbook creates](tasks/logrotate.yml#L46 "§doc logging.security-logrotate") · [remote forwarding](tasks/remote_syslog.yml#L26 "§doc logging.remote") · [egress block alerts](tasks/egress_alert.yml#L2 "§doc logging.egress-alert")
 - **The end-of-run logrotate check**, [playbook.yml](../../playbook.yml#L1427 "§doc logging.logrotate-check"); **per distribution**, the file names: `vars/Debian.yml`, `vars/RedHat.yml`, `vars/Suse.yml`.
 
 ## Trade-offs

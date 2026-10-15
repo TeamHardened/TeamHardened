@@ -1,0 +1,43 @@
+# Managed by Ansible — do not edit manually.
+# Role: logging | Template: host-alert-mail.service.j2
+# Deployed to: /etc/systemd/system/host-alert-mail.service
+#
+# Emails the alerts syslog-ng collects in /var/log/host-alerts.log
+# (/usr/local/sbin/host-alert-mail explains how).
+
+[Unit]
+Description=Email the alerts collected by syslog-ng
+Documentation=file:/usr/local/sbin/host-alert-mail
+After={{ logging_syslog_ng_service }}.service postfix.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/host-alert-mail --max-per-hour {{ alert_mail_max_per_hour | int }}
+# Where it has read to, so a restart continues instead of resending or
+# skipping alerts.
+StateDirectory=host-alert-mail
+StateDirectoryMode=0700
+Restart=always
+RestartSec=10
+
+# Runs as root: the log is root:{{ logging_syslog_group }} 0640. It needs
+# only to read that log and to hand mail to sendmail, so the rest of the
+# system is read-only to it. sendmail drops the message into Postfix's
+# queue through the setgid postdrop helper, so NoNewPrivileges is not set
+# (it would stop postdrop from gaining its group) and /var/spool/postfix
+# stays writable ("-": the service still starts on a host without Postfix,
+# mail_relay_enabled: false, and logs that it cannot mail).
+ProtectSystem=strict
+ReadWritePaths=-/var/spool/postfix
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictRealtime=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

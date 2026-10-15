@@ -276,7 +276,7 @@
         _lines: "{{ alert_journal.stdout_lines | select('search', marker ~ '-alert|^id=|^ALERT-END') | list }}"
       ansible.builtin.assert:
         that:
-          - _lines | select('match', '^ALERT id=\\S+ to=security subject=\"' ~ marker ~ '-alert\"$') | list | length == 1
+          - _lines | select('match', '^ALERT id=\\S+ to=security mailed=yes subject=\"' ~ marker ~ '-alert\"$') | list | length == 1
           - _lines | select('match', '^id=\\S+ \\| line [1-5]$') | list | length == 5
           - _lines | select('search', 'line [67]$') | list | length == 0
           - _lines | select('search', '2 more line\\(s\\) in /var/log/molecule-report.log') | list | length == 1

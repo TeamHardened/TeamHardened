@@ -13,6 +13,10 @@
 #       ids scenario covers them
 #   alert_email etc. — playbook.yml derives these from admin_users in
 #       pre_tasks, which molecule does not run
+#   alert_mail_max_per_hour: 4 — low, so verify can reach the cap
+# The base role's alert helper (host-alert) is installed first, as the base
+# role does in the playbook; the rest of the base role is not run (its
+# sysctl settings would change the kernel shared with the test machine).
 # Roles run in playbook order: logging → webhook → ids.
 # =============================================================================
 
@@ -28,6 +32,8 @@
       server_hostname: "{{ inventory_hostname }}.molecule.test"
       from_email: alerts@molecule.test
       alert_email: ops@molecule.test
+      alert_email_ops: ""
+      alert_mail_max_per_hour: 4
       alert_email_subject_prefix: "[MOLECULE]"
       syslog_remote_host: ""
       egress_filtering_enabled: false
@@ -45,6 +51,13 @@
       fail2ban_enabled: true
       suricata_enabled: false
       samhain_enabled: false
+
+  pre_tasks:
+    - name: Install the alert helper (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: alerts
+      vars: *test_vars
 
   roles:
     - role: logging
