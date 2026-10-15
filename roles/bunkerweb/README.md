@@ -81,12 +81,12 @@ The same section works on Docker and Podman hosts. The role [checks every site](
 
 ### The database
 
-BunkerWeb keeps its settings and the admin UI's accounts in a database. The default, `mariadb`, is a MariaDB container next to the WAF [with no network at all](templates/waf-compose.yml.j2#L165 "§doc bw.compose-mariadb"): it talks to the scheduler and the UI through a Unix socket that only they mount, so nothing can connect to it and it cannot connect anywhere. `sqlite` keeps a file instead (no admin UI); `external` uses an existing server over verified TLS. The three choices and their settings are explained [in advanced.yml](../../group_vars/all/advanced.yml#L1022 "§doc bw.database-settings"); the role [checks them](tasks/validate.yml#L56 "§doc bw.validate") before deploying anything.
+BunkerWeb keeps its settings and the admin UI's accounts in a database. The default, `mariadb`, is a MariaDB container next to the WAF [with no network at all](templates/waf-compose.yml.j2#L165 "§doc bw.compose-mariadb"): it talks to the scheduler and the UI through a Unix socket that only they mount, so nothing can connect to it and it cannot connect anywhere. `sqlite` keeps a file instead (no admin UI); `external` uses an existing server over verified TLS. The three choices and their settings are explained [in advanced.yml](../../group_vars/all/advanced.yml#L1024 "§doc bw.database-settings"); the role [checks them](tasks/validate.yml#L56 "§doc bw.validate") before deploying anything.
 
 
 ### The admin UI
 
-Off by default. On ([settings](../../group_vars/all/advanced.yml#L1041 "§doc bw.ui-settings")), it needs a database server, listens on `127.0.0.1` (or on the Tailscale interface alone) and asks for the vault credentials; turn on 2FA in the UI. Reach it through an SSH tunnel:
+Off by default. On ([settings](../../group_vars/all/advanced.yml#L1043 "§doc bw.ui-settings")), it needs a database server, listens on `127.0.0.1` (or on the Tailscale interface alone) and asks for the vault credentials; turn on 2FA in the UI. Reach it through an SSH tunnel:
 
 ```bash
 ssh -L 7000:localhost:7000 admin@your-server.example.com   # then open http://localhost:7000
@@ -240,7 +240,7 @@ The WAF's data volumes hold certificates and (with SQLite) its settings: `bw-dat
 
 Every setting and implementation detail is explained where it is set.
 
-- **Settings you change:** [turning the WAF on, and Kubernetes sites](../../group_vars/all/features.yml#L452 "§doc bw.feature") (`features.yml`); [WAF tuning](../../group_vars/all/advanced.yml#L969 "§doc bw.settings"), [the database](../../group_vars/all/advanced.yml#L1022 "§doc bw.database-settings"), [the admin UI](../../group_vars/all/advanced.yml#L1041 "§doc bw.ui-settings") and [Kubernetes options](../../group_vars/all/advanced.yml#L1050 "§doc bw.k8s-settings") (`advanced.yml`); [the secrets](../../vault/secrets.yml.example#L159 "§doc bw.vault") (`vault/secrets.yml`); sites in each project's `waf:` section (above).
+- **Settings you change:** [turning the WAF on, and Kubernetes sites](../../group_vars/all/features.yml#L452 "§doc bw.feature") (`features.yml`); [WAF tuning](../../group_vars/all/advanced.yml#L971 "§doc bw.settings"), [the database](../../group_vars/all/advanced.yml#L1024 "§doc bw.database-settings"), [the admin UI](../../group_vars/all/advanced.yml#L1043 "§doc bw.ui-settings") and [Kubernetes options](../../group_vars/all/advanced.yml#L1052 "§doc bw.k8s-settings") (`advanced.yml`); [the secrets](../../vault/secrets.yml.example#L160 "§doc bw.vault") (`vault/secrets.yml`); sites in each project's `waf:` section (above).
 - **What becomes a BunkerWeb setting:** [the global settings, one per bunkerweb_* variable](vars/main.yml#L84 "§doc bw.global-settings"), with the reason for each.
 - **The Compose project** (Docker and Podman), `templates/waf-compose.yml.j2`: [the WAF](templates/waf-compose.yml.j2#L52 "§doc bw.compose-waf") · [the scheduler](templates/waf-compose.yml.j2#L89 "§doc bw.compose-scheduler") · [sites](templates/waf-compose.yml.j2#L103 "§doc bw.compose-sites") · [global settings](templates/waf-compose.yml.j2#L126 "§doc bw.compose-settings") · [Cloudflare real addresses](templates/waf-compose.yml.j2#L136 "§doc bw.compose-cloudflare") · [MariaDB](templates/waf-compose.yml.j2#L165 "§doc bw.compose-mariadb") · [the UI](templates/waf-compose.yml.j2#L192 "§doc bw.compose-ui")
 - **The tasks:** [site checks](tasks/sites.yml#L37 "§doc bw.site-checks") · [database, UI and secret checks](tasks/validate.yml#L56 "§doc bw.validate") · [secrets per container](tasks/settings.yml#L84 "§doc bw.secrets") · [Docker hosts: firewall](tasks/docker.yml#L67 "§doc bw.docker-firewall") · [Podman hosts: the WAF project](../podman/tasks/waf.yml#L17 "§doc bw.podman")

@@ -47,6 +47,7 @@
 - name: Configure the Postfix outbound mail relay (mail_relay_enabled)
   when: mail_relay_enabled | default(true) | bool
   block:
+    # §doc mail.validate — Provider and credentials checked
     - name: Validate alert_smtp_provider value
       ansible.builtin.assert:
         that: alert_smtp_provider in ['gmail', 'outlook', 'fastmail', 'protonmail', 'custom']
@@ -202,6 +203,7 @@
     # Lines that are already commented, and "unix"/"fifo" services (the
     # internal queue manager, cleanup, the outbound smtp client, ...) are not
     # touched.
+    # §doc mail.master-cf — Every listener disabled
     - name: Disable all network listeners in master.cf (smtpd)
       ansible.builtin.replace:
         path: /etc/postfix/master.cf
@@ -245,6 +247,7 @@
     # The SMTP password, readable by root only. Postfix opens the compiled
     # map as root before it drops privileges, so it never needs to be
     # readable by the postfix user.
+    # §doc mail.credentials — Credentials, root only
     - name: Deploy SASL credentials (sasl_passwd)
       ansible.builtin.template:
         src: sasl_passwd.j2
@@ -282,6 +285,7 @@
 
     # `postfix check` validates main.cf/master.cf and file ownership. Failing
     # here stops the play before a broken configuration silently drops alerts.
+    # §doc mail.check — Configuration checked
     - name: Validate the Postfix configuration
       ansible.builtin.command: postfix check
       changed_when: false
@@ -317,6 +321,7 @@
     #   journalctl -u 'postfix*' -n 50   (TLS/AUTH errors from the relay)
     # =========================================================================
 
+    # §doc mail.test-email — A test email on every run
     - name: Send test email to verify the relay is working
       ansible.builtin.shell: |
         set -o pipefail

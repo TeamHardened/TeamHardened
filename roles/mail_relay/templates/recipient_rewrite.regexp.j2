@@ -1,6 +1,7 @@
 # /etc/postfix/recipient_rewrite.regexp — redirect local recipients
 # Managed by Ansible (mail_relay role). Used as virtual_alias_maps.
 #
+{# §doc mail.recipient-map — Local recipients redirected #}
 # Programs on this host address alerts to local accounts: auditd and cron
 # mail "root", Postfix itself notifies "postmaster", and `sendmail root`
 # becomes root@{{ server_hostname }} . None of those mailboxes exist (local

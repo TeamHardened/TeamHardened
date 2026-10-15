@@ -71,7 +71,7 @@ Malware that lands on a server usually tries to contact its operator first. Wher
 >
 > Many security frameworks (PCI-DSS 10.7, HIPAA) require 12 months of log retention. Logrotate is configured for weekly rotation with 52 historical copies, compressed to minimize disk use. Combined with remote syslog forwarding, logs exist in at least two independent locations for the full retention period, satisfying both the retention requirement and the integrity requirement.
 >
-> **Configurable:** `log_rotate_frequency` and `log_rotate_keep`. **In the code:** [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate"), [the setting](../../group_vars/all/advanced.yml#L897 "§doc logging.settings").
+> **Configurable:** `log_rotate_frequency` and `log_rotate_keep`. **In the code:** [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate"), [the setting](../../group_vars/all/advanced.yml#L899 "§doc logging.settings").
 
 </details>
 
@@ -150,7 +150,7 @@ These commands only read; they are safe on a production server.
 
 ### Sending logs to a collector
 
-Set `syslog_remote_host` and `syslog_remote_port` ([features.yml](../../group_vars/all/features.yml#L384 "§doc logging.remote-setting")), put the collector's CA certificate in `vault_syslog_ca_cert` ([vault/secrets.yml](../../vault/secrets.yml.example#L100 "§doc logging.vault")), and run the playbook. For a collector that authenticates clients, also set `syslog_mtls_enabled: true` and the client certificate and key. Use ECDSA-384 or stronger certificates with short lifetimes; see [PQC_ROADMAP.md](../../PQC_ROADMAP.md) for post-quantum certificates. To stop forwarding, empty `syslog_remote_host` and run the playbook.
+Set `syslog_remote_host` and `syslog_remote_port` ([features.yml](../../group_vars/all/features.yml#L384 "§doc logging.remote-setting")), put the collector's CA certificate in `vault_syslog_ca_cert` ([vault/secrets.yml](../../vault/secrets.yml.example#L101 "§doc logging.vault")), and run the playbook. For a collector that authenticates clients, also set `syslog_mtls_enabled: true` and the client certificate and key. Use ECDSA-384 or stronger certificates with short lifetimes; see [PQC_ROADMAP.md](../../PQC_ROADMAP.md) for post-quantum certificates. To stop forwarding, empty `syslog_remote_host` and run the playbook.
 
 ### When something goes wrong
 
@@ -161,7 +161,7 @@ Set `syslog_remote_host` and `syslog_remote_port` ([features.yml](../../group_va
 
 ## Where it lives in the code
 
-- **Settings you change:** [the remote collector](../../group_vars/all/features.yml#L384 "§doc logging.remote-setting") (`features.yml`), [rotation and the queue](../../group_vars/all/advanced.yml#L897 "§doc logging.settings") (`advanced.yml`), [the certificates](../../vault/secrets.yml.example#L100 "§doc logging.vault") (`vault/secrets.yml`).
+- **Settings you change:** [the remote collector](../../group_vars/all/features.yml#L384 "§doc logging.remote-setting") (`features.yml`), [rotation and the queue](../../group_vars/all/advanced.yml#L899 "§doc logging.settings") (`advanced.yml`), [the certificates](../../vault/secrets.yml.example#L101 "§doc logging.vault") (`vault/secrets.yml`).
 - **syslog-ng**, `templates/syslog-ng.conf.j2`: [the system log](templates/syslog-ng.conf.j2#L65 "§doc logging.source-system") · [fail2ban's ban log](templates/syslog-ng.conf.j2#L120 "§doc logging.source-fail2ban") · [the three files](templates/syslog-ng.conf.j2#L172 "§doc logging.files"); the remote copy, `templates/syslog-ng-remote.conf.j2`: [TLS and the disk queue](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") · [what is forwarded](templates/syslog-ng-remote.conf.j2#L102 "§doc logging.remote-filter")
 - **The tasks:** [syslog-ng replaces rsyslog](tasks/syslog_ng.yml#L18 "§doc logging.syslog-ng") · [checked before a restart](tasks/main.yml#L65 "§doc logging.check") · [one stanza per log](tasks/logrotate.yml#L2 "§doc logging.logrotate") · [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate") · [logs this playbook creates](tasks/logrotate.yml#L46 "§doc logging.security-logrotate") · [remote forwarding](tasks/remote_syslog.yml#L26 "§doc logging.remote") · [egress block alerts](tasks/egress_alert.yml#L2 "§doc logging.egress-alert")
 - **The end-of-run logrotate check**, [playbook.yml](../../playbook.yml#L1427 "§doc logging.logrotate-check"); **per distribution**, the file names: `vars/Debian.yml`, `vars/RedHat.yml`, `vars/Suse.yml`.

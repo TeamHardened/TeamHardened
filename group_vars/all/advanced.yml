@@ -33,6 +33,7 @@ allow_unsupported_distro: false
 # (protonmail_bridge_version).
 protonmail_bridge_port: 1025
 
+# §doc mail.settings — Mail relay settings
 # =============================================================================
 # Mail relay (Postfix null client) — see roles/mail_relay/README.md
 # =============================================================================
@@ -714,6 +715,7 @@ helm_version: "3.21.4"
 helm_checksum_amd64: "61f88ab166748cb19604d7884cb100ae9ccb13804ddeb98e08af167eacbb6a14"
 helm_checksum_arm64: "b54c04b4e0b2540bbdc08c17a121dab70e9a2ed0de5705528fec68a5fd3b85a7"
 
+# §doc mail.bridge-pins — Bridge version pins
 # Proton Mail Bridge (only with alert_smtp_provider: protonmail; amd64 only).
 # Proton publishes GPG signatures, not checksum files. These are the sha256sum
 # of the v3.27.0 packages downloaded 2026-10-04 after verifying their

@@ -1,6 +1,7 @@
 # /etc/postfix/sender_rewrite.regexp — rewrite local senders to from_email
 # Managed by Ansible (mail_relay role). Used as sender_canonical_maps.
 #
+{# §doc mail.sender-map — Local senders rewritten #}
 # Mail from root, cron or any script that does not set its own From: header
 # would leave as <user>@{{ server_hostname }} . Mail providers reject a sender
 # that is not your authenticated account or a verified alias, and receivers

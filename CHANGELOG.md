@@ -48,3 +48,8 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 - **auditd rotates its own log.** The logrotate stanza for `/var/log/audit/audit.log` in `/etc/logrotate.d/security` is removed, because two rotators of one file lose history. Old archives (`audit.log.N.gz`) are left in place as evidence; delete them by hand once you no longer need them.
 - **UFW owns container traffic on Docker hosts.** Published ports are opened by route rules in Docker's `DOCKER-USER` chain. Services that fought UFW over the rules are removed: `iptables-persistent`/`netfilter-persistent` (Debian, Ubuntu), `iptables-nft-services` (Rocky, AlmaLinux) and a custom `iptables-restore.service` (openSUSE).
+
+## 2026-10-05
+
+- **Postfix replaces nullmailer for alert email** (role `mail_relay`). nullmailer is not packaged for Rocky/AlmaLinux 10 or openSUSE Leap 16, so those hosts sent no alerts at all. The role removes nullmailer and its configuration where it finds them. Alert scripts now pipe complete messages to `sendmail -t -i` instead of `mail -a "From: …"`, whose `-a` attaches a file on RHEL-family hosts and made their alerts vanish.
+- **The Proton Mail Bridge RPM is installed with GPG checks on**, after its signature is verified against Proton's pinned key. Earlier versions installed it with GPG checks disabled.

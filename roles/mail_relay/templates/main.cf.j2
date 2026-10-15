@@ -16,6 +16,7 @@
 # insecure legacy behaviour alive for old configurations.
 compatibility_level = 3.6
 
+{# §doc mail.identity — Identity #}
 # =============================================================================
 # Identity
 # =============================================================================
@@ -27,6 +28,7 @@ myhostname = {{ server_hostname }}
 mydomain = {{ server_hostname.split('.', 1)[1] if '.' in server_hostname else 'localdomain' }}
 myorigin = $myhostname
 
+{# §doc mail.no-listener — No listener #}
 # =============================================================================
 # No listener: mail enters ONLY through the local sendmail command
 # =============================================================================
@@ -44,6 +46,7 @@ inet_interfaces = loopback-only
 # cycle on an AAAA address it cannot reach.
 inet_protocols = {{ 'all' if (ansible_facts.default_ipv6 | default({}) | length > 0) else 'ipv4' }}
 
+{# §doc mail.no-local — No local delivery #}
 # =============================================================================
 # No local delivery
 # =============================================================================
@@ -68,6 +71,7 @@ alias_database =
 # no local mail, so turn it off.
 biff = no
 
+{# §doc mail.rewrite — Address rewriting #}
 # =============================================================================
 # Address rewriting
 # =============================================================================
@@ -87,6 +91,7 @@ virtual_alias_maps = regexp:/etc/postfix/recipient_rewrite.regexp
 # both and the alert would be rejected or land in spam.
 sender_canonical_maps = regexp:/etc/postfix/sender_rewrite.regexp
 
+{# §doc mail.relay — The relay #}
 # =============================================================================
 # Relay
 # =============================================================================
@@ -101,6 +106,7 @@ relayhost = {{ mail_relay_nexthop }}
 # supports hash; Rocky/AlmaLinux 10 and openSUSE Leap 16 support only lmdb.)
 default_database_type = {{ mail_relay_map_type }}
 
+{# §doc mail.tls — TLS to the relay #}
 # =============================================================================
 # TLS to the relay
 # =============================================================================
@@ -152,6 +158,7 @@ smtp_tls_mandatory_protocols = >=TLSv1.2
 # `journalctl -u postfix*` shows whether the relay hop was really verified.
 smtp_tls_loglevel = 1
 
+{# §doc mail.sasl — Authentication to the relay #}
 # =============================================================================
 # SASL authentication to the relay
 # =============================================================================
@@ -169,6 +176,7 @@ smtp_sasl_password_maps = {{ mail_relay_map_type }}:/etc/postfix/sasl_passwd
 smtp_sasl_security_options = noanonymous
 smtp_sasl_tls_security_options = noanonymous
 
+{# §doc mail.queue — Queue lifetime and bounces #}
 # =============================================================================
 # Queue lifetime and bounces
 # =============================================================================

@@ -1,4 +1,5 @@
 ---
+# §doc mail.bridge — Proton Mail Bridge
 # =============================================================================
 # Install Proton Mail Bridge natively on the host.
 #
@@ -93,6 +94,7 @@
 
 # noqa var-naming[no-role-prefix]: base_gh_* are the shared task file's own
 # parameters (roles/base/tasks/github_release.yml), not this role's variables.
+# §doc mail.bridge-version — Which Bridge version
 - name: Choose the Proton Mail Bridge version to install # noqa: var-naming[no-role-prefix]
   ansible.builtin.import_role:
     name: base
@@ -182,6 +184,7 @@
   # `gpg --show-keys` parses the file without importing it anywhere; the
   # "fpr" line after each "pub" line is that primary key's fingerprint.
 
+# §doc mail.bridge-key — Proton's key, checked against a pinned fingerprint
 - name: Verify Proton signing key matches the pinned fingerprint
   ansible.builtin.assert:
     that:
@@ -230,6 +233,7 @@
     label: "{{ item.name }}"
   when: base_gh_needs_install | bool
 
+# §doc mail.bridge-signature — The package signature
 - name: Verify Proton Mail Bridge package signature
   ansible.builtin.command:
     argv:

@@ -131,6 +131,7 @@ admin_users: # ← CHANGE THIS
 #   email: "former-admin@example.com"
 #   ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... former@workstation"
 
+# §doc mail.provider-setting — Provider and sender
 # -----------------------------------------------------------------------------
 # Security alert email
 #

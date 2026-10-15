@@ -117,6 +117,7 @@ mail_relay_bridge_gpg_url: https://proton.me/download/bridge/bridge_pubkey.gpg
 #            bridge_pubkey.gpg.sig). Signatures on the v3.27.0 .deb and .rpm
 #            verified against it.
 #   checked: 2026-10-04
+# §doc mail.bridge-fingerprint — Proton's key fingerprint
 mail_relay_bridge_gpg_fingerprints:
   - D51E64D3E63EDC3EEF7864CEE2C75D68E6234B07
 
