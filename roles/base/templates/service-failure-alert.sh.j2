@@ -1,0 +1,29 @@
+#!/bin/bash
+# Managed by Ansible — do not edit manually.
+# Role: base | Template: service-failure-alert.sh.j2
+# Deployed to: /usr/local/sbin/service-failure-alert
+#
+{# §doc base.failure-alert — Alerts when the alert path itself fails #}
+# Raises an alert, mailed directly (host-alert --direct), that a service
+# failed. Started by service-failure-alert@<unit>.service, which a unit
+# that alerting depends on names in OnFailure= (syslog-ng: logging role).
+#
+# Why directly: when syslog-ng has failed, an alert that went through it
+# would never be collected, and nobody would hear that nothing is being
+# heard. systemd starts this only once the unit has failed for good (after
+# any automatic restarts gave up).
+#
+#   service-failure-alert <unit>
+
+set -uo pipefail
+
+unit=${1:?usage: service-failure-alert <unit>}
+case "$unit" in *[!A-Za-z0-9@._:-]*) echo "bad unit name" >&2; exit 2 ;; esac
+host={{ server_hostname | quote }}
+
+{
+    printf '%s failed on %s and systemd has stopped restarting it.\n' "$unit" "$host"
+    printf 'Investigate: systemctl status %s; journalctl -u %s\n\n' "$unit" "$unit"
+    journalctl -u "$unit" -n 30 --no-pager 2>&1
+} | host-alert --direct --tag service-failure --severity crit \
+        --subject "$unit FAILED on $host"

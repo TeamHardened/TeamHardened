@@ -81,6 +81,15 @@ alert_report_max_lines: 200
 # files, which should not sit in plain text in a mailbox.
 alert_report_keep_days: 90
 
+# Disk space alert (disk-space-alert.timer, every 15 minutes), mailed
+# directly because a full disk stops logging and mail: an alert when a file
+# system holding one of alert_disk_paths passes the threshold (blocks or
+# inodes, in percent), a reminder every alert_disk_repeat_hours, a notice
+# when it is back below.
+alert_disk_threshold_percent: 90
+alert_disk_repeat_hours: 24
+alert_disk_paths: [/, /var/lib, /var/log, /var/log/audit, /var/spool]
+
 # Most alert emails sent in one hour. A runaway script, or an intruder
 # trying to bury one alert under thousands, would otherwise flood the inboxes
 # and the provider's sending limit. Alerts over the cap are not mailed but

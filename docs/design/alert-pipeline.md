@@ -1,6 +1,6 @@
 # Design: one alert pipeline through syslog-ng
 
-Status: **decided** (2026-10-15), phases 1–3 built. Delete this note once the work is done and the role READMEs describe the result.
+Status: **decided** (2026-10-15), phases 1–4 built. Delete this note once the work is done and the role READMEs describe the result.
 
 ## Goal
 
@@ -78,6 +78,6 @@ Daily digests whose only job was to summarise syslog lines (fail2ban, Suricata, 
 1. `host-alert` helper (base) and the `local3` forwarding (logging) (done).
 2. Alert collection and the mailer service in the logging role (done, see §2).
 3. Convert the senders (done). Tools that write their own email (logwatch, dnf-automatic) point their mailer at `host-alert --message`; unattended-upgrades, which cannot, has its mail off and a report step after each run. Scripts raising chat-worthy alerts no longer log a separate `daemon` line; the webhook matches the alert header on `local3`. Tests use `HOST_ALERT_DRY_RUN=1`.
-4. Direct mail (A3): disk check timer, syslog-ng `OnFailure`.
+4. Direct mail (A3) (done): `disk-space-alert.timer` (blocks and inodes, alert, daily reminder, recovery notice) and `service-failure-alert@` named in syslog-ng's `OnFailure=`. auditd keeps its built-in `email` action: an `exec` script would run in auditd's SELinux domain, untested here.
 5. Collector opt-in (A1): `alert_email_source`, the collector example, pinned image.
 6. CI check: no `sendmail` outside the allowed places. READMEs (mail_relay, logging, webhook, alert diagram) and CHANGELOG.

@@ -41,6 +41,9 @@
     # Small, so verify.yml can check that a longer report is cut.
     alert_report_max_lines: 5
     alert_report_keep_days: 90
+    alert_disk_threshold_percent: 90
+    alert_disk_repeat_hours: 24
+    alert_disk_paths: [/, /var/log, /var/spool]
     # No logging role here, so host-alert mails directly (ALERT_MAIL=direct).
     # The webhook scenario covers mail through syslog-ng.
     logging_enabled: false

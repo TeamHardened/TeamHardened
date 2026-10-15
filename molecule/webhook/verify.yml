@@ -25,6 +25,9 @@
 # nothing lost while the mailer is stopped, when its log is rotated, or
 # while sendmail refuses mail (it is retried); and
 # the hourly cap holding back alerts over it while they stay in the log.
+# A third play checks the alerts mailed directly: the disk space check (one
+# alert per file system, no repeat within the reminder interval, a recovery
+# notice) and the alert for a failed syslog-ng.
 # =============================================================================
 
 - name: Verify — webhook alert routing
@@ -410,6 +413,90 @@
     - name: Clean up the test alert logs
       ansible.builtin.shell: |
         rm -f /var/log/host-alerts.log.1 {{ sent }}/*.eml
+      changed_when: false
+
+- name: Verify — alerts mailed directly (disk space, a failed syslog-ng)
+  hosts: all
+  become: true
+  vars:
+    sent: /var/spool/postfix/molecule-sent
+  tasks:
+    - name: Read the disk check timer and the syslog-ng failure hook
+      ansible.builtin.shell: |
+        systemctl is-enabled disk-space-alert.timer
+        systemctl is-active disk-space-alert.timer
+        systemctl show syslog-ng.service -p OnFailure --value
+      register: hooks
+      changed_when: false
+
+    - name: Assert the timer runs and syslog-ng names its failure alert
+      ansible.builtin.assert:
+        that:
+          - hooks.stdout_lines[0] == 'enabled'
+          - hooks.stdout_lines[1] == 'active'
+          - "'service-failure-alert@syslog-ng.service.service' in hooks.stdout"
+        fail_msg: "{{ hooks.stdout_lines }}"
+
+    # Threshold 1 %: every checked file system is "full". Run twice: the
+    # second run is within the reminder interval and must send nothing.
+    # Then threshold 100 %: each one is back below and gets one notice.
+    - name: Run the disk check with a threshold every disk exceeds, twice, then recover
+      ansible.builtin.shell: |
+        rm -rf /var/lib/host-alert/disk {{ sent }}/*.eml
+        /usr/local/sbin/disk-space-alert 1
+        echo "first: $(grep -l '^Subject: .*Disk .* full on' {{ sent }}/*.eml 2>/dev/null | wc -l)"
+        /usr/local/sbin/disk-space-alert 1
+        echo "second: $(grep -l '^Subject: .*Disk .* full on' {{ sent }}/*.eml 2>/dev/null | wc -l)"
+        /usr/local/sbin/disk-space-alert 100
+        echo "recovered: $(grep -l '^Subject: .*back below 100%' {{ sent }}/*.eml 2>/dev/null | wc -l)"
+      register: disk
+      changed_when: false
+
+    # syslog-ng reads the journal a moment after host-alert logs: wait for
+    # the alerts to reach the alert log.
+    - name: Count the disk alerts in the alert log
+      ansible.builtin.command: >-
+        grep -c 'disk-space\[crit\]: ALERT id=.* mailed=yes' /var/log/host-alerts.log
+      register: disk_logged
+      changed_when: false
+      failed_when: false
+      retries: 10
+      delay: 2
+      until: >-
+        disk_logged.stdout | int >= (disk.stdout_lines[0] | regex_replace('^\\w+: ', '') | int)
+
+    - name: Assert one alert per file system, no repeat, one recovery each, all logged
+      vars:
+        _n: "{{ (disk.stdout_lines + ['logged: ' ~ disk_logged.stdout]) | map('regex_replace', '^\\w+: ', '') | map('int') | list }}"
+      ansible.builtin.assert:
+        that:
+          - _n[0] >= 1
+          - _n[1] == _n[0]
+          - _n[2] == _n[0]
+          - _n[3] >= _n[0]
+        fail_msg: >-
+          Expected one direct email per file system over the threshold, none
+          more on the second run, one recovery notice each, and every alert
+          also in /var/log/host-alerts.log marked mailed=yes. Got:
+          {{ disk.stdout_lines }}, logged: {{ disk_logged.stdout }}
+
+    - name: Run the failure alert as systemd would for a failed syslog-ng
+      ansible.builtin.shell: |
+        rm -f {{ sent }}/*.eml
+        systemctl start service-failure-alert@syslog-ng.service.service
+        grep -l '^Subject: \[MOLECULE\] syslog-ng.service FAILED on ' {{ sent }}/*.eml | wc -l
+      register: failure_mail
+      changed_when: false
+
+    - name: Assert the failure was mailed directly
+      ansible.builtin.assert:
+        that: failure_mail.stdout | int == 1
+        fail_msg: >-
+          service-failure-alert@syslog-ng.service must mail directly (it
+          cannot rely on syslog-ng): {{ failure_mail.stdout }} email(s).
+
+    - name: Clean up the test state
+      ansible.builtin.shell: rm -rf /var/lib/host-alert/disk {{ sent }}/*.eml
       changed_when: false
 
 - name: Verify — an unknown alert_level stops the webhook role

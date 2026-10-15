@@ -112,6 +112,27 @@
     validate: syslog-ng --check-startup --control=/run/syslog-ng-check.ctl --cfgfile=%s
   notify: Restart syslog-ng
 
+# When syslog-ng fails for good, no alert that goes through it is collected
+# or emailed: service-failure-alert@ (base role) mails that directly.
+- name: Create the syslog-ng drop-in directory
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ logging_syslog_ng_service }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Alert directly when syslog-ng fails
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ logging_syslog_ng_service }}.service.d/failure-alert.conf"
+    content: |
+      # Managed by Ansible (logging role)
+      [Unit]
+      OnFailure=service-failure-alert@%n.service
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Enable and start syslog-ng
   ansible.builtin.systemd:
     name: "{{ logging_syslog_ng_service }}"

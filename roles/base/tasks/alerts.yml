@@ -47,3 +47,66 @@
     owner: root
     group: root
     mode: "0755"
+
+# =============================================================================
+# Alerts mailed directly, for conditions that can stop the logging path:
+# a nearly full disk, and a failed service that alerting depends on. These
+# use host-alert --direct, so they do not wait for syslog-ng (see the scripts).
+# =============================================================================
+
+- name: Deploy the disk space and service failure alert scripts
+  ansible.builtin.template:
+    src: "{{ item }}.sh.j2"
+    dest: "/usr/local/sbin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0750"
+  loop:
+    - disk-space-alert
+    - service-failure-alert
+
+- name: Deploy the disk space and service failure alert units
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - name: disk-space-alert.service
+      content: |
+        # Managed by Ansible (base role)
+        [Unit]
+        Description=Alert when a file system alerting depends on is nearly full
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/disk-space-alert
+    - name: disk-space-alert.timer
+      content: |
+        # Managed by Ansible (base role)
+        [Unit]
+        Description=Check disk space every 15 minutes
+        [Timer]
+        OnBootSec=5min
+        OnUnitActiveSec=15min
+        [Install]
+        WantedBy=timers.target
+    # Named in OnFailure= by the units alerting depends on (syslog-ng:
+    # logging role); %i is the failed unit.
+    - name: service-failure-alert@.service
+      content: |
+        # Managed by Ansible (base role)
+        [Unit]
+        Description=Alert that %i failed
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/service-failure-alert %i
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Enable the disk space check
+  ansible.builtin.systemd:
+    name: disk-space-alert.timer
+    state: started
+    enabled: true
+    daemon_reload: true

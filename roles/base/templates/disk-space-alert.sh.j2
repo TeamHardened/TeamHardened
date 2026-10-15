@@ -1,0 +1,76 @@
+#!/bin/bash
+# Managed by Ansible — do not edit manually.
+# Role: base | Template: disk-space-alert.sh.j2
+# Deployed to: /usr/local/sbin/disk-space-alert
+#
+{# §doc base.disk-alert — Disk space alerts #}
+# Warns when a file system that logging, alerting or auditing depends on is
+# nearly full: {{ alert_disk_paths | join(', ') }}.
+# Run every 15 minutes by disk-space-alert.timer.
+#
+# Why its own check, mailed directly (host-alert --direct): a full /var
+# stops what every other alert relies on. syslog-ng cannot write its files
+# or its disk buffer, auditd suspends auditing, and Postfix stops queueing
+# mail. This alert must not wait for that path, so host-alert hands it to
+# sendmail at once (and still logs it). The threshold leaves room for that
+# mail to be queued: Postfix refuses new mail only when the disk is almost
+# completely full.
+#
+# Blocks and inodes are both checked: a disk can also "fill up" with
+# millions of small files while showing free space.
+#
+# Once per file system: an alert when it passes the threshold, a reminder
+# every {{ alert_disk_repeat_hours }} hours while it stays there, and a notice when it is
+# back below. Paths on the same file system are reported once.
+#
+#   disk-space-alert [threshold-percent]   (default {{ alert_disk_threshold_percent }})
+#
+# Testing: HOST_ALERT_DRY_RUN=1 prints the emails instead of raising them.
+
+set -uo pipefail
+
+THRESHOLD=${1:-{{ alert_disk_threshold_percent | int }}}
+REPEAT_SECONDS=$(( {{ alert_disk_repeat_hours | int }} * 3600 ))
+STATE_DIR=/var/lib/host-alert/disk
+HOST_FQDN={{ server_hostname | quote }}
+PATHS=({% for p in alert_disk_paths %}{{ p | quote }} {% endfor %})
+
+case "$THRESHOLD" in ''|*[!0-9]*) echo "usage: $0 [threshold-percent]" >&2; exit 2 ;; esac
+mkdir -p "$STATE_DIR" 2>/dev/null
+
+declare -A seen
+for path in "${PATHS[@]}"; do
+    [ -e "$path" ] || continue
+    # df -P: one line per file system, in a fixed format. Field 5 is the use
+    # in percent, field 6 the mount point.
+    read -r mount blocks < <(df -P -- "$path" | awk 'NR == 2 { sub("%", "", $5); print $6, $5 }')
+    read -r inodes < <(df -P -i -- "$path" | awk 'NR == 2 { sub("%", "", $5); print ($5 == "-" ? 0 : $5) }')
+    [ -n "${mount:-}" ] || continue
+    [ -z "${seen[$mount]:-}" ] || continue
+    seen[$mount]=1
+    used=$(( blocks > inodes ? blocks : inodes ))
+    state="$STATE_DIR/$(printf '%s' "$mount" | tr '/' '_')"
+
+    if [ "$used" -ge "$THRESHOLD" ]; then
+        if [ -e "$state" ] && [ $(( $(date +%s) - $(stat -c %Y "$state") )) -lt "$REPEAT_SECONDS" ]; then
+            continue
+        fi
+        {
+            printf '%s is %d%% full on %s (blocks %d%%, inodes %d%%; alert at %d%%).\n' \
+                "$mount" "$used" "$HOST_FQDN" "$blocks" "$inodes" "$THRESHOLD"
+            printf 'Logging, auditing and mail stop when it is full. Free space now.\n'
+            printf '\n'
+            df -h -- "$mount"
+            df -h -i -- "$mount"
+            printf '\nLargest directories: sudo du -xh --max-depth=2 %s | sort -h | tail\n' "$mount"
+        } | host-alert --direct --tag disk-space --severity crit \
+                --subject "Disk $mount ${used}% full on $HOST_FQDN" \
+            && touch "$state"
+    elif [ -e "$state" ]; then
+        printf '%s is back below %d%% on %s (now %d%%).\n' "$mount" "$THRESHOLD" "$HOST_FQDN" "$used" |
+            host-alert --direct --tag disk-space --severity notice \
+                --subject "Disk $mount back below ${THRESHOLD}% on $HOST_FQDN" \
+            && rm -f "$state"
+    fi
+done
+exit 0
