@@ -1,0 +1,19 @@
+# Managed by Ansible — do not edit manually.
+# Role: base | Template: host-alert.conf.j2
+# Read by /usr/local/sbin/host-alert (sourced as shell: KEY=value lines only).
+
+# direct: host-alert hands each alert to sendmail itself, as well as logging
+# it.
+ALERT_MAIL=direct
+
+ALERT_FROM={{ from_email | quote }}
+ALERT_SUBJECT_PREFIX={{ alert_email_subject_prefix | default('') | quote }}
+
+# The two recipient lists "--to security" and "--to ops" stand for, derived
+# from admin_users[].alert_level in the playbook's pre_tasks. An empty list
+# falls back to root, which the mail relay redirects to the security list.
+ALERT_TO_SECURITY={{ alert_email | default('') | quote }}
+ALERT_TO_OPS={{ alert_email_ops | default('') | quote }}
+
+# Longest report logged with one alert (alert_report_max_lines).
+ALERT_MAX_LINES={{ alert_report_max_lines | int }}

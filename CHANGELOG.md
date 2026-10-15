@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-10-15
+
+- **Alerts get one way in: `host-alert`.** The base role installs `/usr/local/sbin/host-alert`, which records an alert and its report in syslog (facility `local3`, reserved for alerts) and mails it. The remote collector now receives `local3`, so every alert raised this way is kept off the host as well. Alert scripts move to it in the following changes.
+
 ## 2026-10-14
 
 - **Blocked outgoing connections from Podman projects and the WAF are reported.** Their egress rules always run, but the egress digest and the webhook matched only `[UFW BLOCK]` and `[UFW DOCKER EGRESS BLOCK]`, so a project's blocked call-out was logged by the kernel and nobody was told. Both now match every `[UFW … EGRESS BLOCK]` line, and the egress block log and its daily digest are deployed on Podman hosts and with the WAF, not only with `egress_filtering_enabled`. The filters' text match was also a regular expression by accident (`"[UFW BLOCK]"` is a character class); it is now an explicit one.

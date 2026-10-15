@@ -1,0 +1,26 @@
+---
+# =============================================================================
+# host-alert — the one way alert scripts raise an alert
+#
+# Installed by the base role because it runs first: every later role's
+# scripts can rely on it. See templates/host-alert.j2 for how an alert is
+# logged and mailed.
+# =============================================================================
+
+- name: Deploy the host-alert configuration
+  ansible.builtin.template:
+    src: host-alert.conf.j2
+    dest: /etc/host-alert.conf
+    owner: root
+    group: root
+    # Sourced by a root script: only root may change it. Readable by all,
+    # since it holds nothing secret (the recipient lists and sender).
+    mode: "0644"
+
+- name: Deploy the host-alert helper
+  ansible.builtin.template:
+    src: host-alert.j2
+    dest: /usr/local/sbin/host-alert
+    owner: root
+    group: root
+    mode: "0755"

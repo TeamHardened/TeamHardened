@@ -20,6 +20,9 @@
 #      rewritten to from_email
 #   6. The queue drains (nothing stuck)
 #   7. nullmailer is not installed
+#   8. host-alert records an alert in syslog (facility local3, the report
+#      cut at alert_report_max_lines) and mails it in full; a newline in the
+#      subject cannot add a header, and a malformed --to is refused
 # =============================================================================
 
 - name: Verify — mail_relay null-client assertions
@@ -244,3 +247,101 @@
         fail_msg: >-
           nullmailer is still installed. Two MTAs fight over /usr/sbin/sendmail,
           and /etc/nullmailer/remotes would keep a second copy of the SMTP password.
+
+    # -------------------------------------------------------------------------
+    # 8. host-alert: logged, mailed, and not injectable
+    # -------------------------------------------------------------------------
+
+    - name: Raise an alert with a seven-line report
+      ansible.builtin.shell: |
+        set -o pipefail
+        printf 'line %s\n' 1 2 3 4 5 6 7 |
+          /usr/local/sbin/host-alert --tag molecule-alert --severity crit \
+            --subject '{{ marker }}-alert' --report /var/log/molecule-report.log
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Read the alert back from the journal (facility local3 is 19)
+      ansible.builtin.command: >-
+        journalctl -t molecule-alert SYSLOG_FACILITY=19 PRIORITY=2 -o cat --no-pager
+      register: alert_journal
+      changed_when: false
+      retries: 10
+      delay: 1
+      until: alert_journal.stdout is search('ALERT-END')
+
+    - name: Assert the alert was logged with its report, cut at five lines
+      vars:
+        _lines: "{{ alert_journal.stdout_lines | select('search', marker ~ '-alert|^id=|^ALERT-END') | list }}"
+      ansible.builtin.assert:
+        that:
+          - _lines | select('match', '^ALERT id=\\S+ to=security subject=\"' ~ marker ~ '-alert\"$') | list | length == 1
+          - _lines | select('match', '^id=\\S+ \\| line [1-5]$') | list | length == 5
+          - _lines | select('search', 'line [67]$') | list | length == 0
+          - _lines | select('search', '2 more line\\(s\\) in /var/log/molecule-report.log') | list | length == 1
+          - _lines | select('match', '^ALERT-END id=\\S+ lines=7$') | list | length == 1
+        fail_msg: >-
+          host-alert should log a header, the first five report lines
+          (alert_report_max_lines), a note of the two left out, and a
+          trailer, all on facility local3 at severity crit. The journal has:
+          {{ alert_journal.stdout_lines }}
+
+    - name: Try to add a header through the subject
+      ansible.builtin.shell: |
+        /usr/local/sbin/host-alert --tag molecule-alert \
+          --subject $'{{ marker }}-inject\nBcc: intruder@example.test' </dev/null
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Try a recipient list with a newline in it
+      ansible.builtin.shell: |
+        /usr/local/sbin/host-alert --tag molecule-alert --subject x \
+          --to $'ops1@molecule.test\nBcc: intruder@example.test' </dev/null
+      args:
+        executable: /bin/bash
+      register: bad_to
+      changed_when: false
+      failed_when: bad_to.rc != 2
+
+    - name: Wait for both alerts to reach the test provider
+      ansible.builtin.command: >-
+        python3 -c "import glob, json;
+        print(json.dumps([json.load(open(f)) for f in glob.glob('/var/lib/mail-sink/*.json')]))"
+      register: sink_alerts
+      delegate_to: mail-sink
+      changed_when: false
+      retries: 30
+      delay: 2
+      until: >-
+        (sink_alerts.stdout | from_json | selectattr('data', 'search', marker ~ '-alert') | list | length > 0)
+        and (sink_alerts.stdout | from_json | selectattr('data', 'search', marker ~ '-inject') | list | length > 0)
+
+    - name: Assert the alert was mailed in full to the security list
+      vars:
+        _msg: "{{ sink_alerts.stdout | from_json | selectattr('data', 'search', marker ~ '-alert') | first }}"
+      ansible.builtin.assert:
+        that:
+          - _msg.rcpt_tos | sort == alert_recipients | sort
+          - "_msg.data is search('(?m)^Subject: \\[MOLECULE\\] ' ~ marker ~ '-alert\\r?$')"
+          - "_msg.data is search('(?m)^X-Host-Alert-Id: ')"
+          - "_msg.data is search('(?m)^line 7\\r?$')"
+        fail_msg: >-
+          The emailed alert should go to {{ alert_recipients }} with the
+          subject prefix and carry the whole report (line 7 included; only
+          the log copy is cut). It arrived as: recipients={{ _msg.rcpt_tos }},
+          message: {{ _msg.data }}
+
+    - name: Assert a newline in the subject added no recipient
+      vars:
+        _msg: "{{ sink_alerts.stdout | from_json | selectattr('data', 'search', marker ~ '-inject') | first }}"
+      ansible.builtin.assert:
+        that:
+          - "'intruder@example.test' not in _msg.rcpt_tos"
+          - "_msg.data is not search('(?m)^Bcc:')"
+        fail_msg: >-
+          A subject with an embedded newline added a header: the alert went
+          to {{ _msg.rcpt_tos }}. host-alert must strip control characters
+          from the subject, or any text an alert script copies into it (a
+          file name, a log line) could send the alert elsewhere.

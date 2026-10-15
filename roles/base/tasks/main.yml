@@ -82,6 +82,11 @@
   when: sysctl_hardening | bool
   tags: sysctl
 
+# Before anything that raises alerts: every alert script calls host-alert.
+- name: Install the alert helper
+  ansible.builtin.include_tasks: alerts.yml
+  tags: alerts
+
 - name: Disable unused services
   ansible.builtin.include_tasks: services.yml
   tags: services

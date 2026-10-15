@@ -66,6 +66,15 @@ mail_relay_max_queue_lifetime: 7d
 mail_relay_test_email: true
 
 # =============================================================================
+# Alerts (host-alert) — see roles/base/templates/host-alert.j2
+# =============================================================================
+
+# Longest report logged with one alert, in lines. Every line is recorded in
+# syslog and forwarded to the remote collector; a longer report is cut, with
+# a note of how many lines were left out and where the full report is.
+alert_report_max_lines: 200
+
+# =============================================================================
 # Docker daemon and project tuning
 # =============================================================================
 

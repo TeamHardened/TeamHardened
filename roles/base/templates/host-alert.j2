@@ -1,0 +1,139 @@
+#!/bin/bash
+# Managed by Ansible — do not edit manually.
+# Role: base | Template: host-alert.j2
+# Deployed to: /usr/local/sbin/host-alert
+#
+{# §doc base.host-alert — One way to raise an alert #}
+# Raises an alert: records it in syslog, then has it emailed. Every alert
+# script on this host calls this instead of sendmail, so every alert, with
+# its full report, is in the logs and reaches the remote collector, even
+# when the email is lost or an intruder deletes the local copy.
+#
+#   host-alert --tag <program> --subject "<text>"
+#              [--severity crit|err|warning|notice|info]   (default warning)
+#              [--to security|ops|<address>[,<address>...]] (default security)
+#              [--report <path>] [--direct] < report
+#
+# The report on standard input (optional) is logged line by line. Each line
+# carries the alert's id, so syslog-ng (or the collector) can put the lines
+# back together into one email:
+#
+#   ALERT id=<id> to=<to> subject="<subject>"
+#   id=<id> | <report line>             (at most ALERT_MAX_LINES of them)
+#   ALERT-END id=<id> lines=<n>
+#
+# Facility local3 is reserved for these alerts: nothing else on the host
+# logs there, so a filter on it picks out exactly the alerts.
+#
+# --to names a list, not addresses, wherever it can: "security" is every
+# admin with alert_level security or all, "ops" only those with all. The
+# addresses then stay out of the logs and are looked up where the mail is
+# sent. Project notices name their project admins' addresses.
+#
+# Mail: with ALERT_MAIL=direct (/etc/host-alert.conf), or with --direct,
+# this script also hands the complete message to sendmail itself. --direct
+# is for alerts about conditions that can stop the logging path (a full
+# disk, syslog-ng failing): those must not depend on it.
+#
+# --report names the file holding the full report, mentioned when the
+# report is cut at ALERT_MAX_LINES lines.
+
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+# Defaults, overridden by the configuration file written by the base role.
+ALERT_MAIL=direct
+ALERT_FROM=root
+ALERT_SUBJECT_PREFIX=""
+ALERT_TO_SECURITY=""
+ALERT_TO_OPS=""
+ALERT_MAX_LINES=200
+# shellcheck source=/dev/null
+[ -r /etc/host-alert.conf ] && . /etc/host-alert.conf
+
+usage() {
+    echo "usage: host-alert --tag <program> --subject <text> [--severity <level>] [--to security|ops|<addresses>] [--report <path>] [--direct] < report" >&2
+    exit 2
+}
+
+tag="" subject="" severity=warning to=security report_path="" direct=no
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --tag)      [ $# -ge 2 ] || usage; tag=$2; shift 2 ;;
+        --subject)  [ $# -ge 2 ] || usage; subject=$2; shift 2 ;;
+        --severity) [ $# -ge 2 ] || usage; severity=$2; shift 2 ;;
+        --to)       [ $# -ge 2 ] || usage; to=$2; shift 2 ;;
+        --report)   [ $# -ge 2 ] || usage; report_path=$2; shift 2 ;;
+        --direct)   direct=yes; shift ;;
+        *)          usage ;;
+    esac
+done
+[ -n "$tag" ] && [ -n "$subject" ] || usage
+
+# Everything below ends up in a log line or a mail header, so each value is
+# checked or cleaned first: a newline in a header would let a report forge
+# extra headers (another recipient, say), and a stray quote would break the
+# header line the mail is rebuilt from.
+case "$severity" in
+    crit|err|warning|notice|info) ;;
+    *) echo "host-alert: unknown severity '$severity'" >&2; exit 2 ;;
+esac
+case "$tag" in
+    *[!A-Za-z0-9._-]*) echo "host-alert: tag may contain only letters, digits, '.', '_' and '-'" >&2; exit 2 ;;
+esac
+case "$to" in
+    security|ops) ;;
+    *[!A-Za-z0-9.@_%+,\ -]*) echo "host-alert: --to must be security, ops or email addresses" >&2; exit 2 ;;
+esac
+subject=$(printf '%s' "$subject" | tr -d '\000-\037\177"' | cut -c1-200)
+case "$ALERT_MAX_LINES" in ''|*[!0-9]*) ALERT_MAX_LINES=200 ;; esac
+
+# A short id that is unique enough to tell concurrent alerts apart.
+id="$(date -u +%Y%m%dT%H%M%SZ)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
+
+# The report, read once: it is logged and, for direct mail, mailed too.
+# Control characters other than tab are removed, and each line is cut at
+# 2000 characters so one runaway line cannot fill the log.
+body=""
+if [ ! -t 0 ]; then
+    body=$(tr -d '\000-\010\013-\037\177' | cut -c1-2000)
+fi
+if [ -n "$body" ]; then
+    total=$(printf '%s\n' "$body" | wc -l)
+else
+    total=0
+fi
+
+{
+    printf 'ALERT id=%s to=%s subject="%s"\n' "$id" "$to" "$subject"
+    if [ "$total" -gt 0 ]; then
+        printf '%s\n' "$body" | head -n "$ALERT_MAX_LINES" | sed "s/^/id=$id | /"
+        if [ "$total" -gt "$ALERT_MAX_LINES" ]; then
+            printf 'id=%s | ... %d more line(s)%s\n' "$id" "$((total - ALERT_MAX_LINES))" \
+                "${report_path:+ in $report_path}"
+        fi
+    fi
+    printf 'ALERT-END id=%s lines=%d\n' "$id" "$total"
+} | logger -t "$tag" -p "local3.$severity" --size 4096
+
+if [ "$ALERT_MAIL" = direct ] || [ "$direct" = yes ]; then
+    if [ ! -x /usr/sbin/sendmail ]; then
+        echo "host-alert: no /usr/sbin/sendmail (mail_relay_enabled: false?); alert $id is in the logs only" >&2
+        exit 0
+    fi
+    case "$to" in
+        security) rcpt=${ALERT_TO_SECURITY:-root} ;;
+        ops)      rcpt=${ALERT_TO_OPS:-root} ;;
+        *)        rcpt=$to ;;
+    esac
+    {
+        printf 'From: %s\n' "$ALERT_FROM"
+        printf 'To: %s\n' "$rcpt"
+        printf 'Subject: %s%s\n' "${ALERT_SUBJECT_PREFIX:+$ALERT_SUBJECT_PREFIX }" "$subject"
+        printf 'Auto-Submitted: auto-generated\n'
+        printf 'Content-Type: text/plain; charset=UTF-8\n'
+        printf 'X-Host-Alert-Id: %s\n\n' "$id"
+        [ -n "$body" ] && printf '%s\n' "$body"
+        printf '\n-- \nAlert %s from %s, also recorded in syslog (local3, tag %s).\n' "$id" "$(hostname)" "$tag"
+    } | sendmail -t -i
+fi
