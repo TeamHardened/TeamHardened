@@ -215,8 +215,9 @@
   ansible.builtin.debug:
     msg: >-
       ⚠️  WARNING: auditd_container_runtime_monitoring_enabled is false — the
-      docker.sock/containerd.sock, runtime data directory, config, and
-      management binary watches for this host's container_mode will NOT be
+      container runtime watches for this host (the Docker or containerd
+      socket, data, config and management binary, or Podman's configuration,
+      project files, helpers, ID ranges and admins' podman runs) will NOT be
       recorded. Access to that socket is root-equivalent over every
       container on the host; disabling this only removes the record of who
       used it, it does not change who has access to it. Only disable this

@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-14
 
+- ⚠️ **auditd records Podman activity.** Podman hosts had only Docker's rules, for paths that do not exist there. They now record changes to `/etc/containers`, `/etc/podman-host`, the `podman-project` helpers, `/etc/subuid`/`/etc/subgid` and the verified-image records, and every `podman` command a person runs (keys `podman-*`). The audit rules are locked until reboot, so on existing Podman hosts the new rules take effect at the next reboot after the playbook runs.
 - **Retired BunkerWeb settings warn.** `bunkerweb_auto_update_enabled`, `bunkerweb_auto_update_schedule`, `bunkerweb_log_to_volume` and `bunkerweb_cloudflared_real_ip_from` had been ignored silently since 2026-10-12; the role now names each one on every run and says what replaced it.
 - **For contributors:** Molecule's systemd test containers no longer clear the host kernel's `binfmt_misc` table, which removed WSL2's Windows interop until WSL restarted. Documentation links, anchors and diagrams are checked in CI (`ci/check-doc-links.py`).
 
