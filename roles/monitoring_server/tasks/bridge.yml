@@ -8,7 +8,8 @@
 # unaudited outbound mail path. Instead Alertmanager posts each
 # notification to this bridge, which
 #   (a) queues ONE email per notification; monitoring-alert-mail.service
-#       pipes it to `sendmail -t -i` with alert_email_subject_prefix;
+#       raises it with host-alert (base role), which records it in syslog
+#       and has it emailed to the security list;
 #   (b) logs one syslog line per alert (`logger -t monitoring-alert`) at a
 #       severity mapped from the alert's severity label, which the webhook
 #       role's syslog-ng drop-in forwards to the webhook targets — with the
@@ -72,22 +73,14 @@
     group: root
     mode: "0755"
 
-# Sender, recipient and subject prefix of the alert emails. Written by
-# Ansible, read by the mail service — the bridge (which faces the network)
-# never chooses an address. JSON, so no value needs shell or unit quoting.
-- name: Write the alert email settings
-  ansible.builtin.copy:
-    content: "{{ _monitoring_alert_mail_cfg | to_nice_json }}\n"
-    dest: "{{ monitoring_server_bridge_config_dir }}/mail.json"
-    owner: root
-    group: root
-    mode: "0644"
-  vars:
-    _monitoring_alert_mail_cfg:
-      from: "{{ from_email }}"
-      to: "{{ alert_email }}"
-      subject_prefix: "{{ alert_email_subject_prefix }}"
-      domain: "{{ server_hostname }}"
+# The sender, recipients and subject prefix come from host-alert's own
+# configuration (/etc/host-alert.conf, base role): the bridge, which faces
+# the network, never chooses an address. The settings file the mail service
+# once read is no longer used.
+- name: Remove the old alert email settings
+  ansible.builtin.file:
+    path: "{{ monitoring_server_bridge_config_dir }}/mail.json"
+    state: absent
 
 - name: Install the alert bridge systemd units
   ansible.builtin.template:

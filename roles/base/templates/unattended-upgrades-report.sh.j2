@@ -1,0 +1,53 @@
+#!/bin/bash
+# Managed by Ansible — do not edit manually.
+# Role: base | Template: unattended-upgrades-report.sh.j2
+# Deployed to: /usr/local/sbin/unattended-upgrades-report
+#
+# Reports what the last unattended-upgrades run did, as an alert (host-alert,
+# base role): recorded in syslog, then emailed and forwarded off-host.
+#
+# Why not unattended-upgrades' own email? It always hands its report to
+# /usr/sbin/sendmail itself, past syslog, so its report would be the one
+# alert on this host that the logs and the remote collector never see. Its
+# mail is therefore off (Unattended-Upgrade::Mail ""), and this script runs
+# after every apt-daily-upgrade.service run (ExecStopPost=, so after a failed
+# run too) and raises the same report: only when packages were upgraded or
+# something went wrong, like MailReport "on-change".
+#
+# Testing: HOST_ALERT_DRY_RUN=1 prints the email instead of raising it.
+
+set -euo pipefail
+
+LOG=/var/log/unattended-upgrades/unattended-upgrades.log
+HOST_FQDN={{ server_hostname | quote }}
+# unattended_upgrades_email, or the "ops" list when it is empty.
+ALERT_TO={{ ((unattended_upgrades_email | default('') | replace(' ', '')) or 'ops') | quote }}
+
+[[ -r $LOG ]] || exit 0
+
+# The lines of this run: unattended-upgrades starts each line with its date
+# and time ("2026-10-15 06:25:01,123 INFO ..."), which sort as text, so
+# everything at or after the service's start belongs to this run.
+start=$(systemctl show apt-daily-upgrade.service -p ExecMainStartTimestamp --value)
+[[ -n $start && $start != n/a ]] || exit 0
+since=$(date -d "$start" '+%Y-%m-%d %H:%M:%S')
+run=$(awk -v since="$since" 'substr($0, 1, 19) >= since' "$LOG")
+[[ -n $run ]] || exit 0
+
+if grep -q ' ERROR ' <<< "$run"; then
+    severity=err
+    subject="unattended-upgrades: errors on $HOST_FQDN"
+elif grep -qE 'Packages that will be upgraded: [^ ]' <<< "$run"; then
+    severity=notice
+    subject="unattended-upgrades: packages upgraded on $HOST_FQDN"
+else
+    exit 0
+fi
+
+{
+    printf 'unattended-upgrades on %s, run started %s (%s).\n\n' "$HOST_FQDN" "$since" \
+        "${SERVICE_RESULT:-result unknown}"
+    printf 'Full log: %s  •  dpkg changes: /var/log/dpkg.log\n\n' "$LOG"
+    printf '%s\n' "$run"
+} | host-alert --tag unattended-upgrades --severity "$severity" --to "$ALERT_TO" \
+    --report "$LOG" --subject "$subject"

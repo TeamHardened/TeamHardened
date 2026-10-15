@@ -2,12 +2,14 @@
 # /usr/local/sbin/notify-project-admins.sh
 # Managed by Ansible (users role) — do not edit manually.
 #
-# Sends an email to the project-admins assigned to a docker project.
+# Raises an alert (host-alert, base role) addressed to the project-admins
+# assigned to a docker project: recorded in syslog, then emailed to them.
 # Reads /etc/project-admins.json (rendered by the users role) to resolve
 # project name → email addresses.
 #
-# Usage: notify-project-admins.sh <project-name> <subject>
-#   The message body is read from stdin.
+# Usage: notify-project-admins.sh <project-name> <subject> [severity]
+#   The message body is read from stdin. severity: crit, err, warning
+#   (default), notice or info.
 #   If the project has no project_admins, the message is silently discarded.
 #
 # Examples:
@@ -18,33 +20,8 @@ set -euo pipefail
 
 PROJECT_NAME="${1:-}"
 SUBJECT="${2:-}"
-FROM_EMAIL="{{ from_email }}"
-SUBJECT_PREFIX="{{ alert_email_subject_prefix }}"
+SEVERITY="${3:-warning}"
 ADMINS_FILE="/etc/project-admins.json"
-
-# Hand a message to the local mail relay (Postfix, mail_relay role).
-# `sendmail -t` takes the recipients from the To: header written here, so the
-# same command works identically on every supported distribution — unlike
-# mail(1), whose options differ between GNU mailutils, s-nail and bsd-mailx
-# (`-a` appends a header in one and attaches a file in another, which once
-# made alerts vanish silently). -i: a line holding only "." in a report must
-# not end the message early.
-send_mail() {
-    # $1 = recipient(s), $2 = subject; message body on stdin.
-    {
-        printf 'From: %s\n' "$FROM_EMAIL"
-        printf 'To: %s\n' "$1"
-        # Newlines in a subject would start new headers; flatten them.
-        printf 'Subject: %s\n' "${2//[$'\r\n']/ }"
-        printf 'MIME-Version: 1.0\n'
-        printf 'Content-Type: text/plain; charset=UTF-8\n'
-        printf 'Content-Transfer-Encoding: 8bit\n'
-        # RFC 3834: no auto-replies (vacation responders) to automated mail.
-        printf 'Auto-Submitted: auto-generated\n'
-        printf '\n'
-        cat
-    } | /usr/sbin/sendmail -t -i
-}
 
 if [[ -z "$PROJECT_NAME" || -z "$SUBJECT" ]]; then
     echo "Usage: $0 <project-name> <subject>" >&2
@@ -57,22 +34,23 @@ fi
 
 BODY=$(cat)
 
-EMAILS=$(python3 -c "
+# The addresses as one comma-separated list for host-alert --to (which
+# accepts only address characters, so a malformed entry is refused there).
+# The project name is passed as an argument, never pasted into the code.
+EMAILS=$(python3 -I -c '
 import json, sys
 try:
-    with open('$ADMINS_FILE') as f:
+    with open(sys.argv[1]) as f:
         data = json.load(f)
-    emails = data.get('$PROJECT_NAME', [])
-    print(' '.join(emails))
+    print(",".join(data.get(sys.argv[2], [])))
 except Exception:
     pass
-" 2>/dev/null)
+' "$ADMINS_FILE" "$PROJECT_NAME" 2>/dev/null)
 
 if [[ -z "$EMAILS" ]]; then
     exit 0
 fi
 
-for addr in $EMAILS; do
-    printf '%s\n' "$BODY" \
-        | send_mail "$addr" "${SUBJECT_PREFIX} ${SUBJECT}" 2>/dev/null || true
-done
+printf '%s\n' "$BODY" |
+    host-alert --tag project-notify --severity "$SEVERITY" --to "$EMAILS" \
+        --subject "$SUBJECT" 2>/dev/null || true

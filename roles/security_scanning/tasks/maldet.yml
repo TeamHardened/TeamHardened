@@ -151,10 +151,10 @@
     regexp: "^{{ item.key }}="
     line: '{{ item.key }}="{{ item.value }}"'
   loop:
-    - { key: email_alert, value: "1" }
-    - { key: email_addr, value: "{{ alert_email }}" }
-    # Alert only on files that could not be cleaned and need manual review.
-    - { key: email_ignore_clean, value: "1" }
+    # maldet's own email is off: the weekly malware scan
+    # (weekly-security-scan.sh) reports maldet's findings with host-alert,
+    # like every other alert on this host.
+    - { key: email_alert, value: "0" }
     # Signatures are detection DATA (patterns maldet matches files against),
     # not code it runs — keep them current or the scanner goes blind.
     - { key: autoupdate_signatures, value: "1" }

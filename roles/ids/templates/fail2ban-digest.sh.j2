@@ -2,45 +2,21 @@
 # /usr/local/sbin/fail2ban-digest.sh
 # Managed by Ansible — do not edit manually.
 #
-# Reads all per-jail queue files written by the fail2ban mail action, sends
-# one digest email covering all bans since the last flush, then clears the
-# queue files. Runs every {{ fail2ban_digest_interval_minutes }} minutes via
+# Reads all per-jail queue files written by the fail2ban mail action, raises
+# one digest alert (host-alert) covering all bans since the last flush, then
+# clears the queue files. Runs every {{ fail2ban_digest_interval_minutes }} minutes via
 # fail2ban-digest.timer.
 #
 # If no bans occurred since the last run the script exits silently — no
 # "nothing happened" email is sent.
+#
+# Testing: HOST_ALERT_DRY_RUN=1 prints the email instead of raising it.
 
 set -euo pipefail
 
-ALERT_EMAIL="{{ alert_email }}"
-FROM_EMAIL="{{ from_email }}"
 HOSTNAME_FQDN="{{ server_hostname }}"
 QUEUE_DIR="/var/spool/fail2ban-digest"
 TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S %Z')
-
-# Hand a message to the local mail relay (Postfix, mail_relay role).
-# `sendmail -t` takes the recipients from the To: header written here, so the
-# same command works identically on every supported distribution — unlike
-# mail(1), whose options differ between GNU mailutils, s-nail and bsd-mailx
-# (`-a` appends a header in one and attaches a file in another, which once
-# made alerts vanish silently). -i: a line holding only "." in a report must
-# not end the message early.
-send_mail() {
-    # $1 = recipient(s), $2 = subject; message body on stdin.
-    {
-        printf 'From: %s\n' "$FROM_EMAIL"
-        printf 'To: %s\n' "$1"
-        # Newlines in a subject would start new headers; flatten them.
-        printf 'Subject: %s\n' "${2//[$'\r\n']/ }"
-        printf 'MIME-Version: 1.0\n'
-        printf 'Content-Type: text/plain; charset=UTF-8\n'
-        printf 'Content-Transfer-Encoding: 8bit\n'
-        # RFC 3834: no auto-replies (vacation responders) to automated mail.
-        printf 'Auto-Submitted: auto-generated\n'
-        printf '\n'
-        cat
-    } | /usr/sbin/sendmail -t -i
-}
 
 # Collect all non-empty queue files atomically:
 #   1. Read each file while holding a lock so concurrent writes don't corrupt
@@ -86,6 +62,8 @@ To unban an IP        : fail2ban-client set <jail> unbanip <ip>
 HEADER
 cat "$REPORT" >> "$BODY"
 
-send_mail "$ALERT_EMAIL" \
-    "{{ alert_email_subject_prefix }} [fail2ban] ${total_bans} ban event$([ "$total_bans" -eq 1 ] && echo '' || echo 's') on ${HOSTNAME_FQDN}" \
+# host-alert (base role) records the digest in syslog, from where it is
+# emailed and forwarded to the remote collector.
+host-alert --tag fail2ban-digest --severity notice \
+    --subject "[fail2ban] ${total_bans} ban event$([ "$total_bans" -eq 1 ] && echo '' || echo 's') on ${HOSTNAME_FQDN}" \
     < "$BODY"

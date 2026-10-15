@@ -1,9 +1,11 @@
 # {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
 # /etc/systemd/system/monitoring-alert-mail.service
 #
-# Sends the mail jobs the alert bridge queued in
-# {{ monitoring_server_bridge_state_dir }}/outbox/ through `sendmail -t -i` (mail_relay
-# role). Started by monitoring-alert-mail.path; never faces the network.
+# Raises the mail jobs the alert bridge queued in
+# {{ monitoring_server_bridge_state_dir }}/outbox/ with host-alert (base role), which
+# records them in syslog and, on a host without the logging role, hands
+# them to sendmail itself. Started by monitoring-alert-mail.path; never
+# faces the network.
 #
 # Sandbox, and why it is weaker than the bridge's: Postfix's `sendmail`
 # queues mail through `postdrop`, a setgid-postdrop helper. Anything that
@@ -14,13 +16,12 @@
 # acceptable for code that reads nothing but its own outbox.
 
 [Unit]
-Description=Send queued monitoring alert emails (sendmail -t -i)
+Description=Raise queued monitoring alert emails (host-alert)
 After=postfix.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -I {{ monitoring_server_mail_script }} \
-  {{ monitoring_server_bridge_config_dir }}/mail.json {{ monitoring_server_bridge_state_dir }}
+ExecStart=/usr/bin/python3 -I {{ monitoring_server_mail_script }} {{ monitoring_server_bridge_state_dir }}
 User={{ monitoring_server_bridge_user }}
 Group={{ monitoring_server_bridge_user }}
 StateDirectory=monitoring-alert-bridge

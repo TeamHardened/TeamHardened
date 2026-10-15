@@ -85,31 +85,19 @@ def log(msg):
         pass
 
 
-def send_mail(recipient, subject, body):
-    """Hand a message to the local mail relay (mail_relay role).
+def alert(project, subject, body, severity="warning"):
+    """Raise an alert for the security list and the project's project-admins.
 
-    `sendmail -t` reads the recipients from the To: header, which behaves the
-    same on every supported distribution (mail(1) does not). -i: a line
-    holding only "." must not end the message early.
+    host-alert (base role) records it in syslog, from where it is emailed
+    and forwarded off-host; it adds the subject prefix.
     """
-    subject = " ".join(subject.split())  # a newline would start a new header
-    msg = (
-        "From: %s\nTo: %s\nSubject: %s\nMIME-Version: 1.0\n"
-        "Content-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\n"
-        "Auto-Submitted: auto-generated\n\n%s\n"
-        % (S["from_email"], recipient, subject, body)
-    )
+    log("  alert raised: %s" % subject)
     with contextlib.suppress(OSError, subprocess.SubprocessError):
-        subprocess.run(["/usr/sbin/sendmail", "-t", "-i"], input=msg.encode(),
-                       timeout=60, check=False)
-
-
-def alert(project, subject, body):
-    """Email the global alert address and the project's project-admins."""
-    log("  alert sent: %s" % subject)
-    send_mail(S["alert_email"], "%s %s" % (S["subject_prefix"], subject), body)
+        subprocess.run(["/usr/local/sbin/host-alert", "--tag", "podman-update",
+                        "--severity", severity, "--subject", subject],
+                       input=body.encode(), timeout=60, check=False)
     with contextlib.suppress(OSError, subprocess.SubprocessError):
-        subprocess.run(["/usr/local/sbin/notify-project-admins.sh", project, subject],
+        subprocess.run(["/usr/local/sbin/notify-project-admins.sh", project, subject, severity],
                        input=body.encode(), timeout=60, check=False)
 
 
@@ -701,7 +689,7 @@ def update_project(name):
                 "Updates of this service pause until a different image is published.\n"
                 "Server: %s\nLog: %s\n" % (svc, name, new[svc], old.get(svc), host, LOG_FILE))
         log("  ROLLBACK of %s to %s; holding %s" % (svc, (old.get(svc) or "nothing")[:19], new[svc][:19]))
-        alert(name, "ROLLBACK triggered: %s/%s on %s" % (name, svc, host), body)
+        alert(name, "ROLLBACK triggered: %s/%s on %s" % (name, svc, host), body, "warning")
         st["held"][svc] = new[svc]
         if svc in old:
             applied[svc] = old[svc]
@@ -713,7 +701,8 @@ def update_project(name):
         alert(name, "Rollback %s: %s/%s on %s" % ("SUCCESS" if ok else "FAILED", name, svc, host),
               "Rollback of %s in %s %s.\nServer: %s\n"
               % (svc, name, "restored the previous image" if ok
-                 else "did NOT bring the service back — manual intervention required", host))
+                 else "did NOT bring the service back — manual intervention required", host),
+              "notice" if ok else "crit")
         break
     if applied != old:
         st["previous"].insert(0, old)
@@ -724,7 +713,7 @@ def update_project(name):
     if updated and len(updated) == len(changed):
         alert(name, "Podman update: %s on %s" % (name, host),
               "Project %s updated and healthy.\nServices: %s\nServer: %s\n"
-              % (name, ", ".join(updated), host))
+              % (name, ", ".join(updated), host), "info")
 
 
 def cmd_update(names):
@@ -741,7 +730,7 @@ def cmd_update(names):
                 failed.append(name)
                 log("  ERROR (%s): %s" % (name, exc))
                 alert(name, "Podman update FAILED: %s on %s" % (name, S["hostname"]),
-                      "%s\nThe running containers were not changed.\n" % exc)
+                      "%s\nThe running containers were not changed.\n" % exc, "err")
         sweep()
     log("====== Podman project update complete ======")
     if failed:

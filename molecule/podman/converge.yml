@@ -13,6 +13,8 @@
 #       webtest behind it (waf: section)
 #   ufw_allowed_ports — the hosts serve tcp/4443 and tcp/4444 to each other
 #       (the "internet" for the egress tests)
+# The base role's alert helper (host-alert) is installed first, as in the
+# playbook; the project notifiers raise their alerts with it.
 # =============================================================================
 
 - name: Converge — users, firewall and podman roles
@@ -30,6 +32,7 @@
       from_email: alerts@molecule.test
       alert_email: ops@molecule.test
       alert_email_subject_prefix: "[MOLECULE]"
+      alert_email_ops: ""
       container_mode: compose
       container_runtime: podman
       admin_group: admins
@@ -116,6 +119,12 @@
     - name: Resolve each host's address for its peers (as playbook.yml does)
       ansible.builtin.set_fact:
         _vpn_ip: "{{ ansible_facts.default_ipv4.address }}"
+
+    - name: Install the alert helper (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: alerts
+      vars: *test_vars
 
   roles:
     - role: users

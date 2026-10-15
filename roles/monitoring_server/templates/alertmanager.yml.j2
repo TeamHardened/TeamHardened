@@ -5,8 +5,9 @@
 #
 # Every alert goes to ONE receiver: the alert bridge, a sandboxed host
 # service on the internal network's gateway ({{ monitoring_server_internal_gateway }}:{{ monitoring_alert_bridge_port }}).
-# The bridge emails {{ alert_email | default('the alert address') }} through the local mail relay
-# (sendmail) and writes one syslog line per alert, which the webhook role
+# The bridge raises one email per notification with host-alert (base role,
+# recorded in syslog, then emailed to {{ alert_email | default('the alert address') }}) and writes one
+# syslog line per alert, which the webhook role
 # forwards to webhook targets according to their alert_level. Alertmanager
 # itself never talks to the internet or to an SMTP server (design M4).
 

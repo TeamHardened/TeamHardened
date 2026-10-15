@@ -5,7 +5,7 @@
 # Two targets point at the local sink (prepare.yml): "all" (generic JSON, no
 # alert_level) and "warn" (Slack JSON, alert_level: warning). The test
 # raises real fail2ban bans, replays audit records through the real
-# audisp-syslog plugin, logs a crit and an info scan line, and then checks
+# audisp-syslog plugin, raises a crit and an info scan alert (host-alert), and then checks
 # both sinks:
 #   all  — pam-generic ban at once; one sshd ban summary with both
 #          addresses; one "Privileged command" alert per admin; ONE digest
@@ -93,11 +93,16 @@
         - identity 1000 alice /usr/sbin/useradd
       changed_when: true
 
-    - name: Log a critical scan finding and an informational package notice
-      ansible.builtin.command: "logger -p {{ item.pri }} -t {{ item.tag }} '{{ item.msg }}'"
+    # Raised with host-alert, as the scan scripts do: a header line and a
+    # report on local3. Only the header may reach the webhook, as the
+    # alert's subject (each is asserted to arrive exactly once below).
+    - name: Raise a critical scan finding and an informational package notice
+      ansible.builtin.shell: |
+        printf 'report line 1\nreport line 2\n' |
+          host-alert --tag {{ item.tag }} --severity {{ item.severity }} --subject '{{ item.msg }}'
       loop:
-        - { pri: daemon.crit, tag: security-scan, msg: "molecule: critical scan finding" }
-        - { pri: daemon.info, tag: vendor-package-update, msg: "molecule: informational package notice" }
+        - { severity: crit, tag: security-scan, msg: "molecule: critical scan finding" }
+        - { severity: info, tag: vendor-package-update, msg: "molecule: informational package notice" }
       changed_when: true
 
     # --- Collect ----------------------------------------------------------------
@@ -161,6 +166,8 @@
           - all_msgs | select('search', 'key=\"identity\"') | list | length == 1
           - all_msgs | select('search', 'critical scan finding') | list | length == 1
           - all_msgs | select('search', 'informational package notice') | list | length == 1
+          - all_msgs | select('search', 'report line') | list | length == 0
+          - all_msgs | select('search', '^ALERT id=|ALERT-END') | list | length == 0
           - all_levels[alice_first[0]] == 'notice'
           - all_levels[pam_ban[0]] == 'warning'
         fail_msg: "Unexpected alerts on the 'all' target — see the previous task's output."

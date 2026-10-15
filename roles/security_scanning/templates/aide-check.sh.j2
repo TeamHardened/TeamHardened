@@ -1,40 +1,17 @@
 #!/bin/bash
 # /usr/local/sbin/aide-check.sh
-# Runs an AIDE file integrity check and emails a report if violations are found.
+# Runs an AIDE file integrity check and raises an alert with the report
+# (host-alert, base role) if violations are found.
+#
+# Testing: HOST_ALERT_DRY_RUN=1 prints the email instead of raising it.
 # Managed by Ansible — do not edit manually.
 
 set -euo pipefail
 
-ALERT_EMAIL="{{ alert_email }}"
-FROM_EMAIL="{{ from_email }}"
 HOSTNAME_FQDN="{{ server_hostname }}"
 TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S %Z')
 REPORT=$(mktemp)
 trap 'rm -f "$REPORT"' EXIT
-
-# Hand a message to the local mail relay (Postfix, mail_relay role).
-# `sendmail -t` takes the recipients from the To: header written here, so the
-# same command works identically on every supported distribution — unlike
-# mail(1), whose options differ between GNU mailutils, s-nail and bsd-mailx
-# (`-a` appends a header in one and attaches a file in another, which once
-# made alerts vanish silently). -i: a line holding only "." in a report must
-# not end the message early.
-send_mail() {
-    # $1 = recipient(s), $2 = subject; message body on stdin.
-    {
-        printf 'From: %s\n' "$FROM_EMAIL"
-        printf 'To: %s\n' "$1"
-        # Newlines in a subject would start new headers; flatten them.
-        printf 'Subject: %s\n' "${2//[$'\r\n']/ }"
-        printf 'MIME-Version: 1.0\n'
-        printf 'Content-Type: text/plain; charset=UTF-8\n'
-        printf 'Content-Transfer-Encoding: 8bit\n'
-        # RFC 3834: no auto-replies (vacation responders) to automated mail.
-        printf 'Auto-Submitted: auto-generated\n'
-        printf '\n'
-        cat
-    } | /usr/sbin/sendmail -t -i
-}
 
 echo "AIDE integrity check — $TIMESTAMP" > "$REPORT"
 echo "Host: $HOSTNAME_FQDN" >> "$REPORT"
@@ -60,25 +37,19 @@ if [[ $AIDE_EXIT -ne 0 ]]; then
     SEVERITY="INTEGRITY VIOLATION"
     [[ $AIDE_EXIT -ge 8 ]] && SEVERITY="ERROR (exit $AIDE_EXIT)"
 
-    cat <<FOOTER >> "$REPORT"
+    # What to do first, then AIDE's output: a long report is cut in the log
+    # and the email (alert_report_max_lines), and these lines must survive.
+    # host-alert records the report in syslog, from where it is emailed,
+    # forwarded off-host and posted to chat by the webhook role.
+    {
+        printf 'To investigate: aide --config %s --check 2>&1 | less\n' {{ security_scanning_aide_config | quote }}
+        printf 'To accept intentional changes into the baseline:\n'
+        printf '  /usr/local/sbin/aide-post-update.sh --force\n\n'
+        cat "$REPORT"
+    } | host-alert --tag security-scan --severity crit \
+        --subject "AIDE $SEVERITY on $HOSTNAME_FQDN (exit $AIDE_EXIT)"
 
------
-To investigate: aide --config {{ security_scanning_aide_config }} --check 2>&1 | less
-To accept intentional changes into the baseline:
-  /usr/local/sbin/aide-post-update.sh --force
-FOOTER
-
-    # Emit a one-line syslog notification so the webhook pipeline (syslog-ng)
-    # can deliver an instant alert to Slack/Discord. The full report is sent
-    # by email below — the logger call is a quick heads-up only.
-    logger -t security-scan -p daemon.crit \
-        "{{ alert_email_subject_prefix }} AIDE $SEVERITY on $HOSTNAME_FQDN (exit $AIDE_EXIT)"
-
-    send_mail "$ALERT_EMAIL" \
-        "{{ alert_email_subject_prefix }} AIDE $SEVERITY on $HOSTNAME_FQDN" \
-        < "$REPORT"
-
-    echo "[${TIMESTAMP}] AIDE alert sent (exit $AIDE_EXIT)"
+    echo "[${TIMESTAMP}] AIDE alert raised (exit $AIDE_EXIT)"
     exit $AIDE_EXIT
 fi
 

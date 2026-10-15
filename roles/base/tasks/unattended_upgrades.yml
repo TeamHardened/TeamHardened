@@ -57,6 +57,41 @@
     mode: "0644"
   when: ansible_facts.os_family == 'Debian'
 
+# unattended-upgrades' own email would go straight to sendmail, past syslog;
+# its mail is off (50unattended-upgrades) and this report raises the same
+# information with host-alert after every run. See the script for details.
+- name: Deploy the unattended-upgrades report (Debian/Ubuntu)
+  ansible.builtin.template:
+    src: unattended-upgrades-report.sh.j2
+    dest: /usr/local/sbin/unattended-upgrades-report
+    owner: root
+    group: root
+    mode: "0750"
+  when: ansible_facts.os_family == 'Debian'
+
+- name: Create the apt-daily-upgrade drop-in directory (Debian/Ubuntu)
+  ansible.builtin.file:
+    path: /etc/systemd/system/apt-daily-upgrade.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: ansible_facts.os_family == 'Debian'
+
+- name: Run the report after every unattended-upgrades run (Debian/Ubuntu)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/apt-daily-upgrade.service.d/host-alert.conf
+    content: |
+      # Managed by Ansible (base role)
+      # ExecStopPost: after every run, a failed one included.
+      [Service]
+      ExecStopPost=/usr/local/sbin/unattended-upgrades-report
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_facts.os_family == 'Debian'
+  notify: Reload systemd daemon
+
 - name: Enable and start unattended-upgrades service (Debian/Ubuntu)
   ansible.builtin.systemd:
     name: "{{ base_unattended_service }}"
@@ -93,8 +128,7 @@
 # --- openSUSE Leap ------------------------------------------------------------
 
 # A shell script that refreshes repositories and applies security patches,
-# then emails root (redirected to alert_email by the mail_relay role) if any
-# patches were applied. Installed in /usr/local/sbin/ (root-only, not in PATH).
+# then raises an alert (host-alert) if any patches were applied. Installed in /usr/local/sbin/ (root-only, not in PATH).
 - name: Deploy zypper security update script (openSUSE)
   ansible.builtin.copy:
     dest: /usr/local/sbin/zypper-security-update.sh
@@ -108,19 +142,13 @@
       zypper --non-interactive refresh >> "$LOGFILE" 2>&1
       OUTPUT=$(zypper --non-interactive patch --category security 2>&1 | tee -a "$LOGFILE")
       echo "[$DATE] Update run complete" >> "$LOGFILE"
-      # Email root if any patches were installed. The mail relay (Postfix,
-      # mail_relay role) redirects root to alert_email. sendmail -t reads the
-      # recipient from the To: header and works the same on every distro,
-      # unlike mail(1), which openSUSE does not install by default.
+      # Raise an alert if any patches were installed. host-alert (base
+      # role) records it in syslog, from where it is emailed to the security
+      # list and forwarded off-host.
       if echo "$OUTPUT" | grep -qE "^The following|patches? needed"; then
-          {
-              printf 'From: %s\n' {{ from_email | quote }}
-              printf 'To: root\n'
-              printf 'Subject: [%s] Security patches applied\n' "$(hostname)"
-              printf 'Auto-Submitted: auto-generated\n'
-              printf 'Content-Type: text/plain; charset=UTF-8\n\n'
-              printf '%s\n' "$OUTPUT"
-          } | /usr/sbin/sendmail -t -i
+          printf '%s\n' "$OUTPUT" |
+              host-alert --tag zypper-security-update --severity notice \
+                  --report "$LOGFILE" --subject "Security patches applied on $(hostname)"
       fi
     owner: root
     group: root

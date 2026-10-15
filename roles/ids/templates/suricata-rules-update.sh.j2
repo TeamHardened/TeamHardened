@@ -18,7 +18,7 @@
 # (including local.rules and threshold.config) before sending SIGUSR2. A
 # rule set that fails either test never reaches the engine: the previous
 # files are restored, the engine keeps running on the rules it already has,
-# and the failure is reported by email and syslog.
+# and the failure is reported with host-alert (syslog, then email).
 #
 # Supply chain: the rules come from https://rules.emergingthreats.net over
 # HTTPS with certificate verification (Python's default TLS context). That
@@ -26,8 +26,8 @@
 # file suricata-update fetches from the same server is used to skip
 # unchanged downloads, not to verify them. See the role README.
 #
-# Testing: IDS_SENDMAIL_CMD=cat prints alert emails to stdout instead of
-# handing them to the mail system.
+# Testing: HOST_ALERT_DRY_RUN=1 prints alert emails to stdout instead of
+# raising them.
 
 set -Euo pipefail
 umask 027
@@ -42,16 +42,9 @@ TEST_LOG_DIR="{{ ids_suricata_configtest_dir }}"
 SERVICE="{{ ids_suricata_service }}"
 GROUP="{{ ids_suricata_group }}"
 HOST_FQDN="{{ server_hostname }}"
-MAIL_FROM="{{ from_email }}"
-MAIL_TO="{{ alert_email | default('root', true) }}"
-SUBJECT_PREFIX="{{ alert_email_subject_prefix }}"
 TAG=suricata-rules-update
 LOCK_FILE=/run/lock/suricata-rules-update.lock
 {% raw %}
-
-# sendmail -t takes the recipients from the To: header written below; it
-# hands the message to the local mail relay (Postfix, mail_relay role).
-read -r -a SENDMAIL <<< "${IDS_SENDMAIL_CMD:-/usr/sbin/sendmail -t -i}"
 
 MODE="update"
 case "${1:-}" in
@@ -67,28 +60,16 @@ log() {
 }
 
 syslog() {
-    # $1 = priority, $2 = one-line summary. Failures (daemon.err) are
-    # forwarded off-host by the logging role and to chat by the webhook role.
+    # $1 = priority, $2 = one-line summary, for routine results.
     logger -t "$TAG" -p "daemon.$1" -- "$2" || true
 }
 
-send_mail() {
-    # $1 = subject (without prefix); message body on stdin.
-    local rc=0
-    {
-        printf 'From: %s\n' "$MAIL_FROM"
-        printf 'To: %s\n' "$MAIL_TO"
-        printf 'Subject: %s %s\n' "$SUBJECT_PREFIX" "${1//[$'\r\n']/ }"
-        printf 'Date: %s\n' "$(date -R)"
-        printf 'MIME-Version: 1.0\n'
-        printf 'Content-Type: text/plain; charset=UTF-8\n'
-        printf 'Content-Transfer-Encoding: 8bit\n'
-        # RFC 3834: no auto-replies (vacation responders) to automated mail.
-        printf 'Auto-Submitted: auto-generated\n'
-        printf '\n'
-        cat
-    } | "${SENDMAIL[@]}" || rc=$?
-    [ "$rc" -eq 0 ] || log "WARNING: could not hand the alert email to ${SENDMAIL[*]} (exit $rc)"
+send_alert() {
+    # $1 = subject (host-alert adds the prefix); report on stdin. host-alert
+    # (base role) records it in syslog, from where it is emailed, forwarded
+    # off-host by the logging role and posted to chat by the webhook role.
+    host-alert --tag "$TAG" --severity err --subject "$1" \
+        || log "WARNING: host-alert failed (exit $?)"
 }
 
 WORK=$(mktemp -d)
@@ -97,7 +78,6 @@ trap 'rm -rf -- "$WORK"' EXIT
 fail() {
     # $1 = what failed, $2 = file with the tool output to include.
     log "ERROR: $1"
-    syslog err "Suricata rule update FAILED on $HOST_FQDN: $1"
     {
         printf 'Suricata rule maintenance on %s failed.\n\n' "$HOST_FQDN"
         printf 'Problem : %s\n' "$1"
@@ -108,7 +88,7 @@ fail() {
         printf '  sudo %s -T -c %s\n\n' "$SURICATA" "$CONF"
         printf -- '--- last lines of output ---\n'
         tail -n 40 "$2" 2>/dev/null || true
-    } | send_mail "[suricata] rule update FAILED on $HOST_FQDN"
+    } | send_alert "[suricata] rule update FAILED on $HOST_FQDN: $1"
     exit 1
 }
 
@@ -162,7 +142,6 @@ check_memory() {
     [ "$avail_kb" -ge "$need_kb" ] && return 0
     local msg="not enough free memory to test or reload the rules safely (available $(( avail_kb / 1024 )) MB, needed about $(( need_kb / 1024 )) MB)"
     log "ERROR: $msg"
-    syslog err "Suricata rule update SKIPPED on $HOST_FQDN: $msg"
     {
         printf 'Suricata rule maintenance on %s was skipped.\n\n' "$HOST_FQDN"
         printf 'Problem : %s.\n' "$msg"
@@ -172,7 +151,7 @@ check_memory() {
         printf 'in memory. Without that headroom the kernel could kill the engine.\n'
         printf 'Free memory on the host, add RAM, or reduce the rule set (see the\n'
         printf 'ids role README, "Resource use").\n'
-    } | send_mail "[suricata] rule update SKIPPED on $HOST_FQDN (low memory)"
+    } | send_alert "[suricata] rule update SKIPPED on $HOST_FQDN (low memory)"
     exit 1
 }
 check_memory

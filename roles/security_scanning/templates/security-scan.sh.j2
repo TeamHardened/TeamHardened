@@ -2,48 +2,27 @@
 # /usr/local/sbin/weekly-security-scan.sh
 # Usage: weekly-security-scan.sh [rootkit|malware]
 # Managed by Ansible — do not edit manually.
+#
+# Findings are raised as one alert per scan with host-alert (base role):
+# recorded in syslog, then emailed, forwarded off-host and posted to chat by
+# the webhook role.
+#
+# Testing: HOST_ALERT_DRY_RUN=1 prints the email instead of raising it.
 
 set -euo pipefail
 
 MODE="${1:-rootkit}"
-ALERT_EMAIL="{{ alert_email }}"
-FROM_EMAIL="{{ from_email }}"
 HOSTNAME_FQDN="{{ server_hostname }}"
 TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S %Z')
 REPORT=$(mktemp)
 trap 'rm -f "$REPORT"' EXIT
 
-# Hand a message to the local mail relay (Postfix, mail_relay role).
-# `sendmail -t` takes the recipients from the To: header written here, so the
-# same command works identically on every supported distribution — unlike
-# mail(1), whose options differ between GNU mailutils, s-nail and bsd-mailx
-# (`-a` appends a header in one and attaches a file in another, which once
-# made alerts vanish silently). -i: a line holding only "." in a report must
-# not end the message early.
-send_mail() {
-    # $1 = recipient(s), $2 = subject; message body on stdin.
-    {
-        printf 'From: %s\n' "$FROM_EMAIL"
-        printf 'To: %s\n' "$1"
-        # Newlines in a subject would start new headers; flatten them.
-        printf 'Subject: %s\n' "${2//[$'\r\n']/ }"
-        printf 'MIME-Version: 1.0\n'
-        printf 'Content-Type: text/plain; charset=UTF-8\n'
-        printf 'Content-Transfer-Encoding: 8bit\n'
-        # RFC 3834: no auto-replies (vacation responders) to automated mail.
-        printf 'Auto-Submitted: auto-generated\n'
-        printf '\n'
-        cat
-    } | /usr/sbin/sendmail -t -i
-}
-
 send_alert() {
-    local subject="$1"
-    # Emit a one-line syslog notification for the webhook pipeline before
-    # sending the full report by email. Tag "security-scan" matches the
-    # filter in the webhook role's syslog-ng config.
-    logger -t security-scan -p daemon.crit "{{ alert_email_subject_prefix }} $subject"
-    send_mail "$ALERT_EMAIL" "$subject" < "$REPORT"
+    # $1 = subject, $2 = what to do first. The advice comes before the scan
+    # output: a long report is cut in the log and the email
+    # (alert_report_max_lines), and the advice must survive.
+    { printf '%s\n\n' "$2"; cat "$REPORT"; } |
+        host-alert --tag security-scan --severity crit --subject "$1"
 }
 
 case "$MODE" in
@@ -77,14 +56,11 @@ case "$MODE" in
 {% endif %}
 
     if [[ $FOUND_ISSUES -eq 1 ]]; then
-        cat <<FOOTER >> "$REPORT"
-
-Time: $TIMESTAMP  |  Server: $HOSTNAME_FQDN
+        send_alert "SECURITY ALERT: Rootkit findings on $HOSTNAME_FQDN" \
+"Time: $TIMESTAMP  |  Server: $HOSTNAME_FQDN
 Investigate: rkhunter --check --nocolors 2>&1 | less
-             chkrootkit
-FOOTER
-        send_alert "{{ alert_email_subject_prefix }} SECURITY ALERT: Rootkit findings on $HOSTNAME_FQDN"
-        echo "[${TIMESTAMP}] ALERT sent — rootkit findings"
+             chkrootkit"
+        echo "[${TIMESTAMP}] ALERT raised — rootkit findings"
     else
         echo "[${TIMESTAMP}] Rootkit scan: clean"
     fi
@@ -126,14 +102,11 @@ FOOTER
     fi
 
     if [[ $FOUND_ISSUES -eq 1 ]]; then
-        cat <<FOOTER >> "$REPORT"
-
-Time: $TIMESTAMP  |  Server: $HOSTNAME_FQDN
+        send_alert "SECURITY ALERT: Malware detected on $HOSTNAME_FQDN" \
+"Time: $TIMESTAMP  |  Server: $HOSTNAME_FQDN
 Review: {% if maldet_enabled | default(false) %}maldet --report list
-        {% endif %}/var/log/clamav/
-FOOTER
-        send_alert "{{ alert_email_subject_prefix }} SECURITY ALERT: Malware detected on $HOSTNAME_FQDN"
-        echo "[${TIMESTAMP}] ALERT sent — malware findings"
+        {% endif %}/var/log/clamav/"
+        echo "[${TIMESTAMP}] ALERT raised — malware findings"
     else
         echo "[${TIMESTAMP}] Malware scan: clean"
     fi

@@ -19,8 +19,9 @@
 #               login events, SUID/SGID binaries, open ports, and processes.
 #               File changes are the primary indicator of a successful intrusion.
 #
-# All tools route email alerts through the mail_relay role (Postfix,
-# `sendmail -t`) to alert_email, batched into digests to avoid alert floods.
+# All tools raise their alerts with host-alert (base role): recorded in
+# syslog, then emailed to alert_email, batched into digests to avoid alert
+# floods.
 # (Snort was replaced by Suricata: no supported release packages Snort.)
 # (PSAD was removed: behind UFW's rate-limited logging it never saw enough
 #  packets to alert. Port scans are detected by CrowdSec's iptables collection

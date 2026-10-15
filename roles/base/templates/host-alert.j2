@@ -13,6 +13,16 @@
 #              [--severity crit|err|warning|notice|info]   (default warning)
 #              [--to security|ops|<address>[,<address>...]] (default security)
 #              [--report <path>] [--direct] < report
+#   host-alert --message --tag <program> [options as above] < email
+#
+# --message: standard input is a complete email, as a tool that sends its
+# own mail writes it (logwatch, dnf-automatic, unattended-upgrades). Its
+# Subject header becomes the subject (unless --subject is given), its text
+# is the report (decoded from base64 or quoted-printable), and its other
+# headers, recipients included, are ignored: --to decides. Such a tool's
+# mailer setting points at host-alert instead of sendmail.
+#
+# HOST_ALERT_DRY_RUN=1 prints the email it would send, and nothing else.
 #
 # The report on standard input (optional) is logged line by line. Each line
 # carries the alert's id, so syslog-ng (or the collector) can put the lines
@@ -57,11 +67,11 @@ ALERT_MAX_LINES=200
 [ -r /etc/host-alert.conf ] && . /etc/host-alert.conf
 
 usage() {
-    echo "usage: host-alert --tag <program> --subject <text> [--severity <level>] [--to security|ops|<addresses>] [--report <path>] [--direct] < report" >&2
+    echo "usage: host-alert [--message] --tag <program> --subject <text> [--severity <level>] [--to security|ops|<addresses>] [--report <path>] [--direct] < report" >&2
     exit 2
 }
 
-tag="" subject="" severity=warning to=security report_path="" direct=no
+tag="" subject="" severity=warning to=security report_path="" direct=no message=no
 while [ $# -gt 0 ]; do
     case "$1" in
         --tag)      [ $# -ge 2 ] || usage; tag=$2; shift 2 ;;
@@ -70,9 +80,26 @@ while [ $# -gt 0 ]; do
         --to)       [ $# -ge 2 ] || usage; to=$2; shift 2 ;;
         --report)   [ $# -ge 2 ] || usage; report_path=$2; shift 2 ;;
         --direct)   direct=yes; shift ;;
+        --message)  message=yes; shift ;;
         *)          usage ;;
     esac
 done
+# --message: split the email into its subject and its text. Python's email
+# module, because mail from Python tools is often base64 or quoted-printable.
+if [ "$message" = yes ]; then
+    parsed=$(python3 -I -c '
+import email, email.policy, sys
+msg = email.message_from_binary_file(sys.stdin.buffer, policy=email.policy.default)
+part = msg.get_body(preferencelist=("plain",)) if msg.is_multipart() else msg
+text = part.get_content() if part is not None else ""
+print(str(msg.get("Subject", "")).replace("\n", " "))
+sys.stdout.write(text if isinstance(text, str) else text.decode("utf-8", "replace"))
+') || { echo "host-alert: could not read the email on standard input" >&2; exit 2; }
+    [ -n "$subject" ] || subject=$(printf '%s\n' "$parsed" | head -n 1)
+    [ -n "$subject" ] || subject="message from $tag"
+    exec 0< <(printf '%s\n' "$parsed" | tail -n +2)
+fi
+
 [ -n "$tag" ] && [ -n "$subject" ] || usage
 
 # Everything below ends up in a log line or a mail header, so each value is
@@ -111,6 +138,31 @@ else
     total=0
 fi
 
+# The email, as host-alert sends it with direct mail (and as the
+# host-alert-mail service builds it from the log).
+message() {
+    case "$to" in
+        security) rcpt=${ALERT_TO_SECURITY:-root} ;;
+        ops)      rcpt=${ALERT_TO_OPS:-root} ;;
+        *)        rcpt=$(printf '%s' "$to" | sed 's/,/, /g') ;;
+    esac
+    printf 'From: %s\n' "$ALERT_FROM"
+    printf 'To: %s\n' "$rcpt"
+    printf 'Subject: %s%s\n' "${ALERT_SUBJECT_PREFIX:+$ALERT_SUBJECT_PREFIX }" "$subject"
+    printf 'Auto-Submitted: auto-generated\n'
+    printf 'Content-Type: text/plain; charset=UTF-8\n'
+    printf 'X-Host-Alert-Id: %s\n\n' "$id"
+    [ -n "$body" ] && printf '%s\n' "$body"
+    printf '\n-- \nAlert %s from %s, also recorded in syslog (local3, tag %s).\n' "$id" "$(hostname)" "$tag"
+}
+
+# HOST_ALERT_DRY_RUN=1: print the email instead of logging or sending
+# anything. For testing an alert script by hand, and for the Molecule tests.
+if [ "${HOST_ALERT_DRY_RUN:-}" = 1 ]; then
+    message
+    exit 0
+fi
+
 # Decided before logging, so the header can say the alert is mailed here.
 mailed=""
 if [ "$ALERT_MAIL" = direct ] || [ "$direct" = yes ]; then
@@ -134,19 +186,5 @@ fi
 } | logger -t "$tag" -p "local3.$severity" --size 4096
 
 if [ -n "$mailed" ]; then
-    case "$to" in
-        security) rcpt=${ALERT_TO_SECURITY:-root} ;;
-        ops)      rcpt=${ALERT_TO_OPS:-root} ;;
-        *)        rcpt=$to ;;
-    esac
-    {
-        printf 'From: %s\n' "$ALERT_FROM"
-        printf 'To: %s\n' "$rcpt"
-        printf 'Subject: %s%s\n' "${ALERT_SUBJECT_PREFIX:+$ALERT_SUBJECT_PREFIX }" "$subject"
-        printf 'Auto-Submitted: auto-generated\n'
-        printf 'Content-Type: text/plain; charset=UTF-8\n'
-        printf 'X-Host-Alert-Id: %s\n\n' "$id"
-        [ -n "$body" ] && printf '%s\n' "$body"
-        printf '\n-- \nAlert %s from %s, also recorded in syslog (local3, tag %s).\n' "$id" "$(hostname)" "$tag"
-    } | sendmail -t -i
+    message | sendmail -t -i
 fi

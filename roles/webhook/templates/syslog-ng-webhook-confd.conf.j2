@@ -35,7 +35,7 @@
 #   Email only       — all other sources (digests, low-urgency notices)
 #
 # Severity of what is sent (compared against each target's alert_level):
-#   critical — scan findings (security-scan, cve-scanner log daemon.crit),
+#   critical — scan findings (security-scan, cve-scanner raise crit alerts),
 #              Falco alerts at critical and above
 #   error    — failed Suricata rule updates
 #   warning  — auditd account/configuration changes, pam-generic bans,
@@ -245,20 +245,29 @@ filter f_webhook_fresh_fail2ban {
 };
 
 filter f_webhook_scan {
-    # Security scan scripts call `logger -t <tag> -p daemon.crit` when findings
-    # are detected. Email delivers the full report; this is a quick syslog-based
-    # notification for the webhook channel.
-    #   security-scan — weekly-security-scan.sh (rootkit, malware)
-    #   cve-scanner   — cve-scan.sh (SBOM CVE alert, new findings only)
+    # Alerts these scripts raise with host-alert (base role): facility
+    # local3, one header line per alert ("ALERT id=... subject=..."), then
+    # the report's lines. Only the header is posted; email carries the
+    # report. The program is host-alert's --tag:
+    #   security-scan — weekly-security-scan.sh (rootkit, malware),
+    #                   aide-check.sh, kube-bench
+    #   cve-scanner   — cve-scan.sh (new or changed CVE findings; the
+    #                   unchanged findings and digests use cve-digest,
+    #                   email only)
     #   vendor-package-update — vendor-package-update.sh (base role): vendor
     #                   packages upgraded, newer pinned versions available,
     #                   held packages skipped, or an update run failed
-    #   suricata-rules-update — only failures (daemon.err): the daily IDS
-    #                   rule download or its validation failed
-    program("security-scan") or
-    program("cve-scanner") or
-    program("vendor-package-update") or
-    (program("suricata-rules-update") and level(err..emerg));
+    #   suricata-rules-update — the daily IDS rule download or its
+    #                   validation failed, or was skipped for lack of memory
+    # program() is a regular expression matched anywhere; type(string)
+    # makes each an exact match.
+    facility(local3) and
+    message("^ALERT id=" type(pcre)) and (
+        program("security-scan" type(string)) or
+        program("cve-scanner" type(string)) or
+        program("vendor-package-update" type(string)) or
+        program("suricata-rules-update" type(string))
+    );
 };
 
 filter f_webhook_ufw_egress {
@@ -407,8 +416,18 @@ log {
         };
 
         # Scan findings, CVE alerts, vendor package updates, failed IDS
-        # rule updates — immediate, at the severity the script logged
-        channel { filter(f_webhook_scan); };
+        # rule updates — immediate, at the severity the script raised. The
+        # post shows the alert's subject, not host-alert's header line.
+        channel {
+            filter(f_webhook_scan);
+            parser {
+                regexp-parser(
+                    prefix(".alert.")
+                    patterns('^ALERT id=(?<id>\S+) to=\S+(?: mailed=yes)? subject="(?<subject>.*)"$')
+                );
+            };
+            rewrite { set("${.alert.subject}" value("MESSAGE")); };
+        };
 
         # CrowdSec digests and Falco alerts — immediate, as logged
         channel { filter(f_webhook_crowdsec); };

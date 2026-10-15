@@ -6,8 +6,8 @@
 # second copy of the ~50 000-rule set (~500 MB). Doing that on three
 # containers at once can exhaust a CI runner's memory.
 #
-# Mail is never really sent: IDS_SENDMAIL_CMD=cat makes the alert/digest
-# scripts print the message they would hand to sendmail.
+# Mail is never really sent: HOST_ALERT_DRY_RUN=1 makes host-alert print
+# the email the alert/digest scripts would raise, instead of raising it.
 # =============================================================================
 
 - name: Verify — Suricata network IDS
@@ -125,7 +125,7 @@
     - name: Run the daily rule update with the broken rule present
       ansible.builtin.command: /usr/local/sbin/suricata-rules-update.sh
       environment:
-        IDS_SENDMAIL_CMD: cat
+        HOST_ALERT_DRY_RUN: "1"
       register: bad_update
       changed_when: false
       failed_when: bad_update.rc != 1
@@ -133,7 +133,7 @@
     - name: Run a manual validate-and-reload with the broken rule present
       ansible.builtin.command: /usr/local/sbin/suricata-rules-update.sh --reload-only
       environment:
-        IDS_SENDMAIL_CMD: cat
+        HOST_ALERT_DRY_RUN: "1"
       register: bad_reload
       changed_when: false
       failed_when: bad_reload.rc != 1
@@ -164,9 +164,24 @@
           before={{ before.stdout_lines }} after={{ after.stdout_lines }}
           update output: {{ bad_update.stdout_lines[-15:] }}
 
-    - name: Check the failure also went to syslog for the webhook/remote collector
+    # Without the dry run this time: the alert is raised for real, so it is
+    # in syslog (local3, facility 19) for the email, the webhook and the
+    # remote collector.
+    - name: Run the failing reload once more, raising the alert for real
+      ansible.builtin.command: /usr/local/sbin/suricata-rules-update.sh --reload-only
+      register: real_alert
+      changed_when: false
+      failed_when: real_alert.rc != 1
+
+    - name: Check the failure alert reached syslog with its report
       ansible.builtin.shell: >-
-        journalctl -t suricata-rules-update -p err --no-pager | grep -q 'FAILED'
+        set -o pipefail;
+        journalctl -t suricata-rules-update SYSLOG_FACILITY=19 -p err -o cat --no-pager
+        | grep -E '^ALERT id=.* subject=".*rule update FAILED' &&
+        journalctl -t suricata-rules-update SYSLOG_FACILITY=19 -o cat --no-pager
+        | grep -q 'nosuchkeyword'
+      args:
+        executable: /bin/bash
       changed_when: false
 
     # --- A real alert, end to end ---------------------------------------------
@@ -182,7 +197,7 @@
     - name: Run the daily rule update again with valid rules
       ansible.builtin.command: /usr/local/sbin/suricata-rules-update.sh
       environment:
-        IDS_SENDMAIL_CMD: cat
+        HOST_ALERT_DRY_RUN: "1"
       register: good_update
       changed_when: true
 
@@ -223,14 +238,14 @@
     - name: Run the alert digest
       ansible.builtin.command: /usr/local/sbin/suricata-alert-digest.sh
       environment:
-        IDS_SENDMAIL_CMD: cat
+        HOST_ALERT_DRY_RUN: "1"
       register: digest1
       changed_when: false
 
     - name: Run the alert digest again
       ansible.builtin.command: /usr/local/sbin/suricata-alert-digest.sh
       environment:
-        IDS_SENDMAIL_CMD: cat
+        HOST_ALERT_DRY_RUN: "1"
       register: digest2
       changed_when: false
 
@@ -293,7 +308,7 @@
     - name: Mark the current end of the Samhain log as already reported
       ansible.builtin.command: /usr/local/sbin/samhain-digest.sh
       environment:
-        IDS_SENDMAIL_CMD: cat
+        HOST_ALERT_DRY_RUN: "1"
       changed_when: false
 
     # Plant a file in a monitored binary directory — what a rootkit installer
@@ -329,14 +344,14 @@
     - name: Run the Samhain digest
       ansible.builtin.command: /usr/local/sbin/samhain-digest.sh
       environment:
-        IDS_SENDMAIL_CMD: cat
+        HOST_ALERT_DRY_RUN: "1"
       register: sdigest1
       changed_when: false
 
     - name: Run the Samhain digest again
       ansible.builtin.command: /usr/local/sbin/samhain-digest.sh
       environment:
-        IDS_SENDMAIL_CMD: cat
+        HOST_ALERT_DRY_RUN: "1"
       register: sdigest2
       changed_when: false
 

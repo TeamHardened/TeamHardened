@@ -9,6 +9,11 @@
 #   suricata_enabled: true — opt-in in production, the point of this test
 #   alert_email etc.       — playbook.yml derives these from admin_users in
 #                            pre_tasks, which molecule does not run
+#
+# The base role's alert helper (host-alert) is installed first, as in the
+# playbook; the scripts under test raise their alerts with it. The rest of
+# the base role is not run (its sysctl settings would change the kernel
+# shared with the test machine).
 # =============================================================================
 
 - name: Converge — run the ids role
@@ -18,6 +23,17 @@
     - ../../group_vars/all/quickstart.yml
     - ../../group_vars/all/features.yml
     - ../../group_vars/all/advanced.yml
+
+  pre_tasks:
+    - name: Install the alert helper (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: alerts
+      vars:
+        from_email: alerts@molecule.test
+        alert_email: ops@molecule.test
+        alert_email_ops: ""
+        alert_email_subject_prefix: "[MOLECULE]"
 
   roles:
     - role: ids

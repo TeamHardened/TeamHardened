@@ -2,7 +2,7 @@
 # Role: ids | Template: samhain-digest.service.j2
 [Unit]
 Description=Samhain integrity digest — email new events via the mail relay
-# sendmail only queues the message with Postfix; no ordering needed.
+# host-alert only logs the digest; no ordering on postfix.service needed.
 After=network.target
 
 [Service]

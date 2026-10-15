@@ -435,20 +435,15 @@
     # ---- failure notification ----------------------------------------------
     # systemd expands $VAR in ExecStart= itself; an unescaped ${PROJECT} once
     # reached bash as an empty string and the alert lost its subject.
+    # The notifier raises its alert with host-alert, which records it in
+    # syslog (facility local3, 19): the alert's header line is checked there.
     - name: Run the failure notifier for a project unit
       ansible.builtin.shell: |
-        # Test-only: no mail relay in this scenario, so capture what the
-        # notifier hands to sendmail.
-        if [ ! -e /usr/sbin/sendmail ]; then
-          printf '#!/bin/sh\ncat > /tmp/molecule-sent-mail\n' > /usr/sbin/sendmail
-          chmod 0755 /usr/sbin/sendmail
-        fi
-        rm -f /tmp/molecule-sent-mail
         u='podman-project-notify@podman-project-second.service.service'
         t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
         systemctl start "$u"
         printf 'warnings: %s\n' "$(journalctl -u "$u" --since "$t" --no-pager -o cat | grep -ciE 'unset environment|invalid environment')"
-        grep -m1 '^Subject:' /tmp/molecule-sent-mail
+        journalctl -t podman-project SYSLOG_FACILITY=19 --since "$t" --no-pager -o cat | grep -m1 '^ALERT id='
       register: notify
       changed_when: false
 
@@ -456,5 +451,5 @@
       ansible.builtin.assert:
         that:
           - "'warnings: 0' in notify.stdout"
-          - "'Subject: [MOLECULE] Service FAILED: second on ' ~ inventory_hostname ~ '.molecule.test' in notify.stdout"
+          - "'subject=\"Service FAILED: second on ' ~ inventory_hostname ~ '.molecule.test\"' in notify.stdout"
         fail_msg: "{{ notify.stdout }}"

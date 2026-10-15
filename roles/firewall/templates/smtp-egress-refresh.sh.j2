@@ -33,7 +33,7 @@
 #   - every resolved value must parse as an IPv4/IPv6 address before it is
 #     handed to ufw (it is passed as a separate argument, never through a
 #     shell);
-#   - changes are logged to syslog and emailed (a change is usually provider
+#   - changes are raised as an alert with host-alert (a change is usually provider
 #     maintenance; an unexpected one can be DNS tampering — Postfix still
 #     verifies the server's TLS certificate, so a spoofed address cannot
 #     read the mail or the SMTP password).
@@ -48,9 +48,6 @@ set -euo pipefail
 HOST={{ firewall_smtp_egress_dest | quote }}
 PORT={{ firewall_smtp_egress_port | int }}
 MARKER={{ firewall_smtp_resolved_comment | quote }}
-FROM_EMAIL={{ from_email | quote }}
-ALERT_EMAIL={{ alert_email | quote }}
-SUBJECT_PREFIX={{ alert_email_subject_prefix | quote }}
 SERVER={{ server_hostname | quote }}
 TAG=smtp-egress-refresh
 {# Bash's ${#array[@]} would read as a Jinja comment tag: no templating below. #}
@@ -144,11 +141,10 @@ done
 summary="SMTP egress rules for $HOST:$PORT changed: added [${added[*]}] removed [${removed[*]}]"
 log notice "$summary"
 
-if (( ALERT )) && [[ -x /usr/sbin/sendmail ]]; then
+if (( ALERT )); then
+    # host-alert (base role): recorded in syslog, then emailed and forwarded
+    # off-host.
     {
-        printf 'From: %s\nTo: %s\n' "$FROM_EMAIL" "$ALERT_EMAIL"
-        printf 'Subject: %s SMTP relay addresses changed on %s\n' "$SUBJECT_PREFIX" "$SERVER"
-        printf 'Auto-Submitted: auto-generated\nContent-Type: text/plain; charset=UTF-8\n\n'
         printf '%s\n\n' "$summary"
         printf 'Now allowed: %s\n\n' "${!want[*]}"
         printf 'The firewall allows outbound SMTP only to the addresses %s\n' "$HOST"
@@ -157,8 +153,8 @@ if (( ALERT )) && [[ -x /usr/sbin/sendmail ]]; then
         printf 'check the addresses belong to your provider (whois); Postfix still\n'
         printf 'verifies the server certificate, so a spoofed address cannot read\n'
         printf 'mail or the SMTP password.\n'
-    } | /usr/sbin/sendmail -t -i || log warning "could not hand the change alert to sendmail"
-elif (( ALERT )); then
-    log warning "no /usr/sbin/sendmail (mail_relay role not applied yet); change not emailed"
+    } | host-alert --tag smtp-egress-refresh --severity warning \
+            --subject "SMTP relay addresses changed on $SERVER" \
+        || log warning "could not raise the change alert with host-alert"
 fi
 {% endraw %}

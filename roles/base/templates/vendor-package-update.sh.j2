@@ -34,8 +34,10 @@
 # these files in place; this script never decides on its own what to touch.
 # With no list files at all, every mode is a silent no-op.
 #
-# Testing: set VPU_SENDMAIL_CMD=cat to print the alert email to stdout
-# instead of handing it to the mail system.
+# Alerts are raised with host-alert (base role): recorded in syslog, then
+# emailed, forwarded off-host and posted to chat by the webhook role.
+# Testing: HOST_ALERT_DRY_RUN=1 prints the alert email to stdout instead of
+# raising it.
 
 # -E: ERR trap also fires inside functions. -e: stop on unhandled errors.
 # -u: unset variables are errors. pipefail: a failure anywhere in a pipeline
@@ -47,11 +49,10 @@ umask 027
 POLICY="{{ vendor_packages_update_policy | default('auto') }}"
 PKG_FAMILY="{{ ansible_facts.os_family }}"
 HOST_FQDN="{{ server_hostname }}"
-MAIL_FROM="{{ from_email }}"
-# Empty when no admin has alert_level: all. "root" is then redirected to the
-# security alert address by the mail relay (Postfix, mail_relay role).
-MAIL_TO="{{ unattended_upgrades_email | default(alert_email_ops | default('')) | default('root', true) }}"
-SUBJECT_PREFIX="{{ alert_email_subject_prefix }}"
+# Recipients: unattended_upgrades_email, or the "ops" list (admins with
+# alert_level: all) when it is empty. host-alert falls back to root, which
+# the mail relay redirects to the security list, when that is empty too.
+ALERT_TO="{{ (unattended_upgrades_email | default('') | replace(' ', '')) or 'ops' }}"
 {# Everything below is plain bash; raw stops Jinja from reading bash's ${#array[@]} as a Jinja comment. #}
 {% raw %}
 
@@ -64,12 +65,6 @@ LOG_FILE=/var/log/vendor-package-update.log
 LOCK_FILE=/run/lock/vendor-package-update.lock
 TAG=vendor-package-update
 
-# sendmail -t reads the recipients from the To: header we write ourselves.
-# This works identically with Postfix (the mail_relay role) and exim, unlike mail(1),
-# whose flags differ between the bsd-mailx, s-nail and mailx variants shipped
-# by different distros.
-read -r -a SENDMAIL <<< "${VPU_SENDMAIL_CMD:-/usr/sbin/sendmail -t}"
-
 MODE="${1:-}"
 WORK_DIR=""
 
@@ -81,42 +76,18 @@ log() {
     printf '%s\n' "$line" >> "$LOG_FILE" 2>/dev/null || true
 }
 
-send_mail() {
-    # $1 = subject (without prefix), stdin = body.
-    local subject="$1" rc=0
-    {
-        printf 'From: %s\n' "$MAIL_FROM"
-        printf 'To: %s\n' "$MAIL_TO"
-        printf 'Subject: %s %s\n' "$SUBJECT_PREFIX" "$subject"
-        printf 'Date: %s\n' "$(date -R)"
-        printf 'MIME-Version: 1.0\n'
-        printf 'Content-Type: text/plain; charset=UTF-8\n'
-        printf 'Content-Transfer-Encoding: 8bit\n'
-        # RFC 3834: tells mail servers and vacation responders not to
-        # auto-reply to this automated message.
-        printf 'Auto-Submitted: auto-generated\n'
-        printf '\n'
-        cat
-    } | "${SENDMAIL[@]}" || rc=$?
-    if [ "$rc" -ne 0 ]; then
-        log "WARNING: could not hand the alert email to ${SENDMAIL[*]} (exit $rc)"
-    fi
-}
-
-syslog() {
-    # $1 = priority, $2 = one-line summary. The tag is matched by the webhook
-    # role's syslog-ng filter and forwarded by remote syslog (daemon.warning+),
-    # so chat/SIEM channels see the event even if email is down.
-    logger -t "$TAG" -p "daemon.$1" "$SUBJECT_PREFIX $2" || true
+send_alert() {
+    # $1 = severity, $2 = subject (host-alert adds the prefix), stdin = body.
+    host-alert --tag "$TAG" --severity "$1" --to "$ALERT_TO" --subject "$2" \
+        || log "WARNING: host-alert failed (exit $?)"
 }
 
 fail_alert() {
-    # Report a failure by email + syslog, then exit non-zero so the systemd
+    # Raise the failure as an alert, then exit non-zero so the systemd
     # unit is marked failed (visible in `systemctl --failed`).
     local reason="$1" output="${2:-}"
     trap - ERR
     log "ERROR: $reason"
-    syslog err "Vendor package $MODE FAILED on $HOST_FQDN: $reason"
     {
         printf 'The vendor package %s run on %s failed.\n\n' "$MODE" "$HOST_FQDN"
         printf 'Reason: %s\n\n' "$reason"
@@ -127,7 +98,7 @@ fail_alert() {
         printf '  journalctl -u vendor-package-%s.service\n' "$MODE"
         printf '  less %s\n' "$LOG_FILE"
         printf 'and re-run manually: sudo %s %s\n' "$0" "$MODE"
-    } | send_mail "Vendor package $MODE FAILED on $HOST_FQDN"
+    } | send_alert err "Vendor package $MODE FAILED on $HOST_FQDN: $reason"
     exit 1
 }
 
@@ -367,7 +338,8 @@ do_update() {
 
     if [ "${#held[@]}" -gt 0 ]; then
         log "WARNING: held/locked, NOT upgraded: ${held[*]}"
-        syslog warning "Vendor packages held and NOT auto-upgraded on $HOST_FQDN: ${held[*]} (re-run the playbook to release pins, or check holds)"
+        printf 'Held or locked, NOT upgraded: %s\n\nRe-run the playbook to release pins, or check the holds.\n' "${held[*]}" |
+            send_alert warning "Vendor packages held and NOT auto-upgraded on $HOST_FQDN: ${held[*]}"
     fi
     if [ "${#targets[@]}" -eq 0 ]; then
         log "no installed, unheld vendor packages to upgrade"
@@ -389,7 +361,6 @@ do_update() {
     # Report what did change even if the run failed part-way.
     if [ "${#changes[@]}" -gt 0 ]; then
         log "upgraded ${#changes[@]} package(s)"
-        syslog warning "Vendor packages upgraded on $HOST_FQDN: $(printf '%s;' "${changes[@]}" | sed 's/  //g; s/ → / -> /g')"
         {
             printf 'The following vendor packages were upgraded automatically on %s:\n\n' "$HOST_FQDN"
             printf '%s\n' "${changes[@]}"
@@ -404,7 +375,7 @@ do_update() {
             printf '\nWhy you get this: vendor_packages_update_policy (or, for Trivy,\n'
             printf 'standalone_tools_update_policy) is "auto".\n'
             printf 'Details: %s  •  journalctl -u vendor-package-update.service\n' "$LOG_FILE"
-        } | send_mail "Vendor packages upgraded on $HOST_FQDN"
+        } | send_alert notice "Vendor packages upgraded on $HOST_FQDN"
     else
         log "all vendor packages already up to date"
     fi
@@ -446,7 +417,6 @@ do_check() {
     fi
 
     log "updates available for ${#lines[@]} pinned package(s)"
-    syslog warning "Vendor package updates available on $HOST_FQDN: $(printf '%s;' "${lines[@]}" | sed 's/  //g; s/ → / -> /g')"
     {
         printf 'Newer versions are available for pinned vendor packages on %s:\n\n' "$HOST_FQDN"
         printf '%s\n' "${lines[@]}"
@@ -473,7 +443,7 @@ do_check() {
             printf '  --tags sbom_scan.\n\n'
         fi
         printf 'Details: %s  •  journalctl -u vendor-package-check.service\n' "$LOG_FILE"
-    } | send_mail "Vendor package updates available on $HOST_FQDN"
+    } | send_alert warning "Vendor package updates available on $HOST_FQDN"
 }
 
 do_report() {

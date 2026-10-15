@@ -73,8 +73,8 @@ backend     = auto
 {% if fail2ban_send_email | bool %}
 # Record each ban for the alert email digest. Uses the mail-digest action
 # defined in action.d/mail-digest.conf , which queues the ban; the
-# fail2ban-digest timer mails the batch through /usr/sbin/sendmail (Postfix,
-# mail_relay role).
+# fail2ban-digest timer raises the batch as one alert with host-alert (base
+# role), which records it in syslog and has it emailed.
 #
 # %(action_mwl)s is the built-in compound action that bans + sends whois info
 # + includes recent log lines in the email body. We layer our custom mail action

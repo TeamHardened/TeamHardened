@@ -1,7 +1,6 @@
 [Unit]
 Description=fail2ban ban digest — batch email of queued bans
-# No ordering on postfix.service is needed: sendmail only drops the message
-# into Postfix's on-disk queue, which works even while Postfix is restarting.
+# No ordering on postfix.service is needed: host-alert only logs the digest.
 After=network.target
 
 [Service]

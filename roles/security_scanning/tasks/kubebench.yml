@@ -16,7 +16,7 @@
 #
 # WHEN IT RUNS
 #   Monthly, via cron (kube_bench_scan_minute/hour/dom in advanced.yml).
-#   On findings, calls `logger -t security-scan -p daemon.crit` so the
+#   On findings, raises an alert with host-alert (tag security-scan) so the
 #   webhook role's existing f_webhook_scan filter forwards the alert.
 #
 # BENCHMARK PROFILE — important for non-kubeadm clusters
@@ -249,8 +249,12 @@
       " 2>/dev/null || echo "0")
 
       if [[ "$FAIL_COUNT" -gt 0 ]]; then
-          logger -t security-scan -p daemon.crit \
-              "kube-bench: ${FAIL_COUNT} CIS Kubernetes Benchmark FAIL(s) on $(hostname -f). Review /var/log/kube-bench-report.json"
+          # host-alert (base role): recorded in syslog, then emailed,
+          # forwarded off-host and posted to chat by the webhook role.
+          printf 'Review: /var/log/kube-bench-report.json\n' |
+              host-alert --tag security-scan --severity crit \
+                  --report /var/log/kube-bench-report.json \
+                  --subject "kube-bench: ${FAIL_COUNT} CIS Kubernetes Benchmark FAIL(s) on $(hostname -f)"
       fi
     owner: root
     group: root

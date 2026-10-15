@@ -10,8 +10,9 @@
 #
 # Architecture:
 #   - jail.local defines which logs to watch and the ban thresholds
-#   - action.d/mail-digest.conf queues each ban; fail2ban-digest.sh mails one
-#     batched digest via /usr/sbin/sendmail (the mail_relay role's Postfix)
+#   - action.d/mail-digest.conf queues each ban; fail2ban-digest.sh raises one
+#     batched digest with host-alert (base role), which records it in syslog,
+#     from where it is emailed
 # =============================================================================
 
 # RHEL family only: the "fail2ban" meta-package drags in fail2ban-firewalld
@@ -44,9 +45,8 @@
     mode: "0755"
 
 # Deploy a custom mail action that appends each ban to a per-jail queue file
-# instead of mailing immediately. fail2ban-digest.sh (below) sends one digest
-# per interval through /usr/sbin/sendmail, which the mail_relay role's
-# Postfix relays to alert_email.
+# instead of mailing immediately. fail2ban-digest.sh (below) raises one
+# digest per interval with host-alert, which emails it to alert_email.
 - name: Deploy fail2ban digest mail action
   ansible.builtin.template:
     src: fail2ban-action-mail.j2

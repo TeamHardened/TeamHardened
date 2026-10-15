@@ -8,6 +8,13 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 - **Alerts get one way in: `host-alert`.** The base role installs `/usr/local/sbin/host-alert`, which records an alert and its report in syslog (facility `local3`, reserved for alerts) and mails it. The remote collector now receives `local3`, so every alert raised this way is kept off the host as well. Alert scripts move to it in the following changes.
 - **Alerts are emailed from what syslog-ng recorded.** With the logging role, `host-alert` only logs; syslog-ng collects the alerts into `/var/log/host-alerts.log` (kept for a year) and the new `host-alert-mail` service emails each one, retrying while Postfix refuses mail and resuming where it stopped after a restart. At most `alert_mail_max_per_hour` (30) alert emails are sent an hour; the rest stay in the log and one summary lists them. Hosts with `logging_enabled: false` keep mailing directly.
+- **Every alert script raises its alerts with `host-alert`**, so each alert and its report is in syslog and reaches the remote collector, whether or not the email arrives. This covers the ban, Suricata, Samhain and egress digests, the AIDE, rootkit, malware, kube-bench and CVE scans, the backup, Docker and Podman project notices, the vendor package and distribution update reports (dnf-automatic, unattended-upgrades, openSUSE's patch script), logwatch, the SMTP relay address check and the monitoring server's alerts. What changes for you:
+  - kube-bench findings and held vendor packages were only logged; they are now emailed as well.
+  - maldet no longer sends its own email; the weekly malware scan reports its findings as before.
+  - unattended-upgrades no longer mails directly (`Unattended-Upgrade::Mail ""`); a report step after each run raises the same information when packages were upgraded or something failed.
+  - Chat posts for scan findings, CVE alerts, vendor package updates and failed IDS rule updates show the alert's subject. Unchanged CVE findings and digests use the tag `cve-digest` and stay email-only.
+  - The CVE, Suricata-rules and vendor-package scripts no longer log a separate `daemon` line next to the alert.
+- **The alert mailer service no longer sets options that imply `NoNewPrivileges`**, which would have stopped Postfix's setgid `postdrop` helper and with it the mail. (Introduced the same day; checked against a real Postfix.)
 - **`syslog-ng-ctl` keeps working after a playbook run.** The configuration check (`syslog-ng --check-startup`) took over the running daemon's control socket, so `syslog-ng-ctl` failed until syslog-ng restarted; log rotation still worked only through its fallback to a reload. The check now uses a socket of its own.
 
 ## 2026-10-14

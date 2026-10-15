@@ -11,15 +11,15 @@
 #      the webhook role's syslog-ng drop-in forwards to the webhook targets
 #      according to their alert_level;
 #   2. drops ONE mail job (subject + body as JSON) into the outbox, which
-#      monitoring-alert-mail.service hands to `sendmail -t -i`.
+#      monitoring-alert-mail.service raises with host-alert (base role).
 #
 # WHY TWO STEPS FOR MAIL: this process faces the network, so it runs in a
 # strict sandbox — and that sandbox implies NoNewPrivileges, which stops
 # Postfix's setgid `postdrop` helper (how `sendmail` queues mail) from
 # working. The mail service has no network-facing code; it only reads the
-# outbox. The mail job carries no addresses: From/To come from the mail
-# service's own configuration, so even a compromised bridge cannot send mail
-# anywhere but the alert address.
+# outbox. The mail job carries no addresses: From/To come from host-alert's
+# own configuration (/etc/host-alert.conf), so even a compromised bridge
+# cannot send mail anywhere but the alert address.
 #
 # Input handling (everything from the network is untrusted):
 #   - request line and headers capped at 16 KiB, body at --max-body bytes,

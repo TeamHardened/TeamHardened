@@ -2,8 +2,7 @@
 # Role: ids | Template: suricata-alert-digest.service.j2
 [Unit]
 Description=Suricata IDS alert digest — email new high-priority alerts
-# No ordering on postfix.service is needed: sendmail only drops the message
-# into Postfix's on-disk queue, which works even while Postfix is restarting.
+# No ordering on postfix.service is needed: host-alert only logs the digest.
 After=network.target
 
 [Service]

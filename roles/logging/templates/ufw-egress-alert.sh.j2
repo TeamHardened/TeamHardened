@@ -3,8 +3,9 @@
 # Role: logging | Template: ufw-egress-alert.sh.j2
 # Deployed to: /usr/local/sbin/ufw-egress-alert.sh
 #
-# Emails a digest of UFW-blocked outbound connections that have accumulated
-# since the last run. Runs daily via ufw-egress-alert.timer (a systemd timer,
+# Raises a digest of UFW-blocked outbound connections that have accumulated
+# since the last run, with host-alert (base role): recorded in syslog, then
+# emailed and forwarded off-host. Runs daily via ufw-egress-alert.timer (a systemd timer,
 # so no cron daemon is needed — minimal installs often have none). Immediate per-event webhook alerts
 # are handled separately by syslog-ng (90-webhook.conf).
 #
@@ -13,36 +14,13 @@
 #
 # To identify the responsible service for a blocked connection, match
 # the PROTO and PORT fields against firewall_egress_allow in group_vars/all/advanced.yml .
+#
+# Testing: HOST_ALERT_DRY_RUN=1 prints the email instead of raising it.
 
 set -euo pipefail
 
 LOG=/var/log/ufw-egress-block.log
 STAMP=/var/lib/ufw-egress-alert.stamp
-FROM_EMAIL="{{ from_email }}"
-
-# Hand a message to the local mail relay (Postfix, mail_relay role).
-# `sendmail -t` takes the recipients from the To: header written here, so the
-# same command works identically on every supported distribution — unlike
-# mail(1), whose options differ between GNU mailutils, s-nail and bsd-mailx
-# (`-a` appends a header in one and attaches a file in another, which once
-# made alerts vanish silently). -i: a line holding only "." in a report must
-# not end the message early.
-send_mail() {
-    # $1 = recipient(s), $2 = subject; message body on stdin.
-    {
-        printf 'From: %s\n' "$FROM_EMAIL"
-        printf 'To: %s\n' "$1"
-        # Newlines in a subject would start new headers; flatten them.
-        printf 'Subject: %s\n' "${2//[$'\r\n']/ }"
-        printf 'MIME-Version: 1.0\n'
-        printf 'Content-Type: text/plain; charset=UTF-8\n'
-        printf 'Content-Transfer-Encoding: 8bit\n'
-        # RFC 3834: no auto-replies (vacation responders) to automated mail.
-        printf 'Auto-Submitted: auto-generated\n'
-        printf '\n'
-        cat
-    } | /usr/sbin/sendmail -t -i
-}
 
 [ -f "$LOG" ] || exit 0
 
@@ -58,9 +36,15 @@ LAST_LINE=0
 NEW_EVENTS=$(tail -n +"$((LAST_LINE + 1))" "$LOG")
 COUNT=$(wc -l <<< "$NEW_EVENTS")
 
+# The advice comes before the table: a long table is cut in the log and the
+# email (alert_report_max_lines), and the advice must survive.
 {
     printf "Host:    %s\n" "{{ server_hostname }}"
-    printf "Blocked: %d outbound connection attempt(s) in the past 24 hours\n\n" "$COUNT"
+    printf "Blocked: %d outbound connection attempt(s) since the last digest\n\n" "$COUNT"
+    printf "To allow a connection, add an entry to firewall_egress_allow in\n"
+    printf "group_vars/all/advanced.yml using the matching process/proto/port, then\n"
+    printf "re-run: ansible-playbook playbook.yml --tags firewall\n"
+    printf "Full log: %s\n\n" "$LOG"
     printf "%-32s  %-6s  %-6s  %-20s\n" "Timestamp" "Proto" "Port" "Destination"
     printf "%-32s  %-6s  %-6s  %-20s\n" "--------" "-----" "----" "-----------"
 
@@ -73,13 +57,8 @@ COUNT=$(wc -l <<< "$NEW_EVENTS")
         dest=$(echo  "$fields" | grep -oP 'DEST=\K[^ ]+')
         printf "%-32s  %-6s  %-6s  %-20s\n" "$ts" "${proto:--}" "${port:--}" "${dest:--}"
     done <<< "$NEW_EVENTS"
-
-    printf "\nTo allow a connection, add an entry to firewall_egress_allow in\n"
-    printf "group_vars/all/advanced.yml using the matching process/proto/port, then\n"
-    printf "re-run: ansible-playbook playbook.yml --tags firewall\n"
-    printf "\nFull log: %s\n" "$LOG"
-} | send_mail "{{ alert_email }}" \
-    "[{{ server_hostname }}] $COUNT UFW blocked outbound connection(s)"
+} | host-alert --tag ufw-egress-digest --severity warning --report "$LOG" \
+    --subject "$COUNT UFW blocked outbound connection(s) on {{ server_hostname }}"
 
 # Record how many lines we have processed so the next run skips them.
 printf "%d" "$TOTAL" > "$STAMP"

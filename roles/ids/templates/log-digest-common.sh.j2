@@ -1,31 +1,17 @@
 {# Shared bash helpers for suricata-alert-digest.sh and samhain-digest.sh .
-   Included (not deployed on its own). Expects LOG_FILE, STATE_FILE, WORK and
-   SENDMAIL/MAIL_* variables to be set by the including script. #}
+   Included (not deployed on its own). Expects LOG_FILE, STATE_FILE, WORK,
+   ALERT_TAG and ALERT_SEVERITY to be set by the including script. #}
 {% raw %}
 log() {
     # stdout → the systemd journal of the digest unit.
     printf '%s\n' "$*"
 }
 
-send_mail() {
-    # $1 = subject (without prefix); message body on stdin.
-    # sendmail -t takes the recipients from the To: header written here and
-    # hands the message to the local mail relay (Postfix, mail_relay role).
-    local rc=0
-    {
-        printf 'From: %s\n' "$MAIL_FROM"
-        printf 'To: %s\n' "$MAIL_TO"
-        printf 'Subject: %s %s\n' "$SUBJECT_PREFIX" "${1//[$'\r\n']/ }"
-        printf 'Date: %s\n' "$(date -R)"
-        printf 'MIME-Version: 1.0\n'
-        printf 'Content-Type: text/plain; charset=UTF-8\n'
-        printf 'Content-Transfer-Encoding: 8bit\n'
-        # RFC 3834: no auto-replies (vacation responders) to automated mail.
-        printf 'Auto-Submitted: auto-generated\n'
-        printf '\n'
-        cat
-    } | "${SENDMAIL[@]}" || rc=$?
-    return "$rc"
+send_alert() {
+    # $1 = subject (host-alert adds the prefix); report on stdin.
+    # host-alert (base role) records the digest in syslog, from where it is
+    # emailed and forwarded to the remote collector.
+    host-alert --tag "$ALERT_TAG" --severity "$ALERT_SEVERITY" --subject "$1"
 }
 
 # read_range FILE START END — print bytes [START, END) of FILE.
@@ -92,7 +78,7 @@ collect_new_lines() {
 }
 
 save_state() {
-    # Written only after the email was handed over, so a failed send is
+    # Written only after host-alert accepted the digest, so a failed run is
     # retried (with the same lines) on the next run.
     printf '%s\n' "$NEW_STATE" > "$STATE_FILE.tmp" && mv -f -- "$STATE_FILE.tmp" "$STATE_FILE"
 }

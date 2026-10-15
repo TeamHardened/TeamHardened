@@ -9,11 +9,15 @@
 LogDir = /var/log
 TmpDir = /var/cache/logwatch
 
-# Mail configuration
+# Mail configuration. Logwatch writes a complete email and hands it to
+# "mailer": here host-alert (base role), which records the digest in syslog
+# and has it emailed to the security list (it ignores MailTo; --to decides).
+# Every alert on this host takes that one path.
 Output = mail
 Format = text
 MailFrom = {{ from_email }}
-MailTo = {{ alert_email }}
+MailTo = root
+mailer = "/usr/local/sbin/host-alert --message --tag logwatch --severity info --to security"
 
 # Range of logs to include in each digest
 Range = yesterday

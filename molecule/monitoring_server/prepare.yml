@@ -10,8 +10,8 @@
 #   * monitoring server only: start the HTTP sink that stands in for
 #     Slack/Discord (molecule/webhook/files/webhook-sink.py), and install a
 #     drop-in that makes the alert mail service print each message to the
-#     journal instead of calling sendmail (no mail relay in this scenario):
-#     MONITORING_ALERT_SENDMAIL=cat, like VPU_SENDMAIL_CMD=cat elsewhere
+#     journal instead of raising it (no mail relay in this scenario):
+#     HOST_ALERT_DRY_RUN=1, host-alert's test switch
 # =============================================================================
 
 - name: Prepare — packages, modules, webhook sink, mail capture
@@ -90,5 +90,5 @@
         content: |
           # molecule only: print each alert email (stdout → journal)
           [Service]
-          Environment=MONITORING_ALERT_SENDMAIL=cat
+          Environment=HOST_ALERT_DRY_RUN=1
       when: "'monitoring_server' in group_names"

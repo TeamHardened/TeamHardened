@@ -5,13 +5,11 @@
 # currently being updated is restarted — all other services stay up throughout.
 # If a service fails its health check after update, only that service is rolled
 # back to its previous image; healthy services are not touched.
-# Sends alert email on rollback or critical failure.
+# Raises an alert (host-alert) on every update, rollback or critical failure.
 # Managed by Ansible (docker role) — do not edit manually.
 
 set -euo pipefail
 
-ALERT_EMAIL="{{ alert_email }}"
-FROM_EMAIL="{{ from_email }}"
 HOSTNAME_FQDN="{{ server_hostname }}"
 PROJECTS_DIR="{{ docker_projects_dir }}"
 LOG_FILE="/var/log/docker-updates.log"
@@ -23,34 +21,11 @@ log() {
     printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$LOG_FILE"
 }
 
-# Hand a message to the local mail relay (Postfix, mail_relay role).
-# `sendmail -t` takes the recipients from the To: header written here, so the
-# same command works identically on every supported distribution — unlike
-# mail(1), whose options differ between GNU mailutils, s-nail and bsd-mailx
-# (`-a` appends a header in one and attaches a file in another, which once
-# made alerts vanish silently). -i: a line holding only "." in a report must
-# not end the message early.
-send_mail() {
-    # $1 = recipient(s), $2 = subject; message body on stdin.
-    {
-        printf 'From: %s\n' "$FROM_EMAIL"
-        printf 'To: %s\n' "$1"
-        # Newlines in a subject would start new headers; flatten them.
-        printf 'Subject: %s\n' "${2//[$'\r\n']/ }"
-        printf 'MIME-Version: 1.0\n'
-        printf 'Content-Type: text/plain; charset=UTF-8\n'
-        printf 'Content-Transfer-Encoding: 8bit\n'
-        # RFC 3834: no auto-replies (vacation responders) to automated mail.
-        printf 'Auto-Submitted: auto-generated\n'
-        printf '\n'
-        cat
-    } | /usr/sbin/sendmail -t -i
-}
-
 send_email() {
-    local subject="$1"
-    local body="$2"
-    printf '%s\n' "$body" | send_mail "$ALERT_EMAIL" "$subject" 2>/dev/null || true
+    # $1 = severity, $2 = subject, $3 = body. host-alert (base role) records
+    # it in syslog, from where it is emailed and forwarded off-host.
+    printf '%s\n' "$3" |
+        host-alert --tag docker-update --severity "$1" --subject "$2" 2>/dev/null || true
 }
 
 notify_project() {
@@ -400,8 +375,8 @@ update_project() {
             local rollback_msg
             rollback_msg=$(printf 'Health check FAILED for service %s in project %s after image update.\nRolling back this service only.\nFailed digest: %s\nUpdates will pause until upstream publishes a new image.\nTo force retry: rm %s\nTime: %s\nServer: %s\nLog: %s\n' \
                     "$service" "$name" "$digest_after" "$hold_file" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")
-            send_email \
-                "{{ alert_email_subject_prefix }} ROLLBACK triggered: $name/$service on $HOSTNAME_FQDN" \
+            send_email warning \
+                "ROLLBACK triggered: $name/$service on $HOSTNAME_FQDN" \
                 "$rollback_msg"
             notify_project "$name" \
                 "ROLLBACK triggered: $name/$service on $HOSTNAME_FQDN" \
@@ -418,8 +393,8 @@ update_project() {
                     local rb_ok_msg
                     rb_ok_msg=$(printf 'Rollback for service %s in project %s completed. Old image restored.\nUpdates paused until upstream publishes a fix (resumes automatically).\nTo force retry: rm %s\nTime: %s\nServer: %s\n' \
                             "$service" "$name" "$hold_file" "$(date)" "$HOSTNAME_FQDN")
-                    send_email \
-                        "{{ alert_email_subject_prefix }} Rollback SUCCESS: $name/$service on $HOSTNAME_FQDN" \
+                    send_email notice \
+                        "Rollback SUCCESS: $name/$service on $HOSTNAME_FQDN" \
                         "$rb_ok_msg"
                     notify_project "$name" \
                         "Rollback SUCCESS: $name/$service on $HOSTNAME_FQDN" \
@@ -429,8 +404,8 @@ update_project() {
                     local rb_crit_msg
                     rb_crit_msg=$(printf 'CRITICAL: Service %s in project %s is unhealthy even after rollback.\nManual intervention required.\nTime: %s\nServer: %s\nLog: %s\n' \
                             "$service" "$name" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")
-                    send_email \
-                        "{{ alert_email_subject_prefix }} CRITICAL: $name/$service rollback FAILED on $HOSTNAME_FQDN" \
+                    send_email crit \
+                        "CRITICAL: $name/$service rollback FAILED on $HOSTNAME_FQDN" \
                         "$rb_crit_msg"
                     notify_project "$name" \
                         "CRITICAL: $name/$service rollback FAILED on $HOSTNAME_FQDN" \
@@ -441,8 +416,8 @@ update_project() {
                 local rb_fail_msg
                 rb_fail_msg=$(printf 'CRITICAL: Rollback of service %s in project %s failed. Manual intervention required.\nTime: %s\nServer: %s\nLog: %s\n' \
                         "$service" "$name" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")
-                send_email \
-                    "{{ alert_email_subject_prefix }} CRITICAL: $name/$service rollback FAILED on $HOSTNAME_FQDN" \
+                send_email crit \
+                    "CRITICAL: $name/$service rollback FAILED on $HOSTNAME_FQDN" \
                     "$rb_fail_msg"
                 notify_project "$name" \
                     "CRITICAL: $name/$service rollback FAILED on $HOSTNAME_FQDN" \
@@ -465,8 +440,8 @@ update_project() {
         local update_ok_msg
         update_ok_msg=$(printf 'Project %s updated successfully and is healthy.\nServices updated: %s\nTime: %s\nServer: %s\nLog: %s\n' \
                 "$name" "${updated_services[*]}" "$(date)" "$HOSTNAME_FQDN" "$LOG_FILE")
-        send_email \
-            "{{ alert_email_subject_prefix }} Docker update: $name on $HOSTNAME_FQDN" \
+        send_email info \
+            "Docker update: $name on $HOSTNAME_FQDN" \
             "$update_ok_msg"
         notify_project "$name" \
             "Docker update: $name on $HOSTNAME_FQDN" \

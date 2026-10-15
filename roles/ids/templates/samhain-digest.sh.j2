@@ -11,14 +11,14 @@
 # the authenticated, TLS-verified mail relay (mail_relay role) and is
 # blocked outright by most cloud providers, so alerts silently vanish. The
 # built-in mailer is therefore switched off (MailSeverity=none) and this
-# script reads Samhain's signed log file instead, sending through
-# /usr/sbin/sendmail like every other alert on this host.
+# script reads Samhain's signed log file instead and raises the digest with
+# host-alert, like every other alert on this host.
 #
 # Only events at severity "{{ samhain_email_severity }}" or higher are mailed; all
 # events stay in {{ ids_samhain_log_path }} and (warn and above) in syslog.
 #
-# Testing: IDS_SENDMAIL_CMD=cat prints the email to stdout instead of
-# handing it to the mail system (the state file is still advanced).
+# Testing: HOST_ALERT_DRY_RUN=1 prints the email to stdout instead of
+# raising the alert (the state file is still advanced).
 
 set -Euo pipefail
 umask 077
@@ -28,13 +28,10 @@ STATE_FILE="{{ ids_samhain_digest_state }}"
 THRESHOLD="{{ samhain_email_severity }}"
 INTERVAL="{{ samhain_digest_interval_minutes }}"
 HOST_FQDN="{{ server_hostname }}"
-MAIL_FROM="{{ from_email }}"
-MAIL_TO="{{ alert_email | default('root', true) }}"
-SUBJECT_PREFIX="{{ alert_email_subject_prefix }}"
+ALERT_TAG=samhain-digest
+ALERT_SEVERITY=err
 {% raw %}
 MAX_LINES=100
-
-read -r -a SENDMAIL <<< "${IDS_SENDMAIL_CMD:-/usr/sbin/sendmail -t -i}"
 
 WORK=$(mktemp -d)
 trap 'rm -rf -- "$WORK"' EXIT
@@ -93,11 +90,11 @@ BODY="$WORK/body"
     printf '\nFull log (signed; verify with samhain -L): %s\n' "$LOG_FILE"
 } > "$BODY"
 
-if send_mail "[samhain] $count integrity event(s) on $HOST_FQDN" < "$BODY"; then
+if send_alert "[samhain] $count integrity event(s) on $HOST_FQDN" < "$BODY"; then
     save_state
-    log "Digest with $count event(s) handed to the mail relay."
+    log "Digest with $count event(s) raised."
 else
-    log "ERROR: could not hand the digest to ${SENDMAIL[*]}; will retry next run."
+    log "ERROR: host-alert failed; the digest will be retried next run."
     exit 1
 fi
 {% endraw %}

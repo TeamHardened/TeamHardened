@@ -29,11 +29,10 @@ apply_updates = yes
 emit_via = command_email
 
 [command_email]
-# dnf-automatic fills in {email_from} and {subject} (already shell-quoted) and
-# feeds the report body on stdin. The printf writes the headers; `sendmail -t`
-# reads the recipients from the To: header. Using sendmail directly avoids
-# mail(1), whose options differ between distributions.
-command_format = "(printf 'From: %s\nTo: %s\nSubject: %s %s\nAuto-Submitted: auto-generated\nContent-Type: text/plain; charset=UTF-8\n\n' {email_from} {{ (alert_email | default('root', true)) | quote | replace('{', '{{') | replace('}', '}}') }} {{ alert_email_subject_prefix | quote | replace('{', '{{') | replace('}', '}}') }} {subject}; cat) | /usr/sbin/sendmail -t -i"
+# dnf-automatic fills in {subject} (already shell-quoted) and feeds the report
+# body on stdin. host-alert (base role) records it in syslog, from where it
+# is emailed to the security list and forwarded off-host.
+command_format = "/usr/local/sbin/host-alert --tag dnf-automatic --severity notice --to security --subject {subject}"
 stdin_format = "{body}"
 email_from = {{ from_email }}
 email_to = {{ alert_email | default('root', true) }}

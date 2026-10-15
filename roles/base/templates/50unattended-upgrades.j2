@@ -25,13 +25,12 @@ Unattended-Upgrade::Remove-Unused-Dependencies "false";
 // upgrades. Old kernels are kept for one cycle and then cleaned up.
 Unattended-Upgrade::Remove-New-Unused-Dependencies "true";
 
-// Send email when packages are upgraded or when there is an error.
-// "on-change" suppresses emails on runs where nothing was updated.
-Unattended-Upgrade::Mail "{{ unattended_upgrades_email }}";
-// From address. The mail relay would rewrite root@<host> to from_email anyway;
-// setting it here keeps the header right even if the relay changes.
-Unattended-Upgrade::Sender "{{ from_email }}";
-Unattended-Upgrade::MailReport "on-change";
+// No email from unattended-upgrades itself: it would hand its report
+// straight to sendmail, past syslog and the remote collector. After every
+// run, /usr/local/sbin/unattended-upgrades-report raises the same report
+// with host-alert, when packages were upgraded or something went wrong, to
+// unattended_upgrades_email.
+Unattended-Upgrade::Mail "";
 
 // Apply updates in smaller batches when large upgrades are required.
 // Reduces the risk of disk space exhaustion during a single long operation.
