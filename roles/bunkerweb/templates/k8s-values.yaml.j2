@@ -24,6 +24,7 @@
 # Managed by Ansible — do not edit manually. Changes will be overwritten.
 # Role: bunkerweb | Template: k8s-values.yaml.j2
 
+{# §doc bw.k8s-values — Chart values #}
 # No LoadBalancer Service: every BunkerWeb pod listens on its node's ports
 # 80/443 (hostPort, added by the post-renderer).
 service:

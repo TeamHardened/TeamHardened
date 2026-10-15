@@ -45,27 +45,17 @@ A login passes six controls in order. Each one stops something the others do not
 
 ### Security threats addressed
 
-| Threat | Mitigation |
+| Threat | Mitigation in the code |
 |---|---|
-| Password brute-force | `PasswordAuthentication no` — no password to guess |
-| Stolen SSH key | `AuthenticationMethods publickey,keyboard-interactive` — key alone is insufficient; TOTP code also required |
-| Root login | `PermitRootLogin no` — privilege escalation must go through named admin accounts + sudo |
-| Non-admin SSH access | `AllowGroups {{ admin_group }}` — all other accounts are rejected before authentication |
-| Weak crypto | KexAlgorithms / Ciphers / MACs restricted to modern algorithms without known weaknesses |
-| Lateral movement via agent forwarding | `AllowAgentForwarding no` |
-| Firewall bypass via tunnel | `PermitTunnel no`, `GatewayPorts no` |
-| Weak host keys | DSA (broken) and RSA removed; Ed25519 and ECDSA-384 generated |
-| Cloud image permissive defaults | Conflicting drop-ins in `sshd_config.d/` removed |
-
-### What the role changes on the server
-
-1. **Installs** `openssh-server` (or `openssh` on SUSE) and the Google Authenticator PAM module.
-2. **Removes conflicting cloud-image drop-ins** in `/etc/ssh/sshd_config.d/` (e.g. `50-cloud-init.conf`) that re-enable weak settings like `PasswordAuthentication yes`.
-3. **Deploys a hardened `sshd_config`** — validated with `sshd -t` before placement to prevent deploying a broken config.
-4. **Deploys a PAM config** (Pluggable Authentication Modules) that routes the keyboard-interactive step through `pam_google_authenticator`, requiring a TOTP code as the second factor.
-5. **Regenerates host keys** — removes DSA and RSA keys, generates Ed25519 and ECDSA-384 if missing.
-6. **Enables and starts** the sshd service.
-7. **Deploys `/usr/local/sbin/setup-totp.sh`** and prints a reminder to enroll TOTP.
+| Password brute-force | [no password logins](templates/sshd_config.j2#L97 "§doc ssh.passwords") — no password to guess |
+| Stolen SSH key | [key + TOTP authentication](templates/sshd_config.j2#L68 "§doc ssh.authentication") — the key alone is not enough |
+| Root login | [no root login](templates/sshd_config.j2#L143 "§doc ssh.root-login") — named admin accounts + sudo instead |
+| Non-admin SSH access | [AllowGroups](templates/sshd_config.j2#L216 "§doc ssh.allowgroups") — every other account is rejected before authentication |
+| Weak or quantum-vulnerable key exchange | [restricted ciphers, MACs and post-quantum key exchange](templates/sshd_config.j2#L326 "§doc ssh.crypto") |
+| Lateral movement through a forwarded agent, firewall bypass through tunnels | [forwarding, tunnels and the agent](templates/sshd_config.j2#L238 "§doc ssh.forwarding") |
+| Weak host keys | [host keys](templates/sshd_config.j2#L30 "§doc ssh.host-keys") — DSA and RSA [replaced](tasks/main.yml#L174 "§doc ssh.host-key-tasks") by Ed25519 and ECDSA-384 |
+| Cloud images re-enabling weak settings | [cloud-image drop-ins removed](tasks/main.yml#L140 "§doc ssh.cloud-dropins") |
+| A broken config locking everyone out | the config is [validated with sshd -t](tasks/main.yml#L367 "§doc ssh.deploy-config") before it replaces the old one |
 
 ### Two-factor authentication flow
 
@@ -75,57 +65,11 @@ sshd runs five checks in order. A user outside the admin group, or a key that ma
 
 An attacker needs **both** the admin's private key file **and** physical access to their TOTP device.
 
-> **PAM control flow.** The keyboard-interactive step is evaluated by `/etc/pam.d/sshd`: `auth required pam_google_authenticator.so nullok`, then `auth required pam_permit.so` — the pattern documented upstream. A correct code succeeds; a wrong code fails, and because `required` failures are remembered to the end of the stack, `pam_permit` cannot rescue it. An admin who has not enrolled yet (no `~/.google_authenticator`) makes the module return `PAM_IGNORE` under `nullok` — not success — and `pam_permit` supplies the success, so they get in on their key alone during the bootstrap window (see [TOTP enrollment](#totp-enrollment)). Earlier versions used `sufficient` + `pam_deny`: `PAM_IGNORE` fell through to `pam_deny`, so every unenrolled admin was locked out; they also passed `user=root`, which makes the module accept only a root-owned secret file and refused every enrolled admin too.
->
-> The secret file is created by the admin with `setup-totp.sh` (owned by them, mode `0400`); the module reads it as that user and rejects it if anyone else owns or can read it. Trade-off, as upstream: the TOTP seed is readable by the admin's own processes, so malware running as that admin could copy it. The second factor still stops a stolen SSH key from being used on another machine, which is its purpose.
-
-### Account and session stacks
-
-Only the **auth** phase of `/etc/pam.d/sshd` is replaced. The **account** and **session** phases mirror each distribution's own stock `/etc/pam.d/sshd`, so the template has one branch per family (comments in [`templates/pam_sshd.j2`](templates/pam_sshd.j2) explain every line kept or dropped).
-
-On every family the session stack runs **`pam_loginuid`** (required), which records the admin's UID as the session's kernel *audit UID*. It is inherited by everything the session starts and is not changed by `sudo` or `su`, so auditd attributes `root` actions to the admin who logged in (`ausearch -ua <uid>`); without it every SSH session's audit UID is unset (`4294967295`) and the auditd role's per-admin rules see nothing. `pam_keyinit force revoke` (optional) gives each session its own kernel keyring and revokes it at logout, and `pam_motd` shows the base role's `/etc/motd` (sshd's own `PrintMotd` is off).
-
-<details>
-<summary><strong>Debian / Ubuntu</strong> — <code>common-account</code>, <code>common-session</code></summary>
-
-Includes `common-account` and `common-session`, as the stock file does. `pam_selinux` close/open is kept (no-ops under AppArmor); `pam_mail` is dropped (there is no local mail delivery); the locale comes from `/etc/default/locale`.
-
-</details>
-
-<details>
-<summary><strong>Rocky Linux / AlmaLinux</strong> — <code>password-auth</code>, <code>postlogin</code></summary>
-
-Includes `password-auth` (the authselect profile for *remote* logins, not `system-auth`) and `postlogin`. Keeps `pam_sepermit`, `pam_selinux` close/open around the session, and `pam_namespace`.
-
-</details>
-
-<details>
-<summary><strong>openSUSE</strong> — <code>common-account</code> / <code>common-session</code> + <code>postlogin-*</code></summary>
-
-Includes `common-account` / `common-session` plus `postlogin-*` (generated by pam-config). openSUSE has no `system-auth`; earlier versions included it, which broke the account and session phases there. `pam_limits` is added (it is not in the stock stack) so the base role's core-dump ban applies.
-
-</details>
+The second step is a PAM stack (Pluggable Authentication Modules). [pam_sshd.j2 — the TOTP step](templates/pam_sshd.j2#L17 "§doc ssh.pam-auth") explains each line, including why an admin who has not enrolled yet still gets in during the bootstrap window and a wrong code never does. The account and session phases follow each distribution's own stock file ([account and session stacks](templates/pam_sshd.j2#L85 "§doc ssh.pam-session")); one line there, `pam_loginuid`, is what lets [auditd](../auditd/README.md) attribute every root action to the admin who logged in.
 
 ### Post-quantum cryptography status
 
-**Key exchange is post-quantum hybrid.** `KexAlgorithms` starts with `mlkem768x25519-sha256` (ML-KEM-768 from NIST Federal Information Processing Standard (FIPS) 203, combined with X25519), then `sntrup761x25519-sha512` (NTRU Prime + X25519). A hybrid session key stays secret unless an attacker breaks BOTH halves, which defends against **harvest-now-decrypt-later (HNDL)**: an adversary recording SSH traffic today and decrypting it once a Cryptographically Relevant Quantum Computer (CRQC) exists. Every supported distribution's OpenSSH (Rocky/AlmaLinux 10 9.9, Debian 13 and Leap 16 10.0, Ubuntu 26.04 10.2) has both. The role probes `sshd -T` before rendering the list, so an older sshd gets only the algorithms it knows instead of a config that fails `sshd -t`.
-
-Classical algorithms (`curve25519-sha256`, `diffie-hellman-group16/18`) stay at the end of the list as a fallback, so clients without a hybrid (OpenSSH < 9.0, older PuTTY) still connect. Check what a connection negotiated with `ssh -v you@server true 2>&1 | grep 'kex: algorithm'` ; OpenSSH 10.1+ clients also warn "connection is not using a post-quantum key exchange algorithm" when they fall back.
-
-**Rocky/AlmaLinux crypto-policies:** the system-wide crypto policy writes its own sshd algorithm list to `/etc/ssh/sshd_config.d/40-redhat-crypto-policies.conf` . The role's `sshd_config` has no `Include` line, so sshd never reads that drop-in and the role's list is authoritative. The policy still governs the host's `ssh` client, OpenSSL and GnuTLS.
-
-The rest of the suite is still classical:
-
-| Component | Algorithm | Quantum status | Replacement when available |
-|---|---|---|---|
-| Key exchange | `mlkem768x25519-sha256`, `sntrup761x25519-sha512` (preferred) | Hybrid post-quantum | Done |
-| Key exchange (fallback) | `curve25519-sha256`, `diffie-hellman-group16/18` | Broken by Shor's algorithm | Used only by clients without a hybrid |
-| Host key signatures | `ecdsa-sha2-nistp384/256`, `rsa-sha2-512/256` | Broken by Shor's algorithm | ML-DSA (NIST FIPS 204) |
-| Host key / user auth | `ssh-ed25519` | Not directly broken by Shor's; not provably PQC-safe | Hybrid Ed25519+ML-DSA |
-| Symmetric ciphers | AES-256-GCM, ChaCha20-Poly1305 | Safe (Grover's halves to ~128-bit) | No change needed |
-| MACs | HMAC-SHA2-512-etm, HMAC-SHA2-256-etm | Safe at current key sizes | No change needed |
-
-Host-key forgery needs a quantum computer *during* the connection, so it is not an HNDL risk. OpenSSH does not ship post-quantum host-key signatures yet; comments in `templates/sshd_config.j2` mark the lines to update. See [PQC_ROADMAP.md](../../PQC_ROADMAP.md) for the full phased plan.
+**Key exchange is post-quantum hybrid.** SSH sessions are encrypted with a key the two sides agree on at the start. An adversary can record encrypted traffic today and decrypt it once a large enough quantum computer exists (*harvest now, decrypt later*). This role prefers hybrid key exchanges (`mlkem768x25519-sha256`, then `sntrup761x25519-sha512`) that stay secret unless an attacker breaks both a classical and a post-quantum algorithm; older clients still connect over the classical fallback. Host-key signatures are still classical: forging one needs a quantum computer *during* the connection, so they are no harvest-now risk, and OpenSSH does not ship post-quantum host keys yet. The algorithm list, the per-component status and the probe that keeps an older sshd working are in [the cryptographic hardening section](templates/sshd_config.j2#L326 "§doc ssh.crypto") and [the feature probe](tasks/main.yml#L326 "§doc ssh.feature-probe"); the long-term plan is [PQC_ROADMAP.md](../../PQC_ROADMAP.md).
 
 ### Security measures in detail
 
@@ -138,7 +82,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A single authentication factor is a single point of failure. SSH private keys can be stolen from developer laptops, exfiltrated from CI systems, or exposed in leaked backups. TOTP (time-based one-time passwords, compatible with Google Authenticator and Authy) adds a second factor that requires physical access to the admin's phone. With `AuthenticationMethods publickey,keyboard-interactive`, an attacker needs both the key file *and* the phone to log in — a realistic protection even against sophisticated adversaries.
 >
-> **Configurable:** `ssh_totp_enabled` (default `true`). Disabling drops SSH to key-only authentication — a 🚨 DANGER-level escape hatch; use only for a short, deliberate window.
+> **Configurable:** `ssh_totp_enabled` — 🚨 turning it off leaves the key as the only factor. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L68 "§doc ssh.authentication"), [the setting](../../group_vars/all/advanced.yml#L755 "§doc ssh.settings").
 >
 > [Read more 🡽](https://github.com/google/google-authenticator-libpam)
 
@@ -151,7 +95,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The internet's background radiation of SSH scanners runs 24/7, trying millions of username/password combinations against any open port 22. With `PasswordAuthentication no`, these attempts fail instantly regardless of what password is tried — there is no password-based login path to attack. This makes fail2ban's job easier (it still catches persistent key-based probers) and eliminates the entire class of credential-guessing attacks.
 >
-> **Configurable:** `ssh_disable_password_authentication` (default `true`). Disabling re-enables password logins — a 🚨 DANGER-level escape hatch; use only for a short, deliberate window.
+> **Configurable:** `ssh_disable_password_authentication` — 🚨 turning it off re-opens password guessing. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L97 "§doc ssh.passwords"), [the setting](../../group_vars/all/advanced.yml#L755 "§doc ssh.settings").
 >
 > [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
@@ -164,7 +108,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A direct root SSH login leaves no record of which human performed which action — the audit trail says "root did X" but not "Alice, who had root access, did X." Disabling root login (`PermitRootLogin no`) forces every admin to log in as their named account and use `sudo` to elevate. Every sudo invocation is logged with the original username, creating an attributable audit trail even after escalation.
 >
-> **Configurable:** `ssh_disable_root_login` (default `true`). Disabling re-enables direct root login — a 🚨 DANGER-level escape hatch; use only for a short, deliberate window.
+> **Configurable:** `ssh_disable_root_login` — 🚨 turning it off allows root logins nobody can attribute. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L143 "§doc ssh.root-login"), [the setting](../../group_vars/all/advanced.yml#L755 "§doc ssh.settings").
 >
 > [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
@@ -177,7 +121,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > RSA-2048 is considered safe today but requires much larger keys than elliptic-curve alternatives for equivalent security. DSA is limited to 1024 bits by its standard and is vulnerable to catastrophic key recovery if the random nonce is ever reused — a problem that has bitten real implementations. Ed25519 provides ~128-bit security with a 32-byte key and constant-time operations that resist timing attacks. The old key files are removed to prevent clients from accidentally negotiating the weaker algorithms.
 >
-> **Configurable:** `ssh_modern_host_keys_only` (default `true`). Disabling generates and offers a 3072-bit RSA host key alongside Ed25519/ECDSA for legacy client compatibility (DSA remains unsupported by modern OpenSSH regardless) — a 🚨 DANGER-level escape hatch; use only to interoperate with a client that cannot negotiate Ed25519/ECDSA.
+> **Configurable:** `ssh_modern_host_keys_only` — 🚨 turning it off adds an RSA-3072 host key for legacy clients. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L30 "§doc ssh.host-keys"), [the setting](../../group_vars/all/advanced.yml#L755 "§doc ssh.settings").
 >
 > [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
@@ -190,7 +134,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > CBC-mode ciphers like AES-128-CBC are vulnerable to padding oracle attacks (BEAST, Lucky13, POODLE) because the server's error response when decryption fails leaks information about the plaintext. AEAD ciphers (ChaCha20-Poly1305, AES-256-GCM) encrypt and authenticate in a single step with no padding to oracle. Similarly, MAC-then-Encrypt MACs (hmac-sha2-256 without -etm) authenticate plaintext, which leaks timing information; Encrypt-then-MAC (-etm variants) authenticate ciphertext, eliminating this leak entirely. Key exchange prefers the post-quantum hybrids described in [Post-quantum cryptography status](#post-quantum-cryptography-status) and drops 2048-bit Diffie-Hellman and the NIST-curve ECDH variants.
 >
-> **Configurable:** `ssh_restrict_algorithms` (default `true`). Disabling falls back to OpenSSH's compiled-in default algorithm lists for the installed version — a 🚨 DANGER-level escape hatch; use only to interoperate with a legacy client/appliance.
+> **Configurable:** `ssh_restrict_algorithms` — 🚨 turning it off falls back to OpenSSH's broader built-in lists. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L326 "§doc ssh.crypto"), [the setting](../../group_vars/all/advanced.yml#L755 "§doc ssh.settings").
 >
 > [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
@@ -203,7 +147,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > SSH agent forwarding lets a remote server ask your local SSH agent to sign authentication requests — useful for pivoting through bastion hosts. But if the server you connect to is compromised, its root user can use the forwarded agent socket to authenticate to any other server your key grants access to, for the duration of your connection. With `AllowAgentForwarding no`, the agent socket is never created on the remote side, eliminating this lateral movement path even on a fully-compromised host.
 >
-> **Configurable:** `ssh_disable_agent_forwarding` (default `true`). Disabling re-enables agent forwarding globally — an ⚠️ WARNING-level escape hatch; prefer scoping it to specific users/hosts via a `Match` block instead.
+> **Configurable:** `ssh_disable_agent_forwarding` — ⚠️ prefer a `Match` block for one user over turning it off. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L238 "§doc ssh.forwarding"), [the setting](../../group_vars/all/advanced.yml#L755 "§doc ssh.settings").
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
@@ -225,7 +169,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >     IdentitiesOnly yes
 > ```
 >
-> **Configurable:** `ssh_rate_limiting_enabled` (default `true`). Disabling falls back to OpenSSH's defaults (`MaxAuthTries 6`, `MaxStartups 10:30:100`) — a low-stakes ⚠️ NOTE-level escape hatch.
+> **Configurable:** `ssh_rate_limiting_enabled` — ⚠️ turning it off falls back to OpenSSH's defaults (6 tries). **In the code:** [sshd_config.j2](templates/sshd_config.j2#L160 "§doc ssh.rate-limit"), [the setting](../../group_vars/all/advanced.yml#L755 "§doc ssh.settings").
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
@@ -238,7 +182,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Linux systems accumulate service accounts (www-data, postgres, nobody) that should never have SSH access. `AllowGroups admin` means that even if an attacker discovers a valid username for one of these accounts (via LDAP enumeration, a web app error, etc.) and somehow gets a key installed, the SSH daemon refuses the connection before authentication begins. Only accounts explicitly added to the `admin` group are reachable.
 >
-> **Configurable:** `ssh_allowgroups_enabled` (default `true`). Disabling removes the group restriction entirely (OpenSSH's unrestricted default) — an ⚠️ WARNING-level escape hatch.
+> **Configurable:** `ssh_allowgroups_enabled` — ⚠️ turning it off lets any account with a key try. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L216 "§doc ssh.allowgroups"), [the setting](../../group_vars/all/advanced.yml#L755 "§doc ssh.settings").
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
@@ -251,7 +195,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Default SSH logging records that someone logged in but not *which key* they used. If you later discover that a developer's laptop was stolen and their key was used to access your server, you need to know which key it was to correlate the timeline. `LogLevel VERBOSE` adds the key fingerprint to every authentication event. Combined with `authorized_keys` management in this playbook, you can match the fingerprint to a named person.
 >
-> **Configurable:** `ssh_verbose_logging_enabled` (default `true`). Disabling falls back to `LogLevel INFO` (fingerprints no longer logged) — a low-stakes ⚠️ NOTE-level escape hatch.
+> **Configurable:** `ssh_verbose_logging_enabled` — ⚠️ turning it off loses the key fingerprint of each login. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L450 "§doc ssh.logging"), [the setting](../../group_vars/all/advanced.yml#L755 "§doc ssh.settings").
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
@@ -264,7 +208,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > In many jurisdictions, prosecuting unauthorized access requires demonstrating that the system was not publicly accessible and that the intruder was warned. A pre-login banner (displayed via `/etc/issue.net` before any credentials are entered) establishes both facts in the server's own log and in any session recording. It is a low-effort legal prerequisite for the cases where you need to involve law enforcement.
 >
-> **Configurable:** `ssh_login_banner_enabled` (default `true`). Disabling sets `Banner none`, so sshd no longer displays the warning before the login prompt — a low-stakes ⚠️ NOTE-level escape hatch.
+> **Configurable:** `ssh_login_banner_enabled` — ⚠️ turning it off removes the pre-login warning. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L473 "§doc ssh.misc"), [the setting](../../group_vars/all/advanced.yml#L755 "§doc ssh.settings").
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
@@ -314,7 +258,9 @@ These commands only read; they are safe on a production server. Run them on the 
 
    Expect `-r--------` owned by you. Any other owner or mode, and the PAM module refuses the file.
 
-## TOTP enrollment
+## Running it
+
+### TOTP enrollment
 
 After the role runs, each admin must enroll their phone as a TOTP device **before `ssh_totp_allow_unenrolled` is set to `false`**:
 
@@ -333,58 +279,19 @@ ansible-playbook playbook.yml --tags ssh --ask-vault-pass
 
 Until then, an admin who has not enrolled TOTP can log in with only their SSH key — this is intentional for the bootstrap period. The script writes `~/.google_authenticator` in the home directory from the account's passwd entry, owned by the admin with mode `0400`; do not `chown` it to root (the module would refuse it).
 
-## Bootstrap safety
+### Bootstrap safety
 
-This role is tagged `bootstrap` and runs third, after `base` and `users` and before `firewall`. The `users` role creates all admin accounts and adds them to `{{ admin_group }}` before this role runs, so `AllowGroups {{ admin_group }}` in `sshd_config` already includes the Ansible control user, and a reload of sshd cannot lock it out.
+This role is tagged `bootstrap` and runs third, after `base` and `users` and before `firewall`. The users role has already put every admin, including the Ansible control user, in the admin group, so `AllowGroups` cannot lock Ansible out when sshd reloads.
 
-## Configuration
+## Where it lives in the code
 
-All variables are defined under `group_vars/all/`. No defaults are set in this role.
+Every setting and implementation detail is explained where it is set. Start with the settings, then read the template: each directive carries a comment on the attack it stops.
 
-### You will set
-
-| Variable | Where | Description |
-|---|---|---|
-| `ssh_port` | `quickstart.yml` | Port sshd listens on. Default `22`. To change it after the first run, run [`change-ssh-port.yml`](../../change-ssh-port.yml), then update `ansible_port` in the inventory. |
-| `admin_users` | `quickstart.yml` | The admins, with their public keys; managed by the [users](../users/README.md) role. Only these accounts can log in. |
-
-### You might tune
-
-| Variable | Where | Description |
-|---|---|---|
-| `ssh_totp_allow_unenrolled` | `advanced.yml` | Default `true`. While `true`, an admin with no `~/.google_authenticator` yet logs in with the SSH key alone (PAM `nullok`) — the bootstrap window. Set `false` once every admin has run `setup-totp.sh`; a missing secret file then means no login. |
-| `admin_group` | `quickstart.yml` | Group whose members may connect. Default `admins`; the users role creates it and adds all active admins. |
-| `tailscale_ssh` | `advanced.yml` | Default `false`. When `true`, `tailscaled` answers SSH on port 22 of the tailnet IP with its own server, so those logins skip this role's key + TOTP 2FA (see [Tailscale SSH](../tailscale/README.md#tailscale-ssh)). This role only adds a reminder comment to `sshd_config`. |
-
-### Escape hatches (all default `true` — hardened)
-
-Every measure below is on by default. Flipping any of these to `false` relaxes exactly that one measure and prints a warning on every later run, so the relaxed posture is never silently forgotten — see [Security measures in detail](#security-measures-in-detail) for the threat behind each. Most are static lines in `sshd_config.j2`; turning one off never leaves a half-written config — sshd either falls back to its own compiled-in default for that directive, or (for `AllowGroups`) the line is omitted, which is OpenSSH's default (unrestricted) behaviour.
-
-| Variable | Description |
-|---|---|
-| `ssh_totp_enabled` | Require a TOTP code in addition to the SSH key. Disabling reduces authentication to key-only. 🚨 Critical. |
-| `ssh_disable_password_authentication` | Reject password-based logins. Disabling re-enables `PasswordAuthentication yes`, exposing SSH to online brute-force/credential-stuffing. 🚨 Critical. |
-| `ssh_disable_root_login` | Reject direct root logins. Disabling re-enables `PermitRootLogin yes`, removing the forced sudo audit trail. 🚨 Critical. |
-| `ssh_modern_host_keys_only` | Restrict host keys to Ed25519/ECDSA-384 only. Disabling also generates and offers a 3072-bit RSA host key for legacy client compatibility (DSA remains unsupported regardless — modern OpenSSH disables it at compile time). 🚨 Critical. |
-| `ssh_restrict_algorithms` | Restrict `KexAlgorithms`/`Ciphers`/`MACs`/`HostKeyAlgorithms` to the curated modern suite. Disabling falls back to OpenSSH's compiled-in defaults for this version, which may be broader (e.g. non-ETM MACs, smaller DH groups). 🚨 Critical. |
-| `ssh_disable_agent_forwarding` | Disable `AllowAgentForwarding`. Disabling this variable re-enables agent forwarding, opening a lateral-movement path if the server is compromised. ⚠️ Moderate. |
-| `ssh_rate_limiting_enabled` | Apply `MaxAuthTries 3` / `MaxStartups 10:30:60`. Disabling falls back to OpenSSH defaults (`MaxAuthTries 6` / `MaxStartups 10:30:100`). ⚠️ Low stakes. |
-| `ssh_allowgroups_enabled` | Restrict SSH to `{{ admin_group }}` members via `AllowGroups`. Disabling allows any local account with a valid key (+ TOTP, if enabled) to authenticate. ⚠️ Moderate. |
-| `ssh_verbose_logging_enabled` | Log at `LogLevel VERBOSE` (includes key fingerprints). Disabling falls back to `LogLevel INFO`, losing the fingerprint needed to identify a compromised key after the fact. ⚠️ Low stakes. |
-| `ssh_login_banner_enabled` | Display `/etc/issue.net` before the SSH login prompt. Disabling sets `Banner none`; weakens the "warned before entry" legal argument in some jurisdictions. ⚠️ Low stakes. |
-
-### Per-distribution values (vars/)
-
-Each `vars/<Family>.yml` file provides:
-
-| Variable | Purpose |
-|---|---|
-| `ssh_package` | Package name for the OpenSSH server |
-| `ssh_totp_package` | Package name for the Google Authenticator PAM module |
-| `ssh_sshd_config_path` | Path to `sshd_config` |
-| `ssh_sshd_config_dir` | Path to `sshd_config.d/` drop-in directory |
-| `ssh_pam_sshd_path` | Path to `/etc/pam.d/sshd` |
-| `ssh_sshd_service` | Systemd service name (`ssh` on Debian/Ubuntu, `sshd` elsewhere) |
+- **Settings you change:** [the SSH port](../../group_vars/all/quickstart.yml#L27 "§doc ssh.port") (`quickstart.yml`; change it later with [change-ssh-port.yml](../../change-ssh-port.yml)), [the SSH settings and escape hatches](../../group_vars/all/advanced.yml#L755 "§doc ssh.settings") (`advanced.yml`), and the admin accounts and their keys in the [users](../users/README.md) role.
+- **The sshd configuration**, `templates/sshd_config.j2`: [host keys](templates/sshd_config.j2#L30 "§doc ssh.host-keys") · [key + TOTP authentication](templates/sshd_config.j2#L68 "§doc ssh.authentication") · [no password logins](templates/sshd_config.j2#L97 "§doc ssh.passwords") · [no root login](templates/sshd_config.j2#L143 "§doc ssh.root-login") · [rate limits](templates/sshd_config.j2#L160 "§doc ssh.rate-limit") · [AllowGroups](templates/sshd_config.j2#L216 "§doc ssh.allowgroups") · [forwarding and tunnels](templates/sshd_config.j2#L238 "§doc ssh.forwarding") · [cryptography](templates/sshd_config.j2#L326 "§doc ssh.crypto") · [logging](templates/sshd_config.j2#L450 "§doc ssh.logging") · [banner and the rest](templates/sshd_config.j2#L473 "§doc ssh.misc") · [Tailscale SSH](templates/sshd_config.j2#L536 "§doc ssh.tailscale")
+- **The PAM stack**, `templates/pam_sshd.j2`: [the TOTP step](templates/pam_sshd.j2#L17 "§doc ssh.pam-auth") · [account and session, per distribution](templates/pam_sshd.j2#L85 "§doc ssh.pam-session")
+- **The tasks**, `tasks/main.yml`: [cloud-image drop-ins removed](tasks/main.yml#L140 "§doc ssh.cloud-dropins") · [host keys replaced](tasks/main.yml#L174 "§doc ssh.host-key-tasks") · [what the installed sshd supports](tasks/main.yml#L326 "§doc ssh.feature-probe") · [the config deployed and validated](tasks/main.yml#L367 "§doc ssh.deploy-config") · [setup-totp.sh deployed](tasks/main.yml#L522 "§doc ssh.totp-helper")
+- **Per distribution**, package names, paths and service names: [Debian and Ubuntu](vars/Debian.yml#L2 "§doc ssh.vars-debian") · [Rocky and AlmaLinux](vars/RedHat.yml#L2 "§doc ssh.vars-redhat") · [openSUSE](vars/Suse.yml#L2 "§doc ssh.vars-suse")
 
 ## Trade-offs
 
@@ -399,6 +306,8 @@ Note that this breaks `ssh -L` tunnels used to access internal services like Pro
 **AgentForwarding** is disabled (`ssh_disable_agent_forwarding: true`) because a compromised server could use a forwarded agent to authenticate to other servers. If you need agent forwarding for a specific workflow, prefer a `Match` block scoped to specific users or source IPs over flipping `ssh_disable_agent_forwarding` to `false` globally.
 
 **nullok in PAM** — Allows login without TOTP for users who have not enrolled. Intentional during the bootstrap period. Turn it off with `ssh_totp_allow_unenrolled: false` once all admins have enrolled TOTP.
+
+**The TOTP secret lives in the admin's home.** `setup-totp.sh` writes it owned by the admin, mode `0400`, and PAM refuses it otherwise. Malware running as that admin could copy it; the second factor still stops a key stolen from elsewhere, which is its purpose.
 
 **Tailscale SSH** — a second way in that skips this role's key + TOTP check; see [Tailscale SSH](../tailscale/README.md#tailscale-ssh) before enabling `tailscale_ssh`.
 

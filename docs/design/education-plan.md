@@ -1,6 +1,6 @@
 # Plan: learning in place — concepts first in every README
 
-**Status:** decided (2026-10-14). The material lives in the project's existing READMEs, not in a separate documentation collection; concepts are written once for every runtime, with Podman, Docker and Kubernetes details collapsed under their own headings; diagrams are hand-drawn SVG. Decisions are recorded in §11. Phase 1 in progress: the documentation link check is in CI (`ci/check-doc-links.py`).
+**Status:** decided (2026-10-14). The material lives in the project's existing READMEs, not in a separate documentation collection; concepts are written once for every runtime, with Podman, Docker and Kubernetes details collapsed under their own headings; diagrams are hand-drawn SVG; configuration and implementation details live in commented code that the READMEs link to (E7, added after the pilot). Decisions are in §11. Phases 1 and 2 are done: the documentation checks are in CI (`ci/check-doc-links.py`), and the pilot pages are roles/ssh and roles/bunkerweb.
 
 ## 1. Why
 
@@ -66,20 +66,33 @@ The layer map, shown once at the top of the root README and repeated small at th
 
 ## 5. The feature README skeleton
 
-Every role README gets the same order, so a reader learns the layout once:
+Every role README gets the same order, so a reader learns the layout once. The README teaches the ideas and gives the overview; configuration and implementation details live as comments in the code, which the README links to section by section (E7, §5.1).
 
 | # | Section | Content |
 |---|---|---|
-| 1 | **In one sentence** | what it does, its layer (the small layer map), and "Assumes:" links to the concepts it builds on |
-| 2 | **Concepts** | the problem in plain words, the idea that solves it, and one runtime-neutral diagram |
-| 3 | **How this project hardens it** | the threats → measures table, then the expandable measure entries in today's format |
-| 4 | **On your runtime** | only in the 13 runtime-dependent roles: one collapsed block each for Podman, Docker and Kubernetes (§6) |
+| 1 | **In one sentence** | what it does, its layer (the small layer strip), and "Assumes:" links to the concepts it builds on |
+| 2 | **Concepts** | the problem in plain words, the idea that solves it, diagrams and the walkthrough |
+| 3 | **How this project hardens it** | the threats → measures table, whose mitigations link to the code, then the expandable measure entries (each with one "Configurable" sentence and a link to the code) |
+| 4 | **On your runtime** | only in the 13 runtime-dependent roles: one collapsed block each for Podman, Docker and Kubernetes (§6), concepts only, linking to the code for specifics |
 | 5 | **Check it yourself** | read-only commands and what their output should show |
-| 6 | **Configuration** | variables grouped as "you will set", "you might tune" and "escape hatches", each linking to its place in `group_vars/all/` |
-| 7 | **Trade-offs** | what each escape hatch gives up, and how to turn it back on safely |
-| 8 | **Going further** | vendor documentation (🡽), the design plan if there is one |
+| 6 | **Running it** | operational how-tos the role already has (TOTP enrollment, upgrades, migration notes), under their existing headings so existing links keep working |
+| 7 | **Where it lives in the code** | a list of links: the settings in `group_vars/all/`, then each template, task file and per-distribution file section that implements a measure |
+| 8 | **Trade-offs** | what each escape hatch gives up, and how to turn it back on safely |
+| 9 | **Going further** | vendor documentation (🡽), the design plan if there is one |
 
-Sections 1–4 teach; 5–8 are for doing. Operational sections a role already has (TOTP enrollment, rule pruning, migration notes) move between 5 and 6 under their existing headings, so existing links keep working where possible; renamed anchors are listed in the commit and fixed by the link check.
+Sections 1–4 teach; 5–9 are for doing. Variable tables, per-distribution tables and step-by-step lists of what a role changes are not repeated in the README: the comments in `group_vars/all/`, the templates, the tasks and `vars/<Family>.yml` already explain them, and section 7 links to each. Before a table leaves a README, its content is checked against those comments, and added to them where it is missing. Renamed anchors are fixed by the link check.
+
+### 5.1 Linking into the code
+
+A link into the code names its target twice: a line number for the reader, and a section marker for CI, in the link's title:
+
+```markdown
+[Restricted cipher suite](templates/sshd_config.j2#L326 "§doc ssh.crypto")
+```
+
+The code carries the marker in a comment on that line, followed by a short title: `# §doc ssh.crypto — Ciphers, MACs and post-quantum key exchange` in YAML, and a Jinja comment at column 0 (`{# §doc ssh.crypto — … #}`) in templates, so it leaves no trace in the rendered file. `§doc` appears nowhere else in the repository, so ordinary prose cannot be mistaken for a marker. Ids are `<role>.<topic>`.
+
+`ci/check-doc-links.py` fails when a marker is missing, appears twice, sits in another file than the link names, sits indented in a template, or when the link's line number is not the marker's line; `--fix` rewrites line numbers after code above a marker moves. CI reports and fails; it does not commit fixes itself, so no CI job needs write access to the repository.
 
 ## 6. One concept, three runtimes
 
@@ -171,4 +184,5 @@ Each phase is reviewable on its own; phases 1–2 already show the result on rea
 - **E3 — All 26 role READMEs move to the skeleton** (§5): one layout to learn, CI-checkable.
 - **E4 — Practice: read-only "Check it yourself" sections only**, to start. Self-check questions and a lab can be added later.
 - **E5 — Distribution differences use the same collapsed blocks**, one per distribution family, where a feature differs.
+- **E7 — Configuration and implementation details live in the code** (2026-10-14, after the pilot): the README keeps the ideas, the pictures and the overview, and links section by section into the commented code (§5, §5.1), to avoid repeating the code, to tighten the READMEs, and so readers learn the code itself. Links carry both a line number and a `§doc` marker that CI checks and `--fix` corrects. This narrows E5: distribution differences stay in collapsed blocks only where they are a concept a reader needs; implementation differences live in `vars/<Family>.yml` and template comments.
 - **E6 — Kubernetes notes live in the roles that act on clusters** (bunkerweb, k8s_storage, docker's Kubernetes mode, sbom_scan), as each role's Kubernetes block.

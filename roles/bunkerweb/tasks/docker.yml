@@ -64,6 +64,7 @@
 
 # --- Firewall ----------------------------------------------------------------------
 
+# §doc bw.docker-firewall — Docker hosts: redirect, upstream guard and egress
 - name: Build the WAF's firewall data
   ansible.builtin.set_fact:
     _bunkerweb_fw_redirects:

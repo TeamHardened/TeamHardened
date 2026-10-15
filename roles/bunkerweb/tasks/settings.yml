@@ -81,6 +81,7 @@
          + (['ui'] if bunkerweb_ui_enabled | bool else []) }}
 
 # One env file per container, each with only that container's secrets.
+# §doc bw.secrets — One secrets file per container
 - name: Render the WAF's secrets
   ansible.builtin.template:
     src: waf.env.j2

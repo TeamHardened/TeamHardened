@@ -1,4 +1,5 @@
 ---
+# §doc ssh.vars-suse — Package names and paths (Suse family)
 # OS-specific variables for the ssh role on openSUSE Leap 16.0.
 
 # Package that provides the OpenSSH server daemon.

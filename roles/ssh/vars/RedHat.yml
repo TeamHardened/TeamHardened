@@ -1,4 +1,5 @@
 ---
+# §doc ssh.vars-redhat — Package names and paths (RedHat family)
 # OS-specific variables for the ssh role on Rocky Linux 10 and AlmaLinux 10.
 
 # Package that provides the OpenSSH server daemon.

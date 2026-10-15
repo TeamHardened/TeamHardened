@@ -14,6 +14,7 @@
 # must succeed — passing the key check but failing TOTP (or vice-versa)
 # results in a rejected connection.
 
+{# §doc ssh.pam-auth — The TOTP step of the PAM stack #}
 {% if ssh_totp_enabled | default(true) | bool %}
 # --- Keyboard-interactive auth: TOTP -----------------------------------------
 # The stack is upstream's documented pattern (google-authenticator-libpam
@@ -81,6 +82,7 @@ auth    required    pam_deny.so
 {% endif %}
 
 # --- Account and session stacks ----------------------------------------------
+{# §doc ssh.pam-session — Account and session stacks per distribution #}
 # Everything below mirrors the distribution's own stock /etc/pam.d/sshd for
 # the account and session phases; only the auth phase above is replaced. The
 # stock files differ per family, so each family gets its own branch. Lines of

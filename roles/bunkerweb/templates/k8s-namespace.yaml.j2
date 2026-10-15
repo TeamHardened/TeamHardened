@@ -12,6 +12,7 @@ metadata:
     # this namespace must allow it. Its pods still run as unprivileged
     # users with every capability dropped (the chart's values and the
     # post-renderer); the warnings list what "baseline" would refuse.
+{# §doc bw.k8s-podsecurity — Pod Security labels #}
     pod-security.kubernetes.io/enforce: privileged
     pod-security.kubernetes.io/warn: baseline
     pod-security.kubernetes.io/audit: baseline

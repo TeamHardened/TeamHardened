@@ -18,6 +18,7 @@
 # MariaDB: the 11.8 LTS series (supported until 2028), used only with
 # bunkerweb_database: mariadb. Its publisher does not sign Docker Hub images
 # with cosign either; the digest pin is the protection.
+# §doc bw.images — Pinned images
 bunkerweb_images:
   bunkerweb:
     image: "bunkerity/bunkerweb:1.6.15"
@@ -62,6 +63,7 @@ bunkerweb_podman_https_port: 8443
 # bunkerweb_k8s molecule scenario.
 #   curl -sSLO https://repo.bunkerweb.io/charts/bunkerweb-<version>.tgz
 #   sha256sum bunkerweb-<version>.tgz
+# §doc bw.chart — Pinned Helm chart
 bunkerweb_k8s_chart_version: "1.1.0"
 bunkerweb_k8s_chart_sha256: "16247fd42ff75a0455eae000a6d2736174230fc4c055fab269c1b15e164eb586"
 bunkerweb_k8s_chart_url: "https://repo.bunkerweb.io/charts/bunkerweb-{{ bunkerweb_k8s_chart_version }}.tgz"
@@ -79,6 +81,7 @@ bunkerweb_k8s_dir: /opt/bunkerweb-k8s
 # Global BunkerWeb settings from the bunkerweb_* variables, written to the
 # scheduler by the Compose template (Docker, Podman) and the Helm values
 # (Kubernetes). `why` becomes the comment above each one.
+# §doc bw.global-settings — Global WAF settings from the bunkerweb_* variables
 bunkerweb_waf_global_settings:
   - name: AUTO_LETS_ENCRYPT
     value: "{{ bunkerweb_auto_lets_encrypt | ternary('yes', 'no') }}"

@@ -44,21 +44,21 @@ The project then receives the request in its own unprivileged account ([podman](
 
 ### Security threats addressed
 
-| Threat | Mitigation |
+| Threat | Mitigation in the code |
 |---|---|
-| OWASP Top 10 (SQLi, XSS, RCE, path traversal, …) | ModSecurity + OWASP CRS, every request inspected |
-| Application-layer DDoS and floods | Rate limiting (`LIMIT_REQ_RATE`), bad-behaviour bans (`BAD_BEHAVIOR_THRESHOLD`) |
-| Bot scraping, credential-stuffing bots | JavaScript challenge (`USE_ANTIBOT`) |
-| Known malicious IPs | CrowdSec community threat feed (optional) |
-| Oversized bodies, disallowed methods | `MAX_CLIENT_SIZE`, `ALLOWED_METHODS` |
-| Expired or self-signed TLS | Automatic Let's Encrypt issuance and renewal |
-| Scanners probing by IP address | `DISABLE_DEFAULT_SERVER`: requests for host names that are not a site are refused |
-| A project reached around the WAF | Projects publish their upstream on `127.0.0.1` only, and the firewall lets only the WAF (and root) connect to it |
-| A project claiming another's host name | Host names are set in the inventory, not in project labels; each name belongs to one site |
-| A compromised WAF reading the cluster's Secrets (Kubernetes) | No Ingress controller; the chart's ClusterRole deleted; no API token in any pod |
-| A compromised WAF pod moving through the cluster (Kubernetes) | NetworkPolicies: each component reaches only what it needs; DNS through CoreDNS only |
-| A compromised WAF taking over the host | No container-engine socket in any WAF container; all capabilities dropped, `no-new-privileges`; on Podman hosts an unprivileged account |
-| Admin UI exposed | Off by default; on, it listens on `127.0.0.1` (or the Tailscale interface only) and needs a password |
+| OWASP Top 10 (SQLi, XSS, RCE, path traversal, …) | ModSecurity + the OWASP Core Rule Set inspect every request ([global WAF settings](vars/main.yml#L84 "§doc bw.global-settings")) |
+| Application-layer floods, scanners, bots | rate limits, bad-behaviour bans and the JavaScript challenge (same settings) |
+| Known malicious IPs | the CrowdSec community feed (optional) |
+| Scanners probing by IP address | only [known host names](templates/waf-compose.yml.j2#L103 "§doc bw.compose-sites") are served |
+| A project reached around the WAF | upstreams on `127.0.0.1` only, and the firewall lets only the WAF connect ([Docker](tasks/docker.yml#L67 "§doc bw.docker-firewall"), [Podman](../podman/tasks/waf.yml#L17 "§doc bw.podman")) |
+| A project claiming another's host name | host names come from the inventory, and [each belongs to one site](tasks/sites.yml#L37 "§doc bw.site-checks") |
+| A compromised WAF taking over the host | no container-engine socket, every capability dropped, `no-new-privileges` ([the WAF container](templates/waf-compose.yml.j2#L52 "§doc bw.compose-waf")); on Podman hosts an unprivileged account |
+| A stolen database password reaching the database | [MariaDB has no network at all](templates/waf-compose.yml.j2#L165 "§doc bw.compose-mariadb") |
+| One container's leak exposing every secret | [one secrets file per container](tasks/settings.yml#L84 "§doc bw.secrets") |
+| A compromised WAF reading the cluster's Secrets (Kubernetes) | no Ingress controller, [the chart's ClusterRole deleted](templates/k8s-kustomization.yaml.j2#L39 "§doc bw.k8s-clusterrole"), [no API token in any pod](templates/k8s-kustomization.yaml.j2#L57 "§doc bw.k8s-tokens") |
+| A compromised WAF pod moving through the cluster (Kubernetes) | [NetworkPolicies](templates/k8s-network-policies.yaml.j2#L23 "§doc bw.k8s-netpol"): each component reaches only what it needs |
+| A tampered image or chart | [images pinned by digest](vars/main.yml#L21 "§doc bw.images"), [the chart by SHA-256](vars/main.yml#L66 "§doc bw.chart") |
+| Admin UI exposed | off by default; on, it listens on `127.0.0.1` (or the Tailscale interface only) and needs a password |
 
 ### Sites
 
@@ -75,54 +75,19 @@ docker_projects:
         USE_ANTIBOT: "no"
 ```
 
-The same `waf:` section works on Docker and Podman hosts. The role refuses:
+The same section works on Docker and Podman hosts. The role [checks every site](tasks/sites.yml#L37 "§doc bw.site-checks") before deploying: a host name belongs to one site only, upstream ports are unique, above 1023 and not the WAF's own, settings are real BunkerWeb setting names, and on Podman hosts the upstream is published on loopback only. Every site gets the [global WAF settings](vars/main.yml#L84 "§doc bw.global-settings") plus its own `settings`.
 
-- a host name used by two sites;
-- an upstream port used twice, below 1024, or equal to the WAF's own 8080/8443;
-- setting names that are not BunkerWeb settings (`A-Z0-9_`).
+**Why no autodiscovery:** BunkerWeb can also find sites by watching container labels, but that needs the Docker API (root-equivalent) or a socket proxy, cannot see a Podman host's per-project APIs at all, and would let any project's repository claim any host name. Here only the inventory can, and only superusers edit it.
 
-On Podman hosts it also refuses an upstream published anywhere but loopback.
+### The database
 
-Every site gets the global WAF settings (see [Configuration](#configuration)), plus its own `waf.settings`. Requests for any other host name are refused.
+BunkerWeb keeps its settings and the admin UI's accounts in a database. The default, `mariadb`, is a MariaDB container next to the WAF [with no network at all](templates/waf-compose.yml.j2#L165 "§doc bw.compose-mariadb"): it talks to the scheduler and the UI through a Unix socket that only they mount, so nothing can connect to it and it cannot connect anywhere. `sqlite` keeps a file instead (no admin UI); `external` uses an existing server over verified TLS. The three choices and their settings are explained [in advanced.yml](../../group_vars/all/advanced.yml#L1011 "§doc bw.database-settings"); the role [checks them](tasks/validate.yml#L36 "§doc bw.validate") before deploying anything.
 
-**Why no autodiscovery:**
+A WAF that used the earlier `sqlite` default moves to MariaDB on its next run; nothing in the SQLite file is carried over, so Let's Encrypt certificates may be requested again. Set `bunkerweb_database: sqlite` to keep it.
 
-- **No API access.** BunkerWeb's autoconf watches one container API, so it would need the Docker socket (root-equivalent) or a socket proxy. A Podman host has one API per project, and autoconf couldn't see them at all.
-- **No hostname hijacking.** With labels, any project's repository could claim any host name. Here only the inventory can, and only superusers edit it.
+### The admin UI
 
-### The database (`bunkerweb_database`)
-
-BunkerWeb keeps its settings, certificates' metadata and the admin UI's accounts in a database.
-
-| Value | What it is | When to use |
-|---|---|---|
-| `mariadb` (default) | A MariaDB 11.8 container next to the WAF, run by this role | Most hosts; needed for the admin UI |
-| `sqlite` | A file in the scheduler's private volume | One WAF without the admin UI, when you would rather not keep a database password |
-| `external` | An existing MariaDB/MySQL server | A shared or managed database (several WAFs, the Kubernetes WAF) |
-
-`mariadb` and `external` need `vault_bunkerweb_db_password`; the role stops with instructions when it is missing. A WAF that used the earlier `sqlite` default moves to MariaDB on its next run: its settings come from `group_vars` as before, but nothing in the SQLite file is carried over (it stays in the scheduler's volume, unused), so Let's Encrypt certificates may be requested again. Set `bunkerweb_database: sqlite` to keep it.
-
-**The managed MariaDB has no network at all.** It runs with `network_mode: none` and `--skip-networking`, and serves the scheduler and the UI through a Unix socket in a volume that only they mount. No port is open anywhere, so nothing can connect to it, and it cannot connect anywhere. It runs directly as the image's `mysql` user (UID 999), so it needs no capabilities. Its root password is random and never stored, because nothing needs it. The BunkerWeb account's password is `vault_bunkerweb_db_password`.
-
-**An external server** is reached over TLS with certificate and host-name verification. Set:
-
-- `bunkerweb_database_host` — the name its certificate is issued for, or its IP address if the certificate has an IP SAN;
-- `bunkerweb_database_address` — its IP address or network. The firewall opens it for the WAF only; UFW loads rules before DNS works, so no host names;
-- `bunkerweb_database_port`, `bunkerweb_database_name`, `bunkerweb_database_user`;
-- `bunkerweb_database_ca_file` — the CA certificate on the control machine;
-- `vault_bunkerweb_db_password`.
-
-**Each container holds only the secrets it needs.** The WAF, the scheduler, the database and the UI each get their own env file (`bunkerweb.env`, `scheduler.env`, `db.env`, `ui.env`):
-
-- the API token: the WAF and the scheduler;
-- the database connection: the scheduler and the UI;
-- the Let's Encrypt contact and the CrowdSec key: the scheduler;
-- the UI's admin password: the UI;
-- MariaDB's own setup values: the database, which sees nothing else.
-
-### The admin UI (`bunkerweb_ui_enabled`)
-
-The UI needs `bunkerweb_database: mariadb` or `external`, because it shares the scheduler's database. It listens on `127.0.0.1:<bunkerweb_ui_port>`. With `tailscale_enabled` and `bunkerweb_ui_open_on_tailscale`, it listens on all interfaces and UFW opens its port on `tailscale0` alone. Log in with `vault_bunkerweb_ui_user` / `vault_bunkerweb_ui_password`. The password needs lowercase, uppercase, a digit and a special character other than a single quote, 12 characters to 72 bytes. Turn on 2FA in the UI. Its session secret and 2FA keys are kept in their own volume, so recreating the container signs nobody out.
+Off by default. On ([settings](../../group_vars/all/advanced.yml#L1030 "§doc bw.ui-settings")), it needs a database server, listens on `127.0.0.1` (or on the Tailscale interface alone) and asks for the vault credentials; turn on 2FA in the UI. Reach it through an SSH tunnel:
 
 ```bash
 ssh -L 7000:localhost:7000 admin@your-server.example.com   # then open http://localhost:7000
@@ -135,80 +100,27 @@ On every runtime the WAF is the only way in to a protected site: public 80/443 r
 <details>
 <summary><strong>Podman</strong> (default) — its own rootless account and network namespace</summary>
 
-The [podman role](../podman/README.md#the-bunkerweb-waf) runs the WAF as its internal project `bunkerweb`, under the rootless account `ct-bunkerweb`, and calls this role only to check and render the configuration.
-
-- **Runs as** the account `ct-bunkerweb`; UID 101 inside the container maps to an unprivileged ID on the host.
-- **Reaches upstreams** at `127.0.0.1:<upstream_port>` through `pasta` forwards (`-T`): the WAF has its own network namespace, and `pasta` opens the connection on the host's loopback as `ct-bunkerweb`.
-- **Client addresses** are real (`pasta` keeps them).
-- **Public ports:** 80/tcp, 443/tcp and 443/udp are redirected to 8080/8443 by the firewall.
-- **Upstream guard:** only `ct-bunkerweb`, the project's own account and root may connect to an upstream port.
-- **BunkerWeb API:** inside the WAF's own network namespace, token required.
-- **Files:** `/etc/podman-host/bunkerweb/` (root:ct-bunkerweb).
-- **Updates:** the podman role's update timer, with rollback.
-
-The firewall rules live in UFW's `before.rules` (the `ufw-podman` block), written through the firewall role's [shared account-rules task](../firewall/tasks/owner_rules.yml) and tested in a throwaway network namespace before UFW loads them.
+The podman role [runs the WAF as an internal project](../podman/tasks/waf.yml#L17 "§doc bw.podman"), `bunkerweb`, under the rootless account `ct-bunkerweb`; UID 101 inside the container maps to an unprivileged ID on the host. The WAF has its own network namespace and reaches each upstream on the host's loopback through a `pasta` forward, [so the connection belongs to its account](templates/waf-compose.yml.j2#L52 "§doc bw.compose-waf"). The firewall's upstream guard then admits `ct-bunkerweb`, the project's own account and root, and nothing else. Updates run through the podman role's update timer, with rollback.
 
 </details>
 
 <details>
 <summary><strong>Docker</strong> — on the host's network, guarded by UID</summary>
 
-This role runs the WAF with Docker Compose on the host's network.
-
-- **Runs as** containers on the host's network; processes are UID 101 on the host.
-- **Reaches upstreams** at `127.0.0.1:<upstream_port>` directly.
-- **Client addresses** are real (host network).
-- **Public ports:** 80/tcp, 443/tcp and 443/udp are redirected to 8080/8443 by the firewall.
-- **Upstream guard:** only UID 101 and root may connect to an upstream port.
-- **BunkerWeb API:** `127.0.0.1:5000`, token required, reachable by UID 101 and root only.
-- **Files:** `/opt/bunkerweb/` (root only).
-- **Updates:** `systemctl restart bunkerweb` after a role change pins new images.
-
-The firewall rules live in UFW's `before.rules` (the `ufw-waf` block), written through the firewall role's [shared account-rules task](../firewall/tasks/owner_rules.yml) and tested in a throwaway network namespace before UFW loads them. On the host's network a compromised WAF can reach other services on the host's loopback (see [Trade-offs](#trade-offs)).
+The WAF runs with Docker Compose on the host's network, so its processes are UID 101 on the host itself and reach upstreams on `127.0.0.1` directly. [The firewall rules](tasks/docker.yml#L67 "§doc bw.docker-firewall") redirect public 80/443 to it, let only UID 101 and root connect to an upstream port or to BunkerWeb's API, and limit its egress. A role change that pins new images takes effect with `systemctl restart bunkerweb`.
 
 </details>
 
 <details id="kubernetes">
 <summary><strong>Kubernetes</strong> — from the Helm chart, without its Ingress controller</summary>
 
-On `container_mode: kubernetes`, the role installs BunkerWeb from its official [Helm chart 🡽](https://github.com/bunkerity/bunkerweb-helm) (pinned version, archive checked against its SHA-256) from the **first host of the `[kube_control_plane]` inventory group**, with the cluster-admin kubeconfig it finds there (`/etc/kubernetes/admin.conf`, `/etc/rancher/k3s/k3s.yaml`, `/etc/rancher/rke2/rke2.yaml`, `/root/.kube/config`) or `bunkerweb_k8s_kubeconfig`. The playbook does not create the cluster.
+The role installs BunkerWeb from its official [Helm chart 🡽](https://github.com/bunkerity/bunkerweb-helm) into an existing cluster, from [the first host of the `[kube_control_plane]` group](tasks/k8s_install.yml#L104 "§doc bw.k8s-kubeconfig"). The playbook does not create the cluster.
 
-**Sites come from `bunkerweb_k8s_sites`, not from Ingress objects.** The chart's Ingress controller watches Secrets in every namespace and cannot run with less, so a compromised controller could read every Secret in the cluster. The role doesn't install it. Each site names the Service it protects:
+**No Ingress controller.** The chart's controller reads Secrets in every namespace and cannot run with less, so a compromised controller could read every Secret in the cluster. Sites therefore come from `bunkerweb_k8s_sites` ([features.yml](../../group_vars/all/features.yml#L451 "§doc bw.feature")), each naming the Service it protects.
 
-```yaml
-bunkerweb_k8s_sites:
-  - server_names: [shop.example.com, www.shop.example.com]
-    service: shop          # the Service in front of the app
-    namespace: shop
-    port: 80               # the Service's port
-    settings: {}           # extra BunkerWeb settings for this site only
-```
+**How it runs:** a StatefulSet of BunkerWeb pods, at most one per node, each on its node's ports 80/443 ([hostPort](templates/k8s-kustomization.yaml.j2#L11 "§doc bw.k8s-hostports")); point the sites' DNS at those nodes. The scheduler configures each pod by its stable name and keeps the settings in the database (MariaDB or external; SQLite is refused, because the chart gives the scheduler no persistent volume). Redis shares bans and counters between the pods. The admin UI is a ClusterIP Service only, reached with `kubectl port-forward` and an SSH tunnel.
 
-**How it runs:**
-
-- BunkerWeb is a StatefulSet of `bunkerweb_k8s_replicas` pods, at most one per node, each listening on its node's ports 80/443 (hostPort). Point the sites' DNS at those nodes. Client addresses are kept.
-- The scheduler configures each pod by its stable name (`bunkerweb-0.bunkerweb-internal.bunkerweb.svc…`) and keeps the settings in the database. Redis shares bans and rate-limit counters between the pods.
-- `bunkerweb_database` must be `mariadb` (the chart's MariaDB, with a persistent volume) or `external`. SQLite is refused: the chart gives the scheduler no persistent volume, so certificates would be lost on every restart.
-- The admin UI is a ClusterIP Service only: `kubectl -n bunkerweb port-forward svc/ui-bunkerweb 7000:7000` on the control-plane host, then an SSH tunnel to it.
-
-**What the role changes in the chart** (a Helm post-renderer, [k8s-kustomization.yaml.j2](templates/k8s-kustomization.yaml.j2)):
-
-- deletes the chart's ClusterRole and its binding: they grant read access to Secrets, Pods and ConfigMaps in every namespace, even with the controller off, and nothing the release runs uses the Kubernetes API;
-- mounts no API token in any pod;
-- adds the hostPorts, and lets pods have DNS names before they are ready (BunkerWeb is ready only once the scheduler has configured it);
-- runs Redis and MariaDB as their images' unprivileged users, like the other components (UID 101): no capabilities, no privilege escalation, the runtime's seccomp profile.
-
-**NetworkPolicies** ([k8s-network-policies.yaml.j2](templates/k8s-network-policies.yaml.j2)): everything in the `bunkerweb` namespace is denied except what each component needs. The policies need a network plugin that enforces them (k3s's built-in one does; plain flannel does not):
-
-| Component | May receive | May reach |
-|---|---|---|
-| BunkerWeb | the web ports from anywhere; its API from the scheduler and UI | the sites' namespaces, Redis, tcp/443 on the internet |
-| Scheduler | nothing | BunkerWeb's API, the database, Redis, tcp/443 on the internet |
-| MariaDB | the scheduler and UI | nothing |
-| Redis | BunkerWeb and the scheduler | nothing |
-| UI | nothing (port-forward only) | BunkerWeb's API, the database |
-
-DNS goes to `kube-system` only, and "the internet" excludes private and link-local ranges, so no component can reach other Services in the cluster, the Kubernetes API or your LAN.
+**What the role changes in the chart**, through a Helm post-renderer: [deletes the ClusterRole](templates/k8s-kustomization.yaml.j2#L39 "§doc bw.k8s-clusterrole") the chart creates even with the controller off, [mounts no API token in any pod](templates/k8s-kustomization.yaml.j2#L57 "§doc bw.k8s-tokens"), and [runs Redis and MariaDB unprivileged](templates/k8s-kustomization.yaml.j2#L71 "§doc bw.k8s-unprivileged") like the other components. [NetworkPolicies](templates/k8s-network-policies.yaml.j2#L23 "§doc bw.k8s-netpol") deny everything in the namespace except each component's own connections; they need a network plugin that enforces them (k3s's built-in one does; plain flannel does not).
 
 **Protect the sites' backends too.** The role does not touch the applications' namespaces. A site's Service is still reachable by any pod that may reach it, which would bypass the WAF. A NetworkPolicy in each application's namespace closes that:
 
@@ -217,23 +129,17 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: only-the-waf, namespace: shop}
 spec:
-  podSelector: {matchLabels: {app: shop}}
+  podSelector: {matchLabels: {app: shop}
   policyTypes: [Ingress]
   ingress:
     - from:
-        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: bunkerweb}}
-          podSelector: {matchLabels: {bunkerweb.io/component: bunkerweb}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: bunkerweb}
+          podSelector: {matchLabels: {bunkerweb.io/component: bunkerweb}
 ```
 
-**UFW does not control the hostPorts.** Traffic to a node's port 80/443 is redirected to the BunkerWeb pod in `PREROUTING` and passes the cluster's own `FORWARD` rules (kube-proxy, the network plugin), which come before UFW's chains. The ports are open as soon as a BunkerWeb pod runs on the node, whatever `ufw status` says (tested with k3s and UFW active). To keep a node's 80/443 closed, keep BunkerWeb off it with `bunkerweb_k8s_node_selector`.
-
-**Pod Security:** the namespace is labelled `enforce: privileged` because the "baseline" level forbids hostPorts; the pods themselves run unprivileged, and `warn`/`audit: baseline` report anything else.
-
-**Re-runs** change nothing: `helm upgrade` runs only when the chart, the values or the post-renderer changed, or the release is not in the `deployed` state. Secrets (the API token, Redis's password, the UI's session and 2FA keys) are generated once on the control-plane host under `/opt/bunkerweb-k8s/` (root only); a changed Secret restarts the pods that read it.
+Re-runs change nothing: [Helm runs only when something changed](tasks/k8s_install.yml#L301 "§doc bw.k8s-upgrade"), and the [cluster secrets are generated once](tasks/k8s_install.yml#L189 "§doc bw.k8s-secrets"). The namespace carries [Pod Security labels](templates/k8s-namespace.yaml.j2#L15 "§doc bw.k8s-podsecurity") that allow the hostPorts and report anything else.
 
 </details>
-
-If the host also runs a service as UID 101, the role warns, because the firewall's WAF rules would apply to it too.
 
 ## Check it yourself
 
@@ -310,61 +216,7 @@ These commands only read or send harmless test requests; they are safe on a prod
 
    Each request is one line with the visitor's real address and the response code, so the `403`s from step 2 show up here too.
 
-## Configuration
-
-All in `group_vars/all/` (`bunkerweb_enabled` and `bunkerweb_k8s_sites` in `features.yml`, the rest in `advanced.yml`). Sites are the `waf:` sections of `docker_projects` (see [Sites](#sites)).
-
-### You will set
-
-| Variable | Default | Description |
-|---|---|---|
-| `bunkerweb_enabled` | `false` | Master switch |
-| `bunkerweb_k8s_sites` | `[]` | Kubernetes only: the protected Services (see the Kubernetes block in [On your runtime](#on-your-runtime)) |
-| `vault_bunkerweb_le_email` | | Let's Encrypt contact for expiry warnings (vault, below) |
-| `vault_bunkerweb_db_password` | | The database password, with the default `bunkerweb_database: mariadb` (vault, below) |
-
-### You might tune
-
-| Variable | Default | Description |
-|---|---|---|
-| `bunkerweb_use_antibot` | `true` | JavaScript challenge (turn off per site for APIs: `waf.settings: {USE_ANTIBOT: "no"}`) |
-| `bunkerweb_use_limit_req` / `bunkerweb_limit_req_rate` | `true` / `2r/s` | Per-IP rate limit |
-| `bunkerweb_use_bad_behavior` / `_threshold` | `true` / `10` | Ban IPs that produce too many errors |
-| `bunkerweb_allowed_methods` | `GET POST HEAD` | Allowed HTTP methods, separated by spaces; every other method gets 405 |
-| `bunkerweb_max_client_size` | `10m` | Max request body |
-| `bunkerweb_use_gzip` | `true` | Compression |
-| `bunkerweb_blacklist_countries` | `[]` | ISO 3166-1 alpha-2 codes to block |
-| `bunkerweb_use_crowdsec` | `false` | CrowdSec feed (`vault_bunkerweb_crowdsec_api_key`) |
-| `bunkerweb_database` | `mariadb` | `mariadb`, `sqlite` or `external` (see [The database](#the-database-bunkerweb_database)) |
-| `bunkerweb_database_*` | | `name`, `user`; for `external`: `host`, `address`, `port`, `ca_file` |
-| `bunkerweb_ui_enabled` | `false` | The admin UI (needs a database server) |
-| `bunkerweb_ui_port` | `7000` | UI port |
-| `bunkerweb_ui_open_on_tailscale` | `true` | Open the UI on `tailscale0` when `tailscale_enabled` |
-| `bunkerweb_k8s_namespace` | `bunkerweb` | Kubernetes: the WAF's namespace |
-| `bunkerweb_k8s_replicas` | `1` | Kubernetes: BunkerWeb pods, at most one per node |
-| `bunkerweb_k8s_node_selector` | `{}` | Kubernetes: the nodes BunkerWeb may run on (their 80/443 are opened) |
-| `bunkerweb_k8s_kubeconfig` | `""` | Kubernetes: cluster-admin kubeconfig on the control-plane host (empty: found automatically) |
-| `bunkerweb_k8s_storage_class` | `""` | Kubernetes: StorageClass for the MariaDB and Redis volumes (empty: the default) |
-| `bunkerweb_k8s_cluster_domain` | `cluster.local` | Kubernetes: the cluster's DNS domain |
-| `helm_version` / `helm_checksum_*` | | Kubernetes: the pinned Helm release (advanced.yml, "Standalone tools") |
-
-### Escape hatches (default `true` — hardened)
-
-| Variable | Description |
-|---|---|
-| `bunkerweb_use_modsecurity` / `_crs` | ModSecurity engine / OWASP Core Rule Set. Turning either off removes the signature checks; prefer a rule exclusion for a false positive. |
-| `bunkerweb_auto_lets_encrypt` | Let's Encrypt for every `waf.server_names` entry (public port 80 must reach the host). Off, the sites need certificates from elsewhere. |
-
-Retired: `bunkerweb_server_names` (use `waf:` sections), `bunkerweb_version` and `bunkerweb_auto_update_*` (versions are pinned in `vars/main.yml`), `bunkerweb_log_to_volume`, `bunkerweb_cloudflared_real_ip_from` and `bunkerweb_crs_paranoia_level` (BunkerWeb 1.6 has no such setting). The role stops with an explanation if `bunkerweb_server_names`, `bunkerweb_version` or `bunkerweb_crs_paranoia_level` is still set.
-
-### Vault secrets (`vault/secrets.yml`)
-
-| Variable | Required when | Description |
-|---|---|---|
-| `vault_bunkerweb_le_email` | `bunkerweb_auto_lets_encrypt` | Let's Encrypt contact (expiry warnings) |
-| `vault_bunkerweb_db_password` | `bunkerweb_database: mariadb` or `external` | 16–128 of `A-Z a-z 0-9 _ . ~ + = -` |
-| `vault_bunkerweb_ui_user` / `_password` | `bunkerweb_ui_enabled` | Admin UI login |
-| `vault_bunkerweb_crowdsec_api_key` | `bunkerweb_use_crowdsec` | From [app.crowdsec.net 🡽](https://app.crowdsec.net/) |
+## Running it
 
 ### Behind a Cloudflare Tunnel (`cloudflared_enabled: true`)
 
@@ -392,6 +244,19 @@ The earlier layout (sites from `bunkerweb_server_names` and project labels, Dock
 ### Backup
 
 The WAF's data volumes hold certificates and (with SQLite) its settings: `bw-data` on Docker hosts, `bunkerweb_bw-storage` (and `bunkerweb_bw-db` with the managed MariaDB) under `/var/lib/podman-accounts/ct-bunkerweb` on Podman hosts.
+
+## Where it lives in the code
+
+Every setting and implementation detail is explained where it is set.
+
+- **Settings you change:** [turning the WAF on, and Kubernetes sites](../../group_vars/all/features.yml#L451 "§doc bw.feature") (`features.yml`); [WAF tuning](../../group_vars/all/advanced.yml#L958 "§doc bw.settings"), [the database](../../group_vars/all/advanced.yml#L1011 "§doc bw.database-settings"), [the admin UI](../../group_vars/all/advanced.yml#L1030 "§doc bw.ui-settings") and [Kubernetes options](../../group_vars/all/advanced.yml#L1039 "§doc bw.k8s-settings") (`advanced.yml`); [the secrets](../../vault/secrets.yml.example#L158 "§doc bw.vault") (`vault/secrets.yml`); sites in each project's `waf:` section (above).
+- **What becomes a BunkerWeb setting:** [the global settings, one per bunkerweb_* variable](vars/main.yml#L84 "§doc bw.global-settings"), with the reason for each.
+- **The Compose project** (Docker and Podman), `templates/waf-compose.yml.j2`: [the WAF](templates/waf-compose.yml.j2#L52 "§doc bw.compose-waf") · [the scheduler](templates/waf-compose.yml.j2#L89 "§doc bw.compose-scheduler") · [sites](templates/waf-compose.yml.j2#L103 "§doc bw.compose-sites") · [global settings](templates/waf-compose.yml.j2#L126 "§doc bw.compose-settings") · [Cloudflare real addresses](templates/waf-compose.yml.j2#L136 "§doc bw.compose-cloudflare") · [MariaDB](templates/waf-compose.yml.j2#L165 "§doc bw.compose-mariadb") · [the UI](templates/waf-compose.yml.j2#L192 "§doc bw.compose-ui")
+- **The tasks:** [site checks](tasks/sites.yml#L37 "§doc bw.site-checks") · [database, UI and secret checks](tasks/validate.yml#L36 "§doc bw.validate") · [secrets per container](tasks/settings.yml#L84 "§doc bw.secrets") · [Docker hosts: firewall](tasks/docker.yml#L67 "§doc bw.docker-firewall") · [Podman hosts: the WAF project](../podman/tasks/waf.yml#L17 "§doc bw.podman")
+- **Kubernetes:** [chart values](templates/k8s-values.yaml.j2#L27 "§doc bw.k8s-values") · [hostPorts](templates/k8s-kustomization.yaml.j2#L11 "§doc bw.k8s-hostports") · [ClusterRole](templates/k8s-kustomization.yaml.j2#L39 "§doc bw.k8s-clusterrole") · [API tokens](templates/k8s-kustomization.yaml.j2#L57 "§doc bw.k8s-tokens") · [unprivileged Redis and MariaDB](templates/k8s-kustomization.yaml.j2#L71 "§doc bw.k8s-unprivileged") · [NetworkPolicies](templates/k8s-network-policies.yaml.j2#L23 "§doc bw.k8s-netpol") · [Pod Security](templates/k8s-namespace.yaml.j2#L15 "§doc bw.k8s-podsecurity") · [which cluster](tasks/k8s_install.yml#L104 "§doc bw.k8s-kubeconfig") · [secrets](tasks/k8s_install.yml#L189 "§doc bw.k8s-secrets") · [install and upgrade](tasks/k8s_install.yml#L301 "§doc bw.k8s-upgrade")
+- **Versions:** [images, pinned by digest](vars/main.yml#L21 "§doc bw.images") · [the Helm chart, pinned by SHA-256](vars/main.yml#L66 "§doc bw.chart")
+
+Retired settings (`bunkerweb_server_names`, `bunkerweb_version`, `bunkerweb_crs_paranoia_level` and others) stop the run with an explanation ([validate.yml](tasks/validate.yml#L36 "§doc bw.validate")).
 
 ## Trade-offs
 

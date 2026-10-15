@@ -24,6 +24,7 @@ server_hostname: "server.example.com" # ← CHANGE THIS
 server_timezone: "UTC"
 
 # -----------------------------------------------------------------------------
+# §doc ssh.port — SSH port
 # SSH port
 #
 # Leave at 22 for a fresh server. Moving SSH off port 22 reduces automated

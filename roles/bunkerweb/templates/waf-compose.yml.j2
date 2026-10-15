@@ -49,6 +49,7 @@ services:
   # ===========================================================================
   # bunkerweb — the WAF / reverse proxy (UID {{ bunkerweb_container_uid }} inside{{ ', an unprivileged subordinate UID of ' ~ bunkerweb_podman_account ~ ' on the host' if podman else ', and on the host' }}).
   # ===========================================================================
+{# §doc bw.compose-waf — The WAF container #}
   bunkerweb:
     image: "{{ bunkerweb_image_refs.bunkerweb }}"
 {% if podman %}
@@ -85,6 +86,7 @@ services:
   # pushes it to bunkerweb, renews Let's Encrypt certificates and updates
   # the rule sets. It needs no container-engine socket.
   # ===========================================================================
+{# §doc bw.compose-scheduler — The scheduler container #}
   bw-scheduler:
     image: "{{ bunkerweb_image_refs.scheduler }}"
     network_mode: "{{ 'service:bunkerweb' if podman else 'host' }}"
@@ -98,6 +100,7 @@ services:
       <<: *bunkerweb-api
       BUNKERWEB_INSTANCES: "127.0.0.1"
 
+{# §doc bw.compose-sites — Sites in the scheduler settings #}
       # --- Sites --------------------------------------------------------------
       # MULTISITE: each protected project is its own site with its own
       # settings; settings prefixed with a site's first host name apply to
@@ -120,6 +123,7 @@ services:
 {%   endfor %}
 {% endfor %}
 
+{# §doc bw.compose-settings — Global WAF settings #}
       # --- WAF settings (vars/main.yml: bunkerweb_waf_global_settings) ---------
 {% for g in bunkerweb_waf_global_settings if g.when | default(true) | bool %}
 {%   if g.why is defined %}
@@ -129,6 +133,7 @@ services:
 {% endfor %}
 {% if cloudflared_enabled | default(false) | bool %}
 
+{# §doc bw.compose-cloudflare — Real visitor addresses behind Cloudflare #}
       # --- Cloudflare Tunnel -----------------------------------------------------
       # cloudflared connects from this host. pasta shows such a connection as
       # coming from loopback or the host's own address, so those are the
@@ -157,6 +162,7 @@ services:
   # it cannot connect anywhere. Runs directly as the image's mysql user
   # (UID 999), so it needs no capabilities.
   # ===========================================================================
+{# §doc bw.compose-mariadb — MariaDB with no network #}
   bw-db:
     image: "{{ bunkerweb_image_refs.mariadb }}"
     user: "999:999"
@@ -183,6 +189,7 @@ services:
   # database. Listens on {{ ui_addr }}:{{ bunkerweb_ui_port }} only{{ ' (Tailscale: the firewall opens it on tailscale0 alone)' if ui_addr == '0.0.0.0' else ' — reach it through an SSH tunnel' }}.
   # Login with vault_bunkerweb_ui_user / _password; enable 2FA in the UI.
   # ===========================================================================
+{# §doc bw.compose-ui — The admin UI container #}
   bw-ui:
     image: "{{ bunkerweb_image_refs.ui }}"
     network_mode: "{{ 'service:bunkerweb' if podman else 'host' }}"

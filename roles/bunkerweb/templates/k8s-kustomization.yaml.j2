@@ -8,6 +8,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources: [chart.yaml]
 patches:
+{# §doc bw.k8s-hostports — hostPorts and a StatefulSet #}
   # BunkerWeb on its node's ports 80/443. The chart adds hostPorts only to a
   # DaemonSet, whose pods have no stable names for the scheduler; this is a
   # StatefulSet. Two pods with the same hostPort never share a node.
@@ -35,6 +36,7 @@ patches:
         path: /spec/publishNotReadyAddresses
         value: true
 
+{# §doc bw.k8s-clusterrole — The chart's ClusterRole deleted #}
   # The chart creates a ClusterRole for its Ingress controller (read Secrets,
   # Pods, Services and ConfigMaps in EVERY namespace) even when the controller
   # is disabled, and binds it to the scheduler's service account. Nothing
@@ -52,6 +54,7 @@ patches:
       metadata:
         name: {{ r }}
 
+{# §doc bw.k8s-tokens — No API tokens in any pod #}
   # No pod gets a Kubernetes API token: a compromised pod then has no
   # credentials for the API server at all.
   - target: {kind: ServiceAccount, name: {{ r }}}
@@ -65,6 +68,7 @@ patches:
         path: /spec/template/spec/automountServiceAccountToken
         value: false
 
+{# §doc bw.k8s-unprivileged — Redis and MariaDB unprivileged #}
   # Redis: the chart sets no security context. The image's redis user (999)
   # from the start, no capabilities, no privilege escalation.
   - target: {kind: Deployment, name: redis-{{ r }}}

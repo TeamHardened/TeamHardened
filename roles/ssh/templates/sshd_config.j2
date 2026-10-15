@@ -27,6 +27,7 @@ ListenAddress 0.0.0.0
 ListenAddress ::
 
 # --- Protocol and host keys ---------------------------------------------------
+{# §doc ssh.host-keys — Host keys #}
 
 # SSHv1 has known cryptographic weaknesses (broken CBC padding, HMAC design
 # flaws, known-plaintext oracle attacks). Protocol 2 is the only acceptable
@@ -64,6 +65,7 @@ HostKey /etc/ssh/ssh_host_rsa_key
 {% endif %}
 
 # --- Authentication -----------------------------------------------------------
+{# §doc ssh.authentication — Key + TOTP authentication #}
 
 {% if ssh_totp_enabled | default(true) | bool %}
 # Require BOTH a valid SSH private key AND a TOTP code (Google Authenticator).
@@ -92,6 +94,7 @@ AuthenticationMethods publickey
 PubkeyAuthentication yes
 AuthorizedKeysFile .ssh/authorized_keys
 
+{# §doc ssh.passwords — No password logins #}
 {% if ssh_disable_password_authentication | default(true) | bool %}
 # Disable all forms of password authentication. Without this, an attacker who
 # somehow bypasses the key requirement could attempt password guessing. With
@@ -137,6 +140,7 @@ KbdInteractiveAuthentication no
 # above via pam_google_authenticator.
 UsePAM yes
 
+{# §doc ssh.root-login — No root login #}
 {% if ssh_disable_root_login | default(true) | bool %}
 # Reject all direct root login attempts. Root is the highest-privilege account
 # and a constant brute-force target. Requiring a named admin account (with a
@@ -153,6 +157,7 @@ PermitRootLogin no
 PermitRootLogin yes
 {% endif %}
 
+{# §doc ssh.rate-limit — MaxAuthTries and MaxStartups #}
 {% if ssh_rate_limiting_enabled | default(true) | bool %}
 # Maximum authentication attempts per connection. After 3 failures sshd closes
 # the connection, forcing the attacker to reconnect. Each reconnect is logged
@@ -208,6 +213,7 @@ PermitEmptyPasswords no
 PermitUserEnvironment no
 
 # --- Access control -----------------------------------------------------------
+{# §doc ssh.allowgroups — AllowGroups #}
 
 {% if ssh_allowgroups_enabled | default(true) | bool %}
 # Restrict SSH access to members of the admin group. Users not in this group
@@ -229,6 +235,7 @@ AllowGroups {{ admin_group }}
 {% endif %}
 
 # --- Forwarding and tunnelling ------------------------------------------------
+{# §doc ssh.forwarding — Forwarding, tunnels and the agent #}
 
 # Allow TCP port forwarding (SSH tunnels). This is the recommended method for
 # securely accessing internal admin tools without opening public firewall ports.
@@ -316,6 +323,7 @@ ClientAliveCountMax 6
 TCPKeepAlive no
 
 # --- Cryptographic hardening --------------------------------------------------
+{# §doc ssh.crypto — Ciphers, MACs and post-quantum key exchange #}
 
 {% if ssh_restrict_algorithms | default(true) | bool %}
 # Key exchange algorithms. These determine how the symmetric session key is
@@ -439,6 +447,7 @@ Compression no
 UseDNS no
 
 # --- Logging ------------------------------------------------------------------
+{# §doc ssh.logging — Verbose logging with key fingerprints #}
 
 # Log to the AUTH facility — this is the standard syslog facility for SSH
 # authentication events and is what log analysis tools (fail2ban, Logwatch)
@@ -461,6 +470,7 @@ LogLevel INFO
 {% endif %}
 
 # --- Miscellaneous hardening --------------------------------------------------
+{# §doc ssh.misc — Banner and other hardening #}
 
 # Enforce strict file permission checks on user home directories,
 # ~/.ssh, and authorized_keys. If permissions are too permissive (e.g.
@@ -523,6 +533,7 @@ AcceptEnv LANG LC_*
 
 {% if tailscale_ssh | bool %}
 # --- Tailscale SSH note -------------------------------------------------------
+{# §doc ssh.tailscale — Tailscale SSH note #}
 # tailscale_ssh is enabled (group_vars/all/advanced.yml). tailscaled runs its
 # OWN SSH server on port 22 of this host's tailnet IP (100.x.x.x) and
 # authenticates those connections with your Tailscale identity provider and

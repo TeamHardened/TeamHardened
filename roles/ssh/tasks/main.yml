@@ -137,6 +137,7 @@
 # the hardened config deployed below. We remove known offenders explicitly.
 #
 # Using state: absent with a missing file is a no-op (idempotent).
+# §doc ssh.cloud-dropins — Cloud-image drop-ins removed
 - name: Remove cloud-init sshd drop-in (re-enables PasswordAuthentication)
   ansible.builtin.file:
     path: "{{ ssh_sshd_config_dir }}/50-cloud-init.conf"
@@ -170,6 +171,7 @@
 # re-enabled by disabling this — modern OpenSSH disables the ssh-dss host key
 # algorithm at compile time regardless of this file's presence — this only
 # controls whether Ansible tidies up the unused key files.
+# §doc ssh.host-key-tasks — Host keys replaced
 - name: Remove DSA host key (cryptographically broken — 512-bit key, ~80-bit security)
   ansible.builtin.file:
     path: "{{ item }}"
@@ -321,6 +323,7 @@
 # runs in check mode; if it fails (e.g. check mode on a brand-new host where
 # the key does not exist yet) the template falls back to PrintLastLog yes and
 # classical key exchange only — both always valid.
+# §doc ssh.feature-probe — What the installed sshd supports
 - name: Probe sshd for PrintLastLog and post-quantum key exchange support
   ansible.builtin.command:
     argv:
@@ -361,6 +364,7 @@
 # mode 0600: sshd_config contains no secrets but the restricted permission is
 # conventional and prevents untrusted users from reading the exact server
 # configuration (which could aid in crafting targeted attacks).
+# §doc ssh.deploy-config — sshd_config deployed, validated with sshd -t
 - name: Deploy hardened sshd_config
   ansible.builtin.template:
     src: sshd_config.j2
@@ -515,5 +519,6 @@
 
 # Deploy the TOTP setup script and display a reminder to enroll each admin.
 # Kept in a separate file for readability; this include always runs.
+# §doc ssh.totp-helper — setup-totp.sh deployed
 - name: Deploy TOTP enrollment helpers
   ansible.builtin.include_tasks: totp.yml

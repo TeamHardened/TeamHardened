@@ -448,6 +448,7 @@ webhook_targets: []
 sbom_scan_enabled: false
 
 # -----------------------------------------------------------------------------
+# §doc bw.feature — Turning the WAF on; Kubernetes sites
 # BunkerWeb WAF (Web Application Firewall)
 #
 # NGINX-based reverse proxy with OWASP ModSecurity CRS, automatic Let's

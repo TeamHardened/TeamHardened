@@ -32,8 +32,8 @@ Red is untrusted (the internet, attackers), blue a control that checks or blocks
 
 1. The layers above.
 2. [Cybersecurity fundamentals](#cybersecurity-fundamentals): the ideas behind every measure.
-3. A feature's README, linked from each layer above and from [Security measures](#security-measures): what the feature is for and how it is hardened, then its settings.
-4. The setting itself, in `group_vars/all/`, where each comment says what the value does.
+3. A feature's README, linked from each layer above and from [Security measures](#security-measures): what the feature is for, how it is hardened, and how to check it.
+4. The code itself. Each README ends with "Where it lives in the code": links to the settings in `group_vars/all/` and to the templates and tasks that implement each measure, whose comments explain every line.
 
 ---
 Expand (▶) sections below to read what each does and why it matters.

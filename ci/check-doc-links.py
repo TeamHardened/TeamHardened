@@ -31,10 +31,24 @@
 #      @import), and is shown by at least one Markdown file. Its <style>
 #      contains docs/diagrams/palette.css unchanged, so every diagram uses
 #      the same colours for the same roles (docs/diagrams/README.md).
+#   4. Code links. A README hands implementation details to the comments in
+#      the code and links straight to them. Such a link names its target
+#      twice: a line number for the reader, and a section marker for this
+#      check, in the link's title:
+#        [Restricted cipher suite](templates/sshd_config.j2#L320 "§doc ssh.ciphers")
+#      The code carries the marker in a comment, on the line the link shows:
+#        # §doc ssh.ciphers — Restricted cipher suite
+#      ("§doc" appears nowhere else, so prose cannot be mistaken for a
+#      marker.) Each marker id must exist exactly once in the repository, in
+#      the linked file, and the link's #L number must be the marker's line.
+#      When code above a marker moves it, --fix rewrites the line numbers.
+#      In a template (.j2) the marker is a Jinja comment at column 0, so it
+#      leaves no trace in the rendered file.
 #   Code blocks and inline code are skipped: an example link is not a link.
 #
 # USAGE:
-#   python3 ci/check-doc-links.py      (from the repository root)
+#   python3 ci/check-doc-links.py          (from the repository root)
+#   python3 ci/check-doc-links.py --fix    (also correct code-link line numbers)
 #   Exit 0: all good. Exit 1: problems, one line each: file:line: message.
 # =============================================================================
 import os
@@ -50,6 +64,9 @@ HTML_ID = re.compile(r'\b(?:id|name)\s*=\s*"([^"]+)"', re.I)
 HEADING = re.compile(r'^(#{1,6})\s+(.*?)\s*#*\s*$')
 FENCE = re.compile(r'^\s*(```|~~~)')
 INLINE_CODE = re.compile(r'(`+)(?:(?!\1).)+?\1')
+MARKER_PROBLEMS = []
+MARKER = re.compile(r'§doc ([a-z0-9][a-z0-9_.-]*)')
+CODE_LINK = re.compile(r'(\]\(\s*<?)([^)\s>#]+)(#L\d+)?(>?\s+"§doc ([a-z0-9][a-z0-9_.-]*)"\s*\))')
 
 
 SKIP_DIRS = {'.git', '.venv', 'collections', 'node_modules', '.claude'}
@@ -116,9 +133,84 @@ def anchors(path):
     return ANCHORS[path]
 
 
+def code_markers():
+    """{id: [(path, line)]} for every §doc marker outside Markdown."""
+    found = {}
+    for path in tracked('*'):
+        if path.endswith('.md') or path.startswith('ci/check-doc-links.py'):
+            continue
+        try:
+            with open(path, encoding='utf-8') as f:
+                for n, line in enumerate(f, 1):
+                    for mid in MARKER.findall(line):
+                        found.setdefault(mid, []).append((path, n))
+                        # Ansible renders templates with trim_blocks but not
+                        # lstrip_blocks: an indented {# #} line leaves its
+                        # spaces on the next line and breaks YAML indentation.
+                        if path.endswith('.j2') and line[:1].isspace():
+                            MARKER_PROBLEMS.append(f'{path}:{n}: put the §doc marker at column 0 '
+                                                   '(an indented Jinja comment shifts the next line)')
+        except (UnicodeDecodeError, OSError):
+            continue   # binary files
+    return found
+
+
+def check_code_links(md, markers, problems, fix):
+    """Check (and with fix, correct) the §doc links of one Markdown file."""
+    here = os.path.dirname(md)
+    with open(md, encoding='utf-8') as f:
+        lines = f.readlines()
+    changed = False
+    in_fence = False
+    for i, line in enumerate(lines):
+        if FENCE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+
+        def one(m):
+            nonlocal changed
+            if m.group(0) not in stripped:   # an example inside `inline code`
+                return m.group(0)
+            target, frag, mid = m.group(2), m.group(3), m.group(5)
+            where = markers.get(mid, [])
+            if len(where) != 1:
+                problems.append(f'{md}:{i+1}: §doc {mid} is ' +
+                                ('in no file' if not where else
+                                 'in several places: ' + ', '.join(f'{p}:{n}' for p, n in where)))
+                return m.group(0)
+            mpath, mline = where[0]
+            if os.path.normpath(os.path.join(here, target)) != os.path.normpath(mpath):
+                problems.append(f'{md}:{i+1}: §doc {mid} is in {mpath}, not {target}')
+                return m.group(0)
+            want = f'#L{mline}'
+            if frag == want:
+                return m.group(0)
+            if fix:
+                changed = True
+                return m.group(1) + target + want + m.group(4)
+            problems.append(f'{md}:{i+1}: link to §doc {mid} says {frag or "no line"}, '
+                            f'the marker is on line {mline} (run with --fix)')
+            return m.group(0)
+
+        stripped = INLINE_CODE.sub('', line)
+        if '§doc' in stripped:
+            lines[i] = CODE_LINK.sub(one, line)
+    if changed:
+        with open(md, 'w', encoding='utf-8') as f:
+            f.writelines(lines)
+        print(f'fixed: {md}')
+
+
 def main():
+    fix = '--fix' in sys.argv[1:]
     problems = []
     shown = set()   # files that some Markdown file links to or shows
+    markers = code_markers()
+    problems.extend(MARKER_PROBLEMS)
+    for md in tracked('*.md'):
+        check_code_links(md, markers, problems, fix)
 
     for md in tracked('*.md'):
         here = os.path.dirname(md)

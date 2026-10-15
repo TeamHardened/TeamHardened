@@ -752,6 +752,7 @@ cloudflared_suse_checksum_arm64: "aaeb2d7d0da3614634c7e03ab13487a1522c2e79165ed2
 cloudflared_icmp_proxy_enabled: false
 
 # =============================================================================
+# §doc ssh.settings — SSH settings and escape hatches
 # SSH hardening — escape hatches (default true = fully hardened)
 # All 10 default to true; only disable one if you have a specific,
 # understood reason. See roles/ssh/README.md for full threat models.
@@ -954,6 +955,7 @@ gui_rdp_channel_printer: false # Print from remote session to local printers
 gui_rdp_channel_audio: false # Play server audio through local speakers
 
 # =============================================================================
+# §doc bw.settings — WAF tuning
 # BunkerWeb WAF — advanced options
 # (only active when bunkerweb_enabled: true in features.yml)
 # =============================================================================
@@ -1006,6 +1008,7 @@ bunkerweb_blacklist_countries: []
 # and API key in vault/secrets.yml . Register at: https://app.crowdsec.net/
 bunkerweb_use_crowdsec: false
 
+# §doc bw.database-settings — The database choice
 # BunkerWeb's settings database.
 #   mariadb  — a MariaDB container next to the WAF, with NO network at all:
 #              it serves the scheduler and the UI through a Unix socket in a
@@ -1024,6 +1027,7 @@ bunkerweb_database_address: ""   # its IP address/network, for the firewall (no 
 bunkerweb_database_port: 3306
 bunkerweb_database_ca_file: ""   # CA certificate on the control machine that signed it
 
+# §doc bw.ui-settings — The admin UI
 # Web UI (bound to 127.0.0.1 only — access via SSH tunnel or Tailscale).
 # Needs bunkerweb_database: mariadb or external (the UI shares the
 # scheduler's database). Credentials go in vault/secrets.yml .
@@ -1032,6 +1036,7 @@ bunkerweb_ui_port: 7000
 bunkerweb_ui_open_on_tailscale: true # Reachable at http://100.x.x.x:7000 on tailnet
 # (On Kubernetes the UI is a ClusterIP Service only: kubectl port-forward.)
 
+# §doc bw.k8s-settings — Kubernetes options
 # Kubernetes (container_mode: kubernetes) — BunkerWeb in the cluster, from
 # its Helm chart, installed from the first host of the kube_control_plane
 # inventory group. Sites: bunkerweb_k8s_sites in features.yml . Needs

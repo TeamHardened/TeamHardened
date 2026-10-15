@@ -20,6 +20,7 @@
 # Managed by Ansible — do not edit manually. Changes will be overwritten.
 # Role: bunkerweb | Template: k8s-network-policies.yaml.j2
 #
+{# §doc bw.k8s-netpol — NetworkPolicies, component by component #}
 # Every pod in {{ ns }} may talk only to what it needs. Without policies,
 # any pod in the cluster could reach MariaDB, Redis and BunkerWeb's API, and
 # a compromised WAF pod could reach every Service in the cluster. (The

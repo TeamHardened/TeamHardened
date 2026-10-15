@@ -33,6 +33,7 @@
       documentation on custom configurations).
     quiet: true
 
+# §doc bw.validate — Database, UI and secret checks
 - name: Validate the database choice
   ansible.builtin.assert:
     that:

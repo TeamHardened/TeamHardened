@@ -14,6 +14,7 @@
 #     the host can reach a project around the WAF
 # =============================================================================
 
+# §doc bw.podman — Podman hosts: the WAF as an internal project
 - name: Validate the WAF sites and render the WAF project (bunkerweb role)
   ansible.builtin.include_role:
     name: bunkerweb

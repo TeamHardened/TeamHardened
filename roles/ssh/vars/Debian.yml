@@ -1,4 +1,5 @@
 ---
+# §doc ssh.vars-debian — Package names and paths (Debian family)
 # OS-specific variables for the ssh role on Debian 13 and Ubuntu 26.04.
 
 # Package that provides the OpenSSH server daemon.

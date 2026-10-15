@@ -101,6 +101,7 @@
   # Holds the rendered Secret and the generated tokens: root only.
 
 # The same search order as the CVE scan's cluster scan (sbom_scan role).
+# §doc bw.k8s-kubeconfig — Which cluster, from which host
 - name: Find the cluster-admin kubeconfig
   ansible.builtin.stat:
     path: "{{ item }}"
@@ -185,6 +186,7 @@
 # Generated once on this host and kept (root only): the API token the
 # scheduler presents to BunkerWeb, Redis's password, and the UI's session
 # and 2FA encryption keys. Rotating one: delete the file and re-run.
+# §doc bw.k8s-secrets — Cluster secrets, generated once
 - name: Generate the WAF's cluster secrets
   ansible.builtin.shell: |
     set -eu
@@ -296,6 +298,7 @@
 # `helm upgrade` always creates a new revision, so it runs only when the
 # chart, the values or the post-renderer changed, the release is missing,
 # or its last upgrade did not finish ("deployed" is the only good state).
+# §doc bw.k8s-upgrade — Helm runs only when something changed
 - name: Install or upgrade the BunkerWeb release
   ansible.builtin.command:
     argv:
