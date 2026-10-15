@@ -81,9 +81,8 @@ The same section works on Docker and Podman hosts. The role [checks every site](
 
 ### The database
 
-BunkerWeb keeps its settings and the admin UI's accounts in a database. The default, `mariadb`, is a MariaDB container next to the WAF [with no network at all](templates/waf-compose.yml.j2#L165 "§doc bw.compose-mariadb"): it talks to the scheduler and the UI through a Unix socket that only they mount, so nothing can connect to it and it cannot connect anywhere. `sqlite` keeps a file instead (no admin UI); `external` uses an existing server over verified TLS. The three choices and their settings are explained [in advanced.yml](../../group_vars/all/advanced.yml#L1011 "§doc bw.database-settings"); the role [checks them](tasks/validate.yml#L36 "§doc bw.validate") before deploying anything.
+BunkerWeb keeps its settings and the admin UI's accounts in a database. The default, `mariadb`, is a MariaDB container next to the WAF [with no network at all](templates/waf-compose.yml.j2#L165 "§doc bw.compose-mariadb"): it talks to the scheduler and the UI through a Unix socket that only they mount, so nothing can connect to it and it cannot connect anywhere. `sqlite` keeps a file instead (no admin UI); `external` uses an existing server over verified TLS. The three choices and their settings are explained [in advanced.yml](../../group_vars/all/advanced.yml#L1011 "§doc bw.database-settings"); the role [checks them](tasks/validate.yml#L56 "§doc bw.validate") before deploying anything.
 
-A WAF that used the earlier `sqlite` default moves to MariaDB on its next run; nothing in the SQLite file is carried over, so Let's Encrypt certificates may be requested again. Set `bunkerweb_database: sqlite` to keep it.
 
 ### The admin UI
 
@@ -233,14 +232,6 @@ Versions are pinned, image by image, with their digests: [vars/main.yml](vars/ma
 
 On Podman hosts the update timer then also restarts the WAF with rollback.
 
-### Migrating a Docker host from earlier versions
-
-The earlier layout (sites from `bunkerweb_server_names` and project labels, Docker publishing 80/443, a Docker socket in the scheduler) is replaced in place on the next run:
-
-- **Sites:** add a `waf:` section to each protected project, and publish its service on `127.0.0.1:<upstream_port>` instead of joining the `bw-services` network.
-- **Certificates:** the `bw-data` volume is kept, and the new layout uses it.
-- **Removed:** the old UFW route rules for container ports 8080/8443, the auto-update timer and the old `bw.env`. Left in place, those route rules would open any other container that publishes 8080 or 8443.
-
 ### Backup
 
 The WAF's data volumes hold certificates and (with SQLite) its settings: `bw-data` on Docker hosts, `bunkerweb_bw-storage` (and `bunkerweb_bw-db` with the managed MariaDB) under `/var/lib/podman-accounts/ct-bunkerweb` on Podman hosts.
@@ -252,11 +243,10 @@ Every setting and implementation detail is explained where it is set.
 - **Settings you change:** [turning the WAF on, and Kubernetes sites](../../group_vars/all/features.yml#L451 "§doc bw.feature") (`features.yml`); [WAF tuning](../../group_vars/all/advanced.yml#L958 "§doc bw.settings"), [the database](../../group_vars/all/advanced.yml#L1011 "§doc bw.database-settings"), [the admin UI](../../group_vars/all/advanced.yml#L1030 "§doc bw.ui-settings") and [Kubernetes options](../../group_vars/all/advanced.yml#L1039 "§doc bw.k8s-settings") (`advanced.yml`); [the secrets](../../vault/secrets.yml.example#L158 "§doc bw.vault") (`vault/secrets.yml`); sites in each project's `waf:` section (above).
 - **What becomes a BunkerWeb setting:** [the global settings, one per bunkerweb_* variable](vars/main.yml#L84 "§doc bw.global-settings"), with the reason for each.
 - **The Compose project** (Docker and Podman), `templates/waf-compose.yml.j2`: [the WAF](templates/waf-compose.yml.j2#L52 "§doc bw.compose-waf") · [the scheduler](templates/waf-compose.yml.j2#L89 "§doc bw.compose-scheduler") · [sites](templates/waf-compose.yml.j2#L103 "§doc bw.compose-sites") · [global settings](templates/waf-compose.yml.j2#L126 "§doc bw.compose-settings") · [Cloudflare real addresses](templates/waf-compose.yml.j2#L136 "§doc bw.compose-cloudflare") · [MariaDB](templates/waf-compose.yml.j2#L165 "§doc bw.compose-mariadb") · [the UI](templates/waf-compose.yml.j2#L192 "§doc bw.compose-ui")
-- **The tasks:** [site checks](tasks/sites.yml#L37 "§doc bw.site-checks") · [database, UI and secret checks](tasks/validate.yml#L36 "§doc bw.validate") · [secrets per container](tasks/settings.yml#L84 "§doc bw.secrets") · [Docker hosts: firewall](tasks/docker.yml#L67 "§doc bw.docker-firewall") · [Podman hosts: the WAF project](../podman/tasks/waf.yml#L17 "§doc bw.podman")
+- **The tasks:** [site checks](tasks/sites.yml#L37 "§doc bw.site-checks") · [database, UI and secret checks](tasks/validate.yml#L56 "§doc bw.validate") · [secrets per container](tasks/settings.yml#L84 "§doc bw.secrets") · [Docker hosts: firewall](tasks/docker.yml#L67 "§doc bw.docker-firewall") · [Podman hosts: the WAF project](../podman/tasks/waf.yml#L17 "§doc bw.podman")
 - **Kubernetes:** [chart values](templates/k8s-values.yaml.j2#L27 "§doc bw.k8s-values") · [hostPorts](templates/k8s-kustomization.yaml.j2#L11 "§doc bw.k8s-hostports") · [ClusterRole](templates/k8s-kustomization.yaml.j2#L39 "§doc bw.k8s-clusterrole") · [API tokens](templates/k8s-kustomization.yaml.j2#L57 "§doc bw.k8s-tokens") · [unprivileged Redis and MariaDB](templates/k8s-kustomization.yaml.j2#L71 "§doc bw.k8s-unprivileged") · [NetworkPolicies](templates/k8s-network-policies.yaml.j2#L23 "§doc bw.k8s-netpol") · [Pod Security](templates/k8s-namespace.yaml.j2#L15 "§doc bw.k8s-podsecurity") · [which cluster](tasks/k8s_install.yml#L104 "§doc bw.k8s-kubeconfig") · [secrets](tasks/k8s_install.yml#L189 "§doc bw.k8s-secrets") · [install and upgrade](tasks/k8s_install.yml#L301 "§doc bw.k8s-upgrade")
 - **Versions:** [images, pinned by digest](vars/main.yml#L21 "§doc bw.images") · [the Helm chart, pinned by SHA-256](vars/main.yml#L66 "§doc bw.chart")
 
-Retired settings (`bunkerweb_server_names`, `bunkerweb_version`, `bunkerweb_crs_paranoia_level` and others) stop the run with an explanation ([validate.yml](tasks/validate.yml#L36 "§doc bw.validate")).
 
 ## Trade-offs
 

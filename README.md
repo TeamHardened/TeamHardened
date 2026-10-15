@@ -121,6 +121,8 @@ ansible-playbook playbook.yml -i inventory/hosts.ini --check --diff --ask-vault-
 ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role_name> --ask-vault-pass
 ```
 
+**Updating a host you provisioned earlier:** after pulling a newer version of this repository, read [CHANGELOG.md](CHANGELOG.md) from the date of your last run. Entries marked ⚠️ need action before you run the playbook again.
+
 ## Architecture
 
 `playbook.yml` runs the roles below top to bottom on every host. The first four are tagged `bootstrap`: they are safe on a fresh server still listening on port 22, and they put admin accounts, key + TOTP SSH and the default-deny firewall in place before anything else runs. Roles marked `*` are off by default (a feature flag in `group_vars/all/features.yml` or `advanced.yml`); the remote-access roles still run when off, to remove themselves from a host that had them.

@@ -80,7 +80,7 @@ Every role README gets the same order, so a reader learns the layout once. The R
 | 8 | **Trade-offs** | what each escape hatch gives up, and how to turn it back on safely |
 | 9 | **Going further** | vendor documentation (🡽), the design plan if there is one |
 
-Sections 1–4 teach; 5–9 are for doing. Variable tables, per-distribution tables and step-by-step lists of what a role changes are not repeated in the README: the comments in `group_vars/all/`, the templates, the tasks and `vars/<Family>.yml` already explain them, and section 7 links to each. Before a table leaves a README, its content is checked against those comments, and added to them where it is missing. Renamed anchors are fixed by the link check.
+Sections 1–4 teach; 5–9 are for doing. Everything stays evergreen: retired settings, migration steps and other history go to [CHANGELOG.md](../../CHANGELOG.md), and a retired setting is announced by the role itself (it refuses or warns, and says what replaced it), not by the README. Variable tables, per-distribution tables and step-by-step lists of what a role changes are not repeated in the README: the comments in `group_vars/all/`, the templates, the tasks and `vars/<Family>.yml` already explain them, and section 7 links to each. Before a table leaves a README, its content is checked against those comments, and added to them where it is missing. Renamed anchors are fixed by the link check.
 
 ### 5.1 Linking into the code
 

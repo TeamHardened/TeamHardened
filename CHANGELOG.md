@@ -1,0 +1,36 @@
+# Changelog
+
+Changes that affect a provisioned host or its configuration, newest first. **Read the entries since your last run before running the playbook again**: entries marked ⚠️ need action first. The project has no version numbers; entries are dated by the day the change was committed. Smaller changes are in `git log`.
+
+A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
+
+## 2026-10-14
+
+- **Retired BunkerWeb settings warn.** `bunkerweb_auto_update_enabled`, `bunkerweb_auto_update_schedule`, `bunkerweb_log_to_volume` and `bunkerweb_cloudflared_real_ip_from` had been ignored silently since 2026-10-12; the role now names each one on every run and says what replaced it.
+- **For contributors:** Molecule's systemd test containers no longer clear the host kernel's `binfmt_misc` table, which removed WSL2's Windows interop until WSL restarted. Documentation links, anchors and diagrams are checked in CI (`ci/check-doc-links.py`).
+
+## 2026-10-13
+
+- ⚠️ **Podman is the default runtime for Compose hosts.** `container_runtime` now resolves to `podman` when `container_mode: compose`, and to `docker` on Kubernetes nodes, with `container_mode: none` and on the monitoring server. A host that still runs Docker projects stops before anything changes: set `container_runtime: docker` to keep Docker, or migrate the projects ([podman README](roles/podman/README.md), "Migrating an existing Docker host").
+- ⚠️ **BunkerWeb stores its settings in MariaDB by default.** `bunkerweb_database` defaults to `mariadb`, which needs `vault_bunkerweb_db_password` (the role stops with instructions without it). A WAF that used SQLite moves to MariaDB on its next run; nothing in the SQLite file is carried over, so Let's Encrypt certificates may be requested again. Set `bunkerweb_database: sqlite` to keep the old behaviour.
+- ⚠️ **`bunkerweb_crs_paranoia_level` is retired.** BunkerWeb 1.6 has no such setting, so the Core Rule Set always ran at level 1 whatever it said; the role now refuses it, with instructions for a stricter level.
+- **BunkerWeb applies `bunkerweb_allowed_methods`.** The space-separated list was ignored by BunkerWeb, whose own default also allows `QUERY`. Methods outside the list now get `405`.
+- **`backup_stop_compose` stops Podman projects too**, and only the services of `docker_projects` entries (not the WAF or the failure notifiers). A project stopped by hand stays stopped.
+- **BunkerWeb on Kubernetes**, from its Helm chart without the Ingress controller (`bunkerweb_k8s_sites`).
+- **Monitoring data volumes have a new label.** Volumes created before this date are not found by `monitoring_server_purge_data: true`; delete them with `docker volume rm` if you want them gone.
+- **Settings removed because they changed nothing** (safe to delete from your `group_vars`): `k8s_storage_mode`, `k8s_storage_volumes`, `gui_desktop` and `syslog_remote_facilities`. `ufw_allowed_ports` defaults to `[]`: its SSH entry was always skipped, since SSH has its own rate-limited rule.
+
+## 2026-10-12
+
+- ⚠️ **BunkerWeb rewritten for BunkerWeb 1.6.** Sites now come from a `waf:` section in each protected `docker_projects` entry instead of `bunkerweb_server_names` and container labels; public 80/443 are redirected to the WAF by the firewall instead of published by Docker; no WAF container mounts the Docker socket. On a Docker host the old layout is replaced in place on the next run:
+  - **Sites:** add a `waf:` section to each protected project, and publish its service on `127.0.0.1:<upstream_port>` instead of joining the `bw-services` network.
+  - **Certificates:** the `bw-data` volume is kept, and the new layout uses it.
+  - **Removed by the role:** the old UFW route rules for container ports 8080/8443, the auto-update timer and the old `bw.env`. Left in place, those route rules would open any other container that publishes 8080 or 8443.
+  - **Settings:** `bunkerweb_server_names` and `bunkerweb_version` stop the run (versions are pinned in `roles/bunkerweb/vars/main.yml`); `bunkerweb_auto_update_*`, `bunkerweb_log_to_volume` and `bunkerweb_cloudflared_real_ip_from` no longer do anything.
+- **Rootless Podman runtime** (`container_runtime: podman`): each project as its own unprivileged account, with BunkerWeb as an internal project.
+- **BunkerWeb database option and admin UI** (`bunkerweb_database`, `bunkerweb_ui_enabled`).
+- **Monitoring server**: Prometheus, Alertmanager and Grafana on the `[monitoring_server]` host (`monitoring_enabled`).
+
+## 2026-10-11
+
+- **Monitoring exporter**: a sandboxed node_exporter on every host when `monitoring_enabled: true`, reachable only by the monitoring server.

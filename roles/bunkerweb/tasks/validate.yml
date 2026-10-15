@@ -33,6 +33,26 @@
       documentation on custom configurations).
     quiet: true
 
+# Earlier settings that now do nothing but are harmless if left: warn, so an
+# operator never believes a setting still has an effect.
+- name: Warn about retired BunkerWeb settings
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: {{ item.name }} is set but no longer used. {{ item.hint }}
+      Remove it from group_vars.
+  loop:
+    - name: bunkerweb_auto_update_enabled
+      hint: "Images are pinned by digest in roles/bunkerweb/vars/main.yml and change with a reviewed commit (README: Upgrading BunkerWeb)."
+    - name: bunkerweb_auto_update_schedule
+      hint: "Images are pinned by digest in roles/bunkerweb/vars/main.yml and change with a reviewed commit (README: Upgrading BunkerWeb)."
+    - name: bunkerweb_log_to_volume
+      hint: "The WAF logs to the system journal (Podman) or Docker's log driver, like every project."
+    - name: bunkerweb_cloudflared_real_ip_from
+      hint: "With cloudflared_enabled, the role trusts CF-Connecting-IP from loopback and the host's own addresses by itself."
+  loop_control:
+    label: "{{ item.name }}"
+  when: lookup('ansible.builtin.vars', item.name, default='__unset__') != '__unset__'
+
 # §doc bw.validate — Database, UI and secret checks
 - name: Validate the database choice
   ansible.builtin.assert:
