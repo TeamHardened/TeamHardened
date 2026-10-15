@@ -44,6 +44,7 @@
 # updates [auto:clamav_updates,package_repos]", and a re-run changes nothing.
 # =============================================================================
 
+# §doc firewall.egress — Egress filtering
 - name: Start the list of egress rule candidates
   ansible.builtin.set_fact:
     firewall_egress_candidates: []
@@ -111,6 +112,7 @@
     - 443
   when: (firewall_egress_allow | selectattr('process', 'equalto', 'package_repos') | list | length) == 0
 
+# §doc firewall.egress-auto — Egress rules each feature needs
 # =============================================================================
 # Auto-generated per-feature egress rules
 #
@@ -146,6 +148,7 @@
 # validated and size-checked (tasks below); a run that cannot get a valid
 # list keeps the rules it created last time. Ranges the provider drops from
 # its list are deleted by the prune step (playbook.yml post_tasks).
+# §doc firewall.egress-smtp — SMTP relay egress
 - name: Collect SMTP relay egress rule (derived from alert_smtp_provider)
   when:
     - alert_smtp_provider != 'protonmail'
@@ -364,6 +367,7 @@
     - syslog_remote_host | default('') | length > 0
     - (firewall_egress_allow | selectattr('process', 'equalto', 'syslog_remote') | list | length) == 0
 
+# §doc firewall.egress-webhook — Webhook egress from each URL
 # syslog-ng's webhook http() destinations make outbound HTTP(S) calls to every
 # entry in webhook_targets. The rule is derived from each target's URL, the
 # same way for EVERY type (slack, discord, mattermost, generic, and any type
@@ -549,6 +553,7 @@
     - k8s_storage_enabled | bool
     - (firewall_egress_allow | selectattr('process', 'equalto', 'longhorn') | list | length) == 0
 
+# §doc firewall.egress-merge — Rules shared by several services merged
 # =============================================================================
 # Merge and apply
 # =============================================================================

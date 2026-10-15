@@ -1,4 +1,5 @@
 ---
+# §doc firewall.smtp-resolved — SMTP relays without a published list
 # =============================================================================
 # Role: firewall | Task: smtp_resolved.yml
 # SMTP relay egress rules for a relay WITHOUT a published address list:

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# §doc firewall.smtp-ranges — Provider ranges for the SMTP rule
 """Filters that turn a mail provider's published IP-range list into the
 address ranges the SMTP egress rule may reach (firewall role, egress.yml).
 

@@ -180,6 +180,7 @@ backup_compression: auto
 backup_stop_compose: false
 
 # =============================================================================
+# §doc firewall.egress-settings — Egress filtering and blocked ports
 # Firewall — egress filtering
 # =============================================================================
 
@@ -232,6 +233,7 @@ firewall_egress_allow: []
 # dest must be an IP address or network (or "any"): UFW rejects hostnames.
 # - { process: my_service, proto: tcp, port: 8443, dest: 203.0.113.10, comment: "Custom API" }
 
+# §doc firewall.settings — Firewall escape hatches
 # Firewall — escape hatches for otherwise-mandatory inbound controls
 # (default true = hardened). Note: the default-deny inbound policy itself has
 # NO toggle — it is the foundational control of this role and of the whole
@@ -243,6 +245,7 @@ firewall_peer_restrictions_enabled: true # cross-host peer_ports rules; disablin
 firewall_port_blocking_enabled: true # ufw_blocked_ports explicit DENY safety net against Docker DNAT publishing a port
 firewall_logging_enabled: true # UFW logging at 'low' level; visibility only, never changes what's allowed/blocked
 
+# §doc firewall.prune-setting — Rule pruning on or off
 # Delete playbook-created UFW rules (comment ends in "[managed]") that are no
 # longer in the configuration — e.g. a port removed from ufw_allowed_ports, a
 # feature switched off, a peer gone from the inventory. Runs at the end of

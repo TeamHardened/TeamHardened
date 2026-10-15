@@ -36,7 +36,7 @@ All verified against code, logic-tested where it was access-control-sensitive, a
 - `molecule/ssh/verify.yml` — `sshd -T` effective-config block + a PAM control-flag assertion that fails if `pam_google_authenticator` ever regresses from `sufficient` to `required` (directly guards the lockout bug).
 - `molecule/firewall/verify.yml` — asserts the SSH port carries a `LIMIT` rule (guards the LIMIT-vs-ALLOW collision fix).
 
-**Diagrams added:** SSH auth decision flow ([ssh README](roles/ssh/README.md#two-factor-authentication-flow)); UFW rule-ownership model ([firewall README](roles/firewall/README.md#port-rule-sources)).
+**Diagrams added:** SSH auth decision flow ([ssh README](roles/ssh/README.md#two-factor-authentication-flow)); UFW rule-ownership model ([firewall README](roles/firewall/README.md#three-paths-through-the-server)).
 
 ### Supply-chain hardening (2026-10-04/05)
 

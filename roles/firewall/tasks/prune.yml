@@ -1,4 +1,5 @@
 ---
+# §doc firewall.prune — Rule pruning
 # =============================================================================
 # Role: firewall | Task: prune.yml
 # Delete playbook-created UFW rules that are no longer configured.

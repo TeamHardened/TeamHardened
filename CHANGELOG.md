@@ -34,3 +34,13 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 ## 2026-10-11
 
 - **Monitoring exporter**: a sandboxed node_exporter on every host when `monitoring_enabled: true`, reachable only by the monitoring server.
+
+## 2026-10-10
+
+- ⚠️ **Firewall rules are pruned.** Every rule the playbook creates is marked `[managed]`, and a full run deletes managed rules nothing asks for any more. The first full run after this change marked the rules the configuration still creates; rules for ports removed before it carry no marker and stay open. Find them with `sudo ufw status numbered` and delete them with `sudo ufw delete <number>`.
+- **Webhook egress rules follow each target's URL** (its port, and its address when the URL names one). Before, they followed the target's `type`: Slack and Discord rules named a host name, which UFW rejects, so the run failed, and other types got no rule and were blocked.
+- **The mail relay's egress rule follows its DNS answers** when the provider publishes no address ranges, refreshed daily by `smtp-egress-refresh.timer`.
+
+## 2026-10-09
+
+- **UFW owns container traffic on Docker hosts.** Published ports are opened by route rules in Docker's `DOCKER-USER` chain. Services that fought UFW over the rules are removed: `iptables-persistent`/`netfilter-persistent` (Debian, Ubuntu), `iptables-nft-services` (Rocky, AlmaLinux) and a custom `iptables-restore.service` (openSUSE).

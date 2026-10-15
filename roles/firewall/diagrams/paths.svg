@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 312" width="800" role="img" aria-labelledby="title desc">
+  <title id="title">Three paths through the firewall</title>
+  <desc id="desc">Traffic between the internet and the server takes one of three paths, each checked by a different part of the firewall. INPUT, traffic to the server itself: denied unless a rule allows it, with SSH rate-limited; it reaches services on the server such as sshd, the WAF and the published ports of Podman projects. OUTPUT, traffic from the server: allowed, or with egress filtering only to the places listed; it comes from programs on the server such as updates, alerts and backups, and from anything that has been compromised. FORWARD, traffic through the server: routed traffic is denied, and a port published by Docker needs a route rule, because Docker rewrites the address to the container before the firewall sees it. Kubernetes hostPorts are the exception: the cluster's own rules forward them before UFW is consulted.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="799" height="311" rx="12"/>
+  <!-- The internet -->
+  <rect class="untrusted" x="20" y="36" width="124" height="232" rx="10"/>
+  <text class="t-untrusted title" x="82" y="148" text-anchor="middle">Internet</text>
+  <text class="muted small" x="82" y="168" text-anchor="middle">visitors, admins,</text>
+  <text class="muted small" x="82" y="184" text-anchor="middle">attackers</text>
+
+  <!-- The firewall's three paths -->
+  <text class="t-control title" x="328" y="24" text-anchor="middle">Firewall (UFW)</text>
+
+  <!-- Path 1: INPUT: to the server -->
+  <rect class="control" x="180" y="36" width="296" height="64" rx="8"/>
+  <text class="ink title" x="194" y="58">INPUT: to the server</text>
+  <text class="muted small" x="194" y="76">deny unless a rule allows it</text>
+  <text class="muted small" x="194" y="92">SSH: rate-limited</text>
+  <rect class="protected" x="512" y="36" width="268" height="64" rx="8"/>
+  <text class="t-protected title" x="526" y="58">Services on the server</text>
+  <text class="muted small" x="526" y="76">sshd, the WAF, Podman</text>
+  <text class="muted small" x="526" y="92">projects' published ports</text>
+  <line class="line" x1="146" y1="68" x2="178" y2="68" marker-end="url(#arrow)"/>
+  <line class="line" x1="478" y1="68" x2="510" y2="68" marker-end="url(#arrow)"/>
+
+  <!-- Path 2: OUTPUT: from the server -->
+  <rect class="control" x="180" y="120" width="296" height="64" rx="8"/>
+  <text class="ink title" x="194" y="142">OUTPUT: from the server</text>
+  <text class="muted small" x="194" y="160">allow all, or with egress</text>
+  <text class="muted small" x="194" y="176">filtering only listed places</text>
+  <rect class="neutral" x="512" y="120" width="268" height="64" rx="8"/>
+  <text class="ink title" x="526" y="142">Programs on the server</text>
+  <text class="muted small" x="526" y="160">updates, alerts, backups</text>
+  <text class="muted small" x="526" y="176">and anything compromised</text>
+  <line class="line" x1="510" y1="152" x2="478" y2="152" marker-end="url(#arrow)"/>
+  <line class="line" x1="178" y1="152" x2="146" y2="152" marker-end="url(#arrow)"/>
+
+  <!-- Path 3: FORWARD: through the server -->
+  <rect class="control" x="180" y="204" width="296" height="64" rx="8"/>
+  <text class="ink title" x="194" y="226">FORWARD: through the server</text>
+  <text class="muted small" x="194" y="244">routed traffic denied; a Docker</text>
+  <text class="muted small" x="194" y="260">port needs a route rule</text>
+  <rect class="protected" x="512" y="204" width="268" height="64" rx="8"/>
+  <text class="t-protected title" x="526" y="226">Containers behind Docker</text>
+  <text class="muted small" x="526" y="244">Docker rewrites the address</text>
+  <text class="muted small" x="526" y="260">before the firewall sees it</text>
+  <line class="line" x1="146" y1="236" x2="178" y2="236" marker-end="url(#arrow)"/>
+  <line class="line" x1="478" y1="236" x2="510" y2="236" marker-end="url(#arrow)"/>
+
+  <!-- The exception -->
+  <text class="muted small" x="20" y="296">Kubernetes hostPorts are the exception: the cluster's own rules forward them before UFW is consulted.</text>
+</svg>

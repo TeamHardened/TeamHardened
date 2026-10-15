@@ -56,6 +56,7 @@
 # and on openSUSE via the standard oss repository.
 # -----------------------------------------------------------------------------
 
+# §doc firewall.install — UFW installed
 - name: Install UFW (Debian/Ubuntu)
   ansible.builtin.apt:
     name: ufw
@@ -110,6 +111,7 @@
 # iptables-restore unit (openSUSE). UFW must be the only firewall manager.
 # -----------------------------------------------------------------------------
 
+# §doc firewall.legacy — Conflicting iptables services removed
 - name: Remove legacy iptables persistence that conflicts with UFW
   ansible.builtin.include_tasks: legacy_iptables_persistence.yml
 
@@ -129,6 +131,7 @@
 # and exits 0 with "Status: inactive" when it is not. We parse stdout to decide.
 # -----------------------------------------------------------------------------
 
+# §doc firewall.reset — Clean baseline on the first run
 - name: Check whether UFW is currently active
   ansible.builtin.command: ufw status
   register: firewall_ufw_current_status
@@ -172,6 +175,7 @@
 #                     rule (see roles/docker/README.md).
 # -----------------------------------------------------------------------------
 
+# §doc firewall.defaults — Default policies
 - name: Set UFW default policy — deny all inbound
   community.general.ufw:
     direction: incoming
@@ -219,6 +223,7 @@
 # whitelist task below therefore always skips the SSH entry (see its comment).
 # -----------------------------------------------------------------------------
 
+# §doc firewall.ssh-limit — SSH rate limit
 - name: Rate-limit SSH to stop automated brute-force login attempts
   community.general.ufw:
     rule: limit
@@ -252,6 +257,7 @@
 # every port would stay closed except the SSH rate-limit rule above. That is
 # a safe (if inconvenient) failure mode — disabling this measure never widens
 # access, it only prevents intentionally-public ports from being opened.
+# §doc firewall.allowed-ports — Public ports
 - name: Open ports listed in ufw_allowed_ports
   community.general.ufw:
     rule: allow
@@ -314,6 +320,7 @@
 # service APIs belong in peer_ports (Step 6) instead.
 # -----------------------------------------------------------------------------
 
+# §doc firewall.public-ports — Projects' public ports
 - name: Open public ports declared in docker_projects
   community.general.ufw:
     rule: allow
@@ -358,6 +365,7 @@
 # open them at all, or worse, exposed to 0.0.0.0/0. Skipping this include
 # means no cross-host rules are generated — sibling hosts lose the specific
 # access they were granted, but nothing becomes MORE exposed than before.
+# §doc firewall.cross-host — Peer rules
 - name: Apply cross-host firewall rules (auto-generated + manual)
   ansible.builtin.include_tasks: cross_host_rules.yml
   when: firewall_peer_restrictions_enabled | default(true) | bool
@@ -401,6 +409,7 @@
 # ALLOW for it, and its [blocked] comment keeps `ufw status` truthful. For
 # container ports the same list keeps the docker role from creating a route
 # rule (see above).
+# §doc firewall.blocked — Explicit DENY rules
 - name: Block ports listed in ufw_blocked_ports (explicit DENY)
   community.general.ufw:
     rule: deny
@@ -450,6 +459,7 @@
 # loading saved rules from /etc/ufw/user.rules at startup.
 # -----------------------------------------------------------------------------
 
+# §doc firewall.enable — UFW enabled
 - name: Enable UFW (activate ruleset and persist across reboots)
   community.general.ufw:
     state: enabled
@@ -482,6 +492,7 @@
 # `systemctl unmask firewalld` reverses this step.
 # -----------------------------------------------------------------------------
 
+# §doc firewall.firewalld — firewalld masked
 - name: Gather service facts to detect firewalld
   ansible.builtin.service_facts:
   when: ansible_facts.os_family in ['RedHat', 'Suse']
@@ -526,6 +537,7 @@
 # does not open any port or weaken any rule; it removes the evidence trail
 # that CrowdSec and incident response depend on to detect and investigate
 # port scans and blocked attack attempts.
+# §doc firewall.logging — Logging
 - name: Enable UFW logging at 'low' level
   community.general.ufw:
     logging: "low"

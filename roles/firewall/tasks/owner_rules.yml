@@ -1,4 +1,5 @@
 ---
+# §doc firewall.owner-rules — Per-account rules in before.rules
 # =============================================================================
 # firewall role — a per-account egress / redirect / loopback-guard block in
 # UFW's before.rules and before6.rules (with its before.init hook)

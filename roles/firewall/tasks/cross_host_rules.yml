@@ -1,4 +1,5 @@
 ---
+# §doc firewall.cross-host-gen — Peer rules from peer_ports
 # Auto-generate source-IP-restricted UFW inbound rules from
 # docker_projects[].peer_ports, then merge with manually-specified
 # ufw_cross_host_rules and apply the result.
