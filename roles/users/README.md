@@ -1,221 +1,63 @@
 # Role: users
 
-Manages the full lifecycle of administrator accounts: creation, SSH key deployment, sudo configuration, and suspension. Runs second in the role sequence so all admin accounts exist before the `ssh` role restricts access to them.
+![Layer: access](../../docs/diagrams/layer-access.svg)
 
-## What it does
+## In one sentence
 
-1. **Creates groups** — `admin_group`, `docker_projects_group`, `docker` (before Docker is installed), the OS sudo group when the distribution lacks it (minimal openSUSE has no `wheel`), and per-project groups (`docker-project-<name>`) for projects that declare `project_admins` .
-2. **Validates** — asserts UIDs are present and unique, role values are valid, and `project_admins` entries reference real `admin_users` names.
-3. **Creates superuser accounts** — fixed UID, `/bin/bash` shell, and membership in `admin_group`, `docker_projects_group`, the OS sudo group and `docker` (this role creates the `docker` group before Docker is installed).
-4. **Creates project-admin accounts** — fixed UID, `/bin/bash` shell, and membership in `admin_group` (for SSH access) plus per-project groups for each project that lists them. Project-admins do **not** get the docker-projects group, the OS sudo group, or docker group membership (except on [dev servers](#dev-servers)).
-5. **Sets group membership exactly** — every active admin ends up in exactly the groups their role grants, plus any [preserved groups](#exact-group-membership) they already belong to. Demotions and removals from a project take effect on the next run.
-6. **Installs SSH keys** — using `exclusive: true`, which removes any key not listed in the playbook. Key rotation takes effect the next time the playbook runs.
-7. **Suspends departing admins** — sets shell to `/sbin/nologin`, locks the password, clears all supplementary groups, and removes `authorized_keys`. The account is preserved (not deleted) to maintain UID-based file ownership in audit logs.
-8. **Locks the root password** — forces all privilege escalation through `sudo`.
-9. **Deploys a sudoers fragment** — validated with `visudo -cf` before placement. Enables full I/O logging for all sudo sessions. On openSUSE it also sets `Defaults:%wheel !targetpw`: Leap's stock sudoers has `Defaults targetpw` (sudo asks for the *target user's* — root's — password), and with root's password locked by step 8 no superuser could use sudo at all. With `!targetpw` each admin authenticates with their own password, which also keeps sudo attributable to a person. The stock `ALL ALL=(ALL) ALL` rule is left alone: it only lets a user who knows the target's password act as that user (like `su`), and root's password is locked.
-10. **Deploys an admin shell profile** — `/etc/profile.d/admin-env.sh` sets a restrictive umask and history settings for all admin logins.
+Every administrator gets their own account with exactly the access their role allows, so every action on the server can be traced to a person, and removing someone from the team cuts off all of their access in one run.
 
-## Security threats addressed
+**Assumes:** [least privilege](../../README.md#principle-of-least-privilege) and [audit trails](../../README.md#monitoring-audit-trails-and-accountability). **Builds on:** nothing; it runs second, before the [ssh](../ssh/README.md) role lets only these accounts log in.
 
-| Threat | Mitigation |
-|---|---|
-| Stale SSH keys (ex-employees, rotated keys) | `exclusive: true` on `authorized_key` — unlisted keys are removed on every run |
-| Shared root account obscuring the audit trail | Named admin accounts + sudo I/O logging attribute every action to a person |
-| Direct root login | Root password locked (`!` in `/etc/shadow`); `PermitRootLogin no` enforced by the `ssh` role |
-| UID reuse granting access to old files | UIDs are validated unique and never reassigned — suspension preserves the account |
-| Sudo config syntax error locking out admins | `visudo -cf` validates the template before placement |
-| Privilege escalation without attribution | Every sudo session logged to `/var/log/sudo-io/` with full I/O replay |
-| Demoted admin keeps sudo/docker access | Group membership is set exactly (`append: false`) — groups the role no longer grants are removed on the next run |
+## Concepts
 
-## Account suspension procedure
+### One person, one account
 
-When an administrator departs, add a suspension date to their `admin_users` entry and re-run the playbook:
+When several people share `root` or an `admin` account, the logs say "root restarted the database" and nobody can tell who. Here every administrator logs in to their own account and uses `sudo` for anything that needs root, so the record says "alice restarted the database" and `sudo` keeps a transcript of the session. Root's own password is locked, so `sudo` is the only way to become root.
 
-```yaml
-admin_users:
-  - name: former-admin
-    uid: 1003
-    suspended: "2026-04-01"    # departure date — triggers suspension logic
-    ssh_public_key: "ssh-ed25519 ..."
-```
+Each account has a fixed user ID (UID). Linux records file ownership and audit events by UID, not by name, so a UID is never changed and never given to someone else: whoever received a former admin's UID would own every file that admin created, audit logs included.
 
-The account is preserved. The UID is never reused. File ownership and audit records remain meaningful.
+### Two kinds of administrator
 
-**Do not delete the account or reassign the UID.** Doing so would transfer ownership of every file the former admin created to whoever next receives that UID — silently granting access to audit logs, home directory contents, and any shared storage paths.
+Not everyone who restarts a service needs to control the whole server. A **superuser** may do anything, through `sudo`. A **project-admin** looks after only the projects that list them in `project_admins`:
 
-## Variables
-
-All variables are defined in `group_vars/all/quickstart.yml`.
-
-| Variable | Description |
-|---|---|
-| `admin_users` | List of administrator account definitions. Each entry requires `name`, `uid`, and `ssh_public_key`. Optional: `role`, `comment`, `added`, `suspended`, `email`, `alert_level`. |
-| `admin_group` | Name of the Unix group that SSH access is restricted to. Default: `admins`. |
-| `docker_projects_group` | Group for Compose project directory access. Default: `docker-projects`. |
-| `users_exclusive_authorized_keys` | 🚨 Whether `authorized_keys` installation removes any key not listed in `admin_users`. Default: `true`. Set `false` only if another tool also manages keys on this host — manually-added and stale keys will then persist across runs instead of being revoked. |
-| `users_lock_root_password` | 🚨 Whether the root account's password is locked, forcing all privilege escalation through logged `sudo`. Default: `true`. Set `false` only if something outside this playbook depends on direct root password authentication. |
-| `users_preserved_groups` | Groups (not granted by this playbook) that any admin may keep if they are already a member, e.g. `[systemd-journal]`. Defined in `group_vars/all/advanced.yml` . Default: `[]`. See [Exact group membership](#exact-group-membership). |
-| `users_sudo_session_logging_enabled` | ⚠️ Whether sudo sessions are fully recorded (`log_input`/`log_output`/`iolog_dir`) for replay with `sudoreplay`. Default: `true`. Does not affect sudo access itself — only the I/O transcript. Set `false` to reduce disk usage under `/var/log/sudo-io/` if session replay isn't needed. |
-
-### admin_users entry fields
-
-| Field | Required | Description |
+| | Superuser | Project-admin |
 |---|---|---|
-| `name` | yes | Unix username |
-| `uid` | yes | Fixed UID in the range 1001–1049. Never change after creation. |
-| `ssh_public_key` | yes | Full public key string (e.g. `ssh-ed25519 AAAA... user@host`) |
-| `role` | no | `superuser` (full sudo + docker access) or `project-admin` (scoped to assigned projects). Default: `superuser`. |
-| `comment` | no | GECOS (GE Comprehensive OS) user information field — full name or description |
-| `added` | no | ISO date the account was created (`YYYY-MM-DD`). Immutable audit record. |
-| `suspended` | no | ISO date the account was suspended. Presence of any truthy value triggers suspension. |
-| `email` | no | Alert delivery address. Omit to receive no email alerts. |
-| `alert_level` | no | `security` (IDS/malware/FIM alerts) or `all` (security + operational). |
-| `preserved_groups` | no | Groups added to this admin outside the playbook that must survive playbook runs (kept if already a member, never granted). |
+| Log in over SSH (key + code) | yes | yes |
+| Any command as root, through `sudo` | yes, recorded | no |
+| Which projects | all | only those that list them |
+| Start, stop and restart a project | yes | their projects, through narrowly scoped `sudo` |
+| Edit a project's `.env` and config files | yes | their projects |
+| Change what a project runs (its compose file) | yes, through git | no: the file is root's |
+| Control the containers directly | yes | depends on the runtime ([On your runtime](#on-your-runtime)) |
 
-## User roles
+### Access that follows the configuration
 
-### Superuser (default)
+![An admin account's lifecycle](diagrams/lifecycle.svg)
 
-Full access to the host. Members of the OS sudo group (`sudo`/`wheel`), the `docker-projects` group, and the `docker` group. Can run any command via sudo, manage any Docker container directly, and access all project directories.
+An account is described in `admin_users`, and the server follows that description on every run. Group memberships are set **exactly**: each admin ends up in the groups their role grants and no others, so demoting a superuser or taking someone off a project removes the old access on the next run instead of leaving it behind. SSH keys work the same way: any key not listed is removed, so a key that leaked or belonged to a departed admin stops working on the next run.
 
-### Project-admin
+When someone leaves, their entry gets a `suspended` date. The next run closes every way in at once (shell, password, keys and groups) but keeps the account, so its UID stays reserved and the records keep naming the right person.
 
-Scoped access to assigned Docker Compose projects only. Members of `admin_group` (for SSH login) and per-project groups (`docker-project-<name>`) for each project that lists them in `project_admins` . **Not** in the OS sudo group, **not** in `docker-projects`, and **not** in the `docker` group.
+### Dev servers
 
-Project-admins can:
-- SSH into the server (key + TOTP (time-based one-time password), same as superusers)
-- Edit `.env` and config files in their assigned project directories
-- Run `sudo systemctl restart docker-project-<name>.service` for their projects
-- View service logs via `journalctl -u docker-project-<name>.service`
+A host marked `unsafe_dev_server=true` in the inventory relaxes this for project-admins, so they can build and change their own containers: compose files stay writable for them, and on Docker hosts they join the `docker` group. On Docker that group is equivalent to root (`docker run -v /:/host --privileged` reaches the whole disk), which is why the setting's name says *unsafe*, every run prints a warning, and every login shows a banner. Use it only on hosts without production data.
 
-Project-admins cannot:
-- Run arbitrary sudo commands
-- Use the `docker` CLI (no socket access)
-- Edit compose files (root-owned, read-only to group)
-- Access other projects' directories
+## How this project hardens it
 
-| | Superuser | Project-admin (production) | Project-admin (dev server) |
-|---|---|---|---|
-| SSH login | yes | yes | yes |
-| Unrestricted sudo | yes | no | no |
-| Docker socket | yes | no | **yes** |
-| All project directories | yes | assigned only | assigned only |
-| Edit compose files | yes | no (root-owned `0644`) | **yes** (group-writable) |
-| Edit `.env` / config | yes | assigned projects only | assigned projects only |
-| Scoped systemctl sudo | not needed | assigned services only | not needed (has docker group) |
-| Run `docker compose` directly | yes | no | **yes** |
-| Git pull/push in project dir | yes | yes | yes |
+### Security threats addressed
 
-## Exact group membership
-
-The role computes each active admin's complete supplementary group list on every run and applies it with `append: false`:
-
-| Admin | Groups |
+| Threat | Mitigation in the code |
 |---|---|
-| Superuser | `admin_group`, `sudo` (Debian/Ubuntu) or `wheel` (RHEL/SUSE), `docker_projects_group`, `docker` |
-| Project-admin | `admin_group`, `docker-project-<name>` for each project listing them in `project_admins` |
-| Project-admin on a dev server | as above, plus `docker` |
-| Anyone | plus each group in `users_preserved_groups` or their own `preserved_groups` that they already belong to |
+| A shared account hiding who did what | [named accounts with fixed UIDs](tasks/main.yml#L312 "§doc users.accounts"), and [every sudo session recorded](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers") |
+| Root reached without a record | [root password locked](tasks/main.yml#L440 "§doc users.root-lock"); root login over SSH refused by the [ssh](../ssh/README.md) role |
+| Stale keys (departed admins, leaked keys) | [exclusive authorized_keys](tasks/main.yml#L338 "§doc users.keys"): keys not in `admin_users` are removed on every run |
+| A demoted admin keeping old access | [exact group membership](tasks/main.yml#L275 "§doc users.exact-groups"): groups the role no longer grants are removed |
+| A departed admin still able to log in | [suspension](tasks/main.yml#L394 "§doc users.suspension"): shell, password, keys and groups revoked in one run |
+| A UID reused, handing over someone's files | [UIDs checked present and unique](tasks/main.yml#L51 "§doc users.validate"); suspended accounts are kept, never deleted |
+| A project-admin escalating to root | [narrowly scoped sudo](templates/sudoers_admins.j2#L80 "§doc users.sudo-podman"), [one group per project](tasks/main.yml#L180 "§doc users.project-groups"), compose files owned by root |
+| A sudoers typo locking every admin out | the fragment is [validated with visudo](tasks/main.yml#L484 "§doc users.sudoers-deploy") before it replaces the old one |
 
-Any other supplementary group is removed. That is what makes revocation work: demoting a superuser to project-admin removes `sudo`/`wheel`, `docker` and `docker-projects`, and taking someone out of a project's `project_admins` removes `docker-project-<name>`. With additive membership (`append: true`, the old behaviour) those groups stayed forever, so a "demoted" admin silently kept root-equivalent access.
-
-**Trade-off:** a group you add by hand (`usermod -aG systemd-journal alice`) or that a package adds is also removed on the next run. To keep it, list it in `users_preserved_groups` (every admin) or in that admin's `preserved_groups`:
-
-```yaml
-# group_vars/all/advanced.yml
-users_preserved_groups: [systemd-journal]
-
-# group_vars/all/quickstart.yml
-admin_users:
-  - name: alice
-    uid: 1001
-    preserved_groups: [dialout]
-```
-
-A preserved group is only *kept*, never *granted* — add the admin to it once by hand. Groups the playbook grants by role (`admin_group`, `docker_projects_group`, `sudo`, `wheel`, `docker`, `docker-project-*`) are rejected in these lists: preserving them would undo a demotion. Suspended admins are unaffected by all of this — they are removed from every supplementary group.
-
-Group changes apply to new login sessions. An admin who is logged in while being demoted keeps the old groups in that session's processes until they log out, so end their sessions (`loginctl terminate-user <name>`) when revoking access urgently.
-
-## Dev servers
-
-When `unsafe_dev_server=true` is set in the inventory for a host, the project-admin role is relaxed:
-
-- **Docker group membership** is granted to project-admins (root-equivalent access)
-- **Compose files** remain group-writable instead of being locked to root
-- **A login banner** warns every user that this is a development host
-
-All other hardening (firewall, auditd, IDS, SSH config, sysctl) runs identically. The only difference is that project-admins can build, run, and edit containers for their assigned projects.
-
-**Do not set `unsafe_dev_server=true` on production hosts.** Docker group membership allows any member to run `docker run -v /:/host --privileged` and gain unrestricted root access to the host filesystem. This is intentional on dev servers where the trade-off is acceptable; it is not acceptable in production.
-
-```ini
-# inventory/hosts.ini
-[unsafe_dev_servers]
-dev1.example.com  ansible_port=22  unsafe_dev_server=true
-
-[prod_servers]
-prod1.example.com  ansible_port=2222
-```
-
-## Bootstrap safety
-
-This role is tagged `bootstrap` and runs second in the sequence:
-
-```
-base (1) → users (2) → ssh (3) → firewall (4)
-```
-
-Admin accounts must exist before the `ssh` role sets `AllowGroups {{ admin_group }}` — otherwise the Ansible control user would be locked out when sshd reloads.
-
-## Verification
-
-```bash
-# --- Superuser checks ---
-
-# Confirm a superuser has the expected groups (admins, docker-projects, sudo/wheel, docker)
-id alice
-
-# Confirm unrestricted sudo
-sudo -l -U alice              # should show (ALL : ALL) ALL
-
-# --- Project-admin checks ---
-
-# Confirm a project-admin's groups (admins + per-project only, NOT sudo/wheel/docker)
-id bob                        # should show: admins docker-project-wordpress
-
-# Confirm scoped sudo only
-sudo -l -U bob                # should show only systemctl commands for assigned projects
-
-# Confirm project-admin can restart their service
-sudo -u bob sudo systemctl restart docker-project-wordpress.service
-
-# Confirm project-admin CANNOT run arbitrary commands
-sudo -u bob sudo whoami       # should be denied
-
-# Confirm project-admin CANNOT access other projects
-ls /opt/docker-projects/monitoring/.env    # should be permission denied (as bob)
-
-# Confirm compose file is read-only to project-admins
-ls -la /opt/docker-projects/wordpress/docker-compose.yml
-# should be: -rw-r--r-- root root
-
-# --- General checks ---
-
-# Confirm a suspended account cannot log in
-getent passwd former-admin    # shell should be /sbin/nologin
-
-# Confirm root password is locked
-passwd -S root                # should show 'L' (locked)
-
-# Confirm authorized_keys contains only expected keys
-cat /home/alice/.ssh/authorized_keys
-
-# Replay a sudo I/O session
-sudo sudoreplay -l            # list sessions
-sudo sudoreplay <session-id>  # replay
-```
-
-## Security measures in detail
+### Security measures in detail
 
 The measures are applied in the order listed. Expand each to read what it does and what threat it mitigates.
 
@@ -237,7 +79,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Without exclusive key management, manually-added keys accumulate over time — ex-employees, temporary access grants, forgotten emergency keys. Ansible's `exclusive: true` on `authorized_key` tasks removes any key not present in the playbook before adding the current ones. Running the playbook after an employee leaves revokes their access within seconds, with no risk of missing a server they once touched.
 >
-> Controlled by `users_exclusive_authorized_keys` (default: `true`). 🚨 **Disabling this is dangerous**: stale, manually-added, or former-employee keys will persist across runs instead of being revoked, and a playbook run after someone leaves will no longer be sufficient to cut off their SSH access on its own. A boxed 🚨 DANGER warning prints during every run where this is disabled. The key is still installed for every active admin either way — only the removal of *other* keys is affected.
+> **Configurable:** `users_exclusive_authorized_keys` — 🚨 turning it off lets keys added outside the playbook, including a departed admin's, survive every run. **In the code:** [the task](tasks/main.yml#L338 "§doc users.keys"), [the setting](../../group_vars/all/advanced.yml#L778 "§doc users.settings").
 
 </details>
 
@@ -259,7 +101,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A locked root password (`!` in `/etc/shadow`) means no password — not even a blank one — will authenticate as root via console, PAM, or any other mechanism that checks the password hash. All elevated operations must go through `sudo`, which logs the requesting user's name, the command run, and the timestamp. This creates an attributable audit trail even for root-level operations.
 >
-> Controlled by `users_lock_root_password` (default: `true`). 🚨 **Disabling this is dangerous**: whatever root password was set outside this playbook (image default, blank, or reused across hosts) remains valid for direct authentication — a path that completely bypasses sudo's command logging and I/O session capture, with no attribution to a named admin. A boxed 🚨 DANGER warning prints during every run where this is disabled.
+> **Configurable:** `users_lock_root_password` — 🚨 turning it off leaves whatever root password the image had as a way in that bypasses sudo's record. **In the code:** [the task](tasks/main.yml#L440 "§doc users.root-lock"), [the setting](../../group_vars/all/advanced.yml#L778 "§doc users.settings").
 
 </details>
 
@@ -270,7 +112,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > `sudo` logs the command run, but not what it outputs or what was typed interactively. `log_input` and `log_output` in sudoers capture everything — including what a malicious insider typed in a privileged editor or shell. Logs go to `/var/log/sudo-io/<username>/` in a format that `sudoreplay` can replay as a terminal session. Combined with remote syslog forwarding, these logs survive even if the local host is compromised.
 >
-> Controlled by `users_sudo_session_logging_enabled` (default: `true`). This only affects the `log_input`/`log_output`/`iolog_dir` directives in the sudoers fragment — the sudo grants themselves (`ALL=(ALL:ALL) ALL` for superusers, the scoped `systemctl` rules for project-admins) are never conditional on it, so disabling logging can never accidentally lock an admin out of sudo. ⚠️ **Disabling it does reduce auditability**: command names are still logged, but there is no session transcript for `sudoreplay` to replay. A ⚠️ WARNING prints during every run where this is disabled.
+> **Configurable:** `users_sudo_session_logging_enabled` — ⚠️ turning it off keeps the command names but loses the session transcripts `sudoreplay` plays back; sudo access itself never depends on it. **In the code:** [the task](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers"), [the setting](../../group_vars/all/advanced.yml#L778 "§doc users.settings").
 >
 > [Read more 🡽](https://www.sudo.ws/)
 
@@ -287,14 +129,14 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > - SSH login (key + TOTP, same as superusers)
 > - Membership in per-project Unix groups (`docker-project-<name>`) — not the blanket `docker-projects` group
-> - Scoped sudo limited to `systemctl start/stop/restart/status` for their assigned project services
+> - Scoped sudo limited to starting, stopping and restarting their assigned project services
 > - Write access to `.env` and config files in their project directories
 > - Read-only access to `docker-compose.yml` (root-owned `0644` — editable only via git by superusers)
 > - Per-project email alerts for service failures, CVE findings, and auto-update rollbacks
 >
-> Project-admins are **not** in the OS sudo group, **not** in the `docker-projects` group, and **not** in the `docker` group. They cannot run `docker` commands directly, access other projects' directories, or escalate to root. All scoped sudo commands are I/O-logged with the same auditability as superuser sessions.
+> Project-admins are **not** in the OS sudo group, **not** in the `docker-projects` group, and **not** in the `docker` group. They cannot access other projects' directories or escalate to root. All scoped sudo commands are I/O-logged with the same auditability as superuser sessions.
 >
-> The full comparison table and verification commands appear earlier in this README.
+> What a project-admin may do with containers depends on the runtime: see [On your runtime](#on-your-runtime).
 
 </details>
 
@@ -303,9 +145,9 @@ The measures are applied in the order listed. Expand each to read what it does a
 
 > **On hosts flagged as development servers, project-admins gain Docker group membership and writable compose files so they can build and test containerized applications.**
 >
-> Setting `unsafe_dev_server=true` in the inventory for a host relaxes two production safeguards: project-admins are added to the `docker` group (allowing direct `docker compose` and `docker build` commands without sudo), and compose files remain group-writable instead of being locked to root. All other hardening (firewall, auditd, SSH configuration, IDS, sysctl) runs identically.
+> Setting `unsafe_dev_server=true` in the inventory for a host relaxes production safeguards for project-admins: compose files remain group-writable instead of being locked to root, and on Docker hosts project-admins are added to the `docker` group (direct `docker compose` and `docker build` without sudo). All other hardening (firewall, auditd, SSH configuration, IDS, sysctl) runs identically.
 >
-> This is an intentional and documented trade-off. Docker group membership is root-equivalent: any member can run `docker run -v /:/host --privileged` and gain unrestricted access to the host filesystem. The playbook makes this visible at three levels:
+> This is an intentional and documented trade-off. On Docker, group membership is root-equivalent: any member can run `docker run -v /:/host --privileged` and gain unrestricted access to the host filesystem. On Podman, a writable compose file lets a project-admin change what their project runs without review. The playbook makes this visible at three levels:
 >
 > - A boxed **WARNING** in Ansible output during every playbook run
 > - A yellow **DEVELOPMENT SERVER** banner displayed on every SSH login
@@ -314,3 +156,124 @@ The measures are applied in the order listed. Expand each to read what it does a
 > Do not set `unsafe_dev_server=true` on production hosts. Do not store production secrets or data on dev servers.
 
 </details>
+
+## On your runtime
+
+A superuser controls everything on every runtime. What a project-admin may do with their project's containers depends on how the containers run:
+
+<details>
+<summary><strong>Podman</strong> (default) — full control of their project's own account, nothing else</summary>
+
+Each project runs as its own unprivileged account, `ct-<project>`, so giving a project-admin that account's Podman reaches that project and nothing else: no root, no other project. [Their sudo rules](templates/sudoers_admins.j2#L80 "§doc users.sudo-podman") allow `sudo -u ct-<project> podman …` (ps, logs, exec, inspect, secrets), starting, stopping and restarting the project's unit, and `sudo podman-project-logs <project>` for its logs.
+
+</details>
+
+<details>
+<summary><strong>Docker</strong> — no Docker access; start, stop and restart only</summary>
+
+Docker has one daemon for every project, and anyone who can talk to it is effectively root, so project-admins get no `docker` access (except on dev servers). [Their sudo rules](templates/sudoers_admins.j2#L106 "§doc users.sudo-docker") allow starting, stopping, restarting and reloading their project's `docker-project-<name>` unit. `systemctl status` works without sudo; it is deliberately not granted with it, because as root its pager can open a root shell. Superusers are also in the `docker` group.
+
+</details>
+
+<details>
+<summary><strong>Kubernetes</strong> — no projects to manage</summary>
+
+Kubernetes nodes run no `docker_projects`, so a project-admin has nothing to manage there. Access to the cluster itself is Kubernetes RBAC, outside this playbook; superusers still log in and use `sudo` as everywhere.
+
+</details>
+
+## Check it yourself
+
+These commands only read; they are safe on a production server. Replace `alice` with a superuser and `bob` with a project-admin.
+
+1. **A superuser's groups:**
+
+   ```bash
+   id alice
+   ```
+
+   Expect `admins`, the distribution's sudo group (`sudo` on Debian and Ubuntu, `wheel` on Rocky, AlmaLinux and openSUSE), `docker-projects` and `docker`, and nothing else besides the user's own group.
+
+2. **A project-admin's groups:**
+
+   ```bash
+   id bob
+   ```
+
+   Expect `admins` and one `docker-project-<name>` group per project that lists them; no sudo group, no `docker`.
+
+3. **A project-admin's sudo rules, all of them:**
+
+   ```bash
+   sudo -l -U bob
+   ```
+
+   On a Podman host, for a project called `webtest`, expect exactly two rules: `(ct-webtest) NOPASSWD: /usr/bin/podman`, and `(root) NOPASSWD:` the unit's start, stop and restart plus `podman-project-logs webtest`. Anything else they try with `sudo` stops at a password prompt and is refused.
+
+4. **Root's password is locked:**
+
+   ```bash
+   sudo passwd -S root
+   ```
+
+   Expect `root L …`: `L` means locked.
+
+5. **Sessions are recorded.** After an admin has used `sudo`:
+
+   ```bash
+   sudo sudoreplay -l
+   ```
+
+   One line per recorded session; `sudo sudoreplay <id>` plays one back as it appeared on screen.
+
+6. **A suspended admin is shut out:**
+
+   ```bash
+   getent passwd former-admin
+   ```
+
+   The line ends in `/sbin/nologin`, and `~former-admin/.ssh/authorized_keys` is gone.
+
+## Running it
+
+### Suspending an admin who leaves
+
+Add a `suspended` date to their entry and run the playbook:
+
+```yaml
+admin_users:
+  - name: former-admin
+    uid: 1003
+    suspended: "2026-04-01"    # the departure date
+    ssh_public_key: "ssh-ed25519 ..."
+```
+
+**Do not delete the entry or give the UID to anyone else** (see [One person, one account](#one-person-one-account)). Group changes reach new login sessions; to cut off a session that is still open, run `sudo loginctl terminate-user <name>` as well.
+
+### Keeping a group added by hand
+
+Exact membership also removes a group you added by hand (`usermod -aG systemd-journal alice`) or that a package added. To keep one, list it in `users_preserved_groups` (for every admin) or in that admin's own `preserved_groups`. A listed group is only kept, never granted: add the admin to it once by hand. Groups the playbook grants by role are refused in these lists, because keeping them would undo a demotion.
+
+### Bootstrap safety
+
+This role is tagged `bootstrap` and runs second, after `base` and before `ssh`: the accounts, including Ansible's own, exist before the ssh role allows only admin-group members to log in.
+
+## Where it lives in the code
+
+- **Settings you change:** [admin_users and its fields](../../group_vars/all/quickstart.yml#L42 "§doc users.admin-users") (`quickstart.yml`), [the escape hatches and preserved groups](../../group_vars/all/advanced.yml#L778 "§doc users.settings") (`advanced.yml`), `project_admins` on each `docker_projects` entry, and `unsafe_dev_server` in the inventory.
+- **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L51 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L123 "§doc users.roles") · [dev servers](tasks/main.yml#L159 "§doc users.dev-server") · [one group per project](tasks/main.yml#L180 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L275 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L312 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L338 "§doc users.keys") · [suspension](tasks/main.yml#L394 "§doc users.suspension") · [root password locked](tasks/main.yml#L440 "§doc users.root-lock") · [sudoers, validated](tasks/main.yml#L484 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L513 "§doc users.notifications") · [shell profile](tasks/main.yml#L542 "§doc users.profile")
+- **sudo**, `templates/sudoers_admins.j2`: [superusers and the session record](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers") · [project-admins on Podman](templates/sudoers_admins.j2#L80 "§doc users.sudo-podman") · [project-admins on Docker](templates/sudoers_admins.j2#L106 "§doc users.sudo-docker")
+- **The dev-server banner**, [templates/admin_profile.j2](templates/admin_profile.j2#L31 "§doc users.dev-banner")
+
+## Trade-offs
+
+- **Exact group membership removes groups added by hand.** List the ones to keep (see [Keeping a group added by hand](#keeping-a-group-added-by-hand)).
+- **Revocation reaches new sessions.** Processes of a session that was open during the run keep the old groups until logout.
+- **Dev servers trade isolation for convenience** for project-admins; never on a host with production data.
+- **The escape hatches** (`users_exclusive_authorized_keys`, `users_lock_root_password`, `users_sudo_session_logging_enabled`) each print a warning on every run while turned off; what each gives up is in its measure entry above.
+
+## Going further
+
+- [sudo documentation 🡽](https://www.sudo.ws/docs/man/sudoers.man/): the rules and `log_input`/`log_output`; `sudoreplay` plays a recorded session back.
+- [The ssh role](../ssh/README.md): how these accounts log in.
+- [The auditd role](../auditd/README.md): how root actions are attributed to the admin who logged in.

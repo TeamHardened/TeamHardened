@@ -39,6 +39,7 @@ server_timezone: "UTC"
 ssh_port: 22
 
 # -----------------------------------------------------------------------------
+# §doc users.admin-users — Admin accounts and their fields
 # Administrator accounts
 #
 # Every entry becomes a Unix account with sudo access and SSH key login.

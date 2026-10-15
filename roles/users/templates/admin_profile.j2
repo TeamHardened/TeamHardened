@@ -28,6 +28,7 @@ if id -Gn 2>/dev/null | grep -qw "{{ admin_group }}"; then
     export HISTFILESIZE=20000
 
 fi
+{# §doc users.dev-banner — The dev-server login banner #}
 {% if unsafe_dev_server | default(false) | bool %}
 
 # =============================================================================

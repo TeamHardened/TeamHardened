@@ -48,6 +48,7 @@
 # mistake before any accounts are created or modified.
 # =============================================================================
 
+# §doc users.validate — Checks on admin_users
 - name: Assert every admin_users entry has a uid field
   ansible.builtin.assert:
     that: item.uid is defined
@@ -119,6 +120,7 @@
 
 # Sub-categorise active users by role. Users with role omitted or set to
 # "superuser" get full access; "project-admin" users get scoped access.
+# §doc users.roles — Superusers and project-admins
 - name: Categorise active users by role (superuser / project-admin)
   # Same 'defined'-first pattern as the suspended-user split above — an entry
   # with no 'role' key must be treated as "superuser" (the default), not
@@ -154,6 +156,7 @@
 # This warning ensures the operator is aware of the security trade-off.
 # =============================================================================
 
+# §doc users.dev-server — Dev servers
 - name: "WARNING: unsafe_dev_server=true — project-admins will have root-equivalent docker access"
   ansible.builtin.debug:
     msg:
@@ -174,6 +177,7 @@
 # These groups scope file access and sudo rules to specific projects.
 # =============================================================================
 
+# §doc users.project-groups — One group per project
 - name: Create per-project groups for projects with project_admins
   ansible.builtin.group:
     name: "docker-project-{{ item.name }}"
@@ -268,6 +272,7 @@
   ansible.builtin.getent:
     database: group
 
+# §doc users.exact-groups — Exact group membership
 - name: Compute each active admin's supplementary groups
   ansible.builtin.set_fact:
     users_admin_groups: "{{ users_admin_groups | default({}) | combine({item.name: _groups | unique}) }}"
@@ -304,6 +309,7 @@
 # ending up with zero working admin logins once the ssh/firewall roles
 # restrict access to admin_group members. This is intentionally NOT exposed
 # as a toggle.
+# §doc users.accounts — Accounts with fixed UIDs
 - name: Create active admin accounts with exact group membership
   ansible.builtin.user:
     name: "{{ item.name }}"
@@ -329,6 +335,7 @@
 # flag, split across two mutually-exclusive tasks so the key is always
 # installed either way — disabling this can never accidentally leave an
 # admin with no key at all, it only stops the removal of stale/foreign keys.
+# §doc users.keys — Exclusive authorized_keys
 - name: Install SSH authorized keys for active admins (exclusive)
   ansible.posix.authorized_key:
     user: "{{ item.name }}"
@@ -384,6 +391,7 @@
 # SSH sessions even if a key somehow remained valid. password_lock prepends
 # '!' to the shadow password field, blocking password auth (belt-and-suspenders
 # since password auth should already be disabled in sshd_config).
+# §doc users.suspension — Suspension
 - name: Lock suspended admin accounts (shell + password)
   ansible.builtin.user:
     name: "{{ item.name }}"
@@ -429,6 +437,7 @@
 # reused across hosts) valid for direct authentication.
 # =============================================================================
 
+# §doc users.root-lock — Root password locked
 - name: Lock root password (force all privilege escalation through sudo)
   ansible.builtin.user:
     name: root
@@ -472,6 +481,7 @@
     mode: "0700"
   when: users_sudo_session_logging_enabled | default(true) | bool
 
+# §doc users.sudoers-deploy — sudoers fragment, validated with visudo
 - name: Deploy sudoers fragment for admin group
   ansible.builtin.template:
     src: sudoers_admins.j2
@@ -500,6 +510,7 @@
 # handler, auto-update rollback alerts, and CVE scan per-project alerts.
 # =============================================================================
 
+# §doc users.notifications — Per-project alerts for project-admins
 - name: Deploy project-admins email mapping
   ansible.builtin.template:
     src: project-admins.json.j2
@@ -528,6 +539,7 @@
 # membership so it is harmless if sourced by a non-admin account.
 # =============================================================================
 
+# §doc users.profile — Admin shell profile
 - name: Deploy admin shell profile (umask, history settings)
   ansible.builtin.template:
     src: admin_profile.j2

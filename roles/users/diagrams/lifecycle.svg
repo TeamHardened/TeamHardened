@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 236" width="800" role="img" aria-labelledby="title desc">
+  <title id="title">An admin account's lifecycle</title>
+  <desc id="desc">An admin account goes through four states, each reached by editing admin_users and running the playbook. Added: an admin_users entry with a fixed UID between 1001 and 1049. Active: the admin has their own account and SSH key, their groups are set exactly by their role, and their sudo sessions are recorded. Role changed: when the role or project assignment changes, the next run removes every group the role no longer grants, and the account returns to active. Suspended: the shell becomes nologin, the password is locked, the keys are removed and all groups are cleared. Throughout, the UID is kept for good and never reused, so files and audit records keep naming the right person.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="799" height="235" rx="12"/>
+
+  <!-- Added -->
+  <rect class="neutral" x="20" y="28" width="160" height="116" rx="8"/>
+  <text class="ink title" x="34" y="54">Added</text>
+  <text class="muted small" x="34" y="78">an admin_users</text>
+  <text class="muted small" x="34" y="96">entry with a fixed</text>
+  <text class="muted small" x="34" y="114">UID (1001–1049)</text>
+  <line class="line" x1="182" y1="86" x2="216" y2="86" marker-end="url(#arrow)"/>
+
+  <!-- Active -->
+  <rect class="protected" x="220" y="28" width="160" height="116" rx="8"/>
+  <text class="t-protected title" x="234" y="54">Active</text>
+  <text class="muted small" x="234" y="78">own account + key</text>
+  <text class="muted small" x="234" y="96">groups set exactly</text>
+  <text class="muted small" x="234" y="114">by role</text>
+  <text class="muted small" x="234" y="132">sudo recorded</text>
+  <line class="line" x1="382" y1="78" x2="416" y2="78" marker-end="url(#arrow)"/>
+  <line class="line" x1="416" y1="100" x2="382" y2="100" marker-end="url(#arrow)"/>
+
+  <!-- Role changed -->
+  <rect class="control" x="420" y="28" width="160" height="116" rx="8"/>
+  <text class="ink title" x="434" y="54">Role changed</text>
+  <text class="muted small" x="434" y="78">next run removes</text>
+  <text class="muted small" x="434" y="96">every group the</text>
+  <text class="muted small" x="434" y="114">role no longer</text>
+  <text class="muted small" x="434" y="132">grants</text>
+  <line class="line" x1="582" y1="86" x2="616" y2="86" marker-end="url(#arrow)"/>
+
+  <!-- Suspended -->
+  <rect class="neutral" x="620" y="28" width="160" height="116" rx="8"/>
+  <text class="ink title" x="634" y="54">Suspended</text>
+  <text class="muted small" x="634" y="78">shell: nologin</text>
+  <text class="muted small" x="634" y="96">password locked</text>
+  <text class="muted small" x="634" y="114">keys removed</text>
+  <text class="muted small" x="634" y="132">groups cleared</text>
+
+  <!-- What every step has in common -->
+  <text class="muted small" x="20" y="168">Every step is an edit to admin_users followed by a playbook run; nothing is changed by hand on the server.</text>
+
+  <!-- The rule underneath -->
+  <rect class="detection" x="20" y="184" width="760" height="36" rx="8"/>
+  <text class="t-detection" x="400" y="207" text-anchor="middle">The UID is kept for good and never reused, so files and audit records keep naming the right person.</text>
+</svg>

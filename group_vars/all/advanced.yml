@@ -775,6 +775,7 @@ ssh_verbose_logging_enabled: true # key-fingerprint logging for forensics
 ssh_login_banner_enabled: true # pre-login legal warning banner
 
 # =============================================================================
+# §doc users.settings — Users settings and escape hatches
 # Users role — escape hatches (default true = current hardened behavior)
 # Note: fixed-UID account creation and the account-suspension mechanism have
 # NO toggle here — see roles/users/README.md for why (disabling either would

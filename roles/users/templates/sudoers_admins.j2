@@ -12,6 +12,7 @@
 # Logs are in /var/log/sudo-io/<username>/ and /var/log/sudo.log.
 
 # =========================================================================
+{# §doc users.sudo-superusers — Superusers, and the I/O log #}
 # Superusers — full sudo via OS sudo group
 # =========================================================================
 {% if users_sudo_session_logging_enabled | default(true) | bool %}
@@ -76,6 +77,7 @@ Defaults:{{ username }}    log_host
    root shell (a GTFOBins-style escape) — turning a read-only status check into
    full root. Project-admins can still run `systemctl status` WITHOUT sudo to
    read a unit's state; only the lifecycle verbs below actually need root. #}
+{# §doc users.sudo-podman — Project-admins on Podman hosts #}
 {% if container_runtime | default('docker') == 'podman' %}
 {#- Podman hosts (podman role): each project runs as its own unprivileged
     account ct-<project>, so full Podman control of THAT account is safe —
@@ -101,6 +103,7 @@ Defaults>ct-{{ project.name }}    runcwd=~
 {%   endfor -%}
 {% endfor -%}
 {% else %}
+{# §doc users.sudo-docker — Project-admins on Docker hosts #}
 {% for project in docker_projects | default([]) -%}
 {%   for username in project.project_admins | default([]) -%}
 {%     if username in _pa_names %}
