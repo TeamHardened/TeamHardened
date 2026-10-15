@@ -33,6 +33,7 @@ local_events = yes
 # remote forwarding is misconfigured, records are still on disk.
 write_logs = yes
 
+{# §doc auditd.conf-rotation — Rotation and retention #}
 # =============================================================================
 # Log file settings
 # =============================================================================
@@ -129,6 +130,7 @@ max_log_file_action = ROTATE
 # Disk space management
 # =============================================================================
 
+{# §doc auditd.conf-space — Low-disk warning and suspension #}
 # MiB of free space on the audit partition that triggers space_left_action.
 # At this threshold auditd emails a warning (and writes a syslog line, which
 # the logging role forwards off-host) while there is still room to react —

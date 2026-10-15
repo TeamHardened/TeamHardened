@@ -43,4 +43,5 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-09
 
+- **auditd rotates its own log.** The logrotate stanza for `/var/log/audit/audit.log` in `/etc/logrotate.d/security` is removed, because two rotators of one file lose history. Old archives (`audit.log.N.gz`) are left in place as evidence; delete them by hand once you no longer need them.
 - **UFW owns container traffic on Docker hosts.** Published ports are opened by route rules in Docker's `DOCKER-USER` chain. Services that fought UFW over the rules are removed: `iptables-persistent`/`netfilter-persistent` (Debian, Ubuntu), `iptables-nft-services` (Rocky, AlmaLinux) and a custom `iptables-restore.service` (openSUSE).

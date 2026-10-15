@@ -50,6 +50,7 @@
 # Rules fragments live in /etc/audit/rules.d/ and are merged by augenrules.
 # Mode 0640 prevents unprivileged users from reading the rule set, which could
 # reveal which monitoring gaps to exploit.
+# §doc auditd.deploy-rules — Rules deployed
 - name: Deploy hardening audit rules
   ansible.builtin.template:
     src: audit.rules.j2
@@ -76,6 +77,7 @@
 # unconditionally would then fail EVERY subsequent playbook run. We read the
 # current state and skip the load when locked (a reboot is required to apply
 # rule changes, which the debug task below makes explicit).
+# §doc auditd.immutable-detect — Rule changes need a reboot when immutable
 - name: Read current audit enabled state (detect immutable mode)
   ansible.builtin.command: auditctl -s
   changed_when: false
@@ -92,6 +94,7 @@
 # Falls back to auditctl -R on the rare case augenrules is absent (some
 # minimal SUSE images). The || operator makes the task succeed as long as
 # either command exits 0.
+# §doc auditd.load — Rules loaded
 - name: Load audit rules into the running kernel
   ansible.builtin.command: >
     augenrules --load

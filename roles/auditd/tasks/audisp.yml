@@ -1,4 +1,5 @@
 ---
+# §doc auditd.audisp — Events forwarded to syslog
 # =============================================================================
 # audisp.yml — Configure the audisp-syslog plugin
 #

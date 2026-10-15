@@ -1,156 +1,51 @@
 # Role: auditd
 
-Installs the Linux Audit daemon, deploys a comprehensive set of hardening rules, and forwards audit events to syslog for remote collection. Unlike application-level logging (which a compromised application can suppress), auditd writes records in the kernel before control returns to userspace — an attacker with root cannot prevent the records from being generated, only from being read locally if they act fast enough.
+![Layer: detection](../../docs/diagrams/layer-detection.svg)
 
-## What it does
+## In one sentence
 
-1. **Installs** `auditd` and the audisp plugins package (package names differ by distribution — see `vars/`).
-2. **Deploys `auditd.conf`** — auditd rotates `audit.log` itself by size (about a year of history by default, see [Audit log rotation and retention](#audit-log-rotation-and-retention)), emails a warning when the disk runs low, and suspends logging (rather than halting the host) when it is nearly full.
-3. **Deploys hardening audit rules** (`/etc/audit/rules.d/hardening.rules`) — loaded via `augenrules --load` for a live reload without a full daemon restart.
-4. **Configures audisp-syslog** — forwards all audit events to syslog-ng (facility `LOG_LOCAL6`), which the `logging` role optionally forwards off-host over TLS.
-5. **Enables and starts auditd** — using the systemd module (not service) because RHEL-family systemd has special auditd signal handling.
+The audit log records security-relevant actions as the kernel sees them, so that after an incident you can tell who changed what, even if the intruder had root and cleared the shell history.
+
+**Assumes:** [audit trails](../../README.md#monitoring-audit-trails-and-accountability). **Builds on:** the [ssh](../ssh/README.md) role (which records who logged in), the [logging](../logging/README.md) role (which copies the records off the server) and the [mail_relay](../mail_relay/README.md) role (which delivers the low-disk warning).
+
+## Concepts
+
+### Records the program cannot suppress
+
+A program's own log says what the program chose to write. The Linux audit system works one level lower: the kernel checks each system call against a set of rules (*was a file in `/etc/ssh` opened for writing? did someone run a command as root?*) and hands a record to the audit daemon, `auditd`, before the call returns to the program. An attacker with root can stop new records from being written, but not take back the ones already made. With remote logging, those are already off the server.
+
+### Who did it: the audit UID
+
+When an admin logs in over SSH, their user ID is stamped on the session as the *audit UID* (`auid`). It survives `sudo` and `su`, so a command run as root still says which admin ran it. Each rule also carries a *key* (`identity`, `sudoers`, `modules`, …), so `sudo ausearch -k identity -i` lists every change to the account files, translated into names.
 
 ### What happens to an audit event
 
-```mermaid
-flowchart TD
-    RULES["/etc/audit/rules.d/hardening.rules<br/>loaded by augenrules; -e 2 locks them<br/>until reboot (auditd_immutable_enabled)"] -.-> K
-    K["Kernel audit subsystem<br/>a syscall or watched file matches a rule"] --> AD["auditd"]
-    AD --> LOG[("/var/log/audit/audit.log<br/>rotated by auditd itself<br/>(default 75 files x 50 MiB)")]
-    LOG --> INV["ausearch -k key / aureport<br/>local investigation"]
-    AD -->|"free space below auditd_space_left_mb"| MAIL["warning email via sendmail<br/>(mail_relay)"]
-    AD --> PLUG["dispatcher → audisp-syslog plugin<br/>facility local6, program audispd"]
-    PLUG --> SNG["syslog-ng (logging role)"]
-    SNG -->|"syslog_remote_host set"| REM["Remote collector over TLS<br/>(survives local deletion)"]
-    SNG -->|"webhook role: identity, sudoers, pam,<br/>sshd-config, kernel-module, user* keys"| WH["Chat webhook"]
-    SNG -->|"webhook role: privileged-commands<br/>first one per admin, then a digest"| WH
-```
+![What happens to an audit event](diagrams/event-path.svg)
 
-Each rule carries a key (`-k identity`, `-k sudoers`, …); search by key with `sudo ausearch -k <key> -i` . The record also holds the admin's audit UID (`auid`), which `pam_loginuid` sets at SSH login and `sudo` does not change, so `root` actions stay attributable to a person.
+The rules are loaded into the kernel and then locked: with `-e 2`, not even root can change or remove them until the server reboots, so an intruder cannot quietly switch off the recording. Each record goes into `/var/log/audit/audit.log`, and through `syslog-ng` to a remote collector and, for selected keys, to a chat webhook.
 
-## Security threats addressed
+### Keeping a year of history
 
-| Threat | Mitigation |
+`auditd` rotates its own log by size, keeping about a year of history on a typical small server (see [Sizing the log](#sizing-the-log)). It emails a warning when free space runs low, and stops writing records rather than fill the disk completely: a gap in the record is bad, a full disk that stops databases, updates and logins is worse.
+
+## How this project hardens it
+
+### Security threats addressed
+
+| Threat | Mitigation in the code |
 |---|---|
-| Unauthorized account changes (new users, password changes) | `-p wa` watches on `/etc/passwd`, `/etc/shadow`, `/etc/group`, `/etc/gshadow` |
-| Privilege escalation | Execution watches on `sudo` and `su` binaries |
-| Root command execution (shell history can be cleared) | `execve` syscall logging for `euid=0` — kernel-level, cannot be cleared without reboot |
-| SSH backdoor installation | `-p wa` watches on `/etc/ssh/sshd_config` and `~/.ssh/authorized_keys` |
-| Persistence via cron or systemd timers | Watches on `/etc/cron*`, `/var/spool/cron/`, `/etc/systemd/system/` |
-| Rootkit / kernel module installation | `init_module` and `finit_module` syscall logging |
-| Attacker covering tracks by deleting files | `unlink`, `unlinkat`, `rename`, `renameat` syscall logging for interactive users and root |
-| Log tampering after compromise | `audisp-syslog` forwards events to syslog-ng in real time; once forwarded off-host via the `logging` role, local deletion cannot erase them |
-| Audit rules being disabled by root | `-e 2` immutability flag — ruleset is locked until reboot once loaded |
+| Accounts or passwords changed | [identity files watched](templates/audit.rules.j2#L94 "§doc auditd.rules-identity") |
+| Privilege escalation, and root commands with the history cleared | [sudo and su](templates/audit.rules.j2#L174 "§doc auditd.rules-sudo"), [every command run as root](templates/audit.rules.j2#L194 "§doc auditd.rules-root") |
+| A backdoor in SSH | [SSH configuration and authorized_keys watched](templates/audit.rules.j2#L147 "§doc auditd.rules-ssh") |
+| Persistence through cron or systemd timers | [scheduled tasks watched](templates/audit.rules.j2#L388 "§doc auditd.rules-cron") |
+| A rootkit loaded into the kernel | [module loading recorded](templates/audit.rules.j2#L309 "§doc auditd.rules-modules") |
+| Tracks covered by deleting files | [deletions and renames by admins and root](templates/audit.rules.j2#L531 "§doc auditd.rules-deletion") |
+| A container runtime abused to reach the host | [the runtime's socket and data watched](templates/audit.rules.j2#L419 "§doc auditd.rules-containers") |
+| The audit rules switched off | [rules locked until reboot](templates/audit.rules.j2#L651 "§doc auditd.rules-immutable") |
+| The records deleted locally | [forwarded to syslog as they happen](tasks/audisp.yml#L2 "§doc auditd.audisp"), and off the server by the logging role |
+| The disk filled, or the record silently stopped | [a warning, then suspension](templates/auditd.conf.j2#L133 "§doc auditd.conf-space") |
 
-## Audit rule categories
-
-The `audit.rules.j2` template deploys rules in the following groups:
-
-| Category | What is watched |
-|---|---|
-| Identity files | `/etc/passwd`, `/etc/shadow`, `/etc/group`, `/etc/gshadow` |
-| Sudo/su | Binary execution + `/etc/sudoers`, `/etc/sudoers.d/` |
-| Root commands | All `execve` calls by `euid=0` |
-| SSH config | `sshd_config`, `authorized_keys` (all users) |
-| PAM (Pluggable Authentication Modules) configuration | `/etc/pam.d/` — changes affect what authentication requires |
-| Network configuration | `/etc/hosts`, `/etc/resolv.conf`, `/etc/sysconfig/network*` |
-| Cron and timers | All cron directories and systemd timer paths |
-| Kernel modules | `init_module`, `finit_module`, `delete_module` syscalls |
-| File deletion | `unlink*`, `rename*` by users with `auid >= 1000` and root |
-| Container runtime | `docker.sock` (Compose hosts) or `containerd.sock` + K8s PKI (Kubernetes nodes) |
-| Immutability | `-e 2` last in file — locks ruleset until reboot |
-
-## Variables
-
-Every rule category below is enabled by default. Each variable is a
-**visibility** toggle only — disabling one does not permit anything new to
-happen on the host, it only removes the kernel-level record of that category
-of activity. Disabling any of them logs a warning (🚨 DANGER or ⚠️  WARNING,
-per the table) during the Ansible run so a disabled measure is never silent.
-
-| Variable | Default | What disabling it does |
-|---|---|---|
-| `auditd_identity_file_monitoring_enabled` | `true` | 🚨 Stops recording writes to `/etc/passwd`, `/etc/shadow`, `/etc/group`, `/etc/gshadow` |
-| `auditd_privilege_escalation_logging_enabled` | `true` | 🚨 Stops recording commands executed via sudo escalation (`auid>=1000` → `euid=0`) |
-| `auditd_root_command_logging_enabled` | `true` | 🚨 Stops recording every `execve()` made as `euid=0` (the root command timeline) |
-| `auditd_ssh_sudoers_monitoring_enabled` | `true` | 🚨 Stops recording writes to SSH config (`sshd_config`, `sshd_config.d/`, `/etc/ssh/`) and sudoers (`/etc/sudoers`, `/etc/sudoers.d/`) — covers both "SSH and sudoers file monitoring" and "authorized key injection detection" as one flag, since both watch the same paths |
-| `auditd_cron_monitoring_enabled` | `true` | ⚠️  Stops recording changes to cron files and systemd timer units |
-| `auditd_kernel_module_monitoring_enabled` | `true` | ⚠️  Stops recording kernel module load/unload (binary execution and `init_module`/`finit_module`/`delete_module` syscalls) |
-| `auditd_file_deletion_monitoring_enabled` | `true` | ⚠️  Stops recording `unlink`/`unlinkat`/`rename`/`renameat` by interactive users and root |
-| `auditd_container_runtime_monitoring_enabled` | `true` | ⚠️  Stops recording access to the container runtime socket/config/data for the host's `container_mode` |
-| `auditd_immutable_enabled` | `true` | 🚨 Requests `-e 1` instead of `-e 2` — root can modify or clear the audit ruleset without a reboot. See [Audit rule immutability](#audit-rule-immutability--e-2) below for why this one is different from the rest and should essentially never be turned off in production |
-
-Not every rule in `audit.rules.j2` has a toggle. Sections that are not one of
-the 10 documented measures above (audit log self-monitoring, PAM config
-watches, sudo/su binary execution, privileged binary access, network config
-changes, time changes, MAC config, unauthorized access attempts, privileged
-network operations, and crypto tool execution) remain unconditional — they
-back other roles' guarantees or are considered baseline and not worth the
-operational flexibility of a toggle.
-
-## Per-distro variables (`vars/`)
-
-| Variable | Purpose |
-|---|---|
-| `auditd_package` | Package name for auditd |
-| `audisp_package` | Package name for the audisp plugins |
-| `auditd_service` | Systemd service name |
-| `auditd_conf_file` | Path to `auditd.conf` |
-| `auditd_rules_file` | Path to the hardening rules file in `rules.d/` |
-| `auditd_has_augenrules` | Whether `augenrules` is available (falls back to `auditctl -R`) |
-
-## Audit log rotation and retention
-
-auditd is the **only** rotator of `/var/log/audit/audit.log` (`max_log_file_action = ROTATE`). There is no logrotate stanza for it: two programs rotating one file race each other (logrotate renames `audit.log.1` while auditd renumbers its files), which loses or overwrites history, and auditd rotates safely between records. Earlier versions also had a logrotate stanza in `/etc/logrotate.d/security`; the role removes it on existing hosts. Old logrotate archives (`audit.log.N.gz`) are left in place as evidence (auditd ignores them), so delete them by hand once you no longer need them.
-
-Rotation is by **size**, so retention in days depends on how many audit records the host produces:
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `auditd_max_log_file_mb` | `50` | Size of each file before auditd starts a new one |
-| `auditd_num_logs` | `75` | Files kept, including the active `audit.log` (2–999); the oldest is deleted when a new one starts |
-| `auditd_space_left_mb` | `1024` | Free space (MiB) on the filesystem holding `/var/log/audit` at which auditd emails a warning |
-| `auditd_admin_space_left_mb` | `256` | Free space (MiB) at which auditd **suspends** logging so it cannot fill the disk (must be below `auditd_space_left_mb`) |
-| `auditd_disk_full_action` | `ROTATE` | What auditd does if the disk is completely full anyway |
-
-**Sizing assumption.** 50 MiB × 75 files ≈ 3.7 GiB, which is the playbook's 52-week retention target **if the host writes about 10 MiB of audit records per day**, a typical small server with these rules (every root command is recorded, so cron jobs, timers, the scanning roles and container health checks dominate). auditd does not compress its files, so reserve the whole total on `/var`. To size it for your host, let it run a normal week, then:
-
-```bash
-sudo ls -l --time-style=+%F /var/log/audit/   # file dates show how fast 50 MiB fills up
-# MiB per day = 50 / days per file
-# auditd_num_logs = MiB per day × 365 / auditd_max_log_file_mb   (round up, max 999)
-```
-
-Raising `auditd_num_logs` never deletes anything. Lowering it deletes the oldest files at the next rotation. If the disk cannot hold a year, keep a shorter local window and rely on the remote copy (`audisp-syslog` → [remote syslog](../logging/README.md#remote-syslog-over-tls)).
-
-**Low-disk alerts.** `space_left_action = email` makes auditd pipe a message to `/usr/lib/sendmail`, which is Postfix's local `sendmail` program on every supported distribution. That is not an SMTP connection, so it works with the [mail_relay](../mail_relay/README.md) role's null client even though Postfix listens on no port: the message is queued on disk and relayed, and `root` is redirected to `alert_email`. auditd also writes each warning to syslog, which is forwarded off-host. At `auditd_admin_space_left_mb` auditd stops writing records (an audit gap) until space is freed and `sudo systemctl restart auditd` is run (or the host reboots). That is better than filling the disk to 100 % and breaking databases, updates and logins. The email at `auditd_space_left_mb` is there so you never reach this point.
-
-## Remote log forwarding
-
-`audisp-syslog` routes audit events to syslog-ng. When `syslog_remote_host` is configured (in `features.yml`) and the `logging` role has run, those events are forwarded off-host over TLS. An attacker who subsequently deletes `/var/log/audit/audit.log` cannot recover those already-forwarded events.
-
-## Verification
-
-```bash
-# Show loaded rules
-sudo auditctl -l
-
-# Confirm immutability is set
-sudo auditctl -s | grep enabled    # should show 'enabled 2'
-
-# Watch audit events in real time
-sudo ausearch -i -ts recent
-
-# Test an identity file watch (should generate an audit record)
-sudo grep '' /etc/shadow
-sudo ausearch -k identity -ts recent
-
-# Check audisp-syslog is forwarding (program "audispd", facility local6;
-# the general log is /var/log/syslog on Debian/Ubuntu, /var/log/messages elsewhere)
-sudo grep -h 'audispd' /var/log/syslog /var/log/messages 2>/dev/null | tail -5
-```
-
-## Security measures in detail
+### Security measures in detail
 
 The measures are applied in the order listed. Expand each to read what it does and what threat it mitigates.
 
@@ -162,6 +57,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > Adding a new user, changing a password, or modifying group membership are all standard steps in establishing persistence after a system compromise. The audit subsystem watches these files with `-p wa` (write and attribute-change) rules. Any modification generates an audit event with the PID, UID, timestamp, and syscall that caused the change — even if the attacker tries to cover their tracks by deleting shell history afterward.
 >
 > **Toggle:** `auditd_identity_file_monitoring_enabled` (default `true`). Turning it off does not permit any new account changes — it only removes the record of them. A 🚨 DANGER warning is printed during the Ansible run if disabled.
+>
+> **In the code:** [the rules](templates/audit.rules.j2#L94 "§doc auditd.rules-identity"), [the setting](../../group_vars/all/advanced.yml#L452 "§doc auditd.settings").
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
@@ -178,6 +75,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > With the [webhook role](../webhook/README.md#privileged-commands-first-alert-then-a-digest) enabled, these records also reach chat: the first command an admin runs as root is posted at once, and everything that admin runs in the following minutes is summarised in one digest.
 >
+> **In the code:** [the rules](templates/audit.rules.j2#L194 "§doc auditd.rules-root"), [the setting](../../group_vars/all/advanced.yml#L452 "§doc auditd.settings").
+>
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
 </details>
@@ -190,6 +89,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > Shell history can be cleared with `history -c` or by setting `HISTSIZE=0`. Audit rules that log every `execve()` by `euid=0` cannot be cleared without a reboot (and then only if `auditd` was running). After a compromise, investigators can reconstruct exactly which commands the attacker ran as root, in what order, and with what arguments — even if every log file on disk was wiped.
 >
 > **Toggle:** `auditd_root_command_logging_enabled` (default `true`), gating the `root-commands` syscall rule. Root can already run any command regardless of this setting; disabling it only removes the forensic timeline. A 🚨 DANGER warning is printed during the Ansible run if disabled.
+>
+> **In the code:** [the rules](templates/audit.rules.j2#L194 "§doc auditd.rules-root"), [the setting](../../group_vars/all/advanced.yml#L452 "§doc auditd.settings").
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
@@ -204,6 +105,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > **Toggle:** `auditd_ssh_sudoers_monitoring_enabled` (default `true`) — shared with [authorized key injection detection](#authorized-key-injection-detection) below, since both watch the same SSH config and sudoers paths. Turning it off does not change who can edit these files, only whether the edit is recorded. A 🚨 DANGER warning is printed during the Ansible run if disabled.
 >
+> **In the code:** [the rules](templates/audit.rules.j2#L147 "§doc auditd.rules-ssh"), [the setting](../../group_vars/all/advanced.yml#L452 "§doc auditd.settings").
+>
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
 </details>
@@ -216,6 +119,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > After gaining initial access, attackers almost universally add their own SSH public key to `~/.ssh/authorized_keys` to ensure they can return even if the initial exploit is patched. Audit watches on all users' `.ssh/` directories record any write to `authorized_keys`, including the process that performed the write and the UID it ran as. This often reveals the persistence attempt within seconds of it occurring.
 >
 > **Toggle:** shares `auditd_ssh_sudoers_monitoring_enabled` (default `true`) with [SSH and sudoers file monitoring](#ssh-and-sudoers-file-monitoring) above — there is no separate rule to gate independently, as both are the same underlying SSH config watch. A 🚨 DANGER warning is printed during the Ansible run if disabled.
+>
+> **In the code:** [the rules](templates/audit.rules.j2#L147 "§doc auditd.rules-ssh"), [the setting](../../group_vars/all/advanced.yml#L452 "§doc auditd.settings").
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
@@ -230,6 +135,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > **Toggle:** `auditd_cron_monitoring_enabled` (default `true`). Turning it off does not stop a cron job or timer from being installed — it only removes the record of the install. A ⚠️  WARNING is printed during the Ansible run if disabled.
 >
+> **In the code:** [the rules](templates/audit.rules.j2#L388 "§doc auditd.rules-cron"), [the setting](../../group_vars/all/advanced.yml#L452 "§doc auditd.settings").
+>
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
 </details>
@@ -242,6 +149,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > A rootkit that loads as a kernel module can hide itself from all userspace tools — ps, ls, netstat, and even auditd itself. But the module loading syscalls (`init_module`, `finit_module`) happen before the rootkit can hide, and they are logged by auditd before any module code runs. These records, forwarded to a remote log server, capture rootkit installation even if the attacker subsequently hides the module from local inspection.
 >
 > **Toggle:** `auditd_kernel_module_monitoring_enabled` (default `true`). This does not control whether modules can be loaded (that's MAC policy and kernel lockdown mode) — it only controls whether the load is recorded. A ⚠️  WARNING is printed during the Ansible run if disabled.
+>
+> **In the code:** [the rules](templates/audit.rules.j2#L309 "§doc auditd.rules-modules"), [the setting](../../group_vars/all/advanced.yml#L452 "§doc auditd.settings").
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
@@ -256,6 +165,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > **Toggle:** `auditd_file_deletion_monitoring_enabled` (default `true`). It does not stop anyone who could already delete a file from deleting it — it only removes the record of the deletion. A ⚠️  WARNING is printed during the Ansible run if disabled.
 >
+> **In the code:** [the rules](templates/audit.rules.j2#L531 "§doc auditd.rules-deletion"), [the setting](../../group_vars/all/advanced.yml#L452 "§doc auditd.settings").
+>
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
 </details>
@@ -268,6 +179,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 > The privileged interface for each container mode is different. On a Compose host, `docker.sock` grants root-equivalent access to every container. On a Kubernetes node, `containerd.sock` is the equivalent, and `/etc/kubernetes/` holds the cluster's TLS certificates and kubeconfigs — modification of which is equivalent to full cluster takeover. The audit rules are rendered at deploy time to match the actual container mode, watching the right paths without generating noise from paths that don't exist.
 >
 > **Toggle:** `auditd_container_runtime_monitoring_enabled` (default `true`). It is independent of `container_mode` — that setting controls which rules are rendered (Kubernetes vs. Compose paths), this flag controls whether they are rendered at all. Disabling it does not change who has access to the runtime socket, only whether use of that access is recorded. A ⚠️  WARNING is printed during the Ansible run if disabled.
+>
+> **In the code:** [the rules](templates/audit.rules.j2#L419 "§doc auditd.rules-containers"), [the setting](../../group_vars/all/advanced.yml#L452 "§doc auditd.settings").
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
@@ -283,5 +196,120 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Toggle:** `auditd_immutable_enabled` (default `true`). This one is different from the other nine: it is *not* primarily a visibility toggle, it's the mechanism that makes the other nine tamper-resistant. It exists as a variable — rather than staying permanently hardcoded — purely to formalize an operational escape hatch that already existed informally (the template's own comments have long told operators to comment out `-e 2` by hand during rule-debugging sessions). Turning an ad hoc manual edit of a "do not edit manually" file into a reviewable, git-diffable Ansible variable is a maintenance improvement, not a new weakness: anyone who can flip this variable already has write access to this repository/vault and the ability to re-run the playbook, which is a far more direct path to compromising the host than fighting an immutable ruleset. It also cannot be used to retroactively unlock a kernel that is already running with `-e 2` set — that requires a reboot regardless of this variable's value on a later run. The risk is entirely about **forgetting to turn it back on**: a 🚨 DANGER warning (the most severe level used in this role) is printed on every Ansible run where it is disabled, precisely so a temporary debugging setting doesn't quietly become the permanent production posture.
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
+>
+> **In the code:** [the -e 2 line](templates/audit.rules.j2#L651 "§doc auditd.rules-immutable"), [the setting](../../group_vars/all/advanced.yml#L452 "§doc auditd.settings").
 
 </details>
+
+## On your runtime
+
+The rules for the container runtime follow `container_mode`:
+
+<details>
+<summary><strong>Podman</strong> (default) — no Podman-specific rules yet</summary>
+
+On a Compose host the rules watch Docker's socket, binary, data and configuration; on a Podman host those paths do not exist, so the rules record nothing there. Podman projects are still covered by the general rules: every command run as root, deletions by admins and root, changes to sudoers (which grant project-admins their Podman access) and to systemd units.
+
+</details>
+
+<details>
+<summary><strong>Docker</strong> — the Docker socket, binary, data and configuration</summary>
+
+Anyone who can use the Docker socket is effectively root, so every access to it is recorded, as are runs of the `docker` binary and direct writes to `/var/lib/docker` and `/etc/docker` ([the rules](templates/audit.rules.j2#L505 "§doc auditd.rules-docker")).
+
+</details>
+
+<details>
+<summary><strong>Kubernetes</strong> — containerd, the cluster PKI, kubelet and etcd data</summary>
+
+On a node the runtime is containerd: its socket is recorded like Docker's, and so are writes to the cluster's certificates (`/etc/kubernetes`), the kubelet's data (pod secrets are mounted from there), etcd's data, and runs of `kubectl`, `kubeadm` and `crictl` ([the rules](templates/audit.rules.j2#L442 "§doc auditd.rules-k8s")).
+
+</details>
+
+## Check it yourself
+
+These commands only read; the fourth makes a harmless change that is the point of the test.
+
+1. **The rules are loaded and locked:**
+
+   ```bash
+   sudo auditctl -s | grep enabled
+   ```
+
+   Expect `enabled 2`: rules locked until reboot.
+
+2. **How many rules are active:**
+
+   ```bash
+   sudo auditctl -l | wc -l
+   ```
+
+   Over a hundred lines. `sudo auditctl -l` shows them, each ending in its key.
+
+3. **What admins did as root today:**
+
+   ```bash
+   sudo ausearch -k privileged-commands -ts today -i | tail -20
+   ```
+
+   Each record names the command and `auid=`, the admin who ran it through `sudo`. (`-k root-commands` lists every command run as root, cron jobs included.)
+
+4. **A watched file is recorded.** Re-apply a watched file's own permissions (nothing changes, but the kernel sees an attribute change):
+
+   ```bash
+   sudo chmod --reference=/etc/gshadow /etc/gshadow
+   sudo ausearch -k identity -ts recent -i | tail -5
+   ```
+
+   A record with `name=/etc/gshadow` and your user as `auid`.
+
+5. **Records reach syslog:**
+
+   ```bash
+   sudo journalctl -t audispd --since '10 min ago' | tail -3
+   ```
+
+   Recent audit events, forwarded by audisp-syslog.
+
+## Running it
+
+### Changing the rules
+
+With `-e 2` the running kernel refuses rule changes, so a run that changes the rules writes them to disk and says that they take effect at the next reboot. Plan rule changes with a reboot window.
+
+### Sizing the log
+
+Retention is set by size: `auditd_num_logs` files of `auditd_max_log_file_mb` MiB each (75 × 50 MiB ≈ 3.7 GiB, about a year at 10 MiB a day). To size it for your server, let it run a normal week, then:
+
+```bash
+sudo ls -l --time-style=+%F /var/log/audit/   # file dates show how fast 50 MiB fills up
+# MiB per day     = 50 / days per file
+# auditd_num_logs = MiB per day × 365 / 50   (round up, max 999)
+```
+
+Raising `auditd_num_logs` never deletes anything; lowering it deletes the oldest files at the next rotation. auditd does not compress, so reserve the whole total on `/var`. If the disk cannot hold a year, keep a shorter local window and rely on the [remote copy](../logging/README.md#remote-syslog-over-tls).
+
+### When logging was suspended
+
+At `auditd_admin_space_left_mb` free, auditd stops writing records until space is freed and `sudo systemctl restart auditd` is run (or the server reboots). The warning email at `auditd_space_left_mb` is there so you never reach this point.
+
+## Where it lives in the code
+
+- **Settings you change:** [rotation, disk space and the rule groups](../../group_vars/all/advanced.yml#L452 "§doc auditd.settings") (`advanced.yml`).
+- **The rules**, `templates/audit.rules.j2`, each with the threat it records: [the audit log itself](templates/audit.rules.j2#L62 "§doc auditd.rules-logs") · [identity, sudoers, PAM](templates/audit.rules.j2#L94 "§doc auditd.rules-identity") · [SSH](templates/audit.rules.j2#L147 "§doc auditd.rules-ssh") · [sudo and su](templates/audit.rules.j2#L174 "§doc auditd.rules-sudo") · [root commands](templates/audit.rules.j2#L194 "§doc auditd.rules-root") · [privileged binaries](templates/audit.rules.j2#L241 "§doc auditd.rules-privileged") · [network configuration](templates/audit.rules.j2#L284 "§doc auditd.rules-network") · [kernel modules](templates/audit.rules.j2#L309 "§doc auditd.rules-modules") · [time](templates/audit.rules.j2#L344 "§doc auditd.rules-time") · [AppArmor and SELinux](templates/audit.rules.j2#L367 "§doc auditd.rules-mac") · [cron and timers](templates/audit.rules.j2#L388 "§doc auditd.rules-cron") · [container runtime](templates/audit.rules.j2#L419 "§doc auditd.rules-containers") · [deletions](templates/audit.rules.j2#L531 "§doc auditd.rules-deletion") · [denied access](templates/audit.rules.j2#L558 "§doc auditd.rules-denied") · [network operations](templates/audit.rules.j2#L592 "§doc auditd.rules-netops") · [crypto tools](templates/audit.rules.j2#L619 "§doc auditd.rules-crypto") · [immutability](templates/audit.rules.j2#L651 "§doc auditd.rules-immutable")
+- **The daemon**, `templates/auditd.conf.j2`: [rotation and retention](templates/auditd.conf.j2#L36 "§doc auditd.conf-rotation") · [low-disk warning and suspension](templates/auditd.conf.j2#L133 "§doc auditd.conf-space")
+- **The tasks:** [rules deployed](tasks/configure.yml#L53 "§doc auditd.deploy-rules") · [changes held for a reboot when locked](tasks/configure.yml#L80 "§doc auditd.immutable-detect") · [rules loaded](tasks/configure.yml#L97 "§doc auditd.load") · [events forwarded to syslog](tasks/audisp.yml#L2 "§doc auditd.audisp")
+- **Per distribution**, package, service and file names: `vars/Debian.yml`, `vars/RedHat.yml`, `vars/Suse.yml`.
+
+## Trade-offs
+
+- **The rule switches are visibility only.** Turning one off allows nothing new, but removes the record you would need after an incident.
+- **Immutability makes rule changes wait for a reboot.** That is the point: turning it off lets root switch the recording off without a trace.
+- **Suspending logging on a nearly full disk leaves a gap** in the record, chosen over a full disk; the earlier warning email is the guard.
+- **Recording every root command is busy.** Cron jobs, timers and health checks produce most of the volume; size the log for it.
+
+## Going further
+
+- [Linux audit documentation 🡽](https://github.com/linux-audit/audit-documentation/wiki): rules, `ausearch` and `aureport`.
+- [auditctl(8) 🡽](https://man7.org/linux/man-pages/man8/auditctl.8.html) and [auditd.conf(5) 🡽](https://man7.org/linux/man-pages/man5/auditd.conf.5.html).
+- [The logging role](../logging/README.md): how the records leave the server.

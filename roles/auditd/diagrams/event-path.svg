@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 344" width="800" role="img" aria-labelledby="title desc">
+  <title id="title">What happens to an audit event</title>
+  <desc id="desc">The hardening rules are loaded into the kernel and locked until reboot with -e 2. When a system call or a watched file matches a rule, the kernel hands the event to auditd, which writes the record with the rule's key and the audit UID of the admin who logged in. The record goes three ways: into audit.log, which auditd rotates itself and ausearch -k searches; into a warning email when free space runs low; and through audisp-syslog to syslog-ng under facility local6. From syslog-ng, a copy goes to a remote collector over TLS, where deleting the local log cannot erase it, and key events go to the chat webhook.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="799" height="343" rx="12"/>
+
+  <!-- The rules, loaded into the kernel -->
+  <rect class="neutral" x="20" y="24" width="176" height="72" rx="8"/>
+  <text class="ink title" x="32" y="46">Rules</text>
+  <text class="muted small" x="32" y="66">hardening.rules, locked</text>
+  <text class="muted small" x="32" y="82">until reboot (-e 2)</text>
+  <line class="line" x1="108" y1="98" x2="108" y2="126" marker-end="url(#arrow)"/>
+
+  <!-- The kernel matches -->
+  <rect class="control" x="20" y="128" width="176" height="80" rx="8"/>
+  <text class="ink title" x="32" y="150">Kernel</text>
+  <text class="muted small" x="32" y="170">a syscall or watched</text>
+  <text class="muted small" x="32" y="186">file matches a rule</text>
+  <line class="line" x1="198" y1="168" x2="226" y2="168" marker-end="url(#arrow)"/>
+
+  <!-- auditd writes the record -->
+  <rect class="detection" x="228" y="128" width="140" height="80" rx="8"/>
+  <text class="t-detection title" x="240" y="150">auditd</text>
+  <text class="muted small" x="240" y="170">writes the record,</text>
+  <text class="muted small" x="240" y="186">with a key and</text>
+  <text class="muted small" x="240" y="202">the admin's auid</text>
+
+  <!-- Three places it goes -->
+  <path class="line" d="M370 156 H394 V58 H418" marker-end="url(#arrow)"/>
+  <path class="line" d="M370 168 H394 V158 H418" marker-end="url(#arrow)"/>
+  <path class="line" d="M370 180 H394 V258 H418" marker-end="url(#arrow)"/>
+  <rect class="neutral" x="420" y="24" width="186" height="68" rx="8"/>
+  <text class="ink title" x="432" y="46">audit.log</text>
+  <text class="muted small" x="432" y="66">rotated by auditd itself</text>
+  <text class="muted small" x="432" y="82">search: ausearch -k &lt;key&gt;</text>
+  <rect class="alert" x="420" y="124" width="186" height="68" rx="8"/>
+  <text class="t-alert title" x="432" y="146">Warning email</text>
+  <text class="muted small" x="432" y="166">when free space runs low</text>
+  <rect class="neutral" x="420" y="224" width="186" height="68" rx="8"/>
+  <text class="ink title" x="432" y="246">syslog-ng</text>
+  <text class="muted small" x="432" y="266">through audisp-syslog,</text>
+  <text class="muted small" x="432" y="282">facility local6</text>
+
+  <!-- From syslog-ng -->
+  <path class="line" d="M608 248 H624 V218 H640" marker-end="url(#arrow)"/>
+  <path class="line" d="M608 268 H624 V298 H640" marker-end="url(#arrow)"/>
+  <rect class="protected" x="642" y="190" width="138" height="56" rx="8"/>
+  <text class="t-protected title" x="654" y="212">Remote copy</text>
+  <text class="muted small" x="654" y="232">over TLS</text>
+  <rect class="alert" x="642" y="270" width="138" height="56" rx="8"/>
+  <text class="t-alert title" x="654" y="292">Webhook</text>
+  <text class="muted small" x="654" y="312">key events</text>
+</svg>

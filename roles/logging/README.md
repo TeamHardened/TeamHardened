@@ -39,7 +39,7 @@ Every playbook run re-applies the file either way. The distribution files also l
 | `/var/log/docker-updates.log` | Docker auto-update script |
 | `/var/log/ufw-egress-block.log` | syslog-ng egress drop-in ([egress block alerting](#3-egress-block-alerting-tasksegress_alertyml)) |
 
-Postrotate scripts signal the daemon that keeps each file open (syslog-ng for the egress log) so it reopens the new file. `/var/log/audit/audit.log` is deliberately **not** in this file: auditd rotates it itself, by size (see the [auditd role](../auditd/README.md#audit-log-rotation-and-retention)), and two rotators on one file would race.
+Postrotate scripts signal the daemon that keeps each file open (syslog-ng for the egress log) so it reopens the new file. `/var/log/audit/audit.log` is deliberately **not** in this file: auditd rotates it itself, by size (see the [auditd role](../auditd/README.md#keeping-a-year-of-history)), and two rotators on one file would race.
 
 ### Log rotation ownership
 

@@ -449,6 +449,7 @@ falco_min_priority: warning
 # These files are NOT managed by this playbook — create them manually.
 # Example: ["/etc/falco/falco_rules.local.yaml"]
 falco_custom_rules: []
+# §doc auditd.settings — Rotation, disk space and rule groups
 # =============================================================================
 # auditd
 # =============================================================================

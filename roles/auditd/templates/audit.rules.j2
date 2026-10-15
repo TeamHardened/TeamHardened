@@ -59,6 +59,7 @@
 ## appears in /var/log/kern.log) without bringing down the server.
 -f 1
 
+{# §doc auditd.rules-logs — Audit log access #}
 ## =============================================================================
 ## Section 1: Audit log file access
 ##
@@ -90,6 +91,7 @@
 -w /etc/audit/rules.d/        -p wa  -k audit-config-change
 -w /etc/audit/plugins.d/      -p wa  -k audit-config-change
 
+{# §doc auditd.rules-identity — Identity files, sudoers and PAM #}
 ## =============================================================================
 ## Section 2: Identity and authentication files
 ##
@@ -142,6 +144,7 @@
 -w /etc/pam.d/    -p wa -k pam
 -w /etc/security/ -p wa -k pam
 
+{# §doc auditd.rules-ssh — SSH configuration and keys #}
 ## =============================================================================
 ## Section 3: SSH configuration
 ##
@@ -168,6 +171,7 @@
 -w /etc/ssh/                -p wa -k sshd-config
 {% endif %}
 
+{# §doc auditd.rules-sudo — sudo and su #}
 ## =============================================================================
 ## Section 4: Sudo and su execution
 ##
@@ -187,6 +191,7 @@
 ## Some distros still symlink /bin → /usr/bin, but be explicit for older layouts
 -w /bin/su        -p x -k su
 
+{# §doc auditd.rules-root — Root command timeline #}
 ## =============================================================================
 ## Section 5: Commands executed by privileged users
 ##
@@ -233,6 +238,7 @@
 -a always,exit -F arch=b32 -F euid=0 -S execve -k root-commands
 {% endif %}
 
+{# §doc auditd.rules-privileged — Privileged binaries #}
 ## =============================================================================
 ## Section 6: Privileged binary access
 ##
@@ -275,6 +281,7 @@
 -a always,exit -F path=/bin/mount         -F perm=x -F auid>=1000 -k mount
 -a always,exit -F path=/bin/umount        -F perm=x -F auid>=1000 -k mount
 
+{# §doc auditd.rules-network — Network configuration #}
 ## =============================================================================
 ## Section 7: Network configuration changes
 ##
@@ -299,6 +306,7 @@
 -w /etc/sysconfig/network-scripts/ -p wa -k network-change  ## RHEL legacy
 -w /etc/resolv.conf  -p wa -k network-change    ## DNS resolver configuration
 
+{# §doc auditd.rules-modules — Kernel modules #}
 ## =============================================================================
 ## Section 8: Kernel module loading and unloading
 ##
@@ -333,6 +341,7 @@
 -a always,exit -F arch=b32 -S init_module -S finit_module -S delete_module -k kernel-module
 {% endif %}
 
+{# §doc auditd.rules-time — Time changes #}
 ## =============================================================================
 ## Section 9: System time changes
 ##
@@ -355,6 +364,7 @@
 ## /etc/localtime determines the timezone. Changing it affects all timestamps.
 -w /etc/localtime -p wa -k time-change
 
+{# §doc auditd.rules-mac — MAC configuration #}
 ## =============================================================================
 ## Section 10: Mandatory Access Control (MAC) configuration
 ##
@@ -375,6 +385,7 @@
 ## SELinux policy (RHEL/Rocky/AlmaLinux, openSUSE)
 -w /etc/selinux/     -p wa -k mac-policy
 
+{# §doc auditd.rules-cron — Cron and timers #}
 ## =============================================================================
 ## Section 11: Scheduled task manipulation
 ##
@@ -405,6 +416,7 @@
 -w /etc/systemd/system/ -p wa -k systemd-timers
 {% endif %}
 
+{# §doc auditd.rules-containers — Container runtime #}
 ## =============================================================================
 ## Section 12: Container runtime activity
 ##
@@ -427,6 +439,7 @@
 ## (which rule set is rendered) is independent of whether monitoring is on.
 {% if auditd_container_runtime_monitoring_enabled | default(true) %}
 {% if container_mode | default('compose') == 'kubernetes' %}
+{# §doc auditd.rules-k8s — Kubernetes nodes #}
 ## --- Kubernetes node (container_mode: kubernetes) ----------------------------
 ##
 ## On Kubernetes nodes, kubelet talks to containerd via the CRI socket, not the
@@ -489,6 +502,7 @@
 -w /usr/bin/docker       -p x    -k docker
 
 {% else %}
+{# §doc auditd.rules-docker — Docker and Compose hosts #}
 ## --- Docker Compose host (container_mode: compose or none) -------------------
 ##
 ## Docker's threat model is layered. On this host we monitor:
@@ -514,6 +528,7 @@
 {% endif %}
 {% endif %}
 
+{# §doc auditd.rules-deletion — File deletion #}
 ## =============================================================================
 ## Section 13: File deletion and renaming by privileged users
 ##
@@ -540,6 +555,7 @@
 -a always,exit -F arch=b32 -F auid=0 -S unlink -S unlinkat -S rename -S renameat -k delete-by-root
 {% endif %}
 
+{# §doc auditd.rules-denied — Denied access #}
 ## =============================================================================
 ## Section 14: Unauthorized file access attempts
 ##
@@ -573,6 +589,7 @@
 -a always,exit -F arch=b32 -S creat,open,openat,openat2,truncate,ftruncate -F exit=-EACCES -F auid>=1000 -F auid!=unset -k unauth-access
 -a always,exit -F arch=b32 -S creat,open,openat,openat2,truncate,ftruncate -F exit=-EPERM  -F auid>=1000 -F auid!=unset -k unauth-access
 
+{# §doc auditd.rules-netops — Privileged network operations #}
 ## =============================================================================
 ## Section 15: Privileged network operations
 ##
@@ -599,6 +616,7 @@
 -a always,exit -F arch=b64 -F euid=0 -S bind -k priv-network
 -a always,exit -F arch=b32 -F euid=0 -S bind -k priv-network
 
+{# §doc auditd.rules-crypto — Crypto tools #}
 ## =============================================================================
 ## Section 16: Cryptographic tool execution
 ##
@@ -630,6 +648,7 @@
 ## Unexpected invocations (outside an Ansible run) warrant investigation.
 -w /usr/bin/ssh-keygen -p x -k crypto-tool
 
+{# §doc auditd.rules-immutable — Immutability (-e 2) #}
 ## =============================================================================
 ## Immutable flag — lock the rule set after loading
 ##

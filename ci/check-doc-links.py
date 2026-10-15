@@ -26,7 +26,8 @@
 #      file (GitHub's anchor rules: lower case, punctuation dropped, spaces to
 #      hyphens, -1/-2 for repeats) or an explicit id="" / name="" in it. A
 #      bare #anchor is checked against the file it appears in.
-#   3. Every tracked .svg under docs/ or roles/ has role="img", a <title> and a
+#   3. Every tracked .svg under docs/ or roles/ is well-formed XML (a stray < in
+#      a label stops the drawing there), has role="img", a <title> and a
 #      <desc>, no <script>, no external reference (http:, https:, //,
 #      @import), and is shown by at least one Markdown file. Its <style>
 #      contains docs/diagrams/palette.css unchanged, so every diagram uses
@@ -56,6 +57,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+from xml.etree import ElementTree
 
 EXTERNAL = re.compile(r'^(?:[a-z][a-z0-9+.-]*:|//)', re.I)  # http:, mailto:, //host
 MD_LINK = re.compile(r'!?\[(?:[^\[\]]|\[[^\]]*\])*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)')
@@ -240,6 +242,11 @@ def main():
             continue
         with open(svg, encoding='utf-8') as f:
             text = f.read()
+        try:
+            ElementTree.fromstring(text)
+        except ElementTree.ParseError as err:
+            problems.append(f'{svg}:{err.position[0]}: not well-formed XML ({err}); escape < > & in text as &lt; &gt; &amp;')
+            continue
         head = text[:text.find('>', text.find('<svg')) + 1] if '<svg' in text else ''
         if 'role="img"' not in head:
             problems.append(f'{svg}:1: <svg> needs role="img"')

@@ -464,7 +464,7 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
   duplicate the role's check via `mail(1)`. The role now stops and masks it.
 - ✅ **RESOLVED** (2026-10-06: auditd is the only rotator — the logrotate stanza is gone from the
   template and removed from existing hosts; `num_logs` defaults to 75 × 50 MiB ≈ 52 weeks at an
-  assumed ~10 MiB/day, documented in the [auditd README](roles/auditd/README.md#audit-log-rotation-and-retention);
+  assumed ~10 MiB/day, documented in the [auditd README](roles/auditd/README.md#keeping-a-year-of-history);
   `space_left` 1024 MiB emails via Postfix's local sendmail, `admin_space_left` 256 MiB suspends)
   — ~~**auditd — two rotation mechanisms on `audit.log`:** auditd rotates it itself
   (`max_log_file_action = ROTATE`, `num_logs = 5`) *and* `/etc/logrotate.d/security` rotates it
