@@ -894,6 +894,7 @@ tailscale_accept_routes: false
 # run (`tailscale set --ssh=false`). See roles/tailscale/README.md before enabling.
 tailscale_ssh: false
 
+# §doc logging.settings — Rotation and the remote queue
 # =============================================================================
 # Logging
 # =============================================================================

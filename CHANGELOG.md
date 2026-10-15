@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-14
 
+- **Blocked outgoing connections from Podman projects and the WAF are reported.** Their egress rules always run, but the egress digest and the webhook matched only `[UFW BLOCK]` and `[UFW DOCKER EGRESS BLOCK]`, so a project's blocked call-out was logged by the kernel and nobody was told. Both now match every `[UFW … EGRESS BLOCK]` line, and the egress block log and its daily digest are deployed on Podman hosts and with the WAF, not only with `egress_filtering_enabled`. The filters' text match was also a regular expression by accident (`"[UFW BLOCK]"` is a character class); it is now an explicit one.
 - ⚠️ **auditd records Podman activity.** Podman hosts had only Docker's rules, for paths that do not exist there. They now record changes to `/etc/containers`, `/etc/podman-host`, the `podman-project` helpers, `/etc/subuid`/`/etc/subgid` and the verified-image records, and every `podman` command a person runs (keys `podman-*`). The audit rules are locked until reboot, so on existing Podman hosts the new rules take effect at the next reboot after the playbook runs.
 - **Retired BunkerWeb settings warn.** `bunkerweb_auto_update_enabled`, `bunkerweb_auto_update_schedule`, `bunkerweb_log_to_volume` and `bunkerweb_cloudflared_real_ip_from` had been ignored silently since 2026-10-12; the role now names each one on every run and says what replaced it.
 - **For contributors:** Molecule's systemd test containers no longer clear the host kernel's `binfmt_misc` table, which removed WSL2's Windows interop until WSL restarted. Documentation links, anchors and diagrams are checked in CI (`ci/check-doc-links.py`).
@@ -38,6 +39,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-10
 
+- **The egress block digest runs from a systemd timer** (`ufw-egress-alert.timer`) instead of `/etc/cron.daily`, which minimal Rocky, AlmaLinux and openSUSE installs lack. The old cron script is removed, so digests are not sent twice.
 - ⚠️ **Firewall rules are pruned.** Every rule the playbook creates is marked `[managed]`, and a full run deletes managed rules nothing asks for any more. The first full run after this change marked the rules the configuration still creates; rules for ports removed before it carry no marker and stay open. Find them with `sudo ufw status numbered` and delete them with `sudo ufw delete <number>`.
 - **Webhook egress rules follow each target's URL** (its port, and its address when the URL names one). Before, they followed the target's `type`: Slack and Discord rules named a host name, which UFW rejects, so the run failed, and other types got no rule and were blocked.
 - **The mail relay's egress rule follows its DNS answers** when the provider publishes no address ranges, refreshed daily by `smtp-egress-refresh.timer`.

@@ -62,6 +62,7 @@ options {
     keep_hostname(yes);
 };
 
+{# §doc logging.source-system — The system log #}
 # =============================================================================
 # System log source
 #
@@ -116,6 +117,7 @@ source s_system {
 # ignores lines older than a few minutes, so old bans are never posted as new.
 # =============================================================================
 
+{# §doc logging.source-fail2ban — fail2ban's ban log #}
 source s_fail2ban {
     channel {
         source {
@@ -167,6 +169,7 @@ filter f_not_auth { not facility(auth, authpriv); };
 # (below) as well as the general log.
 filter f_kern { facility(kern); };
 
+{# §doc logging.files — The three log files #}
 # =============================================================================
 # Local log destinations
 # =============================================================================

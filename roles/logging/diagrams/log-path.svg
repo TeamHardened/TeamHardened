@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 300" width="800" role="img" aria-labelledby="title desc">
+  <title id="title">Where the logs go</title>
+  <desc id="desc">Events come from four kinds of source: logins through SSH, sudo and PAM; the kernel, including firewall drops and out-of-memory kills; the detectors auditd, Samhain and Suricata; and fail2ban's ban-log file. syslog-ng receives them all, sorts them by facility, and has its configuration checked before every restart. It writes them to three local files (authentication, general and kernel), rotated weekly with 52 kept; sends them to a remote collector over TLS, queued on disk while the collector is unreachable; and, with egress filtering, writes blocked outbound connections to their own log, which is emailed as a daily digest.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="799" height="299" rx="12"/>
+  <!-- Where events come from -->
+  <rect class="neutral" x="20" y="24" width="190" height="56" rx="8"/>
+  <text class="ink title" x="32" y="46">Logins</text>
+  <text class="muted small" x="32" y="64">SSH, sudo, PAM</text>
+  <path class="line" d="M212 52 H240 V156 H266" marker-end="url(#arrow)"/>
+  <rect class="neutral" x="20" y="92" width="190" height="56" rx="8"/>
+  <text class="ink title" x="32" y="114">Kernel</text>
+  <text class="muted small" x="32" y="132">firewall drops, OOM</text>
+  <path class="line" d="M212 120 H240 V156 H266" marker-end="url(#arrow)"/>
+  <rect class="neutral" x="20" y="160" width="190" height="56" rx="8"/>
+  <text class="ink title" x="32" y="182">Detectors</text>
+  <text class="muted small" x="32" y="200">auditd, Samhain, Suricata</text>
+  <path class="line" d="M212 188 H240 V156 H266" marker-end="url(#arrow)"/>
+  <rect class="neutral" x="20" y="228" width="190" height="56" rx="8"/>
+  <text class="ink title" x="32" y="250">fail2ban</text>
+  <text class="muted small" x="32" y="268">its ban-log file</text>
+  <path class="line" d="M212 256 H240 V156 H266" marker-end="url(#arrow)"/>
+
+  <!-- syslog-ng sorts and sends -->
+  <rect class="control" x="268" y="112" width="170" height="88" rx="8"/>
+  <text class="ink title" x="280" y="134">syslog-ng</text>
+  <text class="muted small" x="280" y="152">sorts by facility,</text>
+  <text class="muted small" x="280" y="168">checked before every</text>
+  <text class="muted small" x="280" y="184">restart</text>
+
+  <!-- Where they go -->
+  <path class="line" d="M440 156 H470 V56 H496" marker-end="url(#arrow)"/>
+  <rect class="protected" x="498" y="24" width="282" height="64" rx="8"/>
+  <text class="t-protected title" x="510" y="46">Local files</text>
+  <text class="muted small" x="510" y="64">auth, general, kernel;</text>
+  <text class="muted small" x="510" y="80">rotated weekly, 52 kept</text>
+  <path class="line" d="M440 156 H470 V152 H496" marker-end="url(#arrow)"/>
+  <rect class="protected" x="498" y="120" width="282" height="64" rx="8"/>
+  <text class="t-protected title" x="510" y="142">Remote collector</text>
+  <text class="muted small" x="510" y="160">over TLS; queued on disk</text>
+  <text class="muted small" x="510" y="176">while it is unreachable</text>
+  <path class="line" d="M440 156 H470 V248 H496" marker-end="url(#arrow)"/>
+  <rect class="alert" x="498" y="216" width="282" height="64" rx="8"/>
+  <text class="t-alert title" x="510" y="238">Egress block log</text>
+  <text class="muted small" x="510" y="256">with egress filtering;</text>
+  <text class="muted small" x="510" y="272">emailed as a daily digest</text>
+</svg>

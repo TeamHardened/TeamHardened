@@ -1,4 +1,5 @@
 ---
+# §doc logging.logrotate — One logrotate stanza per log
 # =============================================================================
 # logrotate.yml — deploy a consolidated logrotate drop-in for all
 # security-relevant log files produced by this playbook's roles.
@@ -33,6 +34,7 @@
 # one-year retention as every other security log. The distro default keeps
 # only ~4 weeks — too short to investigate an intrusion found months later.
 # See vars/<family>.yml for how package updates treat this file.
+# §doc logging.syslog-logrotate — The syslog files, a year of history
 - name: Take over the distribution's syslog logrotate file
   ansible.builtin.template:
     src: logrotate-syslog.conf.j2
@@ -41,6 +43,7 @@
     group: root
     mode: "0644"
 
+# §doc logging.security-logrotate — Logs only this playbook creates
 - name: Deploy consolidated logrotate drop-in for security logs
   ansible.builtin.template:
     src: logrotate-security.conf.j2

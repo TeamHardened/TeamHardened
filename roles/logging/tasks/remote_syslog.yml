@@ -23,6 +23,7 @@
 #   accepted clients by certificate.
 # =============================================================================
 
+# §doc logging.remote — Remote forwarding
 - name: Configure TLS remote syslog forwarding
   when: syslog_remote_host | default('') | length > 0
   block:

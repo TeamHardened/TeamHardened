@@ -1,6 +1,7 @@
 ---
+# §doc logging.egress-alert — Egress block alerts
 # =============================================================================
-# Egress block alerting (only with egress_filtering_enabled: true)
+# Egress block alerting (egress filtering, Podman hosts, or the WAF on Docker hosts)
 #
 # When the firewall role switches UFW's outbound policy to deny, every blocked
 # connection attempt is logged by the kernel as "[UFW BLOCK]" (host) or

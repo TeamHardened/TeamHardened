@@ -17,6 +17,7 @@
 #   interception or tampering in transit (MITM). The disk-backed queue ensures
 #   no audit event is silently lost during network outages or server restarts.
 
+{# §doc logging.remote-tls — TLS and the disk queue #}
 # =============================================================================
 # Remote TLS destination
 #
@@ -98,6 +99,7 @@ destination d_remote_syslog {
     );
 };
 
+{# §doc logging.remote-filter — What is forwarded #}
 # =============================================================================
 # Facility filter
 #

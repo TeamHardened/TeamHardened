@@ -31,7 +31,7 @@ flowchart TD
 
 The thresholds shown are the role's defaults: the `sshd` jail sets its own (3 failures in 5 minutes, 2-hour ban), the others use `fail2ban_maxretry`, `fail2ban_findtime` and `fail2ban_bantime` . Addresses in `fail2ban_ignoreip` are never banned.
 
-`/var/log/fail2ban.log` (the record of every ban and unban) keeps the playbook's security-log retention (`log_rotate_frequency` × `log_rotate_keep`, one year by default) instead of the package's few weeks: the role replaces the package's `/etc/logrotate.d/fail2ban` in place, so the log is still listed in exactly one logrotate file (see [Log rotation ownership](../logging/README.md#log-rotation-ownership)).
+`/var/log/fail2ban.log` (the record of every ban and unban) keeps the playbook's security-log retention (`log_rotate_frequency` × `log_rotate_keep`, one year by default) instead of the package's few weeks: the role replaces the package's `/etc/logrotate.d/fail2ban` in place, so the log is still listed in exactly one logrotate file (see [Log rotation ownership](../logging/README.md#a-year-of-history)).
 
 ### Suricata — network intrusion detection (opt-in)
 

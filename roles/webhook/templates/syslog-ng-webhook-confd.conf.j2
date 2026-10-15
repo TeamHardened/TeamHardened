@@ -264,8 +264,14 @@ filter f_webhook_scan {
 filter f_webhook_ufw_egress {
     # Blocked outbound packets logged by UFW via iptables LOG target.
     # Routed through p_webhook_ufw_aggregate — one notification per window.
+    # [UFW BLOCK] is the host's own default-deny outbound policy; every other
+    # egress rule set logs "[UFW <NAME> EGRESS BLOCK]" (Docker containers,
+    # Podman project accounts, the WAF), so the pattern catches them all.
     facility(kern) and
-    message("[UFW BLOCK]") and
+    # message() takes a regular expression, so the brackets are escaped
+    # (unescaped, "[UFW BLOCK]" is a character class: any one of those
+    # letters). Single quotes: syslog-ng does not process escapes in them.
+    message('\[UFW (BLOCK|[A-Z ]+ EGRESS BLOCK)\]' type("pcre")) and
     match("OUT=[^ ]" value("MESSAGE") type("pcre"));
 };
 

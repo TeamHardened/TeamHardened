@@ -1,156 +1,180 @@
 # Role: logging
 
-Manages three concerns: consolidated log rotation for all security-relevant log files, optional TLS-encrypted forwarding of security syslog messages to a remote log collector, and (with egress filtering) alerts about blocked outbound connections.
+![Layer: response](../../docs/diagrams/layer-response.svg)
 
-## What it does
+## In one sentence
 
-### 1. Logrotate (`tasks/logrotate.yml`)
+Logs are the record of what happened on a server; this role keeps a year of them on the server, copies the important ones to another machine as they happen, so an intruder cannot erase them, and tells you when the server tries to reach somewhere it should not.
 
-Every security-relevant log keeps **52 weekly rotations** (one year; `log_rotate_frequency` × `log_rotate_keep`), compressed (`compress` + `delaycompress`, so the newest archive stays plain text), with `missingok` and `notifempty`. Two files carry this role's part:
+**Assumes:** [audit trails](../../README.md#monitoring-audit-trails-and-accountability). **Builds on:** the [firewall](../firewall/README.md) (whose blocked-connection lines it watches); the [auditd](../auditd/README.md), [ids](../ids/README.md) and [webhook](../webhook/README.md) roles send their events through it.
 
-**The syslog files.** syslog-ng (`templates/syslog-ng.conf.j2`) writes three files on every host:
+## Concepts
 
-| File | Contents |
+### Where the logs go
+
+![Where the logs go](diagrams/log-path.svg)
+
+Programs hand their messages to the system logger, `syslog-ng`, tagged with a *facility* (who is speaking: `auth` for logins, `kern` for the kernel, `local6` for the audit log, …). syslog-ng sorts them into three files (authentication, general and kernel), forwards the security-relevant ones to a remote collector when you have one, and writes blocked outgoing connections to a log of their own.
+
+### A copy the intruder cannot reach
+
+The first thing an intruder with root does is delete or edit the logs that show how they got in. A copy on another machine, sent as each line is written, defeats that: by the time they can reach the files, the evidence is already elsewhere. The copy travels over TLS, so nobody in between can read or forge it, and when the collector is down syslog-ng queues the lines on disk and sends them later.
+
+### A year of history
+
+Intrusions are often discovered months later. Every security log keeps 52 weekly rotations, compressed. Rotation needs care: logrotate accepts each log in only one place, and a second entry for the same file makes it skip the *whole* later file, so its logs quietly stop rotating until the disk fills. Every log therefore has exactly one owner, and every run checks it.
+
+### Hearing about a server that calls out
+
+Malware that lands on a server usually tries to contact its operator first. Where outgoing traffic is limited (with egress filtering, for every Podman project, and for the WAF), the firewall blocks that attempt and logs a line; this role collects those lines into their own log and emails a daily digest, so a blocked call does not go unnoticed.
+
+## How this project hardens it
+
+### Security threats addressed
+
+| Threat | Mitigation in the code |
 |---|---|
-| `/var/log/auth.log` (Debian/Ubuntu) or `/var/log/secure` (Rocky/Alma, openSUSE) | `auth`/`authpriv`: SSH logins, sudo, PAM |
-| `/var/log/syslog` (Debian/Ubuntu) or `/var/log/messages` (Rocky/Alma, openSUSE) | everything else |
-| `/var/log/kern.log` (all) | `kern` only: UFW firewall drops, OOM kills, hardware errors (also copied to the general log) |
+| Logs deleted after a break-in | [forwarded to a remote collector](tasks/remote_syslog.yml#L26 "§doc logging.remote") as they are written |
+| The forwarded logs read or forged in transit | [TLS with a verified certificate](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") |
+| Logs lost while the collector is down | [a disk queue](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") |
+| A disk filled by logs, or rotation silently stopped | [one logrotate stanza per log](tasks/logrotate.yml#L2 "§doc logging.logrotate"), [checked on every run](../../playbook.yml#L1427 "§doc logging.logrotate-check") |
+| History too short for a late discovery | [a year for the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate") and [for every log this playbook creates](tasks/logrotate.yml#L46 "§doc logging.security-logrotate") |
+| A broken logging configuration stopping all logging | [checked before syslog-ng restarts](tasks/main.yml#L65 "§doc logging.check") |
+| A blocked call-out going unnoticed | [egress block log and daily digest](tasks/egress_alert.yml#L2 "§doc logging.egress-alert") |
 
-`/var/log/kern.log` exists on every family because CrowdSec's iptables port-scan collection and the Wazuh agent read it. RHEL and openSUSE have no kernel-only log by default, so without this file those detectors would watch a file that never appears.
+### Security measures in detail
 
-The role **replaces the distribution's own syslog logrotate file** with `templates/logrotate-syslog.conf.j2` (path in `logging_syslog_logrotate_file`, `vars/<family>.yml`). The distribution defaults keep only about four weeks (Debian/Ubuntu rotate `/var/log/syslog` daily and keep 7), far too short for an intrusion discovered months later. After rotating, `syslog-ng-ctl reopen` makes syslog-ng write to the new files (without it, it keeps writing into the renamed `auth.log.1`).
+<details id="remote-syslog-over-tls">
+<summary><strong>Remote syslog over TLS</strong></summary>
 
-| Distribution | File replaced | What a package update does |
-|---|---|---|
-| Debian / Ubuntu | `/etc/logrotate.d/syslog-ng` (dpkg conffile of `syslog-ng-core`) | keeps ours; unattended-upgrades runs dpkg with `--force-confold` (see the [base role](../base/README.md#automatic-os-security-updates)) |
-| Rocky / AlmaLinux | `/etc/logrotate.d/syslog` (EPEL `syslog-ng`, `%config(noreplace)`) | keeps ours; a changed upstream copy is saved as `syslog.rpmnew`, which logrotate ignores |
-| openSUSE Leap | `/etc/logrotate.d/syslog`, which overrides the vendor `/usr/etc/logrotate.d/syslog` | nothing: no package owns the `/etc` copy |
+> **Forwards security logs to a remote server so an attacker who compromises the host cannot delete the evidence.**
+>
+> The most common post-compromise cleanup step is deleting or truncating log files on the compromised host. Remote syslog defeats this: events are forwarded to a separate server in real time, before any local cleanup can occur. TLS encryption prevents interception in transit. syslog-ng queues logs to disk (256 MiB by default) when the remote server is unreachable, so no events are lost during network outages or server restarts. Only security-relevant facilities are forwarded ([the filter](templates/syslog-ng-remote.conf.j2#L102 "§doc logging.remote-filter")), plus [fail2ban's ban log](templates/syslog-ng.conf.j2#L120 "§doc logging.source-fail2ban").
+>
+> **Configurable:** `syslog_remote_host` (empty: no forwarding) and `syslog_mtls_enabled` for collectors that authenticate clients by certificate. **In the code:** [the forwarding](tasks/remote_syslog.yml#L26 "§doc logging.remote"), [the setting](../../group_vars/all/features.yml#L384 "§doc logging.remote-setting").
 
-Every playbook run re-applies the file either way. The distribution files also listed legacy files (`mail.log`, `daemon.log`, `cron`, `maillog`, `warn`, …) that this syslog-ng configuration no longer writes; they are left as they are and do not grow. On Debian/Ubuntu rsyslog is **purged**, not just removed, so its leftover logrotate file (which names the same three files) cannot come back as a duplicate.
+</details>
 
-**`/etc/logrotate.d/security`** covers the logs that only this playbook creates:
+<details id="logwatch-daily-email-digest">
+<summary><strong>Logwatch daily email digest</strong></summary>
 
-| Log path | Produced by |
-|---|---|
-| `/var/log/security-scan.log` | rkhunter / chkrootkit weekly scan |
-| `/var/log/lynis.log`, `/var/log/lynis-cron.log` | Lynis CIS audit |
-| `/var/log/logwatch.log` | Logwatch daily digest cron |
-| `/var/log/sudo.log` | sudo I/O logging (users role) |
-| `/var/log/docker-updates.log` | Docker auto-update script |
-| `/var/log/ufw-egress-block.log` | syslog-ng egress drop-in ([egress block alerting](#3-egress-block-alerting-tasksegress_alertyml)) |
+> **Emails a morning summary of auth failures, cron events, and disk usage so administrators maintain daily situational awareness.**
+>
+> Security is as much about routine visibility as incident response. Logwatch parses the previous day's logs and emails a structured summary: SSH login failures and successes, cron job outcomes, disk utilization, package updates, and service start/stop events. Arriving before business hours, it creates a daily habit of reviewing system health even when nothing is actively wrong, making anomalies stand out against the established baseline. Logwatch is installed by the [security_scanning](../security_scanning/README.md) role; this role rotates its log.
 
-Postrotate scripts signal the daemon that keeps each file open (syslog-ng for the egress log) so it reopens the new file. `/var/log/audit/audit.log` is deliberately **not** in this file: auditd rotates it itself, by size (see the [auditd role](../auditd/README.md#keeping-a-year-of-history)), and two rotators on one file would race.
+</details>
 
-### Log rotation ownership
+<details id="one-year-of-local-log-retention">
+<summary><strong>One year of local log retention</strong></summary>
 
-logrotate accepts each log file in only **one** stanza. A second one makes it print `duplicate log entry` and skip the **whole** later config file, so every log in that file silently stops rotating until the disk fills. With several roles and many packages writing to `/etc/logrotate.d/`, the playbook follows one rule:
+> **Retains 52 weekly log rotations locally to satisfy audit and compliance requirements.**
+>
+> Many security frameworks (PCI-DSS 10.7, HIPAA) require 12 months of log retention. Logrotate is configured for weekly rotation with 52 historical copies, compressed to minimize disk use. Combined with remote syslog forwarding, logs exist in at least two independent locations for the full retention period, satisfying both the retention requirement and the integrity requirement.
+>
+> **Configurable:** `log_rotate_frequency` and `log_rotate_keep`. **In the code:** [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate"), [the setting](../../group_vars/all/advanced.yml#L897 "§doc logging.settings").
 
-- **If a distribution package already ships a logrotate file for a log, that file is the log's only stanza.** Where the playbook needs a year of history, the role that installs the package replaces the file *in place* (same path) and never adds a second one:
+</details>
 
-  | Log | File | Owner |
-  |---|---|---|
-  | syslog-ng output (above) | the distribution's syslog file | logging |
-  | `/var/log/fail2ban.log` | `/etc/logrotate.d/fail2ban` | [ids](../ids/README.md) |
-  | `/var/log/suricata/*` | `/etc/logrotate.d/suricata` | [ids](../ids/README.md) |
-  | `/var/log/aide/*.log` | `/etc/logrotate.d/aide` (package file on Rocky/Alma, new elsewhere) | [security_scanning](../security_scanning/README.md) |
+## On your runtime
 
-  ClamAV's `/var/log/clamav/freshclam.log` (Debian/Ubuntu only) keeps the package's own `/etc/logrotate.d/clamav-freshclam` (12 weeks, and it signals freshclam correctly): it records signature downloads, not security events. On Rocky/Alma and openSUSE freshclam logs to the journal.
-- **Everything else** (logs only this playbook creates) is listed once, in `/etc/logrotate.d/security`.
+Each runtime's project update log has its own rotation:
 
-**Checked on every run.** `playbook.yml`'s `post_tasks` run logrotate in dry-run mode (`logrotate -d`; on openSUSE the same file list `logrotate.service` uses) after all roles have deployed their files, and **fail the play** on any configuration error such as a duplicate entry, naming the file and log. A stanza whose log does not exist yet (no `missingok`) is only reported. To check by hand:
+<details>
+<summary><strong>Podman</strong> (default) — the podman role rotates its own update log</summary>
 
-```bash
-sudo logrotate -d /etc/logrotate.conf 2>&1 | grep '^error'
-```
+`/var/log/podman-updates.log` is rotated by `/etc/logrotate.d/podman-updates`, which the [podman](../podman/README.md) role installs with the log. Containers write to the system journal, which `podman-project-logs` reads per project. Each project account's outgoing connections are always limited, so the egress block log and its digest are deployed on every Podman host; a blocked project connection is logged as `[UFW PODMAN EGRESS BLOCK]`.
 
-### 2. Remote syslog forwarding (`tasks/remote_syslog.yml`)
+</details>
 
-When `syslog_remote_host` is set, deploys the syslog-ng drop-in `/etc/syslog-ng/conf.d/50-remote.conf` (syslog-ng's TLS support is built in, so no extra driver package is needed). Only security-relevant syslog facilities are forwarded (auth, kern, daemon.warn/err, local6 for auditd, local4 for Samhain, local5 for Suricata; the filter is in [syslog-ng-remote.conf.j2](templates/syslog-ng-remote.conf.j2)), plus fail2ban's ban log (below). Messages are encrypted with TLS; the CA certificate you provide is used to verify the server. If the server is unreachable, syslog-ng queues messages in a disk buffer (`syslog_queue_dir`) and replays them when connectivity returns.
+<details>
+<summary><strong>Docker</strong> — the update log, and blocked container connections</summary>
 
-Mutual TLS is available (set `syslog_mtls_enabled: true`) for environments where the log collector authenticates clients by certificate.
+`/var/log/docker-updates.log` is rotated with the other logs this playbook creates. With egress filtering, blocked connections from containers appear in the egress block log tagged `[UFW DOCKER EGRESS BLOCK]`. Container output itself goes to Docker's own log files, rotated by Docker (`docker_log_max_size`, `docker_log_max_file`).
 
-**fail2ban's ban log.** fail2ban writes bans and unbans only to `/var/log/fail2ban.log`, never to syslog, so `syslog-ng.conf` defines a second source, `s_fail2ban`, that follows that file (program `fail2ban`, facility `auth`, severity taken from fail2ban's own level, event time from the line). `50-remote.conf` forwards it to the collector, and the [webhook role](../webhook/README.md) reads it for ban alerts. The source exists on every host: a file source waits quietly for a missing file (syslog-ng logs "Follow-mode file source not found, deferring open" once at start), and defining it unconditionally keeps the webhook and remote drop-ins valid whatever `fail2ban_enabled` is set to. syslog-ng remembers its read position across restarts and follows log rotation (the ids role's logrotate stanza renames the file, then `fail2ban-client flushlogs` makes fail2ban start a new one). The first time syslog-ng reads an existing file it starts at the top, so the collector receives the ban history once, each line with its original time; the webhook ignores lines older than 10 minutes.
+</details>
 
-### 3. Egress block alerting (`tasks/egress_alert.yml`)
+<details>
+<summary><strong>Kubernetes</strong> — node logs only</summary>
 
-Only with `egress_filtering_enabled: true` (the firewall role then denies outbound traffic by default). Malware that has landed on a host usually tries to "phone home" to its operator's server first; with egress filtering that attempt is blocked, and this step makes sure someone hears about it:
+The role handles the node's own logs. Pod logs belong to the kubelet and the container runtime; collect them with the cluster's own tooling.
 
-- `/etc/syslog-ng/conf.d/70-egress-alert.conf` picks the kernel's `[UFW BLOCK]` (host) and `[UFW DOCKER EGRESS BLOCK]` (container, docker role) lines for outbound traffic out of the system log and writes protocol, port and destination to `/var/log/ufw-egress-block.log` (root:adm 0640). The [webhook role](../webhook/README.md) also reports host egress blocks, one summary per grouping window.
-- `ufw-egress-alert.timer` runs `/usr/local/sbin/ufw-egress-alert.sh` once a day and emails a digest of the entries added since the last run to `alert_email` .
+</details>
 
-It lives in this role rather than the firewall role because the drop-in needs syslog-ng and the `s_system` source this role's `syslog-ng.conf` defines; the firewall role runs earlier and failed on a fresh host when it deployed the file itself. The digest runs from a systemd timer (`Persistent=true` , so a day missed while the host was off is caught up at boot) instead of `/etc/cron.daily` , because minimal Rocky/AlmaLinux and openSUSE installs have no cron daemon and the script would silently never run. Hosts that had the old `/etc/cron.daily/ufw-egress-alert` get it removed, so digests are not sent twice. With `logging_enabled: false` none of this is deployed and the firewall role prints a warning.
+## Check it yourself
 
-## Security threats addressed
+These commands only read; they are safe on a production server.
 
-- **Log tampering after compromise**: An attacker who gains root can delete `/var/log/auth.log` and erase all evidence of their intrusion. Forwarding logs to an independent server before they can be tampered with preserves the forensic record.
-- **Log exhaustion attacks**: Without rotation, security tools that write large logs (auditd, syslog-ng under a brute-force flood) can fill the disk, causing services to fail or logging to stop. Rotation with a 1-year cap balances retention against disk safety. A duplicate logrotate stanza silently disables rotation of a whole file, which is why ownership is fixed and checked (above).
-- **Man-in-the-middle log interception**: An attacker with network access between the host and the log collector could read or forge log entries in an unencrypted stream. TLS with CA verification prevents both eavesdropping and forgery.
+1. **syslog-ng is running a valid configuration:**
 
-## Configurable variables (`group_vars/all/`)
+   ```bash
+   systemctl is-active syslog-ng && sudo syslog-ng --check-startup >/dev/null && echo ok
+   ```
 
-| Variable | Default | Description |
-|---|---|---|
-| `logging_enabled` | `true` | Set `false` to skip the role entirely |
-| `log_rotate_frequency` | `weekly` | logrotate frequency directive |
-| `log_rotate_keep` | `52` | Number of rotated archives to keep |
-| `syslog_remote_host` | `""` | Hostname/IP of remote log server; leave blank to disable forwarding |
-| `syslog_remote_port` | `6514` | TLS syslog port (IANA standard, RFC 5425) |
-| `syslog_mtls_enabled` | `false` | Enable mutual TLS (client cert required) |
-| `syslog_queue_dir` | `/var/spool/syslog-ng` | Disk queue directory for queued messages |
-| `syslog_queue_max_mb` | `256` | Maximum disk queue size in MiB |
+   Expect `active` and `ok`.
 
-## Vault secrets (`vault/secrets.yml`)
+2. **The three log files:**
 
-Required when `syslog_remote_host` is set:
+   ```bash
+   ls /var/log/auth.log /var/log/secure /var/log/syslog /var/log/messages /var/log/kern.log 2>/dev/null
+   ```
 
-| Variable | Purpose |
-|---|---|
-| `vault_syslog_ca_cert` | PEM CA certificate to verify the remote server |
-| `vault_syslog_client_cert` | PEM client certificate (only when `syslog_mtls_enabled: true`) |
-| `vault_syslog_client_key` | PEM client private key (only when `syslog_mtls_enabled: true`) |
+   On Debian and Ubuntu `auth.log`, `syslog` and `kern.log`; on Rocky, AlmaLinux and openSUSE `secure`, `messages` and `kern.log`.
 
-See `vault/secrets.yml.example` for placeholder format.
+3. **Rotation keeps a year, with no conflicts:**
 
-## Re-enabling things this role disables
+   ```bash
+   sudo logrotate -d /etc/logrotate.conf 2>&1 | grep -c '^error'
+   grep -E '^\s*(rotate|weekly)' /etc/logrotate.d/security | sort | uniq -c
+   ```
 
-This role does not disable any services. If you need to stop remote forwarding, set `syslog_remote_host: ""` and re-run the playbook — the role will remove `/etc/syslog-ng/conf.d/50-remote.conf` and restart syslog-ng.
+   Expect `0` errors, and as many `rotate 52` as `weekly` lines.
 
-## Troubleshooting
+4. **Blocked call-outs are collected** (with egress filtering, on Podman hosts, or with the WAF on Docker):
 
-- **"failed to validate" on `Deploy syslog-ng main configuration`, or `Check the complete syslog-ng configuration` failing**: the playbook checks every syslog-ng configuration with `syslog-ng --check-startup` (grammar and references such as an undefined source) *before* syslog-ng is restarted or reloaded, so a broken file fails the run instead of stopping all logging and alerting. The running syslog-ng keeps its last good configuration. The error names the file and line; a broken file in `/etc/syslog-ng/conf.d/` stays on disk until fixed, so fix it (or the template it came from) and re-run. Run the same check by hand with `sudo syslog-ng --check-startup` .
+   ```bash
+   systemctl list-timers ufw-egress-alert.timer
+   sudo tail -5 /var/log/ufw-egress-block.log
+   ```
 
-- **syslog-ng fails to start after enabling forwarding**: check that the syslog-ng TLS module is installed and that the CA certificate at `/etc/syslog-ng/syslog-ca.pem` is valid PEM.
-- **Messages not reaching the remote server**: inspect `journalctl -u syslog-ng` for TLS handshake errors. Verify the remote server's certificate CN or SAN matches `syslog_remote_host`.
-- **Disk queue growing without bound**: the remote server is unreachable. Check network connectivity and firewall rules allowing outbound TCP to `syslog_remote_port`. The queue will drain automatically when the connection is restored.
+   The daily digest timer is scheduled; each blocked outgoing connection is one line with protocol, port and destination.
 
-## Post-quantum cryptography status
+5. **The copy reaches the collector** (with `syslog_remote_host` set):
 
-When `syslog_remote_host` is set, TLS certificates are used for server verification and (if `syslog_mtls_enabled: true`) mutual authentication. This playbook does not generate those certificates — they are provided externally via `vault_syslog_ca_cert`, `vault_syslog_client_cert`, and `vault_syslog_client_key`.
+   ```bash
+   sudo ss -tn state established '( dport = :6514 )'
+   ```
 
-**Risk:** If those certificates use RSA or ECDSA, they are broken by Shor's algorithm on a CRQC. An adversary recording the encrypted syslog stream today can retroactively decrypt it (harvest-now-decrypt-later), exposing the full audit and authentication log history. Forged certificates could also allow a rogue log collector to intercept the stream.
+   One connection to the collector; `journalctl -u syslog-ng` shows TLS errors when there is none.
 
-**Mitigations to apply when generating certificates:**
-- Use **short validity periods (≤ 1 year)** to limit the volume of ciphertext exposed per certificate.
-- Use **ECDSA-384 at minimum** today; migrate to **ML-DSA (NIST FIPS 204)** or hybrid RSA+Dilithium certificates when your CA software and syslog-ng's TLS library support them.
+## Running it
 
-**Migration path:** Syslog-ng inherits its TLS algorithm support from the system's TLS library (GnuTLS or OpenSSL). Post-quantum cipher suites will become available once those libraries ship stable NIST PQC support. See `PQC_ROADMAP.md` at the repository root.
+### Sending logs to a collector
 
-## Security measures in detail
+Set `syslog_remote_host` and `syslog_remote_port` ([features.yml](../../group_vars/all/features.yml#L384 "§doc logging.remote-setting")), put the collector's CA certificate in `vault_syslog_ca_cert` ([vault/secrets.yml](../../vault/secrets.yml.example#L100 "§doc logging.vault")), and run the playbook. For a collector that authenticates clients, also set `syslog_mtls_enabled: true` and the client certificate and key. Use ECDSA-384 or stronger certificates with short lifetimes; see [PQC_ROADMAP.md](../../PQC_ROADMAP.md) for post-quantum certificates. To stop forwarding, empty `syslog_remote_host` and run the playbook.
 
-### Remote syslog over TLS
+### When something goes wrong
 
-**Forwards security logs to a remote server so an attacker who compromises the host cannot delete the evidence.**
+- **A run fails on the syslog-ng configuration check:** the running syslog-ng keeps its last good configuration; the error names the file and line. `sudo syslog-ng --check-startup` repeats the check.
+- **Nothing reaches the collector:** `journalctl -u syslog-ng` shows TLS handshake errors; the collector's certificate must name `syslog_remote_host`.
+- **The disk queue keeps growing:** the collector is unreachable; it drains by itself once the connection is back.
+- **A run fails on the logrotate check:** two stanzas name the same log; the message names both. Each log has one owner ([the rule](tasks/logrotate.yml#L2 "§doc logging.logrotate")), so remove the extra one.
 
-The most common post-compromise cleanup step is deleting or truncating log files on the compromised host. Remote syslog defeats this: events are forwarded to a separate server in real time, before any local cleanup can occur. TLS encryption prevents interception in transit. The syslog-ng client queues up to 256 MB of logs to disk when the remote server is unreachable, ensuring no events are lost during network outages or server restarts.
+## Where it lives in the code
 
-### Logwatch daily email digest
+- **Settings you change:** [the remote collector](../../group_vars/all/features.yml#L384 "§doc logging.remote-setting") (`features.yml`), [rotation and the queue](../../group_vars/all/advanced.yml#L897 "§doc logging.settings") (`advanced.yml`), [the certificates](../../vault/secrets.yml.example#L100 "§doc logging.vault") (`vault/secrets.yml`).
+- **syslog-ng**, `templates/syslog-ng.conf.j2`: [the system log](templates/syslog-ng.conf.j2#L65 "§doc logging.source-system") · [fail2ban's ban log](templates/syslog-ng.conf.j2#L120 "§doc logging.source-fail2ban") · [the three files](templates/syslog-ng.conf.j2#L172 "§doc logging.files"); the remote copy, `templates/syslog-ng-remote.conf.j2`: [TLS and the disk queue](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") · [what is forwarded](templates/syslog-ng-remote.conf.j2#L102 "§doc logging.remote-filter")
+- **The tasks:** [syslog-ng replaces rsyslog](tasks/syslog_ng.yml#L18 "§doc logging.syslog-ng") · [checked before a restart](tasks/main.yml#L65 "§doc logging.check") · [one stanza per log](tasks/logrotate.yml#L2 "§doc logging.logrotate") · [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate") · [logs this playbook creates](tasks/logrotate.yml#L46 "§doc logging.security-logrotate") · [remote forwarding](tasks/remote_syslog.yml#L26 "§doc logging.remote") · [egress block alerts](tasks/egress_alert.yml#L2 "§doc logging.egress-alert")
+- **The end-of-run logrotate check**, [playbook.yml](../../playbook.yml#L1427 "§doc logging.logrotate-check"); **per distribution**, the file names: `vars/Debian.yml`, `vars/RedHat.yml`, `vars/Suse.yml`.
 
-**Emails a morning summary of auth failures, cron events, and disk usage so administrators maintain daily situational awareness.**
+## Trade-offs
 
-Security is as much about routine visibility as incident response. Logwatch parses the previous day's logs and emails a structured summary: SSH login failures and successes, cron job outcomes, disk utilization, package updates, and service start/stop events. Arriving before business hours, it creates a daily habit of reviewing system health even when nothing is actively wrong — making anomalies stand out against the established baseline.
+- **Only security facilities are forwarded.** The collector stays readable and cheap; ordinary application logs stay on the server.
+- **The disk queue is finite** (`syslog_queue_max_mb`). A collector down for longer than the queue lasts loses the oldest queued lines.
+- **The distribution's own syslog rotation is replaced** to keep a year; package updates keep this version (see the [base role](../base/README.md#automatic-os-security-updates)).
+- **Certificates are yours to provide.** The playbook verifies them but does not issue or renew them.
 
-### One year of local log retention
+## Going further
 
-**Retains 52 weekly log rotations locally to satisfy audit and compliance requirements.**
-
-Many security frameworks (PCI-DSS 10.7, HIPAA) require 12 months of log retention. Logrotate is configured for weekly rotation with 52 historical copies, compressed to minimize disk use. Combined with remote syslog forwarding, logs exist in at least two independent locations for the full retention period — satisfying both the retention requirement and the integrity requirement.
+- [syslog-ng documentation 🡽](https://syslog-ng.github.io/): sources, filters, TLS and disk buffers.
+- [RFC 5425 🡽](https://www.rfc-editor.org/rfc/rfc5425): syslog over TLS.
+- [docs/syslog-collector/](../../docs/syslog-collector/): a collector to run on another server.

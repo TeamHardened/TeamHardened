@@ -1424,6 +1424,7 @@
     # `missingok` whose log has not been written yet, and nothing is skipped.
     # Tagged always so a --tags run of a single role is checked too; skipped
     # in --check mode, where the roles' new files were not actually written.
+    # §doc logging.logrotate-check — Logrotate checked at the end of every run
     - name: Check the logrotate configuration for duplicate entries and errors
       ansible.builtin.shell: |
         # Nothing to check without logrotate (the logging role installs it).

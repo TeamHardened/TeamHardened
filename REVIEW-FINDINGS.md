@@ -445,7 +445,7 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
   2026-10-06. On a host with the packages installed, `/etc/logrotate.d/security` was being
   skipped entirely (duplicates of fail2ban's file everywhere, ClamAV's `freshclam.log` on
   Debian/Ubuntu, Rocky's aide glob), so audit/sudo/lynis/… logs never rotated. One owner per
-  file now (rule in [logging README](roles/logging/README.md#log-rotation-ownership)): package
+  file now (rule in [logging README](roles/logging/README.md#a-year-of-history)): package
   files are replaced in place by the role that installs the package (syslog-ng → logging,
   fail2ban/Suricata → ids, aide → security_scanning), the `aide-check`/`security-scan` stubs
   are removed, playbook-only logs stay in `security`. The logging role now owns the distro's

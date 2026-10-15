@@ -381,6 +381,7 @@ wireguard_admin_peers: []
 #   wireguard_ip: "10.100.0.201"
 #   public_key: "base64pubkeyhere=="
 
+# §doc logging.remote-setting — Remote syslog collector
 # -----------------------------------------------------------------------------
 # Remote syslog forwarding (TLS)
 #
