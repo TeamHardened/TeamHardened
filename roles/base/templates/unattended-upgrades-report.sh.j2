@@ -20,8 +20,9 @@ set -euo pipefail
 
 LOG=/var/log/unattended-upgrades/unattended-upgrades.log
 HOST_FQDN={{ server_hostname | quote }}
-# unattended_upgrades_email, or the "ops" list when it is empty.
-ALERT_TO={{ ((unattended_upgrades_email | default('') | replace(' ', '')) or 'ops') | quote }}
+# unattended_upgrades_email (the security list by default), or the security
+# list when it is empty.
+ALERT_TO={{ ((unattended_upgrades_email | default('') | replace(' ', '')) or 'security') | quote }}
 
 [[ -r $LOG ]] || exit 0
 

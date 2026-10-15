@@ -17,6 +17,29 @@
     # since it holds nothing secret (the recipient lists and sender).
     mode: "0644"
 
+# Full reports are saved here, root only (host-alert emails summaries only),
+# and removed by systemd-tmpfiles-clean.timer after alert_report_keep_days.
+- name: Keep saved alert reports for alert_report_keep_days
+  ansible.builtin.copy:
+    dest: /etc/tmpfiles.d/host-alert.conf
+    content: |
+      # Managed by Ansible (base role): saved alert reports (host-alert).
+      d /var/lib/host-alert/reports 0700 root root {{ alert_report_keep_days | int }}d
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create the saved alert report directory
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - /var/lib/host-alert
+    - /var/lib/host-alert/reports
+
 - name: Deploy the host-alert helper
   ansible.builtin.template:
     src: host-alert.j2

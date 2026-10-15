@@ -21,7 +21,7 @@
 #
 # A second play follows an alert raised with host-alert through syslog-ng
 # to the alert mailer (a sendmail stand-in keeps the mail, prepare.yml): one
-# complete email per report; an alert sent with --direct mailed only once;
+# summary-only email per report, the full report saved; an alert sent with --direct mailed only once;
 # nothing lost while the mailer is stopped, when its log is rotated, or
 # while sendmail refuses mail (it is retried); and
 # the hourly cap holding back alerts over it while they stay in the log.
@@ -267,7 +267,7 @@
     - name: Raise an alert with a seven-line report, and one sent directly
       ansible.builtin.shell: |
         set -o pipefail
-        printf 'line %s\n' 1 2 3 4 5 6 7 |
+        { echo 'summary of the finding'; echo; printf 'line %s\n' 1 2 3 4 5 6 7; } |
           host-alert --tag molecule-alert --severity crit --subject '{{ marker }}-full'
         echo urgent | host-alert --tag molecule-alert --direct --subject '{{ marker }}-direct'
       args:
@@ -287,7 +287,16 @@
       register: full_text
       changed_when: false
 
-    - name: Assert the report was rebuilt into one complete email
+    - name: Read the saved copy of the report
+      ansible.builtin.shell: |
+        set -o pipefail
+        cat $(grep -l -- '{{ marker }}-full' /var/lib/host-alert/reports/*.txt)
+      args:
+        executable: /bin/bash
+      register: saved_full
+      changed_when: false
+
+    - name: Assert one email with the summary only, and the full report saved
       ansible.builtin.assert:
         that:
           - full_mail.stdout_lines | length == 1
@@ -295,12 +304,16 @@
           - "full_text.stdout is search('(?m)^From: alerts@molecule\\.test$')"
           - "full_text.stdout is search('(?m)^Subject: \\[MOLECULE\\] ' ~ marker ~ '-full$')"
           - "full_text.stdout is search('(?m)^X-Host-Alert-Id: ')"
-          - "full_text.stdout is search('line 1\\nline 2\\nline 3\\nline 4\\nline 5\\nline 6\\nline 7\\n')"
+          - "full_text.stdout is search('summary of the finding\\n\\nThe full report \\(9 lines\\) is not emailed')"
+          - "full_text.stdout is search('sudo less /var/lib/host-alert/reports/\\S+\\.txt')"
+          - "full_text.stdout is not search('(?m)^line [1-7]')"
           - "full_text.stdout is not search('Incomplete')"
+          - "saved_full.stdout is search('line 1\\nline 2\\nline 3\\nline 4\\nline 5\\nline 6\\nline 7')"
         fail_msg: >-
           The mailer should send ONE email per alert, to the security list,
-          with the subject prefix and every report line in order. Got
-          {{ full_mail.stdout_lines | length }} email(s):
+          with the subject prefix, the summary and the saved copy's path but
+          none of the report's detail lines; the saved copy must hold them
+          all. Got {{ full_mail.stdout_lines | length }} email(s):
           {{ full_text.stdout }}
 
     - name: Count the emails of the alert sent directly
@@ -317,7 +330,7 @@
       ansible.builtin.assert:
         that:
           - direct_count.stdout | int == 1
-          - "alert_log.stdout is search('ALERT id=\\S+ to=security mailed=yes subject=\"' ~ marker ~ '-direct\"')"
+          - "alert_log.stdout is search('ALERT id=\\S+ to=security mailed=yes summary=1 saved=yes subject=\"' ~ marker ~ '-direct\"')"
         fail_msg: >-
           An alert sent with --direct must be in /var/log/host-alerts.log,
           marked mailed=yes, and mailed once (by host-alert), not again by

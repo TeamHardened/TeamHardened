@@ -71,8 +71,15 @@ mail_relay_test_email: true
 
 # Longest report logged with one alert, in lines. Every line is recorded in
 # syslog and forwarded to the remote collector; a longer report is cut, with
-# a note of how many lines were left out and where the full report is.
+# a note of how many lines were left out. The full report is saved on the
+# host (alert_report_keep_days).
 alert_report_max_lines: 200
+
+# Days a full alert report is kept in /var/lib/host-alert/reports (root
+# only). Alert emails carry a summary and this path, never the report
+# itself: a report can list unpatched vulnerabilities and changed system
+# files, which should not sit in plain text in a mailbox.
+alert_report_keep_days: 90
 
 # Most alert emails sent in one hour. A runaway script, or an intruder
 # trying to bury one alert under thousands, would otherwise flood the inboxes
@@ -568,7 +575,10 @@ pam_password_quality_enabled: true
 # mechanism (unattended-upgrades / dnf-automatic / zypper timer). Disabling
 # leaves known CVEs unpatched until manual intervention.
 unattended_upgrades_enabled: true
-unattended_upgrades_email: "{{ alert_email_ops }}"
+# Recipients of the update reports (unattended-upgrades, dnf-automatic,
+# openSUSE's patch script, vendor package updates): the security list, like
+# every other alert.
+unattended_upgrades_email: "{{ alert_email }}"
 unattended_upgrades_reboot: false # Enable only during maintenance windows
 unattended_upgrades_reboot_time: "04:00"
 

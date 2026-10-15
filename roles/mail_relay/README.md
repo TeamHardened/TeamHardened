@@ -132,7 +132,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 >
 > The Bridge holds your Proton account session and sees every alert, so a tampered package would be a credential thief installed by root. The role downloads Proton's key and stops unless its fingerprint matches the one pinned in the role; checks the package's signature with a keyring holding only that key; and keeps GPG checking on for `dnf` and `zypper`. A signature proves a package came from Proton, not that Proton's release process was sound, so `standalone_tools_update_policy: pinned` adds "only the version you reviewed", checked by its SHA256.
 >
-> **Configurable:** `standalone_tools_update_policy`, `protonmail_bridge_version` and its checksums. **In the code:** [which version](tasks/protonmail_bridge.yml#L97 "§doc mail.bridge-version"), [the key](tasks/protonmail_bridge.yml#L187 "§doc mail.bridge-key"), [the signature](tasks/protonmail_bridge.yml#L236 "§doc mail.bridge-signature"), [the pinned fingerprint](vars/main.yml#L120 "§doc mail.bridge-fingerprint"), [the pins](../../group_vars/all/advanced.yml#L734 "§doc mail.bridge-pins").
+> **Configurable:** `standalone_tools_update_policy`, `protonmail_bridge_version` and its checksums. **In the code:** [which version](tasks/protonmail_bridge.yml#L97 "§doc mail.bridge-version"), [the key](tasks/protonmail_bridge.yml#L187 "§doc mail.bridge-key"), [the signature](tasks/protonmail_bridge.yml#L236 "§doc mail.bridge-signature"), [the pinned fingerprint](vars/main.yml#L120 "§doc mail.bridge-fingerprint"), [the pins](../../group_vars/all/advanced.yml#L744 "§doc mail.bridge-pins").
 
 </details>
 
@@ -251,11 +251,11 @@ for f in protonmail-bridge_${V}-1_amd64.deb protonmail-bridge-${V}-1.x86_64.rpm;
 done
 ```
 
-Put the version and the two hashes in [the pins](../../group_vars/all/advanced.yml#L734 "§doc mail.bridge-pins") and run the playbook.
+Put the version and the two hashes in [the pins](../../group_vars/all/advanced.yml#L744 "§doc mail.bridge-pins") and run the playbook.
 
 ## Where it lives in the code
 
-- **Settings you change:** [provider and sender](../../group_vars/all/quickstart.yml#L134 "§doc mail.provider-setting") (`quickstart.yml`), [the relay's tuning](../../group_vars/all/advanced.yml#L36 "§doc mail.settings") and [the Bridge pins](../../group_vars/all/advanced.yml#L734 "§doc mail.bridge-pins") (`advanced.yml`), [the credentials](../../vault/secrets.yml.example#L20 "§doc mail.vault") (`vault/secrets.yml`).
+- **Settings you change:** [provider and sender](../../group_vars/all/quickstart.yml#L134 "§doc mail.provider-setting") (`quickstart.yml`), [the relay's tuning](../../group_vars/all/advanced.yml#L36 "§doc mail.settings") and [the Bridge pins](../../group_vars/all/advanced.yml#L744 "§doc mail.bridge-pins") (`advanced.yml`), [the credentials](../../vault/secrets.yml.example#L20 "§doc mail.vault") (`vault/secrets.yml`).
 - **Postfix**, `templates/main.cf.j2`: [identity](templates/main.cf.j2#L19 "§doc mail.identity") · [no listener](templates/main.cf.j2#L31 "§doc mail.no-listener") · [no local delivery](templates/main.cf.j2#L49 "§doc mail.no-local") · [address rewriting](templates/main.cf.j2#L74 "§doc mail.rewrite") · [the relay](templates/main.cf.j2#L94 "§doc mail.relay") · [TLS](templates/main.cf.j2#L109 "§doc mail.tls") · [authentication](templates/main.cf.j2#L161 "§doc mail.sasl") · [the queue](templates/main.cf.j2#L179 "§doc mail.queue"); the maps: [recipients](templates/recipient_rewrite.regexp.j2#L4 "§doc mail.recipient-map") · [senders](templates/sender_rewrite.regexp.j2#L4 "§doc mail.sender-map")
 - **The tasks**, `tasks/main.yml`: [settings checked](tasks/main.yml#L50 "§doc mail.validate") · [every listener disabled](tasks/main.yml#L206 "§doc mail.master-cf") · [credentials](tasks/main.yml#L250 "§doc mail.credentials") · [configuration checked](tasks/main.yml#L288 "§doc mail.check") · [test email](tasks/main.yml#L324 "§doc mail.test-email")
 - **The Bridge**, `tasks/protonmail_bridge.yml`: [overview](tasks/protonmail_bridge.yml#L2 "§doc mail.bridge") · [which version](tasks/protonmail_bridge.yml#L97 "§doc mail.bridge-version") · [the key](tasks/protonmail_bridge.yml#L187 "§doc mail.bridge-key") · [the signature](tasks/protonmail_bridge.yml#L236 "§doc mail.bridge-signature"); [the pinned fingerprint](vars/main.yml#L120 "§doc mail.bridge-fingerprint") in `vars/main.yml`.

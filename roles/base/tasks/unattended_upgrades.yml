@@ -148,6 +148,7 @@
       if echo "$OUTPUT" | grep -qE "^The following|patches? needed"; then
           printf '%s\n' "$OUTPUT" |
               host-alert --tag zypper-security-update --severity notice \
+                  --summary "zypper applied security patches; the report lists them." \
                   --report "$LOGFILE" --subject "Security patches applied on $(hostname)"
       fi
     owner: root

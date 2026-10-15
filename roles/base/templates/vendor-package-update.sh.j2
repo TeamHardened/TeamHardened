@@ -49,10 +49,9 @@ umask 027
 POLICY="{{ vendor_packages_update_policy | default('auto') }}"
 PKG_FAMILY="{{ ansible_facts.os_family }}"
 HOST_FQDN="{{ server_hostname }}"
-# Recipients: unattended_upgrades_email, or the "ops" list (admins with
-# alert_level: all) when it is empty. host-alert falls back to root, which
-# the mail relay redirects to the security list, when that is empty too.
-ALERT_TO="{{ (unattended_upgrades_email | default('') | replace(' ', '')) or 'ops' }}"
+# Recipients: unattended_upgrades_email (the security list by default), or
+# the security list when it is empty.
+ALERT_TO="{{ (unattended_upgrades_email | default('') | replace(' ', '')) or 'security' }}"
 {# Everything below is plain bash; raw stops Jinja from reading bash's ${#array[@]} as a Jinja comment. #}
 {% raw %}
 

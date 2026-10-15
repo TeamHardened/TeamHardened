@@ -10,7 +10,7 @@
 # one on facility local3 as a header, the report's lines and a trailer, all
 # carrying the alert's id:
 #
-#   ALERT id=<id> to=<to> [mailed=yes] subject="<subject>"
+#   ALERT id=<id> to=<to> [mailed=yes] summary=<n> [saved=yes] subject="<subject>"
 #   id=<id> | <report line>
 #   ALERT-END id=<id> lines=<n>
 #
@@ -20,7 +20,8 @@
 #   <ISO date> <host> <program>[<severity>]: <message>
 #
 # This program follows that file, puts each alert back together and hands
-# it to sendmail. An alert is sent when its trailer arrives, or after WAIT
+# its SUMMARY to sendmail: the first <n> report lines and where the full
+# report is (host-alert explains why the report itself is never emailed). An alert is sent when its trailer arrives, or after WAIT
 # seconds without it (marked incomplete), so a lost line cannot hold an
 # alert back for ever. An alert marked mailed=yes was already emailed by
 # host-alert itself (--direct) and is not sent again.
@@ -58,7 +59,10 @@ RETRY = 60          # seconds between attempts at an alert sendmail refused
 POLL = 2            # seconds between checks of the log file
 
 LINE = re.compile(r"^(\S+) (\S+) ([A-Za-z0-9._-]+)\[([a-z]+)\]: (.*)$")
-HEADER = re.compile(r'^ALERT id=(\S+) to=(\S+)( mailed=yes)? subject="(.*)"$')
+HEADER = re.compile(r'^ALERT id=(\S+) to=(\S+)( mailed=yes)?(?: summary=(\d+))?'
+                    r'( saved=yes)? subject="(.*)"$')
+REPORT_DIR = "/var/lib/host-alert/reports"
+SUMMARY_MAX = 10    # summary lines when the header did not say (lost header)
 BODY = re.compile(r"^id=(\S+) \|(?: (.*))?$")
 TRAILER = re.compile(r"^ALERT-END id=(\S+) lines=(\d+)$")
 ADDRESSES = re.compile(r"^[A-Za-z0-9.@_%+,-]+$")
@@ -173,7 +177,9 @@ class Collector:
             self.pending[key] = {
                 "start": offset, "seen": now, "to": h.group(2),
                 "mailed": bool(h.group(3)),
-                "subject": h.group(4), "program": program,
+                "summary": int(h.group(4)) if h.group(4) else None,
+                "saved": bool(h.group(5)),
+                "subject": h.group(6), "program": program,
                 "severity": severity, "date": date, "lines": [],
             }
         elif b := BODY.match(message):
@@ -190,6 +196,7 @@ class Collector:
         # alert: better a report without its subject than no report.
         return self.pending.setdefault(key, {
             "start": offset, "seen": now, "to": "security", "mailed": False,
+            "summary": None, "saved": False,
             "subject": f"alert from {program} (header line missing)",
             "program": program, "severity": severity, "date": date,
             "lines": [],
@@ -200,7 +207,21 @@ class Collector:
         if alert["mailed"]:
             return
         host, alert_id = key
-        body = "\n".join(alert["lines"]) + "\n" if alert["lines"] else ""
+        lines = alert["lines"]
+        count = alert["summary"]
+        if count is None:
+            # Header lost: the first paragraph, as host-alert would choose.
+            count = next((i for i, l in enumerate(lines) if not l.strip()), len(lines))
+            count = min(count, SUMMARY_MAX)
+        summary = lines[:count]
+        total = expected if expected is not None else len(lines)
+        body = "\n".join(summary) + "\n\n" if summary else ""
+        if total > len(summary):
+            body += (f"The full report ({total} lines) is not emailed. "
+                     f"Read it on {host}:\n")
+            if alert["saved"]:
+                body += f"  sudo less {REPORT_DIR}/{alert_id}.txt\n"
+            body += f'  sudo grep -F "id={alert_id}" {LOG}\n'
         if expected is None:
             body += ("\n[Incomplete: the end of this alert did not reach the "
                      f"log within {WAIT}s; see {LOG}.]\n")

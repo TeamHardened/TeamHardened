@@ -21,7 +21,8 @@
 #   6. The queue drains (nothing stuck)
 #   7. nullmailer is not installed
 #   8. host-alert records an alert in syslog (facility local3, the report
-#      cut at alert_report_max_lines) and mails it in full; a newline in the
+#      cut at alert_report_max_lines), saves the full report root-only, and
+#      mails only the summary and the saved copy's path; a newline in the
 #      subject cannot add a header, and a malformed --to is refused
 # =============================================================================
 
@@ -252,10 +253,11 @@
     # 8. host-alert: logged, mailed, and not injectable
     # -------------------------------------------------------------------------
 
-    - name: Raise an alert with a seven-line report
+    # The report: a one-line summary, an empty line, seven detail lines.
+    - name: Raise an alert with a summary and a seven-line report
       ansible.builtin.shell: |
         set -o pipefail
-        printf 'line %s\n' 1 2 3 4 5 6 7 |
+        { echo 'summary of the finding'; echo; printf 'line %s\n' 1 2 3 4 5 6 7; } |
           /usr/local/sbin/host-alert --tag molecule-alert --severity crit \
             --subject '{{ marker }}-alert' --report /var/log/molecule-report.log
       args:
@@ -276,16 +278,39 @@
         _lines: "{{ alert_journal.stdout_lines | select('search', marker ~ '-alert|^id=|^ALERT-END') | list }}"
       ansible.builtin.assert:
         that:
-          - _lines | select('match', '^ALERT id=\\S+ to=security mailed=yes subject=\"' ~ marker ~ '-alert\"$') | list | length == 1
-          - _lines | select('match', '^id=\\S+ \\| line [1-5]$') | list | length == 5
-          - _lines | select('search', 'line [67]$') | list | length == 0
-          - _lines | select('search', '2 more line\\(s\\) in /var/log/molecule-report.log') | list | length == 1
-          - _lines | select('match', '^ALERT-END id=\\S+ lines=7$') | list | length == 1
+          - _lines | select('match', '^ALERT id=\\S+ to=security mailed=yes summary=1 saved=yes subject=\"' ~ marker ~ '-alert\"$') | list | length == 1
+          - _lines | select('match', '^id=\\S+ \\| (summary of the finding|line [1-3])$') | list | length == 4
+          - _lines | select('search', 'line [4-7]$') | list | length == 0
+          - _lines | select('search', '4 more line\\(s\\) in /var/lib/host-alert/reports/\\S+\\.txt') | list | length == 1
+          - _lines | select('match', '^ALERT-END id=\\S+ lines=9$') | list | length == 1
         fail_msg: >-
-          host-alert should log a header, the first five report lines
-          (alert_report_max_lines), a note of the two left out, and a
-          trailer, all on facility local3 at severity crit. The journal has:
-          {{ alert_journal.stdout_lines }}
+          host-alert should log a header (summary=1, saved=yes), the first
+          five report lines (alert_report_max_lines), a note of the four left
+          out naming the saved copy, and a trailer, all on facility local3 at
+          severity crit. The journal has: {{ alert_journal.stdout_lines }}
+
+    - name: Read the saved copy of the report
+      ansible.builtin.shell: |
+        set -o pipefail
+        f=$(grep -l -- '{{ marker }}-alert' /var/lib/host-alert/reports/*.txt)
+        stat -c '%a %U' /var/lib/host-alert/reports "$f"
+        cat "$f"
+      args:
+        executable: /bin/bash
+      register: saved_report
+      changed_when: false
+
+    - name: Assert the full report was saved, readable by root only
+      ansible.builtin.assert:
+        that:
+          - saved_report.stdout_lines[0] == '700 root'
+          - saved_report.stdout_lines[1] == '600 root'
+          - "'line 7' in saved_report.stdout"
+          - "'Source:   /var/log/molecule-report.log' in saved_report.stdout"
+        fail_msg: >-
+          The full report must be saved in /var/lib/host-alert/reports
+          (0700) as a 0600 root file holding every line: it is the copy the
+          email points to. Got: {{ saved_report.stdout_lines }}
 
     - name: Try to add a header through the subject
       ansible.builtin.shell: |
@@ -318,7 +343,7 @@
         (sink_alerts.stdout | from_json | selectattr('data', 'search', marker ~ '-alert') | list | length > 0)
         and (sink_alerts.stdout | from_json | selectattr('data', 'search', marker ~ '-inject') | list | length > 0)
 
-    - name: Assert the alert was mailed in full to the security list
+    - name: Assert only the summary was mailed, to the security list
       vars:
         _msg: "{{ sink_alerts.stdout | from_json | selectattr('data', 'search', marker ~ '-alert') | first }}"
       ansible.builtin.assert:
@@ -326,11 +351,14 @@
           - _msg.rcpt_tos | sort == alert_recipients | sort
           - "_msg.data is search('(?m)^Subject: \\[MOLECULE\\] ' ~ marker ~ '-alert\\r?$')"
           - "_msg.data is search('(?m)^X-Host-Alert-Id: ')"
-          - "_msg.data is search('(?m)^line 7\\r?$')"
+          - "_msg.data is search('(?m)^summary of the finding\\r?$')"
+          - "_msg.data is search('sudo less /var/lib/host-alert/reports/')"
+          - "_msg.data is not search('(?m)^line [1-7]')"
         fail_msg: >-
           The emailed alert should go to {{ alert_recipients }} with the
-          subject prefix and carry the whole report (line 7 included; only
-          the log copy is cut). It arrived as: recipients={{ _msg.rcpt_tos }},
+          subject prefix, carry the summary and the saved copy's path, and
+          none of the report's detail lines (a report in plain-text email
+          sits in every mailbox). It arrived as: recipients={{ _msg.rcpt_tos }},
           message: {{ _msg.data }}
 
     - name: Assert a newline in the subject added no recipient

@@ -423,7 +423,9 @@ log {
             parser {
                 regexp-parser(
                     prefix(".alert.")
-                    patterns('^ALERT id=(?<id>\S+) to=\S+(?: mailed=yes)? subject="(?<subject>.*)"$')
+                    # Any key=value fields host-alert puts between to= and
+                    # subject= (mailed=, summary=, saved=, ...) are skipped.
+                    patterns('^ALERT id=(?<id>\S+) to=\S+(?: [a-z]+=\S+)* subject="(?<subject>.*)"$')
                 );
             };
             rewrite { set("${.alert.subject}" value("MESSAGE")); };

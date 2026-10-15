@@ -79,7 +79,7 @@ fail() {
     # $1 = what failed, $2 = file with the tool output to include.
     log "ERROR: $1"
     {
-        printf 'Suricata rule maintenance on %s failed.\n\n' "$HOST_FQDN"
+        printf 'Suricata rule maintenance on %s failed.\n' "$HOST_FQDN"
         printf 'Problem : %s\n' "$1"
         printf 'Result  : the engine was NOT reloaded; it keeps running with the\n'
         printf '          rules it already had loaded. Previous rule files restored.\n\n'
@@ -143,7 +143,7 @@ check_memory() {
     local msg="not enough free memory to test or reload the rules safely (available $(( avail_kb / 1024 )) MB, needed about $(( need_kb / 1024 )) MB)"
     log "ERROR: $msg"
     {
-        printf 'Suricata rule maintenance on %s was skipped.\n\n' "$HOST_FQDN"
+        printf 'Suricata rule maintenance on %s was skipped.\n' "$HOST_FQDN"
         printf 'Problem : %s.\n' "$msg"
         printf 'Result  : nothing was changed; the engine keeps running with the\n'
         printf '          rules it already had loaded.\n\n'

@@ -40,6 +40,7 @@
 
     # Small, so verify.yml can check that a longer report is cut.
     alert_report_max_lines: 5
+    alert_report_keep_days: 90
     # No logging role here, so host-alert mails directly (ALERT_MAIL=direct).
     # The webhook scenario covers mail through syslog-ng.
     logging_enabled: false

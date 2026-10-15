@@ -4,15 +4,16 @@
 # Deployed to: /usr/local/sbin/host-alert
 #
 {# §doc base.host-alert — One way to raise an alert #}
-# Raises an alert: records it in syslog, then has it emailed. Every alert
-# script on this host calls this instead of sendmail, so every alert, with
-# its full report, is in the logs and reaches the remote collector, even
-# when the email is lost or an intruder deletes the local copy.
+# Raises an alert: records it in syslog, saves the full report, then has a
+# summary emailed. Every alert script on this host calls this instead of
+# sendmail, so every alert, with its report, is in the logs and reaches the
+# remote collector, even when the email is lost or an intruder deletes the
+# local copy.
 #
 #   host-alert --tag <program> --subject "<text>"
 #              [--severity crit|err|warning|notice|info]   (default warning)
 #              [--to security|ops|<address>[,<address>...]] (default security)
-#              [--report <path>] [--direct] < report
+#              [--summary "<text>"] [--report <path>] [--direct] < report
 #   host-alert --message --tag <program> [options as above] < email
 #
 # --message: standard input is a complete email, as a tool that sends its
@@ -22,14 +23,26 @@
 # headers, recipients included, are ignored: --to decides. Such a tool's
 # mailer setting points at host-alert instead of sendmail.
 #
-# HOST_ALERT_DRY_RUN=1 prints the email it would send, and nothing else.
+# Only a SUMMARY is emailed, never the report itself. A report can list
+# unpatched vulnerabilities, changed system files, banned addresses and
+# internal paths; in email it would sit in plain text at the provider and in
+# every inbox, where a compromised mail account gives it away. The summary
+# is --summary, or else the report's first paragraph (its lines up to the
+# first empty line, at most SUMMARY_MAX). The full report is saved, readable
+# by root only, in REPORT_DIR/<id>.txt (when run as root; kept for
+# alert_report_keep_days days), and the email says where; it is also in the
+# logs, up to ALERT_MAX_LINES lines.
+#
+# HOST_ALERT_DRY_RUN=1 prints the email it would send and the report it
+# would save, and does nothing else.
 #
 # The report on standard input (optional) is logged line by line. Each line
 # carries the alert's id, so syslog-ng (or the collector) can put the lines
 # back together into one email:
 #
-#   ALERT id=<id> to=<to> [mailed=yes] subject="<subject>"
-#   id=<id> | <report line>             (at most ALERT_MAX_LINES of them)
+#   ALERT id=<id> to=<to> [mailed=yes] summary=<n> [saved=yes] subject="<subject>"
+#   id=<id> | <report line>             (at most ALERT_MAX_LINES of them;
+#                                        the first <n> are the summary)
 #   ALERT-END id=<id> lines=<n>
 #
 # Facility local3 is reserved for these alerts: nothing else on the host
@@ -50,8 +63,8 @@
 # is for alerts about conditions that can stop the logging path (a full
 # disk, syslog-ng failing): those must not depend on it.
 #
-# --report names the file holding the full report, mentioned when the
-# report is cut at ALERT_MAX_LINES lines.
+# --report names where the report's data comes from (a log file, say); the
+# email mentions it next to the saved copy.
 
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -63,15 +76,17 @@ ALERT_SUBJECT_PREFIX=""
 ALERT_TO_SECURITY=""
 ALERT_TO_OPS=""
 ALERT_MAX_LINES=200
+REPORT_DIR=/var/lib/host-alert/reports
+SUMMARY_MAX=10
 # shellcheck source=/dev/null
 [ -r /etc/host-alert.conf ] && . /etc/host-alert.conf
 
 usage() {
-    echo "usage: host-alert [--message] --tag <program> --subject <text> [--severity <level>] [--to security|ops|<addresses>] [--report <path>] [--direct] < report" >&2
+    echo "usage: host-alert [--message] --tag <program> --subject <text> [--severity <level>] [--to security|ops|<addresses>] [--summary <text>] [--report <path>] [--direct] < report" >&2
     exit 2
 }
 
-tag="" subject="" severity=warning to=security report_path="" direct=no message=no
+tag="" subject="" severity=warning to=security report_path="" direct=no message=no summary_arg=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --tag)      [ $# -ge 2 ] || usage; tag=$2; shift 2 ;;
@@ -79,6 +94,7 @@ while [ $# -gt 0 ]; do
         --severity) [ $# -ge 2 ] || usage; severity=$2; shift 2 ;;
         --to)       [ $# -ge 2 ] || usage; to=$2; shift 2 ;;
         --report)   [ $# -ge 2 ] || usage; report_path=$2; shift 2 ;;
+        --summary)  [ $# -ge 2 ] || usage; summary_arg=$2; shift 2 ;;
         --direct)   direct=yes; shift ;;
         --message)  message=yes; shift ;;
         *)          usage ;;
@@ -121,16 +137,21 @@ subject=$(printf '%s' "$subject" | tr -d '\000-\037\177"' | cut -c1-200)
 # No spaces in the header's to= field: "a@x, b@y" becomes "a@x,b@y".
 to=$(printf '%s' "$to" | tr -d ' ')
 case "$ALERT_MAX_LINES" in ''|*[!0-9]*) ALERT_MAX_LINES=200 ;; esac
+case "$report_path" in *[!A-Za-z0-9./_-]*) report_path="" ;; esac
 
 # A short id that is unique enough to tell concurrent alerts apart.
 id="$(date -u +%Y%m%dT%H%M%SZ)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
 
-# The report, read once: it is logged and, for direct mail, mailed too.
-# Control characters other than tab are removed, and each line is cut at
-# 2000 characters so one runaway line cannot fill the log.
+# The report, read once. Control characters other than tab are removed, and
+# each line is cut at 2000 characters so one runaway line cannot fill the
+# log. A --summary becomes the report's first paragraph.
 body=""
 if [ ! -t 0 ]; then
     body=$(tr -d '\000-\010\013-\037\177' | cut -c1-2000)
+fi
+if [ -n "$summary_arg" ]; then
+    summary_arg=$(printf '%s\n' "$summary_arg" | tr -d '\000-\010\013-\037\177' | cut -c1-2000)
+    body=$(printf '%s\n\n%s' "$summary_arg" "$body")
 fi
 if [ -n "$body" ]; then
     total=$(printf '%s\n' "$body" | wc -l)
@@ -138,8 +159,37 @@ else
     total=0
 fi
 
+# The summary: the report's lines up to the first empty one, at most
+# SUMMARY_MAX. The header's summary=<n> lets the mailer take the same lines
+# from the log.
+summary=$(printf '%s\n' "$body" | awk -v max="$SUMMARY_MAX" 'NF == 0 || NR > max { exit } { print }')
+if [ -n "$summary" ]; then
+    summary_lines=$(printf '%s\n' "$summary" | wc -l)
+else
+    summary_lines=0
+fi
+
+# The saved copy: only root can write REPORT_DIR (0700, root). Another
+# account's alert keeps its report in the logs only.
+saved=""
+saved_path="$REPORT_DIR/$id.txt"
+if [ "$(id -u)" -eq 0 ] && [ "$total" -gt 0 ] && [ "${HOST_ALERT_DRY_RUN:-}" != 1 ]; then
+    if ( umask 077 && mkdir -p "$REPORT_DIR" && {
+            printf 'Alert:    %s\nSubject:  %s\nProgram:  %s (%s)\nHost:     %s\nRaised:   %s\n%s\n' \
+                "$id" "$subject" "$tag" "$severity" "$(hostname)" "$(date -Iseconds)" \
+                "${report_path:+Source:   $report_path
+}"
+            printf '%s\n' "$body"
+        } > "$saved_path" ); then
+        saved=" saved=yes"
+    else
+        echo "host-alert: could not save the report to $saved_path; it is in the logs only" >&2
+    fi
+fi
+
 # The email, as host-alert sends it with direct mail (and as the
-# host-alert-mail service builds it from the log).
+# host-alert-mail service builds it from the log): the summary and where
+# the full report is, never the report itself.
 message() {
     case "$to" in
         security) rcpt=${ALERT_TO_SECURITY:-root} ;;
@@ -152,14 +202,25 @@ message() {
     printf 'Auto-Submitted: auto-generated\n'
     printf 'Content-Type: text/plain; charset=UTF-8\n'
     printf 'X-Host-Alert-Id: %s\n\n' "$id"
-    [ -n "$body" ] && printf '%s\n' "$body"
-    printf '\n-- \nAlert %s from %s, also recorded in syslog (local3, tag %s).\n' "$id" "$(hostname)" "$tag"
+    [ -n "$summary" ] && printf '%s\n\n' "$summary"
+    if [ "$total" -gt "$summary_lines" ]; then
+        printf 'The full report (%d lines) is not emailed. Read it on %s:\n' "$total" "$(hostname)"
+        if [ -n "$saved" ] || [ "${HOST_ALERT_DRY_RUN:-}" = 1 ]; then
+            printf '  sudo less %s\n' "$saved_path"
+        fi
+        printf '  sudo grep -F "id=%s" /var/log/host-alerts.log\n' "$id"
+        [ -n "$report_path" ] && printf 'Source: %s\n' "$report_path"
+    fi
+    printf '\n-- \nAlert %s from %s (%s, %s), recorded in syslog (local3).\n' "$id" "$(hostname)" "$tag" "$severity"
 }
 
-# HOST_ALERT_DRY_RUN=1: print the email instead of logging or sending
-# anything. For testing an alert script by hand, and for the Molecule tests.
+# HOST_ALERT_DRY_RUN=1: print the email and the report instead of logging,
+# saving or sending anything. For testing an alert script by hand, and for
+# the Molecule tests.
 if [ "${HOST_ALERT_DRY_RUN:-}" = 1 ]; then
     message
+    printf '\n=== report (saved as %s) ===\n' "$saved_path"
+    [ -n "$body" ] && printf '%s\n' "$body"
     exit 0
 fi
 
@@ -174,12 +235,13 @@ if [ "$ALERT_MAIL" = direct ] || [ "$direct" = yes ]; then
 fi
 
 {
-    printf 'ALERT id=%s to=%s%s subject="%s"\n' "$id" "$to" "$mailed" "$subject"
+    printf 'ALERT id=%s to=%s%s summary=%d%s subject="%s"\n' \
+        "$id" "$to" "$mailed" "$summary_lines" "$saved" "$subject"
     if [ "$total" -gt 0 ]; then
         printf '%s\n' "$body" | head -n "$ALERT_MAX_LINES" | sed "s/^/id=$id | /"
         if [ "$total" -gt "$ALERT_MAX_LINES" ]; then
             printf 'id=%s | ... %d more line(s)%s\n' "$id" "$((total - ALERT_MAX_LINES))" \
-                "${report_path:+ in $report_path}"
+                "${saved:+ in $saved_path}"
         fi
     fi
     printf 'ALERT-END id=%s lines=%d\n' "$id" "$total"

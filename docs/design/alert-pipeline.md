@@ -13,6 +13,7 @@ Every alert is recorded in syslog, so it reaches the remote collector as evidenc
 | A1 | Where email is sent from with a collector | The host's syslog-ng by default. `alert_email_source: collector` (opt-in) stops the host from mailing (direct mail stays) and the collector example sends the mail. |
 | A2 | Multi-line reports (AIDE, scans, CVEs, digests) | The full report goes to syslog, line by line under one run ID, capped; syslog-ng groups it back into one email. |
 | A3 | Mailed directly as well (sendmail, not only syslog) | Disk space/disk full (auditd's `space_left_action`, plus a new check on `/var/log` and `/var/spool`), syslog-ng failing (systemd `OnFailure=`), Postfix's own warnings (`notify_classes`). Backup failures go through syslog-ng only. |
+| A4 | What alert emails contain | A summary only (the report's first paragraph or `--summary`) and where to read the rest. The full report is saved root-only in `/var/lib/host-alert/reports` (`alert_report_keep_days`) and logged up to `alert_report_max_lines`. Routine reports go to the security list; `alert_level` and the ops list stay until reviewed against real alert volume. |
 
 ## Design
 
