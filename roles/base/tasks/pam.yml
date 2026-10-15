@@ -25,6 +25,7 @@
 # password policy is already enforced elsewhere (e.g. a central identity
 # provider fronting PAM, or a config management tool that owns
 # pwquality.conf) and would otherwise conflict with this template.
+# §doc base.pwquality — Password quality
 - name: Configure PAM password quality policy
   ansible.builtin.template:
     src: pwquality.conf.j2

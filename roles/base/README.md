@@ -1,352 +1,66 @@
 # Role: base
 
-Establishes a secure OS baseline before any other role runs. All security
-guarantees of subsequent roles (ssh, firewall, ids) depend on the foundation
-set here.
+![Layer: host](../../docs/diagrams/layer-host.svg)
 
-## What it does
+## In one sentence
 
-### 1. Hostname and timezone
+The base role makes the operating system itself harder to abuse before anything else is installed: it removes what a server does not need, sets the kernel to resist common attacks, and keeps every installed program patched.
 
-Sets the system hostname to `server_hostname` and adds a `/etc/hosts` entry
-so that commands like `sudo` and `mail` can resolve the hostname without
-relying on DNS. Sets the timezone to `server_timezone` (default: UTC).
+**Assumes:** [attack surfaces](../../README.md#attack-surfaces) and [patching](../../README.md#patching-and-updates). **Builds on:** nothing; it runs first, and every later role relies on it.
 
-**Why UTC?** Daylight saving transitions cause 1-hour log gaps twice a year.
-When correlating logs from multiple servers during an incident, mixed timezones
-make event-sequence reconstruction difficult. UTC eliminates this problem.
+## Concepts
 
-### 2. Package management
+### A smaller target
 
-**Removes** legacy network tools that have no place on a server:
+Every installed program and every running service is something an attacker can try. The base role removes tools that send passwords in clear text (`telnet`, `ftp`, `rsh`, NIS), stops services a server rarely needs (printing, network discovery, NFS), and mounts the shared-memory directory `/dev/shm` so nothing can run from it, a favourite place to drop malware.
 
-| Package | Threat |
-|---------|--------|
-| `telnet` | Credentials transmitted in plaintext — trivially intercepted |
-| `rsh-client` (Debian) / `rsh` (RHEL) | Trust-based authentication with no encryption |
-| `ftp` | Credentials and data transmitted in plaintext |
-| `nis` / `ypbind` | Network Information Service: no encryption, no authentication integrity |
+### Kernel settings
 
-**Installs** essential tools that every admin needs: `curl`, `wget`, `vim`,
-`net-tools`, `lsof`, `jq`, `rsync`, `bash-completion`, and the PAM password
-quality library.
+![What the kernel settings change](diagrams/kernel.svg)
 
-### 3. Kernel hardening (sysctl)
+The Linux kernel has hundreds of switches (*sysctls*) whose defaults favour compatibility over safety. This role turns about thirty of them towards safety, in three groups. **Local exploits** become harder to aim: an attacker who can already run a program cannot easily learn where the kernel's code and data are in memory, inspect other processes, or load programs into the kernel. **Network tricks** are refused: forged source addresses, redirections from other machines and floods of half-open connections. **Leaks and misuse** are blocked: a crashing program cannot write its memory (possibly holding keys and passwords) to disk.
 
-Deploys `/etc/sysctl.d/99-hardening.conf` with settings targeting five areas:
+### Patching
 
-**ICMP hardening** — Prevents Smurf amplification attacks (broadcast ping)
-and suppresses log spam from bogus ICMP errors.
+![A security update ships: four kinds of software, four updaters](diagrams/updates.svg)
 
-**IP routing** — Disables acceptance of ICMP redirects (MITM prevention),
-source-routed packets (topology bypassing), and enables strict reverse-path
-filtering (anti-spoofing). Logs "martian" packets as evidence of spoofing.
+Most successful attacks use vulnerabilities that already have a fix. How quickly a fix arrives depends on where the program came from. **Distribution packages** get the distribution's security fixes every day, automatically. **Vendor packages** (Docker, Tailscale, CrowdSec and others, from the vendors' own repositories) are invisible to the distribution's updater, so this role adds its own. **Standalone tools** downloaded from GitHub are checked on every playbook run. **Container images** are updated by the project update timer of the [podman](../podman/README.md) or [docker](../docker/README.md) role, with a rollback when the new image fails its health check. The optional [sbom_scan](../sbom_scan/README.md) role then lists whatever known vulnerabilities are still installed.
 
-**TCP hardening** — Enables SYN cookies (SYN flood DoS mitigation) and
-RFC 1337 protection (TIME_WAIT assassination prevention).
+### Choosing auto or pinned
 
-**Kernel memory** — Full ASLR (`randomize_va_space = 2`), restricted kernel
-pointer access (`kptr_restrict`), restricted dmesg access, restricted
-ptrace scope, and disabled SysRq.
-
-**BPF hardening** — Disables unprivileged BPF access (source of multiple
-kernel CVEs) and enables JIT hardening against JIT-spraying attacks.
-
-Controlled by `sysctl_hardening: true` in `group_vars/all/advanced.yml` .
-
-### 4. Core dump restriction
-
-Disables core dumps from three angles:
-
-- **`fs.suid_dumpable = 0`** (sysctl) — SUID processes cannot dump
-- **`/etc/security/limits.d/no-core-dumps.conf`** — PAM sessions cannot dump
-- **`/etc/profile.d/no-core-dumps.sh`** — Interactive shells cannot dump
-- **`/etc/systemd/system.conf.d/no-core-dumps.conf`** — systemd daemons cannot dump
-
-**Why?** Core dumps of processes that handle secrets (SSH agents, database
-connections, application servers) may write passwords, private keys, or session
-tokens to world-readable files on disk.
-
-### 5. Disable unused services
-
-Stops and disables services that provide no legitimate server function:
-`avahi-daemon` (mDNS leaks hostnames), `cups` (printing), `rpcbind`
-(required only for NFS/NIS), and the NFS server itself.
-
-Services absent from the system are skipped silently — no failure on minimal
-cloud images that never had these installed.
-
-### 6. Mount hardening
-
-Remounts `/dev/shm` with `noexec,nosuid,nodev`:
-
-- **noexec** — Prevents binaries stored in shared memory from being executed
-  directly. Eliminates shared memory as a malware staging area.
-- **nosuid** — SUID bits on `/dev/shm` files are ignored.
-- **nodev** — Device files in `/dev/shm` are ignored.
-
-**Note on `/tmp`:** Hardening `/tmp` with noexec requires either a dedicated
-partition (configured at OS installation) or a systemd tmpfs mount. The
-recommended approach is to use a dedicated partition for `/tmp` at provisioning
-time. This role does not modify `/tmp` mount options to avoid breaking systems
-where `/tmp` is on the root filesystem.
-
-### 7. PAM password quality
-
-Configures `/etc/security/pwquality.conf` with NIST SP 800-63B / CIS Level 1
-aligned settings:
-
-- Minimum 12 characters
-- At least one digit, uppercase, lowercase, and special character
-- Rejects passwords similar to the username
-- Dictionary check against common words
-- Rejects passwords too similar to the previous password (`difok = 8`)
-
-This applies to local password changes (sudo prompts, `passwd` command) and
-does NOT affect SSH key or TOTP authentication.
-
-### 8. Login banners
-
-Deploys three banner files with an "authorised access only" legal warning:
-
-| File | When displayed |
-|------|---------------|
-| `/etc/motd` | After successful SSH or console login (via PAM) |
-| `/etc/issue` | Before local console login prompt |
-| `/etc/issue.net` | Before SSH login prompt (requires `Banner /etc/issue.net` in sshd_config — set by the `ssh` role) |
-
-Also removes cloud-init dynamic motd scripts on Ubuntu that would otherwise
-overwrite or append to the banner.
-
-### 9. Automatic security updates
-
-| Distribution | Mechanism |
-|---|---|
-| Debian / Ubuntu | `unattended-upgrades` — applies `*-security` origins daily |
-| RHEL / Rocky / AlmaLinux | `dnf-automatic-install.timer` — applies security advisories daily |
-| openSUSE Leap | Custom systemd timer running `zypper patch --category security` |
-
-All mechanisms apply security patches only. Feature updates require a
-deliberate operator decision. Email notifications are sent through the
-[mail_relay](../mail_relay/README.md) role (Postfix) when patches are applied.
-
-Controlled by `unattended_upgrades_reboot` and `unattended_upgrades_email`
-in `group_vars/all/advanced.yml` .
-
-**Locally changed configuration files are kept (Debian/Ubuntu).** The
-playbook edits several files that packages ship as dpkg "conffiles" (for
-example syslog-ng's `/etc/logrotate.d/syslog-ng`, fail2ban's and Suricata's
-logrotate files). When a security update brings a new
-default version of such a file, dpkg would normally ask which one to keep;
-unattended-upgrades cannot answer and instead **skips that package** ("has
-conffile prompt and needs to be upgraded manually"), leaving its security
-fix uninstalled. `50unattended-upgrades` therefore passes
-`--force-confdef --force-confold` to dpkg: the local version is kept and the
-new default is saved next to it as `*.dpkg-dist` for review. The next
-playbook run re-applies the managed files anyway.
-
-These mechanisms only see **distro** packages. Software from vendor
-repositories is handled by the next section.
-
-### 10. Vendor package updates
-
-**The gap.** Docker, Tailscale, CrowdSec, Falco, cloudflared and the Wazuh
-agent come from their vendors' own repositories (download.docker.com,
-pkgs.tailscale.com, and so on; on openSUSE, Docker and Trivy are distro
-packages instead and follow the distro updater). None of the distro updaters above touch them:
-unattended-upgrades only allows the distro's `-security` origins,
-dnf-automatic only applies packages that carry a security advisory (vendor
-repositories publish none), and `zypper patch` only applies distro patches.
-The roles install with `state: present`, so re-running the playbook does not
-upgrade them either. Without this section, each of those daemons (most run
-as root, most face the network) would stay at its provisioning-day version
-forever while CVEs pile up.
-
-**The mechanism.** This role deploys:
-
-| Piece | Purpose |
-|---|---|
-| `/etc/vendor-packages.d/<role>.list` | One file per enabled vendor role, written by that role, one package name per line. Only listed packages are ever touched |
-| `/etc/vendor-packages.d/pinned-always/` | Lists that are never upgraded automatically (the Wazuh agent; Trivy when `standalone_tools_update_policy: pinned`) |
-| `/etc/vendor-packages.d/auto/` | Lists upgraded daily whatever `vendor_packages_update_policy` says (Trivy when `standalone_tools_update_policy: auto`) |
-| `/usr/local/sbin/vendor-package-update.sh` | The worker, with three modes (`update`, `check`, `report`) |
-| `vendor-package-update.timer` | Daily `update` run (`vendor_packages_update_schedule`, plus up to 1 h random delay). Enabled when `vendor_packages_update_policy` or `standalone_tools_update_policy` is `auto` |
-| `vendor-package-check.timer` | Weekly `check` run (`vendor_packages_check_schedule`). Always enabled; silent unless something is out of date |
-| `/var/log/vendor-package-update.log` | Full package-manager output, rotated by `/etc/logrotate.d/vendor-package-update` |
-
-Each vendor role installs its packages through the shared task file
-`tasks/vendor_package.yml` , so the version and hold logic lives in one place.
-The script reads only root-owned list files and rejects any line that is not a
-plain package name, so a damaged file cannot smuggle an option into the
-package manager. With no list files at all (no vendor role enabled) every mode
-is a no-op.
-
-**Two policies,** chosen with `vendor_packages_update_policy` in
-`group_vars/all/advanced.yml` :
+Updating automatically closes the window between a fix and its installation, but it also installs a release nobody has looked at. In March 2026 attackers pushed a malicious Trivy release through Aqua Security's own pipeline, properly signed. So vendor packages and standalone tools each follow a policy:
 
 | | `auto` (default) | `pinned` |
 |---|---|---|
-| What gets installed | The latest release | Exactly the version in `vendor_package_versions` |
-| Later upgrades | Daily, automatic, listed packages only | Never by themselves; packages are held (`apt-mark hold` / `dnf versionlock` / `zypper addlock`) |
-| New hosts | Get the newest release | Get the same version as existing hosts |
-| Email | After each upgrade, listing `package: old → new`; on any failure | Weekly, when newer versions exist |
-| Protects against | Known CVEs in old versions (the patch window closes within a day) | A malicious or broken release reaching your fleet before you have reviewed it |
-| Risk | A bad release arrives automatically | Security fixes arrive only when you bump the pin |
+| What gets installed | the newest release | exactly the version you pinned |
+| Later upgrades | daily, emailed (`old → new`) | only when you raise the pin |
+| Protects against | known vulnerabilities in old versions | a malicious or broken release arriving before you have reviewed it |
+| Costs | a bad release arrives automatically | fixes arrive only when someone acts on the weekly "newer version available" email |
 
-`auto` is the default because, for most operators, unpatched known
-vulnerabilities are the larger and more common risk. Auto-upgrading Docker is
-safe for running workloads because the docker role's `daemon.json` sets
-`"live-restore": true` : containers keep running while `dockerd` restarts. The
-upgrade uses `apt-get install --only-upgrade --no-remove` (Debian/Ubuntu),
-`dnf upgrade` (RHEL) or `zypper update` (openSUSE) with only the listed
-package names, keeps existing configuration files, and never removes a
-package to satisfy dependencies. Choose `pinned` if you run a change-window
-process and someone reliably reads the weekly email.
+Choose `pinned` only if someone reads that email and acts on it. The Wazuh agent is always pinned, because it must never be newer than the Wazuh manager.
 
-**The Wazuh agent is always pinned** to `wazuh_agent_version`, whatever the
-policy. Wazuh supports agents at the same version as the manager or older,
-never newer, so an agent that upgraded itself ahead of the manager could stop
-reporting and silently blind your SIEM. Upgrades therefore go manager-first:
+### The rest of the baseline
 
-1. Upgrade the Wazuh manager.
-2. Set `wazuh_agent_version` in `group_vars/all/advanced.yml` to the manager's version.
-3. Run `ansible-playbook playbook.yml --tags wazuh_agent --ask-vault-pass` .
+Every server uses UTC, so logs from several servers line up during an incident, with no daylight-saving gaps. Local passwords (used by `sudo`) must be strong. Login banners warn that the system is private before anyone logs in, which some jurisdictions require before unauthorized access can be prosecuted.
 
-The weekly check still lists the agent when a newer one exists, as a reminder
-to do exactly that.
+## How this project hardens it
 
-**Reading the alerts.** Every email subject starts with
-`alert_email_subject_prefix` and goes to `unattended_upgrades_email` (the
-`alert_level: all` admins; when nobody has that level, mail goes to `root`,
-which the mail relay redirects to the security recipients):
+### Security threats addressed
 
-- *Vendor packages upgraded on &lt;host&gt;* — informational. Lists each
-  upgrade as `package: old → new`. If a service misbehaves afterwards, this
-  tells you exactly what changed and when.
-- *Vendor package updates available on &lt;host&gt;* — action needed under
-  `pinned` (or for the Wazuh agent). Read the vendor's release notes, then
-  bump the pin.
-- *Vendor package update FAILED on &lt;host&gt;* — the run stopped (for
-  example a vendor repository was unreachable or its signing key expired).
-  The email quotes the last lines of package-manager output; your vendor
-  packages may be out of date until it is fixed. Repository errors are
-  deliberately treated as failures (`apt-get update --error-on=any`), because
-  a silently dead repository would mean no more updates, ever.
+| Threat | Mitigation in the code |
+|---|---|
+| Cleartext-password tools | [removed](tasks/packages.yml#L24 "§doc base.remove-packages") |
+| Unneeded network services | [stopped and disabled](tasks/services.yml#L19 "§doc base.services") |
+| Malware staged in shared memory | [/dev/shm mounted noexec,nosuid,nodev](tasks/mounts.yml#L24 "§doc base.shm") |
+| Kernel exploits | [memory and exploit mitigation](templates/sysctl-hardening.conf.j2#L96 "§doc base.sysctl-kernel"), [BPF restrictions](templates/sysctl-hardening.conf.j2#L179 "§doc base.sysctl-bpf") |
+| Spoofing, redirects, floods | [ICMP](templates/sysctl-hardening.conf.j2#L10 "§doc base.sysctl-icmp"), [routing](templates/sysctl-hardening.conf.j2#L27 "§doc base.sysctl-routing") and [TCP](templates/sysctl-hardening.conf.j2#L79 "§doc base.sysctl-tcp") settings |
+| Secrets written to disk by a crash | [core dumps off in three layers](tasks/sysctl.yml#L47 "§doc base.core-dumps") |
+| Link tricks in shared directories | [protected hard and symbolic links](templates/sysctl-hardening.conf.j2#L146 "§doc base.sysctl-fs") |
+| Weak local passwords | [password quality rules](tasks/pam.yml#L28 "§doc base.pwquality") |
+| Known vulnerabilities left unpatched | [daily security updates](tasks/unattended_upgrades.yml#L2 "§doc base.updates"), [vendor package updates](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates"), [standalone tools checked each run](tasks/github_release.yml#L2 "§doc base.github-release") |
+| An update skipped over a changed config file | [local config files kept](templates/50unattended-upgrades.j2#L61 "§doc base.updates-conffiles") so the fix still installs |
 
-Each event is also written to syslog with tag `vendor-package-update`, so the
-[webhook](../webhook/README.md) role and remote syslog see it even if email
-is down.
-
-**Pinning a fleet (switching auto → pinned):**
-
-1. On a host that already runs the packages, print the installed versions as YAML:
-   `sudo /usr/local/sbin/vendor-package-update.sh report`
-2. Paste the output into `group_vars/all/advanced.yml` and set
-   `vendor_packages_update_policy: pinned` .
-3. Run the playbook. Each vendor role installs the exact version and holds it;
-   the daily upgrade timer is disabled.
-
-If a pinned package has no entry, the play stops and names it. To see what a
-repository offers: `apt-cache policy <pkg>` (Debian/Ubuntu),
-`dnf list --showduplicates <pkg>` (RHEL) or `zypper search -s <pkg>`
-(openSUSE). Versions are the vendor's own number (`29.8.1`), without the
-epoch or distro suffix that apt shows (`5:29.8.1-1~debian.13~trixie`), and
-must be quoted so YAML does not turn `1.10` into `1.1`.
-
-**Bumping a pin:**
-
-1. Change the version in `vendor_package_versions` (or `wazuh_agent_version`).
-2. Run the playbook, or just the role: `ansible-playbook playbook.yml --tags docker --ask-vault-pass` .
-3. The role releases the old hold, installs the new version, and holds it again.
-
-Downgrades are refused: if a host already has a newer version than the pin,
-the play stops instead of silently rolling back a security daemon (which
-could reintroduce fixed CVEs). Usually the pin is just stale and should be
-raised; to roll back deliberately, downgrade by hand and re-run.
-
-**Switching pinned → auto:** set `vendor_packages_update_policy: auto` and run
-the playbook. The holds are released (a held package would otherwise be
-skipped by every daily run, and the daily run warns in syslog if it finds one)
-and the daily timer is enabled again.
-
-**Run it by hand:**
-
-```bash
-sudo /usr/local/sbin/vendor-package-update.sh update   # upgrade now (auto policy)
-sudo /usr/local/sbin/vendor-package-update.sh check    # report newer pinned versions now
-sudo /usr/local/sbin/vendor-package-update.sh report   # print installed versions as YAML
-systemctl list-timers 'vendor-package-*'                # next scheduled runs
-journalctl -u vendor-package-update.service             # past runs
-```
-
-**Adding a package source later.** The list files are a plain drop-in
-directory: a future role only has to write `/etc/vendor-packages.d/<role>.list` ,
-most simply by importing `tasks/vendor_package.yml` like the existing roles do.
-
-**A package with its own policy (Trivy).** The sbom_scan role installs Trivy
-through the same `tasks/vendor_package.yml` , but under
-`standalone_tools_update_policy` instead of `vendor_packages_update_policy`
-(see the [sbom_scan README](../sbom_scan/README.md#trivy-updates-auto-or-pinned)).
-It passes the optional parameters `base_vendor_policy` (the policy to
-follow), `base_vendor_versions` (its pins), and `base_vendor_policy_var` /
-`base_vendor_versions_var` (variable names for error messages). Such a list is
-written to `auto/` or `pinned-always/` rather than the top-level directory, so
-the daily and weekly jobs honour that policy; switching modes moves the file.
-Callers that do not pass `base_vendor_policy` behave exactly as before.
-
-### 11. Standalone tools from GitHub releases
-
-kube-bench, Proton Mail Bridge and cloudflared on openSUSE have no package
-repository; they are downloaded from the vendors' GitHub releases. The shared
-task file `tasks/github_release.yml` decides which version each of those roles
-installs under `standalone_tools_update_policy` (`group_vars/all/advanced.yml`):
-
-- `auto` (default): asks the GitHub API for the newest release on each
-  playbook run. If GitHub cannot be reached, the installed version is kept
-  (or, on a fresh host, the pinned version is installed and verified against
-  its pinned checksum), with a ⚠️ warning instead of a failure.
-- `pinned`: always the pinned version; a newer release only prints a ⚠️
-  notice. A version newer than the pin is never downgraded automatically.
-
-It only picks the version. Each role then verifies the download with what that
-vendor publishes (a checksums file, checksums in the release notes, or a
-detached GPG signature) or with the pinned SHA256, and installs nothing if the
-check fails. See the security_scanning, mail_relay and cloudflared READMEs.
-
-## Variables
-
-All variables are set under `group_vars/all/` (`quickstart.yml`, `features.yml` or `advanced.yml`):
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `server_hostname` | `server.example.com` | FQDN to set on the system |
-| `server_timezone` | `UTC` | tz database timezone name |
-| `base_timezone_enforcement_enabled` | `true` | Whether Ansible sets/enforces `server_timezone`. Disable only if another tool (cloud-init, golden image) already owns this setting |
-| `sysctl_hardening` | `true` | Enable/disable kernel sysctl hardening |
-| `base_remove_insecure_packages` | `true` | Whether to remove legacy cleartext-credential packages (telnet, ftp, rsh, NIS). Disable only for a specific, understood legacy dependency |
-| `base_disable_unused_services` | `true` | Master switch for stopping/disabling the services listed in `base_disable_services`. Disable only if this host genuinely needs one of them |
-| `pam_password_quality_enabled` | `true` | Whether to enforce the local password quality policy via `pwquality.conf`. Disable only if password quality is already enforced elsewhere |
-| `unattended_upgrades_enabled` | `true` | Whether to configure and run automatic security updates. Disable only if another patch management process handles this host |
-| `unattended_upgrades_email` | `{{ alert_email }}` | Where to send update notifications |
-| `unattended_upgrades_reboot` | `false` | Auto-reboot after kernel updates |
-| `unattended_upgrades_reboot_time` | `04:00` | Time to reboot if enabled |
-| `vendor_packages_update_policy` | `auto` | `auto` upgrades vendor-repository packages daily and emails what changed; `pinned` installs the exact versions in `vendor_package_versions`, holds them, and emails weekly when newer versions exist. See [Vendor package updates](#10-vendor-package-updates) |
-| `vendor_package_versions` | `{}` | Package name → quoted upstream version, used only by `pinned`. Fill it from `vendor-package-update.sh report` |
-| `vendor_packages_update_schedule` | `*-*-* 04:30:00` | systemd `OnCalendar` for the daily upgrade (plus up to 1 h random delay) |
-| `vendor_packages_check_schedule` | `Mon *-*-* 07:30:00` | systemd `OnCalendar` for the weekly "updates available" check |
-| `standalone_tools_update_policy` | `auto` | Update policy for Trivy, kube-bench, Proton Mail Bridge and cloudflared (openSUSE), independent of `vendor_packages_update_policy` . See [Standalone tools from GitHub releases](#11-standalone-tools-from-github-releases) and the roles' READMEs |
-| `wazuh_agent_version` | `4.9.2` | Exact Wazuh agent version, always pinned; must equal the Wazuh manager version (defined for the wazuh_agent role, enforced through this mechanism) |
-
-## Supported distributions
-
-| Distribution | Package manager | Auto-update mechanism |
-|---|---|---|
-| Debian 13 | apt | unattended-upgrades |
-| Ubuntu 26.04 LTS | apt | unattended-upgrades |
-| Rocky Linux 10 / AlmaLinux 10 | dnf | dnf-automatic |
-| openSUSE Leap 16.0 | zypper | Custom systemd timer |
-
-## Security measures in detail
+### Security measures in detail
 
 The measures are applied in the order listed. Expand each to read what it does and what threat it mitigates.
 
@@ -357,7 +71,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Daylight saving time transitions create a 1-hour window where log timestamps repeat (fall-back) or skip (spring-forward). If you are correlating logs from multiple servers during a security incident and they use different timezones, events appear out of order or missing. Keeping all servers in UTC eliminates these gaps and makes cross-host forensic timelines unambiguous.
 >
-> Configurable via `base_timezone_enforcement_enabled` (default `true`).
+> **Configurable:** `base_timezone_enforcement_enabled` — turn it off only where cloud-init or an image already owns the timezone. **In the code:** [the task](tasks/main.yml#L59 "§doc base.timezone"), [the setting](../../group_vars/all/advanced.yml#L517 "§doc base.settings").
 
 </details>
 
@@ -368,7 +82,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Legacy protocols like telnet, FTP, and rsh were designed before encryption was standard — they send your username, password, and all data in plaintext that anyone on the same network can read with a packet sniffer. There is no situation on a modern server where these should be installed. Removing the packages prevents them from being accidentally started or exploited via a vulnerability in a daemon you didn't know was there.
 >
-> Configurable via `base_remove_insecure_packages` (default `true`).
+> **Configurable:** `base_remove_insecure_packages` — turning it off leaves cleartext-password tools installed. **In the code:** [the task](tasks/packages.yml#L24 "§doc base.remove-packages"), [the setting](../../group_vars/all/advanced.yml#L517 "§doc base.settings").
 
 </details>
 
@@ -555,7 +269,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Every running service is a potential attack surface — an unpatched vulnerability in a daemon you don't need is just as dangerous as one you do. The `base` role stops and disables services like Bluetooth, CUPS (printing), and avahi (mDNS discovery) that have no place on a headless server. Fewer running processes means fewer things that can be exploited.
 >
-> Configurable via `base_disable_unused_services` (default `true`); the list of affected services is `base_disable_services`.
+> **Configurable:** `base_disable_unused_services` — turning it off leaves those listening daemons running. **In the code:** [the task](tasks/services.yml#L19 "§doc base.services"), [the setting](../../group_vars/all/advanced.yml#L517 "§doc base.settings").
 
 </details>
 
@@ -566,7 +280,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > While SSH password authentication is disabled, local passwords still matter — for sudo prompts, console access, and service accounts. The `pam_pwquality` module enforces a minimum of 12 characters with mixed case, digits, and symbols; rejects passwords containing the username; checks against a dictionary of common words; and requires 8 different characters from any previous password. This prevents trivially-guessable passwords on accounts that have local shell access.
 >
-> Configurable via `pam_password_quality_enabled` (default `true`).
+> **Configurable:** `pam_password_quality_enabled` — turning it off allows trivially weak local passwords. **In the code:** [the task](tasks/pam.yml#L28 "§doc base.pwquality"), [the setting](../../group_vars/all/advanced.yml#L517 "§doc base.settings").
 >
 > [Read more 🡽](https://github.com/libpwquality/libpwquality)
 
@@ -579,7 +293,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The time between a CVE being published and an attacker having a working exploit is shrinking — sometimes measured in hours. Waiting for a weekly patch window leaves systems exposed. This playbook enables unattended-upgrades (Debian/Ubuntu), dnf-automatic (RHEL), or a zypper-based systemd timer (openSUSE) to apply security advisories daily, with email confirmation of what was patched. Only security packages are updated automatically; major version changes require a manual run.
 >
-> Configurable via `unattended_upgrades_enabled` (default `true`).
+> **Configurable:** `unattended_upgrades_enabled` — turning it off leaves known vulnerabilities open until someone patches by hand. **In the code:** [the task](tasks/unattended_upgrades.yml#L2 "§doc base.updates"), [the setting](../../group_vars/all/advanced.yml#L545 "§doc base.updates-setting").
 >
 > [Read more 🡽](https://wiki.debian.org/UnattendedUpgrades)
 
@@ -590,8 +304,115 @@ The measures are applied in the order listed. Expand each to read what it does a
 
 > **Keeps Docker, Tailscale, CrowdSec, Falco, cloudflared and the Wazuh agent patched, which the distro security updaters never do.**
 >
-> Software installed from a vendor's own repository is invisible to unattended-upgrades, dnf-automatic and `zypper patch`, which only apply the distro's own security updates. Left alone, these root-level, mostly network-facing daemons would keep the version they had on provisioning day, so every CVE published afterwards would stay exploitable on this host. Under the default `auto` policy a daily timer upgrades exactly the packages the vendor roles registered in `/etc/vendor-packages.d/` and emails what changed (`old → new`); failures are emailed too. Under `pinned`, every vendor package is installed at a reviewed version and held, so a freshly published malicious or broken release cannot reach your hosts until you bump the pin, and a weekly email lists what you are missing. The Wazuh agent is always pinned because it must never be newer than the Wazuh manager. Full details, including how to bump a pin, are in [Vendor package updates](#10-vendor-package-updates).
+> Software installed from a vendor's own repository is invisible to unattended-upgrades, dnf-automatic and `zypper patch`, which only apply the distro's own security updates. Left alone, these root-level, mostly network-facing daemons would keep the version they had on provisioning day, so every CVE published afterwards would stay exploitable on this host. Under the default `auto` policy a daily timer upgrades exactly the packages the vendor roles registered in `/etc/vendor-packages.d/` and emails what changed (`old → new`); failures are emailed too. Under `pinned`, every vendor package is installed at a reviewed version and held, so a freshly published malicious or broken release cannot reach your hosts until you bump the pin, and a weekly email lists what you are missing. The Wazuh agent is always pinned because it must never be newer than the Wazuh manager. How to switch policies and bump a pin is under [Running it](#running-it).
 >
-> Configurable via `vendor_packages_update_policy` (default `auto`).
+> **Configurable:** `vendor_packages_update_policy` — `auto` (default) or `pinned`; see [Choosing auto or pinned](#choosing-auto-or-pinned). **In the code:** [the task](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates"), [the setting](../../group_vars/all/advanced.yml#L558 "§doc base.vendor-setting").
 
 </details>
+
+## On your runtime
+
+The kernel settings are the same for every runtime, with one addition for Kubernetes:
+
+<details>
+<summary><strong>Podman</strong> (default) and <strong>Docker</strong> — the same settings</summary>
+
+Nothing changes. Docker manages reverse-path filtering on its own bridge interfaces, which the strict setting here allows.
+
+</details>
+
+<details>
+<summary><strong>Kubernetes</strong> — forwarding and bridge filtering for pod networking</summary>
+
+A node must forward packets between interfaces and let iptables see bridged pod traffic, or pods cannot reach each other or Services. On `container_mode: kubernetes` the role [turns IP forwarding on and loads br_netfilter](templates/sysctl-hardening.conf.j2#L208 "§doc base.sysctl-k8s"), and lets the kubelet over-commit memory as it expects.
+
+</details>
+
+## Check it yourself
+
+These commands only read; they are safe on a production server.
+
+1. **The kernel settings are in effect:**
+
+   ```bash
+   sysctl kernel.randomize_va_space kernel.kptr_restrict kernel.dmesg_restrict fs.suid_dumpable net.ipv4.tcp_syncookies net.ipv4.conf.all.rp_filter
+   ```
+
+   Expect `2`, `1`, `1`, `0`, `1`, `1`.
+
+2. **Nothing runs from shared memory:**
+
+   ```bash
+   findmnt -no OPTIONS /dev/shm
+   ```
+
+   The options include `noexec`, `nosuid` and `nodev`.
+
+3. **No core dumps:**
+
+   ```bash
+   ulimit -c
+   ```
+
+   Expect `0`.
+
+4. **The updaters are scheduled:**
+
+   ```bash
+   systemctl list-timers 'apt-daily-upgrade*' 'dnf-automatic*' 'zypper-security*' 'vendor-package-*'
+   ```
+
+   One distribution timer (`apt-daily-upgrade` runs unattended-upgrades on Debian and Ubuntu, `dnf-automatic-install` on Rocky and AlmaLinux, `zypper-security-update` on openSUSE), plus `vendor-package-check` and, under `auto`, `vendor-package-update`.
+
+5. **What vendor software is installed, and at which version:**
+
+   ```bash
+   sudo /usr/local/sbin/vendor-package-update.sh report
+   ```
+
+   One `package: "version"` line per vendor package, ready to paste as pins.
+
+## Running it
+
+### Reading the update emails
+
+Every email subject starts with `alert_email_subject_prefix`. *Vendor packages upgraded* lists each `package: old → new`, which tells you exactly what changed if something misbehaves afterwards. *Vendor package updates available* needs action under `pinned` (or for the Wazuh agent): read the release notes, then raise the pin. *Vendor package update FAILED* means a repository was unreachable or its signing key expired, and your vendor packages may be out of date until it is fixed. Each event is also written to syslog (tag `vendor-package-update`), so webhooks and remote logging see it when email is down.
+
+### Pinning, and raising a pin
+
+1. On a host that runs the packages, print the installed versions: `sudo /usr/local/sbin/vendor-package-update.sh report`.
+2. Paste the output into `vendor_package_versions` and set `vendor_packages_update_policy: pinned` ([advanced.yml](../../group_vars/all/advanced.yml#L558 "§doc base.vendor-setting")). Quote every version, so YAML does not read `1.10` as `1.1`.
+3. Run the playbook. Each vendor role installs the exact version and holds it.
+
+To raise a pin, change the version and run the playbook (or just that role, `--tags docker`): the hold is released, the new version installed and held again. A pin lower than the installed version stops the run instead of downgrading a security daemon. To go back to `auto`, set the policy and run the playbook; the holds are released.
+
+The Wazuh agent upgrades manager-first: upgrade the Wazuh manager, set `wazuh_agent_version` to its version, and run `--tags wazuh_agent`.
+
+### Running the updaters by hand
+
+```bash
+sudo /usr/local/sbin/vendor-package-update.sh update   # upgrade now (auto)
+sudo /usr/local/sbin/vendor-package-update.sh check    # list newer versions of pinned packages
+journalctl -u vendor-package-update.service            # past runs
+```
+
+## Where it lives in the code
+
+- **Settings you change:** [hostname and timezone](../../group_vars/all/quickstart.yml#L17 "§doc base.identity-setting") (`quickstart.yml`); [kernel settings on or off](../../group_vars/all/advanced.yml#L507 "§doc base.sysctl-setting"), [the escape hatches](../../group_vars/all/advanced.yml#L517 "§doc base.settings"), [automatic updates and reboots](../../group_vars/all/advanced.yml#L545 "§doc base.updates-setting"), [the vendor package policy and pins](../../group_vars/all/advanced.yml#L558 "§doc base.vendor-setting") and [the standalone tools policy and pins](../../group_vars/all/advanced.yml#L638 "§doc base.standalone-setting") (`advanced.yml`).
+- **The tasks:** [hostname](tasks/main.yml#L32 "§doc base.identity") · [timezone](tasks/main.yml#L59 "§doc base.timezone") · [insecure packages](tasks/packages.yml#L24 "§doc base.remove-packages") · [essential packages](tasks/packages.yml#L47 "§doc base.packages") · [kernel settings](tasks/sysctl.yml#L31 "§doc base.sysctl") · [core dumps](tasks/sysctl.yml#L47 "§doc base.core-dumps") · [unused services](tasks/services.yml#L19 "§doc base.services") · [/dev/shm](tasks/mounts.yml#L24 "§doc base.shm") · [password quality](tasks/pam.yml#L28 "§doc base.pwquality") · [banners](tasks/banner.yml#L29 "§doc base.banners")
+- **The kernel settings**, `templates/sysctl-hardening.conf.j2`, each with the attack it stops: [ICMP](templates/sysctl-hardening.conf.j2#L10 "§doc base.sysctl-icmp") · [routing](templates/sysctl-hardening.conf.j2#L27 "§doc base.sysctl-routing") · [TCP](templates/sysctl-hardening.conf.j2#L79 "§doc base.sysctl-tcp") · [kernel memory](templates/sysctl-hardening.conf.j2#L96 "§doc base.sysctl-kernel") · [filesystem](templates/sysctl-hardening.conf.j2#L146 "§doc base.sysctl-fs") · [BPF](templates/sysctl-hardening.conf.j2#L179 "§doc base.sysctl-bpf") · [Kubernetes](templates/sysctl-hardening.conf.j2#L208 "§doc base.sysctl-k8s")
+- **Updates:** [distribution updaters](tasks/unattended_upgrades.yml#L2 "§doc base.updates") · [config files kept](templates/50unattended-upgrades.j2#L61 "§doc base.updates-conffiles") · [vendor updates](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates") · [the vendor update script](templates/vendor-package-update.sh.j2#L2 "§doc base.vendor-script") · [how a role installs a vendor package](tasks/vendor_package.yml#L2 "§doc base.vendor-package") · [vendor apt repositories](tasks/apt_vendor_repo.yml#L2 "§doc base.apt-vendor-repo") · [standalone tools](tasks/github_release.yml#L2 "§doc base.github-release")
+- **Per distribution**, package and service names: `vars/Debian.yml`, `vars/RedHat.yml`, `vars/Suse.yml`.
+
+## Trade-offs
+
+- **Automatic updates can break things**, and `auto` installs vendor releases nobody reviewed; `pinned` trades that for patch latency (see [Choosing auto or pinned](#choosing-auto-or-pinned)).
+- **Reboots are yours to schedule.** Kernel fixes need a reboot; `unattended_upgrades_reboot` is off by default.
+- **`/tmp` is left alone.** Making it `noexec` needs its own partition or tmpfs, set up when the server is installed.
+- **The escape hatches** each print a warning on every run while turned off; what each gives up is in its measure entry above.
+
+## Going further
+
+- [Kernel sysctl documentation 🡽](https://docs.kernel.org/admin-guide/sysctl/index.html): every setting in the template.
+- [Debian UnattendedUpgrades 🡽](https://wiki.debian.org/UnattendedUpgrades) and [dnf-automatic 🡽](https://dnf.readthedocs.io/en/latest/automatic.html).
+- [The sbom_scan role](../sbom_scan/README.md): what is still vulnerable after all of this.

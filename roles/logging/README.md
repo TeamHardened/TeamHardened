@@ -22,7 +22,7 @@ The role **replaces the distribution's own syslog logrotate file** with `templat
 
 | Distribution | File replaced | What a package update does |
 |---|---|---|
-| Debian / Ubuntu | `/etc/logrotate.d/syslog-ng` (dpkg conffile of `syslog-ng-core`) | keeps ours; unattended-upgrades runs dpkg with `--force-confold` (see the [base role](../base/README.md#9-automatic-security-updates)) |
+| Debian / Ubuntu | `/etc/logrotate.d/syslog-ng` (dpkg conffile of `syslog-ng-core`) | keeps ours; unattended-upgrades runs dpkg with `--force-confold` (see the [base role](../base/README.md#automatic-os-security-updates)) |
 | Rocky / AlmaLinux | `/etc/logrotate.d/syslog` (EPEL `syslog-ng`, `%config(noreplace)`) | keeps ours; a changed upstream copy is saved as `syslog.rpmnew`, which logrotate ignores |
 | openSUSE Leap | `/etc/logrotate.d/syslog`, which overrides the vendor `/usr/etc/logrotate.d/syslog` | nothing: no package owns the `/etc` copy |
 

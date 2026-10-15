@@ -7,6 +7,7 @@
 # so these settings take precedence over any less-restrictive distribution defaults.
 # =============================================================================
 
+{# §doc base.sysctl-icmp — ICMP #}
 # =============================================================================
 # Network: ICMP hardening
 # =============================================================================
@@ -23,6 +24,7 @@ net.ipv4.icmp_echo_ignore_broadcasts = 1
 # them keeps logs clean and focused on genuine events.
 net.ipv4.icmp_ignore_bogus_error_responses = 1
 
+{# §doc base.sysctl-routing — Routing and spoofing #}
 # =============================================================================
 # Network: IP routing and packet validation
 # =============================================================================
@@ -74,6 +76,7 @@ net.ipv4.conf.default.log_martians = 1
 net.ipv4.conf.all.rp_filter = 1
 net.ipv4.conf.default.rp_filter = 1
 
+{# §doc base.sysctl-tcp — TCP and SYN floods #}
 # =============================================================================
 # Network: TCP hardening
 # =============================================================================
@@ -90,6 +93,7 @@ net.ipv4.tcp_syncookies = 1
 # connection, allowing an attacker to hijack long-lived TCP sessions.
 net.ipv4.tcp_rfc1337 = 1
 
+{# §doc base.sysctl-kernel — Kernel memory and exploit mitigation #}
 # =============================================================================
 # Kernel: memory layout and exploit mitigation
 # =============================================================================
@@ -139,6 +143,7 @@ kernel.yama.ptrace_scope = 1
 # normal access controls and authentication entirely.
 kernel.sysrq = 0
 
+{# §doc base.sysctl-fs — Links and core dumps #}
 # =============================================================================
 # Filesystem: exploit mitigation and data protection
 # =============================================================================
@@ -171,6 +176,7 @@ fs.protected_hardlinks = 1
 # attacker's chosen file instead of the intended one.
 fs.protected_symlinks = 1
 
+{# §doc base.sysctl-bpf — BPF #}
 # =============================================================================
 # BPF: unprivileged access and JIT hardening
 # =============================================================================
@@ -199,6 +205,7 @@ kernel.unprivileged_bpf_disabled = 1
 net.core.bpf_jit_harden = 2
 
 {% if container_mode | default('none') == 'kubernetes' %}
+{# §doc base.sysctl-k8s — Kubernetes node requirements #}
 # =============================================================================
 # Kubernetes node requirements
 # These settings are required for pod networking and kubelet operation.

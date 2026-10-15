@@ -1,4 +1,5 @@
 ---
+# §doc base.github-release — Standalone tools from GitHub releases
 # =============================================================================
 # github_release.yml — decide WHICH version of a tool downloaded from GitHub
 # releases to install, under standalone_tools_update_policy.

@@ -238,7 +238,7 @@ This is fundamentally different from every other tunnel approach:
 
 ## Package updates
 
-On Debian/Ubuntu and RHEL, `cloudflared` is installed from Cloudflare's own repository, which the distro's automatic security updates never touch. The role therefore registers it in `/etc/vendor-packages.d/cloudflared.list` , and the base role's [vendor package update mechanism](../base/README.md#10-vendor-package-updates) keeps it patched according to `vendor_packages_update_policy` : by default (`auto`) it is upgraded daily and you get an email listing `old → new`; with `pinned` it is installed at the exact version in `vendor_package_versions` , held, and a weekly email tells you when a newer release exists. The linked section explains how to pin a fleet and how to bump a pin. Removing the role (`cloudflared_enabled: false`) also removes the list file.
+On Debian/Ubuntu and RHEL, `cloudflared` is installed from Cloudflare's own repository, which the distro's automatic security updates never touch. The role therefore registers it in `/etc/vendor-packages.d/cloudflared.list` , and the base role's [vendor package update mechanism](../base/README.md#vendor-package-updates) keeps it patched according to `vendor_packages_update_policy` : by default (`auto`) it is upgraded daily and you get an email listing `old → new`; with `pinned` it is installed at the exact version in `vendor_package_versions` , held, and a weekly email tells you when a newer release exists. The linked section explains how to pin a fleet and how to bump a pin. Removing the role (`cloudflared_enabled: false`) also removes the list file.
 
 ### openSUSE: binary from GitHub releases
 

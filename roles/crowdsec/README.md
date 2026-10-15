@@ -146,7 +146,7 @@ The LAPI binds to `127.0.0.1:8080` (loopback only). Port 8080 is included in SEL
 
 ## Package updates
 
-CrowdSec (`crowdsec` and `crowdsec-firewall-bouncer-iptables`) is installed from CrowdSec's own repository, which the distro's automatic security updates never touch. The role therefore registers both packages in `/etc/vendor-packages.d/crowdsec.list` , and the base role's [vendor package update mechanism](../base/README.md#10-vendor-package-updates) keeps them patched according to `vendor_packages_update_policy` : by default (`auto`) they are upgraded daily and you get an email listing `old → new`; with `pinned` they are installed at the exact version in `vendor_package_versions` , held, and a weekly email tells you when a newer release exists. The linked section explains how to pin a fleet and how to bump a pin.
+CrowdSec (`crowdsec` and `crowdsec-firewall-bouncer-iptables`) is installed from CrowdSec's own repository, which the distro's automatic security updates never touch. The role therefore registers both packages in `/etc/vendor-packages.d/crowdsec.list` , and the base role's [vendor package update mechanism](../base/README.md#vendor-package-updates) keeps them patched according to `vendor_packages_update_policy` : by default (`auto`) they are upgraded daily and you get an email listing `old → new`; with `pinned` they are installed at the exact version in `vendor_package_versions` , held, and a weekly email tells you when a newer release exists. The linked section explains how to pin a fleet and how to bump a pin.
 
 ## Security measures in detail
 

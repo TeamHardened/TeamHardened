@@ -21,6 +21,7 @@
 # effect for any new files created after the remount.
 # =============================================================================
 
+# §doc base.shm — /dev/shm mount options
 - name: Harden /dev/shm mount options (noexec, nosuid, nodev)
   ansible.posix.mount:
     path: /dev/shm

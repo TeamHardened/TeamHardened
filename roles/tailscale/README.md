@@ -202,7 +202,7 @@ Exit nodes must be enabled in the Tailscale admin console as well — advertisin
 
 ## Package updates
 
-`tailscale` is installed from Tailscale's own repository, which the distro's automatic security updates never touch. The role therefore registers it in `/etc/vendor-packages.d/tailscale.list` , and the base role's [vendor package update mechanism](../base/README.md#10-vendor-package-updates) keeps it patched according to `vendor_packages_update_policy` : by default (`auto`) it is upgraded daily and you get an email listing `old → new`; with `pinned` it is installed at the exact version in `vendor_package_versions` , held, and a weekly email tells you when a newer release exists. The linked section explains how to pin a fleet and how to bump a pin.
+`tailscale` is installed from Tailscale's own repository, which the distro's automatic security updates never touch. The role therefore registers it in `/etc/vendor-packages.d/tailscale.list` , and the base role's [vendor package update mechanism](../base/README.md#vendor-package-updates) keeps it patched according to `vendor_packages_update_policy` : by default (`auto`) it is upgraded daily and you get an email listing `old → new`; with `pinned` it is installed at the exact version in `vendor_package_versions` , held, and a weekly email tells you when a newer release exists. The linked section explains how to pin a fleet and how to bump a pin.
 
 During an upgrade `tailscaled` restarts and tailnet connections (including SSH sessions over Tailscale) drop for a few seconds; pick `vendor_packages_update_schedule` accordingly.
 

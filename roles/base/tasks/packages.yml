@@ -21,6 +21,7 @@
 # a decades-old backup system that only speaks rsh, or an internal NIS
 # domain that hasn't been migrated yet). Leave this true unless you have
 # a specific, understood reason to keep cleartext-credential tools installed.
+# §doc base.remove-packages — Insecure packages removed
 - name: Remove insecure legacy packages
   ansible.builtin.package:
     name: "{{ base_remove_packages }}"
@@ -43,6 +44,7 @@
 # Operational tools (lsof, net-tools, jq) are installed via the playbook
 # so that every host has a consistent diagnostic toolkit — no more
 # "lsof not found" surprises at 2 AM during an incident.
+# §doc base.packages — Essential packages
 - name: Install essential packages
   ansible.builtin.package:
     name: "{{ base_essential_packages }}"

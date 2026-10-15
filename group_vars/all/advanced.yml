@@ -504,6 +504,7 @@ auditd_container_runtime_monitoring_enabled: true
 auditd_immutable_enabled: true
 
 # =============================================================================
+# §doc base.sysctl-setting — Kernel settings on or off
 # Kernel / sysctl hardening
 # =============================================================================
 
@@ -513,6 +514,7 @@ auditd_immutable_enabled: true
 sysctl_hardening: true
 
 # =============================================================================
+# §doc base.settings — Base escape hatches
 # Base role — escape hatches (default true = current hardened behavior)
 # =============================================================================
 
@@ -540,6 +542,7 @@ base_disable_unused_services: true
 pam_password_quality_enabled: true
 
 # =============================================================================
+# §doc base.updates-setting — Automatic updates
 # Unattended upgrades
 # =============================================================================
 
@@ -552,6 +555,7 @@ unattended_upgrades_reboot: false # Enable only during maintenance windows
 unattended_upgrades_reboot_time: "04:00"
 
 # =============================================================================
+# §doc base.vendor-setting — Vendor package policy and pins
 # Vendor package updates (Docker, Tailscale, CrowdSec, Falco, cloudflared, Wazuh)
 # =============================================================================
 
@@ -631,6 +635,7 @@ vendor_packages_update_schedule: "*-*-* 04:30:00"
 vendor_packages_check_schedule: "Mon *-*-* 07:30:00"
 
 # =============================================================================
+# §doc base.standalone-setting — Standalone tools policy and pins
 # Standalone tools (Trivy, kube-bench, Proton Mail Bridge, cloudflared on openSUSE)
 # =============================================================================
 

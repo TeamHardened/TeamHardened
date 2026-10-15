@@ -29,6 +29,7 @@
 # appears in a remote syslog collector, the hostname identifies which host
 # generated it. Without this, all servers provisioned from the same image
 # would report as "localhost" or the AMI default name.
+# §doc base.identity — Hostname
 - name: Configure system hostname
   ansible.builtin.hostname:
     name: "{{ server_hostname }}"
@@ -55,6 +56,7 @@
 # provisioning pipeline (cloud-init, a golden image, another config
 # management tool) already manages /etc/localtime and would otherwise fight
 # with Ansible over ownership of this setting.
+# §doc base.timezone — Timezone
 - name: Set system timezone to {{ server_timezone }}
   community.general.timezone:
     name: "{{ server_timezone }}"

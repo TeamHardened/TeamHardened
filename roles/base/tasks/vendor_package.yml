@@ -1,4 +1,5 @@
 ---
+# §doc base.vendor-package — How a role installs a vendor package
 # =============================================================================
 # vendor_package.yml — install one role's vendor-repository packages under
 # vendor_packages_update_policy, and register them for scheduled updates.

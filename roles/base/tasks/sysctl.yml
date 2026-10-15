@@ -28,6 +28,7 @@
 # Named 99-hardening.conf so it loads last (after vendor defaults in
 # 10-*.conf), ensuring these settings take precedence over any less-restrictive
 # distribution defaults.
+# §doc base.sysctl — Kernel settings deployed
 - name: Deploy sysctl hardening configuration
   ansible.builtin.template:
     src: sysctl-hardening.conf.j2
@@ -43,6 +44,7 @@
   ansible.builtin.command: sysctl --system
   changed_when: false
 
+# §doc base.core-dumps — Core dumps, three layers
 # =============================================================================
 # Core dump restriction
 #

@@ -26,6 +26,7 @@
 #                     ssh role). This is what SSH users see first.
 # =============================================================================
 
+# §doc base.banners — Login banners
 - name: Deploy message-of-the-day (shown after login)
   ansible.builtin.template:
     src: motd.j2

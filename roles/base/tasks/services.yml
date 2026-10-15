@@ -16,6 +16,7 @@
 # management tool manages service state and fights with Ansible over it).
 # The list of services affected is base_disable_services; this variable is
 # the master on/off switch for the disabling mechanism itself.
+# §doc base.services — Unused services stopped
 - name: List installed services
   ansible.builtin.service_facts:
   when: base_disable_unused_services | default(true) | bool

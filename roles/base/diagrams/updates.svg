@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 384" width="800" role="img" aria-labelledby="title desc">
+  <title id="title">A security update ships: four kinds of software, four updaters</title>
+  <desc id="desc">Software reaches the server in four ways, and each has its own updater. Distribution packages, such as OpenSSH, the kernel and sudo, get security fixes daily from unattended-upgrades, dnf-automatic or zypper patch; you choose when to reboot. Vendor packages, such as Docker, Tailscale and CrowdSec, are updated by vendor-package-update, which touches only the listed packages: daily and emailed under the auto policy, or only when you bump the pin under the pinned policy. Standalone tools, such as kube-bench and Proton Mail Bridge, are checked by the playbook on each run, with their checksum or signature verified: the newest release under auto, or when you bump the pin under pinned. Container images of your projects are updated by the project update timer, hourly by default, with a health check after the update and a rollback on failure. As a safety net, the optional sbom_scan role lists the known vulnerabilities still installed, weekly, whatever their source.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="799" height="383" rx="12"/>
+  <!-- Column headings -->
+  <text class="muted small" x="20" y="24">Where it comes from</text>
+  <text class="muted small" x="290" y="24">What updates it</text>
+  <text class="muted small" x="604" y="24">When</text>
+
+  <!-- Row 1: Distribution packages -->
+  <rect class="neutral" x="20" y="36" width="236" height="60" rx="8"/>
+  <text class="ink title" x="34" y="60">Distribution packages</text>
+  <text class="muted small" x="34" y="80">OpenSSH, the kernel, sudo, …</text>
+  <line class="line" x1="258" y1="66" x2="286" y2="66" marker-end="url(#arrow)"/>
+  <rect class="control" x="288" y="36" width="280" height="60" rx="8"/>
+  <text class="ink" x="302" y="60">unattended-upgrades,</text>
+  <text class="muted small" x="302" y="80">dnf-automatic, zypper patch</text>
+  <line class="line" x1="570" y1="66" x2="600" y2="66" marker-end="url(#arrow)"/>
+  <rect class="protected" x="602" y="36" width="178" height="60" rx="8"/>
+  <text class="t-protected small" x="616" y="62">security fixes, daily</text>
+  <text class="t-protected small" x="616" y="80">reboot when you choose</text>
+
+  <!-- Row 2: Vendor packages -->
+  <rect class="neutral" x="20" y="108" width="236" height="60" rx="8"/>
+  <text class="ink title" x="34" y="132">Vendor packages</text>
+  <text class="muted small" x="34" y="152">Docker, Tailscale, CrowdSec, …</text>
+  <line class="line" x1="258" y1="138" x2="286" y2="138" marker-end="url(#arrow)"/>
+  <rect class="control" x="288" y="108" width="280" height="60" rx="8"/>
+  <text class="ink" x="302" y="132">vendor-package-update</text>
+  <text class="muted small" x="302" y="152">listed packages only</text>
+  <line class="line" x1="570" y1="138" x2="600" y2="138" marker-end="url(#arrow)"/>
+  <rect class="protected" x="602" y="108" width="178" height="60" rx="8"/>
+  <text class="t-protected small" x="616" y="134">auto: daily, emailed</text>
+  <text class="t-protected small" x="616" y="152">pinned: you bump it</text>
+
+  <!-- Row 3: Standalone tools -->
+  <rect class="neutral" x="20" y="180" width="236" height="60" rx="8"/>
+  <text class="ink title" x="34" y="204">Standalone tools</text>
+  <text class="muted small" x="34" y="224">kube-bench, Proton Mail Bridge</text>
+  <line class="line" x1="258" y1="210" x2="286" y2="210" marker-end="url(#arrow)"/>
+  <rect class="control" x="288" y="180" width="280" height="60" rx="8"/>
+  <text class="ink" x="302" y="204">the playbook, each run</text>
+  <text class="muted small" x="302" y="224">checksum or signature checked</text>
+  <line class="line" x1="570" y1="210" x2="600" y2="210" marker-end="url(#arrow)"/>
+  <rect class="protected" x="602" y="180" width="178" height="60" rx="8"/>
+  <text class="t-protected small" x="616" y="206">auto: newest release</text>
+  <text class="t-protected small" x="616" y="224">pinned: you bump it</text>
+
+  <!-- Row 4: Container images -->
+  <rect class="neutral" x="20" y="252" width="236" height="60" rx="8"/>
+  <text class="ink title" x="34" y="276">Container images</text>
+  <text class="muted small" x="34" y="296">your projects</text>
+  <line class="line" x1="258" y1="282" x2="286" y2="282" marker-end="url(#arrow)"/>
+  <rect class="control" x="288" y="252" width="280" height="60" rx="8"/>
+  <text class="ink" x="302" y="276">the project update timer</text>
+  <text class="muted small" x="302" y="296">health check after the update</text>
+  <line class="line" x1="570" y1="282" x2="600" y2="282" marker-end="url(#arrow)"/>
+  <rect class="protected" x="602" y="252" width="178" height="60" rx="8"/>
+  <text class="t-protected small" x="616" y="278">hourly by default</text>
+  <text class="t-protected small" x="616" y="296">rolled back on failure</text>
+
+  <!-- The safety net -->
+  <rect class="detection" x="20" y="332" width="760" height="36" rx="8"/>
+  <text class="t-detection" x="400" y="355" text-anchor="middle">Optional sbom_scan: a weekly list of known vulnerabilities still installed, whatever their source.</text>
+</svg>

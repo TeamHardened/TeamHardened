@@ -169,7 +169,7 @@ docker exec -it wazuh-manager /var/ossec/bin/manage_agents -r <agent-id>
 
 ## Package updates
 
-The agent comes from Wazuh's own repository, which the distro's automatic security updates never touch. Unlike the other vendor packages it is **always pinned** to `wazuh_agent_version` , whatever `vendor_packages_update_policy` says: Wazuh supports agents at the same version as the manager or older, never newer, so an agent that upgraded itself ahead of the manager could stop reporting and silently blind your SIEM. The role installs exactly `wazuh_agent_version` , holds it (`apt-mark hold` / `dnf versionlock`), and registers it in `/etc/vendor-packages.d/pinned-always/wazuh_agent.list` . The base role's [vendor package update mechanism](../base/README.md#10-vendor-package-updates) never upgrades that list, but its weekly check emails you when a newer agent is available.
+The agent comes from Wazuh's own repository, which the distro's automatic security updates never touch. Unlike the other vendor packages it is **always pinned** to `wazuh_agent_version` , whatever `vendor_packages_update_policy` says: Wazuh supports agents at the same version as the manager or older, never newer, so an agent that upgraded itself ahead of the manager could stop reporting and silently blind your SIEM. The role installs exactly `wazuh_agent_version` , holds it (`apt-mark hold` / `dnf versionlock`), and registers it in `/etc/vendor-packages.d/pinned-always/wazuh_agent.list` . The base role's [vendor package update mechanism](../base/README.md#vendor-package-updates) never upgrades that list, but its weekly check emails you when a newer agent is available.
 
 To upgrade, always go manager-first:
 

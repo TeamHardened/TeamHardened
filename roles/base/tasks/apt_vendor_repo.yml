@@ -1,4 +1,5 @@
 ---
+# §doc base.apt-vendor-repo — Adding a vendor apt repository
 # =============================================================================
 # apt_vendor_repo.yml — add one vendor APT repository as a deb822 .sources
 # file, bound to a keyring the calling role has ALREADY verified.
