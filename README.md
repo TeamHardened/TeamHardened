@@ -309,7 +309,7 @@ If you are new to server administration or security, this section introduces the
 > 5. [Public key + TOTP two-factor authentication](roles/ssh/README.md#public-key--totp-two-factor-authentication) requires two independent factors to log in.
 > 6. [AllowGroups restriction](roles/ssh/README.md#allowgroups-restriction) limits which accounts can even attempt SSH login.
 > 7. [fail2ban SSH brute-force banning](roles/ids/README.md#fail2ban-ssh-brute-force-banning) bans IPs after repeated failures.
-> 8. [CrowdSec collaborative IDS with firewall bouncer](roles/crowdsec/README.md#crowdsec-collaborative-ids-with-firewall-bouncer) pre-bans IPs known to be malicious from community intelligence.
+> 8. [CrowdSec collaborative IDS with firewall bouncer](roles/crowdsec/README.md#crowdsec-collaborative-ids-with-firewall-bouncer) bans the addresses it sees attacking in the logs, and with the optional [community blocklist](roles/crowdsec/README.md#community-blocklist) pre-bans addresses other servers reported.
 >
 > The same layers in the order a connection meets them (`*` = off by default):
 >

@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1010 320" width="1010" role="img" aria-labelledby="title desc">
+  <title id="title">From log lines to firewall bans</title>
+  <desc id="desc">CrowdSec reads three sources: SSH logins from auth.log or secure, the firewall drops UFW logs to kern.log, and, with the WAF, BunkerWeb log lines from its container output, accepted only from the WAF account. The CrowdSec engine parses each line and its scenarios recognise attacks such as password guessing, port scans, web probes and CVE exploit attempts. A detection becomes a ban decision in the local API on 127.0.0.1 port 6070, which can also receive the optional community blocklist from CrowdSec Console. The firewall bouncer pulls the bans every 10 seconds into a set the firewall drops before any UFW rule. An hourly digest raises the new bans as one alert through host-alert, by email and chat. Private addresses are never banned, and the community feed is left out of the digest.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="1009" height="319" rx="12"/>
+  <!-- What CrowdSec reads -->
+  <rect class="neutral" x="20" y="20" width="200" height="58" rx="8"/>
+  <text class="ink title" x="30" y="41">SSH logins</text>
+  <text class="muted small" x="30" y="59">auth.log / secure</text>
+  <rect class="neutral" x="20" y="92" width="200" height="58" rx="8"/>
+  <text class="ink title" x="30" y="113">Firewall drops</text>
+  <text class="muted small" x="30" y="131">[UFW BLOCK] in kern.log</text>
+  <rect class="neutral" x="20" y="164" width="200" height="72" rx="8"/>
+  <text class="ink title" x="30" y="185">BunkerWeb's log</text>
+  <text class="muted small" x="30" y="203">its container's output, only</text>
+  <text class="muted small" x="30" y="218">from the WAF's own account</text>
+  <!-- The engine -->
+  <rect class="detection" x="290" y="64" width="190" height="128" rx="8"/>
+  <text class="t-detection title" x="300" y="85">CrowdSec engine</text>
+  <text class="muted small" x="300" y="105">parsers read each line,</text>
+  <text class="muted small" x="300" y="120">scenarios spot attacks:</text>
+  <text class="muted small" x="300" y="138">password guessing, scans,</text>
+  <text class="muted small" x="300" y="153">web probes, CVE exploits</text>
+  <path class="line" d="M222 49 H256 V112 H288" marker-end="url(#arrow)"/>
+  <path class="line" d="M222 121 H288" marker-end="url(#arrow)"/>
+  <path class="line" d="M222 200 H256 V140 H288" marker-end="url(#arrow)"/>
+  <!-- Local API -->
+  <rect class="control" x="550" y="80" width="170" height="96" rx="8"/>
+  <text class="t-control title" x="560" y="101">Local API</text>
+  <text class="muted small" x="560" y="119">127.0.0.1:6070</text>
+  <text class="muted small" x="560" y="137">keeps the bans</text>
+  <text class="muted small" x="560" y="152">(decisions)</text>
+  <path class="line" d="M482 128 H548" marker-end="url(#arrow)"/>
+  <text class="muted small" x="490" y="120">ban</text>
+  <!-- Community blocklist (optional) -->
+  <rect class="untrusted" x="550" y="230" width="170" height="72" rx="8"/>
+  <text class="t-untrusted title" x="560" y="251">Community blocklist</text>
+  <text class="muted small" x="560" y="269">optional (crowdsec_enroll),</text>
+  <text class="muted small" x="560" y="284">CrowdSec's Console</text>
+  <path class="line" d="M635 228 V178" marker-end="url(#arrow)"/>
+  <!-- Bouncer and firewall -->
+  <rect class="protected" x="790" y="20" width="200" height="72" rx="8"/>
+  <text class="t-protected title" x="800" y="41">Firewall bouncer</text>
+  <text class="muted small" x="800" y="59">pulls bans every 10 s into</text>
+  <text class="muted small" x="800" y="74">a set dropped before UFW</text>
+  <path class="line" d="M722 110 H756 V56 H788" marker-end="url(#arrow)"/>
+  <!-- Digest -->
+  <rect class="alert" x="790" y="140" width="200" height="72" rx="8"/>
+  <text class="t-alert title" x="800" y="161">Ban digest</text>
+  <text class="muted small" x="800" y="179">hourly, via host-alert:</text>
+  <text class="muted small" x="800" y="194">email and chat</text>
+  <path class="line" d="M722 146 H756 V176 H788" marker-end="url(#arrow)"/>
+  <text class="muted small" x="20" y="300">Private addresses are never banned. The community feed is left out of the digest.</text>
+</svg>

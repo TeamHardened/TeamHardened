@@ -1,174 +1,254 @@
 # Role: crowdsec
 
-CrowdSec is a collaborative intrusion prevention system. Each local agent runs behavioural detection scenarios against log sources and bans attacking IPs via a firewall bouncer. Optionally, agents share threat intelligence via CrowdSec's hosted network — giving each agent access to a community blocklist of known attackers (this optional cloud component is proprietary SaaS; see [NON_FOSS.md](../../NON_FOSS.md)).
+![Layer: response](../../docs/diagrams/layer-response.svg)
 
-## Threat model
+## In one sentence
 
-This role addresses three attack classes:
+CrowdSec reads the server's logs, recognises attacks in them (password guessing, port scans, web exploits) and bans the attacking address in the firewall, so an attacker who probes one way is shut out of every service.
 
-| Threat | How CrowdSec mitigates it |
+**Assumes:** [the firewall](../firewall/README.md) and [logging](../logging/README.md) roles, which write the logs it reads. **Builds on:** [BunkerWeb](../bunkerweb/README.md), whose web log it reads when the WAF is on, and the base role's `host-alert` for its [ban digest](#ban-digest). Off by default (`crowdsec_enabled`). It runs alongside fail2ban ([ids](../ids/README.md)), and the two never interfere.
+
+## Concepts
+
+### Detect, decide, enforce
+
+![From log lines to firewall bans](diagrams/flow.svg)
+
+CrowdSec is three programs. The **engine** reads log lines, and its **scenarios** recognise attacks in them: 5 failed SSH logins in a few seconds, a burst of requests for files like `/.env`, connections to many closed ports. Each detection becomes a **decision** (ban this address for 4 hours) kept by the **local API**. The **firewall bouncer** pulls the decisions every 10 seconds into a set of addresses that the firewall drops before any other rule. Detection and enforcement are separate, so an address banned for web probes cannot reach SSH either.
+
+### Behaviour, not a counter
+
+fail2ban counts failures per service. CrowdSec's scenarios are "leaky buckets": each matching event adds to a bucket that drains over time, and a full bucket is an attack. Its scenarios cover patterns a single counter misses, such as a slow scan spread over many ports, or crawlers probing for known vulnerable paths. Addresses in private ranges (your LAN, containers) are never banned.
+
+### A ban is only as good as the log line
+
+Whoever can write a line CrowdSec trusts can get an address banned, including yours. So the WAF's lines are taken only from the WAF's own account: the journal records which user sent each entry, from the kernel, and no other account can fake it. SSH and firewall lines come from the system logs, which root's syslog-ng writes (see [Trade-offs](#trade-offs) for what a local user can still add there).
+
+### The community blocklist (optional)
+
+Enrolled in CrowdSec's Console, a server also receives addresses that other CrowdSec users saw attacking, before they ever reach it. The Console is proprietary SaaS ([NON_FOSS.md](../../NON_FOSS.md)), so it is off by default; everything above works without it.
+
+## How this project hardens it
+
+### Security threats addressed
+
+| Threat | Mitigation in the code |
 |---|---|
-| SSH credential stuffing / brute force | `crowdsecurity/sshd` scenarios count failed auth attempts and ban source IPs at the firewall level — faster and cheaper than PAM-level blocks |
-| Port scanning / reconnaissance | `crowdsecurity/iptables` collection reads UFW DROP log lines and identifies scan patterns (TCP SYN sweep, UDP probe, XMAS scan) |
-| HTTP exploitation (BunkerWeb) | `crowdsecurity/nginx` + `crowdsecurity/http-cve` collections detect path traversal, login brute-force, and CVE exploitation attempts in nginx access logs |
+| SSH password guessing | [SSH logins](templates/acquis.yaml.j2#L11 "§doc crowdsec.source-ssh") read with the [sshd collection](tasks/configure.yml#L45 "§doc crowdsec.collections") |
+| Port scans | [the firewall's dropped packets](templates/acquis.yaml.j2#L23 "§doc crowdsec.source-ufw") |
+| Web attacks on the projects behind the WAF | [BunkerWeb's log](templates/acquis.yaml.j2#L38 "§doc crowdsec.source-waf"), with BunkerWeb's own parser and the HTTP and CVE scenarios |
+| Forged lines getting an address banned | [only the WAF's account counts](tasks/configure.yml#L6 "§doc crowdsec.waf-account") |
+| Detections that are never enforced | [bans in the firewall](tasks/install.yml#L377 "§doc crowdsec.bouncer"), with [the bouncer registered](tasks/install.yml#L337 "§doc crowdsec.bouncer-key") |
+| CrowdSec unable to start next to the WAF | [the local API on its own port](tasks/install.yml#L306 "§doc crowdsec.lapi-port") |
+| Bans nobody hears about | [the ban digest](templates/crowdsec-digest.sh.j2#L5 "§doc crowdsec.digest") |
+| A tampered CrowdSec package | [the signing key checked](tasks/install.yml#L96 "§doc crowdsec.key") against [a pinned fingerprint](vars/Debian.yml#L29 "§doc crowdsec.fingerprint") |
 
-**Layering with fail2ban** (`roles/ids`): fail2ban and CrowdSec are complementary. fail2ban uses simple threshold counting; CrowdSec uses multi-source, multi-scenario behavioural heuristics. Running both in parallel costs almost nothing and provides defence-in-depth: CrowdSec's decisions (iptables bans via the bouncer) are entirely independent from fail2ban's bans.
+### Security measures in detail
 
-## How it works
+<details id="watching-the-logs">
+<summary><strong>Watching SSH, the firewall and the WAF</strong></summary>
 
-```
-Log files (sshd auth, kern UFW, nginx)
-   ↓
-crowdsec engine — runs detection scenarios
-   ↓
-LAPI (127.0.0.1:8080) — stores decisions in local DB
-   ↓
-crowdsec-firewall-bouncer — adds/removes iptables DROP rules
-   ↓
-iptables (via CROWDSEC_CHAIN_INPUT) — drops packets from banned IPs
-   ↓
-crowdsec-digest.timer — polls cscli decisions every N minutes,
-   logs summary via logger -t crowdsec → webhook filter → Slack/Discord
-```
+> **Three sources: SSH logins, the firewall's dropped packets, and BunkerWeb's log when the WAF is on.**
+>
+> SSH logins come from `auth.log` (`secure` on RHEL) and dropped packets from `kern.log`, both written by the logging role. BunkerWeb writes no log file on the host: its log is its container's output, read from the journal on Podman and from Docker on Docker hosts. BunkerWeb puts the site's name and a request ID in front of nginx's usual fields, so the `bunkerity/bunkerweb` collection from BunkerWeb's makers parses it, and brings the nginx and HTTP scenarios; `crowdsecurity/http-cve` adds exploit attempts for known CVEs.
+>
+> **Configurable:** `crowdsec_extra_collections`. **In the code:** [SSH](templates/acquis.yaml.j2#L11 "§doc crowdsec.source-ssh"), [the firewall](templates/acquis.yaml.j2#L23 "§doc crowdsec.source-ufw"), [the WAF](templates/acquis.yaml.j2#L38 "§doc crowdsec.source-waf"), [the collections](tasks/configure.yml#L45 "§doc crowdsec.collections").
 
-The firewall bouncer inserts its `CROWDSEC_CHAIN_INPUT` chain ahead of UFW's chains. Banned IPs are dropped before any UFW ACCEPT rule is evaluated — packets never reach the service.
+</details>
 
-## Prerequisites
+<details id="only-the-wafs-lines">
+<summary><strong>Only the WAF's own lines count</strong></summary>
 
-- Debian 13, Ubuntu 26.04 LTS, Rocky/AlmaLinux 10: fully supported (from CrowdSec's release-independent `any` / `rpm_any` repositories).
-- openSUSE Leap: **not supported** — CrowdSec does not publish an official zypper repository. The role emits a warning and skips installation.
-- UFW firewall role must have run before CrowdSec (`roles/firewall` is always in the play and runs earlier).
+> **On Podman, a line counts only if the WAF's account sent it, not just if it carries the WAF's container name.**
+>
+> Any local user can write a journal entry with any container name (`logger --journald`). The UID of the sender is set by journald from the kernel, so the role looks up the WAF account's UID and CrowdSec reads only entries with both the WAF's container name and that UID. On Docker hosts only root and the docker group can create containers.
+>
+> **In the code:** [the account looked up](tasks/configure.yml#L6 "§doc crowdsec.waf-account"), [the WAF source](templates/acquis.yaml.j2#L38 "§doc crowdsec.source-waf").
 
-## Enabling
+</details>
 
-In [group_vars/all/features.yml](../../group_vars/all/features.yml):
+<details id="crowdsec-collaborative-ids-with-firewall-bouncer">
+<summary><strong>Bans enforced in the firewall</strong></summary>
 
-```yaml
-crowdsec_enabled: true
-```
+> **The bouncer drops banned addresses in its own chain, before UFW's rules.**
+>
+> The `CROWDSEC_CHAIN` chain is jumped to from `INPUT` and drops sources in the `crowdsec-blacklists-*` sets, so a banned address reaches no service. The bouncer needs an API key: when the package's install script could not create one (it happens on RHEL), the role registers the bouncer itself, since a bouncer without a key is refused and nothing is ever banned.
+>
+> **In the code:** [the bouncer](tasks/install.yml#L377 "§doc crowdsec.bouncer"), [its key](tasks/install.yml#L337 "§doc crowdsec.bouncer-key").
 
-That's all for local-only operation. The local agent bans IPs that attack *this* server based on locally observed behaviour.
+</details>
 
-### Optional: community blocklist (CrowdSec Console)
+<details id="local-api-port">
+<summary><strong>The local API on its own port</strong></summary>
 
-To also pre-ban IPs reported by the global CrowdSec network (proprietary SaaS — see [NON_FOSS.md](../../NON_FOSS.md)):
+> **The local API listens on 127.0.0.1:6070, not CrowdSec's usual 8080.**
+>
+> On a Podman host BunkerWeb holds 8080, and web projects often publish 80xx ports. The port is set in `.local` files next to CrowdSec's own configuration, which CrowdSec merges over it and package upgrades leave alone. Loopback only: nothing outside the server can reach it.
+>
+> **Configurable:** `crowdsec_lapi_port`. **In the code:** [the override](tasks/install.yml#L306 "§doc crowdsec.lapi-port"), [the settings](../../group_vars/all/advanced.yml#L456 "§doc crowdsec.settings").
 
-1. Register free at <https://app.crowdsec.net/> 🡽
-2. Go to Security Engines → Add Security Engine → copy the enrollment key
-3. Add to `vault/secrets.yml` (see [vault/secrets.yml.example](../../vault/secrets.yml.example)):
-   ```yaml
-   vault_crowdsec_enroll_key: "YOUR_ENROLLMENT_KEY"
+</details>
+
+<details id="ban-digest">
+<summary><strong>The ban digest</strong></summary>
+
+> **Every hour, one alert lists the new bans CrowdSec's own scenarios decided.**
+>
+> Raised with `host-alert`: logged, the full list saved on the server, a summary emailed to the security list and posted to chat. Each ban is reported once (the digest remembers the last decision it reported). Community blocklist decisions are left out: there can be thousands, and none is about this server.
+>
+> **Configurable:** `crowdsec_digest_interval_minutes`. **In the code:** [the digest](templates/crowdsec-digest.sh.j2#L5 "§doc crowdsec.digest").
+
+</details>
+
+<details id="community-blocklist">
+<summary><strong>Community blocklist (optional)</strong></summary>
+
+> **With `crowdsec_enroll`, the server joins CrowdSec's Console and receives its community blocklist.**
+>
+> Enrollment happens once, with the key in `vault_crowdsec_enroll_key`. In exchange the engine shares the addresses it bans with CrowdSec. See [Enrolling](#enrolling-in-the-community-blocklist).
+>
+> **Configurable:** `crowdsec_enroll`. **In the code:** [the enrollment](tasks/configure.yml#L74 "§doc crowdsec.enroll").
+
+</details>
+
+<details id="repository-signing-key-verification">
+<summary><strong>Repository signing key verification</strong></summary>
+
+> **The play stops before installing CrowdSec if the downloaded signing key does not match the pinned fingerprint.**
+>
+> Whoever could swap the key during download could push packages that install as root. The role checks the key's fingerprint against the one pinned in `vars/`, and only then installs it and adds the repository; RHEL repositories point at the verified local file.
+>
+> | Family | Pinned fingerprint | Key |
+> |---|---|---|
+> | Debian / Ubuntu, RHEL | `6A89 E3C2 303A 901A 8899 71D3 376E D532 6E93 CD0C` | packagecloud.io key for crowdsec/crowdsec, no expiry |
+> | RHEL | `9082 D8CA CBBE B0DA B218 BAB0 4C3D 386C 3CDF 0DB4` | Crowdsec Rpm Archive (signs the RPMs), expires 2027-05-12 |
+>
+> CrowdSec does not publish these on its site; how each was corroborated is in the vars files. A third key in packagecloud's generated `.repo` file ("Crowdsec Team") expired in 2025 and signs nothing current, so it is not trusted. If a key is rotated, the play stops with `SECURITY CHECK FAILED`: inspect the downloaded key with `gpg --show-keys /var/cache/repo-signing-keys/crowdsec.asc`, confirm it against [CrowdSec's install docs 🡽](https://docs.crowdsec.net/u/getting_started/installation/linux/) (never from the error), then update the pin.
+>
+> **In the code:** [the check](tasks/install.yml#L96 "§doc crowdsec.key"), [the pin](vars/Debian.yml#L29 "§doc crowdsec.fingerprint"), [the RHEL pins](vars/RedHat.yml#L31 "§doc crowdsec.fingerprint-rpm").
+
+</details>
+
+## On your runtime
+
+<details>
+<summary><strong>Podman</strong> (default) — the WAF's log from the journal</summary>
+
+CrowdSec reads the journal entries of the container `bunkerweb-bunkerweb-1` sent by the WAF's account (`ct-bunkerweb`).
+
+</details>
+
+<details>
+<summary><strong>Docker</strong> — the WAF's log from Docker</summary>
+
+CrowdSec reads the output of the container `bunkerweb-bunkerweb-1` through Docker, and picks it up when the WAF starts after CrowdSec.
+
+</details>
+
+<details>
+<summary><strong>Kubernetes</strong> — SSH and firewall only</summary>
+
+The WAF runs in the cluster and its log stays there, so CrowdSec on a node sees SSH and the firewall only.
+
+</details>
+
+## Check it yourself
+
+These commands only read.
+
+1. **The engine and the bouncer run:**
+
+   ```bash
+   systemctl is-active crowdsec crowdsec-firewall-bouncer
    ```
-4. In `features.yml`:
-   ```yaml
-   crowdsec_enroll: true
+
+   `active` twice.
+
+2. **What CrowdSec reads:**
+
+   ```bash
+   sudo cscli metrics show acquisition
    ```
 
-## Variables
+   A row per source with its lines read and parsed. With the WAF on Podman, one is `journalctl:journalctl-CONTAINER_NAME=bunkerweb-bunkerweb-1._UID=<n>`. Lines from private addresses count as "whitelisted".
 
-All variables live in [group_vars/all/](../../group_vars/all/).
+3. **The bouncer pulls the bans:**
 
-### features.yml
+   ```bash
+   sudo cscli bouncers list
+   ```
 
-| Variable | Default | Description |
-|---|---|---|
-| `crowdsec_enabled` | `false` | Install and configure CrowdSec |
-| `crowdsec_enroll` | `false` | Enroll with CrowdSec Console (community blocklist + dashboard) |
+   One bouncer, `✔️` under Valid, and a "Last API pull" within the last few seconds.
 
-### advanced.yml
+4. **What is banned, and why:**
 
-| Variable | Default | Description |
-|---|---|---|
-| `crowdsec_digest_interval_minutes` | `60` | How often the digest timer checks for new bans and emits a syslog line |
-| `crowdsec_extra_collections` | `[]` | Additional `cscli collections install` targets (e.g. `crowdsecurity/postfix`) |
+   ```bash
+   sudo cscli decisions list
+   sudo cscli alerts list
+   sudo iptables -S CROWDSEC_CHAIN
+   ```
 
-## Verification
+   The current bans with their scenario, and `DROP` rules matching the `crowdsec-blacklists-*` sets.
 
-After running the playbook with `crowdsec_enabled: true`:
+5. **The digest is scheduled:**
+
+   ```bash
+   systemctl list-timers crowdsec-digest.timer --no-pager
+   ```
+
+   The next run, within the hour (`crowdsec_digest_interval_minutes`).
+
+## Running it
+
+### Unbanning an address
 
 ```bash
-# Check engine is running
-sudo systemctl status crowdsec
-
-# Check bouncer is running and connected to LAPI
-sudo systemctl status crowdsec-firewall-bouncer
-
-# List installed collections
-sudo cscli collections list
-
-# Show current bans
-sudo cscli decisions list
-
-# Show recent alerts (detection events before banning)
-sudo cscli alerts list
-
-# Verify bouncer's iptables chain
-sudo iptables -L CROWDSEC_CHAIN_INPUT -n --line-numbers
-
-# Check digest timer
-sudo systemctl list-timers crowdsec-digest.timer
+sudo cscli decisions delete --ip <address>
 ```
 
-## Removal
+If your own address keeps getting banned, whitelist it in `/etc/crowdsec/parsers/s02-enrich/my-whitelist.yaml` (see [whitelists 🡽](https://docs.crowdsec.net/docs/whitelist/intro)) and restart CrowdSec.
+
+### Enrolling in the community blocklist
+
+1. Register at [app.crowdsec.net 🡽](https://app.crowdsec.net/) and copy an enrollment key (Security Engines → Add).
+2. Add `vault_crowdsec_enroll_key` to `vault/secrets.yml` ([example](../../vault/secrets.yml.example)).
+3. Set `crowdsec_enroll: true` ([features.yml](../../group_vars/all/features.yml#L577 "§doc crowdsec.enable-setting")) and run the playbook with `--tags crowdsec`.
+
+### Removing CrowdSec
+
+`crowdsec_enabled: false` stops managing it but does not uninstall it. To remove it (the bans go when the bouncer stops):
 
 ```bash
-# Remove packages (ban decisions are lifted when the bouncer stops)
-sudo apt remove crowdsec crowdsec-firewall-bouncer-iptables   # Debian/Ubuntu
-sudo dnf remove crowdsec crowdsec-firewall-bouncer-iptables   # RHEL
-
-# Remove repository
-sudo rm /etc/apt/sources.list.d/crowdsec.sources              # Debian/Ubuntu
-sudo rm /etc/yum.repos.d/crowdsec.repo                        # RHEL
-
-# Remove digest timer
 sudo systemctl disable --now crowdsec-digest.timer
-sudo rm /etc/systemd/system/crowdsec-digest.{service,timer}
+sudo apt remove crowdsec crowdsec-firewall-bouncer-iptables   # dnf remove on RHEL
+sudo rm /etc/apt/sources.list.d/crowdsec.sources              # /etc/yum.repos.d/crowdsec.repo on RHEL
+sudo rm /etc/systemd/system/crowdsec-digest.{service,timer} /etc/vendor-packages.d/crowdsec.list
 ```
 
-## SELinux / AppArmor
+### Package updates
 
-CrowdSec's packages do not ship dedicated SELinux or AppArmor policy modules. On RHEL/Rocky/AlmaLinux with SELinux enforcing (the default), the engine and bouncer run as root and are treated as unconfined processes under the `targeted` policy — consistent with how fail2ban operates in this playbook.
+CrowdSec's packages come from its own repository, which distribution updates never touch, so they are kept current by the base role's [vendor package updates](../base/README.md#vendor-package-updates) (`vendor_packages_update_policy`).
 
-If SELinux AVC denials appear in `/var/log/audit/audit.log`, inspect them with:
+## Where it lives in the code
 
-```bash
-sudo ausearch -m avc -ts recent | audit2why
-```
+- **Settings you change:** [on or off, and the community blocklist](../../group_vars/all/features.yml#L577 "§doc crowdsec.enable-setting") (`features.yml`); [the digest, the API port and extra collections](../../group_vars/all/advanced.yml#L456 "§doc crowdsec.settings") (`advanced.yml`).
+- **Installation**, `tasks/install.yml`: [what the role sets up](tasks/main.yml#L2 "§doc crowdsec.overview") · [the key check](tasks/install.yml#L96 "§doc crowdsec.key") · [the pin](vars/Debian.yml#L29 "§doc crowdsec.fingerprint") · [the RHEL pins](vars/RedHat.yml#L31 "§doc crowdsec.fingerprint-rpm") · [the API port](tasks/install.yml#L306 "§doc crowdsec.lapi-port") · [the bouncer's key](tasks/install.yml#L337 "§doc crowdsec.bouncer-key") · [the bouncer](tasks/install.yml#L377 "§doc crowdsec.bouncer")
+- **What it reads**, `templates/acquis.yaml.j2` and `tasks/configure.yml`: [SSH](templates/acquis.yaml.j2#L11 "§doc crowdsec.source-ssh") · [the firewall](templates/acquis.yaml.j2#L23 "§doc crowdsec.source-ufw") · [the WAF](templates/acquis.yaml.j2#L38 "§doc crowdsec.source-waf") · [the WAF's account](tasks/configure.yml#L6 "§doc crowdsec.waf-account") · [the collections](tasks/configure.yml#L45 "§doc crowdsec.collections") · [enrollment](tasks/configure.yml#L74 "§doc crowdsec.enroll")
+- **Reporting:** [the ban digest](templates/crowdsec-digest.sh.j2#L5 "§doc crowdsec.digest")
+- **Tests:** the [podman](../../molecule/README.md#moleculepodman--rootless-podman-projects-and-the-bunkerweb-waf-users--firewall--podman--crowdsec-roles) and [docker](../../molecule/README.md#moleculedocker--container-traffic-ufw-and-the-bunkerweb-waf-firewall--docker--bunkerweb--crowdsec-roles) scenarios ban an address from WAF lines and check the bouncer's set.
 
-And generate a local allow-module if needed:
+## Trade-offs
 
-```bash
-sudo ausearch -m avc -ts recent | audit2allow -M crowdsec-local
-sudo semodule -i crowdsec-local.pp
-```
+- **A local user can add lines to the system logs.** `logger -t sshd "Failed password … from <address>"` lands in `auth.log`, so any account on the server could get an outside address banned (fail2ban has the same limit). Private addresses are never banned; whitelist the addresses you administer from.
+- **Bans are reported hourly**, though they apply at once; lower `crowdsec_digest_interval_minutes` to hear sooner.
+- **The BunkerWeb collection is young** (version 0.2), from BunkerWeb's makers through the CrowdSec Hub, which reviews what it publishes.
+- **No WAF log on Kubernetes.**
+- **Not on openSUSE:** CrowdSec publishes no zypper repository, so the role warns and skips.
+- **The community blocklist is proprietary** and shares your bans with CrowdSec.
+- **On SELinux**, CrowdSec ships no policy and runs unconfined, like fail2ban.
 
-The LAPI binds to `127.0.0.1:8080` (loopback only). Port 8080 is included in SELinux's `http_port_t` set by default, so no `semanage port` command is needed.
+## Going further
 
-## Package updates
-
-CrowdSec (`crowdsec` and `crowdsec-firewall-bouncer-iptables`) is installed from CrowdSec's own repository, which the distro's automatic security updates never touch. The role therefore registers both packages in `/etc/vendor-packages.d/crowdsec.list` , and the base role's [vendor package update mechanism](../base/README.md#vendor-package-updates) keeps them patched according to `vendor_packages_update_policy` : by default (`auto`) they are upgraded daily and you get an email listing `old → new`; with `pinned` they are installed at the exact version in `vendor_package_versions` , held, and a weekly email tells you when a newer release exists. The linked section explains how to pin a fleet and how to bump a pin.
-
-## Security measures in detail
-
-### Repository signing key verification
-
-**Pins the fingerprint of CrowdSec's package signing key (hosted on packagecloud.io) and stops the play if the downloaded key does not match.**
-
-Every package from the CrowdSec repository is trusted because it is signed with CrowdSec's GPG key. Downloading that key and trusting whatever arrives ("trust on first download") means anyone who can tamper with the download (a compromised web server or CDN, a DNS hijack, a TLS-intercepting proxy) could substitute their own key and push malicious packages that install as root. This role downloads the key to `/var/cache/repo-signing-keys/crowdsec.asc` , checks that its primary-key fingerprint(s) exactly match `crowdsec_gpg_fingerprints` in `vars/<Family>.yml` , and only then installs it (the apt keyring at `/usr/share/keyrings/crowdsec-archive-keyring.gpg` , or `/etc/pki/rpm-gpg/RPM-GPG-KEY-crowdsec` plus the RPM database on RHEL) and adds the repository. The match is exact, so a key file with an extra key appended also fails. RHEL repositories point `gpgkey=` at the verified local file rather than a URL, so dnf never imports a key straight from the network.
-
-| Family | Pinned fingerprint | Key | Corroborated by |
-|---|---|---|---|
-| Debian / Ubuntu, RHEL / Rocky / Alma | `6A89 E3C2 303A 901A 8899 71D3 376E D532 6E93 CD0C` | packagecloud.io signing key for crowdsec/crowdsec, no expiry | live download on 2026-10-04 plus `dnf` output quoted in [CrowdSec issue #1110 🡽](https://github.com/crowdsecurity/crowdsec/issues/1110) (CrowdSec does not publish it) |
-| RHEL / Rocky / Alma | `9082 D8CA CBBE B0DA B218 BAB0 4C3D 386C 3CDF 0DB4` | Crowdsec Rpm Archive, expires 2027-05-12 | live download on 2026-10-04; matches the RPM key in the same issue and the signatures on the current el9 packages |
-
-On RHEL the packages themselves are signed by the second key ("Crowdsec Rpm Archive"), not by the packagecloud key, so the role verifies, installs and imports both, and the repository's `gpgkey=` lists both local files. packagecloud's generated `.repo` file also lists a third key ("Crowdsec Team", `C822EDD6B39954A1`). It expired on 2025-05-10 and signs no current package, so this role deliberately does not trust it. The RPM archive key expires on 2027-05-12: if CrowdSec extends it, the fingerprint stays the same and nothing needs changing, but if CrowdSec replaces it, the play stops until the new fingerprint is verified and pinned in `crowdsec_rpm_gpg_fingerprints` .
-
-**If the vendor rotates its key,** the play stops with a `SECURITY CHECK FAILED` message before anything is installed. Do not copy the new fingerprint from the error message, since that is exactly what an attacker would want. Inspect the downloaded key with `gpg --show-keys /var/cache/repo-signing-keys/crowdsec.asc` , confirm the fingerprint against [CrowdSec's Linux install docs 🡽](https://docs.crowdsec.net/u/getting_started/installation/linux/) , then update `crowdsec_gpg_fingerprints` (or `crowdsec_rpm_gpg_fingerprints` for the RHEL package key, staged at `/var/cache/repo-signing-keys/crowdsec-rpm.asc`) in each affected `vars/<Family>.yml` file.
-
-### CrowdSec collaborative IDS with firewall bouncer
-
-**Detects behavioral attack patterns and enforces bans at the firewall level, with optional community threat-intel feed.**
-
-CrowdSec is a modern successor to fail2ban that watches multiple log sources simultaneously (SSH auth, web access, iptables drops) and uses behavioral heuristics rather than simple threshold counting — it can detect a distributed brute-force attack that stays below per-IP thresholds by correlating patterns across sources. The firewall bouncer enforces detected-attacker IPs as iptables DROP rules. Optional enrollment in the CrowdSec Console pre-bans IPs already known to the community before they probe your server.
-
-[Read more 🡽](https://docs.crowdsec.net/)
+- [CrowdSec documentation 🡽](https://docs.crowdsec.net/): scenarios, parsers, the local API and bouncers.
+- [CrowdSec Hub 🡽](https://hub.crowdsec.net/): collections to add with `crowdsec_extra_collections`.
+- The [ids](../ids/README.md) role: fail2ban, Suricata and Samhain, which run alongside.
