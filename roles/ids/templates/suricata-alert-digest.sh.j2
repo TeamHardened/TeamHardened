@@ -5,6 +5,7 @@
 # Emails one digest of the Suricata alerts raised since the last run. Run
 # every {{ suricata_digest_interval_minutes }} minutes by suricata-alert-digest.timer.
 #
+{# §doc ids.suricata-digest — The Suricata digest #}
 # Why a digest and a priority threshold? A single scan can trigger hundreds
 # of alerts per minute; one email per alert would bury the inbox (and the
 # mail relay's sending quota). Only alerts at priority 1–{{ suricata_email_max_priority }}

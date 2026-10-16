@@ -2,6 +2,7 @@
 # /usr/local/sbin/fail2ban-digest.sh
 # Managed by Ansible — do not edit manually.
 #
+{# §doc ids.fail2ban-digest — The ban digest #}
 # Reads all per-jail queue files written by the fail2ban mail action, raises
 # one digest alert (host-alert) covering all bans since the last flush, then
 # clears the queue files. Runs every {{ fail2ban_digest_interval_minutes }} minutes via

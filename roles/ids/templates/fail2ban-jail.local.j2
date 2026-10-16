@@ -38,6 +38,7 @@ findtime    = {{ fail2ban_findtime }}
 # threshold (3) because SSH brute-force is high-priority.
 maxretry    = {{ fail2ban_maxretry }}
 
+{# §doc ids.banaction — Bans in front of UFW #}
 # Ban action: add the offending IP to a per-jail iptables chain (f2b-<jail>)
 # that rejects its traffic. "multiport" lets one rule cover every port listed
 # in the jail's `port =` setting.
@@ -87,6 +88,7 @@ action      = %(action_)s
 action      = %(action_)s
 {% endif %}
 
+{# §doc ids.jail-sshd — The SSH jails #}
 # =============================================================================
 # [sshd] — SSH brute-force protection
 #
@@ -148,6 +150,7 @@ maxretry    = 6
 # line: fail2ban would read trailing text as part of the value.)
 bantime     = 86400
 
+{# §doc ids.jail-pam — Local logins (su, sudo) #}
 # =============================================================================
 # [pam-generic] — PAM authentication failures (su, login, other PAM services)
 #

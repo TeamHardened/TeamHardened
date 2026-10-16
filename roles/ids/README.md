@@ -1,231 +1,208 @@
 # Role: ids
 
-Installs and configures three complementary intrusion detection tools. Each addresses a different attack surface — running them together is defence-in-depth. Controlled by `ids_enabled` in `advanced.yml`; individual tools have their own flags.
+![Layer: detection](../../docs/diagrams/layer-detection.svg)
 
-## Tools
+## In one sentence
 
-### fail2ban — log-based brute-force protection
+Intrusion detection watches for the signs of an attack in three places, the login logs, the network traffic and the system's own files, so that an attempt is stopped or at least reported while there is still time to act.
 
-Watches authentication logs for repeated failures and inserts temporary iptables `REJECT` rules for offending source IPs. Even with key-only SSH auth enabled (meaning password guesses fail instantly), stopping bots at the firewall level reduces PAM stack load and log noise.
+**Assumes:** [audit trails](../../README.md#monitoring-audit-trails-and-accountability). **Builds on:** the [firewall](../firewall/README.md) (where bans take effect) and the [logging](../logging/README.md) role (which forwards the evidence off the server); alerts are raised with the [base](../base/README.md) role's `host-alert`.
 
-Bans use `banaction = iptables-multiport` on every distribution. UFW is itself a front end for iptables (the nftables-backed `iptables-nft`) and depends on it everywhere, so the tools are always present; fail2ban puts its jump to `f2b-<jail>` first in the `INPUT` chain, ahead of UFW's chains, so a banned address is rejected even on ports UFW allows, and `ufw reload` does not remove it. `banaction = ufw` was rejected because it rewrites UFW's saved rules on every ban and EPEL's fail2ban does not ship that action. On Rocky/AlmaLinux the role installs `fail2ban-server`, not the `fail2ban` meta-package, because the meta-package pulls in firewalld (see the [firewall role](../firewall/README.md)). Check a ban with `sudo iptables -S f2b-sshd`.
+## Concepts
 
-Ban events are batched into a digest email every `fail2ban_digest_interval_minutes` minutes rather than sending one email per ban — a bot surge triggering hundreds of bans in minutes produces one email, not hundreds.
+### Three places to look
 
-```mermaid
-flowchart TD
-    A["sshd / PAM failures in the auth log<br/>(/var/log/auth.log or /var/log/secure)"] --> J{"fail2ban jails"}
-    J -->|"sshd: 3 failures in 5 min"| B2H["ban 2 hours"]
-    J -->|"sshd-ddos: 6 in 10 min"| B24["ban 24 hours"]
-    J -->|"pam-generic: 5 in 10 min"| B24
-    B2H --> BAN["Ban the source IP"]
-    B24 --> BAN
-    BAN --> IPT["f2b-&lt;jail&gt; chain, first in INPUT<br/>(ahead of UFW): REJECT the IP"]
-    BAN --> FL[("/var/log/fail2ban.log<br/>kept one year")]
-    FL -->|"syslog-ng file source s_fail2ban<br/>(logging role)"| SNG["remote collector (auth)<br/>webhook: pam-generic at once,<br/>other jails one summary per window"]
-    BAN --> QF["mail-digest action appends to<br/>/var/spool/fail2ban-digest/"]
-    QF --> T["fail2ban-digest.timer<br/>(every 15 min)"]
-    T -->|"host-alert"| M["one digest alert, emailed as a summary"]
-    IPT -->|"ban time over"| U["Unban: rule removed"]
-```
+![Three places to look for an intruder](diagrams/watch-points.svg)
 
-The thresholds shown are the role's defaults: the `sshd` jail sets its own (3 failures in 5 minutes, 2-hour ban), the others use `fail2ban_maxretry`, `fail2ban_findtime` and `fail2ban_bantime` . Addresses in `fail2ban_ignoreip` are never banned.
+No single tool sees every attack. **Logs** show what was attempted against a service: a bot trying password after password. **Network traffic** shows what was sent, whether or not anyone logged in: an exploit aimed at a known vulnerability, or a compromised program calling its operator. **Files on disk** show what an intruder left behind: a replaced program, a new account, a loosened setting. This role runs one tool for each: **fail2ban** for the logs, **Suricata** for the traffic, **Samhain** for the files. fail2ban stops the attempt itself; the other two only report, because a wrong automatic reaction to them could lock out legitimate users.
 
-`/var/log/fail2ban.log` (the record of every ban and unban) keeps the playbook's security-log retention (`log_rotate_frequency` × `log_rotate_keep`, one year by default) instead of the package's few weeks: the role replaces the package's `/etc/logrotate.d/fail2ban` in place, so the log is still listed in exactly one logrotate file (see [Log rotation ownership](../logging/README.md#a-year-of-history)).
+### Banning a repeat offender
 
-### Suricata — network intrusion detection (opt-in)
+![How fail2ban bans an address](diagrams/ban.svg)
 
-Inspects a copy of the traffic on the server's network interface and matches it against the [Emerging Threats Open 🡽](https://rules.emergingthreats.net/) rule set (~50 000 enabled signatures): exploit payloads against your services, malware command-and-control callbacks from this host, scanner fingerprints, protocol anomalies. **Off by default** (`suricata_enabled: false`) because of its memory footprint (see [Resource use](#resource-use)).
+A bot guessing passwords makes thousands of attempts. fail2ban counts the failures per address, and once an address has failed too often within a short time it is refused by the firewall for a while. The ban sits in front of the firewall's other rules, so the address is refused on the port it attacked even though that port, SSH, is open to everyone. With key-only SSH a password guess can never succeed anyway, but the ban stops the noise and keeps bots away from the login code entirely.
 
-Suricata replaced Snort, which no supported release packages any more (removed from Debian 13 and Ubuntu 26.04, never in EPEL 10 or openSUSE Leap).
+### Watching the traffic
 
-### PSAD — removed
+A network intrusion detection system reads a **copy** of every packet and compares it with signatures of known attacks, tens of thousands of them, published by Emerging Threats. Because it only reads a copy, a wrong signature, an overload or a crash can only cost alerts, never connections. It is **opt-in**: it needs about 600 MB of memory.
 
-PSAD (Port Scan Attack Detector) was removed because it is blind behind UFW: UFW's `low` logging is rate-limited to about 3 `[UFW BLOCK]` lines per minute, while psad's danger levels count 1 500–10 000 dropped packets, so no real scan ever reached an alert or block. Port scans are detected by [CrowdSec](../crowdsec/README.md)'s `crowdsecurity/iptables` collection (reads `/var/log/kern.log`; set `crowdsec_enabled: true`, not available on openSUSE), by Suricata when enabled, and brute force by fail2ban. With neither CrowdSec nor Suricata enabled, scans are only blocked by UFW's default deny and recorded as `[UFW BLOCK]` lines. On hosts provisioned by an earlier version, the role flushes psad's blocks, stops it and purges the package (`/var/log/psad` is kept as evidence); a leftover `psad_*` variable triggers a warning.
+### Noticing changed files
 
-### Samhain — host-based integrity monitoring
+An intruder with root usually changes something so they can come back: a program replaced with one that lets them in, an account added, a setting loosened. Integrity monitoring records a **baseline**, a checksum of every important file, and reports any difference. After a legitimate change (a package update, your own edit) you accept it into the baseline; anything else is a reason to look closely.
 
-Builds a cryptographic baseline of system binaries, libraries, boot files and security configuration on first run, then re-checks them hourly and reports changes — file content, permissions, ownership, new or deleted files, new SUID/SGID binaries. Complements AIDE (Advanced Intrusion Detection Environment, in the `security_scanning` role). **Note:** Samhain is Debian/Ubuntu only; skipped with a warning on RHEL and openSUSE.
+### Digests, not one email per event
 
-## Security threats addressed
+One scan can raise hundreds of alerts a minute. One email each would bury the inbox and use up the mail provider's sending limit, after which no alert from this server gets through at all. Each tool's events are therefore gathered into one digest per period (15 minutes by default) and raised as one alert.
 
-| Threat | Tool |
+## How this project hardens it
+
+### Security threats addressed
+
+| Threat | Mitigation in the code |
 |---|---|
-| SSH credential-stuffing and brute-force | fail2ban |
-| Slow/distributed brute-force staying under per-IP thresholds | CrowdSec (separate role, uses heuristics across sources) |
-| Exploit attempts against exposed services, malware C2 callbacks | Suricata |
-| Port scanning as a precursor to targeting | CrowdSec (`crowdsecurity/iptables` collection on UFW's drop log, separate role); Suricata scan signatures when enabled |
-| File tampering after a successful intrusion | Samhain |
-| Persistence via modified binaries or config files | Samhain |
+| Password guessing against SSH | [the SSH jails](templates/fail2ban-jail.local.j2#L91 "§doc ids.jail-sshd"), with bans [in front of UFW](templates/fail2ban-jail.local.j2#L41 "§doc ids.banaction") |
+| Guessing local passwords (su, sudo) | [the pam-generic jail](templates/fail2ban-jail.local.j2#L153 "§doc ids.jail-pam") |
+| Exploits against services, malware calling out | [Suricata](tasks/suricata.yml#L2 "§doc ids.suricata"), watching [a copy of the traffic](templates/suricata.yaml.j2#L171 "§doc ids.capture") with this server [counted as "us"](templates/suricata.yaml.j2#L27 "§doc ids.home-net") |
+| A tampered rule set | [every new set must load before use](templates/suricata-rules-update.sh.j2#L5 "§doc ids.rules-update"); [what is and is not verified](templates/suricata-rules-update.sh.j2#L24 "§doc ids.rules-supply") |
+| A rule update killing the running engine | [skipped when memory is short](templates/suricata-rules-update.sh.j2#L122 "§doc ids.rules-memory") |
+| A compromised packet parser running as root | [the engine drops root](tasks/suricata.yml#L307 "§doc ids.suricata-unit") and [is sandboxed](templates/suricata.yaml.j2#L254 "§doc ids.suricata-hardening") |
+| Replaced programs, new accounts, loosened settings | [Samhain](tasks/samhain.yml#L2 "§doc ids.samhain") against [a baseline](tasks/samhain.yml#L124 "§doc ids.samhain-baseline") of [these paths](templates/samhain.rc.j2#L105 "§doc ids.samhain-paths") |
+| Alerts lost to mail limits during a flood | digests: [bans](templates/fail2ban-digest.sh.j2#L5 "§doc ids.fail2ban-digest"), [Suricata](templates/suricata-alert-digest.sh.j2#L8 "§doc ids.suricata-digest"), [Samhain](templates/samhain-digest.sh.j2#L9 "§doc ids.samhain-digest"), each event [reported once](templates/log-digest-common.sh.j2#L24 "§doc ids.digest-position") |
 
-## Alert routing
+### Security measures in detail
 
-| Tool | Local log | Syslog (forwarded off-host by the `logging` role) | Email |
-|---|---|---|---|
-| fail2ban | `/var/log/fail2ban.log` | `auth`, program `fail2ban` — fail2ban writes only its own file; the logging role's syslog-ng reads it (source `s_fail2ban`) | digest every `fail2ban_digest_interval_minutes` |
-| Suricata | `/var/log/suricata/fast.log`, `eve.json` | `local5`, program `suricata`, one JSON line per alert | digest of priority 1–`suricata_email_max_priority` every `suricata_digest_interval_minutes` |
-| Suricata rule updates | journal of `suricata-rules-update` | `daemon` (`err` on failure) | on failure |
-| Samhain | `/var/log/samhain/samhain.log` (signed) | `local4` (warn and above) | digest of severity ≥ `samhain_email_severity` every `samhain_digest_interval_minutes` |
+<details id="fail2ban-ssh-brute-force-banning">
+<summary><strong>fail2ban brute-force banning</strong></summary>
 
-Every digest is raised with `host-alert` ([base](../base/README.md) role): recorded in syslog, then emailed as a summary through the [mail_relay](../mail_relay/README.md) role, with the full digest kept on the server. The webhook role (when enabled) sends one aggregated chat notification per grouping window for Suricata alerts at the email priority threshold, and one per failed rule update. For fail2ban it sends `pam-generic` bans at once and one summary per jail and grouping window for every other jail.
+> **Bans an address after repeated failed logins, in front of every other firewall rule.**
+>
+> The `sshd` jail bans after 3 failures in 5 minutes for 2 hours; `sshd-ddos` (connections that drop before authenticating, a flood pattern) after 6 within `fail2ban_findtime` for 24 hours; `pam-generic` (local logins such as `su` and `sudo`) after `fail2ban_maxretry` within `fail2ban_findtime` for `fail2ban_bantime` (5 in 10 minutes, 24 hours by default). Each jail has its own chain (`f2b-<jail>`), created at its first ban and placed first in `INPUT`: a banned address is refused on that jail's ports (the SSH port for the SSH jails, every port for `pam-generic`) before UFW's rules allow them, and `ufw reload` does not lift the ban. Addresses in `fail2ban_ignoreip` are never banned. Every ban is in `/var/log/fail2ban.log`, kept a year and forwarded to the collector.
+>
+> **Configurable:** `fail2ban_enabled`, `fail2ban_ignoreip`, `fail2ban_maxretry`, `fail2ban_findtime`, `fail2ban_bantime`. **In the code:** [the overview](tasks/fail2ban.yml#L2 "§doc ids.fail2ban"), [the ban action](templates/fail2ban-jail.local.j2#L41 "§doc ids.banaction"), [the SSH jails](templates/fail2ban-jail.local.j2#L91 "§doc ids.jail-sshd"), [the settings](../../group_vars/all/advanced.yml#L396 "§doc ids.settings").
 
-**Why digests:** a single scan can trigger hundreds of IDS alerts per minute. One email per alert would bury the inbox and can exhaust the relay provider's sending quota, after which *every* alert from this host is lost. Each digest script remembers the byte position in the log it last reported (an inode + offset state file under `/var/lib/*-digest/`), so every event is mailed exactly once — also across log rotation — and a failed send is retried on the next run.
+</details>
 
-## Suricata in detail
+<details id="suricata-network-intrusion-detection">
+<summary><strong>Suricata network intrusion detection</strong></summary>
 
-### Passive IDS, not inline IPS
+> **Matches the traffic against known attack signatures, without ever blocking it.**
+>
+> Suricata reads a copy of each packet on the default-route interface and alerts on matches from the Emerging Threats Open rule set, about 50 000 signatures, including outbound traffic: the main way to notice that something on the server calls home. It is passive by design: an inline IPS would drop packets on a false positive, possibly the SSH session you need to fix it. Rules are updated daily, and a new set reaches the engine only after it loads cleanly with the complete configuration; otherwise the previous rules stay and an alert is raised. The engine starts as root only to open the capture socket, then runs as the `suricata` account in a systemd sandbox.
+>
+> **Configurable:** `suricata_enabled`, `suricata_home_net`, `suricata_interface`, `suricata_disabled_sids`, `suricata_email_max_priority`. **In the code:** [the overview](tasks/suricata.yml#L2 "§doc ids.suricata"), [capture](templates/suricata.yaml.j2#L171 "§doc ids.capture"), [HOME_NET](templates/suricata.yaml.j2#L27 "§doc ids.home-net"), [memory limits](templates/suricata.yaml.j2#L216 "§doc ids.suricata-limits"), [the rule update](templates/suricata-rules-update.sh.j2#L5 "§doc ids.rules-update"), [the setting](../../group_vars/all/features.yml#L552 "§doc ids.suricata-setting").
 
-Suricata reads a **copy** of each packet through `AF_PACKET` on the default-route interface (or `suricata_interface`). It never sits in the forwarding path: a bad rule, an overload or a crash can only cost alerts, never connectivity.
+</details>
 
-An inline IPS (NFQUEUE or AF_PACKET copy-mode `ips`) would *drop* packets matching `drop` rules. One false positive there can cut off legitimate traffic — including the SSH session you would need to fix it — and an overloaded IPS adds latency to every connection. Blocking on this host is left to fail2ban and CrowdSec, which act on narrower, well-understood evidence. Switching to IPS mode is deliberately not offered by this role.
+<details id="samhain-host-integrity-monitoring">
+<summary><strong>Samhain host integrity monitoring</strong></summary>
 
-### HOME_NET and interface
+> **Detects changed programs, libraries, boot files and security settings, the footprint of a successful intrusion.**
+>
+> Samhain checks its baseline hourly and logs every difference with a severity: a changed, added or removed monitored file is `crit`. Events of `warn` and above go to syslog (forwarded off the server); those at `samhain_email_severity` and above are raised in the digest. Its own mailer is off: it would go straight to the recipient's mail server on port 25, past the mail relay, and most networks block that. Samhain is packaged for Debian and Ubuntu only.
+>
+> **Configurable:** `samhain_enabled`, `samhain_email_alerts`, `samhain_email_severity`. **In the code:** [the overview](tasks/samhain.yml#L2 "§doc ids.samhain"), [what is watched](templates/samhain.rc.j2#L105 "§doc ids.samhain-paths"), [severities](templates/samhain.rc.j2#L54 "§doc ids.samhain-severity"), [logging and mail](templates/samhain.rc.j2#L29 "§doc ids.samhain-log"), [the baseline](tasks/samhain.yml#L124 "§doc ids.samhain-baseline").
 
-Most rules look for `$EXTERNAL_NET -> $HOME_NET` (attacks on us) or `$HOME_NET -> $EXTERNAL_NET` (a compromised host calling out). With `suricata_home_net` empty, HOME_NET is the private ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) plus every address configured on the host, so a public IP is covered automatically. `SSH_PORTS` includes `ssh_port`.
+</details>
 
-### Rules and what is (and is not) verified
+<details id="ids-digests">
+<summary><strong>Digests reported exactly once</strong></summary>
 
-Rules come from Emerging Threats Open via `suricata-update`, which ships with Suricata on all three supported families. Rule files are executable-like input to a root-started packet parser, so they are a **supply-chain input**:
+> **Each tool's events are raised as one alert per period, and every event is reported once, across log rotation too.**
+>
+> The Suricata and Samhain digests remember the position in the log they last reported (inode and offset), so a rotated log is finished before the new one is read, and a failed run is retried with the same events. Suricata's digest lists only alerts at rule priority 1 to `suricata_email_max_priority`; lower ones are counted. fail2ban's bans are queued by its own action and flushed by the digest timer.
+>
+> **Configurable:** `fail2ban_digest_interval_minutes`, `suricata_digest_interval_minutes`, `samhain_digest_interval_minutes`. **In the code:** [the position](templates/log-digest-common.sh.j2#L24 "§doc ids.digest-position"), [bans](templates/fail2ban-digest.sh.j2#L5 "§doc ids.fail2ban-digest"), [Suricata](templates/suricata-alert-digest.sh.j2#L8 "§doc ids.suricata-digest"), [Samhain](templates/samhain-digest.sh.j2#L9 "§doc ids.samhain-digest").
 
-- **Verified:** the download uses HTTPS with certificate and host-name verification (Python's default TLS context in `suricata-update`; `--no-check-certificate` is never used). An attacker on the network path cannot substitute rules without a valid certificate for `rules.emergingthreats.net`.
-- **Not verified:** ET Open is **not signed**. `suricata-update` also fetches a `.md5` file from the same server, but only to skip re-downloading an unchanged archive — it is not an integrity check. A compromise of the rule server itself would not be detected.
-- **Mitigations:** rules cannot execute code (Lua rules are disabled by default in Suricata 7/8 unless explicitly allowed), every new set must load under `suricata -T` before use, the engine drops root after start-up, and failures are reported. `suricata-update` sends a User-Agent with the Suricata, Python and OS versions.
+</details>
 
-### Daily update with validation
+## On your runtime
 
-`suricata-rules-update.timer` (daily, randomised by up to 1 h, catches up after downtime) runs `/usr/local/sbin/suricata-rules-update.sh`:
+<details>
+<summary><strong>Podman</strong> (default) — container traffic is seen; logins are the host's</summary>
 
-1. snapshot the current rule directory;
-2. `suricata-update` downloads ET Open, applies `suricata_disabled_sids`, disables rules for protocols turned off in `suricata.yaml`, and itself runs `suricata -T` on the merged file (restoring its backup if that fails);
-3. the script then runs `suricata -T` on the **complete** configuration (including `local.rules` and `threshold.config`);
-4. only if both pass is the engine told to reload (`SIGUSR2` — the new rule set is built beside the old one and swapped in, inspection never stops).
+The jails watch the server's own logins, not the projects' applications. Suricata sees traffic between the internet and the projects, because it crosses the monitored interface; traffic between two projects on the same server does not, and is not inspected.
 
-On any failure the previous files are restored, the engine is **not** reloaded (it keeps running on the rules it has), and an email plus a `daemon.err` syslog line are sent. After editing `/etc/suricata/rules/local.rules`, run `sudo /usr/local/sbin/suricata-rules-update.sh --reload-only` (validate + reload, same safety net).
+</details>
 
-### Resource use
+<details>
+<summary><strong>Docker</strong> — the same</summary>
 
-Measured on Debian 13, Ubuntu 26.04 and Rocky 10 with the full ET Open set and this role's settings (`detect.profile: low`, one capture thread, capped flow/stream memory):
+As with Podman: the jails cover the server's logins, and Suricata sees what crosses the main interface, not traffic between containers on a Docker bridge.
 
-| | |
-|---|---|
-| Engine memory (RSS) | ~510–540 MB |
-| Rule load at start-up | ~30 s (no inspection meanwhile) |
-| Live reload | briefly ~2× engine memory while the new set is built |
-| Daily update | ~1 min of one CPU core (two `suricata -T` loads, ~500 MB each) at low priority (`Nice=10`, idle I/O class) |
-| CPU while running | low for typical server traffic; one core at a few hundred Mbit/s |
+</details>
 
-Plan for **at least 1.5 GB of free RAM** before enabling Suricata; on a 1–2 GB VPS leave it off. If `suricata.log` reports `kernel_drops` at shutdown, raise `suricata_af_packet_threads`.
+<details>
+<summary><strong>Kubernetes</strong> — node traffic only</summary>
 
-**Why the update never kills the engine.** Each test load and each live reload briefly needs a second copy of the rule set. If the host runs out of memory at that moment, the kernel's OOM killer kills the largest process (the running engine), and systemd restarts it: a rule update, even a rejected one, would cost a restart and a ~30 s blind spot. To prevent that, the update job and everything it starts are marked as the OOM killer's first choice (`OOMScoreAdjust=1000`), and the script skips the run (email + `daemon.err` "SKIPPED … low memory") when `MemAvailable` is below the engine's size plus 25 %. Repeated "SKIPPED" mails mean the host is too small for Suricata alongside its workload.
+Suricata on a node sees what crosses that node's main interface. Pod-to-pod traffic inside the overlay network, and the cluster's own components, are not inspected; use the cluster's own tooling (Falco for runtime behaviour, see the [falco](../falco/README.md) role).
 
-### Hardening
+</details>
 
-- Starts as root only to open the capture socket, then runs as the unprivileged `suricata` account (`--user/--group`), keeping just the capture capabilities.
-- systemd sandboxing in the unit override (`NoNewPrivileges`, `ProtectSystem=full`, `ProtectHome`, `PrivateTmp`, restricted address families, …).
-- **MAC:** neither Debian/Ubuntu (AppArmor) nor Rocky/Alma (SELinux) ship a policy for Suricata — on EL10 the binary is labelled `bin_t` and runs as `unconfined_service_t`, and no AppArmor profile exists in `apparmor-profiles`/`apparmor-profiles-extra` (checked on all three). The configured paths are therefore not restricted by MAC; the privilege drop and sandboxing above are its confinement.
-- Control socket (`suricatasc`) disabled; core dumps off (they would contain captured traffic); logs `0640`, readable by root and the `suricata` group only (they contain IPs, host names, URLs).
-- `/etc/logrotate.d/suricata` is replaced in place (same path as the package's file, so there is never a duplicate stanza); it follows the logging role's retention and also rotates any log above 100 MB.
+## Check it yourself
 
-### Tuning noisy rules
+These commands only read, apart from the last, which prints a digest and marks its alerts as reported.
 
-Find the rule ID in the digest (`[1:<sid>:<rev>]`) and add it to `suricata_disabled_sids`; it stays disabled across updates. Only do this after checking that the traffic is legitimate — a disabled rule is a blind spot. For rate limiting rather than disabling, edit `/etc/suricata/threshold.config` (see the [Suricata thresholding docs 🡽](https://docs.suricata.io/en/latest/configuration/global-thresholds.html)).
+1. **fail2ban runs its jails, and bans sit in front of UFW:**
 
-## Samhain in detail
+   ```bash
+   sudo fail2ban-client status
+   sudo iptables -S INPUT | head -n 3
+   ```
 
-- **Mail:** Samhain's built-in SMTP client is switched off (`MailSeverity=none`). It delivers directly to the recipient domain's MX on port 25, bypassing the authenticated, TLS-verified relay, and most cloud providers block that port — alerts silently vanished. `samhain-digest.timer` instead reads Samhain's signed log file and mails events at or above `samhain_email_severity` via `sendmail -t`.
-- **Severities** are names, lowest to highest: `debug`, `info`, `notice`, `warn`, `mark`, `err`, `crit`, `alert`. Changed, added or removed monitored files are `crit`; a shrinking log (rotation) is `warn`. Earlier versions of this role used numbers, which Samhain rejected — together with inline comments and an unsupported `dir=-1/...` syntax this had left Samhain monitoring nothing; the template now uses only syntax Samhain accepts and the molecule test fails on any "Invalid input" message.
-- **Monitored:** `/usr/bin`, `/usr/sbin`, `/usr/lib`, `/usr/local/{bin,sbin}`, `/boot`, `/etc/{ssh,pam.d,sudoers.d,apparmor.d}` and the account files fully; `/etc` and `/etc/systemd/system` for ownership/permissions and new files; auth, audit and fail2ban logs as growing logs. Only paths that exist when the playbook runs are listed.
-- **After package updates** the changed files are reported once. If they are expected, accept them into the baseline: `sudo samhain -t update && sudo systemctl restart samhain`.
-- If `samhain -t init` or the service fails, the play prints a loud ⚠️ WARNING instead of silently continuing.
+   The jails `pam-generic`, `sshd` and `sshd-ddos`. Once a jail has banned an address, the first `INPUT` rules jump to its `f2b-…` chain (for `sshd`, `-p tcp -m multiport --dports <ssh_port> -j f2b-sshd`), ahead of UFW's `ufw-before-logging-input`. Before the first ban there is no such chain yet.
 
-## Variables
+2. **Suricata inspects traffic and its rules are current** (with `suricata_enabled: true`):
 
-| Variable | Description |
-|---|---|
-| `ids_enabled` | Master switch. `false` skips the entire role. |
-| `fail2ban_enabled` | Enable fail2ban (default: `true`) |
-| `fail2ban_send_email` | Queue bans for the digest email (default: `true`) |
-| `fail2ban_ignoreip` | Space-separated IPs/CIDRs to never ban. **Add your workstation IP before first run.** |
-| `fail2ban_maxretry` | Failures before ban (default: `5`) |
-| `fail2ban_findtime` | Observation window in seconds (default: `600`) |
-| `fail2ban_bantime` | Ban duration in seconds; `-1` for permanent (default: `86400` = 24h) |
-| `fail2ban_digest_interval_minutes` | How often to send a batched ban digest email (default: `15`) |
-| `suricata_enabled` | Enable the Suricata network IDS (default: `false`) |
-| `suricata_home_net` | HOME_NET CIDRs (string or list); empty = private ranges + this host's addresses (`features.yml`) |
-| `suricata_interface` | Interface to monitor; empty = default-route interface |
-| `suricata_af_packet_threads` | Capture threads (default: `1`) |
-| `suricata_email_max_priority` | Mail (and webhook) alerts with rule priority 1..N (default: `2`) |
-| `suricata_digest_interval_minutes` | Suricata digest interval (default: `15`) |
-| `suricata_disabled_sids` | Rule IDs kept disabled across updates (default: `[]`) |
-| `samhain_enabled` | Enable Samhain host integrity monitoring (default: `true`) |
-| `samhain_email_alerts` | Email the Samhain digest through the mail relay (default: `true`; `false` = log only). Samhain's built-in mailer is always off. |
-| `samhain_email_severity` | Lowest Samhain severity **name** that is emailed (default: `crit`) |
-| `samhain_digest_interval_minutes` | Samhain digest interval (default: `15`) |
+   ```bash
+   systemctl is-active suricata
+   systemctl list-timers suricata-rules-update.timer
+   sudo journalctl -u suricata-rules-update -n 5 --no-pager
+   ```
 
-All variables are defined in `group_vars/all/` (quickstart, features, or advanced). Retired variables (`snort_enabled`, `snort_home_net`, `snort_interface`, and the `psad_*` settings) trigger a warning if still set.
+   `active`, the daily timer scheduled, and the last run ending with the rule count or "unchanged".
 
-## Distribution availability
+3. **Suricata loaded its rules and is inspecting:**
 
-| Tool | Debian 13 / Ubuntu 26.04 | Rocky/Alma 10 | openSUSE Leap 16 |
-|---|---|---|---|
-| fail2ban | yes | yes (EPEL) | yes |
-| Suricata | yes — Debian main 7.0.x, Ubuntu universe 8.0.x | yes — EPEL 10, 8.0.x | no (warn + skip) |
-| Samhain | yes | no (warn + skip) | no (warn + skip) |
+   ```bash
+   sudo grep -E 'signatures processed|Engine started' /var/log/suricata/suricata.log | tail -n 2
+   sudo tail -n 3 /var/log/suricata/fast.log
+   ```
 
-EPEL is enabled with the `epel-release` package from the distribution's signed extras repository; dnf verifies EPEL packages against the EPEL GPG key it installs.
+   About 50 000 signatures processed and `Engine started`; `fast.log` holds the alerts seen so far, one per line (on most servers some `ET INFO` lines appear within a day, package downloads among them).
 
-## Egress filtering
+4. **Samhain watches** (Debian and Ubuntu):
 
-With `egress_filtering_enabled: true`, the firewall role adds an outbound HTTPS rule (`process: suricata_rules`) when Suricata is enabled, so rule downloads keep working.
+   ```bash
+   systemctl is-active samhain
+   sudo tail -n 2 /var/log/samhain/samhain.log
+   ```
 
-## Verification
+   `active`, and the latest entry (an hourly `MARK` when nothing changed) followed by its signature line: every entry is signed, so an edited log shows.
 
-```bash
-# fail2ban — show active jails and banned IPs
-sudo fail2ban-client status
-sudo fail2ban-client status sshd
+5. **What the next digest would say:**
 
-# fail2ban — test an unban (if you locked yourself out)
-sudo fail2ban-client set sshd unbanip <your-ip>
+   ```bash
+   sudo HOST_ALERT_DRY_RUN=1 /usr/local/sbin/suricata-alert-digest.sh
+   ```
 
-# Suricata — status, recent alerts, last rule update
-sudo systemctl status suricata
-sudo tail /var/log/suricata/fast.log
-sudo journalctl -u suricata-rules-update -n 20
-# Harmless test alert (ET rule 2100498, "GPL ATTACK_RESPONSE id check returned root"):
-curl -s http://testmynids.org/uid/index.html
+   The email it would raise, and the report kept on the server, or nothing when there are no new alerts.
 
-# Samhain — daemon state, recent events, verify the signed log
-sudo systemctl status samhain
-sudo tail /var/log/samhain/samhain.log
-sudo samhain -L /var/log/samhain/samhain.log
+## Running it
 
-# Preview a digest without sending it
-sudo HOST_ALERT_DRY_RUN=1 /usr/local/sbin/suricata-alert-digest.sh   # prints the email; marks the alerts as reported
-```
+### Before the first run
 
-## Security measures in detail
+Add your workstation's address to `fail2ban_ignoreip` ([quickstart.yml](../../group_vars/all/quickstart.yml#L168 "§doc ids.ignoreip-setting")): a few failed attempts from your own machine (a wrong key) would otherwise ban you.
 
-### fail2ban SSH brute-force banning
+### Turning on Suricata
 
-**Watches auth logs and inserts firewall rules after repeated failed attempts to stop credential-stuffing attacks.**
+Set `suricata_enabled: true` ([features.yml](../../group_vars/all/features.yml#L552 "§doc ids.suricata-setting")) on a server with at least 1.5 GB of free memory: the engine takes about 550 MB, a rule reload briefly twice that, and loading the rules takes about 30 seconds. It is available on Debian, Ubuntu, Rocky and AlmaLinux (EPEL), not on openSUSE. With egress filtering, the firewall role opens the rule downloads.
 
-Brute-force and credential-stuffing attacks rely on being able to make thousands of attempts without consequences. fail2ban watches `/var/log/auth.log` (or `/var/log/secure` on RHEL) and inserts an iptables `REJECT` rule for any source IP that reaches the failure limit within the jail's time window. The `sshd` jail bans after 3 failures in 5 minutes for 2 hours; `sshd-ddos` and `pam-generic` use `fail2ban_maxretry` / `fail2ban_findtime` and ban for `fail2ban_bantime` (24 hours by default). Digest emails batch ban events to avoid notification flood during large bot surges.
+### When something goes wrong
 
-[Read more 🡽](https://www.fail2ban.org/)
+- **You banned yourself:** from another address or the console, `sudo fail2ban-client set sshd unbanip <address>`, then add it to `fail2ban_ignoreip`.
+- **A rule keeps firing on legitimate traffic:** take its ID from the digest (`[1:<sid>:<rev>]`), check the traffic really is legitimate, and add it to `suricata_disabled_sids`. A disabled rule is a blind spot.
+- **"rule update SKIPPED … low memory" alerts:** the server is too small for Suricata alongside its workload.
+- **After a package update Samhain reports changed files:** if they are the update's, accept them: `sudo samhain -t update && sudo systemctl restart samhain`.
+- **After editing `/etc/suricata/rules/local.rules`:** `sudo /usr/local/sbin/suricata-rules-update.sh --reload-only` checks and loads them with the same safety net.
 
-### Suricata network intrusion detection
+## Where it lives in the code
 
-**Inspects network traffic against tens of thousands of known attack signatures, without ever blocking traffic itself.**
+- **Settings you change:** [addresses never banned](../../group_vars/all/quickstart.yml#L168 "§doc ids.ignoreip-setting") (`quickstart.yml`), [Suricata on or off](../../group_vars/all/features.yml#L552 "§doc ids.suricata-setting") (`features.yml`), [everything else](../../group_vars/all/advanced.yml#L396 "§doc ids.settings") (`advanced.yml`).
+- **fail2ban**: [overview](tasks/fail2ban.yml#L2 "§doc ids.fail2ban") · [ban action](templates/fail2ban-jail.local.j2#L41 "§doc ids.banaction") · [SSH jails](templates/fail2ban-jail.local.j2#L91 "§doc ids.jail-sshd") · [local logins](templates/fail2ban-jail.local.j2#L153 "§doc ids.jail-pam") · [the digest](templates/fail2ban-digest.sh.j2#L5 "§doc ids.fail2ban-digest")
+- **Suricata**: [overview](tasks/suricata.yml#L2 "§doc ids.suricata") · [HOME_NET](templates/suricata.yaml.j2#L27 "§doc ids.home-net") · [outputs](templates/suricata.yaml.j2#L98 "§doc ids.suricata-outputs") · [capture](templates/suricata.yaml.j2#L171 "§doc ids.capture") · [memory](templates/suricata.yaml.j2#L216 "§doc ids.suricata-limits") · [hardening](templates/suricata.yaml.j2#L254 "§doc ids.suricata-hardening") · [the unit](tasks/suricata.yml#L307 "§doc ids.suricata-unit") · [rule updates](tasks/suricata.yml#L228 "§doc ids.rules-tasks"), [the script](templates/suricata-rules-update.sh.j2#L5 "§doc ids.rules-update"), [rule integrity](templates/suricata-rules-update.sh.j2#L24 "§doc ids.rules-supply"), [memory safety](templates/suricata-rules-update.sh.j2#L122 "§doc ids.rules-memory") · [the digest](templates/suricata-alert-digest.sh.j2#L8 "§doc ids.suricata-digest")
+- **Samhain**: [overview](tasks/samhain.yml#L2 "§doc ids.samhain") · [baseline](tasks/samhain.yml#L124 "§doc ids.samhain-baseline") · [what is watched](templates/samhain.rc.j2#L105 "§doc ids.samhain-paths") · [severities](templates/samhain.rc.j2#L54 "§doc ids.samhain-severity") · [logging and mail](templates/samhain.rc.j2#L29 "§doc ids.samhain-log") · [the digest](tasks/samhain.yml#L181 "§doc ids.samhain-digest-tasks"), [its script](templates/samhain-digest.sh.j2#L9 "§doc ids.samhain-digest")
+- **Digests**: [each event once](templates/log-digest-common.sh.j2#L24 "§doc ids.digest-position"); **per distribution**, package and path names: `vars/Debian.yml`, `vars/RedHat.yml`, `vars/Suse.yml`.
 
-fail2ban and CrowdSec detect attacks by looking at logs — they see the result of a connection but not its content. Suricata matches the packets themselves against the Emerging Threats signature set: exploitation attempts against specific CVEs, malware command-and-control protocols, reconnaissance tools. It alerts on traffic that looks malicious whether or not any authentication was attempted, and it sees outbound traffic too — the main way to notice that a compromised container is calling home. See [Suricata in detail](#suricata-in-detail) for the design and resource requirements.
+## Trade-offs
 
-[Read more 🡽](https://suricata.io/)
+- **Suricata reports, never blocks.** A malicious connection it recognises still completes; blocking is left to fail2ban and [CrowdSec](../crowdsec/README.md), which act on narrower evidence.
+- **The Emerging Threats rules are not signed.** They come over HTTPS with a verified certificate, but a compromise of the rule server itself would not be detected; rules cannot run code, and each set must load before use.
+- **Suricata needs memory**, and is off by default; **Samhain runs on Debian and Ubuntu only**; Suricata is not packaged for openSUSE.
+- **Port scans** are detected by CrowdSec (reading UFW's drop log) and by Suricata, not by fail2ban. With neither, scans are only blocked by UFW's default deny.
 
-### Samhain host integrity monitoring
+## Going further
 
-**Detects changed system binaries and configuration — the footprint of a successful intrusion.**
-
-Attackers who gain root typically replace binaries, add accounts or loosen authentication so they can come back. Samhain checksums these files and reports any change hourly, by syslog (forwarded off-host before an attacker can erase it) and by email digest through the mail relay.
-
-[Read more 🡽](https://la-samhna.de/samhain/)
+- [fail2ban 🡽](https://github.com/fail2ban/fail2ban): jails, filters and actions.
+- [Suricata documentation 🡽](https://docs.suricata.io/): rules, thresholds ([global thresholds 🡽](https://docs.suricata.io/en/latest/configuration/global-thresholds.html)) and performance.
+- [Emerging Threats Open 🡽](https://rules.emergingthreats.net/): the rule set.
+- [Samhain manual 🡽](https://la-samhna.de/samhain/): configuration and severities.

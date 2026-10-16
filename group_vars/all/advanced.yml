@@ -393,6 +393,7 @@ sbom_scan_dir: /var/lib/sbom
 # AIDE (03:00) to avoid concurrent disk I/O.
 sbom_scan_schedule: "Mon *-*-* 07:00:00"
 
+# §doc ids.settings — Intrusion detection settings
 # =============================================================================
 # IDS — per-tool toggles and tuning
 # =============================================================================

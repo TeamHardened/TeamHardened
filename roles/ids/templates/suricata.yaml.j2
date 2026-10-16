@@ -24,6 +24,7 @@
 # this host is left to fail2ban/CrowdSec, which act on much narrower,
 # better-understood evidence.
 
+{# §doc ids.home-net — HOME_NET: what "us" is #}
 # =============================================================================
 # Network variables — used by almost every Emerging Threats rule
 #
@@ -94,6 +95,7 @@ reference-config-file: {{ ids_suricata_conf_dir }}/reference.config
 # threshold.config: rate-limit or suppress noisy rules (see the role README).
 threshold-file: {{ ids_suricata_conf_dir }}/threshold.config
 
+{# §doc ids.suricata-outputs — Alerts only, to files and syslog #}
 # =============================================================================
 # Outputs — alerts only
 #
@@ -166,6 +168,7 @@ logging:
     - syslog:
         enabled: no
 
+{# §doc ids.capture — A copy of the traffic, never in its path #}
 # =============================================================================
 # Capture — AF_PACKET, passive
 #
@@ -210,6 +213,7 @@ app-layer:
     enip:
       enabled: no
 
+{# §doc ids.suricata-limits — Memory limits #}
 # =============================================================================
 # Resource limits — keep a modest footprint
 #
@@ -247,6 +251,7 @@ defrag:
 host:
   memcap: 16mb
 
+{# §doc ids.suricata-hardening — Hardening of the engine #}
 # =============================================================================
 # Hardening
 # =============================================================================

@@ -165,6 +165,7 @@ alert_smtp_tls: starttls # starttls | ssl | none
 # -----------------------------------------------------------------------------
 container_mode: compose # compose | kubernetes | none
 
+# §doc ids.ignoreip-setting — Addresses never banned
 # -----------------------------------------------------------------------------
 # fail2ban — workstation IP allowlist
 #

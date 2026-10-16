@@ -67,9 +67,12 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 ## 2026-10-09
 
 - **auditd rotates its own log.** The logrotate stanza for `/var/log/audit/audit.log` in `/etc/logrotate.d/security` is removed, because two rotators of one file lose history. Old archives (`audit.log.N.gz`) are left in place as evidence; delete them by hand once you no longer need them.
+- **PSAD is removed** (role `ids`). Behind UFW it never saw enough dropped packets to reach an alert: UFW's `low` logging allows about 3 lines a minute, psad's levels count thousands. Port scans are detected by CrowdSec and Suricata instead. The role flushes psad's blocks, stops it and purges the package; `/var/log/psad` is kept as evidence, and a leftover `psad_*` setting warns.
 - **UFW owns container traffic on Docker hosts.** Published ports are opened by route rules in Docker's `DOCKER-USER` chain. Services that fought UFW over the rules are removed: `iptables-persistent`/`netfilter-persistent` (Debian, Ubuntu), `iptables-nft-services` (Rocky, AlmaLinux) and a custom `iptables-restore.service` (openSUSE).
 
 ## 2026-10-05
 
 - **Postfix replaces nullmailer for alert email** (role `mail_relay`). nullmailer is not packaged for Rocky/AlmaLinux 10 or openSUSE Leap 16, so those hosts sent no alerts at all. The role removes nullmailer and its configuration where it finds them. Alert scripts now pipe complete messages to `sendmail -t -i` instead of `mail -a "From: …"`, whose `-a` attaches a file on RHEL-family hosts and made their alerts vanish.
+- **Suricata replaces Snort** (role `ids`, opt-in with `suricata_enabled`), since no supported release packages Snort any more. `snort_*` settings warn.
+- ⚠️ **Samhain monitors again.** Its configuration used numeric severities, inline comments and an unsupported `dir=-1/...` form, which Samhain rejected, so it had been monitoring nothing. If you accepted Samhain's silence as "no changes", review its first reports after this run.
 - **The Proton Mail Bridge RPM is installed with GPG checks on**, after its signature is verified against Proton's pinned key. Earlier versions installed it with GPG checks disabled.

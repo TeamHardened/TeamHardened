@@ -1,4 +1,5 @@
 ---
+# §doc ids.fail2ban — fail2ban
 # =============================================================================
 # fail2ban — log-based brute-force protection
 #

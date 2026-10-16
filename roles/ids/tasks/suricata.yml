@@ -1,4 +1,5 @@
 ---
+# §doc ids.suricata — Suricata
 # =============================================================================
 # Suricata — network intrusion detection (passive IDS)
 #
@@ -224,6 +225,7 @@
     validate: "{{ ids_suricata_bin }} -T -l {{ ids_suricata_configtest_dir }} -c %s"
   notify: Restart suricata
 
+# §doc ids.rules-tasks — Rule updates
 # --- Rule updates --------------------------------------------------------------
 
 - name: Deploy the Suricata rule update script
@@ -302,6 +304,7 @@
     group: root
     mode: "0755"
 
+# §doc ids.suricata-unit — The engine drops root
 - name: Deploy the suricata.service override
   ansible.builtin.template:
     src: suricata-override.conf.j2

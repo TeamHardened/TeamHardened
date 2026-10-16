@@ -549,6 +549,7 @@ port_knocking_sequence: # ← CHANGE THESE before enabling
   - 8000
   - 9000
 
+# §doc ids.suricata-setting — Suricata on or off
 # -----------------------------------------------------------------------------
 # Suricata network IDS
 #

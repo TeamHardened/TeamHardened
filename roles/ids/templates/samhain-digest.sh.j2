@@ -6,6 +6,7 @@
 # new listening ports, start/stop of Samhain itself) logged since the last
 # run. Run every {{ samhain_digest_interval_minutes }} minutes by samhain-digest.timer.
 #
+{# §doc ids.samhain-digest — The Samhain digest #}
 # Why not Samhain's own mailer? Samhain has a built-in SMTP client that
 # delivers straight to the recipient's mail server on port 25. That bypasses
 # the authenticated, TLS-verified mail relay (mail_relay role) and is

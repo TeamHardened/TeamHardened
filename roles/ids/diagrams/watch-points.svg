@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 790 394" width="790" role="img" aria-labelledby="title desc">
+  <title id="title">Three places to look for an intruder</title>
+  <desc id="desc">The ids role watches three things on this server. fail2ban watches the login logs, SSH and local logins such as su and sudo, and after repeated authentication failures bans the address in the firewall for hours; it also reports the bans. Suricata, which is opt-in and needs about 600 MB of memory, watches a copy of every packet on the main network interface for known attack patterns. Samhain, on Debian and Ubuntu, watches programs, libraries, boot files and security settings for changes against a baseline. All three report through one digest per period, raised with host-alert: logged first, then a summary emailed. fail2ban acts on its own; Suricata and Samhain only report, and a person decides what to do.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="789" height="393" rx="12"/>
+  <!-- The server: what is watched -->
+  <rect class="panel" x="16" y="20" width="250" height="330" rx="10"/>
+  <text class="ink title" x="30" y="44">This server</text>
+  <rect class="neutral" x="30" y="60" width="222" height="72" rx="8"/>
+  <text class="ink title" x="40" y="81">Login logs</text>
+  <text class="muted small" x="40" y="99">SSH and local (su, sudo)</text>
+  <text class="muted small" x="40" y="114">authentication failures</text>
+  <rect class="neutral" x="30" y="160" width="222" height="72" rx="8"/>
+  <text class="ink title" x="40" y="181">Network traffic</text>
+  <text class="muted small" x="40" y="199">a copy of every packet</text>
+  <text class="muted small" x="40" y="214">on the main interface</text>
+  <rect class="neutral" x="30" y="260" width="222" height="72" rx="8"/>
+  <text class="ink title" x="40" y="281">System files</text>
+  <text class="muted small" x="40" y="299">programs, libraries, boot,</text>
+  <text class="muted small" x="40" y="314">security settings</text>
+
+  <!-- The three detectors -->
+  <rect class="control" x="330" y="60" width="180" height="72" rx="8"/>
+  <text class="ink title" x="340" y="81">fail2ban</text>
+  <text class="muted small" x="340" y="99">repeated failures</text>
+  <text class="muted small" x="340" y="114">→ ban the address</text>
+  <rect class="detection" x="330" y="160" width="180" height="72" rx="8"/>
+  <text class="t-detection title" x="340" y="181">Suricata</text>
+  <text class="muted small" x="340" y="199">known attack patterns</text>
+  <text class="muted small" x="340" y="214">(opt-in, ~600 MB)</text>
+  <rect class="detection" x="330" y="260" width="180" height="72" rx="8"/>
+  <text class="t-detection title" x="340" y="281">Samhain</text>
+  <text class="muted small" x="340" y="299">changes against</text>
+  <text class="muted small" x="340" y="314">a baseline (Debian, Ubuntu)</text>
+  <path class="line-watch" d="M328 96 H254" marker-end="url(#arrow-watch)"/>
+  <path class="line-watch" d="M328 196 H254" marker-end="url(#arrow-watch)"/>
+  <path class="line-watch" d="M328 296 H254" marker-end="url(#arrow-watch)"/>
+  <text class="muted small" x="268" y="88">watches</text>
+
+  <!-- What each does -->
+  <rect class="control" x="580" y="60" width="190" height="72" rx="8"/>
+  <text class="ink title" x="590" y="81">Firewall ban</text>
+  <text class="muted small" x="590" y="99">the address is refused</text>
+  <text class="muted small" x="590" y="114">for hours</text>
+  <path class="line" d="M512 96 H578" marker-end="url(#arrow)"/>
+  <rect class="alert" x="580" y="190" width="190" height="110" rx="8"/>
+  <text class="t-alert title" x="590" y="211">Alert</text>
+  <text class="muted small" x="590" y="229">one digest per period,</text>
+  <text class="muted small" x="590" y="244">raised with host-alert:</text>
+  <text class="muted small" x="590" y="259">logged, then a summary</text>
+  <text class="muted small" x="590" y="274">emailed</text>
+  <path class="line" d="M512 118 H530 V150 H640 V188" marker-end="url(#arrow)"/>
+  <path class="line" d="M512 196 H578" marker-end="url(#arrow)"/>
+  <path class="line" d="M512 296 H545 V262 H578" marker-end="url(#arrow)"/>
+  <text class="muted small" x="20" y="378">fail2ban acts on its own; Suricata and Samhain only report — a person decides what to do.</text>
+</svg>

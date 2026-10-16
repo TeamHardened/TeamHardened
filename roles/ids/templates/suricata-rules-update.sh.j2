@@ -2,6 +2,7 @@
 # /usr/local/sbin/suricata-rules-update.sh
 # Managed by Ansible (ids role) — manual edits will be overwritten.
 #
+{# §doc ids.rules-update — The daily rule update #}
 # Downloads the Emerging Threats Open rule set with suricata-update, proves
 # that Suricata can load it, and only then tells the running engine to
 # reload. Run daily by suricata-rules-update.timer.
@@ -20,6 +21,7 @@
 # files are restored, the engine keeps running on the rules it already has,
 # and the failure is reported with host-alert (syslog, then email).
 #
+{# §doc ids.rules-supply — What is (and is not) verified about the rules #}
 # Supply chain: the rules come from https://rules.emergingthreats.net over
 # HTTPS with certificate verification (Python's default TLS context). That
 # is the ONLY integrity protection — ET Open is not signed, and the ".md5"
@@ -117,6 +119,7 @@ if ! flock -n 9; then
     exit 0
 fi
 
+# §doc ids.rules-memory — An update never kills the engine
 # Memory safety. Every test load (suricata-update's and ours) and the live
 # reload itself briefly need a SECOND full copy of the compiled rule set,
 # roughly as much memory as the running engine. If the host runs out of

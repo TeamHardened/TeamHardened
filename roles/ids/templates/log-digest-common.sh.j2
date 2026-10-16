@@ -21,6 +21,7 @@ read_range() {
     tail -c +"$((start + 1))" -- "$file" | head -c "$((end - start))"
 }
 
+# §doc ids.digest-position — Every event reported once
 # collect_new_lines OUT — append every complete line written to LOG_FILE
 # since the last run to OUT, and set NEW_STATE to the position to remember.
 #

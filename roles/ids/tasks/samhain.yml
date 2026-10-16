@@ -1,4 +1,5 @@
 ---
+# §doc ids.samhain — Samhain
 # =============================================================================
 # Samhain — host-based intrusion detection system (HIDS)
 #
@@ -120,6 +121,7 @@
     path: "{{ ids_samhain_db_path }}"
   register: ids_samhain_db
 
+# §doc ids.samhain-baseline — The baseline
 # First install only; can take several minutes on a full filesystem.
 #
 # Threat model note: the baseline must be taken from a known-good state
@@ -176,6 +178,7 @@
     not ids_samhain_db_after.stat.exists
     or ids_samhain_active.stdout != 'active'
 
+# §doc ids.samhain-digest-tasks — The Samhain digest
 # --- Email digest through the mail relay --------------------------------------
 
 - name: Create Samhain digest state directory
