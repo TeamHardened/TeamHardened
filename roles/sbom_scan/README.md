@@ -1,180 +1,193 @@
 # Role: sbom_scan
 
-Generates a Software Bill of Materials (SBOM) from installed OS packages on each managed host and scans it weekly for known CVEs. CRITICAL and HIGH findings trigger immediate alerts via email and webhook. MEDIUM findings are included in the same weekly report.
+![Layer: detection](../../docs/diagrams/layer-detection.svg)
 
-## Why this approach differs from application SBOM tooling
+## In one sentence
 
-Most SBOM tools scan a dependency manifest (package.json , go.sum , requirements.txt). This role takes a different approach: it reads the **OS package manager database at runtime** on each managed host. This produces a ground-truth inventory of what is actually installed — including exact distribution-specific version strings that carry backported security patches not reflected in upstream version numbers.
+A weekly scan lists every software package on the server and in its running containers, and reports the ones with a published vulnerability, so you learn about a known hole before an attacker uses it.
 
-Trivy uses distro-specific OVAL data (Debian Security Tracker, RHEL OVAL, Ubuntu Security Notices, SUSE OVAL) to resolve whether a vulnerability is actually present in the installed version. This eliminates the false positives that NVD-only scanners produce against distro-packaged software — a package showing as "openssl 3.0.2" may already have the fix backported as "3.0.2-0ubuntu1.18".
+**Assumes:** [patching](../../README.md#patching-and-updates). **Builds on:** the [base](../base/README.md) role (Trivy's updates, and `host-alert` for the findings) and the runtime roles ([podman](../podman/README.md), [docker](../docker/README.md)) whose containers it reads. Off by default (`sbom_scan_enabled`).
 
-## What it installs
+## Concepts
 
-- **trivy** — SBOM generator and CVE scanner (Aqua Security), from Aqua's signed apt/rpm repository; kept up to date (or pinned) according to `standalone_tools_update_policy` (see [Trivy updates](#trivy-updates-auto-or-pinned))
-- `/usr/local/sbin/cve-scan.sh` — scan script run by the systemd timer
-- `cve-scan.service` + `cve-scan.timer` — weekly systemd timer unit
+### A software bill of materials
 
-## What it produces on each managed host
+![What the CVE scan reads](diagrams/scan-sources.svg)
 
-| Path | Contents |
+Patching keeps the server's own packages current, but it cannot fix what is inside a container image, and it says nothing about what is still vulnerable today. A **software bill of materials** (SBOM) is the full list of packages and their exact versions. This role builds one for the server's installed packages and one for every running container, then checks each against published vulnerabilities (CVEs). Only running containers are scanned: a stopped one is not exposed.
+
+### Distribution advisories, not version numbers
+
+Distributions often fix a vulnerability without changing the upstream version: a patched `openssl 3.0.2` stays `3.0.2`, with a distribution suffix. A scanner that compares upstream versions with a vulnerability list reports such packages as vulnerable when they are not. [Trivy 🡽](https://trivy.dev/) reads the distributions' own security advisories, which know each backported fix, so its findings are the ones that are still open.
+
+### Alert on what is urgent, digest the rest
+
+CRITICAL and HIGH findings usually have working exploits within days, so they raise an alert at once; MEDIUM findings go into a weekly digest. For the server's own packages and for a Kubernetes cluster, an alert is raised only when the findings changed since the last scan, so an unchanged finding does not train you to ignore the alert.
+
+### The scanner itself is a target
+
+Trivy runs as root and reads every package and container on the server, so a malicious Trivy release would be as dangerous as a compromised daemon. That happened: in March 2026 attackers pushed a malicious release through Trivy's own pipeline. You can therefore let Trivy update itself, or pin it to a version you reviewed.
+
+## How this project hardens it
+
+### Security threats addressed
+
+| Threat | Mitigation in the code |
 |---|---|
-| `{{ sbom_scan_dir }}/current.cdx.json` | CycloneDX JSON SBOM — all installed OS packages with exact versions and PURLs |
-| `{{ sbom_scan_dir }}/images/<name>.cdx.json` | One CycloneDX SBOM per running Docker container (when `sbom_scan_images_enabled: true` and `container_mode != kubernetes`) |
-| `{{ sbom_scan_dir }}/k8s-last-alert.sha256` | Hash of the last K8s scan alert sent — used for deduplication (`container_mode: kubernetes` only) |
-| `/var/log/cve-scan.log` | Scan run log — timestamps, finding counts, send confirmations |
+| Known vulnerabilities in the server's packages | [the host SBOM](templates/cve-scan.sh.j2#L58 "§doc sbom.host"), scanned weekly |
+| Known vulnerabilities in running containers | [Docker containers](templates/cve-scan.sh.j2#L293 "§doc sbom.docker"), [Podman projects](templates/cve-scan.sh.j2#L365 "§doc sbom.podman"), [the Kubernetes cluster](templates/cve-scan.sh.j2#L167 "§doc sbom.k8s") |
+| An urgent finding lost in routine noise | [alerts for CRITICAL/HIGH, a digest for the rest](templates/cve-scan.sh.j2#L36 "§doc sbom.alerts") |
+| A tampered Trivy package | [the repository key checked](tasks/install.yml#L62 "§doc sbom.key") against [a pinned fingerprint](vars/Debian.yml#L13 "§doc sbom.fingerprint") |
+| A malicious Trivy release | [auto or pinned](tasks/install.yml#L2 "§doc sbom.install"); [openSUSE's own package](tasks/install.yml#L257 "§doc sbom.opensuse") |
 
-All SBOM files are overwritten on each weekly scan run. They are not committed to the Ansible repository. See `sbom/README.md` in the playbook root for VEX false-positive suppressions and Galaxy collection version tracking.
+### Security measures in detail
 
-### Container scan modes
+<details id="weekly-sbom-cve-scan--running-docker-containers">
+<summary><strong>Weekly scan of the server and its containers</strong></summary>
 
-The `sbom_scan_images_enabled` variable controls container/workload scanning in addition to the host OS SBOM scan. Its behaviour differs by `container_mode`:
+> **Every week, an SBOM of the server's packages and of each running container's image, checked against distribution advisories.**
+>
+> The host SBOM is read from the package database. On a Docker host each running container's image is read directly. On a Podman host each project's images live in that project account's private store, so each running container's image is exported through the account into a file only root can read and scanned as root; the account never runs Trivy. SBOMs are kept in `/var/lib/sbom`, rebuilt on every run, so a container that stopped no longer reports. Findings in a project's containers also reach that project's project-admins.
+>
+> **Configurable:** `sbom_scan_enabled`, `sbom_scan_images_enabled`, `sbom_scan_schedule`. **In the code:** [the overview](tasks/main.yml#L3 "§doc sbom.overview"), [the host](templates/cve-scan.sh.j2#L58 "§doc sbom.host"), [Docker](templates/cve-scan.sh.j2#L293 "§doc sbom.docker"), [Podman](templates/cve-scan.sh.j2#L365 "§doc sbom.podman"), [the settings](../../group_vars/all/advanced.yml#L369 "§doc sbom.settings").
 
-| `container_mode` | `sbom_scan_images_enabled: true` behaviour |
-|---|---|
-| `compose` or `none` | `docker ps --filter status=running` → per-container CycloneDX SBOM → `trivy sbom` |
-| `kubernetes` | `trivy k8s cluster` — Kubernetes API enumerates all pods cluster-wide; no intermediate SBOM files |
+</details>
 
-**Why `trivy k8s` on Kubernetes nodes?** Modern Kubernetes uses containerd as the container runtime (Docker support was removed in K8s 1.24). `docker ps` returns empty on containerd-backed nodes, and `crictl ps` only sees pods on the local node. `trivy k8s` queries the Kubernetes API and covers the entire cluster from a single control-plane node — it also deduplicates shared images across pods and maps findings to namespace/deployment/pod for triage.
+<details id="weekly-sbom-cve-scan--kubernetes-cluster-services">
+<summary><strong>Weekly scan of a Kubernetes cluster</strong></summary>
 
-**Worker node behaviour:** The scan script detects control-plane nodes at runtime by checking for a readable kubeconfig at the standard paths (`/etc/kubernetes/admin.conf` for kubeadm, `/etc/rancher/k3s/k3s.yaml` for k3s, `/etc/rancher/rke2/rke2.yaml` for RKE2, `/root/.kube/config` as a fallback). On worker nodes where none of these exist, the K8s scan function logs a message and returns cleanly — no error, no alert. Running the scan on multiple control-plane nodes is harmless (read-only API calls) but redundant; HA setups can optionally pin the cron to one node.
+> **On Kubernetes, one scan covers every pod in the cluster, through the Kubernetes API.**
+>
+> Container runtimes on Kubernetes nodes are not Docker, and a node sees only its own pods, so the role uses `trivy k8s`, which lists every pod's image through the API and reports findings by namespace and workload. It runs where a cluster admin kubeconfig exists (a control-plane node); worker nodes skip it quietly.
+>
+> **In the code:** [the cluster scan](templates/cve-scan.sh.j2#L167 "§doc sbom.k8s").
 
-### Docker container SBOM naming
+</details>
 
-Container names are sanitised for use as filenames by replacing `/`, `:`, `.`, and `@` with `_`. The SBOM filename uses the container name, not the image name, so the alert identifies the service:
+<details id="criticalhigh-cve-immediate-alert">
+<summary><strong>CRITICAL/HIGH alert, digest for the rest</strong></summary>
 
-| Container name | SBOM filename |
-|---|---|
-| `nginx-proxy` | `nginx-proxy.cdx.json` |
-| `project_web_1` | `project_web_1.cdx.json` |
+> **CRITICAL and HIGH findings raise an alert (also posted to chat); MEDIUM ones go into the weekly digest.**
+>
+> Both are raised with `host-alert`, so they are logged, the full Trivy table is kept on the server, and the email carries a count and where to look. For the host and the cluster, a hash of the findings suppresses the alert while they are unchanged (the digest still lists them); container findings raise the alert on every weekly scan while they remain.
+>
+> **Configurable:** `sbom_scan_severity_alert`, `sbom_scan_severity_digest`. **In the code:** [alerts and digests](templates/cve-scan.sh.j2#L36 "§doc sbom.alerts").
 
-## Alerts
+</details>
 
-Alerts follow the same pattern as all other security tools in this playbook:
+<details id="repository-signing-key-verification">
+<summary><strong>Repository signing key verification</strong></summary>
 
-- **Email** (via the [mail relay](../mail_relay/README.md) to `alert_email`) — full vulnerability table in the message body
-- **Webhook** (via syslog-ng → webhook role, if `webhook_enabled: true`) — one-line summary via `logger -t cve-scanner -p daemon.crit`
+> **The play stops before installing Trivy if Aqua's signing key does not match the pinned fingerprint.**
+>
+> Whoever could swap the key during download could push packages that install as root. The role checks the downloaded key's fingerprint against the one pinned in `vars/`, then installs it and adds the repository; RHEL repositories point at the verified local file. If Aqua rotates its key, the play stops with `SECURITY CHECK FAILED`: confirm the new fingerprint in [Aqua's announcements 🡽](https://github.com/aquasecurity/trivy/discussions), never from the error, then update `sbom_scan_trivy_gpg_fingerprints`. openSUSE installs its own `trivy` package, signed with the key the system already trusts.
+>
+> **In the code:** [the check](tasks/install.yml#L62 "§doc sbom.key"), [the pin](vars/Debian.yml#L13 "§doc sbom.fingerprint"), [openSUSE](tasks/install.yml#L257 "§doc sbom.opensuse").
 
-## Variables
+</details>
 
-All variables are defined under `group_vars/all/` (`sbom_scan_enabled` in `features.yml`, the rest in `advanced.yml`).
+<details id="why-pinned-mode-exists-the-march-2026-trivy-compromise">
+<summary><strong>Trivy updates: auto or pinned</strong></summary>
 
-| Variable | Default | Description |
-|---|---|---|
-| `sbom_scan_enabled` | `false` | Master switch. Must be explicitly set to `true`. |
-| `sbom_scan_images_enabled` | `true` | Scan running Docker containers and generate per-container SBOMs. Only containers with `status=running` at scan time are included — cached or stopped images are skipped. Set `false` on hosts where Docker is not in use. |
-| `sbom_scan_severity_alert` | `CRITICAL,HIGH` | CVE severity levels that trigger an immediate email + webhook alert |
-| `sbom_scan_severity_digest` | `MEDIUM` | Severity level included in the weekly digest (lower urgency, same email) |
-| `sbom_scan_dir` | `/var/lib/sbom` | Directory on each managed host where SBOMs are written |
-| `sbom_scan_schedule` | `Mon *-*-* 07:00:00` | systemd OnCalendar expression for the weekly scan timer |
-| `standalone_tools_update_policy` | `auto` | `auto`: Trivy is upgraded daily and each upgrade is emailed. `pinned`: exactly `trivy_version` is installed and held. Not used for Trivy on openSUSE ([distribution package](#opensuse-the-distributions-trivy-package)). Shared with kube-bench, Proton Mail Bridge and cloudflared (openSUSE). Defined in `group_vars/all/advanced.yml` . |
-| `trivy_version` | `"0.75.0"` | Trivy version installed and held when `standalone_tools_update_policy: pinned` (ignored in `auto`). Always quoted. |
+> **`auto` keeps Trivy current; `pinned` runs only a version you reviewed.**
+>
+> On 2026-03-19 attackers with stolen credentials pushed a malicious Trivy v0.69.4 through Aqua's own release pipeline, signed with Aqua's real key, so no signature check could stop it ([GHSA-69fq-xp46-6x23 🡽](https://github.com/advisories/GHSA-69fq-xp46-6x23)). Under `standalone_tools_update_policy: auto` Trivy is upgraded daily and each upgrade is emailed; under `pinned` exactly `trivy_version` is installed and held, and a weekly email says when a newer one exists. **Never pin 0.69.4.** On openSUSE neither applies: the distribution's package is patched with the system.
+>
+> **Configurable:** `standalone_tools_update_policy`, `trivy_version`. **In the code:** [the install](tasks/install.yml#L2 "§doc sbom.install").
 
-## Trivy updates: auto or pinned
+</details>
 
-Trivy is a scanner that runs weekly **as root** and reads every package and container on the host, so a compromised Trivy is as dangerous as a compromised daemon. Which Trivy version runs is set by `standalone_tools_update_policy` in `group_vars/all/advanced.yml` (independent of `vendor_packages_update_policy`, which governs Docker, Tailscale and the other vendor daemons).
+## On your runtime
 
-| | `auto` (default) | `pinned` |
-|---|---|---|
-| Install | Latest version from Aqua's repository | Exactly `trivy_version`, then held (`apt-mark hold` / `dnf versionlock`) |
-| Afterwards | Upgraded **daily** by `vendor-package-update.timer`; every upgrade is emailed (old → new version) | Never upgraded; the weekly `vendor-package-check.timer` emails you when a newer version exists |
-| Registered in | `/etc/vendor-packages.d/auto/sbom_scan.list` | `/etc/vendor-packages.d/pinned-always/sbom_scan.list` |
-| Protects against | Trivy's own CVEs staying unpatched | A malicious or broken release reaching the host before you have reviewed it |
+<details>
+<summary><strong>Podman</strong> (default) — each project's images, through its account</summary>
 
-Both modes reuse the base role's shared pin/hold logic (`roles/base/tasks/vendor_package.yml`, see "Vendor package updates" in the [base role README](../base/README.md)). Switching modes on the next playbook run moves the list file and adds or releases the hold.
+Images are exported through each project account and scanned as root; SBOMs are named `<project>__<container>`, and the project's project-admins receive its findings.
 
-### openSUSE: the distribution's Trivy package
+</details>
 
-On openSUSE Leap the role installs openSUSE's own `trivy` package from the standard `repo-oss` repository instead, and neither `standalone_tools_update_policy` nor `trivy_version` applies. Aqua's RPM repository does not work with zypper: its metadata is unsigned (zypper refuses it) and its package locations rely on an `xml:base` redirect to `get.trivy.dev` that dnf follows but zypper ignores, so every download fails. openSUSE's package is built from source by openSUSE, signed with the openSUSE key the system already trusts, and patched through the base role's daily `zypper-security-update` timer. It can trail Aqua's newest release by a version or two; that does not age the findings, because Trivy downloads its vulnerability database separately and refreshes it before each scan. A release pushed through Aqua's compromised pipeline (below) would also have had to pass openSUSE packaging before reaching these hosts. On hosts provisioned by an earlier version of this role, the broken `trivy` zypper repository is removed.
+<details>
+<summary><strong>Docker</strong> — each running container's image</summary>
 
-### Why pinned mode exists: the March 2026 Trivy compromise
+Trivy reads each running container's image from Docker; findings reach the project's project-admins through the Compose project label.
 
-On 2026-03-19 attackers with stolen credentials pushed a malicious **Trivy v0.69.4** through Aqua Security's own release pipeline. It was distributed through Trivy's regular channels, including the deb/rpm repository this role uses, and Docker Hub images 0.69.5 and 0.69.6 were poisoned afterwards ([CVE-2026-33634 / GHSA-69fq-xp46-6x23 🡽](https://github.com/advisories/GHSA-69fq-xp46-6x23) ; [Aqua incident write-up 🡽](https://github.com/aquasecurity/trivy/discussions/10425)). The packages were signed with Aqua's real key, so the [repository signing key verification](#repository-signing-key-verification) below could not stop them: signature checks prove a package came from the vendor, not that the vendor was uncompromised. A host on `auto` that upgraded during that window ran attacker code as root; a host on `pinned` did not move until an admin bumped the pin.
+</details>
 
-**Never pin 0.69.4.** The default pin, `0.75.0`, was the newest release on 2026-10-04 (published 2026-10-01).
+<details>
+<summary><strong>Kubernetes</strong> — the whole cluster, from a control-plane node</summary>
+
+`trivy k8s` scans every pod's image through the API; worker nodes skip the cluster scan.
+
+</details>
+
+## Check it yourself
+
+These commands only read, apart from the last, which runs a scan.
+
+1. **The scan is scheduled:**
+
+   ```bash
+   systemctl list-timers cve-scan.timer --no-pager
+   ```
+
+   The next run, weekly (`sbom_scan_schedule`).
+
+2. **What was inventoried:**
+
+   ```bash
+   sudo ls /var/lib/sbom /var/lib/sbom/images
+   ```
+
+   `current.cdx.json` for the server, and one `<name>.cdx.json` per running container (on Podman, `<project>__<container>.cdx.json` and `projects.map`).
+
+3. **What the last scan found:**
+
+   ```bash
+   sudo journalctl -u cve-scan.service -n 20 --no-pager
+   ```
+
+   One line per part of the scan: `Clean — no CRITICAL,HIGH ...`, or `ALERT raised` with the alert in your inbox.
+
+4. **Scan now, and see what would be sent:**
+
+   ```bash
+   sudo HOST_ALERT_DRY_RUN=1 /usr/local/sbin/cve-scan.sh both
+   ```
+
+   The emails it would raise, each followed by its full report.
+
+## Running it
+
+### Handling a finding
+
+Look the CVE up in your distribution's security tracker. If a fixed package exists, update (the base role's updates usually have, by the next day); for a container, rebuild or update its image. A genuine false positive, a fix your distribution backported that Trivy does not know about, is recorded in `sbom/vex.cdx.json` ([sbom/README.md](../../sbom/README.md)); never suppress a finding without confirming it in the tracker.
 
 ### Bumping the Trivy pin
 
-1. Read the [Trivy release notes 🡽](https://github.com/aquasecurity/trivy/releases) and check that the release has been out for a while without incident reports.
-2. Check which version Aqua's repository offers: `apt-cache policy trivy` (Debian/Ubuntu) or `dnf list --showduplicates trivy` (RHEL).
-3. Set `trivy_version: "<version>"` in `group_vars/all/advanced.yml` and run `ansible-playbook playbook.yml --tags sbom_scan --ask-vault-pass` . The role releases the hold, upgrades, and holds again. No checksum is needed: the repository is GPG-verified.
+With `standalone_tools_update_policy: pinned`:
 
-> ⚠️ **Aqua's repository keeps only the newest Trivy release.** An older pin keeps working on hosts that already have it, but a **new** host cannot install it; the play stops with "not offered by the configured repository" (apt) or "No package trivy-<version> available" (dnf). Bump the pin to the current release (after reviewing it) to provision new hosts. Downgrades are refused on purpose.
+1. Read the [Trivy release notes 🡽](https://github.com/aquasecurity/trivy/releases), and wait until a release has been out a while without incident reports.
+2. Check what the repository offers: `apt-cache policy trivy` or `dnf list --showduplicates trivy`.
+3. Set `trivy_version: "<version>"` and run the playbook with `--tags sbom_scan`; the role releases the hold, upgrades and holds again.
 
-## Checking scan status
+Aqua's repository keeps only its newest release: an older pin keeps working where it is installed, but a new server cannot install it, so bump the pin to provision one.
 
-```bash
-# Show the next scheduled run and the last run time
-systemctl list-timers cve-scan.timer
+## Where it lives in the code
 
-# View recent scan output
-journalctl -u cve-scan.service -n 50
+- **Settings you change:** [on or off](../../group_vars/all/features.yml#L451 "§doc sbom.enable-setting") (`features.yml`); [severities, schedule, Trivy pin](../../group_vars/all/advanced.yml#L369 "§doc sbom.settings") (`advanced.yml`).
+- **Installation:** [Trivy, auto or pinned](tasks/install.yml#L2 "§doc sbom.install") · [the key check](tasks/install.yml#L62 "§doc sbom.key") · [the pin](vars/Debian.yml#L13 "§doc sbom.fingerprint") · [openSUSE](tasks/install.yml#L257 "§doc sbom.opensuse") · [what the role sets up](tasks/main.yml#L3 "§doc sbom.overview")
+- **The scan**, `templates/cve-scan.sh.j2`: [alerts and digests](templates/cve-scan.sh.j2#L36 "§doc sbom.alerts") · [the host](templates/cve-scan.sh.j2#L58 "§doc sbom.host") · [the cluster](templates/cve-scan.sh.j2#L167 "§doc sbom.k8s") · [Docker](templates/cve-scan.sh.j2#L293 "§doc sbom.docker") · [Podman](templates/cve-scan.sh.j2#L365 "§doc sbom.podman")
 
-# Run manually
-/usr/local/sbin/cve-scan.sh both
+## Trade-offs
 
-# Inspect the host OS SBOM
-trivy sbom --severity CRITICAL,HIGH /var/lib/sbom/current.cdx.json
+- **Only known vulnerabilities**: a CVE not yet published is not found; the [security_scanning](../security_scanning/README.md) and [ids](../ids/README.md) roles look for behaviour instead.
+- **Only running containers** are scanned; an image you are about to start is checked at its first scan after it starts.
+- **Container findings alert every week** while they remain; the host and cluster ones only when they change.
+- **The scan is heavy** for a few minutes a week: Trivy refreshes its database and reads every image.
+- **A pinned Trivy needs bumping by hand**, and new servers cannot install an old pin.
 
-# Inspect a specific Docker image SBOM
-trivy sbom --severity CRITICAL,HIGH /var/lib/sbom/images/nginx_latest.cdx.json
+## Going further
 
-# List all image SBOMs
-ls -lh /var/lib/sbom/images/
-```
-
-## Handling false positives
-
-Trivy uses distro OVAL data and will correctly mark patched packages as unaffected in most cases. If you encounter a genuine false positive (a CVE reported against a package version that your distribution has patched):
-
-1. Confirm the fix by checking the distro's security tracker directly.
-2. Record the suppression in `sbom/vex.cdx.json` in the playbook repository (see `sbom/README.md`).
-
-Do not suppress findings without confirming via the distro security tracker. A false positive record that turns out to be a real vulnerability is worse than the noise.
-
-## Relationship to security_scanning
-
-The `security_scanning` role uses behavioural tools (AIDE, rkhunter, ClamAV) that detect anomalies at runtime — modified files, rootkits, malware. This role is complementary: it tracks known software vulnerabilities by version. They address different threat models and should both be enabled.
-
-## Post-quantum status
-
-Trivy communicates with its CVE database mirrors over HTTPS using the system TLS library. No post-quantum specific concerns apply to this role's own operation. For PQC status of the packages that trivy scans, see `PQC_ROADMAP.md`.
-
-## Security measures in detail
-
-### Repository signing key verification
-
-**Pins the fingerprint of Aqua Security's package signing key and stops the play if the downloaded key does not match.**
-
-Every package from the Trivy repository is trusted because it is signed with Aqua Security's GPG key. Downloading that key and trusting whatever arrives ("trust on first download") means anyone who can tamper with the download (a compromised web server or CDN, a DNS hijack, a TLS-intercepting proxy) could substitute their own key and push malicious packages that install as root. This role downloads the key to `/var/cache/repo-signing-keys/trivy.asc` , checks that its primary-key fingerprint(s) exactly match `sbom_scan_trivy_gpg_fingerprints` in `vars/<Family>.yml` , and only then installs it (the apt keyring at `/usr/share/keyrings/trivy-archive-keyring.gpg` , or `/etc/pki/rpm-gpg/RPM-GPG-KEY-trivy` plus the RPM database on RHEL) and adds the repository. The match is exact, so a key file with an extra key appended also fails. RHEL repositories point `gpgkey=` at the verified local file rather than a URL, so dnf never imports a key straight from the network. openSUSE uses no Aqua repository (see below), so there is no key to verify there.
-
-| Family | Pinned fingerprint | Key | Corroborated by |
-|---|---|---|---|
-| All families | `825A D903 6F7C 850E 6A6F ED49 35B8 ACA4 4FD9 CA9F` | trivy-repo <oss@aquasec.com>, expires 2029-04-15 | [Aqua Security key-rotation announcement 🡽](https://github.com/aquasecurity/trivy/discussions/10549) |
-
-On RHEL the repository is now written by `yum_repository` instead of downloading Aqua's `.repo` file (a downloaded `.repo` file is itself unverified, and the old URL no longer exists).
-
-**If the vendor rotates its key,** the play stops with a `SECURITY CHECK FAILED` message before anything is installed. Do not copy the new fingerprint from the error message, since that is exactly what an attacker would want. Inspect the downloaded key with `gpg --show-keys /var/cache/repo-signing-keys/trivy.asc` , confirm the fingerprint against Aqua Security's announcements in the [Trivy GitHub discussions 🡽](https://github.com/aquasecurity/trivy/discussions) , then update `sbom_scan_trivy_gpg_fingerprints` in each affected `vars/<Family>.yml` file.
-
-### Weekly SBOM CVE scan — running Docker containers
-
-**Generates a software bill of materials for each running container and scans for known vulnerabilities weekly.**
-
-Trivy generates a CycloneDX SBOM (Software Bill of Materials) from each running container's image layer database and scans it against distro-specific vulnerability data (Debian Security Tracker, RHEL OVAL (Open Vulnerability and Assessment Language), Ubuntu Security Notices). Using running containers rather than all pulled images means only actively-running services are scanned — a stopped container is not a live risk. The scan uses distro OVAL data to avoid false positives from packages where the distribution has backported a fix without changing the version number.
-
-[Read more 🡽](https://trivy.dev/)
-
-### Weekly SBOM CVE scan — Kubernetes cluster services
-
-**Uses trivy k8s to scan every pod across the entire cluster via the Kubernetes API from a single control-plane node.**
-
-On Kubernetes nodes, `docker ps` returns nothing because Docker is not the container runtime — containerd is. `trivy k8s cluster` uses the Kubernetes API to enumerate all running pods across all namespaces, identifies the unique images in use, scans each against the CVE database, and reports findings grouped by namespace/deployment/pod. A single invocation covers the whole cluster. Worker nodes without a kubeconfig skip the scan cleanly; control-plane nodes run it for the entire cluster.
-
-[Read more 🡽](https://trivy.dev/)
-
-### CRITICAL/HIGH CVE immediate alert
-
-**Emails and fires a webhook the moment a critical or high-severity CVE is found in any installed package or container image.**
-
-Not all CVEs require the same urgency, ranked with the Common Vulnerability Scoring System. CRITICAL (CVSS 9.0–10.0) and HIGH (CVSS 7.0–8.9) vulnerabilities in production software typically have exploits available within days of disclosure. The scan script sends an immediate email and (if configured) a webhook notification to Slack/Discord the moment any of these are found, distinct from the weekly digest. A deduplication hash prevents the same finding from firing an alert every week — you hear about new findings, not repeated ones.
-
-[Read more 🡽](https://trivy.dev/)
+- [Trivy documentation 🡽](https://trivy.dev/): SBOMs, scanners and the vulnerability database.
+- [CycloneDX 🡽](https://cyclonedx.org/): the SBOM format used here.
+- [sbom/README.md](../../sbom/README.md): this project's own SBOM and VEX false-positive records.
