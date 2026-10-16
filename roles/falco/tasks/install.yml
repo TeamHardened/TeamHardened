@@ -83,6 +83,7 @@
 
 # In --check mode the shell task above is skipped, so everything that depends
 # on its result is skipped too — nothing unverified is installed.
+# §doc falco.key — Repository signing key verification
 - name: Verify Falco signing key matches the pinned fingerprint
   ansible.builtin.assert:
     that:
@@ -202,9 +203,10 @@
 # pinned version that is held) and registers the package in
 # /etc/vendor-packages.d/falco.list — see "Vendor package updates" in
 # roles/base/README.md .
-# The Falco installer may present an interactive dialog asking which driver
-# to use — this is bypassed by the FALCO_DRIVER_LOADER_OPTIONS override
-# set in the configure task (modern_ebpf needs no loader dialog).
+# The package's install script asks which driver to use only when it has a
+# terminal and dialog(1); Ansible gives it neither, so it chooses none and
+# enables no unit. The task below starts the modern eBPF unit, which needs
+# no driver download (the probe is built into the falco binary).
 - name: Install falco package
   ansible.builtin.import_role:
     name: base
@@ -222,6 +224,7 @@
   when: base_vendor_packages_changed | bool
   notify: Restart falco
 
+# §doc falco.driver — Falco with the modern eBPF probe
 - name: Enable and start Falco (modern eBPF driver)
   ansible.builtin.systemd:
     name: "{{ falco_service }}"

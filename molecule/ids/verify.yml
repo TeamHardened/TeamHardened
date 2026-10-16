@@ -540,3 +540,85 @@
       ansible.builtin.assert:
         that: (falco_digest_prio.stdout | from_json).PRIORITY == '2'
         fail_msg: "{{ falco_digest_prio.stdout }}"
+
+# Falco's configuration, checked by Falco itself: --dry-run loads the
+# configuration and the rules and stops before opening the driver, so no
+# probe is loaded (it needs no privilege: it passes with every capability
+# dropped). Then the restore of the package's falco.yaml, from the short
+# file older versions of the role wrote.
+- name: Verify — Falco's configuration (falco role)
+  hosts: all
+  become: true
+  gather_facts: true
+  # For the second run of the role, as in converge.yml.
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  tasks:
+    - name: Check Falco accepts the package's configuration with this project's override
+      ansible.builtin.command: falco -c /etc/falco/falco.yaml --dry-run
+      register: falco_dry_run
+      changed_when: false
+      failed_when: false
+
+    - name: Assert Falco loads the configuration and the rules
+      ansible.builtin.assert:
+        that:
+          - falco_dry_run.rc == 0
+          - falco_dry_run.stderr is search('zz-host-hardening.yaml \\| schema validation. ok')
+          - falco_dry_run.stderr is search('falco_rules.yaml \\| schema validation. ok')
+        fail_msg: "rc={{ falco_dry_run.rc }}: {{ falco_dry_run.stderr_lines[-15:] }}"
+
+    - name: Read the deployed settings and the unit drop-in
+      ansible.builtin.shell: |
+        grep -c '^config_files:' /etc/falco/falco.yaml
+        grep -E '^(priority|log_syslog):' /etc/falco/config.d/zz-host-hardening.yaml
+        cat /etc/systemd/system/molecule-falco-standin.service.d/journal.conf | grep StandardError
+      register: falco_files
+      changed_when: false
+
+    - name: Assert the package's falco.yaml is kept and the override applies
+      ansible.builtin.assert:
+        that:
+          - "falco_files.stdout_lines == ['1', 'priority: warning', 'log_syslog: false', 'StandardError=journal']"
+        fail_msg: "{{ falco_files.stdout_lines }}"
+
+    - name: Write falco.yaml as older versions of the role did
+      ansible.builtin.copy:
+        dest: /etc/falco/falco.yaml
+        mode: "0640"
+        content: |
+          # Managed by Ansible — do not edit manually.
+          # Role: falco | Template: falco.yaml.j2
+          priority: warning
+
+    - name: Run the falco role again
+      ansible.builtin.include_role:
+        name: falco
+      vars:
+        server_hostname: "{{ inventory_hostname }}.molecule.test"
+        falco_service: molecule-falco-standin
+
+    - name: Check Falco accepts the restored configuration
+      ansible.builtin.command: falco -c /etc/falco/falco.yaml --dry-run
+      register: falco_restored
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the package's falco.yaml was restored
+      ansible.builtin.assert:
+        that:
+          - falco_restored.rc == 0
+        fail_msg: "rc={{ falco_restored.rc }}: {{ falco_restored.stderr_lines[-15:] }}"
+
+    - name: Read the restored falco.yaml
+      ansible.builtin.command: "grep -c -e '^config_files:' -e 'Template: falco.yaml.j2' /etc/falco/falco.yaml"
+      register: falco_restored_file
+      changed_when: false
+      failed_when: false
+
+    - name: Assert it is the package's file again
+      ansible.builtin.assert:
+        that: falco_restored_file.stdout == '1'
+        fail_msg: "{{ falco_restored_file.stdout }} matching lines; expected only config_files:"

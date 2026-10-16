@@ -23,6 +23,7 @@ falco_gpg_url: "https://falco.org/repo/falcosecurity-packages.asc"
 #            2005399002D5E8FF59F28CE64021833E14CB7A8D and
 #            15ED05F191E40D74BA47109F9F76B25B3672BA8F are revoked)
 #   checked: 2026-10-04
+# §doc falco.fingerprint — The pinned key fingerprint
 falco_gpg_fingerprints:
   - 478B2FBBC75F4237B731DA4365106822B35B1B1F
 

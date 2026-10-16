@@ -1,15 +1,85 @@
 ---
 # =============================================================================
-# tasks/configure.yml — Deploy Falco configuration
+# tasks/configure.yml — Falco's settings, as an override of the package's
+#
+# The package's /etc/falco/falco.yaml stays as shipped, and this project's
+# settings go in /etc/falco/config.d/zz-host-hardening.yaml, which Falco
+# reads after it (falco-host.yaml.j2 says why each one is set).
 # =============================================================================
 
-- name: Deploy Falco configuration
+# §doc falco.config — The package's configuration kept, with an override
+# Earlier versions of this role replaced falco.yaml with a short file of its
+# own. Falco 0.41 and later cannot start with it: the default rules need the
+# container plugin, which the package's falco.yaml and config.d set up, so
+# Falco stopped with "Plugin requirement not satisfied". Such a file is
+# removed and the package's own restored by reinstalling the same version.
+- name: Check whether falco.yaml is the short file older versions of this role wrote
+  ansible.builtin.command: "grep -q 'Template: falco.yaml.j2' /etc/falco/falco.yaml"
+  register: _falco_old_config
+  changed_when: false
+  # rc 1: the package's file; 0: the old short file; 2: no file at all,
+  # which is restored the same way.
+  failed_when: false
+  check_mode: false
+
+- name: Remove the old falco.yaml so the package can restore its own
+  ansible.builtin.file:
+    path: /etc/falco/falco.yaml
+    state: absent
+  when: _falco_old_config.rc != 1
+
+# --force-confmiss makes dpkg install a configuration file that is missing.
+# --allow-change-held-packages: a pinned Falco is held; this reinstalls the
+# same version. (The apt module cannot reinstall a package.)
+- name: Restore the package's falco.yaml (Debian/Ubuntu) # noqa: command-instead-of-module
+  ansible.builtin.command: >-
+    apt-get install --reinstall -y --allow-change-held-packages
+    -o Dpkg::Options::=--force-confmiss {{ falco_package }}
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  changed_when: true
+  notify: Restart falco
+  when:
+    - _falco_old_config.rc != 1
+    - ansible_facts.os_family == 'Debian'
+
+# rpm installs a missing configuration file on reinstall.
+- name: Restore the package's falco.yaml (RHEL/Rocky/AlmaLinux)
+  ansible.builtin.command: dnf reinstall -y {{ falco_package }}
+  changed_when: true
+  notify: Restart falco
+  when:
+    - _falco_old_config.rc != 1
+    - ansible_facts.os_family == 'RedHat'
+
+- name: Deploy this project's Falco settings
   ansible.builtin.template:
-    src: falco.yaml.j2
-    dest: /etc/falco/falco.yaml
+    src: falco-host.yaml.j2
+    dest: /etc/falco/config.d/zz-host-hardening.yaml
     owner: root
     group: root
     mode: "0640"
   notify: Restart falco
-  # Configures: modern_ebpf engine, syslog output only, minimum priority
-  # threshold. Restart is triggered on change so the new config is loaded.
+
+# The package's unit discards standard output, and standard error follows
+# it, so Falco's own messages (start-up, errors) would be lost: they go to
+# the journal instead (falco-host.yaml.j2 keeps them out of syslog).
+- name: Create the Falco unit drop-in directory
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ falco_service }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Send Falco's own messages to the journal
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ falco_service }}.service.d/journal.conf"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (falco role): Falco's own messages to the journal.
+      [Service]
+      StandardError=journal
+  notify: Restart falco

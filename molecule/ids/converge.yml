@@ -48,13 +48,16 @@
         samhain_enabled: true
         syslog_remote_host: ""
 
-  # The Falco digest only (falco role): Falco itself needs its eBPF probe in
-  # the host kernel, which these containers share, so it is not installed.
-  # verify feeds the digest syslog lines as Falco would write them.
+  # The falco role, with one thing swapped: the unit it starts. Falco's eBPF
+  # probe would load into the host kernel, which these containers share, so
+  # falco_service names a stand-in unit (prepare.yml) and Falco itself never
+  # runs. Everything else is real: the verified repository, the package, its
+  # configuration with this project's override, and the digest, which verify
+  # feeds syslog lines as Falco would write them.
   post_tasks:
-    - name: Install the Falco digest (falco role)
+    - name: Run the falco role with a stand-in for Falco's unit
       ansible.builtin.include_role:
         name: falco
-        tasks_from: digest
       vars:
         server_hostname: "{{ inventory_hostname }}.molecule.test"
+        falco_service: molecule-falco-standin

@@ -4,6 +4,7 @@
 
 <ossec_config>
 
+{# §doc wazuh.enrollment — The manager connection and enrollment #}
   <!-- =========================================================================
        Manager connection and auto-enrollment
        =====================================================================-->
@@ -31,6 +32,11 @@
 {% endif %}
       <!-- authd.pass must match the password configured on the manager's authd. -->
       <authorization_pass_path>/var/ossec/etc/authd.pass</authorization_pass_path>
+      <!-- The manager's enrollment certificate (wazuh_manager_ca_cert): the
+           agent enrolls only with a manager whose certificate it signs or
+           is, so nobody on the path can pose as the manager and collect the
+           password above. -->
+      <server_ca_path>/var/ossec/etc/manager-ca.pem</server_ca_path>
     </enrollment>
 
     <notify_time>10</notify_time>
@@ -45,6 +51,7 @@
     <log_format>plain</log_format>
   </logging>
 
+{# §doc wazuh.fim — File integrity monitoring #}
   <!-- =========================================================================
        File Integrity Monitoring (FIM / syscheck)
        Detects unauthorised changes to system binaries, config files, and other
@@ -67,6 +74,7 @@
     <directories check_all="yes" realtime="yes">/etc/ssh,/etc/sudoers.d,/etc/pam.d</directories>
     <directories check_all="yes" realtime="yes">/etc/sudoers</directories>
 
+{# §doc wazuh.fim-k8s — Kubernetes node files watched #}
 {% if container_mode | default('compose') == 'kubernetes' %}
     <!-- Kubernetes node: realtime FIM for cluster PKI and container runtime
          config. These paths are the Kubernetes equivalents of /etc/ssh —
@@ -114,6 +122,7 @@
     <ignore>/var/ossec/logs</ignore>
   </syscheck>
 
+{# §doc wazuh.active-response — Active response off #}
   <!-- =========================================================================
        Active response — disabled
        Active response allows the manager to push remediation commands to agents
@@ -127,6 +136,7 @@
     <disabled>yes</disabled>
   </active-response>
 
+{# §doc wazuh.inventory — Software inventory for vulnerability matching #}
   <!-- =========================================================================
        Syscollector — hardware, software, and network inventory
        Runs a scan on startup and then weekly. Inventory is stored on the
@@ -145,6 +155,7 @@
     <processes>yes</processes>
   </wodle>
 
+{# §doc wazuh.logs — The logs sent to the manager #}
   <!-- =========================================================================
        Log sources — which local log files the agent reads and forwards
        The manager evaluates these against its detection rule set.

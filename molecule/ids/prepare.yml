@@ -100,3 +100,25 @@
         iptables -C INPUT -j PSAD_BLOCK_INPUT 2>/dev/null || iptables -I INPUT -j PSAD_BLOCK_INPUT
       changed_when: true
       when: ansible_facts.os_family == 'Debian'
+
+    # The base role installs it on a real host (vendor package holds use dnf
+    # versionlock; the falco role registers its package with them).
+    - name: Install the dnf versionlock plugin (Rocky)
+      ansible.builtin.dnf:
+        name: python3-dnf-plugin-versionlock
+        state: present
+      when: ansible_facts.os_family == 'RedHat'
+
+    # The falco role starts falco_service; converge points it at this unit so
+    # the real Falco (and its eBPF probe) never starts. See converge.yml.
+    - name: Create a stand-in for Falco's unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/molecule-falco-standin.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Molecule stand-in for falco-modern-bpf (Falco itself is not started)
+          [Service]
+          ExecStart=/bin/sleep infinity
+          [Install]
+          WantedBy=multi-user.target

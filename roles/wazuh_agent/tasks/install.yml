@@ -14,20 +14,25 @@
 # Debian / Ubuntu
 # -----------------------------------------------------------------------------
 
-- name: Install curl and gpg prerequisites (Debian/Ubuntu)
+# openssl checks that the manager's certificate names wazuh_manager_host
+# (configure.yml).
+- name: Install curl, gpg and openssl prerequisites (Debian/Ubuntu)
   ansible.builtin.apt:
     name:
       - curl
       - gpg
+      - openssl
     state: present
   when: ansible_facts.os_family == 'Debian'
 
-- name: Install gpg prerequisite (RHEL/Rocky/AlmaLinux)
+- name: Install gpg and openssl prerequisites (RHEL/Rocky/AlmaLinux)
   ansible.builtin.dnf:
-    name: gnupg2
+    name:
+      - gnupg2
+      - openssl
     state: present
   when: ansible_facts.os_family == 'RedHat'
-  # gpg reads the downloaded key's fingerprint below. It ships with the base
+  # gpg reads the downloaded key's fingerprint below. Both ship with the base
   # system on RHEL; listed explicitly for reproducibility.
 
 # -----------------------------------------------------------------------------
@@ -90,6 +95,7 @@
 
 # In --check mode the shell task above is skipped, so everything that depends
 # on its result is skipped too — nothing unverified is installed.
+# §doc wazuh.key — Repository signing key verification
 - name: Verify Wazuh signing key matches the pinned fingerprint
   ansible.builtin.assert:
     that:
@@ -198,6 +204,7 @@
 # Install wazuh-agent (all distributions)
 # -----------------------------------------------------------------------------
 
+# §doc wazuh.version — The agent pinned to the manager's version
 # ALWAYS pinned to wazuh_agent_version, whatever vendor_packages_update_policy
 # says. Wazuh supports agents at the same version as the manager or older —
 # never newer — so an agent that auto-upgraded ahead of the manager could

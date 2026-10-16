@@ -1,0 +1,48 @@
+# Managed by Ansible — do not edit manually.
+# Role: falco | Template: falco-host.yaml.j2
+# Deployed to: /etc/falco/config.d/zz-host-hardening.yaml
+#
+# This project's settings, over the package's /etc/falco/falco.yaml. Falco
+# reads every file in /etc/falco/config.d after falco.yaml, in name order
+# ("zz-" comes last), and a key set here replaces the package's value. The
+# package's falco.yaml stays as shipped, so a Falco upgrade brings its new
+# defaults (Falco 0.41+ cannot start without the container plugin that the
+# package configures there).
+#
+# For every option see https://falco.org/docs/concepts/falco-yaml/
+
+{# §doc falco.priority — Only warnings and above #}
+# Falco's built-in rules span debug through emergency, and the package logs
+# from debug, which floods the logs with routine events. Only events at
+# falco_min_priority (advanced.yml) or above are reported:
+#   warning  — DEFAULT: anomalies that may indicate post-compromise activity
+#   error / critical — quieter; notice / info / debug — noisier
+priority: {{ falco_min_priority }}
+
+{# §doc falco.output — Detections to syslog only #}
+# Detections go to syslog (program "falco"), from where the webhook role
+# posts them to chat and falco-digest emails them. The unit discards
+# standard output, so it is switched off rather than left to go nowhere.
+syslog_output:
+  enabled: true
+stdout_output:
+  enabled: false
+
+# Falco's own messages (start-up, rule loading, errors) go to standard error,
+# which the unit's drop-in sends to the journal, and not to syslog: there they
+# would carry the same program name as the detections.
+log_syslog: false
+log_stderr: true
+
+{# §doc falco.rules — The rule files #}
+# The package's falco.yaml loads falco_rules.yaml (kept up to date weekly by
+# falcoctl-artifact-follow), then falco_rules.local.yaml and the files in
+# rules.d, which are yours: add rules and exceptions there, and upgrades
+# leave them alone. Lists in config.d files are appended to the package's,
+# so only extra files from falco_custom_rules (advanced.yml) are listed.
+{% if falco_custom_rules | length > 0 %}
+rules_files:
+{%   for rule_file in falco_custom_rules %}
+  - {{ rule_file }}
+{%   endfor %}
+{% endif %}

@@ -1,0 +1,156 @@
+---
+# =============================================================================
+# molecule/wazuh_agent/verify.yml — enrollment and events, and the refusals
+#
+# Enrollment is checked for real: the manager lists both agents as Active,
+# so they enrolled through the verified certificate and send events through
+# default-deny egress. The refusals use agent-auth, the agent's one-shot
+# enrollment client (the same enrollment code as the daemon), with
+# client.keys kept aside so the agent's identity is untouched.
+# =============================================================================
+
+- name: Verify — read the manager's address
+  hosts: wazuh_manager
+  gather_facts: false
+  tasks:
+    # The manager image has neither ip(8) nor hostname(1), so Ansible's facts
+    # lack its address; its /etc/hosts maps its own name to it.
+    - name: Read the manager's address
+      ansible.builtin.command: python3 -c "import socket; print(socket.gethostbyname(socket.gethostname()))"
+      register: manager_ip
+      changed_when: false
+
+- name: Verify — both agents enrolled and active
+  hosts: wazuh_manager
+  gather_facts: false
+  tasks:
+    - name: Wait until the manager lists both agents as active
+      ansible.builtin.command: /var/ossec/bin/agent_control -l
+      register: agents
+      until: >-
+        groups['wazuh_agents']
+        | reject('in', agents.stdout | regex_findall('Name: ([^,]+), IP: any, Active'))
+        | list | length == 0
+      retries: 30
+      delay: 5
+      changed_when: false
+
+- name: Verify — egress rules, and enrollment refused without the right certificate or password
+  hosts: wazuh_agents
+  become: true
+  gather_facts: false
+  vars:
+    manager_ip: "{{ hostvars[groups['wazuh_manager'] | first].manager_ip.stdout | trim }}"
+  tasks:
+    - name: Read the agent's key and the egress rules
+      ansible.builtin.shell: |
+        grep -c . /var/ossec/etc/client.keys
+        ufw show added | grep -E "allow out to {{ manager_ip }} port (1514|1515) proto tcp" | wc -l
+      register: agent_state
+      changed_when: false
+
+    - name: Assert the agent holds its key and egress is open to the manager only on its two ports
+      ansible.builtin.assert:
+        that: agent_state.stdout_lines == ['1', '2']
+        fail_msg: "client.keys lines, egress rules: {{ agent_state.stdout_lines }}"
+
+    - name: Try enrolling with a certificate that is not the manager's, then with a wrong password
+      ansible.builtin.shell: |
+        set -u
+        cp -p /var/ossec/etc/client.keys /root/client.keys.molecule
+        openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=impostor \
+          -keyout /root/impostor.key -out /root/impostor.pem 2>/dev/null
+        /var/ossec/bin/agent-auth -m {{ manager_ip }} -P molecule-enroll-pass \
+          -v /root/impostor.pem -A {{ inventory_hostname }}-wrong-ca > /root/wrong-ca.out 2>&1
+        echo "wrong-ca rc=$?"
+        /var/ossec/bin/agent-auth -m {{ manager_ip }} -P not-the-password \
+          -v /var/ossec/etc/manager-ca.pem -A {{ inventory_hostname }}-bad-pass > /root/bad-pass.out 2>&1
+        echo "bad-pass rc=$?"
+        cp -p /root/client.keys.molecule /var/ossec/etc/client.keys
+        echo "== wrong-ca"; cat /root/wrong-ca.out
+        echo "== bad-pass"; cat /root/bad-pass.out
+      register: refusals
+      changed_when: false
+
+    - name: Assert both attempts were refused, for the right reason
+      ansible.builtin.assert:
+        that:
+          - "'wrong-ca rc=0' not in refusals.stdout"
+          - "'bad-pass rc=0' not in refusals.stdout"
+          - refusals.stdout is search('(?is)== wrong-ca.*(verify|certificate).*== bad-pass')
+          - refusals.stdout is search('(?is)== bad-pass.*invalid password')
+        fail_msg: "{{ refusals.stdout_lines }}"
+
+# The role itself refuses a certificate that does not name the manager's
+# address, before it changes anything: run it pointed at another address.
+- name: Verify — the role stops when the certificate does not name wazuh_manager_host
+  hosts: wazuh_agents
+  become: true
+  gather_facts: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  vars:
+    manager: "{{ groups['wazuh_manager'] | first }}"
+  tasks:
+    - name: Read the manager's certificate
+      ansible.builtin.slurp:
+        src: /var/ossec/etc/manager-ca.pem
+      register: pinned_cert
+
+    - name: Run the role with an address the certificate does not name
+      block:
+        - name: Run the wazuh_agent role
+          ansible.builtin.include_role:
+            name: wazuh_agent
+          vars:
+            wazuh_agent_enabled: true
+            wazuh_manager_host: 192.0.2.10
+            wazuh_manager_ca_cert: "{{ pinned_cert.content | b64decode }}"
+            vault_wazuh_agent_enrollment_password: molecule-enroll-pass
+
+        - name: The role should have stopped
+          ansible.builtin.set_fact:
+            role_stopped: false
+      rescue:
+        - name: Record why the role stopped
+          ansible.builtin.set_fact:
+            role_stopped: true
+            stop_message: "{{ ansible_failed_result.msg | default('') }}"
+
+    - name: Read where the agent sends its events
+      ansible.builtin.command: grep -o '<address>[^<]*</address>' /var/ossec/etc/ossec.conf
+      register: agent_address
+      changed_when: false
+
+    - name: Assert the role stopped for the certificate, and left the agent as it was
+      ansible.builtin.assert:
+        that:
+          - role_stopped
+          - stop_message is search('does not name 192.0.2.10')
+          - agent_address.stdout == '<address>' ~ (hostvars[manager].manager_ip.stdout | trim) ~ '</address>'
+        fail_msg: "stopped={{ role_stopped }}: {{ stop_message | default('') }}; {{ agent_address.stdout }}"
+
+- name: Verify — the manager saw no request from the impostor test, registered neither attempt, and refuses an agent without a password
+  hosts: wazuh_manager
+  gather_facts: false
+  tasks:
+    - name: List the registered agents and send an enrollment request without a password
+      ansible.builtin.shell: |
+        /var/ossec/bin/agent_control -l
+        # The name travels in the same message as the password: if it never
+        # reached the manager, neither did the password.
+        echo "== wrong-ca requests logged: $(grep -c -- '-wrong-ca' /var/ossec/logs/ossec.log)"
+        echo "== no password:"
+        printf "OSSEC A:'molecule-no-pass'\n" | timeout 10 openssl s_client -connect 127.0.0.1:1515 -quiet 2>/dev/null
+      register: manager_view
+      changed_when: false
+
+    - name: Assert nothing was registered by the refused attempts
+      ansible.builtin.assert:
+        that:
+          - manager_view.stdout is search('== wrong-ca requests logged. 0')
+          - manager_view.stdout is not search('Name. [^,]*(-wrong-ca|-bad-pass|molecule-no-pass)')
+          - manager_view.stdout is search('== no password:\n.*Invalid password')
+        fail_msg: "{{ manager_view.stdout_lines }}"

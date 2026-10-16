@@ -235,6 +235,7 @@ ufw_blocked_ports: []
 #   process: smtp_relay      — always         (port+dest derived from alert_smtp_provider)
 #   process: protonmail_bridge — alert_smtp_provider: protonmail
 #   process: syslog_remote   — syslog_remote_host is set
+#   process: wazuh_agent     — wazuh_agent_enabled: true (tcp/1514+1515 → the manager)
 #   process: webhook         — webhook_enabled: true
 #   process: clamav_updates  — clamav_enabled: true
 #   process: rkhunter_updates — rkhunter_enabled: true
@@ -1263,6 +1264,7 @@ monitoring_alert_bridge_port: 9095
 # those volumes — irreversible.
 monitoring_server_purge_data: false
 
+# §doc wazuh.settings — Ports, the agent's version, groups and extra directories
 # =============================================================================
 # Wazuh agent — advanced options
 # (only active when wazuh_agent_enabled: true in features.yml)

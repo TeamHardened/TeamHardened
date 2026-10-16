@@ -1,4 +1,5 @@
 ---
+# §doc wazuh.overview — What the role sets up
 # =============================================================================
 # roles/wazuh_agent — Wazuh HIDS/SIEM agent
 #
@@ -48,6 +49,19 @@
       to the IP or hostname of your Wazuh manager (docs/wazuh-server/).
       Using a Tailscale or WireGuard IP is recommended — traffic is encrypted
       end-to-end and the manager is never reachable from the public internet.
+
+# §doc wazuh.ca-required — The manager's certificate required
+- name: Validate wazuh_manager_ca_cert is set
+  ansible.builtin.assert:
+    that:
+      - wazuh_manager_ca_cert | default('') is search('-----BEGIN CERTIFICATE-----')
+    fail_msg: >-
+      wazuh_agent_enabled is true but wazuh_manager_ca_cert does not hold a
+      PEM certificate. The agent verifies the manager's enrollment service
+      with it, so that nobody else can pose as the manager. Give the manager
+      a certificate for wazuh_manager_host and print it
+      (docs/wazuh-server/README.md, step 6), then set it in
+      group_vars/all/features.yml.
 
 - name: Validate vault_wazuh_agent_enrollment_password is set
   ansible.builtin.assert:

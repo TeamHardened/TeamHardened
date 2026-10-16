@@ -14,6 +14,7 @@
 #   smtp_relay        — always, non-protonmail (port/dest from alert_smtp_provider)
 #   protonmail_bridge — alert_smtp_provider: protonmail (Bridge is a host process)
 #   syslog_remote     — syslog_remote_host is non-empty
+#   wazuh_agent       — wazuh_agent_enabled: true (tcp/1514+1515 to the manager)
 #   webhook         — webhook_enabled: true
 #   clamav_updates  — clamav_enabled + scanning_enabled: true
 #   rkhunter_updates — rkhunter_enabled + scanning_enabled: true
@@ -366,6 +367,32 @@
   when:
     - syslog_remote_host | default('') | length > 0
     - (firewall_egress_allow | selectattr('process', 'equalto', 'syslog_remote') | list | length) == 0
+
+# §doc firewall.egress-wazuh — Wazuh agent egress
+# The Wazuh agent sends its events to the manager (wazuh_manager_port, 1514)
+# and enrolls through its authd (wazuh_manager_enrollment_port, 1515).
+# Without these rules the agent is cut off and the manager just shows it as
+# disconnected. As for webhooks, a host name cannot be a UFW destination, so
+# the rules are scoped to the manager when wazuh_manager_host is an IP
+# address and open to any destination otherwise.
+- name: Collect Wazuh agent egress rules (wazuh_agent_enabled=true)
+  ansible.builtin.set_fact:
+    firewall_egress_candidates: >-
+      {{ firewall_egress_candidates + [
+           {'proto': 'tcp', 'port': wazuh_manager_port | string, 'dest': _wazuh_dest,
+            'comment': 'Wazuh agent events → ' ~ wazuh_manager_host, 'tag': 'wazuh_agent'},
+           {'proto': 'tcp', 'port': wazuh_manager_enrollment_port | string, 'dest': _wazuh_dest,
+            'comment': 'Wazuh agent enrollment → ' ~ wazuh_manager_host, 'tag': 'wazuh_agent'}] }}
+  vars:
+    # The same IP test as the webhook rules below.
+    _wazuh_dest: >-
+      {{ wazuh_manager_host
+         if (wazuh_manager_host is match('^[0-9]{1,3}([.][0-9]{1,3}){3}$') or ':' in wazuh_manager_host)
+         else 'any' }}
+  when:
+    - wazuh_agent_enabled | default(false) | bool
+    - wazuh_manager_host | default('') | length > 0
+    - (firewall_egress_allow | selectattr('process', 'equalto', 'wazuh_agent') | list | length) == 0
 
 # §doc firewall.egress-webhook — Webhook egress from each URL
 # syslog-ng's webhook http() destinations make outbound HTTP(S) calls to every

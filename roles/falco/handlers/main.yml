@@ -3,4 +3,5 @@
   ansible.builtin.systemd:
     name: "{{ falco_service }}"
     state: restarted
+    daemon_reload: true
   listen: Restart falco

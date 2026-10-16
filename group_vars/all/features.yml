@@ -601,6 +601,7 @@ crowdsec_enabled: false
 # Proprietary SaaS — see NON_FOSS.md . Default: false (local-only, FOSS).
 crowdsec_enroll: false
 
+# §doc falco.enable-setting — Falco on or off
 # -----------------------------------------------------------------------------
 # Falco — container and host runtime security monitoring
 #
@@ -624,6 +625,7 @@ crowdsec_enroll: false
 # -----------------------------------------------------------------------------
 falco_enabled: false
 
+# §doc wazuh.enable-setting — The agent on or off, the manager and its certificate
 # -----------------------------------------------------------------------------
 # Wazuh HIDS/SIEM agent
 #
@@ -660,6 +662,20 @@ wazuh_agent_enabled: false
 # Set per-group in group_vars/monitoring_server/ or group_vars/log_server/ if
 # different host groups point at different managers.
 wazuh_manager_host: ""
+
+# The certificate the manager's enrollment service (authd, port 1515)
+# presents, in PEM form (required when wazuh_agent_enabled: true). The agent
+# enrolls only with a manager that proves it holds this certificate's key and
+# whose certificate names wazuh_manager_host; without it, anyone on the path
+# could pose as the manager, collect the enrollment password and receive this
+# host's events. The manager needs a certificate made for that address:
+# docs/wazuh-server/README.md, step 6, which also prints it.
+# A certificate is public: it needs no Vault.
+wazuh_manager_ca_cert: ""
+#   wazuh_manager_ca_cert: |
+#     -----BEGIN CERTIFICATE-----
+#     MIID...
+#     -----END CERTIFICATE-----
 
 # -----------------------------------------------------------------------------
 # Cloudflare Tunnel (cloudflared)

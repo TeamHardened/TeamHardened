@@ -1,0 +1,81 @@
+---
+# =============================================================================
+# molecule/wazuh_agent/prepare.yml — the manager, set up as its README says,
+# and package caches on the agents
+# =============================================================================
+
+- name: Prepare — the Wazuh manager (docs/wazuh-server/README.md, step 5)
+  hosts: wazuh_manager
+  gather_facts: false
+  tasks:
+    - name: Wait for the manager's enrollment certificate
+      ansible.builtin.wait_for:
+        path: /var/ossec/etc/sslmanager.cert
+        timeout: 180
+
+    # The README's commands: the enrollment password, and use_password, without
+    # which authd hands a key to anyone who asks.
+    - name: Set the enrollment password and require it
+      ansible.builtin.shell: |
+        set -eu
+        echo "molecule-enroll-pass" > /var/ossec/etc/authd.pass
+        chmod 640 /var/ossec/etc/authd.pass
+        chown root:wazuh /var/ossec/etc/authd.pass
+        sed -i 's|<use_password>no</use_password>|<use_password>yes</use_password>|' /var/ossec/etc/ossec.conf
+        /var/ossec/bin/wazuh-control restart
+      changed_when: true
+
+    - name: Read the manager's address
+      ansible.builtin.command: python3 -c "import socket; print(socket.gethostbyname(socket.gethostname()))"
+      register: manager_ip
+      changed_when: false
+
+    # Step 6 of the README: a certificate that names the address the agents
+    # use (the one the manager made for itself names only its host name).
+    - name: Give the manager an enrollment certificate for its address
+      ansible.builtin.shell: |
+        set -eu
+        openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj "/CN=wazuh-manager" \
+          -addext "subjectAltName=IP:{{ manager_ip.stdout | trim }}" \
+          -keyout /var/ossec/etc/sslmanager.key -out /var/ossec/etc/sslmanager.cert
+        chmod 600 /var/ossec/etc/sslmanager.key
+        /var/ossec/bin/wazuh-control restart
+      changed_when: true
+
+    - name: Wait for authd
+      ansible.builtin.wait_for:
+        port: 1515
+        timeout: 120
+
+- name: Prepare — package caches and ufw's kernel modules on the agents
+  hosts: wazuh_agents
+  become: true
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Refresh dnf metadata (RHEL family)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_facts.os_family == 'RedHat'
+
+    # The base role installs it on a real host (vendor package holds use dnf
+    # versionlock; the wazuh_agent role holds the agent at its version).
+    - name: Install the dnf versionlock plugin (Rocky)
+      ansible.builtin.dnf:
+        name: python3-dnf-plugin-versionlock
+        state: present
+      when: ansible_facts.os_family == 'RedHat'
+
+    # See molecule/firewall/prepare.yml: on WSL2, load ip6table_filter on the
+    # host once before testing.
+    - name: Load iptables/ip6tables filter modules (required by ufw)
+      community.general.modprobe:
+        name: "{{ item }}"
+      loop:
+        - iptable_filter
+        - ip6table_filter
+      failed_when: false

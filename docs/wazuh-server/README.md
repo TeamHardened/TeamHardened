@@ -85,22 +85,41 @@ docker compose ps         # check status
 docker compose logs -f    # watch logs during startup
 ```
 
-**5. Set the agent enrollment password on the manager.**
+**5. Require the agent enrollment password on the manager.**
 
-The enrollment password must match `vault_wazuh_agent_enrollment_password` in your Ansible vault. After the manager container is running:
+The manager's enrollment service (authd, port 1515) hands an agent key to anyone who asks unless `use_password` is on: the password file alone changes nothing. The password must match `vault_wazuh_agent_enrollment_password` in your Ansible vault. After the manager container is running:
 
 ```bash
 # Replace 'your-strong-random-password' with the value from vault/secrets.yml
 docker exec wazuh-manager \
   bash -c 'echo "your-strong-random-password" > /var/ossec/etc/authd.pass && \
            chmod 640 /var/ossec/etc/authd.pass && \
-           chown root:wazuh /var/ossec/etc/authd.pass'
+           chown root:wazuh /var/ossec/etc/authd.pass && \
+           sed -i "s|<use_password>no</use_password>|<use_password>yes</use_password>|" /var/ossec/etc/ossec.conf'
 
-# Restart the manager to pick up the new password
+# Restart the manager to pick up both
 docker compose restart wazuh.manager
 ```
 
-**6. Open the dashboard:**
+**6. Give the manager an enrollment certificate for its address, and the agents a copy.**
+
+Agents enroll only with a manager whose certificate they hold and which names the address they connect to (`wazuh_manager_host`), so nobody on the path can pose as the manager. The certificate the manager makes for itself names only its container's host name, so replace it with one for that address. For an IP address (a Tailscale or WireGuard one, say 100.64.0.10):
+
+```bash
+docker exec wazuh-manager bash -c '
+  openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj "/CN=wazuh-manager" \
+    -addext "subjectAltName=IP:100.64.0.10" \
+    -keyout /var/ossec/etc/sslmanager.key -out /var/ossec/etc/sslmanager.cert &&
+  chmod 600 /var/ossec/etc/sslmanager.key'
+docker compose restart wazuh.manager
+docker exec wazuh-manager cat /var/ossec/etc/sslmanager.cert
+```
+
+For a host name, use `subjectAltName=DNS:wazuh.example.com`. Paste the printed certificate into `wazuh_manager_ca_cert` in `group_vars/all/features.yml` (a certificate is public; it needs no Vault). The playbook stops if it does not name `wazuh_manager_host`.
+
+The certificate lives in the `wazuh-manager-etc` volume and is valid for ten years. If you replace it (or the volume is recreated), enrolled agents keep working with their keys, but new agents enroll only after you update `wazuh_manager_ca_cert`.
+
+**7. Open the dashboard:**
 
 ```bash
 # Open an SSH tunnel to the Wazuh server

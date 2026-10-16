@@ -10,6 +10,54 @@
 # re-running the playbook on an already-registered agent is a no-op.
 # =============================================================================
 
+# §doc wazuh.manager-cert — The manager's certificate pinned
+# The agent checks the manager's enrollment certificate against this file
+# (<server_ca_path> in ossec.conf) before it sends the enrollment password.
+- name: Deploy the manager's enrollment certificate (/var/ossec/etc/manager-ca.pem)
+  ansible.builtin.copy:
+    content: "{{ wazuh_manager_ca_cert | trim }}\n"
+    dest: /var/ossec/etc/manager-ca.pem
+    owner: root
+    group: wazuh
+    mode: "0640"
+  notify: Restart wazuh-agent
+
+# The agent also checks that the certificate names the address it connects
+# to (wazuh_manager_host), as a browser does. Checked before ossec.conf
+# points the agent anywhere. A certificate the manager made
+# for itself names only its container's host name, and enrollment then fails
+# with nothing but "Unable to verify server certificate" in the agent's log,
+# retried forever; this check fails the run with the reason instead.
+- name: Check that the manager's certificate names wazuh_manager_host
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - x509
+      - -in
+      - /var/ossec/etc/manager-ca.pem
+      - -noout
+      - "{{ '-checkip' if wazuh_agent_manager_is_ip else '-checkhost' }}"
+      - "{{ wazuh_manager_host }}"
+  vars:
+    wazuh_agent_manager_is_ip: >-
+      {{ wazuh_manager_host is match('^[0-9]{1,3}([.][0-9]{1,3}){3}$') or ':' in wazuh_manager_host }}
+  register: wazuh_agent_cert_name
+  changed_when: false
+  failed_when: false
+  # In --check mode the certificate above is not written yet.
+  when: not ansible_check_mode
+
+- name: Stop if the manager's certificate does not name wazuh_manager_host
+  ansible.builtin.assert:
+    that: "'does match certificate' in wazuh_agent_cert_name.stdout"
+    fail_msg: >-
+      The certificate in wazuh_manager_ca_cert does not name
+      {{ wazuh_manager_host }} (wazuh_manager_host), so the agent would refuse
+      to enroll ({{ wazuh_agent_cert_name.stdout | default('') | trim }}). Give the
+      manager a certificate for that address and paste it into
+      wazuh_manager_ca_cert: docs/wazuh-server/README.md, step 6.
+  when: not ansible_check_mode
+
 - name: Deploy Wazuh agent configuration (ossec.conf)
   ansible.builtin.template:
     src: ossec.conf.j2
@@ -21,6 +69,7 @@
   # ossec.conf is owned root:wazuh (640) so the wazuh process can read it but
   # unprivileged processes cannot. Restarting the agent picks up config changes.
 
+# §doc wazuh.password — The enrollment password
 - name: Deploy enrollment pre-shared password (/var/ossec/etc/authd.pass)
   ansible.builtin.copy:
     content: "{{ vault_wazuh_agent_enrollment_password }}"

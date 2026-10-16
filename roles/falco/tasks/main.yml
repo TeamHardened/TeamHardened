@@ -1,4 +1,5 @@
 ---
+# §doc falco.overview — What the role sets up
 # =============================================================================
 # Role: falco — eBPF-based container and host runtime security monitoring
 #

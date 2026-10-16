@@ -1,0 +1,59 @@
+---
+# =============================================================================
+# molecule/wazuh_agent/converge.yml — firewall (egress filtering on) and
+# wazuh_agent, pointed at the manager container
+#
+# The manager's address and its enrollment certificate are read from the
+# manager, as an operator would (features.yml: wazuh_manager_host,
+# wazuh_manager_ca_cert). Egress filtering is on, so the agents reach the
+# manager only through the firewall role's wazuh_agent rules.
+# =============================================================================
+
+- name: Converge — read the manager's address and certificate
+  hosts: wazuh_manager
+  gather_facts: false
+  tasks:
+    # The manager image has neither ip(8) nor hostname(1), so Ansible's facts
+    # lack its address; its /etc/hosts maps its own name to it.
+    - name: Read the manager's address
+      ansible.builtin.command: python3 -c "import socket; print(socket.gethostbyname(socket.gethostname()))"
+      register: manager_ip
+      changed_when: false
+
+    - name: Read the manager's enrollment certificate
+      ansible.builtin.slurp:
+        src: /var/ossec/etc/sslmanager.cert
+      register: manager_cert
+
+- name: Converge — firewall and wazuh_agent
+  hosts: wazuh_agents
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  vars:
+    manager: "{{ groups['wazuh_manager'] | first }}"
+    test_vars: &test_vars
+      ssh_port: 22
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      from_email: alerts@molecule.test
+      alert_email: ops@molecule.test
+      container_mode: none
+      port_knocking_enabled: false
+      tailscale_enabled: false
+      cloudflared_enabled: false
+      wireguard_enabled: false
+      webhook_enabled: false
+      ids_enabled: false
+      syslog_remote_host: ""
+      egress_filtering_enabled: true
+      wazuh_agent_enabled: true
+      wazuh_manager_host: "{{ hostvars[manager].manager_ip.stdout | trim }}"
+      wazuh_manager_ca_cert: "{{ hostvars[manager].manager_cert.content | b64decode }}"
+      vault_wazuh_agent_enrollment_password: molecule-enroll-pass
+  roles:
+    - role: firewall
+      vars: *test_vars
+    - role: wazuh_agent
+      vars: *test_vars
