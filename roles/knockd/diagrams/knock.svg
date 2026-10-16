@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 870 500" width="870" role="img" aria-labelledby="title desc">
+  <title id="title">A knock opens SSH for one address</title>
+  <desc id="desc">SSH is closed in the firewall to everyone. Your computer, which knows the sequence, sends one connection attempt to each of three closed ports in order, here 7000, 8000 and 9000. The firewall drops them, but knockd sees every packet through libpcap. When the full sequence arrives from one address in time, knockd adds a UFW rule allowing that address, and only it, to reach port 22, commented knockd. Your computer then connects to sshd, which still requires the key and the TOTP code. A scanner that does not know the sequence gets no answer on port 22. After port_knocking_autoclose_seconds, 30 by default, knockd deletes the rule; a session already open continues. A rule left behind by a knockd that died is deleted when knockd starts again.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="869" height="499" rx="12"/>
+  <!-- Clients -->
+  <rect class="neutral" x="20" y="40" width="190" height="96" rx="8"/>
+  <text class="ink title" x="30" y="61">Your computer</text>
+  <text class="muted small" x="30" y="79">knows the sequence</text>
+  <rect class="untrusted" x="20" y="250" width="190" height="62" rx="8"/>
+  <text class="t-untrusted title" x="30" y="271">A scanner</text>
+  <text class="muted small" x="30" y="289">does not</text>
+  <!-- The firewall -->
+  <rect class="control" x="330" y="20" width="200" height="300" rx="8"/>
+  <text class="t-control title" x="340" y="41">UFW</text>
+  <text class="muted small" x="340" y="59">port 22 closed to everyone,</text>
+  <text class="muted small" x="340" y="74">knock ports closed too</text>
+  <text class="muted small" x="340" y="128">+ allow your address</text>
+  <text class="muted small" x="340" y="143">to port 22 (comment knockd)</text>
+  <!-- knockd -->
+  <rect class="detection" x="330" y="370" width="200" height="62" rx="8"/>
+  <text class="t-detection title" x="340" y="391">knockd</text>
+  <text class="muted small" x="340" y="409">sees every packet (libpcap)</text>
+  <!-- sshd -->
+  <rect class="protected" x="650" y="66" width="200" height="62" rx="8"/>
+  <text class="t-protected title" x="660" y="87">sshd</text>
+  <text class="muted small" x="660" y="105">key and TOTP still required</text>
+  <!-- 1. the knock -->
+  <path class="line" d="M212 70 H328" marker-end="url(#arrow)"/>
+  <text class="ink small" x="222" y="64">1. knock</text>
+  <text class="muted small" x="222" y="88">7000, 8000, 9000</text>
+  <path class="line-watch" d="M380 322 V368" marker-end="url(#arrow-watch)"/>
+  <text class="muted small" x="250" y="345">seen, then dropped</text>
+  <!-- 2. knockd opens the rule -->
+  <path class="line" d="M480 368 V160" marker-end="url(#arrow)"/>
+  <text class="ink small" x="490" y="352">2. ufw allow from</text>
+  <text class="muted small" x="490" y="367">your address</text>
+  <!-- 3. ssh -->
+  <path class="line" d="M212 118 H340 M520 118 H648" marker-end="url(#arrow)"/>
+  <text class="ink small" x="560" y="150">3. ssh, from that</text>
+  <text class="muted small" x="560" y="165">address only</text>
+  <!-- the scanner -->
+  <path class="line" d="M212 281 H328" marker-end="url(#arrow)"/>
+  <text class="muted small" x="222" y="274">port 22: no answer</text>
+  <!-- 4. closing -->
+  <text class="ink small" x="20" y="462">4. After port_knocking_autoclose_seconds (30) the rule is deleted; a session already open continues.</text>
+  <text class="muted small" x="20" y="480">A rule left behind by a knockd that died is deleted when knockd starts again.</text>
+</svg>

@@ -32,6 +32,7 @@
 #           within this window. If the window expires mid-sequence, the client
 #           must start the sequence from the first port again.
 #
+{# §doc knockd.sequence — The open sequence #}
 [openSSH]
     sequence      = {{ port_knocking_sequence | join(',') }}
     seq_timeout   = {{ port_knocking_seq_timeout }}
@@ -42,6 +43,7 @@
     # rules without their comment, so the delete commands below need none.
     start_command = /usr/sbin/ufw allow from %IP% to any port {{ ssh_port }} proto tcp comment 'knockd'
 {% if port_knocking_autoclose_seconds | int > 0 %}
+{# §doc knockd.autoclose — Auto-close #}
     # cmd_timeout: {{ port_knocking_autoclose_seconds }}s after start_command succeeds,
     # stop_command is run automatically. This limits the exposure window — even if
     # the operator forgets to knock the close sequence, the rule expires.
@@ -65,6 +67,7 @@
 # When port_knocking_autoclose_seconds > 0, this section is omitted because
 # access is revoked automatically by cmd_timeout.
 #
+{# §doc knockd.close-sequence — The close sequence #}
 [closeSSH]
     sequence    = {{ port_knocking_sequence | reverse | list | join(',') }}
     seq_timeout = {{ port_knocking_seq_timeout }}

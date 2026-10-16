@@ -859,6 +859,7 @@ users_sudo_session_logging_enabled: true # sudo I/O session recording for forens
 users_preserved_groups: []
 # - systemd-journal   # e.g. read the full journal without sudo
 
+# §doc knockd.settings — Port knocking timing and interface
 # =============================================================================
 # Port knocking — advanced options
 # (only active when port_knocking_enabled: true in features.yml)

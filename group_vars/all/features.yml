@@ -520,6 +520,7 @@ gui_remote_access: xrdp # xrdp (recommended; RDP on every distro) | x11 (SSH X11
 gui_open_remote_port: false # Keep false — access via SSH tunnel or Tailscale
 gui_display_manager: false # Only for physical workstations with a local monitor
 
+# §doc knockd.enable-setting — Port knocking on or off, and the sequence
 # -----------------------------------------------------------------------------
 # Port knocking — pre-authentication barrier for SSH
 #

@@ -1,4 +1,5 @@
 ---
+# §doc knockd.overview — What the role sets up
 # =============================================================================
 # Role: knockd — optional port knocking (pre-authentication barrier for SSH)
 #
@@ -69,6 +70,7 @@
     - port_knocking_enabled | bool
     - ansible_facts.os_family == 'Suse'
 
+# §doc knockd.config-mode — The sequence kept secret
 - name: Deploy knockd configuration
   ansible.builtin.template:
     src: knockd.conf.j2
@@ -95,12 +97,14 @@
     - port_knocking_enabled | bool
     - ansible_facts.os_family == 'Debian'
 
+# §doc knockd.order — knockd running before SSH closes
 # ORDER MATTERS — start knockd BEFORE removing the public SSH rules. If the
 # public rule were deleted first and knockd then failed to start (bad interface,
 # missing /etc/default/knockd, unit name drift), the host would be left with no
 # way to open SSH for new connections — a lockout. By starting knockd first and
 # asserting it is active, we guarantee the dynamic-open mechanism is live before
 # we take away the static rule.
+# §doc knockd.cleanup — Rules cleared when knockd starts and stops
 # knockd closes the rules it opened when it stops cleanly, but if it dies (a
 # crash, a kill, a power cut) before cmd_timeout ran stop_command, that
 # address stays allowed to reach SSH for good. Every rule knockd opens carries
@@ -216,6 +220,7 @@
     - port_knocking_enabled | bool
     - port_knocking_autoclose_seconds | int > 0
 
+# §doc knockd.disable — Turning it off
 # =============================================================================
 # Disable path — stop knockd and let the firewall role's SSH rule take effect
 # =============================================================================
