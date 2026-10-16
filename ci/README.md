@@ -80,6 +80,7 @@ python3 ci/check-template-exists.py
 python3 ci/check-vault-example-sync.py
 python3 ci/check-vars-consumed.py
 python3 ci/check-doc-links.py
+python3 ci/check-alert-path.py
 bash ci/check-role-parity.sh
 
 # 3. YAML structure check
@@ -194,6 +195,7 @@ Lines marked `WARNING` do not fail CI — they are style notes. Lines marked `ER
 | `ci/check-vault-example-sync.py` | A `vault_*` variable is used but not documented in `vault/secrets.yml.example`, or the example lists one nothing uses | Add it to the example (commented out if optional), or delete the stale entry |
 | `ci/check-vars-consumed.py` | A top-level key in `group_vars/all/*.yml` is not read by any role, playbook or template | Remove the dead setting (and its README row) or wire it up. Intentional exceptions go in the script's `ALLOWED` list with a reason (the `monitoring_*` settings wait there for a pending redesign) |
 | `ci/check-doc-links.py` | A Markdown link, image or `#anchor` inside the repository points at nothing; a code link's `§doc` marker is missing, duplicated, in another file, indented in a template, or not on the linked line; or a diagram (`.svg` under `docs/` or `roles/`) lacks `role="img"`, a `<title>` or a `<desc>`, contains a script, loads anything external, or is shown by no README | Fix the path or heading the link names (a renamed heading changes its anchor), run `python3 ci/check-doc-links.py --fix` for moved code-link line numbers, or add what the diagram is missing |
+| `ci/check-alert-path.py` | A script in `roles/` or the playbooks runs `sendmail`, `mail -s` or `mailx`, or logs to `local3` with `logger`, instead of raising its alert with `host-alert` (which logs it, saves the report and has a summary emailed). The helper, the mailer and the mail relay are allowed | Pipe the report to `host-alert --tag <program> --severity <level> --subject "<text>"`; see `roles/base/templates/host-alert.j2` |
 | `ci/check-role-parity.sh` | A `roles/<name>/` has no `README.md`, is not run by `playbook.yml`, or is not linked from `README.md` (or `playbook.yml` runs a role that does not exist) | Add the README, the playbook entry or the README link |
 
 ---

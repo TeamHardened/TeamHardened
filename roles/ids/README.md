@@ -25,7 +25,7 @@ flowchart TD
     FL -->|"syslog-ng file source s_fail2ban<br/>(logging role)"| SNG["remote collector (auth)<br/>webhook: pam-generic at once,<br/>other jails one summary per window"]
     BAN --> QF["mail-digest action appends to<br/>/var/spool/fail2ban-digest/"]
     QF --> T["fail2ban-digest.timer<br/>(every 15 min)"]
-    T -->|"sendmail -t -i"| M["mail_relay: one digest email"]
+    T -->|"host-alert"| M["one digest alert, emailed as a summary"]
     IPT -->|"ban time over"| U["Unban: rule removed"]
 ```
 
@@ -67,7 +67,7 @@ Builds a cryptographic baseline of system binaries, libraries, boot files and se
 | Suricata rule updates | journal of `suricata-rules-update` | `daemon` (`err` on failure) | on failure |
 | Samhain | `/var/log/samhain/samhain.log` (signed) | `local4` (warn and above) | digest of severity ≥ `samhain_email_severity` every `samhain_digest_interval_minutes` |
 
-All email goes through `/usr/sbin/sendmail -t -i` to the [mail_relay](../mail_relay/README.md) role's Postfix. The webhook role (when enabled) sends one aggregated chat notification per grouping window for Suricata alerts at the email priority threshold, and one per failed rule update. For fail2ban it sends `pam-generic` bans at once and one summary per jail and grouping window for every other jail.
+Every digest is raised with `host-alert` ([base](../base/README.md) role): recorded in syslog, then emailed as a summary through the [mail_relay](../mail_relay/README.md) role, with the full digest kept on the server. The webhook role (when enabled) sends one aggregated chat notification per grouping window for Suricata alerts at the email priority threshold, and one per failed rule update. For fail2ban it sends `pam-generic` bans at once and one summary per jail and grouping window for every other jail.
 
 **Why digests:** a single scan can trigger hundreds of IDS alerts per minute. One email per alert would bury the inbox and can exhaust the relay provider's sending quota, after which *every* alert from this host is lost. Each digest script remembers the byte position in the log it last reported (an inode + offset state file under `/var/lib/*-digest/`), so every event is mailed exactly once — also across log rotation — and a failed send is retried on the next run.
 
@@ -201,7 +201,7 @@ sudo tail /var/log/samhain/samhain.log
 sudo samhain -L /var/log/samhain/samhain.log
 
 # Preview a digest without sending it
-sudo IDS_SENDMAIL_CMD=cat /usr/local/sbin/suricata-alert-digest.sh   # marks the alerts as reported
+sudo HOST_ALERT_DRY_RUN=1 /usr/local/sbin/suricata-alert-digest.sh   # prints the email; marks the alerts as reported
 ```
 
 ## Security measures in detail

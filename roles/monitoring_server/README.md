@@ -13,7 +13,7 @@ flowchart LR
             G --> AM
         end
         AM -->|"HTTP + token, internal gateway"| B["alert bridge<br/>(systemd socket, sandboxed)"]
-        B -->|"mail job → sendmail -t -i"| MR[(mail relay)]
+        B -->|"mail job → host-alert"| MR[(alert email)]
         B -->|"logger -t monitoring-alert"| WH[syslog-ng → webhooks]
         P -->|scrape network| X0[node_exporter on this host]
     end
@@ -52,7 +52,7 @@ The group can hold any host, also one that runs `docker_projects` (design decisi
 | Grafana phoning home or installing code | Usage reporting, update checks, news feed, external snapshots, plugin catalogue and plugin pre-install are all off; only the plugins bundled in the pinned image exist; its network has no NAT to the outside |
 | A broken configuration silently stopping alerting | Every file is checked with `promtool` / `amtool` from the pinned image **before** it replaces the live one; the full configuration is checked again before any reload. The stack also alerts on its own failures ([Alert rules](#alert-rules)) |
 | A fake or flooding alert source | The alert bridge listens on the internal network's gateway only, accepts only Alertmanager's address (systemd IP filter **and** a UFW rule) and only with a bearer token; requests are size- and time-limited, and its sandbox has no network and no write access outside its outbox |
-| Alert mail sent anywhere else, or through a second mail path | The bridge never chooses addresses: From/To come from Ansible-written settings. Mail goes through the existing `sendmail -t -i` → Postfix null client, no SMTP credentials in any container |
+| Alert mail sent anywhere else, or through a second mail path | The bridge never chooses addresses: From/To come from `host-alert`'s configuration. Mail takes the host's one alert path (`host-alert` → syslog → the alert mailer → Postfix null client), with no SMTP credentials in any container |
 | A forgotten monitoring server | The [removal path](#removal) stops it, deletes configuration and secrets, and the prune step deletes its firewall rule |
 
 ## The containers
@@ -153,7 +153,7 @@ Design decision M4: the mail relay is a Postfix null client without an SMTP list
 For each notification the bridge
 1. checks the request: `POST /alert`, `Authorization: Bearer <token>` (constant-time compare), `Content-Length` required, headers ≤ 16 KiB, body ≤ 256 KiB, everything within 10 s; JSON in Alertmanager's webhook shape;
 2. writes **one syslog line per alert** with `logger -t monitoring-alert -p daemon.<severity>` — `critical` → `crit`, `warning` → `warning`, `info` → `info`, anything else → `warning`. A resolved alert keeps its alert's severity, so a webhook target that received the alert also receives its resolution. At most 10 alerts per notification get their own line; the rest are summed up in one. The webhook role's syslog-ng drop-in routes program `monitoring-alert` to every target whose `alert_level` admits that severity ([webhook README](../webhook/README.md));
-3. queues **one mail job** (subject and body only); `monitoring-alert-mail.service` adds From/To/`alert_email_subject_prefix` from `/etc/monitoring-alert-bridge/mail.json` and pipes the message to `/usr/sbin/sendmail -t -i`. Subject example: `[SERVER] [FIRING:1] HostDiskSpaceLow on web01 (critical)`; `[RESOLVED] ...` when it is over.
+3. queues **one mail job** (subject and body only); `monitoring-alert-mail.service` raises it with `host-alert` ([base](../base/README.md) role), which adds the sender, the security list and `alert_email_subject_prefix`; the bridge account is in the trusted alert senders. Subject example: `[SERVER] [FIRING:1] HostDiskSpaceLow on web01 (critical)`; `[RESOLVED] ...` when it is over.
 
 Every field from the request is stripped of control characters and truncated before use, and external programs get their arguments as a list (never a shell) with `--` before the message.
 
@@ -161,7 +161,7 @@ Every field from the request is stripped of control characters and truncated bef
 
 Measured `systemd-analyze security` exposure (Debian 13): **`monitoring-alert-bridge@.service` 0.2 SAFE** (private network namespace — the connection is passed in by systemd — `AF_UNIX` only, no capabilities, private users, read-only system, seccomp allow-list); `monitoring-alert-mail.service` 5.0 MEDIUM, by design (see above; no network, read-only system except Postfix's maildrop and its own outbox).
 
-A mail that cannot be handed to `sendmail` is moved to `/var/lib/monitoring-alert-bridge/failed/` and reported as a `monitoring-alert` syslog line at `err` (so webhooks still hear about it). The bridge refuses new mail jobs once 1,000 are waiting.
+A mail job `host-alert` refuses is moved to `/var/lib/monitoring-alert-bridge/failed/` and reported as a `monitoring-alert` syslog line at `err` (so webhooks still hear about it). The bridge refuses new mail jobs once 1,000 are waiting.
 
 Alertmanager timing (variables): `group_wait` before the first message of a group, `group_interval` before announcing additions, `repeat_interval` for still-firing alerts (critical ones use `monitoring_alertmanager_critical_repeat_interval`). Grouping is per alert name and host.
 

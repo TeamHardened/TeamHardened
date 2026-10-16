@@ -38,6 +38,7 @@
 #                     + ci/check-no-end-host.sh (no play-ending meta in roles)
 #                     + ci/check-template-exists.py, check-vault-example-sync.py,
 #                       check-vars-consumed.py, check-doc-links.py,
+#                       check-alert-path.py,
 #                       check-role-parity.sh
 #   yaml-lint       — YAML structure validation across all .yml files
 #   shellcheck      — static analysis for all bash scripts in packer/scripts/
@@ -104,6 +105,9 @@ jobs:
 
       - name: Documentation links, anchors and diagrams resolve
         run: python3 ci/check-doc-links.py
+
+      - name: Every alert goes through host-alert (no direct sendmail)
+        run: python3 ci/check-alert-path.py
 
       - name: Every role has a README, a playbook entry and a README.md link
         run: bash ci/check-role-parity.sh

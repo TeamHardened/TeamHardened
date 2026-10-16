@@ -131,7 +131,7 @@ Roles should be narrow in scope. Each role owns one concern:
 
 ### Email Alerting
 
-Security alerts route through the `mail_relay` role (Postfix) to an external SMTP provider. Configure relay credentials in vault. All roles that generate alerts use the sender address defined in `group_vars/all/quickstart.yml`, and send by piping a complete message (From/To/Subject headers) to `/usr/sbin/sendmail -t -i` — never `mail(1)`, whose options differ between distributions.
+Every alert takes one path: a script pipes its report to `host-alert --tag <program> --severity <level> --subject "<text>"` (base role, `roles/base/templates/host-alert.j2`), never to `sendmail` or `mail(1)` and never with its own `logger -p local3`; `ci/check-alert-path.py` enforces this. host-alert records the alert in syslog (facility `local3`, accepted only from root and the UIDs in `/etc/syslog-ng/host-alert-trusted-uids`), saves the full report root-only, and the logging role's `host-alert-mail` service emails a summary through the `mail_relay` role (Postfix) — or the remote collector does, with `alert_email_source: collector`. Emails carry a summary and where to read the report, never the report itself. Only conditions that can stop that path (a full disk, a failed syslog-ng) use `host-alert --direct`. Recipients are `--to security` (the default), or project admins' addresses. Tests use `HOST_ALERT_DRY_RUN=1`. How it fits together is explained in [roles/mail_relay/README.md](roles/mail_relay/README.md#how-alerts-leave-the-host) (the whole path), [roles/logging/README.md](roles/logging/README.md#turning-alerts-into-email) and [roles/base/README.md](roles/base/README.md#one-way-to-raise-an-alert).
 
 ## Secrets Management
 

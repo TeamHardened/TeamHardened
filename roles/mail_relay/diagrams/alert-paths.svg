@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 312" width="800" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 890 406" width="890" role="img" aria-labelledby="title desc">
   <title id="title">How alerts leave the host</title>
-  <desc id="desc">Alerts leave the host three ways. Email, this role: alert scripts such as auditd, AIDE, the scanners, the ban digests and the update scripts hand their message to sendmail; the Postfix null client, which has no listening port, queues it and retries for up to seven days, and sends it over TLS to the SMTP provider after verifying the provider's certificate; the provider delivers it to the admins' alert addresses. System logs (logins, the kernel, the audit log, Samhain and Suricata) go to syslog-ng, the logging role, which posts selected events to a chat webhook over HTTPS (the webhook role) and sends a copy to a remote collector over TLS, buffered on disk (the logging role). Email and the remote copy are queued on disk while their destination is down; email is the path of record.</desc>
+  <desc id="desc">Every alert takes one path. Alert scripts (scans, digests, update and backup reports) hand their alert to host-alert, which logs it on syslog facility local3 and saves the full report on the server, readable by root only for 90 days. syslog-ng accepts alerts only from root and trusted senders, and passes them to the alert mailer, which sends a summary email, capped per hour and retried until it goes through, to Postfix, the null client with no listening port that queues mail for up to seven days. Postfix sends it over TLS, with the certificate verified, to the SMTP provider, which delivers to the admins' inboxes: the summary and where to read the report. syslog-ng also sends every alert to the remote collector over TLS, buffered on disk, which can send the email instead, and posts selected events to a chat webhook. Only alerts about conditions that stop the logging path, a full disk or a failed syslog-ng, go from host-alert straight to Postfix.</desc>
   <style>
     /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
     .panel { fill: #f8fafc; stroke: #d0d7de; }
@@ -61,48 +61,65 @@
       <path class="head-watch" d="M0 0L10 5L0 10z"/>
     </marker>
   </defs>
-  <rect class="panel" x="0.5" y="0.5" width="799" height="311" rx="12"/>
-  <!-- Path 1: email, this role -->
-  <rect class="neutral" x="20" y="28" width="170" height="80" rx="8"/>
-  <text class="ink title" x="32" y="50">Alert scripts</text>
-  <text class="muted small" x="32" y="68">auditd, AIDE, scanners,</text>
-  <text class="muted small" x="32" y="84">ban digests, updates</text>
-  <line class="line" x1="192" y1="68" x2="250" y2="68" marker-end="url(#arrow)"/>
-  <text class="muted small" x="196" y="60">sendmail</text>
-  <rect class="control" x="252" y="28" width="196" height="80" rx="8"/>
-  <text class="ink title" x="264" y="50">Postfix null client</text>
-  <text class="muted small" x="264" y="68">no listening port;</text>
-  <text class="muted small" x="264" y="84">queued and retried 7 days</text>
-  <line class="line" x1="450" y1="68" x2="482" y2="68" marker-end="url(#arrow)"/>
-  <text class="muted small" x="454" y="60">TLS</text>
-  <rect class="neutral" x="484" y="28" width="140" height="80" rx="8"/>
-  <text class="ink title" x="496" y="50">SMTP provider</text>
-  <text class="muted small" x="496" y="68">certificate</text>
-  <text class="muted small" x="496" y="84">verified</text>
-  <line class="line" x1="626" y1="68" x2="648" y2="68" marker-end="url(#arrow)"/>
-  <rect class="alert" x="650" y="28" width="130" height="80" rx="8"/>
-  <text class="t-alert title" x="662" y="50">Inboxes</text>
-  <text class="muted small" x="662" y="68">the admins' alert</text>
-  <text class="muted small" x="662" y="84">addresses</text>
+  <rect class="panel" x="0.5" y="0.5" width="889" height="405" rx="12"/>
+  <!-- Row 1: the path of every alert -->
+  <rect class="neutral" x="20" y="60" width="150" height="72" rx="8"/>
+  <text class="ink title" x="30" y="81">Alert scripts</text>
+  <text class="muted small" x="30" y="99">scans, digests,</text>
+  <text class="muted small" x="30" y="114">update and backup</text>
+  <rect class="control" x="195" y="60" width="150" height="72" rx="8"/>
+  <text class="ink title" x="205" y="81">host-alert</text>
+  <text class="muted small" x="205" y="99">logs it (local3),</text>
+  <text class="muted small" x="205" y="114">saves the report</text>
+  <rect class="neutral" x="370" y="60" width="150" height="72" rx="8"/>
+  <text class="ink title" x="380" y="81">syslog-ng</text>
+  <text class="muted small" x="380" y="99">root and trusted</text>
+  <text class="muted small" x="380" y="114">senders only</text>
+  <rect class="neutral" x="545" y="60" width="150" height="72" rx="8"/>
+  <text class="ink title" x="555" y="81">Alert mailer</text>
+  <text class="muted small" x="555" y="99">summary email,</text>
+  <text class="muted small" x="555" y="114">capped, retried</text>
+  <rect class="control" x="720" y="60" width="150" height="72" rx="8"/>
+  <text class="ink title" x="730" y="81">Postfix</text>
+  <text class="muted small" x="730" y="99">null client, no port,</text>
+  <text class="muted small" x="730" y="114">queued 7 days</text>
+  <path class="line" d="M172 96 H193" marker-end="url(#arrow)"/>
+  <path class="line" d="M347 96 H368" marker-end="url(#arrow)"/>
+  <path class="line" d="M522 96 H543" marker-end="url(#arrow)"/>
+  <path class="line" d="M697 96 H718" marker-end="url(#arrow)"/>
 
-  <!-- Paths 2 and 3: syslog-ng, the webhook and logging roles -->
-  <rect class="neutral" x="20" y="160" width="170" height="80" rx="8"/>
-  <text class="ink title" x="32" y="182">System logs</text>
-  <text class="muted small" x="32" y="200">logins, kernel, audit,</text>
-  <text class="muted small" x="32" y="216">Samhain, Suricata</text>
-  <line class="line" x1="192" y1="200" x2="250" y2="200" marker-end="url(#arrow)"/>
-  <rect class="neutral" x="252" y="160" width="196" height="80" rx="8"/>
-  <text class="ink title" x="264" y="182">syslog-ng</text>
-  <text class="muted small" x="264" y="200">logging role</text>
-  <path class="line" d="M450 190 H466 V174 H482" marker-end="url(#arrow)"/>
-  <path class="line" d="M450 210 H466 V244 H482" marker-end="url(#arrow)"/>
-  <rect class="alert" x="484" y="148" width="296" height="52" rx="8"/>
-  <text class="t-alert title" x="496" y="170">Chat webhook</text>
-  <text class="muted small" x="496" y="188">selected events over HTTPS (webhook role)</text>
-  <rect class="protected" x="484" y="218" width="296" height="52" rx="8"/>
-  <text class="t-protected title" x="496" y="240">Remote collector</text>
-  <text class="muted small" x="496" y="258">TLS, disk-buffered (logging role)</text>
+  <!-- Direct mail, past syslog-ng -->
+  <path class="line" d="M270 58 V30 H795 V58" marker-end="url(#arrow)"/>
+  <text class="muted small" x="532" y="24" text-anchor="start">--direct: a full disk, syslog-ng failed</text>
+
+  <!-- Row 2 -->
+  <rect class="protected" x="195" y="180" width="150" height="72" rx="8"/>
+  <text class="t-protected title" x="205" y="201">Saved report</text>
+  <text class="muted small" x="205" y="219">root only, 90 days;</text>
+  <text class="muted small" x="205" y="234">read it over SSH</text>
+  <path class="line" d="M270 134 V178" marker-end="url(#arrow)"/>
+  <rect class="protected" x="370" y="180" width="150" height="72" rx="8"/>
+  <text class="t-protected title" x="380" y="201">Remote collector</text>
+  <text class="muted small" x="380" y="219">TLS, disk-buffered;</text>
+  <text class="muted small" x="380" y="234">can mail instead</text>
+  <path class="line" d="M445 134 V178" marker-end="url(#arrow)"/>
+  <rect class="neutral" x="720" y="180" width="150" height="72" rx="8"/>
+  <text class="ink title" x="730" y="201">SMTP provider</text>
+  <text class="muted small" x="730" y="219">TLS, certificate</text>
+  <text class="muted small" x="730" y="234">verified</text>
+  <path class="line" d="M795 134 V178" marker-end="url(#arrow)"/>
+  <rect class="alert" x="545" y="180" width="150" height="72" rx="8"/>
+  <text class="t-alert title" x="555" y="201">Inboxes</text>
+  <text class="muted small" x="555" y="219">the summary and</text>
+  <text class="muted small" x="555" y="234">where the report is</text>
+  <path class="line" d="M718 216 H697" marker-end="url(#arrow)"/>
+
+  <!-- Row 3: chat -->
+  <rect class="alert" x="370" y="300" width="150" height="56" rx="8"/>
+  <text class="t-alert title" x="380" y="321">Chat webhook</text>
+  <text class="muted small" x="380" y="339">selected events</text>
+  <path class="line" d="M508 134 V160 H533 V282 H445 V298" marker-end="url(#arrow)"/>
 
   <!-- Caption -->
-  <text class="muted small" x="20" y="296">Email and the remote copy are queued on disk while their destination is down; email is the path of record.</text>
+  <text class="muted small" x="20" y="390" text-anchor="start">Everything is logged first; email carries a summary, never the report; only conditions that stop logging skip it.</text>
 </svg>

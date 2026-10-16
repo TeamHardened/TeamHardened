@@ -65,6 +65,7 @@ mail_relay_max_queue_lifetime: 7d
 # role. Set false once delivery is confirmed if the per-run email is noise.
 mail_relay_test_email: true
 
+# §doc base.alert-settings — Alert settings
 # =============================================================================
 # Alerts (host-alert) — see roles/base/templates/host-alert.j2
 # =============================================================================

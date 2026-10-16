@@ -6,7 +6,7 @@
 
 An alert is only useful if it reaches a person; this role lets the server send email, and nothing else, so every warning the other roles raise lands in the admins' inboxes, off the server, where an intruder cannot delete it.
 
-**Assumes:** [audit trails](../../README.md#monitoring-audit-trails-and-accountability). **Builds on:** nothing; the [auditd](../auditd/README.md), [ids](../ids/README.md), [security_scanning](../security_scanning/README.md), [sbom_scan](../sbom_scan/README.md) and [base](../base/README.md) roles send their alerts through it.
+**Assumes:** [audit trails](../../README.md#monitoring-audit-trails-and-accountability). **Builds on:** nothing. Every alert reaches it through the [base](../base/README.md) role's `host-alert` and the [logging](../logging/README.md) role's alert mailer; [auditd](../auditd/README.md) hands it its low-disk warning directly.
 
 ## Concepts
 
@@ -14,7 +14,11 @@ An alert is only useful if it reaches a person; this role lets the server send e
 
 ![How alerts leave the host](diagrams/alert-paths.svg)
 
-Alerts leave the server three ways. **Email**, this role's path, carries reports: a failed integrity check, a malware scan, a daily ban digest, an update that went wrong. The [logging](../logging/README.md) role copies the system logs to a remote collector, and the [webhook](../webhook/README.md) role posts selected events to a chat channel. Email and the remote copy both wait on disk while their destination is down, so email is the path of record; chat is the fast nudge.
+Every alert, whether a failed integrity check, a malware scan, a daily ban digest or an update that went wrong, takes one path. The script that found it hands it to `host-alert` ([base](../base/README.md) role), which writes it to the system log and keeps the full report on the server. syslog-ng ([logging](../logging/README.md) role) collects it, copies it to the remote collector when you have one, and the alert mailer turns it into an email for this role to deliver; the [webhook](../webhook/README.md) role posts selected ones to chat. Everything is logged before anything is sent, so the record exists even when an email is lost. Only alerts about what would stop that path itself, a full disk or a failed syslog-ng, go from `host-alert` straight to this role.
+
+### A summary, not the report
+
+A report can list unpatched vulnerabilities, changed system files and banned addresses. In an email it would sit in plain text at your provider and in every inbox, where one compromised mail account gives it away. So an alert email carries a **summary**, a few lines, and where to read the rest: the full report stays on the server, readable by root only, and you read it over SSH, which already asks for a key and a second factor.
 
 ### A null client
 
@@ -116,12 +120,14 @@ Alerts matter most when something is wrong, which is also when a provider outage
 
 </details>
 
-<details id="one-way-to-send-alerts-sendmail--t">
-<summary><strong>One way to send alerts: <code>sendmail -t</code></strong></summary>
+<details id="one-way-to-raise-alerts">
+<summary><strong>One way to raise alerts: <code>host-alert</code></strong></summary>
 
-> **Every alert script writes complete headers and pipes them to `/usr/sbin/sendmail -t -i`, so alerts behave the same on every distribution.**
+> **No script talks to this role directly: each hands its alert to `host-alert`, which logs it, saves the report and has a summary mailed.**
 >
-> `mail(1)` is a different program on each distribution, and its options disagree: `-a` adds a header in one and attaches a file in another, so a script that works on Debian can drop its alerts on Rocky. `sendmail` is part of Postfix itself; `-t` takes the recipients from the `To:` header, and `-i` stops a line holding only `.` from ending a report early. No role installs a `mail` package.
+> An alert sent straight to `sendmail` would be missing from the logs and the remote collector, would carry its whole report in plain text, and would skip the hourly cap; `mail(1)` is also a different program on each distribution, with options that disagree. So the only programs that hand mail to Postfix are the alert mailer, `host-alert --direct` for a full disk or a failed syslog-ng, auditd's low-disk warning, and this role's test email. CI fails on any other ([ci/check-alert-path.py](../../ci/check-alert-path.py)). No role installs a `mail` package.
+>
+> **In the code:** [host-alert](../base/templates/host-alert.j2#L6 "§doc base.host-alert"), [the alert mailer](../logging/files/host-alert-mail.py#L7 "§doc logging.alert-mailer").
 
 </details>
 
@@ -132,7 +138,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 >
 > The Bridge holds your Proton account session and sees every alert, so a tampered package would be a credential thief installed by root. The role downloads Proton's key and stops unless its fingerprint matches the one pinned in the role; checks the package's signature with a keyring holding only that key; and keeps GPG checking on for `dnf` and `zypper`. A signature proves a package came from Proton, not that Proton's release process was sound, so `standalone_tools_update_policy: pinned` adds "only the version you reviewed", checked by its SHA256.
 >
-> **Configurable:** `standalone_tools_update_policy`, `protonmail_bridge_version` and its checksums. **In the code:** [which version](tasks/protonmail_bridge.yml#L97 "§doc mail.bridge-version"), [the key](tasks/protonmail_bridge.yml#L187 "§doc mail.bridge-key"), [the signature](tasks/protonmail_bridge.yml#L236 "§doc mail.bridge-signature"), [the pinned fingerprint](vars/main.yml#L120 "§doc mail.bridge-fingerprint"), [the pins](../../group_vars/all/advanced.yml#L753 "§doc mail.bridge-pins").
+> **Configurable:** `standalone_tools_update_policy`, `protonmail_bridge_version` and its checksums. **In the code:** [which version](tasks/protonmail_bridge.yml#L97 "§doc mail.bridge-version"), [the key](tasks/protonmail_bridge.yml#L187 "§doc mail.bridge-key"), [the signature](tasks/protonmail_bridge.yml#L236 "§doc mail.bridge-signature"), [the pinned fingerprint](vars/main.yml#L120 "§doc mail.bridge-fingerprint"), [the pins](../../group_vars/all/advanced.yml#L754 "§doc mail.bridge-pins").
 
 </details>
 
@@ -142,7 +148,7 @@ This role works the same with Podman, Docker, Kubernetes or no container runtime
 
 ## Check it yourself
 
-These commands only read, apart from the last, which sends one test message.
+These commands only read, apart from the last two, which send one test message each.
 
 1. **Nothing listens for mail:**
 
@@ -184,6 +190,14 @@ These commands only read, apart from the last, which sends one test message.
    ```
 
    Expect `status=sent`, and the message in the alert inboxes from `from_email`, addressed to `root`.
+
+6. **An alert takes the whole path:**
+
+   ```bash
+   printf 'Test summary\n\nTest detail\n' | sudo host-alert --tag test --severity notice --subject "Test alert from $(hostname)"
+   ```
+
+   Expect, within a minute, an email with `Test summary`, a `sudo less /var/lib/host-alert/reports/…` line and no `Test detail`.
 
 ## Running it
 
@@ -251,11 +265,11 @@ for f in protonmail-bridge_${V}-1_amd64.deb protonmail-bridge-${V}-1.x86_64.rpm;
 done
 ```
 
-Put the version and the two hashes in [the pins](../../group_vars/all/advanced.yml#L753 "§doc mail.bridge-pins") and run the playbook.
+Put the version and the two hashes in [the pins](../../group_vars/all/advanced.yml#L754 "§doc mail.bridge-pins") and run the playbook.
 
 ## Where it lives in the code
 
-- **Settings you change:** [provider and sender](../../group_vars/all/quickstart.yml#L134 "§doc mail.provider-setting") (`quickstart.yml`), [the relay's tuning](../../group_vars/all/advanced.yml#L36 "§doc mail.settings") and [the Bridge pins](../../group_vars/all/advanced.yml#L753 "§doc mail.bridge-pins") (`advanced.yml`), [the credentials](../../vault/secrets.yml.example#L20 "§doc mail.vault") (`vault/secrets.yml`).
+- **Settings you change:** [provider and sender](../../group_vars/all/quickstart.yml#L134 "§doc mail.provider-setting") (`quickstart.yml`), [the relay's tuning](../../group_vars/all/advanced.yml#L36 "§doc mail.settings") and [the Bridge pins](../../group_vars/all/advanced.yml#L754 "§doc mail.bridge-pins") (`advanced.yml`), [the credentials](../../vault/secrets.yml.example#L20 "§doc mail.vault") (`vault/secrets.yml`).
 - **Postfix**, `templates/main.cf.j2`: [identity](templates/main.cf.j2#L19 "§doc mail.identity") · [no listener](templates/main.cf.j2#L31 "§doc mail.no-listener") · [no local delivery](templates/main.cf.j2#L49 "§doc mail.no-local") · [address rewriting](templates/main.cf.j2#L74 "§doc mail.rewrite") · [the relay](templates/main.cf.j2#L94 "§doc mail.relay") · [TLS](templates/main.cf.j2#L109 "§doc mail.tls") · [authentication](templates/main.cf.j2#L161 "§doc mail.sasl") · [the queue](templates/main.cf.j2#L179 "§doc mail.queue"); the maps: [recipients](templates/recipient_rewrite.regexp.j2#L4 "§doc mail.recipient-map") · [senders](templates/sender_rewrite.regexp.j2#L4 "§doc mail.sender-map")
 - **The tasks**, `tasks/main.yml`: [settings checked](tasks/main.yml#L50 "§doc mail.validate") · [every listener disabled](tasks/main.yml#L206 "§doc mail.master-cf") · [credentials](tasks/main.yml#L250 "§doc mail.credentials") · [configuration checked](tasks/main.yml#L288 "§doc mail.check") · [test email](tasks/main.yml#L324 "§doc mail.test-email")
 - **The Bridge**, `tasks/protonmail_bridge.yml`: [overview](tasks/protonmail_bridge.yml#L2 "§doc mail.bridge") · [which version](tasks/protonmail_bridge.yml#L97 "§doc mail.bridge-version") · [the key](tasks/protonmail_bridge.yml#L187 "§doc mail.bridge-key") · [the signature](tasks/protonmail_bridge.yml#L236 "§doc mail.bridge-signature"); [the pinned fingerprint](vars/main.yml#L120 "§doc mail.bridge-fingerprint") in `vars/main.yml`.
@@ -264,8 +278,6 @@ Put the version and the two hashes in [the pins](../../group_vars/all/advanced.y
 
 - **Alerts depend on your provider.** A provider outage or a revoked App Password delays alerts until the queue delivers them; the [webhook](../webhook/README.md) and [remote syslog](../logging/README.md) paths do not depend on it.
 - **No mail is accepted from other machines.** This role is not a mail server; that needs a full MTA configuration.
-- **Samhain (Debian, Ubuntu) cannot use `sendmail`.** Its own SMTP client tries the recipient's mail server on port 25 directly, which most providers and cloud networks block. Its events also go to syslog, so the webhook and the remote copy still carry them.
-- **unattended-upgrades (Debian, Ubuntu)** picks `sendmail` or `mail` itself; both reach Postfix.
 - **The Proton Mail Bridge** is a second service holding an account session, and runs on x86_64 only.
 
 ## Going further

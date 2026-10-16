@@ -395,6 +395,7 @@ wireguard_admin_peers: []
 syslog_remote_host: "" # e.g. "syslog.example.com" — leave blank to disable
 syslog_remote_port: 6514 # RFC 5425 syslog-over-TLS port
 
+# §doc logging.alert-source — Who emails the alerts
 # Which machine emails the alerts: "host" (this server, default) or
 # "collector" (the remote collector, docs/syslog-collector/; needs
 # syslog_remote_host). With "collector" this server only records and

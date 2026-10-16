@@ -139,7 +139,9 @@ def code_markers():
     """{id: [(path, line)]} for every §doc marker outside Markdown."""
     found = {}
     for path in tracked('*'):
-        if path.endswith('.md') or path.startswith('ci/check-doc-links.py'):
+        # A symlink shows another file's markers again (the collector example
+        # links the logging role's mailer): only the real file counts.
+        if path.endswith('.md') or path.startswith('ci/check-doc-links.py') or os.path.islink(path):
             continue
         try:
             with open(path, encoding='utf-8') as f:
