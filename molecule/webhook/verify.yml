@@ -410,6 +410,47 @@
       changed_when: false
       failed_when: burst_after.stdout | int != cap
 
+    # Any account can write a local3 line with logger(1). Only root's and
+    # trusted services' lines may count as alerts (f_host_alert).
+    - name: Forge an alert from an unprivileged account
+      ansible.builtin.shell: |
+        runuser -u nobody -- logger -t security-scan -p local3.crit \
+          'ALERT id=FORGED to=evil@spam.test summary=0 subject="{{ marker }}-forged"'
+        runuser -u nobody -- logger -t security-scan -p local3.crit 'ALERT-END id=FORGED lines=0'
+        sleep 8
+        echo "log: $(grep -c -- '{{ marker }}-forged' /var/log/host-alerts.log)"
+        echo "mail: $(grep -l -- '{{ marker }}-forged' {{ sent }}/*.eml 2>/dev/null | wc -l)"
+        echo "journal: $(journalctl -t security-scan -o cat --no-pager | grep -c -- '{{ marker }}-forged')"
+      register: forged
+      changed_when: false
+
+    - name: Assert the forged alert was neither collected nor mailed
+      ansible.builtin.assert:
+        that:
+          - "'log: 0' in forged.stdout_lines"
+          - "'mail: 0' in forged.stdout_lines"
+          - "'journal: 1' in forged.stdout_lines"
+        fail_msg: >-
+          A local3 line from an unprivileged account must stay in the journal
+          only: as an alert it could fake findings or mail anyone through this
+          host's SMTP account. Got: {{ forged.stdout_lines }}
+
+    # A service account in /etc/syslog-ng/host-alert-trusted-uids counts, as
+    # the monitoring server's alert bridge does (monitoring_server role).
+    - name: Raise an alert from a trusted service account
+      ansible.builtin.shell: |
+        id alertsvc >/dev/null 2>&1 || useradd --system --no-create-home alertsvc
+        uid=$(id -u alertsvc)
+        grep -qx "$uid" /etc/syslog-ng/host-alert-trusted-uids || echo "$uid" >> /etc/syslog-ng/host-alert-trusted-uids
+        systemctl reload syslog-ng; sleep 2
+        runuser -u alertsvc -- /usr/local/sbin/host-alert --tag monitoring-alert-mail \
+          --subject '{{ marker }}-trusted-account' </dev/null
+        sleep 8
+        grep -c -- '{{ marker }}-trusted-account' /var/log/host-alerts.log
+      register: trusted_account
+      changed_when: false
+      failed_when: trusted_account.stdout | int < 1
+
     - name: Clean up the test alert logs
       ansible.builtin.shell: |
         rm -f /var/log/host-alerts.log.1 {{ sent }}/*.eml
@@ -498,6 +539,74 @@
     - name: Clean up the test state
       ansible.builtin.shell: rm -rf /var/lib/host-alert/disk {{ sent }}/*.eml
       changed_when: false
+
+- name: Verify — alert_email_source switches the mailer off and on
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  tasks:
+    - name: Load the logging role's per-distribution settings
+      ansible.builtin.include_vars: "../../roles/logging/vars/{{ ansible_facts.os_family }}.yml"
+
+    - name: Ask for the collector without a collector
+      block:
+        - name: Run the alert tasks with alert_email_source collector and no syslog_remote_host
+          ansible.builtin.include_role:
+            name: logging
+            tasks_from: host_alerts
+          vars:
+            alert_email_source: collector
+            syslog_remote_host: ""
+        - name: Fail — the role accepted a collector it cannot reach
+          ansible.builtin.fail:
+            msg: alert_email_source collector was accepted without syslog_remote_host.
+      rescue:
+        - name: Assert the run stopped with an explanation
+          ansible.builtin.assert:
+            that: "'syslog_remote_host' in ansible_failed_result.msg"
+            fail_msg: "{{ ansible_failed_result.msg }}"
+
+    - name: Hand the email to a collector
+      ansible.builtin.include_role:
+        name: logging
+        tasks_from: host_alerts
+      vars:
+        alert_email_source: collector
+        syslog_remote_host: collector.molecule.test
+
+    - name: Read the mailer's state with the collector in charge
+      ansible.builtin.shell: |
+        systemctl is-active host-alert-mail.service || true
+        test -e /etc/systemd/system/host-alert-mail.service && echo unit || echo no-unit
+        test -e /etc/syslog-ng/conf.d/80-host-alerts.conf && echo collected || echo not-collected
+      register: collector_mode
+      changed_when: false
+
+    - name: Assert this host no longer mails but still records its alerts
+      ansible.builtin.assert:
+        that:
+          - collector_mode.stdout_lines[0] != 'active'
+          - collector_mode.stdout_lines[1] == 'no-unit'
+          - collector_mode.stdout_lines[2] == 'collected'
+        fail_msg: "{{ collector_mode.stdout_lines }}"
+
+    - name: Take the email back
+      ansible.builtin.include_role:
+        name: logging
+        tasks_from: host_alerts
+      vars:
+        alert_email_source: host
+        server_hostname: "{{ inventory_hostname }}.molecule.test"
+        alert_mail_max_per_hour: 4
+
+    - name: Read the mailer's state with this host in charge again
+      ansible.builtin.command: systemctl is-active host-alert-mail.service
+      register: host_mode
+      changed_when: false
+      failed_when: host_mode.stdout != 'active'
 
 - name: Verify — an unknown alert_level stops the webhook role
   hosts: all

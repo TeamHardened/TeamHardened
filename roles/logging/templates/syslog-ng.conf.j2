@@ -169,6 +169,28 @@ filter f_not_auth { not facility(auth, authpriv); };
 # (below) as well as the general log.
 filter f_kern { facility(kern); };
 
+{# §doc logging.trusted-alerts — Only genuine alerts count #}
+# Alerts raised with host-alert (base role): facility local3, from root or
+# from a trusted service account. Any local account can write a local3 line
+# with logger(1), so the facility alone would let it fake an alert, or name
+# its own recipients and send mail through this host's SMTP account.
+# journald records the sender's UID from the kernel (the socket's
+# credentials), not from the message, so it cannot be forged; only lines
+# from UID 0, or from a UID listed in /etc/syslog-ng/host-alert-trusted-uids,
+# are collected, mailed and forwarded as alerts. Other local3 lines stay in
+# the journal.
+#
+# The list file holds one UID per line. Roles whose service raises alerts
+# without root add their account's UID (monitoring_server: the alert
+# bridge). The UID, not the systemd unit: journald looks the unit up after
+# the message arrives, and logger(1) has often exited by then.
+filter f_host_alert {
+    facility(local3) and (
+        "${.journald._UID}" eq "0"
+        or in-list("/etc/syslog-ng/host-alert-trusted-uids", value(".journald._UID"))
+    );
+};
+
 {# §doc logging.files — The three log files #}
 # =============================================================================
 # Local log destinations

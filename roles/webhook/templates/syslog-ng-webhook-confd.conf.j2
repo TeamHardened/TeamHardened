@@ -260,8 +260,10 @@ filter f_webhook_scan {
     #   suricata-rules-update — the daily IDS rule download or its
     #                   validation failed, or was skipped for lack of memory
     # program() is a regular expression matched anywhere; type(string)
-    # makes each an exact match.
-    facility(local3) and
+    # makes each an exact match. f_host_alert (logging role, syslog-ng.conf)
+    # accepts only alerts from root and trusted services: any local account
+    # could otherwise post a fake alert to chat with logger(1).
+    filter(f_host_alert) and
     message("^ALERT id=" type(pcre)) and (
         program("security-scan" type(string)) or
         program("cve-scanner" type(string)) or

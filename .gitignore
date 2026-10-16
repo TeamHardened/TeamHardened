@@ -30,3 +30,10 @@ collections/
 # Python bytecode caches (generated; never commit)
 __pycache__/
 *.pyc
+
+# Collector example (docs/syslog-collector/): certificates, SMTP password
+# and local settings stay on the log server.
+docs/syslog-collector/tls/
+docs/syslog-collector/smtp-password
+docs/syslog-collector/alert-mail.conf
+docs/syslog-collector/.env

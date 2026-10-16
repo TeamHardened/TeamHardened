@@ -92,6 +92,19 @@
 #   - Defines source s_system using the system() macro
 #   - Routes auth events and general messages to local files
 #   - Includes /etc/syslog-ng/conf.d/ for drop-ins
+# UIDs of service accounts whose alerts count (f_host_alert in
+# syslog-ng.conf, which needs the file to exist: created before it is
+# checked). Created empty; roles add their accounts' UIDs. The
+# content is not managed here, so this never removes them.
+- name: Create the list of trusted alert senders
+  ansible.builtin.copy:
+    dest: /etc/syslog-ng/host-alert-trusted-uids
+    content: ""
+    force: false
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Deploy syslog-ng main configuration
   ansible.builtin.template:
     src: syslog-ng.conf.j2

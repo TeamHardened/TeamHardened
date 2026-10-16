@@ -117,8 +117,9 @@ destination d_remote_syslog {
 #   local5         — Suricata network IDS alerts (ids role, one JSON line
 #                    per alert; only present when suricata_enabled).
 #   local3         — every alert raised with host-alert (base role), with
-#                    its full report, so the collector holds the evidence
-#                    even when the email is lost.
+#                    its report, so the collector holds the evidence even
+#                    when the email is lost: f_host_alert (syslog-ng.conf),
+#                    root and trusted services only.
 # fail2ban's own log file is forwarded by a separate log path (below), since
 # it is read from a file rather than from the system log.
 # =============================================================================
@@ -130,7 +131,7 @@ filter f_remote_forward {
     or facility(local6)
     or facility(local4)
     or facility(local5)
-    or facility(local3);
+    or filter(f_host_alert);
 };
 
 # =============================================================================

@@ -39,6 +39,20 @@
     password: "!"
     comment: "monitoring_server role — alert bridge (Alertmanager → email + syslog)"
     state: present
+  register: monitoring_server_bridge_account
+
+# The alert mail service raises its alerts as this account, not as root:
+# syslog-ng accepts alerts only from root and the UIDs in this list (logging
+# role, f_host_alert), so a local account cannot fake one.
+- name: Trust the alert bridge account's alerts
+  ansible.builtin.lineinfile:
+    path: /etc/syslog-ng/host-alert-trusted-uids
+    line: "{{ monitoring_server_bridge_account.uid }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload syslog-ng for trusted alert senders
 
 # The bridge and mail service are the only users of these directories.
 - name: Create the alert bridge's outbox directories

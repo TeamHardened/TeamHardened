@@ -14,6 +14,18 @@
 # few alerts it sends with --direct).
 # =============================================================================
 
+- name: Check alert_email_source
+  ansible.builtin.assert:
+    that:
+      - alert_email_source | default('host') in ['host', 'collector']
+      - alert_email_source | default('host') == 'host' or (syslog_remote_host | default('') | length > 0)
+    fail_msg: >-
+      alert_email_source is {{ alert_email_source | default('host') | to_json }}.
+      Use "host" (this server emails its alerts) or "collector" (the remote
+      collector does, docs/syslog-collector/README.md); "collector" also
+      needs syslog_remote_host, or the alerts would reach no one.
+    quiet: true
+
 - name: Deploy the syslog-ng drop-in that collects alerts
   ansible.builtin.template:
     src: syslog-ng-host-alerts.conf.j2
@@ -33,27 +45,48 @@
     modification_time: preserve
     access_time: preserve
 
-- name: Deploy the alert mailer
-  ansible.builtin.copy:
-    src: host-alert-mail.py
-    dest: /usr/local/sbin/host-alert-mail
-    owner: root
-    group: root
-    mode: "0755"
-  notify: Restart host-alert-mail
+# alert_email_source: host — this server emails its alerts.
+- name: Email the alerts from this server
+  when: alert_email_source | default('host') == 'host'
+  block:
+    - name: Deploy the alert mailer
+      ansible.builtin.copy:
+        src: host-alert-mail.py
+        dest: /usr/local/sbin/host-alert-mail
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart host-alert-mail
 
-- name: Deploy the alert mailer's systemd unit
-  ansible.builtin.template:
-    src: host-alert-mail.service.j2
-    dest: /etc/systemd/system/host-alert-mail.service
-    owner: root
-    group: root
-    mode: "0644"
-  notify: Restart host-alert-mail
+    - name: Deploy the alert mailer's systemd unit
+      ansible.builtin.template:
+        src: host-alert-mail.service.j2
+        dest: /etc/systemd/system/host-alert-mail.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart host-alert-mail
 
-- name: Enable and start the alert mailer
-  ansible.builtin.systemd:
-    name: host-alert-mail.service
-    state: started
-    enabled: true
-    daemon_reload: true
+    - name: Enable and start the alert mailer
+      ansible.builtin.systemd:
+        name: host-alert-mail.service
+        state: started
+        enabled: true
+        daemon_reload: true
+
+# alert_email_source: collector — the collector emails them; this server
+# still records them (/var/log/host-alerts.log) and forwards them.
+- name: Stop emailing the alerts from this server
+  when: alert_email_source | default('host') == 'collector'
+  block:
+    - name: Stop and disable the alert mailer
+      ansible.builtin.systemd:
+        name: host-alert-mail.service
+        state: stopped
+        enabled: false
+      failed_when: false
+
+    - name: Remove the alert mailer's unit
+      ansible.builtin.file:
+        path: /etc/systemd/system/host-alert-mail.service
+        state: absent

@@ -5,9 +5,9 @@
 {# §doc logging.host-alerts — Alerts collected for email #}
 # Collects every alert raised with host-alert (base role) into
 # /var/log/host-alerts.log, which the host-alert-mail service follows and
-# emails. Facility local3 is reserved for these alerts, so the filter is
-# the facility alone. (The remote copy of the same lines is sent by
-# 50-remote.conf, which forwards local3 too.)
+# emails. f_host_alert (syslog-ng.conf) accepts local3 lines from root and
+# trusted services only. (The remote copy of the same lines is sent by
+# 50-remote.conf, with the same filter.)
 #
 # A file, not a program() destination that mails directly: the mailer then
 # runs as its own systemd service rather than inside syslog-ng, so
@@ -19,10 +19,6 @@
 #   <ISO date> <host> <program>[<severity>]: <message>
 # host-alert allows only letters, digits, '.', '_' and '-' in the program
 # name, so the fields cannot run into each other.
-
-filter f_host_alerts {
-    facility(local3);
-};
 
 destination d_host_alerts {
     file(
@@ -38,6 +34,6 @@ destination d_host_alerts {
 
 log {
     source(s_system);
-    filter(f_host_alerts);
+    filter(f_host_alert);
     destination(d_host_alerts);
 };

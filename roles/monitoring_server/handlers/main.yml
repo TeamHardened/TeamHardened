@@ -71,3 +71,11 @@
 - name: Reload systemd after monitoring server removal
   ansible.builtin.systemd:
     daemon_reload: true
+
+# The list of trusted alert senders changed (tasks/bridge.yml). With
+# failed_when: false: a host without the logging role has no syslog-ng.
+- name: Reload syslog-ng for trusted alert senders
+  ansible.builtin.systemd:
+    name: syslog-ng
+    state: reloaded
+  failed_when: false
