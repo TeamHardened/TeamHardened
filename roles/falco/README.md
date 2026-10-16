@@ -1,150 +1,235 @@
 # Role: falco
 
-Falco is a CNCF-graduated, Apache 2.0 runtime security tool that uses eBPF to monitor kernel system calls in real time. It detects post-compromise behaviour that auditd and Docker daemon hardening cannot see: a shell spawned inside a container, a sensitive file read by an unexpected process, a write to a normally read-only directory, or a privilege escalation attempt.
+![Layer: detection](../../docs/diagrams/layer-detection.svg)
 
-## Threat model
+## In one sentence
 
-Falco addresses the **post-compromise detection** gap — activity that happens *inside* running containers or *after* an attacker has already obtained a foothold on the host.
+Falco watches every program the server runs, as it runs, and reports behaviour that suggests someone is already inside: a shell opened in a container, a read of `/etc/shadow`, a new program dropped into a container and run.
 
-| Threat | Falco detection |
+**Assumes:** [logging](../logging/README.md), which receives what Falco reports. **Builds on:** the base role's `host-alert` for the [email digest](#reported-by-email-and-chat), and [webhook](../webhook/README.md) for chat. Off by default (`falco_enabled`). Not on openSUSE, which Falco publishes no repository for.
+
+## Concepts
+
+### Watching system calls
+
+![What Falco watches and where its reports go](diagrams/falco.svg)
+
+Every program, inside a container or not, asks the kernel to do things: open a file, start a program, connect to an address. These requests are **system calls**. Falco loads a small **eBPF** program into the kernel that copies each system call to Falco, with the process, its user and, for a container, which one. Because it watches the kernel and not the programs, an attacker cannot hide from it by replacing a tool on the server; only by stopping Falco itself, which root can do.
+
+### Detection after the break-in
+
+The firewall, SSH hardening and the WAF try to keep attackers out. Falco assumes one got in, and looks for what intruders do next: open a shell, read credentials, wipe logs, run a program they brought, escape a container. Its **rules** describe that behaviour; the default rules come from the Falco project and are updated weekly.
+
+### Reports, not blocks
+
+Falco only reports, it never stops anything, so a false alarm costs attention, not an outage. Each detection has a priority from debug to emergency; this project reports warnings and above. Chat gets each one as it happens, and email a digest every 15 minutes, so a burst of detections is one email.
+
+## How this project hardens it
+
+### Security threats addressed
+
+| Threat | Mitigation in the code |
 |---|---|
-| Shell in container | `spawned_shell_in_container` rule — detects `/bin/sh`, `/bin/bash` etc. launched as a child of a container entrypoint process |
-| Sensitive file access | `read_sensitive_file_trusted_after_startup` / `read_sensitive_file_untrusted` — flags reads of `/etc/shadow`, `/etc/passwd`, SSH keys by unexpected processes |
-| Write to system directories | `write_etc_directory`, `modify_binary_dirs` — detects tampering with `/etc`, `/usr`, `/bin` from inside a container |
-| Privilege escalation | `setuid_or_setgid` — detects SUID/SGID execution; `create_hardlink_over_sensitive_files` |
-| Unexpected network activity | `unexpected_network_inbound` / `unexpected_outbound_connection` — detects containers opening connections on ports not in their expected profile |
+| An intruder acting inside a container or on the host | [Falco's runtime monitoring](tasks/install.yml#L227 "§doc falco.driver") with the default rules |
+| A detection nobody reads | [the email digest](templates/falco-digest.sh.j2#L5 "§doc falco.digest"), and chat |
+| A forged detection, or real ones lost in Falco's own messages | [only Falco's own syslog lines count](templates/falco-digest.sh.j2#L5 "§doc falco.digest"); [its own messages go elsewhere](templates/falco-host.yaml.j2#L22 "§doc falco.output") |
+| Detections drowned in routine events | [warnings and above only](templates/falco-host.yaml.j2#L14 "§doc falco.priority") |
+| A Falco that silently does not start | [the package's configuration kept](tasks/configure.yml#L10 "§doc falco.config") |
+| A tampered Falco package | [the signing key checked](tasks/install.yml#L86 "§doc falco.key") against [a pinned fingerprint](vars/Debian.yml#L26 "§doc falco.fingerprint") |
 
-These are the built-in rule highlights. The full default ruleset (`/etc/falco/falco_rules.yaml`) covers many more scenarios.
+### Security measures in detail
 
-## How it works
+<details id="falco-ebpf-runtime-monitoring">
+<summary><strong>Runtime monitoring with the modern eBPF probe</strong></summary>
 
-```
-Kernel system calls (execve, open, connect, …)
-   ↓
-modern_ebpf CO-RE probe (embedded in falco binary, no DKMS)
-   ↓
-Falco engine — evaluates rules against each syscall + container context
-   ↓
-syslog output (program "falco", priority ≥ falco_min_priority)
-   ↓
-webhook role's f_webhook_falco filter → Slack/Discord/webhook target
-```
+> **Falco runs with the eBPF probe built into its binary: no kernel module, no compiler, no kernel headers.**
+>
+> The modern eBPF probe needs kernel 5.8 or later, which every supported distribution has, and is loaded by Falco itself as root. The base role's `kernel.unprivileged_bpf_disabled = 1` blocks eBPF for other users only. The default rules (`falco_rules.yaml`, 25 rules) cover shells in containers and for system accounts, reads of sensitive files and searches for private keys, cleared logs and bulk deletions, new programs dropped into a container and run, reverse shells, kernel modules loaded, and container escapes.
+>
+> **In the code:** [the service](tasks/install.yml#L227 "§doc falco.driver"), [what the role sets up](tasks/main.yml#L2 "§doc falco.overview").
 
-## Prerequisites
+</details>
 
-- Kernel ≥ 5.8 with BPF support (all four supported distributions qualify — Rocky/AlmaLinux 10 ships 6.12, Debian 13 ships 6.12, Ubuntu 26.04 ships 6.x, openSUSE Leap 16 ships 6.x).
-- Debian 13, Ubuntu 26.04 LTS, Rocky/AlmaLinux 10: fully supported.
-- openSUSE Leap: **not supported** — Falco does not publish an official zypper repository. The role warns and skips. On Kubernetes nodes consider the [Falco Helm chart 🡽](https://artifacthub.io/packages/helm/falco-security/falco) as a distribution-agnostic alternative.
-- BPF compatibility: `roles/base` sets `kernel.unprivileged_bpf_disabled = 1` (blocks unprivileged BPF only). Falco runs as root with `CAP_BPF`/`CAP_SYS_ADMIN` and is not affected.
+<details id="container-escape-detection">
+<summary><strong>Container escapes</strong></summary>
 
-## Enabling
+> **The default rules report the known ways out of a container into the host.**
+>
+> A process escaping a container gains the host. The rules watch for its steps: writing a cgroup `release_agent` (a classic escape), starting `debugfs` in a privileged container, loading a kernel module, attaching to another process with `ptrace`, and running code from `/dev/shm` or from memory only. More rules, for your own containers, go in `rules.d` (see [Running it](#running-it)).
+>
+> **In the code:** [the rule files](templates/falco-host.yaml.j2#L37 "§doc falco.rules").
 
-In [group_vars/all/features.yml](../../group_vars/all/features.yml):
+</details>
+
+<details id="package-configuration-kept">
+<summary><strong>The package's configuration kept, with an override</strong></summary>
+
+> **This project's settings go in `/etc/falco/config.d/zz-host-hardening.yaml`; the package's `falco.yaml` stays as shipped.**
+>
+> Falco reads `config.d` after `falco.yaml`, so upgrades bring their new defaults while these settings still apply. Falco 0.41 and later cannot start without the container plugin that the package's own configuration loads: a role that replaced `falco.yaml` would leave Falco stopped, which is why a short file written by older versions of this role is replaced by the package's.
+>
+> **In the code:** [the configuration](tasks/configure.yml#L10 "§doc falco.config").
+
+</details>
+
+<details id="warnings-and-above">
+<summary><strong>Warnings and above only</strong></summary>
+
+> **Only detections at `falco_min_priority` (warning) or higher are reported.**
+>
+> The package reports from debug, which floods the logs with routine events. Raise it to `error` for a quieter server, or lower it while you tune.
+>
+> **Configurable:** `falco_min_priority`. **In the code:** [the priority](templates/falco-host.yaml.j2#L14 "§doc falco.priority"), [the settings](../../group_vars/all/advanced.yml#L484 "§doc falco.settings").
+
+</details>
+
+<details id="reported-by-email-and-chat">
+<summary><strong>Reported by email and chat</strong></summary>
+
+> **Falco writes each detection to syslog; chat posts it at once, and `falco-digest.timer` emails the new ones every 15 minutes.**
+>
+> The digest raises one `host-alert` at the most serious detection's severity, with the detections in the saved report. It counts only entries that root sent through syslog under the name `falco`: journald records the sender's UID from the kernel, so `logger -t falco` from another account adds nothing. Falco's own start-up and error messages go to the journal through standard error instead, so they are not mistaken for detections. Each detection is reported once (the digest keeps its place in the journal).
+>
+> **Configurable:** `falco_digest_interval_minutes`. **In the code:** [the digest](templates/falco-digest.sh.j2#L5 "§doc falco.digest"), [the output settings](templates/falco-host.yaml.j2#L22 "§doc falco.output").
+
+</details>
+
+<details id="rules">
+<summary><strong>Rules kept current, with room for yours</strong></summary>
+
+> **`falcoctl-artifact-follow`, which starts with Falco, updates the default rules weekly; your additions go in `falco_rules.local.yaml` or `rules.d`.**
+>
+> The follower downloads the newest `falco-rules` 5.x from the Falco project's registry. Files you add there are never overwritten, and `falco_custom_rules` loads more files.
+>
+> **Configurable:** `falco_custom_rules`. **In the code:** [the rule files](templates/falco-host.yaml.j2#L37 "§doc falco.rules").
+
+</details>
+
+<details id="repository-signing-key-verification">
+<summary><strong>Repository signing key verification</strong></summary>
+
+> **The play stops before installing Falco if the downloaded signing key does not match the pinned fingerprint.**
+>
+> Whoever could swap the key during download could push packages that install as root. The role checks the key's fingerprint, and only then installs it and adds the repository; on RHEL the repository is written by the role, not downloaded as a `.repo` file, which would itself be unverified.
+>
+> | Family | Pinned fingerprint | Key |
+> |---|---|---|
+> | Debian / Ubuntu, RHEL | `478B 2FBB C75F 4237 B731 DA43 6510 6822 B35B 1B1F` | Falcosecurity Package Signing, expires 2028-12-10 |
+>
+> If the key is rotated, the play stops with `SECURITY CHECK FAILED`: inspect it with `gpg --show-keys /var/cache/repo-signing-keys/falco.asc`, confirm it against [Falco's package docs 🡽](https://falco.org/docs/setup/packages/) (never from the error), then update `falco_gpg_fingerprints`.
+>
+> **In the code:** [the check](tasks/install.yml#L86 "§doc falco.key"), [the pin](vars/Debian.yml#L26 "§doc falco.fingerprint").
+
+</details>
+
+## On your runtime
+
+<details>
+<summary><strong>Podman</strong> (default) — the system calls, container names not verified</summary>
+
+Rootless containers' system calls go through the same kernel, so Falco sees them. Whether a detection names the container and its image depends on Falco's container plugin finding each project account's own Podman socket; that is not verified in this project.
+
+</details>
+
+<details>
+<summary><strong>Docker</strong> — the system calls, with container names</summary>
+
+Falco's container plugin reads container names and images from Docker. Like everything Falco does here, not covered by the tests (see [Trade-offs](#trade-offs)).
+
+</details>
+
+<details>
+<summary><strong>Kubernetes</strong> — the node's system calls</summary>
+
+On a Kubernetes node Falco sees every pod on it. On openSUSE nodes, which this role skips, the Falco Helm chart is the alternative.
+
+</details>
+
+## Check it yourself
+
+These commands only read.
+
+1. **Falco runs, and accepts its configuration:**
+
+   ```bash
+   systemctl is-active falco-modern-bpf
+   sudo falco -c /etc/falco/falco.yaml --dry-run 2>&1 | grep -E 'schema validation|Error'
+   ```
+
+   `active`, and `schema validation: ok` for `zz-host-hardening.yaml`, `falco.yaml` and `falco_rules.yaml`. (`--dry-run` loads the configuration and the rules and stops before watching anything.)
+
+2. **What Falco reported today:**
+
+   ```bash
+   sudo journalctl -t falco _UID=0 _TRANSPORT=syslog --since today --no-pager
+   ```
+
+   One line per detection, starting with its priority.
+
+3. **The digest is scheduled:**
+
+   ```bash
+   systemctl list-timers falco-digest.timer --no-pager
+   ```
+
+4. **Falco's own messages:**
+
+   ```bash
+   sudo journalctl -u falco-modern-bpf -n 20 --no-pager
+   ```
+
+## Running it
+
+### Silencing a false alarm
+
+Add an exception to `/etc/falco/falco_rules.local.yaml` (or a file in `/etc/falco/rules.d`), for example for a trusted image:
 
 ```yaml
-falco_enabled: true
+- rule: Terminal shell in container
+  exceptions:
+    - name: trusted_image
+      fields: [container.image.repository]
+      values: [[registry.example.com/maintenance]]
+  override:
+    exceptions: append
 ```
 
-## Variables
+Check it with `sudo falco -c /etc/falco/falco.yaml --dry-run`, then `sudo systemctl restart falco-modern-bpf`. See [adding exceptions 🡽](https://falco.org/docs/concepts/rules/exceptions/).
 
-### features.yml
+### Removing Falco
 
-| Variable | Default | Description |
-|---|---|---|
-| `falco_enabled` | `false` | Install and configure Falco |
-
-### advanced.yml
-
-| Variable | Default | Description |
-|---|---|---|
-| `falco_min_priority` | `warning` | Minimum alert priority forwarded to syslog. Options: `debug`, `info`, `notice`, `warning`, `error`, `critical`. `debug` is very noisy; `warning` is recommended for production. |
-| `falco_custom_rules` | `[]` | List of additional rule file paths to load (e.g. `/etc/falco/falco_rules.local.yaml`). Custom files are not managed by this playbook — create and maintain them manually. |
-
-## Verification
-
-After running the playbook with `falco_enabled: true`:
+`falco_enabled: false` stops managing it but does not uninstall it:
 
 ```bash
-# Check service status
-sudo systemctl status falco-modern-bpf
-
-# Watch live alerts (leave running, then trigger a test event in another terminal)
-sudo journalctl -fu falco-modern-bpf
-
-# Trigger a test rule — reading /etc/shadow from inside a running container:
-docker run --rm alpine cat /etc/shadow
-# (Falco should emit a "read_sensitive_file_untrusted" alert in the journal)
-
-# Check syslog for falco messages
-sudo grep 'falco' /var/log/syslog | tail -20
+sudo systemctl disable --now falco-modern-bpf falco-digest.timer
+sudo apt remove falco      # dnf remove falco on RHEL
+sudo rm /etc/apt/sources.list.d/falco.sources /etc/vendor-packages.d/falco.list   # /etc/yum.repos.d/falcosecurity-rpm.repo on RHEL
+sudo rm /etc/systemd/system/falco-digest.{service,timer}
 ```
 
-## Tuning false positives
+### Package updates
 
-Some environments generate false positives from legitimate activity. Tune via `/etc/falco/falco_rules.local.yaml` (not managed by Ansible — changes are preserved across playbook runs):
+Falco comes from its project's own repository, which distribution updates never touch, so it is kept current by the base role's [vendor package updates](../base/README.md#vendor-package-updates) (`vendor_packages_update_policy`).
 
-```yaml
-# Example: suppress "shell in container" alert for a trusted image
-- rule: Spawned Shell In Container
-  condition: and not container.image.repository = "my-trusted-image"
-  output: Append output
-  append: true
-```
+## Where it lives in the code
 
-Refer to [Falco's rule authoring guide 🡽](https://falco.org/docs/rules/appending-rules/) for the full local override syntax.
+- **Settings you change:** [on or off](../../group_vars/all/features.yml#L604 "§doc falco.enable-setting") (`features.yml`); [priority, digest and rule files](../../group_vars/all/advanced.yml#L484 "§doc falco.settings") (`advanced.yml`).
+- **Installation**, `tasks/install.yml`: [what the role sets up](tasks/main.yml#L2 "§doc falco.overview") · [the key check](tasks/install.yml#L86 "§doc falco.key") · [the pin](vars/Debian.yml#L26 "§doc falco.fingerprint") · [the service](tasks/install.yml#L227 "§doc falco.driver")
+- **Configuration:** [the package's file kept, the override](tasks/configure.yml#L10 "§doc falco.config") · [priority](templates/falco-host.yaml.j2#L14 "§doc falco.priority") · [output](templates/falco-host.yaml.j2#L22 "§doc falco.output") · [rule files](templates/falco-host.yaml.j2#L37 "§doc falco.rules")
+- **Reporting:** [the digest](templates/falco-digest.sh.j2#L5 "§doc falco.digest")
+- **Tests:** the [ids scenario](../../molecule/README.md#moleculeids--the-ids-role-suricata-samhain-fail2ban-and-the-falco-digest) installs the role with a stand-in for Falco's unit, checks the configuration with `falco --dry-run`, the restore of the package's file, and the digest.
 
-## Removal
+## Trade-offs
 
-```bash
-sudo systemctl disable --now falco-modern-bpf
-sudo apt remove falco && sudo rm /etc/apt/sources.list.d/falco.sources # Debian/Ubuntu
-sudo dnf remove falco && sudo rm /etc/yum.repos.d/falcosecurity.repo # RHEL
-```
+- **Falco itself is not tested here.** Its probe loads into the kernel, which test containers share with the machine running them, so the tests check its installation, configuration and digest, but never a real detection.
+- **Container names on rootless Podman are not verified** (see [On your runtime](#on-your-runtime)).
+- **Rules update weekly from the Falco project, without a cooldown or a pin.** That brings new detections quickly; a bad rules release could also silence some until it is fixed. Mask `falcoctl-artifact-follow.service` to take rules from the package only.
+- **Falco only reports.** Responding is up to you; the digest tells you within 15 minutes.
+- **Root can stop it**, like any monitor on the same machine; the [remote collector](../logging/README.md) keeps what was already reported.
+- **Some CPU and memory** on busy servers, for copying every system call.
 
-## SELinux / AppArmor
+## Going further
 
-Falco runs as root with `CAP_BPF` and `CAP_PERFMON`. On RHEL/Rocky/AlmaLinux with SELinux enforcing, the modern eBPF probe may generate AVC denials on first boot. To diagnose and resolve:
-
-```bash
-sudo ausearch -m avc -ts recent | audit2why
-sudo ausearch -m avc -ts recent | audit2allow -M falco-local
-sudo semodule -i falco-local.pp
-```
-
-Falco does not ship a pre-built SELinux policy module. No AppArmor profile is shipped for Debian/Ubuntu either — Falco itself runs unconfined, consistent with how other daemon tools in this playbook operate.
-
-## Package updates
-
-`falco` is installed from The Falco Project's own repository, which the distro's automatic security updates never touch. The role therefore registers it in `/etc/vendor-packages.d/falco.list` , and the base role's [vendor package update mechanism](../base/README.md#vendor-package-updates) keeps it patched according to `vendor_packages_update_policy` : by default (`auto`) it is upgraded daily and you get an email listing `old → new`; with `pinned` it is installed at the exact version in `vendor_package_versions` , held, and a weekly email tells you when a newer release exists. The linked section explains how to pin a fleet and how to bump a pin.
-
-## Security measures in detail
-
-### Repository signing key verification
-
-**Pins the fingerprint of The Falco Project's package signing key and stops the play if the downloaded key does not match.**
-
-Every package from the Falco repository is trusted because it is signed with The Falco Project's GPG key. Downloading that key and trusting whatever arrives ("trust on first download") means anyone who can tamper with the download (a compromised web server or CDN, a DNS hijack, a TLS-intercepting proxy) could substitute their own key and push malicious packages that install as root. This role downloads the key to `/var/cache/repo-signing-keys/falco.asc` , checks that its primary-key fingerprint(s) exactly match `falco_gpg_fingerprints` in `vars/<Family>.yml` , and only then installs it (the apt keyring at `/usr/share/keyrings/falco-archive-keyring.gpg` , or `/etc/pki/rpm-gpg/RPM-GPG-KEY-falcosecurity` plus the RPM database on RHEL) and adds the repository. The match is exact, so a key file with an extra key appended also fails. RHEL repositories point `gpgkey=` at the verified local file rather than a URL, so dnf never imports a key straight from the network.
-
-| Family | Pinned fingerprint | Key | Corroborated by |
-|---|---|---|---|
-| Debian / Ubuntu, RHEL / Rocky / Alma | `478B 2FBB C75F 4237 B731 DA43 6510 6822 B35B 1B1F` | Falcosecurity Package Signing, expires 2028-12-10 | [Falco package docs 🡽](https://falco.org/docs/setup/packages/) |
-
-On RHEL the repository is now written by `yum_repository` instead of downloading Falco's `.repo` file, because a downloaded `.repo` file is itself unverified.
-
-**If the vendor rotates its key,** the play stops with a `SECURITY CHECK FAILED` message before anything is installed. Do not copy the new fingerprint from the error message, since that is exactly what an attacker would want. Inspect the downloaded key with `gpg --show-keys /var/cache/repo-signing-keys/falco.asc` , confirm the fingerprint against the key list on [Falco's package docs 🡽](https://falco.org/docs/setup/packages/) , then update `falco_gpg_fingerprints` in each affected `vars/<Family>.yml` file.
-
-### Falco eBPF runtime monitoring
-
-**Watches every kernel system call in real time and alerts on behavior that indicates post-compromise activity inside containers or on the host.**
-
-Falco attaches a CO-RE (Compile Once - Run Everywhere) eBPF probe to the kernel that intercepts every system call made by every process on the host. The built-in ruleset includes hundreds of behavioral patterns that indicate post-exploitation: a shell spawned inside a container, a process reading `/etc/shadow`, a container mounting the host filesystem, `kubectl exec` into a production pod, or a process establishing an outbound connection to an unexpected IP. Unlike signature-based tools that look at file content, Falco sees what processes *do* — making it effective against novel malware.
-
-[Read more 🡽](https://falco.org/docs/)
-
-### Container escape detection
-
-**Falco's built-in rules alert when a container process attempts to access host resources it should not be able to reach.**
-
-Container escapes — where code running inside a container gains access to the host OS — are among the most severe vulnerabilities in containerized environments. Falco detects the syscall patterns that container escape techniques use: mounting host paths, accessing `/proc/self/exe` to overwrite the host binary, using `nsenter` or `unshare`, creating device files, or writing to host-owned directories. The detection fires in real time, before the escape is complete in many cases.
-
-[Read more 🡽](https://falco.org/docs/rules/)
+- [Falco documentation 🡽](https://falco.org/docs/): rules, fields and outputs.
+- [Falco rules 🡽](https://github.com/falcosecurity/rules): the default rules and what each detects.
+- The [ids](../ids/README.md) role: network and file-integrity detection, which complement it.

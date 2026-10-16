@@ -1,228 +1,217 @@
 # Role: wazuh_agent
 
-Installs and enrolls the [Wazuh 🡽](https://wazuh.com/) HIDS/SIEM agent on every provisioned host. The agent streams security events to a central Wazuh manager, which correlates events across all hosts, runs detection rules, and stores findings in an OpenSearch-based indexer.
+![Layer: detection](../../docs/diagrams/layer-detection.svg)
 
-For the Wazuh server itself (Manager + Indexer + Dashboard), see [docs/wazuh-server/](../../docs/wazuh-server/).
+## In one sentence
 
----
+The Wazuh agent sends this server's security logs, file changes and software inventory to a Wazuh manager on another machine, which correlates them across all your servers and keeps the evidence where an intruder on this one cannot erase it.
 
-## Threat model
+**Assumes:** a Wazuh manager, deployed from [docs/wazuh-server](../../docs/wazuh-server/README.md) on its own server. **Builds on:** [logging](../logging/README.md) and [auditd](../auditd/README.md), whose logs it reads, and the [firewall](../firewall/README.md), which opens its two ports under egress filtering. Off by default (`wazuh_agent_enabled`). Not on openSUSE, which Wazuh publishes no repository for.
 
-| Threat | How Wazuh addresses it |
-|--------|----------------------|
-| **Post-compromise evidence** | Streams logs and FIM events off-host in real time — an attacker who compromises a host cannot destroy evidence by deleting local logs |
-| **Unauthorised file changes** | File Integrity Monitoring (FIM) detects modifications to system binaries, configs, SSH keys, and sudo rules within seconds (realtime inotify) |
-| **Lateral movement** | Authentication events (SSH, sudo, su, PAM failures) are correlated across all hosts — a credential stuffing run that hits 10 servers appears as a single pattern |
-| **Vulnerability exposure** | Syscollector inventories installed packages; the manager cross-references against a CVE database and alerts on vulnerable versions |
-| **Compliance** | Built-in rule sets for PCI DSS, GDPR, NIST 800-53, CIS — findings map to requirement IDs in the dashboard |
+## Concepts
 
-### How Wazuh compares to other roles in this playbook
+### One place to look, off the host
 
-| Tool | Layer | What it sees |
-|------|-------|-------------|
-| **fail2ban** (`roles/ids`) | Prevention | Auth log thresholds → ban IPs |
-| **CrowdSec** (`roles/crowdsec`) | Prevention | Multi-source heuristics → ban IPs |
-| **auditd** (`roles/auditd`) | Detection | Syscall-level audit trail (local) |
-| **Falco** (`roles/falco`) | Detection | eBPF runtime events inside containers |
-| **Wazuh agent** (this role) | Detection + Correlation | All of the above, forwarded to a SIEM for cross-host analysis and long-term retention |
+![What the Wazuh agent sends, and to whom](diagrams/agent.svg)
 
-Wazuh complements, not replaces, the other tools. Run all of them simultaneously.
+Each server already logs logins, sudo, package changes and audit events, and the other detection roles watch it in their own way. The agent forwards all of it to the **manager**, which runs Wazuh's rules across every server at once: ten servers each seeing two failed logins from one address is one attack, not twenty unrelated lines. Everything arrives at the manager within seconds, so an intruder who deletes the logs here has not deleted the evidence.
 
----
+### File integrity and inventory
 
-## Prerequisites
+The agent also checks system files: configuration in `/etc` and the programs in `/usr/bin`, `/usr/sbin` and `/boot`, every 12 hours, and the files that grant access (SSH, sudo, PAM) the moment they change. It sends a weekly **inventory** of installed packages, open ports and processes, which the manager compares with published vulnerabilities.
 
-- A running Wazuh manager — deploy the server stack from [docs/wazuh-server/](../../docs/wazuh-server/) on a host in the `[monitoring_server]` or `[log_server]` inventory group.
-- Network connectivity from each provisioned host to the manager on ports **1514/tcp** (agent communication) and **1515/tcp** (enrollment). Using a Tailscale or WireGuard IP is strongly recommended — traffic is encrypted end-to-end and the manager is never reachable from the public internet.
+### Trusting the manager
 
----
+An agent sends everything to whatever it believes is its manager. Before it receives the key that encrypts its events, it **enrolls**: it connects to the manager's enrollment service over TLS and presents a shared password. Before sending the password, the agent checks the manager's certificate against a copy you give it, and checks that the certificate names the address it connected to, as a browser does. So someone on the network path cannot pose as the manager, collect the password and receive the server's events. The manager in turn accepts only agents that know the password.
 
-## Enabling
+## How this project hardens it
 
-In `group_vars/all/features.yml`:
+### Security threats addressed
 
-```yaml
-wazuh_agent_enabled: true
-wazuh_manager_host: "100.x.x.x"   # Tailscale or WireGuard IP of your Wazuh server
-```
-
-Add the enrollment password to `vault/secrets.yml`:
-
-```bash
-ansible-vault edit vault/secrets.yml
-```
-
-```yaml
-vault_wazuh_agent_enrollment_password: "your-strong-random-password"
-```
-
-The same password must be set on the Wazuh manager — see [docs/wazuh-server/README.md](../../docs/wazuh-server/README.md#setup).
-
-Run the playbook:
-
-```bash
-ansible-playbook playbook.yml --tags wazuh_agent --ask-vault-pass
-```
-
----
-
-## Variables
-
-### features.yml
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `wazuh_agent_enabled` | `false` | Master toggle — enables this role |
-| `wazuh_manager_host` | `""` | **Required.** IP or hostname of the Wazuh manager. Tailscale/WireGuard IP strongly recommended |
-
-### advanced.yml
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `wazuh_manager_port` | `1514` | Agent-manager communication port (TCP) |
-| `wazuh_manager_enrollment_port` | `1515` | authd enrollment port (TCP) — must be reachable on first run |
-| `wazuh_agent_version` | `4.14.8` | Exact agent version to install and hold. **Must equal your Wazuh manager's version** — see [Package updates](#package-updates) |
-| `wazuh_agent_groups` | `[]` | Wazuh agent groups for policy classification. Groups are created on the manager and control which `shared/agent.conf` policies are pushed to this host. Example: `["linux", "web-server"]` |
-| `wazuh_fim_extra_dirs` | `[]` | Additional filesystem paths to monitor with FIM. Example: `["/opt/myapp", "/srv/data"]` |
-
-### vault/secrets.yml
-
-| Variable | Description |
-|----------|-------------|
-| `vault_wazuh_agent_enrollment_password` | Pre-shared password for agent auto-enrollment via authd. Must match the password set on the manager. Generate with: `openssl rand -base64 32` |
-
----
-
-## How enrollment works
-
-On first start after this role runs:
-
-1. The agent reads `wazuh_manager_host` and `authd.pass` from `/var/ossec/etc/`
-2. Connects to port **1515** on the manager (authd)
-3. Authenticates with the enrollment password
-4. Receives a unique **agent ID** and **shared secret key** (stored in `/var/ossec/etc/client.keys`)
-5. Connects to port **1514** and begins streaming events encrypted with the shared key
-
-Subsequent playbook runs are idempotent — an already-enrolled agent retains its ID and key. Re-enrollment only happens if `client.keys` is deleted or the agent is removed from the manager.
-
----
-
-## Verification
-
-```bash
-# Check agent status on the managed host
-sudo /var/ossec/bin/wazuh-control status
-
-# Check enrollment and connection state
-sudo /var/ossec/bin/agent_control -i 001   # replace 001 with this agent's ID
-
-# Tail the agent log
-sudo tail -f /var/ossec/logs/ossec.log
-
-# On the manager (via docs/wazuh-server/ stack):
-docker exec -it wazuh-manager /var/ossec/bin/agent_control -l   # list all agents
-docker exec -it wazuh-manager /var/ossec/bin/agent_control -i   # agent info
-```
-
-A healthy agent shows `Status: Active` in the manager's agent list.
-
----
-
-## Supported distributions
-
-| Distribution | Support |
+| Threat | Mitigation in the code |
 |---|---|
-| Debian 13 "Trixie" | Supported — official apt repository |
-| Ubuntu Server 26.04 LTS | Supported — official apt repository |
-| Rocky Linux 10 / AlmaLinux 10 | Supported — official dnf/yum repository |
-| openSUSE Leap 16.0 | **Not supported** — no official zypper repository. See `vars/Suse.yml` for details |
+| Evidence deleted on a compromised host | [the logs sent to the manager](templates/ossec.conf.j2#L158 "§doc wazuh.logs") as they are written |
+| A changed system file or new access rule | [file integrity monitoring](templates/ossec.conf.j2#L54 "§doc wazuh.fim"), [and on Kubernetes nodes the cluster's credentials](templates/ossec.conf.j2#L77 "§doc wazuh.fim-k8s") |
+| A known vulnerability in an installed package | [the inventory](templates/ossec.conf.j2#L139 "§doc wazuh.inventory"), matched by the manager |
+| Someone posing as the manager | [its certificate pinned](tasks/configure.yml#L13 "§doc wazuh.manager-cert"), and [required](tasks/main.yml#L53 "§doc wazuh.ca-required") |
+| A rogue agent enrolling | [the enrollment password](tasks/configure.yml#L72 "§doc wazuh.password"), which the manager [must require](../../docs/wazuh-server/README.md) |
+| The manager running commands on this server | [active response off](templates/ossec.conf.j2#L125 "§doc wazuh.active-response") |
+| An agent cut off by egress filtering | [its two ports opened to the manager](../firewall/tasks/egress.yml#L371 "§doc firewall.egress-wazuh") |
+| An agent newer than the manager going silent | [the agent pinned to the manager's version](tasks/install.yml#L207 "§doc wazuh.version") |
+| A tampered Wazuh package | [the signing key checked](tasks/install.yml#L98 "§doc wazuh.key") against [a pinned fingerprint](vars/Debian.yml#L17 "§doc wazuh.fingerprint") |
 
----
+### Security measures in detail
 
-## SELinux / AppArmor notes
+<details id="wazuh-hids-agent-enrollment">
+<summary><strong>Enrollment with a verified manager</strong></summary>
 
-**SELinux (RHEL/Rocky/AlmaLinux):** The Wazuh agent package ships with an SELinux policy module that is installed automatically. If you see AVC denials after installation, check:
+> **The agent enrolls only with a manager whose certificate matches `wazuh_manager_ca_cert`, and only with the password.**
+>
+> At its first start the agent connects to the manager's authd (port 1515) over TLS, checks the certificate against `/var/ossec/etc/manager-ca.pem` and that it names `wazuh_manager_host`, then sends the password from `authd.pass` and receives its ID and key (`client.keys`). Later starts reuse the key. The certificate the manager makes for itself names only its container's host name, so the manager needs one made for its address ([step 6](../../docs/wazuh-server/README.md)). The role stops before changing anything when the certificate is missing or does not name `wazuh_manager_host`; otherwise the agent would only log "Unable to verify server certificate" and retry forever.
+>
+> **Configurable:** `wazuh_manager_host`, `wazuh_manager_ca_cert`, `vault_wazuh_agent_enrollment_password`, `wazuh_agent_groups`. **In the code:** [the enrollment settings](templates/ossec.conf.j2#L7 "§doc wazuh.enrollment"), [the certificate](tasks/configure.yml#L13 "§doc wazuh.manager-cert"), [the password](tasks/configure.yml#L72 "§doc wazuh.password").
+
+</details>
+
+<details id="centralized-authentication-and-audit-log-forwarding">
+<summary><strong>Logs forwarded as they are written</strong></summary>
+
+> **Authentication, package, kernel, system and audit logs go to the manager.**
+>
+> The agent reads `auth.log` (`secure` on RHEL), the package manager's log, `kern.log`, `syslog` (`messages`) and `/var/log/audit/audit.log`, written by the logging and auditd roles, and sends each line to the manager encrypted with its key (port 1514).
+>
+> **In the code:** [the log sources](templates/ossec.conf.j2#L158 "§doc wazuh.logs").
+
+</details>
+
+<details id="wazuh-realtime-file-integrity-monitoring">
+<summary><strong>File integrity monitoring</strong></summary>
+
+> **System files are checked every 12 hours; SSH, sudo and PAM files are reported the moment they change.**
+>
+> Hashes of `/etc`, `/usr/bin`, `/usr/sbin`, `/bin`, `/sbin` and `/boot` are compared on each scan. `/etc/ssh`, `/etc/sudoers`, `/etc/sudoers.d` and `/etc/pam.d` are watched in real time, because a change there grants access. On Kubernetes nodes, the cluster's certificates and kubeconfigs, the kubelet's certificate and containerd's configuration are watched in real time too.
+>
+> **Configurable:** `wazuh_fim_extra_dirs`. **In the code:** [the scans](templates/ossec.conf.j2#L54 "§doc wazuh.fim"), [Kubernetes nodes](templates/ossec.conf.j2#L77 "§doc wazuh.fim-k8s").
+
+</details>
+
+<details id="inventory">
+<summary><strong>Software inventory</strong></summary>
+
+> **Weekly, and at each start: hardware, the operating system, packages, network, listening ports and processes.**
+>
+> The manager matches the packages against published vulnerabilities, across every server, alongside this project's own [CVE scan](../sbom_scan/README.md).
+>
+> **In the code:** [the inventory](templates/ossec.conf.j2#L139 "§doc wazuh.inventory").
+
+</details>
+
+<details id="active-response-disabled-by-default">
+<summary><strong>Active response off</strong></summary>
+
+> **The manager cannot make this agent block addresses or run commands.**
+>
+> A rule firing on a false positive, or a manager in the wrong hands, could otherwise lock out administrators or run commands as root on every server. Blocking is left to CrowdSec and fail2ban, which act on this server's own evidence.
+>
+> **In the code:** [active response](templates/ossec.conf.j2#L125 "§doc wazuh.active-response").
+
+</details>
+
+<details id="egress">
+<summary><strong>Through egress filtering</strong></summary>
+
+> **With `egress_filtering_enabled`, the firewall role opens TCP 1514 and 1515 to the manager.**
+>
+> Scoped to the manager when `wazuh_manager_host` is an IP address; a host name cannot be a firewall destination, so the ports are then open to any address.
+>
+> **In the code:** [the egress rules](../firewall/tasks/egress.yml#L371 "§doc firewall.egress-wazuh").
+
+</details>
+
+<details id="version-pinned">
+<summary><strong>The agent pinned to the manager's version</strong></summary>
+
+> **The agent is always installed at exactly `wazuh_agent_version`, and held.**
+>
+> Wazuh managers accept agents of their own version or older, never newer, so an agent that upgraded itself ahead of the manager would stop reporting. A weekly email says when a newer agent exists; upgrade the manager first ([Upgrading](#upgrading)).
+>
+> **Configurable:** `wazuh_agent_version`. **In the code:** [the pin](tasks/install.yml#L207 "§doc wazuh.version").
+
+</details>
+
+<details id="repository-signing-key-verification">
+<summary><strong>Repository signing key verification</strong></summary>
+
+> **The play stops before installing the agent if the downloaded signing key does not match the pinned fingerprint.**
+>
+> Whoever could swap the key during download could push packages that install as root. The role checks the key's fingerprint against the one pinned in `vars/`, and only then installs it and adds the repository. If the key is rotated, the play stops with `SECURITY CHECK FAILED`: confirm the new fingerprint with Wazuh (never from the error), then update `wazuh_agent_wazuh_gpg_fingerprints`.
+>
+> **In the code:** [the check](tasks/install.yml#L98 "§doc wazuh.key"), [the pin](vars/Debian.yml#L17 "§doc wazuh.fingerprint"), [RHEL](vars/RedHat.yml#L18 "§doc wazuh.fingerprint-rpm").
+
+</details>
+
+## On your runtime
+
+The agent watches the server itself, so it works the same with Podman, Docker or Kubernetes. On Kubernetes nodes it also watches the cluster's credential files.
+
+## Check it yourself
+
+1. **The agent runs and has its key** (on the server):
+
+   ```bash
+   systemctl is-active wazuh-agent
+   sudo grep -c . /var/ossec/etc/client.keys
+   ```
+
+   `active`, and `1`.
+
+2. **It enrolled with the verified manager:**
+
+   ```bash
+   sudo grep -E "manager's certificate|server certificate|Connected to the server" /var/ossec/logs/ossec.log | tail -5
+   ```
+
+   `Verifying manager's certificate`, then `Connected to the server`. `Unable to verify server certificate` means the manager presented another certificate, or one that does not name `wazuh_manager_host`.
+
+3. **The manager sees it** (on the manager):
+
+   ```bash
+   docker exec wazuh-manager /var/ossec/bin/agent_control -l
+   ```
+
+   This server's name with `Active`.
+
+4. **With egress filtering, its two ports are open to the manager:**
+
+   ```bash
+   sudo ufw show added | grep 'Wazuh agent'
+   ```
+
+## Running it
+
+### Enabling
+
+1. Deploy the manager ([docs/wazuh-server](../../docs/wazuh-server/README.md)), including requiring the enrollment password.
+2. Set `wazuh_agent_enabled: true`, `wazuh_manager_host` (a Tailscale or WireGuard address keeps the manager off the internet) and `wazuh_manager_ca_cert` ([features.yml](../../group_vars/all/features.yml#L628 "§doc wazuh.enable-setting")).
+3. Add `vault_wazuh_agent_enrollment_password` to `vault/secrets.yml` ([example](../../vault/secrets.yml.example)), the same as on the manager.
+4. Run the playbook with `--tags wazuh_agent`.
+
+### Upgrading
+
+Manager first: upgrade it, then set `wazuh_agent_version` ([advanced.yml](../../group_vars/all/advanced.yml#L1267 "§doc wazuh.settings")) to its new version and run with `--tags wazuh_agent`; the role releases the hold, upgrades and holds again. If an agent is already newer than the pin, the play stops rather than downgrade it.
+
+### When the manager's certificate or address changes
+
+The manager keeps `sslmanager.cert` in its `wazuh-manager-etc` volume, valid for ten years. Agents that are already enrolled keep working when it changes (they use their key), but no new agent enrolls until `wazuh_manager_ca_cert` holds the new one. A new manager address needs a new certificate that names it ([step 6](../../docs/wazuh-server/README.md)).
+
+### Removing the agent
+
+`wazuh_agent_enabled: false` skips the role but does not uninstall the agent:
 
 ```bash
-ausearch -m avc -ts recent | grep wazuh
+sudo systemctl disable --now wazuh-agent
+sudo apt remove wazuh-agent        # dnf remove wazuh-agent on RHEL
+docker exec wazuh-manager /var/ossec/bin/manage_agents -r <agent-id>   # on the manager
 ```
 
-The most common cause is a non-standard audit log path. File a note in `host_vars/<hostname>.yml` and override `wazuh_agent_wazuh_auth_log` / `wazuh_agent_wazuh_package_log` if needed.
+## Where it lives in the code
 
-**AppArmor (Debian/Ubuntu):** No AppArmor profile is shipped by the Wazuh agent package — it runs unconfined by default. This is consistent with the posture of other tools in this playbook (fail2ban, CrowdSec) that require broad read access to system logs and `/proc`.
+- **Settings you change:** [on or off, the manager, its certificate](../../group_vars/all/features.yml#L628 "§doc wazuh.enable-setting") (`features.yml`); [ports, version, groups, extra directories](../../group_vars/all/advanced.yml#L1267 "§doc wazuh.settings") (`advanced.yml`); `vault_wazuh_agent_enrollment_password` (`vault/secrets.yml`).
+- **Installation:** [what the role sets up](tasks/main.yml#L2 "§doc wazuh.overview") · [the certificate required](tasks/main.yml#L53 "§doc wazuh.ca-required") · [the key check](tasks/install.yml#L98 "§doc wazuh.key") · [the pin](vars/Debian.yml#L17 "§doc wazuh.fingerprint") · [RHEL](vars/RedHat.yml#L18 "§doc wazuh.fingerprint-rpm") · [the version pin](tasks/install.yml#L207 "§doc wazuh.version")
+- **Configuration:** [the manager's certificate](tasks/configure.yml#L13 "§doc wazuh.manager-cert") · [the password](tasks/configure.yml#L72 "§doc wazuh.password") · `templates/ossec.conf.j2`: [enrollment](templates/ossec.conf.j2#L7 "§doc wazuh.enrollment") · [file integrity](templates/ossec.conf.j2#L54 "§doc wazuh.fim") · [Kubernetes nodes](templates/ossec.conf.j2#L77 "§doc wazuh.fim-k8s") · [active response](templates/ossec.conf.j2#L125 "§doc wazuh.active-response") · [inventory](templates/ossec.conf.j2#L139 "§doc wazuh.inventory") · [log sources](templates/ossec.conf.j2#L158 "§doc wazuh.logs")
+- **Firewall:** [the egress rules](../firewall/tasks/egress.yml#L371 "§doc firewall.egress-wazuh")
+- **Tests:** the [wazuh_agent scenario](../../molecule/README.md#moleculewazuh_agent--enrollment-with-a-real-manager-firewall--wazuh_agent-roles) enrolls two agents with a real manager through egress filtering, and checks the refusals.
 
----
+## Trade-offs
 
-## Removal
+- **A second system to run.** The manager, its indexer and dashboard need their own server with several gigabytes of memory.
+- **Overlap with other roles:** file integrity also comes from AIDE ([security_scanning](../security_scanning/README.md)) and Samhain ([ids](../ids/README.md)), and the CVE match from [sbom_scan](../sbom_scan/README.md). Wazuh adds the cross-server view and the off-host copy.
+- **The manager sees everything** this server logs; protect it like the most sensitive server you have.
+- **A host-name manager address opens the two ports to any destination** under egress filtering; use an IP address.
+- **The manager's certificate must name the address agents use**, and replacing it (or recreating its volume) stops new agents from enrolling until `wazuh_manager_ca_cert` is updated.
 
-```bash
-# Disable and remove the agent
-ansible-playbook playbook.yml --tags wazuh_agent -e wazuh_agent_enabled=false
+## Going further
 
-# Or manually on the host:
-sudo systemctl stop wazuh-agent && sudo apt remove wazuh-agent  # Debian
-sudo systemctl stop wazuh-agent && sudo dnf remove wazuh-agent  # RHEL
-
-# Remove the agent from the manager:
-docker exec -it wazuh-manager /var/ossec/bin/manage_agents -r <agent-id>
-```
-
-## Package updates
-
-The agent comes from Wazuh's own repository, which the distro's automatic security updates never touch. Unlike the other vendor packages it is **always pinned** to `wazuh_agent_version` , whatever `vendor_packages_update_policy` says: Wazuh supports agents at the same version as the manager or older, never newer, so an agent that upgraded itself ahead of the manager could stop reporting and silently blind your SIEM. The role installs exactly `wazuh_agent_version` , holds it (`apt-mark hold` / `dnf versionlock`), and registers it in `/etc/vendor-packages.d/pinned-always/wazuh_agent.list` . The base role's [vendor package update mechanism](../base/README.md#vendor-package-updates) never upgrades that list, but its weekly check emails you when a newer agent is available.
-
-To upgrade, always go manager-first:
-
-1. Upgrade the Wazuh manager (see [docs/wazuh-server/](../../docs/wazuh-server/README.md)).
-2. Set `wazuh_agent_version` in `group_vars/all/advanced.yml` to the manager's new version.
-3. Run `ansible-playbook playbook.yml --tags wazuh_agent --ask-vault-pass` . The role releases the hold, upgrades, and holds again.
-
-If an agent is already newer than `wazuh_agent_version` (for example it was installed before this pin existed), the play stops rather than downgrading it. Set `wazuh_agent_version` to your manager's actual version; if the manager is older than the installed agent, upgrade the manager first.
-
-## Security measures in detail
-
-### Repository signing key verification
-
-**Pins the fingerprint of Wazuh's package signing key and stops the play if the downloaded key does not match.**
-
-Every package from the Wazuh repository is trusted because it is signed with Wazuh's GPG key. Downloading that key and trusting whatever arrives ("trust on first download") means anyone who can tamper with the download (a compromised web server or CDN, a DNS hijack, a TLS-intercepting proxy) could substitute their own key and push malicious packages that install as root. This role downloads the key to `/var/cache/repo-signing-keys/wazuh.asc` , checks that its primary-key fingerprint(s) exactly match `wazuh_agent_wazuh_gpg_fingerprints` in `vars/<Family>.yml` , and only then installs it (the apt keyring at `/usr/share/keyrings/wazuh-archive-keyring.gpg` , or `/etc/pki/rpm-gpg/RPM-GPG-KEY-wazuh` plus the RPM database on RHEL) and adds the repository. The match is exact, so a key file with an extra key appended also fails. RHEL repositories point `gpgkey=` at the verified local file rather than a URL, so dnf never imports a key straight from the network.
-
-| Family | Pinned fingerprint | Key | Corroborated by |
-|---|---|---|---|
-| Debian / Ubuntu, RHEL / Rocky / Alma | `0DCF CA55 47B1 9D2A 6099 5060 96B3 EE5F 2911 1145` | Wazuh.com (Wazuh Signing Key), expires 2027-05-15 | not published by Wazuh; computed from the download on 2026-10-04 |
-
-The Wazuh key expires on 2027-05-15. When Wazuh extends the expiry, the fingerprint stays the same and the role simply installs the refreshed key; only a brand-new key requires updating the pinned value.
-
-**If the vendor rotates its key,** the play stops with a `SECURITY CHECK FAILED` message before anything is installed. Do not copy the new fingerprint from the error message, since that is exactly what an attacker would want. Inspect the downloaded key with `gpg --show-keys /var/cache/repo-signing-keys/wazuh.asc` , confirm the fingerprint against an official Wazuh source (the [Wazuh agent install docs 🡽](https://documentation.wazuh.com/current/installation-guide/wazuh-agent/index.html) or Wazuh support) , then update `wazuh_agent_wazuh_gpg_fingerprints` in each affected `vars/<Family>.yml` file.
-
-### Wazuh HIDS agent enrollment
-
-**Connects each host to a central Wazuh manager for cross-host security event correlation and centralized log retention.**
-
-Wazuh is an open-source host-based intrusion detection system (HIDS) and SIEM agent. Each managed host runs a lightweight agent that enrolls with the manager automatically on first start using a pre-shared enrollment password. The manager correlates events across all connected hosts — detecting lateral movement patterns (a brute-force attempt against host A followed by a successful login to host B from the same IP) that per-host tools miss.
-
-[Read more 🡽](https://documentation.wazuh.com/)
-
-### Wazuh realtime file integrity monitoring
-
-**Watches high-value directories with inotify for instant alerts on changes, without waiting for the next scheduled scan.**
-
-The Wazuh agent's FIM module watches `/etc/ssh`, `/etc/sudoers.d`, `/etc/pam.d`, and `/etc/sudoers` with realtime inotify monitoring — any write to these paths fires an alert to the manager within seconds, independent of the 12-hour full scan cycle. On Kubernetes nodes, `/etc/kubernetes/`, `/var/lib/kubelet/pki/`, and `/etc/containerd/` are added as realtime targets because certificate or kubeconfig changes are cluster-level security events that demand immediate attention.
-
-[Read more 🡽](https://documentation.wazuh.com/)
-
-### Centralized authentication and audit log forwarding
-
-**Streams SSH, sudo, PAM, and auditd events to the Wazuh manager for long-term retention and compliance reporting.**
-
-Local logs can be deleted by an attacker with root access. Wazuh forwards authentication events, sudo logs, PAM events, and auditd records to the central manager in real time. The manager stores them independently of the source host — even a fully-compromised and wiped host leaves its security events in the manager's database. This satisfies the "log integrity" requirement of PCI-DSS 10.5 and similar frameworks.
-
-[Read more 🡽](https://documentation.wazuh.com/)
-
-### Active response disabled by default
-
-**Automated remediation is off to prevent false positives from locking out administrators.**
-
-Wazuh's active response feature can automatically block IPs, kill processes, or run scripts in response to detected threats. This is disabled by default because a misconfigured rule or a false positive during a legitimate maintenance window can lock administrators out of their own servers. CrowdSec and fail2ban (always-on roles) handle automated blocking. Active response can be enabled selectively once you have tuned the Wazuh ruleset for your environment.
-
-[Read more 🡽](https://documentation.wazuh.com/)
+- [Wazuh documentation 🡽](https://documentation.wazuh.com/): rules, file integrity and vulnerability detection.
+- [Agent enrollment 🡽](https://documentation.wazuh.com/current/user-manual/agent/agent-enrollment/index.html): the options behind the certificate and password checks.
+- [docs/wazuh-server](../../docs/wazuh-server/README.md): the manager this role enrolls with.
