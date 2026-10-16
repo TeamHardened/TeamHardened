@@ -10,6 +10,7 @@
 # this key with `gpg --dearmor` before writing to sbom_scan_trivy_gpg_path.
 sbom_scan_trivy_gpg_url: https://aquasecurity.github.io/trivy-repo/deb/public.key
 
+# §doc sbom.fingerprint — The pinned key
 # Expected fingerprint of the PRIMARY key in the file at sbom_scan_trivy_gpg_url.
 # The play fails before the repository is added if the downloaded key does
 # not match exactly (see "Repository signing key verification" in the role

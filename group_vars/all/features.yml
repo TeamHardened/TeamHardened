@@ -448,6 +448,7 @@ webhook_targets: []
 #   type: generic
 #   alert_level: all
 
+# §doc sbom.enable-setting — CVE scanning on or off
 # -----------------------------------------------------------------------------
 # SBOM scanning and CVE alerting
 #

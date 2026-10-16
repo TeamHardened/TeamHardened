@@ -453,3 +453,50 @@
           - "'warnings: 0' in notify.stdout"
           - "'subject=\"Service FAILED: second on ' ~ inventory_hostname ~ '.molecule.test\"' in notify.stdout"
         fail_msg: "{{ notify.stdout }}"
+
+- name: Verify — CVE scanning of the projects' images (sbom_scan role)
+  hosts: all
+  become: true
+  tasks:
+    # The images live in each project account's private store; the scan
+    # exports them through the account and scans them as root.
+    - name: Run the CVE scan (alerts printed, not raised)
+      ansible.builtin.command: /usr/local/sbin/cve-scan.sh digest
+      environment:
+        HOST_ALERT_DRY_RUN: "1"
+      register: cve_scan
+      changed_when: false
+
+    - name: List the running project containers and the SBOMs written
+      ansible.builtin.shell: |
+        for a in $(getent passwd | awk -F: '/^ct-/ && $1 != "ct-pull" && $1 !~ /^ct-build-/ {print $1}'); do
+          p=${a#ct-}
+          runuser -u "$a" -- env -i HOME="$(getent passwd "$a" | cut -d: -f6)" \
+            XDG_RUNTIME_DIR="/run/user/$(id -u "$a")" PATH=/usr/bin:/bin \
+            podman ps --format "{{ '{{' }}.Names{{ '}}' }}" 2>/dev/null | sed "s|^|$p __ |"
+        done | tr -d ' ' | tr '/:.@' '_' | sort
+        echo ---
+        ls /var/lib/sbom/images/ | sed -n 's/\.cdx\.json$//p' | sort
+        echo ---
+        sort /var/lib/sbom/images/projects.map
+      register: sboms
+      changed_when: false
+
+    - name: Assert every running project container was scanned and mapped to its project
+      vars:
+        _parts: "{{ sboms.stdout.split('---') }}"
+        _running: "{{ _parts[0].split() }}"
+        _scanned: "{{ _parts[1].split() }}"
+        _map: "{{ _parts[2].strip().split('\n') }}"
+      ansible.builtin.assert:
+        that:
+          - _running | length > 0
+          - _running | difference(_scanned) | length == 0
+          - _map | map('split', '\t') | map('first') | list | sort == _scanned | sort
+          - _map | select('match', '^webtest__') | map('regex_search', '\twebtest$') | select | list | length == _scanned | select('match', '^webtest__') | list | length
+        fail_msg: >-
+          Every running container of every project must have an SBOM named
+          <project>__<container> and a projects.map entry naming its project.
+          Running: {{ _running }}; scanned: {{ _scanned }}; map: {{ _map }}.
+          Scan output: {{ cve_scan.stdout_lines[-15:] }}
+

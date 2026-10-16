@@ -366,6 +366,7 @@ kube_bench_scan_dom: 15 # kube-bench: monthly on the 15th
 kube_bench_scan_hour: 5
 kube_bench_scan_minute: 30
 
+# §doc sbom.settings — SBOM scan settings
 # =============================================================================
 # SBOM scanning — tuning
 # (only active when sbom_scan_enabled: true in features.yml)

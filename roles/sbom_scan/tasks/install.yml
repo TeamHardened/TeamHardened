@@ -1,4 +1,5 @@
 ---
+# §doc sbom.install — Installing Trivy, auto or pinned
 # =============================================================================
 # tasks/install.yml — Add the Trivy repository and install the trivy package
 #
@@ -58,6 +59,7 @@
 # on openSUSE, whose distro package is signed by the already-trusted openSUSE
 # key — sbom_scan_trivy_from_vendor_repo: false)
 #
+# §doc sbom.key — The repository key, checked against a pinned fingerprint
 # THREAT: every package from the Trivy repository is trusted because it is
 # signed by Aqua Security's GPG key. Downloading "whatever key is at the URL"
 # and trusting it means an attacker who can tamper with that download
@@ -252,6 +254,7 @@
   # openSUSE's trivy package is patched by the base role's
   # zypper-security-update timer like any other distro package.
 
+# §doc sbom.opensuse — openSUSE's own Trivy
 - name: Install trivy from the distribution (openSUSE Leap)
   community.general.zypper:
     name: "{{ sbom_scan_trivy_package }}"

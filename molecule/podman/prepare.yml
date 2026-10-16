@@ -33,6 +33,14 @@
     # Test-only: systemd makes / a shared mount at boot on a real host. A
     # container's / is private, and rootless Podman then warns and cannot
     # propagate its mounts.
+    # The base role installs it on a real host (vendor package holds use dnf
+    # versionlock; the sbom_scan role registers Trivy with them).
+    - name: Install the dnf versionlock plugin (Rocky)
+      ansible.builtin.dnf:
+        name: python3-dnf-plugin-versionlock
+        state: present
+      when: ansible_facts.os_family == 'RedHat'
+
     - name: Make / a shared mount (test container only)
       ansible.builtin.command: mount --make-rshared /
       changed_when: false

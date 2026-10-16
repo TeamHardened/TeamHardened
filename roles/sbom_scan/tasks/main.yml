@@ -1,5 +1,6 @@
 ---
 # =============================================================================
+# §doc sbom.overview — What the role sets up
 # Role: sbom_scan — software bill of materials generation and CVE alerting
 #
 # Installs trivy on each managed host, generates a CycloneDX SBOM from all

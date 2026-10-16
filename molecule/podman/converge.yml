@@ -14,7 +14,8 @@
 #   ufw_allowed_ports — the hosts serve tcp/4443 and tcp/4444 to each other
 #       (the "internet" for the egress tests)
 # The base role's alert helper (host-alert) is installed first, as in the
-# playbook; the project notifiers raise their alerts with it.
+# playbook; the project notifiers raise their alerts with it. The sbom_scan
+# role runs last, to check it scans the projects' images.
 # =============================================================================
 
 - name: Converge — users, firewall and podman roles
@@ -133,3 +134,10 @@
       vars: *test_vars
     - role: podman
       vars: *test_vars
+    # CVE scanning of the projects' images (sbom_scan role; it runs after
+    # the podman role in the playbook too). Verify checks one scan run.
+    - role: sbom_scan
+      vars:
+        <<: *test_vars
+        sbom_scan_enabled: true
+        sbom_scan_images_enabled: true
