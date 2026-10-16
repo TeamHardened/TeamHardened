@@ -59,6 +59,7 @@ crowdsec_packages:
 
 crowdsec_service: crowdsec
 crowdsec_bouncer_service: crowdsec-firewall-bouncer
+crowdsec_bouncer_config: /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml
 
 # Auth log path watched by the crowdsecurity/sshd collection.
 crowdsec_auth_log: /var/log/auth.log

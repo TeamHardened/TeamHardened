@@ -33,17 +33,37 @@ filenames:
 labels:
   type: syslog
 
-{% if bunkerweb_enabled | bool %}
+{% if bunkerweb_enabled | bool and container_mode != 'kubernetes' %}
 ---
-# BunkerWeb / nginx access log
-# When BunkerWeb WAF is enabled, its nginx process writes access logs that
-# include HTTP status codes, request paths, and User-Agent strings. The
-# crowdsecurity/nginx and crowdsecurity/http-cve collections detect:
-#   - Credential-stuffing attacks on login endpoints
-#   - Path traversal and directory-listing probes
-#   - CVE exploitation attempts (Log4Shell, Spring4Shell, etc.)
-filenames:
-  - /var/log/nginx/access.log
+# BunkerWeb's access and error log
+# BunkerWeb logs each request with the site's host name and a request ID in
+# front of nginx's usual fields, a format crowdsecurity/nginx cannot parse.
+# The bunkerity/bunkerweb collection (from BunkerWeb's makers) parses it and
+# brings the nginx and HTTP scenarios: login brute force, path traversal and
+# directory probes, vulnerability scanners and bad crawlers; http-cve adds
+# exploit attempts for known CVEs (Log4Shell, Spring4Shell, ...). Its parser
+# takes lines whose program starts with "bunkerweb".
+# BunkerWeb writes no log file on the host: it logs to its container's output.
+{%   if container_runtime == 'podman' %}
+# On a Podman host the WAF runs rootless as {{ crowdsec_waf_account }}, and Podman
+# sends its output to the journal under the container's name. The UID match is
+# what makes the lines trustworthy: journald sets _UID itself, while any
+# project account could name one of its own containers "bunkerweb-bunkerweb-1"
+# and write lines that would get any address banned.
+source: journalctl
+journalctl_filter:
+  - CONTAINER_NAME=bunkerweb-bunkerweb-1
+  - _UID={{ crowdsec_waf_uid }}
 labels:
-  type: nginx
+  type: syslog
+{%   else %}
+# On a Docker host CrowdSec reads the container's output from Docker (only
+# root and members of the docker group can create containers there). The
+# label becomes the program name the parser looks for.
+source: docker
+container_name:
+  - bunkerweb-bunkerweb-1
+labels:
+  type: bunkerweb
+{%   endif %}
 {% endif %}

@@ -500,3 +500,130 @@
           Running: {{ _running }}; scanned: {{ _scanned }}; map: {{ _map }}.
           Scan output: {{ cve_scan.stdout_lines[-15:] }}
 
+
+- name: Verify — CrowdSec reads the WAF's log and bans (crowdsec role)
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    # Lines CrowdSec has read from the WAF's journal source so far.
+    waf_reads: >-
+      cscli metrics show acquisition -o json | python3 -c 'import json, sys;
+      a = json.load(sys.stdin)["acquisition"];
+      print(sum(v.get("reads", 0) for k, v in a.items() if "bunkerweb" in k))'
+  tasks:
+    # Fresh documentation addresses on every run: CrowdSec ignores an address
+    # for a few minutes after a scenario fired for it ("blackhole").
+    - name: Pick this run's test address
+      ansible.builtin.set_fact:
+        waf_ip: "203.0.113.{{ 254 | random(start=1) }}"
+
+    - name: List CrowdSec's listening sockets
+      ansible.builtin.command: ss -ltnpH
+      register: listeners
+      changed_when: false
+
+    - name: Assert the local API is on its own loopback port, not BunkerWeb's 8080
+      ansible.builtin.assert:
+        that:
+          - listeners.stdout_lines | select('search', '127\.0\.0\.1:6070 .*"crowdsec"') | list | length == 1
+          - listeners.stdout_lines | select('search', ':8080 .*"crowdsec"') | list | length == 0
+        fail_msg: "{{ listeners.stdout_lines }}"
+
+    - name: Ban a test address
+      ansible.builtin.command: cscli decisions add --ip 198.51.100.7 --duration 5m --reason molecule
+      changed_when: true
+
+    # The bouncer pulls new decisions every 10 seconds.
+    - name: Wait for the bouncer to put the address in its firewall set
+      ansible.builtin.command: ipset test crowdsec-blacklists-0 198.51.100.7
+      register: banned
+      until: banned.rc == 0
+      retries: 10
+      delay: 3
+      changed_when: false
+
+    - name: Lift the test ban
+      ansible.builtin.command: cscli decisions delete --ip 198.51.100.7
+      changed_when: true
+
+    - name: Count the WAF lines read before a request
+      ansible.builtin.shell: "{{ waf_reads }}"
+      register: reads_before
+      changed_when: false
+
+    - name: Send a request through the WAF
+      ansible.builtin.uri:
+        url: https://127.0.0.1/crowdsec-probe
+        headers:
+          Host: webtest.molecule.test
+        validate_certs: false
+        status_code: [200, 404]
+
+    - name: Wait for CrowdSec to read the request's log line
+      ansible.builtin.shell: "{{ waf_reads }}"
+      register: reads_after
+      until: reads_after.stdout | int > reads_before.stdout | int
+      retries: 10
+      delay: 2
+      changed_when: false
+
+    - name: Read the BunkerWeb parser's counters
+      ansible.builtin.shell: >-
+        cscli metrics show parsers -o json | python3 -c 'import json, sys;
+        print(json.load(sys.stdin)["parsers"]["bunkerity/bunkerweb-logs"].get("parsed", 0))'
+      register: parsed
+      changed_when: false
+
+    - name: Assert BunkerWeb's lines are parsed
+      ansible.builtin.assert:
+        that: parsed.stdout | int > 0
+        fail_msg: CrowdSec reads the WAF's lines but the bunkerity/bunkerweb-logs parser parses none.
+
+    # Any local user can write a journal entry with any CONTAINER_NAME; only
+    # the _UID that journald sets itself tells the WAF's lines apart. The same
+    # burst of probes for sensitive files, from two documentation addresses:
+    # written as the WAF's account it must be banned (detection works end to
+    # end), written as nobody it must be ignored.
+    - name: Write a burst of WAF probe lines as the WAF and as another user
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          burst() {  # $1 = UID to write as, $2 = client address
+            now=$(date -u +'%d/%b/%Y:%H:%M:%S +0000')
+            for p in .env .git/config wp-config.php.bak backup.sql .aws/credentials \
+                     admin.php phpinfo.php config.json .htpasswd server-status db.sql test.php; do
+              printf '%s\n' CONTAINER_NAME=bunkerweb-bunkerweb-1 SYSLOG_IDENTIFIER=bunkerweb-bunkerweb-1 \
+                "MESSAGE=webtest.molecule.test $2 - r$RANDOM - [$now] \"GET /$p HTTP/1.1\" 404 10 \"-\" \"Mozilla/5.0\"" |
+                setpriv --reuid="$1" --regid="$1" --clear-groups logger --journald
+            done
+          }
+          waf=$(python3 -c 'import json; print(json.load(open("/etc/podman-host/projects.json"))["projects"]["bunkerweb"]["account"])')
+          burst "$(id -u "$waf")" {{ waf_ip }}
+          burst 65534 198.51.100.{{ waf_ip.split(".")[-1] }}
+      changed_when: true
+
+    - name: Wait for the WAF's burst to be banned
+      ansible.builtin.command: cscli decisions list --ip {{ waf_ip }} -o json
+      register: waf_ban
+      until: waf_ban.stdout | from_json | default([], true) | length > 0
+      retries: 10
+      delay: 2
+      changed_when: false
+
+    - name: Read the decisions for the forged burst
+      ansible.builtin.command: cscli decisions list --ip 198.51.100.{{ waf_ip.split(".")[-1] }} -o json
+      register: forged_ban
+      changed_when: false
+
+    - name: Lift the burst's ban
+      ansible.builtin.command: cscli decisions delete --ip {{ waf_ip }}
+      changed_when: true
+
+    - name: Assert only the WAF's own lines led to a ban
+      ansible.builtin.assert:
+        that: forged_ban.stdout | from_json | default([], true) | length == 0
+        fail_msg: >-
+          CrowdSec banned an address from lines another user wrote under the
+          WAF's container name: {{ forged_ban.stdout }}

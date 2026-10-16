@@ -465,6 +465,12 @@ samhain_digest_interval_minutes: 15
 # decision immediately. This only affects how quickly the notification fires.
 crowdsec_digest_interval_minutes: 60
 
+# Loopback port of CrowdSec's local API, which its firewall bouncer and cscli
+# talk to. Not CrowdSec's usual 8080: on a Podman host BunkerWeb listens on
+# 8080/8443, and web projects often publish 80xx ports. Pick another free port
+# if something on this host already listens on 127.0.0.1:6070.
+crowdsec_lapi_port: 6070
+
 # Additional CrowdSec collections to install beyond the defaults.
 # Find collections at: https://hub.crowdsec.net/
 # Example: ["crowdsecurity/postfix", "crowdsecurity/vsftpd"]

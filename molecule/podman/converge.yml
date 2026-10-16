@@ -141,3 +141,9 @@
         <<: *test_vars
         sbom_scan_enabled: true
         sbom_scan_images_enabled: true
+    # CrowdSec reads the WAF's access log from the journal (crowdsec role;
+    # verify checks that it parses BunkerWeb's lines).
+    - role: crowdsec
+      vars:
+        <<: *test_vars
+        crowdsec_enabled: true

@@ -312,3 +312,60 @@
           - "'ui-listen: 127.0.0.1:7000 ' in waf_db.stdout"           # loopback only
         fail_msg: "{{ waf_db.stdout }}"
       when: inventory_hostname == 'docker-debian13'
+
+- name: Verify — CrowdSec bans from the WAF's output (crowdsec role)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    # Fresh documentation address on every run: CrowdSec ignores an address
+    # for a few minutes after a scenario fired for it ("blackhole").
+    - name: Pick this run's test address
+      ansible.builtin.set_fact:
+        waf_ip: "203.0.113.{{ 254 | random(start=1) }}"
+
+    - name: List CrowdSec's listening sockets
+      ansible.builtin.command: ss -ltnpH
+      register: listeners
+      changed_when: false
+
+    - name: Assert the local API is on its own loopback port
+      ansible.builtin.assert:
+        that: listeners.stdout_lines | select('search', '127\.0\.0\.1:6070 .*"crowdsec"') | list | length == 1
+        fail_msg: "{{ listeners.stdout_lines }}"
+
+    # The lines go to the WAF container's own output, which is what Docker
+    # hands CrowdSec: a burst of probes for sensitive files.
+    - name: Write a burst of probe lines to the WAF container's output
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          now=$(date -u +'%d/%b/%Y:%H:%M:%S +0000')
+          for p in .env .git/config wp-config.php.bak backup.sql .aws/credentials \
+                   admin.php phpinfo.php config.json .htpasswd server-status db.sql test.php; do
+            line="webtest.molecule.test {{ waf_ip }} - r$RANDOM - [$now] \"GET /$p HTTP/1.1\" 404 10 \"-\" \"Mozilla/5.0\""
+            docker exec bunkerweb-bunkerweb-1 sh -c 'printf "%s\n" "$1" > /proc/1/fd/1' _ "$line"
+          done
+      changed_when: true
+
+    - name: Wait for the burst to be banned
+      ansible.builtin.command: cscli decisions list --ip {{ waf_ip }} -o json
+      register: waf_ban
+      until: waf_ban.stdout | from_json | default([], true) | length > 0
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    # The bouncer pulls new decisions every 10 seconds.
+    - name: Wait for the bouncer to put the address in its firewall set
+      ansible.builtin.command: ipset test crowdsec-blacklists-0 {{ waf_ip }}
+      register: banned
+      until: banned.rc == 0
+      retries: 10
+      delay: 3
+      changed_when: false
+
+    - name: Lift the ban
+      ansible.builtin.command: cscli decisions delete --ip {{ waf_ip }}
+      changed_when: true

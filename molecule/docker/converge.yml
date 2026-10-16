@@ -87,6 +87,13 @@
       vars: *test_vars
     - role: docker
       vars: *test_vars
+    # Before bunkerweb, as in playbook.yml: CrowdSec waits for the WAF's
+    # container and then reads its output from Docker (verify checks it bans
+    # from those lines).
+    - role: crowdsec
+      vars:
+        <<: *test_vars
+        crowdsec_enabled: true
     - role: bunkerweb
       vars: *test_vars
 

@@ -3,9 +3,32 @@
 # tasks/configure.yml — Configure CrowdSec acquisition and collections
 # =============================================================================
 
-# Deploy the acquisition config that tells CrowdSec which log files to watch
-# and which detection collections to apply. Restart is triggered on change
-# so new sources are picked up immediately.
+# On a Podman host the WAF's lines are read from the journal and trusted only
+# from the WAF's own account (acquis.yaml.j2), whose UID the podman role
+# recorded with the project in projects.json.
+- name: Read the Podman projects' accounts (BunkerWeb on Podman)
+  ansible.builtin.slurp:
+    src: /etc/podman-host/projects.json
+  register: _crowdsec_podman_projects
+  when: &crowdsec_waf_on_podman
+    - bunkerweb_enabled | bool
+    - container_mode != 'kubernetes'
+    - container_runtime == 'podman'
+
+- name: Note the WAF's account (BunkerWeb on Podman)
+  ansible.builtin.set_fact:
+    crowdsec_waf_account: "{{ (_crowdsec_podman_projects.content | b64decode | from_json).projects.bunkerweb.account }}"
+  when: *crowdsec_waf_on_podman
+
+- name: Look up the WAF account's UID (BunkerWeb on Podman)
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ crowdsec_waf_account }}"
+  when: *crowdsec_waf_on_podman
+
+# Deploy the acquisition config that tells CrowdSec which logs to watch and
+# which parsers apply to each. Restart is triggered on change so new sources
+# are picked up immediately.
 - name: Deploy CrowdSec acquisition configuration
   ansible.builtin.template:
     src: acquis.yaml.j2
@@ -13,77 +36,38 @@
     owner: root
     group: root
     mode: "0640"
+  vars:
+    crowdsec_waf_uid: "{{ ansible_facts.getent_passwd[crowdsec_waf_account][1]
+                          if crowdsec_waf_account is defined else '' }}"
   notify: Restart crowdsec
 
 # =============================================================================
-# Install CrowdSec scenario collections
+# Install CrowdSec collections
 #
-# Collections bundle scenarios (detection rules) and parsers together. `cscli
-# collections install` is idempotent — it exits 0 with no changes when the
-# collection is already present and up to date. We capture stderr to detect
-# real errors while ignoring "already installed" output.
+# Collections bundle parsers (which read log lines) and scenarios (which
+# decide what is an attack) from the CrowdSec Hub. Always installed:
+#   crowdsecurity/linux     syslog parsing and the base Linux scenarios
+#   crowdsecurity/sshd      SSH brute force, slow and distributed scans
+#   crowdsecurity/iptables  port scans, from UFW's [UFW BLOCK] kernel lines
+# With BunkerWeb (Docker or Podman):
+#   bunkerity/bunkerweb     BunkerWeb's log format, plus crowdsecurity/nginx's
+#                           HTTP scenarios
+#   crowdsecurity/http-cve  exploit attempts for known CVEs
+# plus crowdsec_extra_collections (advanced.yml).
 # =============================================================================
 
-- name: Install crowdsecurity/linux base collection
-  ansible.builtin.command:
-    cmd: cscli collections install crowdsecurity/linux
-  register: _crowdsec_linux_col
-  changed_when: "'crowdsecurity/linux' not in _crowdsec_linux_col.stdout or 'up-to-date' not in _crowdsec_linux_col.stdout"
-  failed_when: _crowdsec_linux_col.rc != 0
-  # crowdsecurity/linux is the foundation collection — it includes syslog
-  # parsers, common Linux scenario patterns, and the base-http-scenarios
-  # dependency. It is always installed regardless of what other collections
-  # are enabled.
-
-- name: Install crowdsecurity/sshd collection
-  ansible.builtin.command:
-    cmd: cscli collections install crowdsecurity/sshd
-  register: _crowdsec_sshd_col
-  changed_when: "'crowdsecurity/sshd' not in _crowdsec_sshd_col.stdout or 'up-to-date' not in _crowdsec_sshd_col.stdout"
-  failed_when: _crowdsec_sshd_col.rc != 0
-  # Detects: SSH brute-force (>N failures/window), slow/distributed scans,
-  # and credential-stuffing patterns across multiple source IPs.
-
-- name: Install crowdsecurity/iptables collection
-  ansible.builtin.command:
-    cmd: cscli collections install crowdsecurity/iptables
-  register: _crowdsec_iptables_col
-  changed_when: "'crowdsecurity/iptables' not in _crowdsec_iptables_col.stdout or 'up-to-date' not in _crowdsec_iptables_col.stdout"
-  failed_when: _crowdsec_iptables_col.rc != 0
-  # Detects port scans from UFW DROP log lines (kern.log [UFW BLOCK] entries).
-  # Matches TCP SYN scans, UDP scans, and stealth scan variants.
-
-- name: Install crowdsecurity/nginx collection (BunkerWeb)
-  ansible.builtin.command:
-    cmd: cscli collections install crowdsecurity/nginx
-  register: _crowdsec_nginx_col
-  changed_when: "'crowdsecurity/nginx' not in _crowdsec_nginx_col.stdout or 'up-to-date' not in _crowdsec_nginx_col.stdout"
-  failed_when: _crowdsec_nginx_col.rc != 0
-  when: bunkerweb_enabled | bool
-  # Only installed when BunkerWeb WAF is active and nginx access logs are
-  # configured as an acquisition source. Detects HTTP brute-force, path
-  # traversal, and bot-style crawling patterns.
-
-- name: Install crowdsecurity/http-cve collection (BunkerWeb)
-  ansible.builtin.command:
-    cmd: cscli collections install crowdsecurity/http-cve
-  register: _crowdsec_cve_col
-  changed_when: "'crowdsecurity/http-cve' not in _crowdsec_cve_col.stdout or 'up-to-date' not in _crowdsec_cve_col.stdout"
-  failed_when: _crowdsec_cve_col.rc != 0
-  when: bunkerweb_enabled | bool
-  # Detects exploitation attempts for specific CVEs visible in HTTP traffic:
-  # Log4Shell (CVE-2021-44228), Spring4Shell, Confluence RCE, etc.
-
-- name: Install extra CrowdSec collections
+- name: Install CrowdSec collections
   ansible.builtin.command:
     cmd: "cscli collections install {{ item }}"
-  register: _crowdsec_extra_col
-  changed_when: "item not in _crowdsec_extra_col.stdout or 'up-to-date' not in _crowdsec_extra_col.stdout"
-  failed_when: _crowdsec_extra_col.rc != 0
-  loop: "{{ crowdsec_extra_collections }}"
-  # Install any additional collections listed in crowdsec_extra_collections
-  # (advanced.yml). Supports custom scenario sets beyond the defaults above.
-  # Find available collections at: https://hub.crowdsec.net/
+  register: _crowdsec_collection
+  # cscli prints "Nothing to install or remove." for one already installed.
+  changed_when: "'Nothing to install or remove' not in _crowdsec_collection.stdout"
+  loop: >-
+    {{ ['crowdsecurity/linux', 'crowdsecurity/sshd', 'crowdsecurity/iptables']
+       + (['bunkerity/bunkerweb', 'crowdsecurity/http-cve']
+          if bunkerweb_enabled | bool and container_mode != 'kubernetes' else [])
+       + crowdsec_extra_collections }}
+  notify: Restart crowdsec
 
 # =============================================================================
 # Optional: CrowdSec Console enrollment

@@ -16,7 +16,7 @@
 #   crowdsec                          — security engine and local API (LAPI)
 #   crowdsec-firewall-bouncer-iptables — enforces bans via iptables DROP rules
 #
-# LAPI binds to 127.0.0.1:8080 (loopback only). No new inbound firewall ports
+# LAPI binds to 127.0.0.1:<crowdsec_lapi_port> (loopback only, 6070). No new inbound firewall ports
 # are opened. The bouncer connects to LAPI locally — no internet access required
 # for local-only operation (crowdsec_enroll: false, the default).
 # =============================================================================
