@@ -1,229 +1,198 @@
 # Role: security_scanning
 
-Installs and schedules a suite of security scanning tools: file integrity monitoring, rootkit detection, malware scanning, compliance auditing, and daily log digests. Each tool is individually gated by an enable flag. Controlled by `scanning_enabled` in `features.yml`.
+![Layer: detection](../../docs/diagrams/layer-detection.svg)
 
-## Tools
+## In one sentence
 
-### AIDE (Advanced Intrusion Detection Environment) — file integrity monitoring
+Scheduled scans look for what an intruder leaves behind (changed system files, rootkits, malware) and for settings that drifted from a hardened baseline, and report it the next morning at the latest.
 
-Builds a cryptographic hash database of monitored system paths on first install. A daily cron job compares the live filesystem against that baseline and emails the operator if anything has changed. Detects binary replacement (rootkits swapping `ls`, `ps`, `sshd`), config file tampering, and permission changes.
+**Assumes:** [monitoring and audit trails](../../README.md#monitoring-audit-trails-and-accountability). **Builds on:** the [base](../base/README.md) role (its updaters trigger the baseline refresh, and its `host-alert` carries every finding); the [ids](../ids/README.md) role watches the same system in real time.
 
-The database is stored at restricted permissions so it cannot be updated without root.
+## Concepts
 
-**One AIDE check, not two.** On Debian/Ubuntu the aide package enables its own `dailyaidecheck.timer`. It runs as the unprivileged `_aide` user, which cannot write to the root-only `/var/lib/aide`, so it fails every night (`mkdir: cannot create directory '/var/lib/aide/dailyaidecheck': Permission denied`) and, when it works, mails through `mail(1)` outside the alert pipeline. The role stops and masks that timer; its own `aide-check.sh` cron job is the single source of AIDE alerts. To use Debian's job instead, `systemctl unmask dailyaidecheck.timer` and remove the "AIDE daily integrity check" cron entry.
+### Four kinds of scan
 
-**Log rotation.** `/var/log/aide/*.log` is rotated by `/etc/logrotate.d/aide` with the playbook's security-log retention (one year by default). Rocky/AlmaLinux's aide package ships a file at that path; the role replaces it in place so the logs appear in exactly one logrotate file. `/var/log/security-scan.log` is rotated by the [logging](../logging/README.md#a-year-of-history) role's `security` drop-in.
+| Kind | Asks | Tools | When |
+|---|---|---|---|
+| **Integrity** | Did any monitored file change since the baseline? | AIDE | daily |
+| **Signatures** | Does anything match a known rootkit or malware? | rkhunter, chkrootkit; ClamAV (and maldet, opt-in) | weekly |
+| **Configuration audit** | How far is this server from a hardening benchmark? | Lynis; kube-bench on Kubernetes nodes | monthly |
+| **Log digest** | What happened yesterday, at a glance? | Logwatch | daily |
 
-**Baseline refresh after updates.** Updates change monitored binaries, so the baseline is rebuilt automatically after every automatic package update. On all four distributions a systemd drop-in (`/etc/systemd/system/<unit>.d/aide-post-update.conf`) runs `/usr/local/sbin/aide-post-update.sh` after the unit that installs updates finishes successfully:
+They complement each other: a signature scanner recognises only what it already knows, an integrity check notices any change but cannot tell a legitimate one from an attack, and an audit catches a weakness before anyone uses it. Two independent rootkit scanners with different code are harder to evade than one.
 
-| Distribution | Updater unit (set up by the base role) |
+### A baseline, and keeping it honest
+
+![How the file integrity baseline is kept](diagrams/baseline.svg)
+
+An integrity check compares the system against a **baseline**: a hash of every monitored program, library and setting, recorded when the server was known to be good. The baseline is only as trustworthy as its last update. Rebuilt on every run, it would record an intruder's replacement program as the new normal. So it is built once, and rebuilt only after a package update that actually changed packages; changes made in between are reported, never quietly accepted.
+
+### Scans on a schedule
+
+Every scan runs from a **systemd timer**, not cron: no role installs a cron daemon and a minimal server may have none, which would silently stop every scan. A timer also catches up on a scan the server missed while it was off. Findings are raised with `host-alert`, so they are logged, kept on the server and summarised by email like every other alert.
+
+## How this project hardens it
+
+### Security threats addressed
+
+| Threat | Mitigation in the code |
 |---|---|
-| Debian / Ubuntu | `apt-daily-upgrade.service` (unattended-upgrades) |
-| Rocky / AlmaLinux | `dnf-automatic-install.service` |
-| openSUSE Leap | `zypper-security-update.service` |
-| all | `vendor-package-update.service` (Docker, Tailscale and other vendor-repository packages) |
+| Replaced programs or changed settings | [the daily AIDE check](templates/aide-check.sh.j2#L3 "§doc scan.aide-check") against [a baseline built once](tasks/aide.yml#L56 "§doc scan.aide-baseline") |
+| A tampered change accepted into the baseline | [rebuilt only when packages changed](tasks/scripts.yml#L23 "§doc scan.package-set"), [after each updater](templates/aide-post-update.sh.j2#L3 "§doc scan.aide-update") |
+| Known rootkits | [rkhunter](tasks/rkhunter.yml#L2 "§doc scan.rkhunter") and [chkrootkit](tasks/chkrootkit.yml#L2 "§doc scan.chkrootkit") in [the weekly scan](templates/security-scan.sh.j2#L3 "§doc scan.weekly") |
+| Malware and web shells | [ClamAV](tasks/clamav.yml#L2 "§doc scan.clamav"), [maldet](tasks/maldet.yml#L2 "§doc scan.maldet") (opt-in) |
+| Settings drifting from a hardened baseline | [Lynis](tasks/lynis.yml#L2 "§doc scan.lynis"), [kube-bench](tasks/kubebench.yml#L2 "§doc scan.kube-bench") |
+| A scan that silently never runs | [systemd timers](tasks/timer.yml#L2 "§doc scan.timers"), not cron |
+| A tampered scanner download | [maldet's tarball checked](tasks/maldet.yml#L68 "§doc scan.maldet-checksum"); [kube-bench verified, auto or pinned](tasks/kubebench.yml#L43 "§doc scan.kube-bench-updates") |
 
-The script runs `aide --update` (5–10 minutes) only when the set of installed packages changed since the baseline was built, so daily timer runs that install nothing cost nothing and, more important, do not quietly accept unrelated file changes into the baseline. It decides this by comparing a fingerprint of the installed-package list (`/var/lib/aide/package-set.sha256`) through `/usr/local/sbin/package-set-state`, the same helper the rkhunter hook uses. File timestamps are not a usable signal: on Rocky/AlmaLinux even a read-only `rpm -q` modifies the rpm database files. The differences `aide --update` recorded are kept in `/var/log/aide/aide-update.log`. Trade-off: anything else that changed on disk since the last daily check (`aide_check_hour`, 03:00 by default) is accepted into the new baseline at the same time; the update log keeps the record of what was accepted. Packages you install by hand are reported by the daily check until the next automatic update that changes packages, or until you run the script with `--force`.
+### Security measures in detail
 
-### Lynis — CIS benchmark compliance audit
+<details id="aide-cryptographic-file-integrity-monitoring">
+<summary><strong>AIDE file integrity monitoring</strong></summary>
 
-Runs monthly and checks several hundred configuration points derived from the CIS (Center for Internet Security) Linux Benchmark: sysctl settings, file permissions, service state, package inventory, PAM configuration, and more. Produces a scored report in `/var/log/lynis.log`. Does not send email — review the report manually after a monthly run. Catches configuration drift before an attacker does.
+> **A daily check compares every monitored file with a baseline recorded when the server was known to be good.**
+>
+> An intruder with root usually replaces programs (`ls`, `ps`, `sshd`) or changes settings so they can return. AIDE reports any change of content, permissions or size, and the report names the files. The baseline is built once, and refreshed automatically after the updaters (unattended-upgrades, dnf-automatic, openSUSE's patch timer, vendor updates) only when the set of installed packages changed; what the refresh accepted is logged in `/var/log/aide/aide-update.log`. Anything else that changed on disk since the last daily check is accepted at the same time, which is why the check runs daily. On Debian and Ubuntu the package's own nightly job is turned off: it runs as a user that cannot read the baseline and mails outside the alert path.
+>
+> **Configurable:** `aide_enabled`, `aide_check_hour`, `aide_check_minute`. **In the code:** [AIDE](tasks/aide.yml#L2 "§doc scan.aide"), [one check, not two](tasks/aide.yml#L20 "§doc scan.aide-one-check"), [the baseline](tasks/aide.yml#L56 "§doc scan.aide-baseline"), [the check](templates/aide-check.sh.j2#L3 "§doc scan.aide-check"), [the refresh](templates/aide-post-update.sh.j2#L3 "§doc scan.aide-update").
 
-### rkhunter — rootkit scanner
+</details>
 
-Weekly scan checking for known rootkit signatures, hidden processes, suspicious SUID binaries, and strings in loaded kernel modules. Emails findings. Uses a different codebase from chkrootkit — running both reduces the chance a novel rootkit defeats only one scanner.
+<details id="rkhunter-and-chkrootkit-rootkit-scanning">
+<summary><strong>rkhunter and chkrootkit rootkit scanning</strong></summary>
 
-rkhunter also compares system binaries against a baseline of their hashes and permissions (`rkhunter --propupd`). The playbook builds that baseline once, at install, and never again: re-baselining records whatever is on disk as known-good, so doing it on every run would silently accept a binary an attacker had replaced. Package updates legitimately change binaries, so the baseline is rebuilt after them, by the same hook that refreshes AIDE (`/usr/local/sbin/rkhunter-post-update.sh`, run from a systemd drop-in on each package updater unit, and only when the set of installed packages changed). After a deliberate manual change to a system binary, run `sudo rkhunter --propupd` yourself.
+> **Two independent scanners look for rootkits, hidden processes and suspicious kernel modules every week.**
+>
+> Both look for known rootkits and for the behaviour of unknown ones: SUID programs in odd places, processes `ps` does not show, strange strings in the kernel's module list. rkhunter also compares system programs with its own baseline of their properties, kept the same way as AIDE's: built once, refreshed only after package updates that changed packages. After a deliberate manual change to a system program, run `sudo rkhunter --propupd`.
+>
+> **Configurable:** `rkhunter_enabled`, `chkrootkit_enabled`, `rootkit_scan_dow`, `rootkit_scan_hour`, `rootkit_scan_minute`. **In the code:** [rkhunter](tasks/rkhunter.yml#L2 "§doc scan.rkhunter"), [its baseline](tasks/rkhunter.yml#L67 "§doc scan.rkhunter-baseline"), [its refresh](templates/rkhunter-post-update.sh.j2#L3 "§doc scan.rkhunter-update"), [chkrootkit](tasks/chkrootkit.yml#L2 "§doc scan.chkrootkit"), [the weekly scan](templates/security-scan.sh.j2#L3 "§doc scan.weekly").
 
-### chkrootkit — rootkit scanner (independent)
+</details>
 
-Weekly scan, independent of rkhunter. Checks for rootkit-modified binaries, hidden processes, and suspicious network listeners. Two independent scanners with different detection logic are harder to evade than one.
+<details id="clamav-malware-scanning">
+<summary><strong>ClamAV malware scanning (and maldet)</strong></summary>
 
-### ClamAV — malware scanning
+> **A weekly scan of home directories, project directories and temporary directories, with signatures updated daily.**
+>
+> ClamAV recognises Linux malware, web shells and malicious scripts, in the places attackers usually drop their tools; `freshclam` keeps the signatures current. maldet adds PHP web-shell detection for servers that host PHP or user uploads, and is **off by default** because its vendor publishes only an unsigned installer; see [Turning on maldet](#turning-on-maldet).
+>
+> **Configurable:** `clamav_enabled`, `maldet_enabled`, `malware_scan_dow`, `malware_scan_hour`, `malware_scan_minute`. **In the code:** [ClamAV](tasks/clamav.yml#L2 "§doc scan.clamav"), [maldet](tasks/maldet.yml#L2 "§doc scan.maldet"), [its checksum](tasks/maldet.yml#L68 "§doc scan.maldet-checksum"), [the weekly scan](templates/security-scan.sh.j2#L3 "§doc scan.weekly").
 
-Weekly full-system scan against a broad signature database updated daily via `freshclam`. Covers Linux ELF malware, web shells, and malicious scripts commonly dropped after server compromise. Scans home directories, web roots, and `/tmp` — the locations attackers most commonly use to stage tools.
+</details>
 
-### maldet (Linux Malware Detect) — PHP web-shell scanning (opt-in)
+<details id="lynis-cis-benchmark-compliance-audit">
+<summary><strong>Lynis configuration audit</strong></summary>
 
-Weekly scan aimed at PHP web shells and hosting-specific malware that ClamAV's signatures often miss. **Off by default** (`maldet_enabled: false`) because of how it is distributed; see [maldet: why it is opt-in](#maldet-why-it-is-opt-in).
+> **A monthly audit scores the server against several hundred hardening checks.**
+>
+> Lynis checks kernel settings, permissions, services, packages and authentication, and writes a score and its findings to `/var/log/lynis-report.dat`. It sends no alert: the report is a planning tool, for catching drift such as an update that re-enabled a service, before an attacker does.
+>
+> **Configurable:** `lynis_enabled`, `lynis_scan_dom`, `lynis_scan_hour`, `lynis_scan_minute`. **In the code:** [Lynis](tasks/lynis.yml#L2 "§doc scan.lynis").
 
-### Logwatch — daily log digest
+</details>
 
-Emails a structured daily summary: SSH login failures and successes, cron outcomes, disk utilisation, package updates, and service events. Arrives before business hours to create a daily situational awareness habit. Anomalies stand out against the established baseline.
+<details id="kube-bench-kubernetes-cis-benchmark-audit">
+<summary><strong>kube-bench Kubernetes audit</strong></summary>
 
-### kube-bench — Kubernetes CIS benchmark (Kubernetes nodes only)
+> **On Kubernetes nodes, a monthly audit against the CIS Kubernetes Benchmark; failures are raised as an alert.**
+>
+> kube-bench checks the kubelet, API server, etcd, controller manager and scheduler settings. It comes from GitHub releases, so its download is verified: under `standalone_tools_update_policy: auto` against the checksums Aqua publishes with each release, under `pinned` against the checksums you committed, the only protection against a malicious release that ships with matching checksums.
+>
+> **Configurable:** `kube_bench_enabled`, `standalone_tools_update_policy`, `kube_bench_version` and its checksums. **In the code:** [kube-bench](tasks/kubebench.yml#L2 "§doc scan.kube-bench"), [auto or pinned](tasks/kubebench.yml#L43 "§doc scan.kube-bench-updates").
 
-Monthly audit of Kubernetes node configuration against the CIS Kubernetes Benchmark. Checks kubelet, API server, etcd, controller manager, and scheduler settings. Only runs when `container_mode: kubernetes`. Skipped on Compose and bare Docker hosts. The binary comes from GitHub releases and is checksum-verified; see [kube-bench updates](#kube-bench-updates-auto-or-pinned).
+</details>
 
-## Security threats addressed
+## On your runtime
 
-| Threat | Tool |
-|---|---|
-| Binary replacement by rootkits | AIDE (daily), rkhunter + chkrootkit (weekly) |
-| Web shells dropped into web roots | ClamAV (weekly), maldet (weekly, if enabled) |
-| Malware staged in `/tmp` or home directories | ClamAV (weekly) |
-| Configuration drift from CIS baseline | Lynis (monthly), kube-bench (monthly, K8s only) |
-| Attacker changes going unnoticed | AIDE alerts same-day; Logwatch provides daily situational awareness |
-| Unknown rootkits defeating a single scanner | Two independent scanners (rkhunter + chkrootkit) with different codebases |
+The scans look at the host. ClamAV scans `/opt/docker-projects` (Docker's project checkouts) along with home and temporary directories; container images are scanned for vulnerabilities by the [sbom_scan](../sbom_scan/README.md) role, not here. On Kubernetes nodes, kube-bench audits the node's own components.
 
-## Variables
+## Check it yourself
 
-| Variable | Description |
-|---|---|
-| `scanning_enabled` | Master switch. `false` skips the entire role. |
-| `aide_enabled` | Enable AIDE file integrity monitoring (default: `true`) |
-| `lynis_enabled` | Enable Lynis monthly compliance audit (default: `true`) |
-| `rkhunter_enabled` | Enable rkhunter weekly rootkit scan (default: `true`) |
-| `chkrootkit_enabled` | Enable chkrootkit weekly rootkit scan (default: `true`) |
-| `clamav_enabled` | Enable ClamAV weekly malware scan (default: `true`) |
-| `maldet_enabled` | Install and run maldet in the weekly malware scan (default: `false`, see [maldet: why it is opt-in](#maldet-why-it-is-opt-in)) |
-| `maldet_tarball_url` | Where the maldet tarball is downloaded from (rfxn's moving "current" URL) |
-| `maldet_tarball_sha256` | SHA256 the tarball must match; the install fails when it does not |
-| `logwatch_enabled` | Enable Logwatch daily email digest (default: `true`) |
-| `kube_bench_enabled` | Enable kube-bench monthly K8s audit (default: `false`; only runs when `container_mode: kubernetes`) |
-| `standalone_tools_update_policy` | `auto` (default): install the newest kube-bench release on each playbook run, verified against Aqua's published checksums. `pinned`: install exactly `kube_bench_version`. Shared with Trivy, Proton Mail Bridge and cloudflared (openSUSE). |
-| `kube_bench_version` | kube-bench version for pinned mode (and the fallback when GitHub is unreachable on a first install) |
-| `kube_bench_checksum_amd64` / `kube_bench_checksum_arm64` | SHA256 of the `linux_amd64` / `linux_arm64` archive for `kube_bench_version` |
-| `rootkit_scan_minute` | Cron minute for the weekly rootkit scan |
-| `rootkit_scan_hour` | Cron hour for the weekly rootkit scan |
-| `rootkit_scan_dow` | Cron day-of-week for the weekly rootkit scan (0=Sunday) |
+These commands only read, apart from the second, which runs one AIDE check.
 
-## Scan schedule summary
+1. **Every scan is scheduled:**
 
-| Tool | Frequency | Notification |
-|---|---|---|
-| AIDE | Daily | Email on changes |
-| rkhunter + chkrootkit | Weekly | Email on findings |
-| ClamAV | Weekly | Email on findings |
-| maldet (opt-in) | Weekly, with ClamAV | Email on findings |
-| Lynis | Monthly (1st) | Log only — no email |
-| kube-bench | Monthly (15th) | Email on findings |
-| Logwatch | Daily | Email digest always |
+   ```bash
+   systemctl list-timers 'security-scan-*' --no-pager
+   ```
 
-## Verification
+   One timer per enabled scan (`aide`, `logwatch`, `rootkit`, `malware`, `lynis`, and `kube-bench` on Kubernetes nodes), each with its next run.
+
+2. **The integrity check runs and reports:**
+
+   ```bash
+   sudo systemctl start security-scan-aide.service; sudo tail -n 2 /var/log/aide/aide-check.log
+   ```
+
+   `AIDE check: clean`, or `AIDE alert raised (exit <n>)` with the alert in your inbox (its full report in `/var/lib/host-alert/reports/`). When it finds changes the service ends as failed, so `systemctl --failed` lists it until the next clean check.
+
+3. **The latest findings, as alerts:**
+
+   ```bash
+   sudo grep -E 'subject="(AIDE|SECURITY ALERT)' /var/log/host-alerts.log | tail -n 3
+   ```
+
+   One line per AIDE, rootkit or malware alert raised so far, or nothing.
+
+4. **The audit's score:**
+
+   ```bash
+   sudo grep -E '^(hardening_index|warning\[\])' /var/log/lynis-report.dat
+   ```
+
+   `hardening_index=<0-100>` and one `warning[]=` line per warning, after the first monthly run.
+
+## Running it
+
+### After a change you made by hand
+
+A program or setting you changed on purpose is reported by the daily check until it is in the baseline. Accept it with `sudo /usr/local/sbin/aide-post-update.sh --force`, and for a changed system program also `sudo rkhunter --propupd`.
+
+### Turning on maldet
+
+rfxn publishes maldet as an unsigned tarball at a moving URL, and its installer runs as root. With `maldet_enabled: true` the role installs it only if the tarball matches `maldet_tarball_sha256`, keeps maldet's own code self-update off (signature updates stay on: they are data, not code) and warns on every run. Because the URL always serves the newest release, the install **fails on purpose** when rfxn publishes a new one, so you review it before new root code runs. To bump the checksum:
 
 ```bash
-# Run AIDE check manually
-sudo /usr/local/sbin/aide-check.sh
-
-# Run rkhunter manually
-sudo rkhunter --check --skip-keypress
-
-# Run chkrootkit manually
-sudo chkrootkit
-
-# Run a ClamAV scan on a specific directory
-sudo clamscan -r /home
-
-# Run Lynis manually
-sudo lynis audit system
-
-# View the most recent security scan log
-sudo tail -50 /var/log/security-scan.log
-
-# Accept deliberate changes (manual package installs, edited configs) into the AIDE baseline
-sudo /usr/local/sbin/aide-post-update.sh --force
+curl -sLO https://www.rfxn.com/downloads/maldetect-current.tar.gz
+tar tzf maldetect-current.tar.gz | head -1        # the version inside
+curl -s https://www.rfxn.com/downloads/maldetect-current.tar.gz.md5 ; md5sum maldetect-current.tar.gz
+sha256sum maldetect-current.tar.gz                # → maldet_tarball_sha256
 ```
 
-## Security measures in detail
+Compare the MD5 with rfxn's published one before trusting the SHA-256.
 
-### AIDE cryptographic file integrity monitoring
+### Removing maldet
 
-**Hashes every system binary and config file on first install; daily checks alert if anything changes unexpectedly.**
+`maldet_enabled: false` stops using maldet but does not uninstall it. Review its quarantine (`maldet --report list`), then run `sudo /usr/local/maldetect/uninstall.sh`, which removes its service, files, cron jobs and signatures.
 
-An attacker who gains root access will often modify system binaries (`/bin/ls`, `/usr/sbin/sshd`) or config files to maintain access or hide their presence. AIDE (Advanced Intrusion Detection Environment) builds a database of cryptographic hashes for monitored paths on first run, then compares actual file state against that baseline daily. Any change (including permission changes, file size changes, or content changes) is reported. The database itself is stored with restricted permissions so it cannot be updated without root access.
+### Bumping kube-bench
 
-[Read more 🡽](https://aide.github.io/)
-
-### rkhunter and chkrootkit rootkit scanning
-
-**Two independent scanners check for rootkit signatures, hidden processes, and suspicious kernel modules weekly.**
-
-Rootkits are attacker tools that modify the OS to hide their presence — replacing `ps` with a version that omits attacker processes, loading kernel modules that intercept syscalls, creating hidden network listeners. Both rkhunter and chkrootkit maintain signature databases of known rootkits and check for behavioral indicators like SUID root binaries in unusual locations, discrepancies between `/proc` and the `ps` binary's view of running processes, and suspicious strings in the kernel module list. Using two independent tools with different codebases reduces the chance of a rootkit defeating both.
-
-[Read more 🡽](https://rkhunter.sourceforge.net/)
-
-### ClamAV malware scanning
-
-**Weekly full-system scan against a broad malware signature database, updated daily.**
-
-While primarily known as an email gateway scanner, ClamAV maintains signatures for a broad range of malware including Linux ELF binaries, web shells, and malicious scripts that are commonly dropped after a server compromise. Weekly scans cover user home directories, web roots, and temporary directories — the locations where attackers most commonly drop tools. The database is updated daily via `freshclam` to stay current with newly-discovered malware.
-
-[Read more 🡽](https://www.clamav.net/)
-
-### Lynis CIS benchmark compliance audit
-
-**Monthly audit of host configuration against CIS hardening recommendations, surfacing gaps in the security posture.**
-
-Lynis tests several hundred configuration checks derived from the CIS (Center for Internet Security) Benchmark for Linux — checking sysctl settings, file permissions, service configurations, package states, and more. It produces a scored report highlighting findings and recommendations. Running it monthly catches configuration drift (a package update that re-enables a disabled service, a manual change that introduced a permission weakness) before an attacker does.
-
-[Read more 🡽](https://cisofy.com/lynis/)
-
-### kube-bench Kubernetes CIS benchmark audit
-
-**Monthly audit of Kubernetes node configuration against the CIS Kubernetes Benchmark (Kubernetes nodes only).**
-
-kube-bench is to Kubernetes what Lynis is to Linux: it checks the configuration of kubelet, the API server, etcd, the controller manager, and the scheduler against the CIS Kubernetes Benchmark. It verifies that insecure defaults have been overridden — anonymous authentication disabled, audit logging enabled, etcd peer TLS enforced, pod security admission configured, and more. Runs monthly on the 15th, separate from the Lynis schedule to spread I/O load.
-
-[Read more 🡽](https://github.com/aquasecurity/kube-bench)
-
-### kube-bench updates: auto or pinned
-
-**kube-bench is downloaded from GitHub releases (Aqua publishes no apt/rpm repository for it), so the archive is verified before it is unpacked and installed.**
-
-A binary that runs as root on a Kubernetes node is a high-value target: the Trivy compromise of March 2026 (see the [sbom_scan README](../sbom_scan/README.md#why-pinned-mode-exists-the-march-2026-trivy-compromise)) came from the same vendor. `standalone_tools_update_policy` in `group_vars/all/advanced.yml` decides which version is installed:
-
-| | `auto` (default) | `pinned` |
-|---|---|---|
-| Version | Newest release, looked up through the GitHub API on **each playbook run** | Exactly `kube_bench_version` |
-| Verified against | `kube-bench_<version>_checksums.txt` , the SHA256 list Aqua publishes as an asset of that release | `kube_bench_checksum_amd64` / `kube_bench_checksum_arm64` , committed in your repository |
-| Newer release | Installed on the next run | Not installed; each run prints a ⚠️ notice |
-| GitHub unreachable | Keeps the installed version (or installs the pinned one, verified, on a fresh host) | Unaffected |
-
-In both modes nothing is installed when the checksum does not match, an installed version that already matches is left alone, and a version newer than the pin is never downgraded automatically. Downloads go to the root-only `/var/cache/standalone-tools` directory instead of world-writable `/tmp` .
-
-Auto mode protects against a tampered or corrupted download, but trusts whatever Aqua publishes: a malicious release uploaded together with a matching checksums file would be installed. Pinned mode closes that gap at the cost of manual bumps.
-
-**Bumping the pin:** read the [kube-bench release notes 🡽](https://github.com/aquasecurity/kube-bench/releases) , then copy both checksums from the release's checksums file:
+With `standalone_tools_update_policy: pinned`, read the [release notes 🡽](https://github.com/aquasecurity/kube-bench/releases), then copy both checksums:
 
 ```bash
 V=0.16.0
 curl -sL "https://github.com/aquasecurity/kube-bench/releases/download/v$V/kube-bench_${V}_checksums.txt" | grep -E 'linux_(amd64|arm64)\.tar\.gz'
 ```
 
-Set `kube_bench_version` , `kube_bench_checksum_amd64` and `kube_bench_checksum_arm64` in `group_vars/all/advanced.yml` and re-run with `--tags security_scanning` .
+Set `kube_bench_version`, `kube_bench_checksum_amd64` and `kube_bench_checksum_arm64` and run the playbook with `--tags security_scanning`.
 
-### maldet: why it is opt-in
+## Where it lives in the code
 
-**maldet is off by default because the only way to install it is to run an unsigned installer script from the vendor as root.**
+- **Settings you change:** [the switches](../../group_vars/all/advanced.yml#L294 "§doc scan.settings") and [the schedule](../../group_vars/all/advanced.yml#L334 "§doc scan.schedule") (`advanced.yml`).
+- **Scheduling:** [the timers](tasks/timer.yml#L2 "§doc scan.timers").
+- **Integrity:** [AIDE](tasks/aide.yml#L2 "§doc scan.aide") · [one check](tasks/aide.yml#L20 "§doc scan.aide-one-check") · [baseline](tasks/aide.yml#L56 "§doc scan.aide-baseline") · [daily check](templates/aide-check.sh.j2#L3 "§doc scan.aide-check") · [refresh](templates/aide-post-update.sh.j2#L3 "§doc scan.aide-update") · [only when packages changed](tasks/scripts.yml#L23 "§doc scan.package-set")
+- **Rootkits and malware:** [rkhunter](tasks/rkhunter.yml#L2 "§doc scan.rkhunter") · [its baseline](tasks/rkhunter.yml#L67 "§doc scan.rkhunter-baseline") · [its refresh](templates/rkhunter-post-update.sh.j2#L3 "§doc scan.rkhunter-update") · [chkrootkit](tasks/chkrootkit.yml#L2 "§doc scan.chkrootkit") · [ClamAV](tasks/clamav.yml#L2 "§doc scan.clamav") · [maldet](tasks/maldet.yml#L2 "§doc scan.maldet"), [its checksum](tasks/maldet.yml#L68 "§doc scan.maldet-checksum") · [the weekly scan](templates/security-scan.sh.j2#L3 "§doc scan.weekly")
+- **Audits and digest:** [Lynis](tasks/lynis.yml#L2 "§doc scan.lynis") · [kube-bench](tasks/kubebench.yml#L2 "§doc scan.kube-bench"), [its updates](tasks/kubebench.yml#L43 "§doc scan.kube-bench-updates") · [Logwatch](tasks/logwatch.yml#L2 "§doc scan.logwatch")
 
-rfxn publishes maldet as a tarball at a moving URL (`maldetect-current.tar.gz`) with no signature. Earlier versions of this role downloaded whatever that URL served, ran its `install.sh` as root, and turned on maldet's own *code* self-update, which downloads and runs new maldet code as root every day from the same unsigned source. Whoever controls that download (a compromised rfxn server, a hijacked DNS record) would control every host.
+## Trade-offs
 
-When you set `maldet_enabled: true` , the role:
+- **A baseline refresh accepts everything** that changed since the last daily check along with the update, which is why the check is daily and the refresh is logged.
+- **Signature scanners miss what they do not know**; integrity checks and the [ids](../ids/README.md) role cover some of that.
+- **Lynis sends no alert**: its report needs reading.
+- **Full scans take time and I/O**: they run at low priority, at night.
+- **maldet's supply chain** cannot be verified beyond a checksum you pin yourself.
 
-- downloads the tarball and **refuses it unless it matches `maldet_tarball_sha256`** . Because the URL always serves the newest release, the install **fails loudly whenever rfxn publishes a new one**. That is deliberate: it makes you review the new release and bump the checksum on purpose, instead of silently running new root code;
-- switches maldet's code self-update **off** (`autoupdate_version="0"`) and keeps signature updates **on** (`autoupdate_signatures="1"`). Signatures are detection data that maldet matches files against, not code it executes, and stale signatures would make it useless;
-- prints a ⚠️ warning on every run, so the trade-off stays visible.
+## Going further
 
-Enable it only on hosts that serve PHP or user-uploaded content, where ClamAV alone leaves a gap. ClamAV keeps scanning either way, and the weekly scan script skips maldet cleanly when it is disabled or missing.
-
-**Bumping the checksum** (the error message prints the same steps):
-
-```bash
-curl -sLO https://www.rfxn.com/downloads/maldetect-current.tar.gz
-tar tzf maldetect-current.tar.gz | head -1        # version inside
-curl -s https://www.rfxn.com/downloads/maldetect-current.tar.gz.md5 ; md5sum maldetect-current.tar.gz
-sha256sum maldetect-current.tar.gz                # → maldet_tarball_sha256
-```
-
-Compare the MD5 with rfxn's published `.md5` file (on 2026-10-04 rfxn's `.sha256` file was stale and did not match the tarball, so do not rely on it). Re-running the playbook with a new checksum re-runs the installer, which keeps the existing `conf.maldet` .
-
-#### Removing maldet
-
-Setting `maldet_enabled: false` does **not** uninstall a maldet that an earlier run installed. The role switches off its code self-update, stops using it in the weekly scan, and prints a ⚠️ reminder. To remove it:
-
-```bash
-sudo /usr/local/maldetect/uninstall.sh   # asks for confirmation (y)
-```
-
-maldet's own uninstaller stops and removes `maldet.service` , deletes `/usr/local/maldetect*` (including its quarantine), its cron jobs (`/etc/cron.daily/maldet` , `/etc/cron.d/maldet_pub`), the `/usr/local/sbin/maldet` and `lmd` links, and the rfxn signature files it added to ClamAV's database directory. Review the quarantine (`maldet --report list`) first if it has ever found anything.
+- [AIDE 🡽](https://aide.github.io/) · [rkhunter 🡽](https://rkhunter.sourceforge.net/) · [ClamAV 🡽](https://www.clamav.net/) · [Lynis 🡽](https://cisofy.com/lynis/) · [kube-bench 🡽](https://github.com/aquasecurity/kube-bench) · [Logwatch 🡽](https://sourceforge.net/projects/logwatch/)
+- [CIS Benchmarks 🡽](https://www.cisecurity.org/cis-benchmarks): the hardening guides the audits follow.
