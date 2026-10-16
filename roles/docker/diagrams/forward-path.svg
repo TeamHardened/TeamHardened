@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 790 414" width="790" role="img" aria-labelledby="title desc">
+  <title id="title">How container traffic meets the firewall</title>
+  <desc id="desc">Inbound: a client connects to a published port, for example host port 8080 of the mapping 8080:80. Docker rewrites the packet to the container's address and port 80 before the firewall filters it, so it crosses the FORWARD chain and meets DOCKER-USER, the chain UFW owns. If a UFW route rule allows container port 80, the packet reaches the container; if not, it is logged as UFW DOCKER BLOCK and dropped. A plain ufw allow 8080 rule sits in the INPUT chain and never sees this traffic. Outbound, with egress filtering: a container's new connection meets DOCKER-USER, which lets it through to its destination on the internet only if it is in the allow-list shared by all containers; otherwise it is logged as UFW DOCKER EGRESS BLOCK and dropped. Replies to allowed connections always pass, and traffic between containers is left to Docker's own isolation.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="789" height="413" rx="12"/>
+  <!-- Inbound: a published port -->
+  <text class="ink title" x="20" y="26">A client connects to a published port ("8080:80")</text>
+  <rect class="untrusted" x="20" y="40" width="140" height="62" rx="8"/>
+  <text class="t-untrusted title" x="30" y="61">Client</text>
+  <text class="muted small" x="30" y="79">to host port 8080</text>
+  <rect class="neutral" x="195" y="40" width="170" height="62" rx="8"/>
+  <text class="ink title" x="205" y="61">Docker rewrites it</text>
+  <text class="muted small" x="205" y="79">to the container's</text>
+  <text class="muted small" x="205" y="94">address, port 80</text>
+  <rect class="control" x="400" y="40" width="190" height="62" rx="8"/>
+  <text class="ink title" x="410" y="61">DOCKER-USER (UFW)</text>
+  <text class="muted small" x="410" y="79">route rule for</text>
+  <text class="muted small" x="410" y="94">container port 80?</text>
+  <rect class="protected" x="625" y="40" width="145" height="62" rx="8"/>
+  <text class="t-protected title" x="635" y="61">Container</text>
+  <text class="muted small" x="635" y="79">listening on 80</text>
+  <path class="line" d="M162 71 H193" marker-end="url(#arrow)"/>
+  <path class="line" d="M367 71 H398" marker-end="url(#arrow)"/>
+  <path class="line" d="M592 71 H623" marker-end="url(#arrow)"/>
+  <text class="muted small" x="600" y="64">yes</text>
+  <rect class="neutral" x="400" y="130" width="190" height="44" rx="8"/>
+  <text class="ink title" x="410" y="151">Logged, dropped</text>
+  <text class="muted small" x="410" y="169">[UFW DOCKER BLOCK]</text>
+  <path class="line" d="M495 104 V128" marker-end="url(#arrow)"/>
+  <text class="muted small" x="505" y="121">no</text>
+  <!-- Where a plain ufw allow sits -->
+  <rect class="neutral" x="195" y="130" width="170" height="44" rx="8"/>
+  <text class="ink title" x="205" y="151">ufw allow 8080</text>
+  <text class="muted small" x="205" y="169">INPUT: never sees it</text>
+
+  <!-- Outbound: a container calling out -->
+  <text class="ink title" x="20" y="222">A container opens a connection (with egress filtering)</text>
+  <rect class="protected" x="20" y="236" width="140" height="62" rx="8"/>
+  <text class="t-protected title" x="30" y="257">Container</text>
+  <text class="muted small" x="30" y="275">a new connection</text>
+  <rect class="control" x="195" y="236" width="190" height="62" rx="8"/>
+  <text class="ink title" x="205" y="257">DOCKER-USER (UFW)</text>
+  <text class="muted small" x="205" y="275">in the allow-list?</text>
+  <text class="muted small" x="205" y="290">(shared by all)</text>
+  <rect class="untrusted" x="420" y="236" width="150" height="62" rx="8"/>
+  <text class="t-untrusted title" x="430" y="257">Destination</text>
+  <text class="muted small" x="430" y="275">the internet</text>
+  <path class="line" d="M162 267 H193" marker-end="url(#arrow)"/>
+  <path class="line" d="M387 267 H418" marker-end="url(#arrow)"/>
+  <text class="muted small" x="392" y="260">yes</text>
+  <rect class="neutral" x="195" y="326" width="190" height="44" rx="8"/>
+  <text class="ink title" x="205" y="347">Logged, dropped</text>
+  <text class="muted small" x="205" y="365">[UFW DOCKER EGRESS BLOCK]</text>
+  <path class="line" d="M290 300 V324" marker-end="url(#arrow)"/>
+  <text class="muted small" x="300" y="318">no</text>
+  <text class="muted small" x="20" y="398">Replies to allowed connections always pass, and traffic between containers is left to Docker's own isolation.</text>
+</svg>

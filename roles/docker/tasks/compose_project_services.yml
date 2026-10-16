@@ -35,6 +35,7 @@
     mode: "0644"
   notify: Reload systemd
 
+# §doc docker.update-timer — The update timer
 # OnBootSec gives the system time to settle after boot before the first update
 # run. Persistent: true catches any runs missed while the host was off.
 - name: Create systemd timer for auto-update

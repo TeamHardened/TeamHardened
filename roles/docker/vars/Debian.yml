@@ -32,6 +32,7 @@ docker_repo_url: "https://download.docker.com/linux/{{ ansible_facts.distributio
 # URL for Docker's GPG signing key (ASCII-armored format).
 docker_gpg_url: "https://download.docker.com/linux/{{ ansible_facts.distribution | lower }}/gpg"
 
+# §doc docker.fingerprint-debian — The pinned key (Debian, Ubuntu)
 # Expected fingerprint of the PRIMARY key in the file at docker_gpg_url.
 # The play fails before the repository is added if the downloaded key does
 # not match exactly (see "Repository signing key verification" in the role

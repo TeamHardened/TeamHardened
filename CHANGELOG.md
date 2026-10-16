@@ -59,6 +59,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-10
 
+- **openSUSE installs its own `docker` package** (role `docker`). Docker publishes no x86_64 packages for openSUSE, so the Docker CE repository (`docker-ce-stable`) and any Docker CE packages are removed from existing hosts; Docker's security fixes arrive as openSUSE patches.
 - **The egress block digest runs from a systemd timer** (`ufw-egress-alert.timer`) instead of `/etc/cron.daily`, which minimal Rocky, AlmaLinux and openSUSE installs lack. The old cron script is removed, so digests are not sent twice.
 - ⚠️ **Firewall rules are pruned.** Every rule the playbook creates is marked `[managed]`, and a full run deletes managed rules nothing asks for any more. The first full run after this change marked the rules the configuration still creates; rules for ports removed before it carry no marker and stay open. Find them with `sudo ufw status numbered` and delete them with `sudo ufw delete <number>`.
 - **Webhook egress rules follow each target's URL** (its port, and its address when the URL names one). Before, they followed the target's `type`: Slack and Discord rules named a host name, which UFW rejects, so the run failed, and other types got no rule and were blocked.
@@ -68,7 +69,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 - **auditd rotates its own log.** The logrotate stanza for `/var/log/audit/audit.log` in `/etc/logrotate.d/security` is removed, because two rotators of one file lose history. Old archives (`audit.log.N.gz`) are left in place as evidence; delete them by hand once you no longer need them.
 - **PSAD is removed** (role `ids`). Behind UFW it never saw enough dropped packets to reach an alert: UFW's `low` logging allows about 3 lines a minute, psad's levels count thousands. Port scans are detected by CrowdSec and Suricata instead. The role flushes psad's blocks, stops it and purges the package; `/var/log/psad` is kept as evidence, and a leftover `psad_*` setting warns.
-- **UFW owns container traffic on Docker hosts.** Published ports are opened by route rules in Docker's `DOCKER-USER` chain. Services that fought UFW over the rules are removed: `iptables-persistent`/`netfilter-persistent` (Debian, Ubuntu), `iptables-nft-services` (Rocky, AlmaLinux) and a custom `iptables-restore.service` (openSUSE).
+- **UFW owns container traffic on Docker hosts.** Published ports are opened by route rules in Docker's `DOCKER-USER` chain. Earlier versions added plain `ufw allow <host port>` rules (comment "Compose: …"); they never governed the container and are left in place, since UFW identifies rules by port and deleting them could remove another role's rule; remove them by hand after `sudo ufw status numbered`. Services that fought UFW over the rules are removed: `iptables-persistent`/`netfilter-persistent` (Debian, Ubuntu), `iptables-nft-services` (Rocky, AlmaLinux) and a custom `iptables-restore.service` (openSUSE).
 
 ## 2026-10-05
 

@@ -98,6 +98,7 @@ alert_disk_paths: [/, /var/lib, /var/log, /var/log/audit, /var/spool]
 # email lists their subjects.
 alert_mail_max_per_hour: 30
 
+# §doc docker.settings — Docker settings
 # =============================================================================
 # Docker daemon and project tuning
 # =============================================================================

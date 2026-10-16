@@ -1,4 +1,5 @@
 ---
+# §doc docker.install — Installing Docker
 # =============================================================================
 # Role: docker — Docker CE installation, daemon hardening, mode configuration
 #
@@ -107,6 +108,7 @@
 # package is current and signed by openSUSE (see vars/Suse.yml).
 # =============================================================================
 
+# §doc docker.key — The repository key, checked against a pinned fingerprint
 # -----------------------------------------------------------------------------
 # Repository signing key verification (all distribution families)
 #
@@ -363,6 +365,7 @@
     group: root
     mode: "0755"
 
+# §doc docker.daemon-deploy — daemon.json deployed, relaxations warned
 - name: Deploy hardened Docker daemon configuration
   ansible.builtin.template:
     src: daemon.json.j2
@@ -447,6 +450,7 @@
     name: docker-projects
     state: present
 
+# §doc docker.group — Who may use Docker
 # docker group MEMBERSHIP is not managed here. The users role creates the
 # docker group and sets each admin's complete group list (superusers always;
 # project-admins only when unsafe_dev_server is true), with append: false so

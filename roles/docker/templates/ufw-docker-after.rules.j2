@@ -22,6 +22,7 @@
     ========================================================================== -#}
 {%- set p = 'ufw6' if ufw_docker_family == '6' else 'ufw' -%}
 {%- set bridges_in = ['-i docker0', '-i br-+'] -%}
+{# §doc docker.after-rules — The DOCKER-USER rules #}
 # UFW owns DOCKER-USER (docker role). Do not edit between the markers;
 # change group_vars and re-run the playbook. See roles/docker/README.md .
 *filter

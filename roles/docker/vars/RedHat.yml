@@ -31,6 +31,7 @@ docker_old_packages:
 # URL for Docker's GPG key. The CentOS key is compatible with RHEL 10 derivatives.
 docker_gpg_url: "https://download.docker.com/linux/centos/gpg"
 
+# §doc docker.fingerprint-redhat — The pinned key (Rocky, AlmaLinux)
 # Expected fingerprint of the PRIMARY key in the file at docker_gpg_url.
 # The play fails before the repository is added if the downloaded key does
 # not match exactly (see "Repository signing key verification" in the role

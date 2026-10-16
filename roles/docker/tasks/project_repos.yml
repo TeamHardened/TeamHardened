@@ -58,6 +58,7 @@
   ansible.builtin.set_fact:
     docker_scoped_project_names: "{{ users_projects_with_admins | map(attribute='name') | list }}"
 
+# §doc docker.project-perms — Who may change a project
 # =============================================================================
 # Directory ownership and permissions — all projects
 #

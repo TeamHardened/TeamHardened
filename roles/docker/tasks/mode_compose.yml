@@ -22,6 +22,7 @@
 - name: Deploy auto-update infrastructure and per-project systemd services
   ansible.builtin.include_tasks: compose_project_services.yml
 
+# §doc docker.published-ports — Published ports become route rules
 # =============================================================================
 # Firewall: discover published ports from compose files and allow them in UFW
 #

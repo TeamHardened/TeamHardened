@@ -1,4 +1,5 @@
 ---
+# §doc docker.ufw — UFW owns DOCKER-USER
 # =============================================================================
 # Role: docker | Task: ufw_docker.yml
 # Hands container traffic to UFW: UFW owns the DOCKER-USER chain (the
@@ -84,6 +85,7 @@
       the internet. Run the firewall role first: --tags firewall,docker
     quiet: true
 
+# §doc docker.egress — Container egress allow-list
 # -----------------------------------------------------------------------------
 # Container egress allow-list (Mode A / Mode B)
 #
