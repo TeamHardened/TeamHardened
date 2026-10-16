@@ -28,6 +28,7 @@ crowdsec_gpg_url: "https://packagecloud.io/crowdsec/crowdsec/gpgkey"
 #            https://github.com/crowdsecurity/crowdsec/issues/1110 (2021).
 #            CrowdSec does not publish the fingerprint on its own site.
 #   checked: 2026-10-04
+# §doc crowdsec.fingerprint-rpm — The pinned key fingerprints (RHEL)
 crowdsec_gpg_fingerprints:
   - 6A89E3C2303A901A889971D3376ED5326E93CD0C
 

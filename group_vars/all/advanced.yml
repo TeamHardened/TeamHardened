@@ -453,16 +453,16 @@ samhain_email_alerts: true
 samhain_email_severity: crit
 samhain_digest_interval_minutes: 15
 
+# §doc crowdsec.settings — CrowdSec's digest, API port and extra collections
 # =============================================================================
 # CrowdSec — collaborative intrusion prevention
 # (only active when crowdsec_enabled: true in features.yml)
 # =============================================================================
 
-# How often the digest timer polls for new local-scenario bans and emits a
-# syslog line (program "crowdsec", daemon.warn facility). Tune upward to
-# reduce webhook notifications during bot surges; tune downward for faster
-# alerting. Does not affect CrowdSec's ban latency — the bouncer acts on each
-# decision immediately. This only affects how quickly the notification fires.
+# How often the digest timer reports new local-scenario bans, as one alert
+# (host-alert: email and chat). Tune upward for fewer messages during bot
+# surges; tune downward for faster reporting. Does not affect CrowdSec's ban
+# latency — the bouncer acts on each decision immediately.
 crowdsec_digest_interval_minutes: 60
 
 # Loopback port of CrowdSec's local API, which its firewall bouncer and cscli
@@ -480,6 +480,7 @@ crowdsec_extra_collections: []
 # (only active when falco_enabled: true in features.yml)
 # =============================================================================
 
+# §doc falco.settings — Falco's priority threshold, digest and rule files
 # Minimum alert priority forwarded to syslog. Falco's default `debug` floods
 # the log channel with routine events. `warning` is recommended for production:
 # it includes anomalies (shell in container, sensitive file read, etc.) while
@@ -487,6 +488,10 @@ crowdsec_extra_collections: []
 #
 # Options: debug | info | notice | warning | error | critical
 falco_min_priority: warning
+
+# How often Falco's new detections are emailed, as one alert (host-alert)
+# listing them. Chat (webhook role) gets each one as it happens.
+falco_digest_interval_minutes: 15
 
 # Additional Falco rule files to load alongside the default ruleset.
 # The default rules (/etc/falco/falco_rules.yaml, from the package) are always

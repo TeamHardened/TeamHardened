@@ -3,6 +3,7 @@
 # tasks/configure.yml — Configure CrowdSec acquisition and collections
 # =============================================================================
 
+# §doc crowdsec.waf-account — The WAF's account looked up
 # On a Podman host the WAF's lines are read from the journal and trusted only
 # from the WAF's own account (acquis.yaml.j2), whose UID the podman role
 # recorded with the project in projects.json.
@@ -41,6 +42,7 @@
                           if crowdsec_waf_account is defined else '' }}"
   notify: Restart crowdsec
 
+# §doc crowdsec.collections — The detection collections
 # =============================================================================
 # Install CrowdSec collections
 #
@@ -69,6 +71,7 @@
        + crowdsec_extra_collections }}
   notify: Restart crowdsec
 
+# §doc crowdsec.enroll — Community blocklist enrollment
 # =============================================================================
 # Optional: CrowdSec Console enrollment
 #

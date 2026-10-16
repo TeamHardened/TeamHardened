@@ -1,0 +1,10 @@
+[Unit]
+Description=Falco digest — one alert listing the new runtime events
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/falco-digest.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=falco-digest

@@ -54,3 +54,6 @@
 
 - name: Configure Falco
   ansible.builtin.include_tasks: configure.yml
+
+- name: Email Falco's detections as a digest
+  ansible.builtin.include_tasks: digest.yml

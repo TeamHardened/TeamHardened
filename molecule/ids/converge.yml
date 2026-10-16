@@ -47,3 +47,14 @@
         suricata_enabled: true
         samhain_enabled: true
         syslog_remote_host: ""
+
+  # The Falco digest only (falco role): Falco itself needs its eBPF probe in
+  # the host kernel, which these containers share, so it is not installed.
+  # verify feeds the digest syslog lines as Falco would write them.
+  post_tasks:
+    - name: Install the Falco digest (falco role)
+      ansible.builtin.include_role:
+        name: falco
+        tasks_from: digest
+      vars:
+        server_hostname: "{{ inventory_hostname }}.molecule.test"

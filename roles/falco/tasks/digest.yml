@@ -1,0 +1,36 @@
+---
+# =============================================================================
+# tasks/digest.yml — Email Falco's detections
+#
+# Falco writes each detection to syslog, where the webhook role posts it to
+# chat. Nothing turned them into email, so without the webhook role nobody
+# was told. The digest raises the new ones as one alert with host-alert
+# (base role) every falco_digest_interval_minutes: logged on local3, saved,
+# and emailed to the security list as a summary.
+# =============================================================================
+
+- name: Deploy the Falco digest script
+  ansible.builtin.template:
+    src: falco-digest.sh.j2
+    dest: /usr/local/sbin/falco-digest.sh
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Deploy the Falco digest service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - falco-digest.service
+    - falco-digest.timer
+
+- name: Enable and start the Falco digest timer
+  ansible.builtin.systemd:
+    name: falco-digest.timer
+    state: started
+    enabled: true
+    daemon_reload: true

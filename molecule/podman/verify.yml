@@ -617,6 +617,28 @@
       register: forged_ban
       changed_when: false
 
+    # The digest raises the new bans with host-alert (logged on local3, the
+    # alert facility) and reports each ban once.
+    - name: Run the ban digest twice
+      ansible.builtin.shell: |
+        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        /usr/local/sbin/crowdsec-digest.sh
+        /usr/local/sbin/crowdsec-digest.sh
+        sleep 1
+        journalctl -t crowdsec-digest SYSLOG_FACILITY=19 --since "$t" --no-pager -o cat
+      register: digest
+      changed_when: true
+
+    - name: Assert one alert listed the WAF's ban
+      vars:
+        _headers: "{{ digest.stdout_lines | select('match', '^ALERT id=') | list }}"
+      ansible.builtin.assert:
+        that:
+          - _headers | length == 1
+          - _headers[0] is search('subject=\"\\[CrowdSec\\] [0-9]+ new ban')
+          - digest.stdout is search(waf_ip ~ ' +crowdsecurity/http-')
+        fail_msg: "Digest alerts: {{ digest.stdout_lines }}"
+
     - name: Lift the burst's ban
       ansible.builtin.command: cscli decisions delete --ip {{ waf_ip }}
       changed_when: true

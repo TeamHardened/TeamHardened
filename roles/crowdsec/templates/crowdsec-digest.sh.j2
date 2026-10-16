@@ -2,39 +2,68 @@
 # /usr/local/sbin/crowdsec-digest.sh
 # Managed by Ansible — do not edit manually.
 #
-# Lists all local CrowdSec decisions (bans) added in the last
-# {{ crowdsec_digest_interval_minutes }} minutes by locally-run scenarios
-# (--origin crowdsec). Excludes CAPI decisions from the community blocklist
-# because those can number in the hundreds and are not actionable individually.
+{# §doc crowdsec.digest — The ban digest #}
+# Raises one alert (host-alert) listing the bans CrowdSec's own scenarios
+# decided since the last run (--origin crowdsec), every
+# {{ crowdsec_digest_interval_minutes }} minutes via crowdsec-digest.timer. Community blocklist
+# decisions (CAPI) are left out: they can number thousands and none is about
+# this server. Exits silently when there is no new ban.
 #
-# When new local bans exist, emits one syslog line at daemon.warn via logger,
-# which is picked up by the webhook role's f_webhook_crowdsec filter if
-# webhook_enabled: true. Runs every {{ crowdsec_digest_interval_minutes }}
-# minutes via crowdsec-digest.timer. Exits silently when no new bans exist.
+# Each ban is reported once: the state file holds the highest decision ID
+# already reported, and only decisions above it are listed. (A time window
+# alone would report a ban twice, or never, whenever the timer runs a little
+# early or late.)
+#
+# Testing: HOST_ALERT_DRY_RUN=1 prints the email instead of raising it.
 
 set -euo pipefail
 
-INTERVAL_MINUTES="{{ crowdsec_digest_interval_minutes }}"
 HOSTNAME_FQDN="{{ server_hostname }}"
+STATE_FILE=/var/lib/crowdsec-digest/last-decision-id
 
-# Query only decisions added by local scenarios (not community blocklist).
-# --since PThm = ISO 8601 duration (e.g. PT60M = last 60 minutes).
+mkdir -p "$(dirname "$STATE_FILE")"
+LAST_ID=$(cat "$STATE_FILE" 2>/dev/null || echo 0)
+
+# Twice the interval, so a late run still sees every ban since the last one;
+# the ID filter drops the ones already reported. (--since takes a Go
+# duration such as 120m; an ISO 8601 one such as PT120M is an error.)
 DECISIONS=$(cscli decisions list -o json --origin crowdsec \
-    --since "PT${INTERVAL_MINUTES}M" 2>/dev/null || echo "[]")
+    --since "$(( {{ crowdsec_digest_interval_minutes }} * 2 ))m")
 
-COUNT=$(echo "$DECISIONS" | python3 -c "import json,sys; d=json.load(sys.stdin); print(len(d) if d else 0)" 2>/dev/null || echo "0")
+REPORT=$(mktemp)
+trap 'rm -f "$REPORT"' EXIT
+
+# Writes the report and prints "<count> <highest ID>".
+read -r COUNT NEW_LAST_ID < <(LAST_ID="$LAST_ID" REPORT="$REPORT" python3 -c '
+import json, os, sys
+last = int(os.environ["LAST_ID"])
+items = []
+for alert in json.loads(sys.stdin.read() or "null") or []:
+    for d in alert.get("decisions") or []:
+        if d.get("id", 0) > last:
+            items.append(d)
+items.sort(key=lambda d: d["id"])
+with open(os.environ["REPORT"], "w") as out:
+    for d in items:
+        out.write("{:<40} {:<45} {}\n".format(
+            d.get("value", "?"), d.get("scenario", "?"), d.get("duration", "?")))
+print(len(items), max([d["id"] for d in items], default=last))
+' <<<"$DECISIONS")
 
 [[ "$COUNT" -eq 0 ]] && exit 0
 
-# Build a compact summary: IPs and the scenario that triggered each ban.
-SUMMARY=$(echo "$DECISIONS" | python3 -c "
-import json, sys
-decisions = json.load(sys.stdin)
-items = ['{} ({})'.format(d.get('value','?'), d.get('reason','?')) for d in decisions[:10]]
-if len(decisions) > 10:
-    items.append('... and {} more'.format(len(decisions) - 10))
-print(', '.join(items))
-" 2>/dev/null || echo "see: cscli decisions list --origin crowdsec")
+s=$([[ "$COUNT" -eq 1 ]] && echo '' || echo 's')
+{
+    echo "CrowdSec banned ${COUNT} address${s:+es} on ${HOSTNAME_FQDN} since the last digest."
+    echo
+    echo "To review   : cscli decisions list --origin crowdsec ; cscli alerts list"
+    echo "To unban    : cscli decisions delete --ip <address>"
+    echo
+    printf '%-40s %-45s %s\n' "Address" "Scenario" "Remaining"
+    cat "$REPORT"
+} | host-alert --tag crowdsec-digest --severity warning \
+        --subject "[CrowdSec] ${COUNT} new ban${s} on ${HOSTNAME_FQDN}"
 
-logger -t crowdsec -p daemon.warn \
-    "${COUNT} new CrowdSec ban(s) on ${HOSTNAME_FQDN} in the last ${INTERVAL_MINUTES}m: ${SUMMARY}"
+# Written only after host-alert accepted the digest, so a failed run is
+# reported again next time.
+[[ -n "${HOST_ALERT_DRY_RUN:-}" ]] || echo "$NEW_LAST_ID" > "$STATE_FILE"

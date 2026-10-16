@@ -574,6 +574,7 @@ suricata_enabled: false
 
 suricata_home_net: ""
 
+# §doc crowdsec.enable-setting — CrowdSec on or off, and the community blocklist
 # -----------------------------------------------------------------------------
 # CrowdSec — collaborative intrusion prevention
 #

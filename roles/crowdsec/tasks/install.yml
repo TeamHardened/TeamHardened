@@ -93,6 +93,7 @@
 
 # In --check mode the shell task above is skipped, so everything that depends
 # on its result is skipped too — nothing unverified is installed.
+# §doc crowdsec.key — Repository signing key verification
 - name: Verify CrowdSec signing key matches the pinned fingerprint
   ansible.builtin.assert:
     that:
@@ -302,6 +303,7 @@
     - Restart crowdsec
     - Restart crowdsec-firewall-bouncer
 
+# §doc crowdsec.lapi-port — The local API on its own port
 # The packages point the local API (LAPI), cscli and the bouncer at
 # 127.0.0.1:8080, which BunkerWeb holds on a Podman host: CrowdSec then cannot
 # start, and the bouncer polls BunkerWeb instead. CrowdSec reads a
@@ -332,6 +334,7 @@
     - Restart crowdsec
     - Restart crowdsec-firewall-bouncer
 
+# §doc crowdsec.bouncer-key — The bouncer registered
 # The bouncer package's install script registers the bouncer with the local
 # API and writes its key into the bouncer's config. When that fails (on RHEL
 # dnf can run it before the engine's database exists), the config keeps the
@@ -371,6 +374,7 @@
     state: started
     enabled: true
 
+# §doc crowdsec.bouncer — Bans enforced in the firewall
 - name: Enable and start CrowdSec firewall bouncer
   ansible.builtin.systemd:
     name: "{{ crowdsec_bouncer_service }}"

@@ -1,0 +1,11 @@
+[Unit]
+Description=Falco digest timer
+
+[Timer]
+# How quickly a Falco detection is emailed. Falco itself acts on nothing; it
+# only reports. Tune falco_digest_interval_minutes in advanced.yml.
+OnBootSec={{ falco_digest_interval_minutes }}m
+OnUnitActiveSec={{ falco_digest_interval_minutes }}m
+
+[Install]
+WantedBy=timers.target

@@ -259,6 +259,8 @@ filter f_webhook_scan {
     #                   held packages skipped, or an update run failed
     #   suricata-rules-update — the daily IDS rule download or its
     #                   validation failed, or was skipped for lack of memory
+    #   crowdsec-digest — crowdsec-digest.sh (crowdsec role): new bans by
+    #                   CrowdSec's own scenarios, one alert per interval
     # program() is a regular expression matched anywhere; type(string)
     # makes each an exact match. f_host_alert (logging role, syslog-ng.conf)
     # accepts only alerts from root and trusted services: any local account
@@ -268,7 +270,8 @@ filter f_webhook_scan {
         program("security-scan" type(string)) or
         program("cve-scanner" type(string)) or
         program("vendor-package-update" type(string)) or
-        program("suricata-rules-update" type(string))
+        program("suricata-rules-update" type(string)) or
+        program("crowdsec-digest" type(string))
     );
 };
 
@@ -284,14 +287,6 @@ filter f_webhook_ufw_egress {
     # letters). Single quotes: syslog-ng does not process escapes in them.
     message('\[UFW (BLOCK|[A-Z ]+ EGRESS BLOCK)\]' type("pcre")) and
     match("OUT=[^ ]" value("MESSAGE") type("pcre"));
-};
-
-filter f_webhook_crowdsec {
-    # CrowdSec ban-digest summaries from crowdsec-digest.sh.
-    # The script calls `logger -t crowdsec -p daemon.warn` when local-scenario
-    # bans are found (excludes CAPI/community-blocklist noise). One line per
-    # digest interval (default hourly) — not per individual ban event.
-    program("crowdsec");
 };
 
 filter f_webhook_suricata {
@@ -418,7 +413,7 @@ log {
         };
 
         # Scan findings, CVE alerts, vendor package updates, failed IDS
-        # rule updates — immediate, at the severity the script raised. The
+        # rule updates, CrowdSec ban digests — immediate, at the severity the script raised. The
         # post shows the alert's subject, not host-alert's header line.
         channel {
             filter(f_webhook_scan);
@@ -433,8 +428,7 @@ log {
             rewrite { set("${.alert.subject}" value("MESSAGE")); };
         };
 
-        # CrowdSec digests and Falco alerts — immediate, as logged
-        channel { filter(f_webhook_crowdsec); };
+        # Falco alerts — immediate, as logged
         channel { filter(f_webhook_falco); };
 
         # Monitoring alerts (Prometheus via the alert bridge) — immediate,

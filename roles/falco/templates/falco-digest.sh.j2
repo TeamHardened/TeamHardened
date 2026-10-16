@@ -1,0 +1,77 @@
+#!/bin/bash
+# /usr/local/sbin/falco-digest.sh
+# Managed by Ansible — do not edit manually.
+#
+{# §doc falco.digest — The alert digest #}
+# Raises one alert (host-alert) listing the events Falco reported since the
+# last run, every {{ falco_digest_interval_minutes }} minutes via falco-digest.timer, so a burst of
+# detections is one email rather than hundreds. Exits silently when there
+# is nothing new. Chat (webhook role) still gets each event as Falco logs it.
+#
+# What counts as a Falco event: journal entries with the syslog identifier
+# "falco" that root sent through syslog. Falco runs as root; journald takes
+# the sender's UID from the kernel, so a local user who runs
+# `logger -t falco` cannot add events, and Falco's own start-up messages
+# (its standard output) are left out.
+#
+# Each event is reported once: the journal cursor of the last one reported
+# is kept, and the next run starts after it.
+#
+# Testing: HOST_ALERT_DRY_RUN=1 prints the email instead of raising it.
+
+set -euo pipefail
+
+HOSTNAME_FQDN="{{ server_hostname }}"
+STATE_FILE=/var/lib/falco-digest/cursor
+MATCH=(-t falco _UID=0 _TRANSPORT=syslog)
+
+mkdir -p "$(dirname "$STATE_FILE")"
+EVENTS=$(mktemp)
+REPORT=$(mktemp)
+trap 'rm -f "$EVENTS" "$REPORT"' EXIT
+
+cursor=$(cat "$STATE_FILE" 2>/dev/null || true)
+# A cursor the journal no longer has (rotated away, or a new machine ID)
+# makes journalctl fail; start again from the last interval then.
+if [[ -z "$cursor" ]] || ! journalctl "${MATCH[@]}" --after-cursor "$cursor" \
+        -o json --no-pager > "$EVENTS" 2>/dev/null; then
+    journalctl "${MATCH[@]}" --since "{{ falco_digest_interval_minutes }} min ago" \
+        -o json --no-pager > "$EVENTS"
+fi
+
+# Writes the report and prints "<count> <severity> <last cursor>".
+read -r COUNT SEVERITY LAST_CURSOR < <(REPORT="$REPORT" python3 -c '
+import datetime, json, os, sys
+names = {0: "Emergency", 1: "Alert", 2: "Critical", 3: "Error",
+         4: "Warning", 5: "Notice", 6: "Informational", 7: "Debug"}
+events = [json.loads(line) for line in sys.stdin if line.strip()]
+with open(os.environ["REPORT"], "w") as out:
+    for e in events:
+        when = datetime.datetime.fromtimestamp(
+            int(e["__REALTIME_TIMESTAMP"]) / 1e6).isoformat(" ", "seconds")
+        prio = int(e.get("PRIORITY", 4))
+        msg = e.get("MESSAGE", "")
+        if isinstance(msg, list):  # journald stores non-UTF-8 text as bytes
+            msg = bytes(msg).decode("utf-8", "replace")
+        out.write("{}  {:<9} {}\n".format(when, names.get(prio, prio), msg))
+top = min([int(e.get("PRIORITY", 4)) for e in events], default=4)
+severity = "crit" if top <= 2 else {3: "err", 4: "warning", 5: "notice"}.get(top, "info")
+print(len(events), severity, events[-1]["__CURSOR"] if events else "-")
+' < "$EVENTS")
+
+[[ "$COUNT" -eq 0 ]] && exit 0
+
+s=$([[ "$COUNT" -eq 1 ]] && echo '' || echo 's')
+{
+    echo "Falco reported ${COUNT} runtime event${s} on ${HOSTNAME_FQDN} since the last digest (highest: ${SEVERITY})."
+    echo
+    echo "Each line names the rule, the process and, for a container, its name and image."
+    echo "Read them all : journalctl -t falco _UID=0 _TRANSPORT=syslog --since today"
+    echo
+    cat "$REPORT"
+} | host-alert --tag falco-digest --severity "$SEVERITY" \
+        --subject "[Falco] ${COUNT} runtime event${s} on ${HOSTNAME_FQDN}"
+
+# Written only after host-alert accepted the digest, so a failed run is
+# reported again next time.
+[[ -n "${HOST_ALERT_DRY_RUN:-}" ]] || echo "$LAST_CURSOR" > "$STATE_FILE"

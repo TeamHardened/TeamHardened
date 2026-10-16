@@ -2,14 +2,11 @@
 # =============================================================================
 # tasks/digest.yml — Deploy the CrowdSec ban-digest systemd timer
 #
-# The digest script polls `cscli decisions list --origin crowdsec` on a
-# schedule and emits a syslog line (logger -t crowdsec -p daemon.warn) when
-# new local-scenario bans exist. The webhook role's f_webhook_crowdsec filter
-# picks this up and forwards it to configured Slack/Discord/webhook targets.
-#
-# Using `logger` rather than email keeps the notification lightweight and
-# avoids duplicating the fail2ban email digest pattern for what is essentially
-# the same information at a higher level.
+# The digest script lists the bans CrowdSec's own scenarios decided since
+# its last run and raises them as one alert with host-alert (base role):
+# logged, emailed to the security list as a summary, and posted to chat by
+# the webhook role. Hourly by default (crowdsec_digest_interval_minutes), so
+# a bot surge is one email, not hundreds.
 # =============================================================================
 
 - name: Deploy crowdsec-digest script

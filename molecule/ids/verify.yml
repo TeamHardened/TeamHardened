@@ -494,3 +494,49 @@
     - name: Check the fail2ban logrotate file keeps a year of history
       ansible.builtin.command: grep -Eq '^\s*rotate 52$' /etc/logrotate.d/fail2ban
       changed_when: false
+
+# Falco writes each detection to syslog as root; the digest must email them
+# as one alert, once, and ignore lines another user writes under Falco's name.
+- name: Verify — the Falco digest (falco role)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Write two Falco events as root and a forged one as nobody, then run the digest twice
+      ansible.builtin.shell: |
+        set -eu
+        /usr/local/sbin/falco-digest.sh   # the events written so far count as already seen
+        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        logger -t falco -p user.warning 'Warning Molecule test: sensitive file opened (file=/etc/shadow)'
+        logger -t falco -p user.crit 'Critical Molecule test: shell in a container (container=web)'
+        setpriv --reuid=65534 --regid=65534 --clear-groups \
+          logger -t falco -p user.crit 'Critical Molecule forged event'
+        sleep 1
+        /usr/local/sbin/falco-digest.sh
+        /usr/local/sbin/falco-digest.sh
+        sleep 1
+        journalctl -t falco-digest SYSLOG_FACILITY=19 --since "$t" --no-pager -o cat
+      register: falco_digest
+      changed_when: true
+
+    - name: Assert one critical alert listed root's two events and not the forged one
+      vars:
+        _headers: "{{ falco_digest.stdout_lines | select('match', '^ALERT id=') | list }}"
+      ansible.builtin.assert:
+        that:
+          - _headers | length == 1
+          - _headers[0] is search('subject=\"\\[Falco\\] 2 runtime events')
+          - falco_digest.stdout is search('Critical +Critical Molecule test. shell in a container')
+          - falco_digest.stdout is search('Warning +Warning Molecule test. sensitive file opened')
+          - falco_digest.stdout is not search('forged')
+        fail_msg: "Digest alerts: {{ falco_digest.stdout_lines }}"
+
+    - name: Read the digest's syslog severity
+      ansible.builtin.command: journalctl -t falco-digest SYSLOG_FACILITY=19 -n 1 -o json --no-pager
+      register: falco_digest_prio
+      changed_when: false
+
+    - name: Assert the digest was raised at the highest event's severity (crit)
+      ansible.builtin.assert:
+        that: (falco_digest_prio.stdout | from_json).PRIORITY == '2'
+        fail_msg: "{{ falco_digest_prio.stdout }}"

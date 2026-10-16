@@ -8,6 +8,7 @@
 # Each source block is a YAML document separated by ---. The `labels` field
 # maps to scenario collections installed via `cscli collections install`.
 
+{# §doc crowdsec.source-ssh — SSH logins #}
 ---
 # SSH authentication logs
 # The crowdsecurity/sshd collection detects brute-force credential-stuffing,
@@ -19,6 +20,7 @@ filenames:
 labels:
   type: syslog
 
+{# §doc crowdsec.source-ufw — The firewall's dropped packets #}
 ---
 # Kernel iptables DROP log (UFW logging)
 # UFW logs every blocked packet to the kernel facility using the [UFW BLOCK]
@@ -33,6 +35,7 @@ filenames:
 labels:
   type: syslog
 
+{# §doc crowdsec.source-waf — BunkerWeb's log #}
 {% if bunkerweb_enabled | bool and container_mode != 'kubernetes' %}
 ---
 # BunkerWeb's access and error log
