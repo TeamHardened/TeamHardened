@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 852 332" width="852" role="img" aria-labelledby="title desc">
+  <title id="title">One daemon as root, or one account per project</title>
+  <desc id="desc">Two ways to run containers. With Docker, one daemon, dockerd, runs as root and serves every project through one socket; whoever can use the socket is effectively root. Projects A and B both run under that daemon, so an escape from project A's containers reaches root: every project and the whole host. With rootless Podman, root only runs podman-project, which switches between accounts and runs no container itself. Each project runs as its own account, ct-a and ct-b, each with its own range of user IDs and a private home. An escape from ct-a's containers lands in the account ct-a: it reaches no other project and not root.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="851" height="331" rx="12"/>
+  <!-- Left: one daemon as root -->
+  <rect class="panel" x="16" y="16" width="400" height="300" rx="10"/>
+  <text class="ink title" x="30" y="40">Docker: one daemon, as root</text>
+  <rect class="untrusted" x="30" y="56" width="372" height="62" rx="8"/>
+  <text class="t-untrusted title" x="40" y="77">dockerd (root)</text>
+  <text class="muted small" x="40" y="95">one socket; whoever can use it is root</text>
+  <rect class="neutral" x="30" y="150" width="176" height="62" rx="8"/>
+  <text class="ink title" x="40" y="171">Project A</text>
+  <text class="muted small" x="40" y="189">containers</text>
+  <rect class="neutral" x="226" y="150" width="176" height="62" rx="8"/>
+  <text class="ink title" x="236" y="171">Project B</text>
+  <text class="muted small" x="236" y="189">containers</text>
+  <path class="line" d="M118 120 V148" marker-end="url(#arrow)"/>
+  <path class="line" d="M314 120 V148" marker-end="url(#arrow)"/>
+  <rect class="untrusted" x="30" y="240" width="372" height="56" rx="8"/>
+  <text class="t-untrusted title" x="40" y="261">An escape from A</text>
+  <text class="muted small" x="40" y="279">reaches root: every project, the whole host</text>
+  <path class="line" d="M118 214 V238" marker-end="url(#arrow)"/>
+
+  <!-- Right: one account per project -->
+  <rect class="panel" x="436" y="16" width="400" height="300" rx="10"/>
+  <text class="ink title" x="450" y="40">Rootless Podman: one account per project</text>
+  <rect class="control" x="450" y="56" width="372" height="62" rx="8"/>
+  <text class="ink title" x="460" y="77">root (podman-project)</text>
+  <text class="muted small" x="460" y="95">switches accounts; runs no container</text>
+  <rect class="protected" x="450" y="150" width="176" height="62" rx="8"/>
+  <text class="t-protected title" x="460" y="171">ct-a</text>
+  <text class="muted small" x="460" y="189">its own UID range,</text>
+  <text class="muted small" x="460" y="204">private home</text>
+  <rect class="protected" x="646" y="150" width="176" height="62" rx="8"/>
+  <text class="t-protected title" x="656" y="171">ct-b</text>
+  <text class="muted small" x="656" y="189">its own UID range,</text>
+  <text class="muted small" x="656" y="204">private home</text>
+  <path class="line" d="M538 120 V148" marker-end="url(#arrow)"/>
+  <path class="line" d="M734 120 V148" marker-end="url(#arrow)"/>
+  <rect class="protected" x="450" y="240" width="372" height="56" rx="8"/>
+  <text class="t-protected title" x="460" y="261">An escape from ct-a</text>
+  <text class="muted small" x="460" y="279">lands in ct-a: no other project, no root</text>
+  <path class="line" d="M538 214 V238" marker-end="url(#arrow)"/>
+</svg>

@@ -24,6 +24,7 @@
     label: "{{ item.name }}"
   notify: Reload systemd
 
+# §doc podman.update-timer — The update timer
 # Hourly by default (docker_update_interval_minutes, shared with Docker
 # hosts): pull and build new images, update services one at a time in
 # dependency order, roll a service back if its health check fails, then

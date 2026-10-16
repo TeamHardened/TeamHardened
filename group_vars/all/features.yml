@@ -28,7 +28,7 @@
 #
 # A host that already runs Docker projects stops before anything changes
 # when this resolves to podman: set docker to keep them, or migrate them
-# first (roles/podman/README.md, "Migrating an existing Docker host").
+# first (roles/podman/README.md, "Moving a Docker host to Podman").
 # -----------------------------------------------------------------------------
 container_runtime: >-
   {{ 'docker'

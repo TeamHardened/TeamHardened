@@ -1,4 +1,5 @@
 ---
+# §doc podman.firewall — The firewall data
 # =============================================================================
 # podman role — UFW: per-account egress and the low-port redirect
 #

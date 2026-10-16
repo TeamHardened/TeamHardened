@@ -1,4 +1,5 @@
 ---
+# §doc podman.validate — Settings checked
 # =============================================================================
 # podman role — configuration checks that need no host state
 # =============================================================================

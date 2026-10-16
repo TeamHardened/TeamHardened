@@ -1,4 +1,5 @@
 ---
+# §doc podman.accounts — One account per project
 # =============================================================================
 # podman role — accounts, subordinate ID ranges, user managers
 #
@@ -60,6 +61,7 @@
   # append: false — the account's groups are exactly these, so a project
   # removed from ct-images by mistake is corrected on the next run.
 
+# §doc podman.homes — Private homes
 - name: Make account homes private
   ansible.builtin.file:
     path: "{{ podman_accounts_home }}/{{ item.name }}"
@@ -125,6 +127,7 @@
     mode: "0644"
     validate: "python3 -c \"import json; json.load(open('%s'))\""
 
+# §doc podman.subids — Subordinate ID ranges
 # Ranges come from a high-water mark that only grows (podman-project
 # subid-ensure), above everything useradd hands out automatically, so two
 # accounts never share IDs and a deleted account's range is never reused.

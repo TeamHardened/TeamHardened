@@ -904,7 +904,7 @@
               To keep Docker, set container_runtime: docker in
               group_vars/all/features.yml (or for this host only, in its
               host_vars). To move to rootless Podman, follow
-              "Migrating an existing Docker host" in roles/podman/README.md :
+              "Moving a Docker host to Podman" in roles/podman/README.md :
               stop and remove each docker-project-<name> service first, then
               run the playbook again.
             quiet: true

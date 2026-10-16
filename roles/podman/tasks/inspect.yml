@@ -1,4 +1,5 @@
 ---
+# §doc podman.inspect — Compose files checked
 # =============================================================================
 # podman role — read each project's Compose model and refuse what rootless
 # Podman cannot (or must not) run
@@ -99,6 +100,7 @@
       {%- endfor -%}
       {{ out }}
 
+# §doc podman.no-low-ports — No ports below 1024
 # An unprivileged account cannot bind ports below 1024. The firewall
 # redirects them instead (firewall.yml); the project must publish the
 # redirect target.
@@ -116,6 +118,7 @@
   loop_control:
     label: "{{ item.name }}"
 
+# §doc podman.no-host-net — No host networking
 # Rootless host networking shares the HOST's network namespace, including
 # every service that listens only on 127.0.0.1 (other projects' upstreams,
 # local admin interfaces). It would undo the per-project isolation.
@@ -132,6 +135,7 @@
   loop_control:
     label: "{{ item.name }}"
 
+# §doc podman.no-socket — No engine sockets
 - name: Refuse container-engine socket mounts
   ansible.builtin.assert:
     that: item.socket_mounts | length == 0

@@ -2,6 +2,7 @@
 # /usr/local/sbin/podman-project-logs
 # Managed by Ansible (podman role) — do not edit manually.
 #
+# §doc podman.logs — Reading a project's logs safely
 # Shows a project's container logs to its project-admins (scoped sudo rule,
 # users role) and superusers.
 #

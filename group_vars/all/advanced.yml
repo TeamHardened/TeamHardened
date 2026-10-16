@@ -122,6 +122,7 @@ docker_no_new_privileges_enabled: true
 docker_disable_icc: true
 docker_daemon_hardening_enabled: true
 
+# §doc podman.settings — Podman settings
 # =============================================================================
 # Podman (container_runtime: podman) — see roles/podman/README.md
 # docker_update_interval_minutes above sets the update interval here too.

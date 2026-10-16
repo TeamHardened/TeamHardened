@@ -98,6 +98,7 @@
     group: root
     mode: "0644"
 
+# §doc podman.short-names — Short names on Docker Hub only
 # Docker resolves a short image name ("nginx:1.27") on Docker Hub only.
 # Podman would otherwise try every registry in unqualified-search-registries,
 # and an attacker who registers the same name on another registry could get

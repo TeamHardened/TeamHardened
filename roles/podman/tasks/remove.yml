@@ -1,4 +1,5 @@
 ---
+# §doc podman.remove — Removing a project
 # =============================================================================
 # podman role — remove projects that are no longer in docker_projects
 #

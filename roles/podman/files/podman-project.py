@@ -2,6 +2,7 @@
 # /usr/local/sbin/podman-project
 # Managed by Ansible (podman role) — do not edit manually.
 #
+# §doc podman.helper — podman-project: root switches accounts, runs nothing
 # Runs, updates, rolls back and cleans up rootless Podman Compose projects.
 # Runs as root, but never runs a container as root: root only switches
 # between unprivileged accounts (runuser), so no account needs any right over
@@ -245,6 +246,7 @@ def save_state(name, st):
     os.replace(tmp, state_path(name))
 
 
+# §doc podman.override — The Compose override: verified IDs, no-new-privileges
 def write_override(name, images, services, cfg):
     """Point every service at a verified image ID; add no-new-privileges.
 
@@ -277,6 +279,7 @@ def write_override(name, images, services, cfg):
     os.replace(tmp, path)
 
 
+# §doc podman.image-supply — Pull, build, hand over, verify
 # =============================================================================
 # Image supply: pull (ct-pull) or build (ct-build-<project>), hand over, verify
 # =============================================================================
@@ -289,6 +292,7 @@ def build_dir(name):
     return os.path.join(BUILD_ROOT, name)
 
 
+# §doc podman.hand-over — The image ID check
 def hand_over(name, producer, ref, image, out_dir):
     """Save `ref` (ID `image`) as `producer`, load it into the project
     account, and verify the loaded ID. Skipped when already present."""
@@ -608,6 +612,7 @@ def cmd_stop(name):
     log("%s stopped" % name)
 
 
+# §doc podman.cleanup — What cleanup keeps
 def keep_set(st, generations):
     keep = set(st["current"].values())
     for gen in st["previous"][:generations]:
@@ -641,6 +646,7 @@ def prune_account(account, keep):
     # IDs above, which no state file keeps, are ever removed.
 
 
+# §doc podman.update — Updates, health checks, rollback and holds
 def update_project(name):
     p = project(name)
     gens = int(S["rollback_generations"])
