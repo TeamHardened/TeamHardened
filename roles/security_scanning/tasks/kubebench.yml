@@ -1,4 +1,5 @@
 ---
+# §doc scan.kube-bench — kube-bench
 # =============================================================================
 # kube-bench — CIS Kubernetes Benchmark scanner
 #
@@ -15,7 +16,7 @@
 # take any remediation action — it only reports.
 #
 # WHEN IT RUNS
-#   Monthly, via cron (kube_bench_scan_minute/hour/dom in advanced.yml).
+#   Monthly, from a systemd timer (kube_bench_scan_minute/hour/dom in advanced.yml).
 #   On findings, raises an alert with host-alert (tag security-scan) so the
 #   webhook role's existing f_webhook_scan filter forwards the alert.
 #
@@ -39,6 +40,7 @@
 #   YAML definitions (cfg/ directory). No apt/yum/zypper repo exists — the
 #   archive is downloaded from GitHub releases and VERIFIED before use.
 #
+# §doc scan.kube-bench-updates — Auto or pinned
 # UPDATES — standalone_tools_update_policy (group_vars/all/advanced.yml)
 #   auto   (default) — each playbook run asks the GitHub API for the newest
 #          release and installs it if it differs from the installed one. The
@@ -260,15 +262,18 @@
     group: root
     mode: "0750"
 
-- name: Schedule monthly kube-bench CIS scan (cron)
-  ansible.builtin.cron:
-    name: "Monthly CIS Kubernetes Benchmark (kube-bench)"
-    minute: "{{ kube_bench_scan_minute }}"
-    hour: "{{ kube_bench_scan_hour }}"
-    day: "{{ kube_bench_scan_dom }}"
-    user: root
-    job: "/usr/local/sbin/kube-bench-scan.sh >> /var/log/kube-bench.log 2>&1"
-    state: present
+- name: Schedule the monthly kube-bench cis scan
+  ansible.builtin.include_tasks: timer.yml
+  vars:
+    scan_time: "{{ '%02d:%02d:00' | format(kube_bench_scan_hour | int, kube_bench_scan_minute | int) }}"
+    scan:
+      name: kube-bench
+      description: "Monthly kube-bench CIS scan"
+      command: "/usr/local/sbin/kube-bench-scan.sh"
+      log: /var/log/kube-bench.log
+      on_calendar: "*-*-{{ '%02d' | format(kube_bench_scan_dom | int) }} {{ scan_time }}"
+      cron_name: "Monthly CIS Kubernetes Benchmark (kube-bench)"
+      enabled: true
 
 - name: Configure logrotate for kube-bench logs
   ansible.builtin.copy:

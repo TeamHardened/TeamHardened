@@ -1,4 +1,5 @@
 ---
+# §doc scan.logwatch — Logwatch
 # =============================================================================
 # Logwatch — daily log digest
 #
@@ -21,6 +22,17 @@
     group: root
     mode: "0755"
 
+# logwatch.conf points TmpDir at /var/cache/logwatch. Rocky/AlmaLinux's
+# package creates it; Debian/Ubuntu's does not, and Logwatch then stops at
+# once ("No such file or directory"), so no digest was ever sent there.
+- name: Create Logwatch's working directory
+  ansible.builtin.file:
+    path: /var/cache/logwatch
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Deploy Logwatch configuration
   ansible.builtin.template:
     src: logwatch.conf.j2
@@ -38,11 +50,15 @@
     state: absent
   failed_when: false
 
-- name: Schedule daily Logwatch digest (cron)
-  ansible.builtin.cron:
-    name: "Logwatch daily log digest"
-    minute: "{{ logwatch_minute }}"
-    hour: "{{ logwatch_hour }}"
-    user: root
-    job: "/usr/sbin/logwatch --output mail >> /var/log/logwatch.log 2>&1"
-    state: present
+- name: Schedule the daily logwatch digest
+  ansible.builtin.include_tasks: timer.yml
+  vars:
+    scan_time: "{{ '%02d:%02d:00' | format(logwatch_hour | int, logwatch_minute | int) }}"
+    scan:
+      name: logwatch
+      description: "Daily Logwatch digest"
+      command: "/usr/sbin/logwatch --output mail"
+      log: /var/log/logwatch.log
+      on_calendar: "*-*-* {{ scan_time }}"
+      cron_name: "Logwatch daily log digest"
+      enabled: true

@@ -1,4 +1,5 @@
 ---
+# §doc scan.maldet — maldet, opt-in
 # =============================================================================
 # Linux Malware Detect (maldet / LMD) — OPT-IN (maldet_enabled: false by default)
 #
@@ -64,6 +65,7 @@
       {{ (security_scanning_maldet_marker.content | default('') | b64decode | trim | lower)
          != (maldet_tarball_sha256 | string | lower) }}
 
+# §doc scan.maldet-checksum — The tarball checked before it runs
 - name: Download and install maldet
   when: security_scanning_maldet_needs_install | bool
   block:

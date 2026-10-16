@@ -1,0 +1,135 @@
+---
+# =============================================================================
+# molecule/security_scanning/verify.yml — scheduling and alerts
+#
+#   1. every enabled scan has a systemd timer at its configured time; the
+#      switched-off ones (malware, kube-bench) have none
+#   2. no scan is scheduled through cron: the old cron entry is gone
+#      (Debian), and root's crontab holds no scan
+#   3. AIDE reports a file planted after the baseline, as an alert raised
+#      with host-alert (syslog local3) whose saved report names the file
+#   4. the weekly rootkit scan runs to its end from its service
+#   5. Logwatch hands its digest to host-alert (--message)
+# =============================================================================
+
+- name: Verify — security_scanning
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/advanced.yml
+  tasks:
+    # -------------------------------------------------------------------------
+    # 1. Timers
+    # -------------------------------------------------------------------------
+    - name: Read the scan timers
+      ansible.builtin.shell: |
+        for t in aide rootkit lynis logwatch malware kube-bench; do
+          printf '%s %s %s\n' "$t" \
+            "$(systemctl is-enabled security-scan-$t.timer 2>/dev/null | head -1)" \
+            "$(systemctl show -p TimersCalendar --value security-scan-$t.timer 2>/dev/null | grep -o 'OnCalendar=[^;]*' | head -1)"
+        done
+      register: timers
+      changed_when: false
+
+    - name: Assert each enabled scan has its timer, at its configured time
+      ansible.builtin.assert:
+        that:
+          - "timers.stdout is search('(?m)^aide enabled OnCalendar=\\\\*-\\\\*-\\\\* ' ~ ('%02d:%02d:00' | format(aide_check_hour | int, aide_check_minute | int)))"
+          - "timers.stdout is search('(?m)^rootkit enabled OnCalendar=Sun \\\\*-\\\\*-\\\\* ' ~ ('%02d:%02d:00' | format(rootkit_scan_hour | int, rootkit_scan_minute | int)))"
+          - "timers.stdout is search('(?m)^lynis enabled OnCalendar=\\\\*-\\\\*-' ~ ('%02d' | format(lynis_scan_dom | int)))"
+          - "timers.stdout is search('(?m)^logwatch enabled ')"
+          - "timers.stdout is search('(?m)^malware (not-found|none)')"
+          - "timers.stdout is search('(?m)^kube-bench (not-found|none)')"
+        fail_msg: "{{ timers.stdout_lines }}"
+
+    # -------------------------------------------------------------------------
+    # 2. No cron needed
+    # -------------------------------------------------------------------------
+    - name: Read root's crontab, if there is a crontab
+      ansible.builtin.shell: |
+        if command -v crontab >/dev/null; then crontab -l -u root 2>/dev/null || true; else echo NO-CRONTAB; fi
+      register: crontab
+      changed_when: false
+
+    # On Rocky, logwatch and rkhunter require crontabs, which brings cron
+    # back: the point is that no scan is scheduled through it.
+    - name: Assert no scan is scheduled through cron
+      ansible.builtin.assert:
+        that:
+          - "'AIDE daily integrity check' not in crontab.stdout"
+          - crontab.stdout is not search('aide-check|weekly-security-scan|lynis audit|logwatch|kube-bench')
+        fail_msg: "{{ crontab.stdout_lines }}"
+
+    # -------------------------------------------------------------------------
+    # 3. AIDE reports a planted file
+    # -------------------------------------------------------------------------
+    - name: Plant a file in a monitored directory and run the AIDE check
+      ansible.builtin.shell: |
+        printf '#!/bin/sh\n' > /usr/bin/molecule-planted
+        chmod 0755 /usr/bin/molecule-planted
+        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        systemctl start security-scan-aide.service || true
+        journalctl -t security-scan SYSLOG_FACILITY=19 --since "$t" -o cat --no-pager | grep '^ALERT id='
+      register: aide_alert
+      changed_when: false
+      failed_when: false
+
+    - name: Find the saved report of that alert
+      ansible.builtin.shell: grep -l 'molecule-planted' /var/lib/host-alert/reports/*.txt
+      register: aide_report
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the planted file was reported as an alert
+      ansible.builtin.assert:
+        that:
+          - aide_alert.stdout is search('subject="AIDE (INTEGRITY VIOLATION|ERROR)')
+          - aide_report.rc == 0
+        fail_msg: >-
+          The AIDE check must raise an alert (host-alert, local3) whose saved
+          report names /usr/bin/molecule-planted. Alert: {{ aide_alert.stdout_lines }};
+          report search rc {{ aide_report.rc }}.
+
+    - name: Remove the planted file
+      ansible.builtin.file:
+        path: /usr/bin/molecule-planted
+        state: absent
+
+    # -------------------------------------------------------------------------
+    # 4. The rootkit scan runs from its service
+    # -------------------------------------------------------------------------
+    - name: Run the weekly rootkit scan
+      ansible.builtin.shell: |
+        systemctl start security-scan-rootkit.service || true
+        tail -n 5 /var/log/security-scan.log
+      register: rootkit
+      changed_when: false
+
+    - name: Assert the rootkit scan ran to its end
+      ansible.builtin.assert:
+        that: rootkit.stdout is search('Rootkit scan. clean|ALERT raised . rootkit findings')
+        fail_msg: "{{ rootkit.stdout_lines }}"
+
+    # -------------------------------------------------------------------------
+    # 5. Logwatch hands its digest to host-alert
+    # -------------------------------------------------------------------------
+    # The timer's command, for today: a container minutes old has nothing
+    # for "yesterday" (the configured range), and Logwatch sends no empty
+    # report. The service itself must still succeed.
+    - name: Run the Logwatch service, then its digest for today
+      ansible.builtin.shell: |
+        systemctl start security-scan-logwatch.service
+        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        /usr/sbin/logwatch --output mail --range today
+        sleep 2
+        journalctl -t logwatch SYSLOG_FACILITY=19 --since "$t" -o cat --no-pager | grep '^ALERT id=' || true
+      register: logwatch
+      changed_when: false
+
+    - name: Assert the digest was raised as an alert
+      ansible.builtin.assert:
+        that: logwatch.stdout is search('^ALERT id=\S+ to=security .*summary=1')
+        fail_msg: >-
+          Logwatch must hand its email to host-alert (logwatch.conf's mailer),
+          which logs it on local3 with the configured summary. Got:
+          {{ logwatch.stdout_lines }}

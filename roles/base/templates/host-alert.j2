@@ -162,7 +162,9 @@ fi
 # The summary: the report's lines up to the first empty one, at most
 # SUMMARY_MAX. The header's summary=<n> lets the mailer take the same lines
 # from the log.
-summary=$(printf '%s\n' "$body" | awk -v max="$SUMMARY_MAX" 'NF == 0 || NR > max { exit } { print }')
+# (awk reads to the end rather than exiting early, which would break the
+# pipe for printf on a long report.)
+summary=$(printf '%s\n' "$body" | awk -v max="$SUMMARY_MAX" 'done { next } NF == 0 || NR > max { done = 1; next } { print }')
 if [ -n "$summary" ]; then
     summary_lines=$(printf '%s\n' "$summary" | wc -l)
 else
@@ -238,7 +240,9 @@ fi
     printf 'ALERT id=%s to=%s%s summary=%d%s subject="%s"\n' \
         "$id" "$to" "$mailed" "$summary_lines" "$saved" "$subject"
     if [ "$total" -gt 0 ]; then
-        printf '%s\n' "$body" | head -n "$ALERT_MAX_LINES" | sed "s/^/id=$id | /"
+        # awk, not head: head stops reading at the limit, and printf then
+        # fails with "Broken pipe" on a long report.
+        printf '%s\n' "$body" | awk -v max="$ALERT_MAX_LINES" -v id="$id" 'NR <= max { print "id=" id " | " $0 }'
         if [ "$total" -gt "$ALERT_MAX_LINES" ]; then
             printf 'id=%s | ... %d more line(s)%s\n' "$id" "$((total - ALERT_MAX_LINES))" \
                 "${saved:+ in $saved_path}"

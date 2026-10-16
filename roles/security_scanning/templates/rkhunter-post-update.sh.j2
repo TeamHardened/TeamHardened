@@ -1,5 +1,6 @@
 #!/bin/bash
 # /usr/local/sbin/rkhunter-post-update.sh
+{# §doc scan.rkhunter-update — rkhunter's baseline after package updates #}
 # Rebuilds rkhunter's file properties baseline (rkhunter --propupd) after a
 # package update. Called by a systemd ExecStartPost drop-in on the same
 # package updater units that refresh the AIDE baseline (tasks/rkhunter.yml,

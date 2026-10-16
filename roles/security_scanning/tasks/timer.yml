@@ -1,0 +1,92 @@
+---
+# §doc scan.timers — Scans run from systemd timers
+# =============================================================================
+# One scheduled scan as a systemd service and timer
+#
+# Included once per scan with `scan` set to:
+#   name         unit name (security-scan-<name>.service / .timer)
+#   description  what it does, for systemctl list-timers
+#   command      the command line (its output goes to `log`)
+#   log          log file the output is appended to
+#   on_calendar  when it runs, in systemd's calendar syntax
+#   cron_name    the cron entry earlier versions created, removed here
+#   enabled      false removes the units
+#
+# Why timers and not cron: no role installs a cron daemon, and minimal
+# Rocky/AlmaLinux and openSUSE servers may have none. A cron entry nothing
+# runs fails silently: the scan never happens and no alert says so. A timer
+# needs only systemd, and Persistent=true runs a scan the server missed
+# while it was off. The heavy scans run at low CPU and disk priority, so a
+# weekly scan cannot slow the server's services.
+# =============================================================================
+
+- name: "Deploy the scan service and timer: {{ scan.name }}"
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/security-scan-{{ scan.name }}.{{ item.ext }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - ext: service
+      content: |
+        # Managed by Ansible (security_scanning role)
+        [Unit]
+        Description={{ scan.description }}
+        [Service]
+        Type=oneshot
+        ExecStart=/bin/sh -c '{{ scan.command }} >> {{ scan.log }} 2>&1'
+        Nice=10
+        IOSchedulingClass=idle
+    - ext: timer
+      content: |
+        # Managed by Ansible (security_scanning role)
+        [Unit]
+        Description={{ scan.description }} (schedule)
+        [Timer]
+        OnCalendar={{ scan.on_calendar }}
+        Persistent=true
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "security-scan-{{ scan.name }}.{{ item.ext }}"
+  when: scan.enabled | bool
+
+- name: "Enable the scan timer: {{ scan.name }}"
+  ansible.builtin.systemd:
+    name: "security-scan-{{ scan.name }}.timer"
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: scan.enabled | bool
+
+- name: "Remove the scan timer when it is switched off: {{ scan.name }}"
+  when: not (scan.enabled | bool)
+  block:
+    - name: "Stop the scan timer: {{ scan.name }}"
+      ansible.builtin.systemd:
+        name: "security-scan-{{ scan.name }}.timer"
+        state: stopped
+        enabled: false
+      failed_when: false
+
+    - name: "Remove the scan units: {{ scan.name }}"
+      ansible.builtin.file:
+        path: "/etc/systemd/system/security-scan-{{ scan.name }}.{{ item }}"
+        state: absent
+      loop: [service, timer]
+
+# Earlier versions scheduled the scan with cron. Removing that entry needs
+# crontab, which a server without cron does not have (and then has no
+# entry to remove).
+- name: Check for crontab
+  ansible.builtin.stat:
+    path: /usr/bin/crontab
+  register: security_scanning_crontab
+
+- name: "Remove the old cron entry: {{ scan.name }}"
+  ansible.builtin.cron:
+    name: "{{ scan.cron_name }}"
+    user: root
+    state: absent
+  when: security_scanning_crontab.stat.exists

@@ -1,4 +1,5 @@
 ---
+# §doc scan.rkhunter — rkhunter
 # =============================================================================
 # rkhunter — rootkit, backdoor, and local exploit scanner
 #
@@ -63,6 +64,7 @@
     mode: "0750"
     validate: bash -n %s
 
+# §doc scan.rkhunter-baseline — rkhunter's baseline, built once
 # Build the file properties database: a snapshot of the current hashes,
 # owners and permissions of system binaries that every later scan compares
 # against. ONLY when no baseline exists yet. Re-running --propupd accepts

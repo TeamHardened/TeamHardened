@@ -28,7 +28,7 @@
 # molecule.yml — Molecule role testing on every PR and main push
 #
 # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker,
-#   webhook, monitoring_exporter, monitoring_server, podman) against Debian 13,
+#   webhook, monitoring_exporter, monitoring_server, podman, security_scanning) against Debian 13,
 # Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker containers with
 # systemd.
 #
@@ -105,7 +105,7 @@ jobs:
       # Run all matrix entries even if one fails — see all failures at once
       fail-fast: false
       matrix:
-        role: [ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server, podman]
+        role: [ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server, podman, security_scanning]
     steps:
       - name: Check out repository
         uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

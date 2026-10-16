@@ -1,4 +1,5 @@
 ---
+# §doc scan.lynis — Lynis
 # =============================================================================
 # Lynis — system security audit
 #
@@ -35,16 +36,17 @@
     state: present
   when: ansible_facts.os_family == 'Suse'
 
-- name: Schedule monthly Lynis audit (cron)
-  ansible.builtin.cron:
-    name: "Lynis monthly security audit"
-    minute: "{{ lynis_scan_minute }}"
-    hour: "{{ lynis_scan_hour }}"
-    day: "{{ lynis_scan_dom }}"
-    user: root
-    # --cronjob suppresses the interactive progress bar.
-    # --logfile writes results to /var/log/lynis.log for later review.
-    job: >-
-      lynis audit system --cronjob --logfile /var/log/lynis.log
-      >> /var/log/lynis-cron.log 2>&1
-    state: present
+# --cronjob suppresses the interactive progress bar (any non-interactive run).
+# --logfile writes results to /var/log/lynis.log for later review.
+- name: Schedule the monthly lynis audit
+  ansible.builtin.include_tasks: timer.yml
+  vars:
+    scan_time: "{{ '%02d:%02d:00' | format(lynis_scan_hour | int, lynis_scan_minute | int) }}"
+    scan:
+      name: lynis
+      description: "Monthly Lynis audit"
+      command: "lynis audit system --cronjob --logfile /var/log/lynis.log"
+      log: /var/log/lynis-cron.log
+      on_calendar: "*-*-{{ '%02d' | format(lynis_scan_dom | int) }} {{ scan_time }}"
+      cron_name: "Lynis monthly security audit"
+      enabled: true

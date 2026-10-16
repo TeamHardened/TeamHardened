@@ -20,6 +20,7 @@
     mode: "0750"
   when: aide_enabled | bool
 
+# §doc scan.package-set — Only when packages changed
 # Shared by aide-post-update.sh and rkhunter-post-update.sh: decides whether
 # the installed packages changed since a baseline was built, so a daily
 # updater run that installed nothing never re-baselines (see the script).

@@ -291,6 +291,7 @@ firewall_logging_enabled: true # UFW logging at 'low' level; visibility only, ne
 # `sudo ufw delete ...` yourself. See roles/firewall/README.md#rule-pruning .
 firewall_prune_enabled: true
 
+# §doc scan.settings — Security scanning settings
 # =============================================================================
 # Security scanning
 # =============================================================================
@@ -330,6 +331,7 @@ maldet_tarball_url: "https://www.rfxn.com/downloads/maldetect-current.tar.gz"
 # did NOT match the tarball — another reason to pin it yourself.)
 maldet_tarball_sha256: "76f1d260dac5e0bb3ca487f8d3e119655196de87b08ec89dfd73155e083feb5d"
 
+# §doc scan.schedule — When the scans run
 # Scan schedules. All times are in server_timezone. Spread across off-peak
 # hours to avoid concurrent disk I/O.
 aide_check_hour: 3 # AIDE: daily

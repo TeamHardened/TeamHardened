@@ -1,0 +1,4 @@
+---
+# Cron-style day-of-week numbers (0 or 7 = Sunday) as systemd calendar names,
+# for the scan timers (tasks/timer.yml).
+security_scanning_weekdays: [Sun, Mon, Tue, Wed, Thu, Fri, Sat, Sun]

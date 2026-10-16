@@ -1,4 +1,5 @@
 ---
+# §doc scan.aide — AIDE
 # =============================================================================
 # AIDE — Advanced Intrusion Detection Environment
 #
@@ -16,6 +17,7 @@
     name: "{{ security_scanning_aide_package }}"
     state: present
 
+# §doc scan.aide-one-check — One AIDE check, not two
 # Debian/Ubuntu: the aide package enables its own dailyaidecheck.timer. It
 # runs the check as the unprivileged _aide user, which cannot write to
 # /var/lib/aide (root-only 0700 below, so a compromised _aide account cannot
@@ -27,7 +29,7 @@
 # package's timer and mask it — a mask also survives package upgrades, which
 # would otherwise re-enable the timer. (The package's /etc/cron.daily
 # fallback already exits on systemd hosts.) To use Debian's job instead,
-# unmask it and remove the "AIDE daily integrity check" cron entry.
+# unmask it and disable security-scan-aide.timer.
 - name: Disable the aide package's own daily check timer (Debian/Ubuntu)
   ansible.builtin.systemd:
     name: dailyaidecheck.timer
@@ -51,6 +53,7 @@
     path: "{{ security_scanning_aide_db_path }}"
   register: security_scanning_aide_db
 
+# §doc scan.aide-baseline — The baseline, built once
 - name: Initialise AIDE baseline database (first run only — may take several minutes)
   ansible.builtin.command: "{{ security_scanning_aide_init_command }}"
   when: not security_scanning_aide_db.stat.exists
@@ -76,14 +79,18 @@
     group: root
     mode: "0750"
 
-- name: Schedule daily AIDE check (cron)
-  ansible.builtin.cron:
-    name: "AIDE daily integrity check"
-    minute: "{{ aide_check_minute }}"
-    hour: "{{ aide_check_hour }}"
-    user: root
-    job: "/usr/local/sbin/aide-check.sh >> /var/log/aide/aide-check.log 2>&1"
-    state: present
+- name: Schedule the daily aide integrity check
+  ansible.builtin.include_tasks: timer.yml
+  vars:
+    scan_time: "{{ '%02d:%02d:00' | format(aide_check_hour | int, aide_check_minute | int) }}"
+    scan:
+      name: aide
+      description: "Daily AIDE integrity check"
+      command: "/usr/local/sbin/aide-check.sh"
+      log: /var/log/aide/aide-check.log
+      on_calendar: "*-*-* {{ scan_time }}"
+      cron_name: "AIDE daily integrity check"
+      enabled: true
 
 - name: Create AIDE log directory
   ansible.builtin.file:
@@ -91,7 +98,11 @@
     state: directory
     owner: root
     group: root
-    mode: "0750"
+    # 0700 as the package's own tmpfiles rule on Rocky/AlmaLinux sets it
+    # (d /var/log/aide 0700): systemd-tmpfiles re-applies that at boot and on
+    # package installs, so any other mode would change back and forth. The
+    # group is root, so 0750 granted nothing anyway.
+    mode: "0700"
 
 # Rotation of /var/log/aide/ (aide-check.log, written by the check script
 # above). Rocky/Alma's aide package ships /etc/logrotate.d/aide for

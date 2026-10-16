@@ -1,4 +1,5 @@
 ---
+# §doc scan.clamav — ClamAV
 # =============================================================================
 # ClamAV (+ optional Linux Malware Detect, see maldet.yml)
 #

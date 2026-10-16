@@ -1,0 +1,42 @@
+---
+# =============================================================================
+# molecule/security_scanning/converge.yml — run the security_scanning role
+#
+# The real group_vars/all/*.yml files are loaded; only what the test needs is
+# overridden. ClamAV, maldet and kube-bench are off (see molecule.yml). The
+# base role's alert helper (host-alert) is installed first, as in the
+# playbook: the scan scripts raise their alerts with it. The rest of the
+# base role is not run (its sysctl settings would change the kernel shared
+# with the test machine).
+# =============================================================================
+
+- name: Converge — run the security_scanning role
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  vars:
+    test_vars: &test_vars
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      from_email: alerts@molecule.test
+      alert_email: ops@molecule.test
+      alert_email_ops: ""
+      alert_email_subject_prefix: "[MOLECULE]"
+      container_mode: none
+      scanning_enabled: true
+      clamav_enabled: false
+      maldet_enabled: false
+      kube_bench_enabled: false
+
+  pre_tasks:
+    - name: Install the alert helper (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: alerts
+      vars: *test_vars
+
+  roles:
+    - role: security_scanning
+      vars: *test_vars

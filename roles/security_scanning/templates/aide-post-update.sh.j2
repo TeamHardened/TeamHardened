@@ -1,5 +1,6 @@
 #!/bin/bash
 # /usr/local/sbin/aide-post-update.sh
+{# §doc scan.aide-update — The baseline after package updates #}
 # Rebuilds the AIDE file integrity baseline after a package update.
 # Called by a systemd ExecStartPost drop-in on each unit that installs
 # updates (tasks/aide.yml: unattended-upgrades' apt-daily-upgrade.service,

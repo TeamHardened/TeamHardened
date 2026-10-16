@@ -10,7 +10,7 @@
 #                        packer-validate, gitleaks secret scan)
 #   config-validate.yml→ default pipeline (conflict-check, packer-fmt-check)
 #   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall, mail_relay, ids, gui, docker,
-#     webhook, monitoring_exporter, monitoring_server, podman)
+#     webhook, monitoring_exporter, monitoring_server, podman, security_scanning)
 #   security-scan.yml  → branches: main pipeline (Trivy CVE scan, collections audit)
 #   packer-build.yml   → custom pipeline (manual Packer golden image builds)
 #
@@ -301,7 +301,8 @@ pipelines:
     # =========================================================================
     # MOLECULE ROLE TESTS (from molecule.yml)
     #
-    # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server, podman) against
+    # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server,
+    # security_scanning, podman) against
     # Debian 13, Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker
     # containers with systemd.
     #
@@ -516,6 +517,19 @@ pipelines:
               - pip install -r ci/requirements.txt
               - ansible-galaxy collection install -r requirements.yml
               - ANSIBLE_FORCE_COLOR=1 molecule test -s podman
+
+        - step:
+            name: "Molecule: security_scanning"
+            image: python:3.14.8-slim
+            caches:
+              - pip
+              - docker
+            services:
+              - docker
+            script:
+              - pip install -r ci/requirements.txt
+              - ansible-galaxy collection install -r requirements.yml
+              - ANSIBLE_FORCE_COLOR=1 molecule test -s security_scanning
 
   # ===========================================================================
   # BRANCH-SPECIFIC PIPELINES
