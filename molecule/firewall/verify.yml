@@ -164,3 +164,70 @@
           not be active and all inbound connections would be permitted until an
           administrator manually re-enabled it. The firewall role must enable the
           UFW systemd unit so the ruleset is restored automatically on every boot.
+
+# Behaviour, not rule text: each host listens on port 22 and opens 8 quick
+# connections to the next host's. A connection the firewall lets through
+# opens; one the rate limit stops is rejected. UFW's limit rejects the 6th new
+# connection within 30 seconds from one address, and every one after it; a
+# plain ALLOW listed before it (EPEL's "allow SSH") would let all 8 through.
+- name: Verify — the SSH rate limit drops a burst of connections
+  hosts: all
+  become: true
+  gather_facts: true
+  vars:
+    target: "{{ ansible_play_hosts_all[(ansible_play_hosts_all.index(inventory_hostname) + 1) % (ansible_play_hosts_all | length)] }}"
+    burst_py: |
+      import socket, sys
+      out = []
+      for _ in range(8):
+          s = socket.socket()
+          s.settimeout(2)
+          try:
+              s.connect((sys.argv[1], 22))
+              out.append("open")
+          except OSError:
+              out.append("rejected")
+          s.close()
+      print(" ".join(out))
+  tasks:
+    - name: Listen on port 22 (no sshd runs in these containers)
+      ansible.builtin.shell: >-
+        nohup python3 -c 'import socket, time; s = socket.create_server(("", 22));
+        [s.accept() for _ in iter(int, 1)]' >/dev/null 2>&1 &
+        echo $! > /run/molecule-port22.pid
+      changed_when: true
+
+    - name: Wait for every host's listener
+      ansible.builtin.wait_for:
+        port: 22
+        timeout: 10
+
+    - name: Open 8 connections to the next host's SSH port
+      ansible.builtin.command:
+        argv: [python3, -c, "{{ burst_py }}", "{{ hostvars[target].ansible_facts.default_ipv4.address }}"]
+      register: burst
+      changed_when: false
+
+    - name: Assert the rate limit rejected the connections from the sixth on
+      ansible.builtin.assert:
+        that:
+          - burst.stdout.split()[:5] | unique == ['open']
+          - burst.stdout.split()[5:] | unique == ['rejected']
+        fail_msg: >-
+          Connections to {{ target }}: {{ burst.stdout }}; expected 5 open,
+          then rejected. If all opened, SSH is not rate-limited there. On RHEL, EPEL's ufw package rule "allow SSH"
+          comes before the rate-limit rule unless the firewall role deletes it.
+
+    - name: Stop the listener
+      ansible.builtin.shell: kill "$(cat /run/molecule-port22.pid)"; rm -f /run/molecule-port22.pid
+      changed_when: true
+
+    - name: Read the rules UFW has saved
+      ansible.builtin.command: ufw show added
+      register: added
+      changed_when: false
+
+    - name: Assert none of EPEL's default ufw rules are left
+      ansible.builtin.assert:
+        that: added.stdout_lines | select('search', ' app (SSH|mDNS)$|^ufw allow SSH$') | list | length == 0
+        fail_msg: "Package default rules still present: {{ added.stdout_lines }}"

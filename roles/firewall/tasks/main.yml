@@ -243,6 +243,32 @@
   # This stops credential-stuffing bots without requiring fail2ban for SSH.
   # The rate limit resets automatically once the time window expires.
 
+# §doc firewall.epel-defaults — EPEL's default rules removed
+# EPEL's ufw package ships three rules of its own, restored by every
+# `ufw reset`: "allow SSH" (the SSH application profile, i.e. 22/tcp from
+# anywhere) and "allow mDNS" to the two multicast addresses. Left in place,
+# "allow SSH" comes before the rate-limit rule above, and UFW stops at the
+# first rule that matches, so SSH is never rate-limited, and under port
+# knocking it stays open to everyone. A server needs no mDNS. Deleted here,
+# after the rate-limit rule exists; under port knocking the knockd role
+# deletes "allow SSH" itself, once knockd is running, so SSH is never closed
+# before the knock can open it.
+- name: Remove the default rules of EPEL's ufw package (RHEL/Rocky/AlmaLinux)
+  community.general.ufw:
+    rule: allow
+    name: "{{ item.app }}"
+    to_ip: "{{ item.to | default(omit) }}"
+    delete: true
+  loop:
+    - { app: SSH, when: "{{ not (port_knocking_enabled | default(false) | bool) }}" }
+    - { app: mDNS, to: 224.0.0.251 }
+    - { app: mDNS, to: "ff02::fb" }
+  loop_control:
+    label: "allow {{ ('to ' ~ item.to ~ ' ') if item.to is defined else '' }}app {{ item.app }}"
+  when:
+    - ansible_facts.os_family == 'RedHat'
+    - item.when | default(true) | bool
+
 # -----------------------------------------------------------------------------
 # Step 5: Open ports from ufw_allowed_ports
 #

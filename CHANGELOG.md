@@ -4,6 +4,13 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-10-16
+
+- **SSH is rate-limited on RHEL, Rocky and AlmaLinux.** EPEL's `ufw` package adds rules of its own, `allow SSH` and `allow mDNS`, which `ufw reset` restores. UFW stops at the first rule that matches, and `allow SSH` came before the firewall role's rate-limit rule, so SSH was never rate-limited there, and with port knocking SSH stayed open to everyone. The firewall role now deletes these rules; with port knocking, the knockd role deletes `allow SSH` once knockd is running.
+- **The playbook no longer stops at the knockd role when port knocking is off** (the default). Its "Start and enable knockd service" task ran on every host, and failed where knockd is not installed.
+- **SSH openings from a knock no longer outlive knockd.** knockd closes the rules it opened when it stops cleanly, but one still open when knockd died (a crash, a kill, a power cut) stayed open to that address for good, as did any rule with auto-close off. Rules knockd opens now carry the comment `knockd`, and `/usr/local/sbin/knockd-clear-rules` deletes them whenever knockd starts or stops.
+- **For contributors:** a new Molecule scenario, `knockd`, knocks from a client container and connects to SSH. The firewall scenario checks the SSH rate limit with a burst of real connections.
+
 ## 2026-10-15
 
 - **Alerts get one way in: `host-alert`.** The base role installs `/usr/local/sbin/host-alert`, which records an alert and its report in syslog (facility `local3`, reserved for alerts) and mails it. The remote collector now receives `local3`, so every alert raised this way is kept off the host as well. Alert scripts move to it in the following changes.

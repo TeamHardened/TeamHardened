@@ -101,12 +101,54 @@
 # way to open SSH for new connections — a lockout. By starting knockd first and
 # asserting it is active, we guarantee the dynamic-open mechanism is live before
 # we take away the static rule.
+# knockd closes the rules it opened when it stops cleanly, but if it dies (a
+# crash, a kill, a power cut) before cmd_timeout ran stop_command, that
+# address stays allowed to reach SSH for good. Every rule knockd opens carries
+# the comment 'knockd' (knockd.conf.j2), and this script deletes them whenever
+# knockd starts or stops. Connections already open are not cut: UFW lets
+# established connections through whatever the per-IP rules say.
+- name: Install the knockd rule cleanup script
+  ansible.builtin.template:
+    src: knockd-clear-rules.j2
+    dest: /usr/local/sbin/knockd-clear-rules
+    owner: root
+    group: root
+    mode: "0750"
+  when: port_knocking_enabled | bool
+
+- name: Create the knockd unit drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/knockd.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: port_knocking_enabled | bool
+
+# The leading "-" lets knockd start even if the cleanup fails: a knockd that
+# cannot start leaves no way to open SSH, which is worse than a stale rule.
+- name: Clear knockd's rules when knockd starts and stops
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/knockd.service.d/clear-rules.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (knockd role): delete the UFW rules knockd opened
+      # and can no longer close (see /usr/local/sbin/knockd-clear-rules).
+      [Service]
+      ExecStartPre=-/usr/local/sbin/knockd-clear-rules
+      ExecStopPost=-/usr/local/sbin/knockd-clear-rules
+  notify: Restart knockd
+  when: port_knocking_enabled | bool
+
 - name: Start and enable knockd service
   ansible.builtin.systemd:
     name: knockd
     state: started
     enabled: true
     daemon_reload: true
+  when: port_knocking_enabled | bool
 
 - name: Confirm knockd is active before removing the static SSH rule # noqa: command-instead-of-module
   ansible.builtin.command: systemctl is-active knockd
@@ -138,6 +180,17 @@
     delete: true
   when: port_knocking_enabled | bool
   failed_when: false
+
+# EPEL's ufw package allows SSH through its application profile ("allow
+# SSH"), which the firewall role leaves to this role under port knocking.
+- name: Remove the SSH rule of EPEL's ufw package (knockd manages SSH dynamically)
+  community.general.ufw:
+    rule: allow
+    name: SSH
+    delete: true
+  when:
+    - port_knocking_enabled | bool
+    - ansible_facts.os_family == 'RedHat'
 
 - name: Display port knocking usage instructions
   ansible.builtin.debug:

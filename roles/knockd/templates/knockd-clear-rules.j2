@@ -1,0 +1,25 @@
+#!/bin/sh
+# Managed by Ansible — do not edit manually.
+# Role: knockd | Template: knockd-clear-rules.j2
+# Deployed to: /usr/local/sbin/knockd-clear-rules
+#
+# Delete every UFW rule knockd opened (comment 'knockd'). Run by knockd.service
+# before it starts and after it stops (drop-in clear-rules.conf): knockd keeps
+# its auto-close timers in memory, so a rule still open when knockd dies (a
+# crash, a kill, a power cut) would otherwise stay open for good. Rules
+# without that comment are never touched.
+set -eu
+
+# `ufw show added` prints each saved rule in command form, e.g.
+#   ufw allow from 203.0.113.7 to any port 22 proto tcp comment 'knockd'
+# and `ufw delete <rule>` removes it (UFW ignores the comment when matching).
+ufw show added | sed -n "s/^ufw \(.*\) comment 'knockd'\$/\1/p" |
+while read -r rule; do
+    # $rule is word-split on purpose: it is a list of ufw arguments.
+    # shellcheck disable=SC2086
+    if ufw delete $rule >/dev/null; then
+        echo "knockd-clear-rules: removed: ufw $rule"
+    else
+        echo "knockd-clear-rules: could not remove: ufw $rule" >&2
+    fi
+done

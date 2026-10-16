@@ -1,0 +1,45 @@
+---
+# =============================================================================
+# molecule/knockd/prepare.yml — package caches, ufw's kernel modules, and an
+# SSH server to knock for
+#
+# The real playbook installs sshd in the ssh role; this scenario runs only the
+# firewall and knockd roles, so prepare installs and starts a plain sshd. The
+# verify playbook only reads its banner, which proves a TCP connection got
+# through the firewall.
+# =============================================================================
+
+- name: Prepare — package caches and an SSH server
+  hosts: knockd_servers
+  become: true
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Refresh dnf metadata (RHEL family)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_facts.os_family == 'RedHat'
+
+    # See molecule/firewall/prepare.yml: on WSL2, load ip6table_filter on the
+    # host once before testing.
+    - name: Load iptables/ip6tables filter modules (required by ufw)
+      community.general.modprobe:
+        name: "{{ item }}"
+      loop:
+        - iptable_filter
+        - ip6table_filter
+      failed_when: false
+
+    - name: Install an SSH server
+      ansible.builtin.package:
+        name: openssh-server
+        state: present
+
+    - name: Start the SSH server
+      ansible.builtin.service:
+        name: "{{ 'ssh' if ansible_facts.os_family == 'Debian' else 'sshd' }}"
+        state: started

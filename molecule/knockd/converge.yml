@@ -1,0 +1,40 @@
+---
+# =============================================================================
+# molecule/knockd/converge.yml — the firewall and knockd roles, knocking on
+#
+# The firewall role leaves the SSH port closed when port knocking is on, and
+# the knockd role opens it per address. The auto-close window is short so
+# verify can wait it out; the sequence is the documented example, which a
+# real server must change.
+# =============================================================================
+
+- name: Converge — firewall and knockd with port knocking on
+  hosts: knockd_servers
+  become: true
+  vars:
+    ssh_port: 22
+    admin_group: admins
+    container_mode: none
+    server_hostname: molecule-test
+    server_timezone: UTC
+
+    ufw_allowed_ports: []
+    ufw_blocked_ports: []
+    egress_filtering_enabled: false
+    tailscale_enabled: false
+    cloudflared_enabled: false
+    bunkerweb_enabled: false
+    webhook_enabled: false
+    ids_enabled: false
+    k8s_storage_enabled: false
+    syslog_remote_host: ""
+
+    port_knocking_enabled: true
+    port_knocking_sequence: [7000, 8000, 9000]
+    port_knocking_seq_timeout: 15
+    port_knocking_autoclose_seconds: 20
+    port_knocking_interface: ""
+
+  roles:
+    - role: firewall
+    - role: knockd

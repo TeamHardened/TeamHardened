@@ -1,0 +1,142 @@
+---
+# =============================================================================
+# molecule/knockd/verify.yml — knock from a second container and connect
+#
+# Every check is a real connection from knockd-client to a server's SSH port:
+# a banner means the firewall let it through. The rule knockd opens is read
+# from `ufw show added`.
+# =============================================================================
+
+- name: Verify — gather the client's address
+  hosts: knockd_clients
+  gather_facts: true
+  tasks: []
+
+- name: Verify — SSH opens only after the knock
+  hosts: knockd_servers
+  become: true
+  gather_facts: true
+  vars:
+    client: "{{ groups['knockd_clients'] | first }}"
+    client_ip: "{{ hostvars[client].ansible_facts.default_ipv4.address }}"
+    server_ip: "{{ ansible_facts.default_ipv4.address }}"
+    knockd_rule: "ufw allow from {{ client_ip }} to any port 22 proto tcp comment 'knockd'"
+    # Send one SYN to each port, in order: the connection attempts time out
+    # (UFW drops them), which is all knockd needs to see.
+    knock_py: |
+      import socket, sys, time
+      for port in sys.argv[2:]:
+          s = socket.socket()
+          s.settimeout(0.3)
+          try:
+              s.connect((sys.argv[1], int(port)))
+          except OSError:
+              pass
+          s.close()
+          time.sleep(0.2)
+    # Print the SSH banner, or "closed" if no connection within 3 seconds.
+    probe_py: |
+      import socket, sys
+      try:
+          s = socket.create_connection((sys.argv[1], 22), timeout=3)
+          print(s.recv(64).decode(errors="replace").strip())
+      except OSError:
+          print("closed")
+  tasks:
+    - name: Restart knockd so no rule is left from an earlier run
+      ansible.builtin.systemd:
+        name: knockd
+        state: restarted
+
+    - name: Connect to SSH before knocking
+      ansible.builtin.command:
+        argv: [python3, -c, "{{ probe_py }}", "{{ server_ip }}"]
+      delegate_to: "{{ client }}"
+      register: before
+      changed_when: false
+
+    - name: Assert SSH is closed before the knock
+      ansible.builtin.assert:
+        that: before.stdout == 'closed'
+        fail_msg: "SSH answered without a knock: {{ before.stdout }}"
+
+    - name: Knock the open sequence
+      ansible.builtin.command:
+        argv: [python3, -c, "{{ knock_py }}", "{{ server_ip }}", "7000", "8000", "9000"]
+      delegate_to: "{{ client }}"
+      changed_when: false
+
+    - name: Connect to SSH after knocking
+      ansible.builtin.command:
+        argv: [python3, -c, "{{ probe_py }}", "{{ server_ip }}"]
+      delegate_to: "{{ client }}"
+      register: after
+      changed_when: false
+
+    - name: Read the rules UFW has saved
+      ansible.builtin.command: ufw show added
+      register: added
+      changed_when: false
+
+    - name: Assert the knock opened SSH for the client's address, tagged knockd
+      ansible.builtin.assert:
+        that:
+          - after.stdout is match('SSH-2.0')
+          - knockd_rule in added.stdout_lines
+        fail_msg: "After knocking: {{ after.stdout }}; rules: {{ added.stdout_lines }}"
+
+    # A clean stop closes the rule itself; a crash leaves it to the cleanup.
+    - name: Kill knockd before the rule closes, as a crash would
+      ansible.builtin.command: systemctl kill --signal=SIGKILL knockd
+      changed_when: true
+
+    - name: Start knockd again
+      ansible.builtin.systemd:
+        name: knockd
+        state: restarted
+
+    - name: Read the rules after knockd started again
+      ansible.builtin.command: ufw show added
+      register: after_restart
+      changed_when: false
+
+    - name: Read the cleanup's log
+      ansible.builtin.command: journalctl -u knockd -n 20 --no-pager -o cat
+      register: knockd_log
+      changed_when: false
+
+    - name: Assert the cleanup deleted the rule the killed knockd left open
+      ansible.builtin.assert:
+        that:
+          - knockd_rule not in after_restart.stdout_lines
+          - "knockd_log.stdout is search('knockd-clear-rules: removed: ufw allow from ' + client_ip)"
+        fail_msg: "Rules: {{ after_restart.stdout_lines }}; log: {{ knockd_log.stdout_lines }}"
+
+    - name: Knock again
+      ansible.builtin.command:
+        argv: [python3, -c, "{{ knock_py }}", "{{ server_ip }}", "7000", "8000", "9000"]
+      delegate_to: "{{ client }}"
+      changed_when: false
+
+    - name: Wait out the auto-close window (20 seconds)
+      ansible.builtin.wait_for:
+        timeout: 25
+
+    - name: Connect to SSH after the window
+      ansible.builtin.command:
+        argv: [python3, -c, "{{ probe_py }}", "{{ server_ip }}"]
+      delegate_to: "{{ client }}"
+      register: expired
+      changed_when: false
+
+    - name: Read the rules after the window
+      ansible.builtin.command: ufw show added
+      register: after_window
+      changed_when: false
+
+    - name: Assert the rule closed itself
+      ansible.builtin.assert:
+        that:
+          - expired.stdout == 'closed'
+          - knockd_rule not in after_window.stdout_lines
+        fail_msg: "After the window: {{ expired.stdout }}; rules: {{ after_window.stdout_lines }}"
