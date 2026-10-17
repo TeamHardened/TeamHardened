@@ -38,9 +38,12 @@ container_runtime: >-
      else 'podman' }}
 
 # -----------------------------------------------------------------------------
-# Docker Compose projects (container_mode: compose)
+# Compose projects (container_mode: compose), on rootless Podman by default
+# or on Docker (container_runtime above)
 #
-# List git-hosted Compose projects to clone and manage. docker_projects is
+# List git-hosted Compose projects to clone and manage. The docker_ prefix of
+# docker_projects, docker_projects_dir and docker_update_interval_minutes is
+# historical: they apply to both runtimes. docker_projects is
 # the single source of truth for all firewall needs of a Compose project:
 #
 #   (published ports) — every port the compose file publishes on a non-
@@ -113,7 +116,10 @@ docker_projects: []
 #                                      # See roles/bunkerweb/README.md ("Sites").
 #
 # Companion service examples — complete Docker Compose files, .env templates,
-# and setup guides are in docs/ for each service listed below.
+# and setup guides are in docs/ for each service listed below. They are
+# written for Docker: on a host that runs one, set container_runtime: docker
+# (host_vars), or adapt the stack for Podman first (roles/podman/README.md,
+# "Writing Compose files for a Podman host").
 #
 # ---------------------------------------------------------------------------
 # Mattermost — self-hosted Slack alternative for webhook alerts (AGPL-3.0)
@@ -125,10 +131,9 @@ docker_projects: []
 #   compose_file: docker-compose.yml
 #   update_enabled: true
 #   rollback_wait_seconds: 60        # DB migrations can be slow on first start
-#   public_ports:
-#     - { port: 80,  proto: tcp, comment: "HTTP"  }
-#     - { port: 443, proto: tcp, comment: "HTTPS" }
-#   peer_ports: []             # users connect via public ports above
+#   public_ports: []           # Mattermost listens on 127.0.0.1:8065 only: users
+#   peer_ports: []             # come through an SSH tunnel or Tailscale (or a waf:
+#                              # section, to publish it through BunkerWeb)
 #   egress_ports:
 #     - { port: 443, proto: tcp, dest: any, comment: "HTTPS — push notifications, OAuth, link previews" }
 #     - { port: 587, proto: tcp, dest: any, comment: "SMTP submission — email integration"               }
@@ -628,8 +633,8 @@ crowdsec_enroll: false
 # Falco — container and host runtime security monitoring
 #
 # Falco (CNCF, Apache 2.0) uses an eBPF probe to monitor kernel system calls
-# in real time. It detects post-compromise behaviour that auditd and Docker
-# daemon hardening cannot see from the outside:
+# in real time. It detects post-compromise behaviour that auditd and the
+# container runtime's own hardening cannot see from the outside:
 #
 #   - Shell spawned inside a running container
 #   - Sensitive file reads (/etc/shadow, SSH keys) by unexpected processes

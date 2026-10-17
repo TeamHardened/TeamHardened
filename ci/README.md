@@ -353,13 +353,9 @@ Date:        2026-05-15T10:23:00Z
 
 ### 7. Molecule role tests
 
-**What it checks:** Runs the `ssh` and `firewall` Ansible roles inside Docker containers and then verifies that the roles actually did what they were supposed to do — not just that they ran without errors, but that the resulting configuration is correct.
+**What it checks:** Runs the roles inside throwaway test containers (Debian 13, Ubuntu 26.04 and Rocky Linux 10, depending on the scenario), then verifies that each did what it is supposed to do: not just that it ran without errors, but that the resulting configuration works. The checks use real connections where they can: an SSH login with a key and a TOTP code, a packet a firewall rule must drop, a rootless Podman project serving through the WAF, a backup restored and compared. [molecule/README.md](../molecule/README.md) lists every scenario and what it proves.
 
-For the `ssh` role this means: sshd is listening on the configured port, password authentication is disabled, root login is disabled, weak ciphers are absent, and the admin group's `.ssh` directory has correct permissions.
-
-For the `firewall` role this means: UFW is active, the default inbound policy is deny, SSH is open, and ports 80/443 are closed when BunkerWeb is not enabled.
-
-**Requirements:** Docker must be running on your machine.
+**Requirements:** Docker must be running on your machine. Molecule uses it to run the test containers, whichever container runtime the roles under test install inside them.
 
 ```bash
 # Check Docker is running
@@ -376,12 +372,12 @@ molecule test -s ssh
 molecule test -s firewall
 ```
 
-The other scenarios are `mail_relay`, `ids` and `gui`. Do not `cd` into `molecule/<scenario>/` first: Molecule 25 and later find scenarios relative to the current directory and fail there with `'molecule/*/molecule.yml' glob failed`. See [molecule/README.md](../molecule/README.md#running-molecule) for details.
+The other scenarios are listed in [molecule/README.md](../molecule/README.md). Do not `cd` into `molecule/<scenario>/` first: Molecule 25 and later find scenarios relative to the current directory and fail there with `'molecule/*/molecule.yml' glob failed`. See [molecule/README.md](../molecule/README.md#running-molecule) for details.
 
 **What `molecule test` does:** It runs the full lifecycle automatically:
 
-1. `create` — starts Docker containers (Debian 13, Ubuntu 26.04 and Rocky Linux 10)
-2. `converge` — runs the Ansible role against all three containers
+1. `create` — starts the scenario's test containers
+2. `converge` — runs the Ansible roles against them
 3. `verify` — runs the assertions in `verify.yml` to check the results
 4. `destroy` — stops and removes the containers
 

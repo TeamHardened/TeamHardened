@@ -14,6 +14,8 @@ Security tool (fail2ban, AIDE, …)
 
 ## Prerequisites
 
+**Container runtime.** This stack is written for Docker Compose (`docker compose`). If this machine is provisioned by this playbook, it runs Compose projects on rootless Podman by default, so either give it `container_runtime: docker` (in `host_vars/<host>.yml`, or the group's vars), or first adapt the stack as [Writing Compose files for a Podman host](../../roles/podman/README.md#writing-compose-files-for-a-podman-host) describes (ports below 1024, host networking and kernel tuning are what usually need changes).
+
 ### On this host (via Ansible)
 
 In `features.yml`:
@@ -37,7 +39,7 @@ the URL during Mattermost setup (step 5 below) and add it then.
 
 **1. Copy this directory into a git repo your server can clone.**
 
-The playbook manages Docker Compose projects as git repos (see `docker_projects`
+The playbook manages Compose projects as git repos (see `docker_projects`
 in `features.yml`). Create a private git repo, copy these files into it, and
 set the `repo:` URL in `docker_projects`.
 
@@ -58,11 +60,13 @@ Set `MATTERMOST_SITE_URL` to the address where users will reach Mattermost.
 For SSH-tunnel-only access use `http://localhost:8065`. For Tailscale access
 use `http://100.x.x.x:8065` (the host's Tailscale IP).
 
-**3. Start the stack:**
+**3. Start the stack** by running the playbook: it clones the repository and runs the project as a systemd service (`docker-project-mattermost` on Docker, `podman-project-mattermost` on Podman), with auto-update and rollback:
 
 ```bash
-docker compose up -d
+ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
 ```
+
+The `.env` file is not in git: put it in the project directory on the server (`/opt/docker-projects/mattermost/.env`) before this run.
 
 **4. Complete initial setup via SSH tunnel:**
 
@@ -128,6 +132,6 @@ docs/mattermost/
 - The PostgreSQL password is stored in `.env`, excluded from git by `.gitignore`.
   Never commit `.env`.
 - Mattermost logs are sent to stdout (`MM_LOGSETTINGS_ENABLEFILE: false`) and
-  captured by Docker. They are rotated by the logrotate drop-in deployed by the
-  logging role.
+  captured by Docker, which rotates them at `docker_log_max_size` ×
+  `docker_log_max_file` (`advanced.yml`).
 - Both containers run with `no-new-privileges:true`.

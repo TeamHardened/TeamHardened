@@ -8,7 +8,7 @@ This directory builds **golden images**: pre-configured machine images that have
 
 1. **Image build** (Packer + bootstrap.yml): runs once when bootstrap roles change. Produces a cloud image, snapshot, or VM template depending on the platform.
 
-2. **Full provisioning run** (ansible-playbook + playbook.yml): runs on every new node. Installs Docker, IDS, scanning tools, and any feature roles. Consumes the golden image as its starting point.
+2. **Full provisioning run** (ansible-playbook + playbook.yml): runs on every new node. Installs the container runtime (rootless Podman by default), IDS, scanning tools, and any feature roles. Consumes the golden image as its starting point.
 
 This separation means spinning up a new server takes minutes instead of 20+ minutes — the slow, idempotent OS-hardening work is pre-baked.
 
@@ -20,7 +20,7 @@ The following are intentionally left out of the Packer build and applied during 
 
 | Not baked in | Why |
 |---|---|
-| Docker CE | Version pinning and daemon.json are per-deployment decisions |
+| The container runtime (Podman, or Docker CE) | Which runtime, its projects and their accounts are per-deployment decisions |
 | auditd | Audit rules reference deployment-specific paths |
 | IDS (fail2ban, Suricata, Samhain) | Configuration references live IP addresses and deployment context |
 | Security scanning (AIDE, Lynis, rkhunter, ClamAV) | AIDE baseline requires a clean post-deployment state |
@@ -161,7 +161,7 @@ The golden image gives you a hardened baseline. Finish provisioning each node:
    ```bash
    ssh -t admin1@192.168.1.10
    ```
-   Then **run the full playbook** as your admin account (this installs Docker, IDS, etc.):
+   Then **run the full playbook** as your admin account (this installs the container runtime, IDS, etc.):
    ```bash
    scripts/ansible-connect.py -l <node>
    ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass

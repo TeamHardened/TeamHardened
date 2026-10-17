@@ -149,7 +149,7 @@ Seven stages run top to bottom. The `pre_tasks` check the distribution and your 
 | [molecule/](molecule/README.md) | Molecule test scenarios, one or more per role that can be tested in containers (ssh, firewall, knockd, tailscale, wireguard, mail_relay, webhook, ids, docker, podman, wazuh_agent, security_scanning, gui, backup, bunkerweb, monitoring_exporter, monitoring_server), on Debian 13, Ubuntu 26.04 or Rocky Linux 10 depending on the scenario |
 | [sbom/](sbom/README.md) | SBOM (Software Bill of Materials) and VEX (Vulnerability Exploitability eXchange) for CVE scan false-positive suppression |
 
-Companion service guides (Docker Compose stacks for management services referenced in `features.yml`):
+Companion service guides (Docker Compose stacks for management services referenced in `features.yml`; on a host provisioned by this playbook, each guide says how to run it there, since Compose hosts default to rootless Podman):
 
 - [syslog-collector](docs/syslog-collector/README.md) — receives TLS-encrypted syslog from provisioned hosts on a separate log server, so logs survive a host compromise
 - [minio-backup](docs/minio-backup/README.md) — S3-compatible MinIO backend on a separate machine for Restic-encrypted backups
@@ -161,29 +161,29 @@ Companion service guides (Docker Compose stacks for management services referenc
 > [!IMPORTANT]
 > **Deployed service security is your responsibility**
 >
-> This playbook secures the host — the operating system, firewall, SSH, Docker daemon, and audit trail. It does **not** secure the applications you run inside containers: a hardened host running a misconfigured WordPress instance with default credentials is still a compromised WordPress instance waiting to happen. The boundary is deliberate — host hardening is general-purpose, but application security is specific to each deployed service and belongs to the admins and project owners who understand it.
+> This playbook secures the host — the operating system, firewall, SSH, the container runtime, and audit trail. It does **not** secure the applications you run inside containers: a hardened host running a misconfigured WordPress instance with default credentials is still a compromised WordPress instance waiting to happen. The boundary is deliberate — host hardening is general-purpose, but application security is specific to each deployed service and belongs to the admins and project owners who understand it.
 >
-> At the host level, deployed services benefit from [Docker daemon hardening](roles/docker/README.md#docker-daemon-hardening), [Falco runtime detection](roles/falco/README.md#falco-ebpf-runtime-monitoring), [weekly CVE scanning](roles/sbom_scan/README.md#weekly-sbom-cve-scan--running-docker-containers), and [network isolation](roles/firewall/README.md#default-deny-inbound-policy). What remains your responsibility per service:
+> At the host level, deployed services benefit from [one unprivileged account per project](roles/podman/README.md#separate-accounts) (rootless Podman, the default; on Docker hosts, [daemon hardening](roles/docker/README.md#docker-daemon-hardening)), [Falco runtime detection](roles/falco/README.md#falco-ebpf-runtime-monitoring), [weekly CVE scanning](roles/sbom_scan/README.md#weekly-sbom-cve-scan--running-docker-containers), and [network isolation](roles/firewall/README.md#default-deny-inbound-policy). What remains your responsibility per service:
 >
 > - **Application-layer security** — authentication, input validation, session management, secure headers. A containerized web application has the same [OWASP Top 10 🡽](https://owasp.org/www-project-top-ten/) vulnerabilities as any other.
 > - **Dependency management** — the host patches OS packages; your application's `package.json`, `requirements.txt`, or `composer.lock` are yours to maintain.
-> - **Secrets within containers** — never baked into images or saved to repos. Use Docker secrets or environment variables from a vaulted secrets manager.
+> - **Secrets within containers** — never baked into images or saved to repos. Use Compose secrets (Podman keeps them in each project account's private store) or environment variables from a vaulted secrets manager.
 > - **Image provenance** — trusted registries, verified signatures, and pinned digests rather than mutable tags like `latest` .
 >
-> Two host-level features are offerred to narrow the gap. The [bunkerweb](roles/bunkerweb/README.md) role deploys a web application firewall (NGINX reverse proxy with the OWASP ModSecurity Core Rule Set) that can block common attack patterns (SQL injection, cross-site scripting, path traversal) before they reach any web application. Specific rule exclusions (false positives) will require per-application tuning. There is also [weekly CVE scanning of docker containers](roles/sbom_scan/README.md#weekly-sbom-cve-scan--running-docker-containers) to help stay on top of new vulnerabilities as they are discovered. It's highly recommended to subscribe to security announcements for each specific applications being hosted.
+> Two host-level features are offered to narrow the gap. The [bunkerweb](roles/bunkerweb/README.md) role deploys a web application firewall (NGINX reverse proxy with the OWASP ModSecurity Core Rule Set) that can block common attack patterns (SQL injection, cross-site scripting, path traversal) before they reach any web application. Specific rule exclusions (false positives) will require per-application tuning. There is also [weekly CVE scanning of every running container](roles/sbom_scan/README.md#weekly-sbom-cve-scan--running-docker-containers) to help stay on top of new vulnerabilities as they are discovered. Subscribe to the security announcements of each application you host as well.
 >
 > The general principle: this playbook builds a hardened foundation. What you run on it — and how securely you configure it — determines your actual security posture.
 
 <details>
 <summary><strong>Scaling: single host to cluster</strong></summary>
 
-> The same playbook provisions a single Compose server and a multi-node Kubernetes cluster. The `container_mode` variable in `group_vars/all/quickstart.yml` controls which path it takes:
+> The same playbook provisions a single server running Compose projects and a multi-node Kubernetes cluster. The `container_mode` variable in `group_vars/all/quickstart.yml` controls which path it takes:
 >
 > | Mode | What happens |
 > |---|---|
-> | `compose` | Clones `docker_projects[]` repos, creates systemd services, enables auto-update with health-check rollback, on rootless Podman by default (see below). Best for single-server or small multi-host deployments. |
+> | `compose` (default) | Clones the `docker_projects[]` repositories (Compose files), runs each as a systemd service with auto-update and health-check rollback, on rootless Podman by default (see below). Best for single-server or small multi-host deployments. |
 > | `kubernetes` | Installs container runtime prerequisites and configures the host as a Kubernetes node. Cluster bootstrap (kubeadm, k3s, RKE2) is handled separately — this playbook hardens the host, not the control plane. |
-> | `none` | Installs Docker CE only. No orchestration, no project management. |
+> | `none` | Installs Docker CE only, for containers you manage yourself. No projects, no auto-update. |
 >
 > In `compose` mode, `container_runtime` (`group_vars/all/features.yml`) defaults to `podman`: the [podman](roles/podman/README.md) role runs `docker_projects[]` rootless, each project as its own unprivileged account with its own UID range and egress rules, and images pulled by a separate account. A container escape then reaches one project, not the host. Set `container_runtime: docker` to use the [docker](roles/docker/README.md) role instead (Docker CE, one root-owned daemon). The monitoring server, Kubernetes nodes and `none` hosts use Docker automatically. A host that already runs Docker projects stops with instructions until you choose (see the Podman README's migration notes).
 >
@@ -191,11 +191,11 @@ Companion service guides (Docker Compose stacks for management services referenc
 >
 > **Single host (the default).** One entry in `inventory/hosts.ini` . The firewall opens only SSH; no VPN, cross-host rules, or external management services are required.
 >
-> **Multi-host Compose.** Add hosts to the inventory and declare inter-service dependencies in `docker_projects[].peer_ports` . The [firewall](roles/firewall/README.md) role auto-generates source-IP-restricted rules for each peer, using VPN IPs when [WireGuard](roles/wireguard/README.md) or [Tailscale](roles/tailscale/README.md) is enabled; the [logging](roles/logging/README.md) role forwards logs to a central collector; and [Wazuh](roles/wazuh_agent/README.md) correlates security events across the fleet.
+> **Several Compose hosts.** Add hosts to the inventory and declare inter-service dependencies in `docker_projects[].peer_ports` . The [firewall](roles/firewall/README.md) role auto-generates source-IP-restricted rules for each peer, using VPN IPs when [WireGuard](roles/wireguard/README.md) or [Tailscale](roles/tailscale/README.md) is enabled; the [logging](roles/logging/README.md) role forwards logs to a central collector; and [Wazuh](roles/wazuh_agent/README.md) correlates security events across the fleet.
 >
 > **Kubernetes cluster.** Set `container_mode: kubernetes` and add all nodes to the inventory. Every node is hardened identically, and the Kubernetes-aware roles adapt automatically: [auditd](roles/auditd/README.md) watches `containerd.sock` and cluster PKI paths instead of `docker.sock`, [sbom_scan](roles/sbom_scan/README.md) scans every pod cluster-wide from a control-plane node, [security_scanning](roles/security_scanning/README.md) adds a monthly [kube-bench 🡽](https://github.com/aquasecurity/kube-bench) CIS audit, [Wazuh](roles/wazuh_agent/README.md) adds realtime integrity monitoring for cluster credentials, and [k8s_storage](roles/k8s_storage/README.md) deploys Longhorn replicated volumes with auto-generated firewall rules between nodes.
 >
-> **Management services** (syslog collector, MinIO/SFTP backup targets, Prometheus + Grafana, Wazuh manager, Mattermost, Infisical) run as Compose projects alongside the cluster or on dedicated hosts — each has a ready-to-use guide linked under [Architecture](#architecture). All are optional: a single-host deployment needs none of them, and there is no minimum cluster size.
+> **Management services** (syslog collector, MinIO/SFTP backup targets, Wazuh manager, Mattermost, Infisical) run as Docker Compose stacks on dedicated hosts, and Prometheus + Grafana on the [monitoring server](roles/monitoring_server/README.md) — each has a ready-to-use guide linked under [Architecture](#architecture). All are optional: a single-host deployment needs none of them, and there is no minimum cluster size.
 
 </details>
 
@@ -315,7 +315,7 @@ If you are new to server administration or security, this section introduces the
 > - **No implicit network trust.** The [Default-deny inbound policy](roles/firewall/README.md#default-deny-inbound-policy) blocks all connections by default, even from hosts on the same network; internal ports open only to specific peer IPs via [Peer-to-peer port restriction](roles/firewall/README.md#peer-to-peer-port-restriction).
 > - **Encrypted inter-host traffic.** The [WireGuard](roles/wireguard/README.md#wireguard-mesh-vpn) and [Tailscale / Headscale](roles/tailscale/README.md#tailscale--headscale-mesh-vpn) mesh VPNs encrypt all traffic between hosts.
 > - **Authentication at every boundary.** SSH requires [two independent factors](roles/ssh/README.md#public-key--totp-two-factor-authentication) and [admin group membership](roles/ssh/README.md#allowgroups-restriction); sudo requires re-authentication. Being on the network is never sufficient to gain access.
-> - **Container isolation.** [Docker daemon hardening](roles/docker/README.md#docker-daemon-hardening) disables inter-container communication by default — each container must be explicitly networked with its peers.
+> - **Container isolation.** On Podman hosts (the default) [each project runs as its own unprivileged account](roles/podman/README.md#separate-accounts), with its own network and its own [outbound rules](roles/podman/README.md#firewall): one project cannot reach another's containers or files. On Docker hosts [daemon hardening](roles/docker/README.md#docker-daemon-hardening) disables inter-container communication, so each container must be explicitly networked with its peers.
 >
 > Zero trust is a design principle, not a product. Every time you add a service, ask: "What happens if the host next to this one is compromised?" If the answer is "it can reach this service without authentication," you have implicit trust to eliminate.
 
@@ -363,9 +363,9 @@ If you are new to server administration or security, this section introduces the
 > Least privilege limits the blast radius of a compromise: a breached web application running as root gives the attacker everything, while the same application running as a dedicated user gives up one application's data — serious, but containable. This playbook applies the principle at every level:
 >
 > - **User accounts:** each administrator has a [named account](roles/users/README.md#named-admin-accounts-with-fixed-uids), and [root login is disabled](roles/ssh/README.md#root-login-disabled) so all privilege escalation goes through logged `sudo`.
-> - **Role-based access:** administrators are either superusers (full sudo, docker group) or [project-admins](roles/users/README.md#project-admin-least-privilege-access) with scoped sudo for their assigned projects only.
+> - **Role-based access:** administrators are either superusers (full sudo) or [project-admins](roles/users/README.md#project-admin-least-privilege-access) with scoped sudo for their assigned projects only.
 > - **SSH access:** the [AllowGroups restriction](roles/ssh/README.md#allowgroups-restriction) excludes the dozens of system service accounts on a typical Linux host from ever connecting.
-> - **Docker containers:** [no-new-privileges](roles/docker/README.md#docker-daemon-hardening) prevents capability escalation, and [container egress restriction](roles/firewall/README.md#container-egress-restriction) limits what destinations each container can reach.
+> - **Containers:** on Podman hosts each project is [its own unprivileged account](roles/podman/README.md#separate-accounts), so even a container escape gains no root; containers run with no-new-privileges on [Podman](roles/podman/README.md#verified-images) and [Docker](roles/docker/README.md#docker-daemon-hardening) alike, and [container egress restriction](roles/firewall/README.md#container-egress-restriction) limits what destinations each container can reach.
 > - **System processes:** [ptrace scope restriction](roles/base/README.md#ptrace-scope-restriction) stops processes inspecting each other's memory; [unprivileged eBPF is disabled](roles/base/README.md#unprivileged-ebpf-disabled).
 > - **Audit controls:** [sudo I/O session logging](roles/users/README.md#sudo-io-session-logging) records everything done with elevated privileges.
 >
@@ -381,8 +381,8 @@ If you are new to server administration or security, this section introduces the
 > Once a CVE (Common Vulnerabilities and Exposures) is publicly disclosed, exploit code often appears within days — sometimes hours. Patching is an active security measure, not optional maintenance, and this playbook automates it at three levels:
 >
 > - **Operating system packages.** [Automatic OS security updates](roles/base/README.md#automatic-os-security-updates) applies security advisories daily with email confirmation. Only security packages update automatically — major version changes still require a deliberate decision.
-> - **Vendor packages.** Docker, Tailscale, CrowdSec, Falco, cloudflared and the Wazuh agent come from vendor repositories that the distro updaters ignore. [Vendor package updates](roles/base/README.md#vendor-package-updates) upgrades them daily with an email listing each `old → new` change, or, with `vendor_packages_update_policy: pinned`, holds reviewed versions and emails weekly when newer releases exist. The Wazuh agent is always pinned to the manager's version.
-> - **Container images.** [Weekly SBOM CVE scans](roles/sbom_scan/README.md#weekly-sbom-cve-scan--running-docker-containers) check every running container against distribution-specific vulnerability data, with an [immediate alert for CRITICAL/HIGH findings](roles/sbom_scan/README.md#criticalhigh-cve-immediate-alert) because critical CVEs cannot wait for the weekly digest.
+> - **Vendor packages.** Docker (on Docker hosts), Tailscale, CrowdSec, Falco, cloudflared and the Wazuh agent come from vendor repositories that the distro updaters ignore. [Vendor package updates](roles/base/README.md#vendor-package-updates) upgrades them daily with an email listing each `old → new` change, or, with `vendor_packages_update_policy: pinned`, holds reviewed versions and emails weekly when newer releases exist. The Wazuh agent is always pinned to the manager's version.
+> - **Container images.** [Podman projects update themselves](roles/podman/README.md#updates-and-rollback) from verified images, with rollback when a health check fails, and [weekly SBOM CVE scans](roles/sbom_scan/README.md#weekly-sbom-cve-scan--running-docker-containers) check every running container, on Podman, Docker or Kubernetes, against distribution-specific vulnerability data, with an [immediate alert for CRITICAL/HIGH findings](roles/sbom_scan/README.md#criticalhigh-cve-immediate-alert) because critical CVEs cannot wait for the weekly digest.
 >
 > Occasionally an update breaks something, but the cost of *not* patching is consistently higher: the 2017 WannaCry ransomware exploited a vulnerability patched two months earlier — every infected system was one that had not applied the update.
 
@@ -479,7 +479,7 @@ The [ssh](roles/ssh/README.md) role locks down the one service that must face th
 
 The [users](roles/users/README.md) role makes every action attributable to a named person: fixed-UID admin accounts, exclusive SSH key management, a locked root password, recorded sudo sessions, one-run account suspension, and least-privilege project-admin roles. 
 
-Users can be assigned the project-admin role to delegate the limited restart, configuration, and alert access needed for specific projects they oversee without granting system-wide sudo or Docker socket access. To develop projects within security contexts, non-production machines can be designated as [dev servers](roles/users/README.md#dev-server-relaxed-access) (`unsafe_dev_server=true`) allowing these limitations to be deliberately relaxed for build-and-test work.
+Users can be assigned the project-admin role to delegate the limited restart, configuration, and alert access needed for specific projects they oversee without granting system-wide sudo or control of any other project. To develop projects within security contexts, non-production machines can be designated as [dev servers](roles/users/README.md#dev-server-relaxed-access) (`unsafe_dev_server=true`) allowing these limitations to be deliberately relaxed for build-and-test work.
 
 ✓ [Named admin accounts with fixed UIDs](roles/users/README.md#named-admin-accounts-with-fixed-uids)<br>
 ☑ [Exclusive authorized_keys management](roles/users/README.md#exclusive-authorized_keys-management)<br>
@@ -547,11 +547,11 @@ The [security_scanning](roles/security_scanning/README.md) role schedules five i
 
 ### Container and deployed service security
 
-The [docker](roles/docker/README.md) role hardens the Docker daemon itself (no-new-privileges, disabled inter-container communication). On Compose hosts the [podman](roles/podman/README.md) role (the default `container_runtime`) runs every project rootless instead, each as its own unprivileged account. The [sbom_scan](roles/sbom_scan/README.md) role generates a weekly Software Bill of Materials for every running Docker container and Kubernetes workload (Podman projects are not scanned yet) with immediate alerts for CRITICAL/HIGH CVEs.
+On Compose hosts the [podman](roles/podman/README.md) role, the default `container_runtime`, runs every project rootless: each as its own unprivileged account with its own UID range and outbound rules, from images pulled and verified by a separate account. Where Docker is used instead (`container_runtime: docker`, Kubernetes nodes, the monitoring server), the [docker](roles/docker/README.md) role hardens the daemon (no-new-privileges, disabled inter-container communication). The [sbom_scan](roles/sbom_scan/README.md) role generates a weekly Software Bill of Materials for every running container, on Podman, Docker or Kubernetes, with immediate alerts for CRITICAL/HIGH CVEs.
 
-☑ [Docker daemon hardening](roles/docker/README.md#docker-daemon-hardening)<br>
-☐ [Rootless Podman: one unprivileged account per project](roles/podman/README.md#why-rootless-podman)<br>
-☐ [Weekly SBOM CVE scan — running Docker containers](roles/sbom_scan/README.md#weekly-sbom-cve-scan--running-docker-containers)<br>
+☑ [Rootless Podman: one unprivileged account per project](roles/podman/README.md#why-rootless-podman)<br>
+☐ [Docker daemon hardening](roles/docker/README.md#docker-daemon-hardening) (with `container_runtime: docker`)<br>
+☐ [Weekly SBOM CVE scan — the server and its containers](roles/sbom_scan/README.md#weekly-sbom-cve-scan--running-docker-containers)<br>
 ☐ [Weekly SBOM CVE scan — Kubernetes cluster services](roles/sbom_scan/README.md#weekly-sbom-cve-scan--kubernetes-cluster-services)<br>
 ☐ [CRITICAL/HIGH CVE immediate alert](roles/sbom_scan/README.md#criticalhigh-cve-immediate-alert)
 

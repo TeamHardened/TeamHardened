@@ -172,7 +172,7 @@ The same with Podman, Docker or Kubernetes: the alerts come from the host's own 
 
 1. Create an incoming webhook in your chat (Slack: an app's Incoming Webhooks; Discord: channel settings → Integrations; Mattermost: Integrations → Incoming Webhooks).
 2. Put the URL in `vault/secrets.yml`, for example `vault_webhook_url_slack`.
-3. Set `webhook_enabled: true` and `webhook_targets` ([features.yml](../../group_vars/all/features.yml#L416 "§doc webhook.enable-setting")):
+3. Set `webhook_enabled: true` and `webhook_targets` ([features.yml](../../group_vars/all/features.yml#L421 "§doc webhook.enable-setting")):
 
    ```yaml
    webhook_targets:
@@ -190,7 +190,7 @@ The same with Podman, Docker or Kubernetes: the alerts come from the host's own 
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off, and the targets](../../group_vars/all/features.yml#L416 "§doc webhook.enable-setting") (`features.yml`); [timeout and grouping window](../../group_vars/all/advanced.yml#L1040 "§doc webhook.settings") (`advanced.yml`); the URLs (`vault/secrets.yml`).
+- **Settings you change:** [on or off, and the targets](../../group_vars/all/features.yml#L421 "§doc webhook.enable-setting") (`features.yml`); [timeout and grouping window](../../group_vars/all/advanced.yml#L1043 "§doc webhook.settings") (`advanced.yml`); the URLs (`vault/secrets.yml`).
 - **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc webhook.overview") · [turning it off](tasks/main.yml#L31 "§doc webhook.disable") · [alert_level checked](tasks/main.yml#L57 "§doc webhook.validate") · [the drop-in](tasks/main.yml#L113 "§doc webhook.dropin") · [the configuration check](tasks/main.yml#L129 "§doc webhook.check") · [SELinux](tasks/selinux.yml#L73 "§doc webhook.selinux")
 - **`templates/syslog-ng-webhook-confd.conf.j2`:** [severities](templates/syslog-ng-webhook-confd.conf.j2#L52 "§doc webhook.severity") · [grouping](templates/syslog-ng-webhook-confd.conf.j2#L65 "§doc webhook.grouping") · [root commands](templates/syslog-ng-webhook-confd.conf.j2#L136 "§doc webhook.privileged") · [auditd](templates/syslog-ng-webhook-confd.conf.j2#L210 "§doc webhook.auditd") · [fail2ban](templates/syslog-ng-webhook-confd.conf.j2#L242 "§doc webhook.fail2ban") · [host-alert](templates/syslog-ng-webhook-confd.conf.j2#L252 "§doc webhook.host-alert") · [egress](templates/syslog-ng-webhook-confd.conf.j2#L284 "§doc webhook.egress") · [Suricata](templates/syslog-ng-webhook-confd.conf.j2#L299 "§doc webhook.suricata") · [monitoring](templates/syslog-ng-webhook-confd.conf.j2#L312 "§doc webhook.monitoring") · [Falco](templates/syslog-ng-webhook-confd.conf.j2#L330 "§doc webhook.falco") · [destinations](templates/syslog-ng-webhook-confd.conf.j2#L340 "§doc webhook.destinations") · [routing](templates/syslog-ng-webhook-confd.conf.j2#L381 "§doc webhook.routing")
 - **Tests:** the [webhook scenario](../../molecule/README.md#moleculewebhook--alerts-to-chat-webhooks-logging--ids--webhook-roles) raises real bans, audit records and alerts and checks what each of two targets receives, including that nothing is posted once webhooks are turned off.

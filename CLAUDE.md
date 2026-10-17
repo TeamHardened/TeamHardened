@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Purpose
 
-An open source Ansible playbook to provision a Linux host server with Docker. Goals in priority order:
+An open source Ansible playbook to provision a Linux host server for containers: Compose projects on rootless Podman by default, Docker where Podman cannot run yet, or Kubernetes nodes. Goals in priority order:
 
 1. **Security hardening** — defense-in-depth using well-understood Linux primitives
 2. **Ease of maintenance** — clear variable names, sensible defaults, minimal manual steps after first run
@@ -76,7 +76,7 @@ Roles run in sequence; order matters for dependencies and lockout safety:
 
 ```
 base → users → ssh → firewall      ← tagged "bootstrap" (safe first run)
-     → auditd → docker → <hardening roles>
+     → <remote access> → auditd → logging → podman or docker → <detection, optional roles>
 ```
 
 The bootstrap tag covers only the first 4 roles to avoid locking yourself out before SSH and firewall are configured. The playbook's `pre_tasks` (validation, placeholder prompts, and derived facts such as `alert_email`) are tagged `always` so they run on every `--tags` invocation; never pass `--skip-tags always`.
@@ -110,9 +110,9 @@ host/
 
 **Task naming:** Task `name` fields should be clear, concise plain English descriptions of what is being done (e.g., `"Disable core dumps"`). Use inline comments in the task body to explain why and how.
 
-**Bootstrap safety:** The first 4 roles (base, users, ssh, firewall) are tagged `bootstrap` and are safe to run on a fresh server with default SSH on port 22. The full playbook run (`-k --ask-vault-pass`) is the recommended first-run path — the bootstrap tag remains for targeted re-runs of just those roles.
+**Bootstrap safety:** The first 4 roles (base, users, ssh, firewall) are tagged `bootstrap` and are safe to run on a fresh server with default SSH on port 22. The full playbook run (`-u root -k --ask-vault-pass`) is the recommended first-run path — the bootstrap tag remains for targeted re-runs of just those roles.
 
-**User roles:** `admin_users[]` entries have an optional `role` field: `superuser` (default, full sudo + docker group) or `project-admin` (scoped sudo for assigned projects only, no docker group on production hosts). The `project_admins` field on `docker_projects[]` entries assigns project-admins to specific projects. On production hosts, compose files are root-owned read-only to prevent privilege escalation. On dev hosts (`unsafe_dev_server=true` in inventory), project-admins gain docker group membership and writable compose files — an intentional security relaxation that is flagged by Ansible warnings and a login banner.
+**User roles:** `admin_users[]` entries have an optional `role` field: `superuser` (default, full sudo, which needs the password they set at first login) or `project-admin` (scoped sudo for assigned projects only: on Podman hosts full Podman control of each assigned project's own account, on Docker hosts no docker group on production hosts). The `project_admins` field on `docker_projects[]` entries assigns project-admins to specific projects. On production hosts, compose files are root-owned read-only to prevent privilege escalation. On dev hosts (`unsafe_dev_server=true` in inventory), project-admins get writable compose files, and on Docker hosts docker group membership — an intentional security relaxation that is flagged by Ansible warnings and a login banner.
 
 **Secrets:** Only vault-encrypted values go in `vault/secrets.yml`. Reference them as `{{ vault_<name> }}`. A `vault/secrets.yml.example` with placeholder values must be kept in sync.
 

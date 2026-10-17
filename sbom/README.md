@@ -1,6 +1,6 @@
 # SBOM Directory
 
-This directory holds supporting files for the runtime SBOM scanning performed by the `sbom_scan` role. Runtime SBOMs (one for the host OS, one per Docker image) are generated on each managed host by `trivy` and live at `/var/lib/sbom/` — they are not committed here.
+This directory holds supporting files for the runtime SBOM scanning performed by the `sbom_scan` role. Runtime SBOMs (one for the host OS, one per running container's image, on Podman, Docker or Kubernetes) are generated on each managed host by `trivy` and live at `/var/lib/sbom/` — they are not committed here.
 
 ## Files
 
@@ -11,24 +11,24 @@ This directory holds supporting files for the runtime SBOM scanning performed by
 
 ## Keeping Galaxy collections up to date
 
-`requirements.yml` specifies minimum version constraints for each collection. To update to the latest compatible versions:
+`requirements.yml` pins each collection to an exact version, so a compromised upstream release cannot arrive until a pin is deliberately bumped. To bump one, pick a release at least 7 days old, read its changelog for breaking changes, set the new version in `requirements.yml`, then install and record it:
 
 ```bash
-ansible-galaxy collection install -r requirements.yml --upgrade
+ansible-galaxy collection install -r requirements.yml
 ansible-galaxy collection list > sbom/galaxy-versions.txt
 ```
 
-Review changelogs for breaking changes before upgrading, then commit both files.
+Commit both files together.
 
 ## VEX: Recording false positives
 
 When trivy reports a vulnerability that is not actually present — typically because the distribution has backported the security fix without changing the upstream version string — record it in `vex.cdx.json`.
 
 **Confirm the false positive first.** Check the distribution's security tracker:
-- Debian: https://security-tracker.debian.org/tracker/
-- Ubuntu: https://ubuntu.com/security/cves
-- Rocky/AlmaLinux: https://errata.rockylinux.org/ or https://errata.almalinux.org/
-- openSUSE: https://www.suse.com/security/cve/
+- Debian: [security-tracker.debian.org 🡽](https://security-tracker.debian.org/tracker/)
+- Ubuntu: [ubuntu.com/security/cves 🡽](https://ubuntu.com/security/cves)
+- Rocky/AlmaLinux: [errata.rockylinux.org 🡽](https://errata.rockylinux.org/) or [errata.almalinux.org 🡽](https://errata.almalinux.org/)
+- openSUSE: [suse.com/security/cve 🡽](https://www.suse.com/security/cve/)
 
 **VEX entry format (`vex.cdx.json`):**
 ```json
@@ -67,8 +67,8 @@ Connect to the managed host and run:
 # Host OS packages
 trivy sbom --severity CRITICAL,HIGH /var/lib/sbom/current.cdx.json
 
-# A specific Docker image
-trivy sbom --severity CRITICAL,HIGH /var/lib/sbom/images/nginx_latest.cdx.json
+# One container's image (Podman projects: <project>__<container>.cdx.json)
+trivy sbom --severity CRITICAL,HIGH /var/lib/sbom/images/myapp__web.cdx.json
 
 # All images at once
 for f in /var/lib/sbom/images/*.cdx.json; do

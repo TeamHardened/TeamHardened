@@ -102,16 +102,18 @@ alert_mail_max_per_hour: 30
 
 # §doc docker.settings — Docker settings
 # =============================================================================
-# Docker daemon and project tuning
+# Project updates (both runtimes) and Docker daemon tuning
 # Learn: roles/docker/README.md#safer-daemon-defaults
 # =============================================================================
 
-# How often (minutes) the auto-update timer runs. Pulls new images and rolls
-# back if health checks fail. Only active when container_mode: compose.
+# How often (minutes) the auto-update timer runs, on Podman and Docker hosts
+# alike. Pulls new images and rolls back if health checks fail. Only active
+# when container_mode: compose.
 docker_update_interval_minutes: 60
 
-# Container log file limits. json-file driver rotates at max-size and keeps
-# max-file copies. At 50m × 5 files = 250 MB maximum per container.
+# Docker only: container log file limits. json-file driver rotates at
+# max-size and keeps max-file copies. At 50m × 5 files = 250 MB maximum per
+# container. (Podman projects log to the systemd journal, which journald caps.)
 docker_log_max_size: "50m"
 docker_log_max_file: "5"
 
@@ -405,11 +407,12 @@ sbom_scan_severity_alert: "CRITICAL,HIGH"
 sbom_scan_severity_digest: "MEDIUM"
 
 # Scan running workloads in addition to host OS packages.
-#   container_mode: compose  → Docker hosts only (Podman projects are not scanned
-#                              yet): docker ps --filter status=running; per-container
-#                              CycloneDX SBOM generated; trivy sbom scans each one.
-#                              Only status=running containers are included — stopped
-#                              or cached images that no container is using are skipped.
+#   container_mode: compose  → every running container, one CycloneDX SBOM each,
+#                              scanned with trivy sbom. Podman: each project's
+#                              images are exported through its own account and
+#                              scanned as root (SBOMs named <project>__<container>);
+#                              Docker: docker ps --filter status=running. Stopped
+#                              containers and images none is using are skipped.
 #   container_mode: kubernetes → trivy k8s cluster; uses the Kubernetes API to
 #                              enumerate all running pods cluster-wide from the
 #                              control-plane node. Worker nodes skip cleanly (no
