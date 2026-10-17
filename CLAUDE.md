@@ -40,11 +40,12 @@ ansible-galaxy collection install -r requirements.yml     # installs into ./coll
 # Activate the toolchain in each new shell before any command below
 . .venv/bin/activate
 
-# First run (fresh server on port 22)
-ansible-playbook playbook.yml -i inventory/hosts.ini -k --ask-vault-pass
+# First run (fresh server on port 22), as the provider's account
+ansible-playbook playbook.yml -i inventory/hosts.ini -u root -k --ask-vault-pass
 
-# Full provisioning run (after TOTP enrollment: open one TOTP-authenticated
-# connection per host first, which Ansible reuses; --close afterwards)
+# Full provisioning run, as your own admin account (after it enrolled TOTP and set
+# a sudo password: open one TOTP-authenticated connection per host first, which
+# Ansible reuses; --close afterwards)
 scripts/ansible-connect.py -i inventory/hosts.ini
 ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
 

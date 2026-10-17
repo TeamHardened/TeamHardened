@@ -491,6 +491,51 @@
     mode: "0440" # sudoers files must be read-only, no world access
     validate: "visudo -cf %s"
 
+# §doc users.first-password-tasks — Superusers set their own first sudo password
+# Accounts are created without a password, so nobody but the admin ever
+# knows it; superusers set their own first one (sudo needs it). pwscore
+# checks it against the base role's password policy.
+- name: Install pwscore (password policy check for first passwords)
+  ansible.builtin.package:
+    name: "{{ 'libpwquality' if ansible_facts.os_family == 'RedHat' else 'libpwquality-tools' }}"
+    state: present
+
+- name: Deploy the first sudo password tools
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: set-first-password.j2, dest: /usr/local/sbin/set-first-password, mode: "0700" }
+    - { src: set-sudo-password.j2, dest: /usr/local/bin/set-sudo-password, mode: "0755" }
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Read which superusers have a password
+  ansible.builtin.getent:
+    database: shadow
+  check_mode: false
+
+# Shown on every run while a superuser cannot use sudo yet.
+- name: Show superusers without a sudo password
+  vars:
+    # getent_shadow: {name: [password field, ...]}. No password at all is
+    # '!', '!!', '*' or empty (never a locked real hash).
+    _unset: >-
+      {{ ansible_facts.getent_shadow | dict2items
+         | selectattr('value.0', 'in', ['', '!', '!!', '*', '!*'])
+         | map(attribute='key') | list }}
+    _no_password: "{{ users_superusers | map(attribute='name') | select('in', _unset) | list }}"
+  ansible.builtin.debug:
+    msg: >-
+      No sudo password yet for {{ _no_password | join(', ') }}: each logs in
+      (key + TOTP) and runs set-sudo-password, which the first login after
+      TOTP setup also offers. Until then they cannot use sudo, and Ansible
+      cannot become root as them (-K).
+  when: _no_password | length > 0
+
 - name: "⚠️  WARNING: sudo I/O session logging is disabled"
   ansible.builtin.debug:
     msg:

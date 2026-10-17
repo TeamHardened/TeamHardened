@@ -70,7 +70,7 @@ The playbook refuses to run on any other release (including older releases of th
 > | **Windows** | Install [WSL 2 🡽](https://learn.microsoft.com/en-us/windows/wsl/install) (Ubuntu), then `sudo apt install python3 python3-venv sshpass git` inside WSL |
 >
 > - **Python 3.12 or newer** — Ansible is written in Python. Check with `python3 --version`; older releases (Ubuntu 22.04's 3.10, for example) are too old for current Ansible.
-> - **sshpass** — needed only for the first run (`-k` flag), which uses password authentication before SSH keys are deployed. Not needed for subsequent runs.
+> - **sshpass** — needed only for the first run (`-k` flag), which logs in with the provider's password before any admin account exists. Not needed for subsequent runs.
 > - **git** — to clone this repository and manage changes
 >
 > Then, from the cloned repository, install Ansible itself into a **virtual environment** — a private folder (`.venv/`) holding the exact tool versions this playbook is tested with, isolated from anything else on your workstation:
@@ -108,11 +108,18 @@ ansible-vault encrypt vault/secrets.yml
 # Activate the Ansible virtual environment (once per terminal — see prerequisites above)
 . .venv/bin/activate
 
-# First run (fresh server, default SSH port 22)
-ansible-playbook playbook.yml -i inventory/hosts.ini -k --ask-vault-pass
+# First run (fresh server, default SSH port 22), as the provider's account and its
+# password, since no admin account exists yet. At "BECOME password" press Enter
+# for root, or give that account's sudo password
+ansible-playbook playbook.yml -i inventory/hosts.ini -u root -k --ask-vault-pass
 
-# Subsequent runs: first log in to each host once with your TOTP code
-# (Ansible cannot type it; see "Running the playbook after enrollment" in roles/ssh/README.md)
+# Then each admin logs in once, to set up TOTP and (superusers) a sudo password
+ssh -t <your-admin-name>@<server>
+
+# Subsequent runs, as your own admin account: first log in to each host once with
+# your TOTP code (Ansible cannot type it; see roles/ssh/README.md, "Running the
+# playbook after enrollment"). Every run asks for your sudo password
+# ("BECOME password"; ansible.cfg sets become_ask_pass)
 scripts/ansible-connect.py -i inventory/hosts.ini
 ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
 scripts/ansible-connect.py -i inventory/hosts.ini --close

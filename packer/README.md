@@ -157,14 +157,16 @@ The golden image gives you a hardened baseline. Finish provisioning each node:
    [servers]
    192.168.1.10 ansible_port=22
    ```
-4. **Run the full playbook** (this installs Docker, IDS, etc.):
-   ```bash
-   ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
-   ```
-5. **Each admin enrolls TOTP** at their first login, within `ssh_totp_enroll_window_days` (the server runs the setup itself and shows a QR code; see [TOTP enrollment](../roles/ssh/README.md#totp-enrollment)):
+4. **Each admin enrolls first**, at their first login: the node opens an enrollment window a minute after it first boots (`ssh_totp_enroll_window_days`), and the server runs the TOTP setup itself, then asks superusers for their sudo password (see [TOTP enrollment](../roles/ssh/README.md#totp-enrollment)):
    ```bash
    ssh -t admin1@192.168.1.10
    ```
+   Then **run the full playbook** as your admin account (this installs Docker, IDS, etc.):
+   ```bash
+   scripts/ansible-connect.py -l <node>
+   ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
+   ```
+5. **Later runs** go through your own TOTP login on each node: see [Running the playbook after enrollment](../roles/ssh/README.md#running-the-playbook-after-enrollment).
 
 ---
 

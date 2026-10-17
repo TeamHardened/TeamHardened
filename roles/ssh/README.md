@@ -294,7 +294,7 @@ These commands only read; they are safe on a production server. Run them on the 
 ssh -t <admin>@<server>
 ```
 
-The server shows a QR code. Scan it with Google Authenticator, Authy, or any RFC (Request for Comments) 6238-compatible TOTP app, type the first code to confirm, and save the emergency scratch codes in a password manager. The session then ends; every later login needs the key and a code. The playbook's output lists every admin still pending, and until when. This is also how the first admins enroll after the first run.
+The server shows a QR code. Scan it with Google Authenticator, Authy, or any RFC (Request for Comments) 6238-compatible TOTP app, type the first code to confirm, and save the emergency scratch codes in a password manager. A superuser then chooses their sudo password ([users](../users/README.md#first-sudo-password)). The session then ends; every later login needs the key and a code. The playbook's output lists every admin still pending, and until when. This is also how the first admins enroll after the first run.
 
 **A lost phone, or a window that ran out:** either set `totp_reset` on the admin's `admin_users` entry to today's date (`"2026-11-02"`) and run the playbook (`--tags ssh` is enough), which deletes the old secret and opens a new window; or, with the admin present, have a superuser run:
 
@@ -316,7 +316,7 @@ ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
 scripts/ansible-connect.py -i inventory/hosts.ini --close
 ```
 
-The script opens one SSH master connection per host, as Ansible would connect (the same address, port, user, key and options), with its socket where `ansible.cfg`'s `control_path` tells Ansible to look; every task then runs through it without a new login. The socket is yours alone and works only from this workstation; it closes by itself after an hour idle (`--persist`), or with `--close`. `--status` shows which are open, and `-l` limits it to some hosts, as with Ansible. With port knocking on, knock first. The very first run (`-k`) does not need it, because no one has enrolled yet. Turning TOTP off for Ansible instead would make its key a single-factor way in as root.
+Ansible connects as your own admin account (your local user name, or `ANSIBLE_REMOTE_USER`), so your TOTP code opens the connection and your sudo password, which every run asks for, makes you root; there is no shared account. The script opens one SSH master connection per host, as Ansible would connect (the same address, port, user, key and options), with its socket where `ansible.cfg`'s `control_path` tells Ansible to look; every task then runs through it without a new login. The socket is yours alone and works only from this workstation; it closes by itself after an hour idle (`--persist`), or with `--close`. `--status` shows which are open, and `-l` limits it to some hosts, as with Ansible. With port knocking on, knock first. The very first run (`-k`) does not need it, because no one has enrolled yet. Turning TOTP off for Ansible instead would make its key a single-factor way in as root.
 
 ### Bootstrap safety
 

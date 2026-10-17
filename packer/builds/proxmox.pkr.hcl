@@ -159,6 +159,7 @@ build {
     user          = var.build_username
     ansible_env_vars = [
       "ANSIBLE_CONFIG=${local.ansible_project_root}/ansible.cfg",
+      "ANSIBLE_BECOME_ASK_PASS=False",
       "ANSIBLE_FORCE_COLOR=1",
     ]
     extra_arguments = local.ansible_extra_arguments

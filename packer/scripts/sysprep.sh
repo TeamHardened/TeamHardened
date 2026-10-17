@@ -30,6 +30,20 @@ echo "==> [2/9] Removing SSH host keys"
 # one of them to impersonate the others (man-in-the-middle via known host key).
 rm -f /etc/ssh/ssh_host_*
 
+echo "==> [2/9] Resetting TOTP enrollment state"
+# The ssh role opened an enrollment window for every admin during the build
+# (none has a TOTP secret in the image). Kept in the image, those windows
+# would date from the build and could have expired before a node is even
+# launched, locking every admin out. Without state, totp-enroll-sync opens
+# fresh windows a minute after each node first boots. No TOTP secret or
+# sudo password may be baked in either: each node gets its own.
+# Stopped first, or the timer would open the windows again before the
+# snapshot; it stays enabled and starts on each node's first boot.
+systemctl stop totp-enroll-sync.timer 2> /dev/null || true
+rm -f /var/lib/totp-enroll/* /home/*/.google_authenticator
+: > /etc/security/totp-pending
+printf '# Managed by totp-enroll-sync — do not edit.\n' > /etc/ssh/sshd_totp_pending.conf
+
 echo "==> [3/9] Zeroing machine-id"
 # The machine-id is a 128-bit identifier used by systemd, dbus, journald, and
 # container runtimes to distinguish machines. Copying an image without clearing

@@ -665,3 +665,60 @@
           admin is told when their window opens and when they enrolled, the
           security list of every window, enrollment, reset, expiry and assisted
           enrollment. Alerts raised: {{ totp_alerts.stdout_lines }}
+
+    # -------------------------------------------------------------------------
+    # A superuser's first sudo password (users role). Accounts are created
+    # without one; set-sudo-password sets the caller's own, once, if the
+    # password policy accepts it, and sudo then works with it. Its input is
+    # the password, so sudo must not I/O-log it.
+    # -------------------------------------------------------------------------
+
+    - name: Try a weak first sudo password, then a strong one
+      ansible.builtin.shell: |
+        state() { getent shadow testadmin | cut -d: -f2 | cut -c1-3; }
+        echo "check=$(su - testadmin -c 'sudo -n /usr/local/sbin/set-first-password --check')"
+        printf 'abc\nabc\n' | su - testadmin -c set-sudo-password > /dev/null 2>&1
+        echo "weak=$? shadow=$(state)"
+        printf 'Correct-H0rse-Battery\nCorrect-H0rse-Battery\n' | su - testadmin -c set-sudo-password > /dev/null 2>&1
+        echo "strong=$? check=$(su - testadmin -c 'sudo -n /usr/local/sbin/set-first-password --check')"
+        echo "sudo=$(su - testadmin -c "printf 'Correct-H0rse-Battery\n' | sudo -S -k -p '' id -u" 2>/dev/null)"
+        printf 'An0ther-Passw0rd!\n' | su - testadmin -c 'sudo -n /usr/local/sbin/set-first-password' > /dev/null 2>&1
+        echo "again=$?"
+      register: first_password
+      changed_when: true
+
+    - name: Read the sudo log lines of these commands
+      # RHEL's sudo wraps long entries onto indented lines: join them first.
+      ansible.builtin.shell: |
+        awk '/^[^ ]/ { if (e) print e; e = $0; next } { sub(/^ +/, " "); e = e $0 } END { print e }' \
+          /var/log/sudo.log > /tmp/sudo-entries.log
+        grep -h 'COMMAND=/usr/local/sbin/set-first-password$' /tmp/sudo-entries.log | tail -1
+        grep -hE 'COMMAND=(/usr)?/bin/id -u' /tmp/sudo-entries.log | tail -1
+      register: first_password_log
+      changed_when: false
+
+    - name: Read the first-password alert
+      ansible.builtin.command: grep -c '^ALERT .*--subject Sudo password set for testadmin' /var/log/molecule-host-alert.log
+      register: first_password_alert
+      changed_when: false
+      failed_when: false
+
+    - name: Assert a superuser sets their own first sudo password, once, unlogged
+      ansible.builtin.assert:
+        that:
+          - first_password.stdout_lines[0] == 'check=unset'
+          - first_password.stdout_lines[1] is match('weak=1 shadow=(!|!!)$')
+          - first_password.stdout_lines[2] == 'strong=0 check=set'
+          - first_password.stdout_lines[3] == 'sudo=0'
+          - first_password.stdout_lines[4] == 'again=1'
+          - first_password_log.stdout_lines | length == 2
+          - "'TSID=' not in first_password_log.stdout_lines[0]"
+          - "'TSID=' in first_password_log.stdout_lines[1]"
+          - first_password_alert.stdout == '1'
+        fail_msg: >-
+          Expected: no password at first; a weak one refused (the account still
+          without one); a strong one accepted, after which sudo works with it; a
+          second first-password refused; set-first-password never I/O-logged
+          (no TSID in its sudo.log line, while ordinary sudo commands have one),
+          and one alert. Got {{ first_password.stdout_lines }}, sudo.log
+          {{ first_password_log.stdout_lines }}, alerts {{ first_password_alert.stdout }}.

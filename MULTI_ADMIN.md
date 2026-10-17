@@ -16,13 +16,14 @@ There are three independent kinds of access, and a new admin earns them in order
 
 A new admin gets repo write first. They get vault access last — only after their SSH key is on the servers and they can confirm it works. The vault password is the master key to all other secrets, so it gets treated with extra care.
 
-### The `ansible` service account
+### Every admin runs the playbook as themselves
 
-All playbook runs connect as the `ansible` service account configured in `ansible.cfg`. Individual admin accounts (the entries in `admin_users`) are for direct human SSH access and sudo usage. This separation means:
+There is no shared service account. Each admin runs Ansible from their own workstation as their own admin account (their `admin_users` entry), with their own SSH key, TOTP code and sudo password. This means:
 
-- The playbook can always connect as `ansible` regardless of which human admins exist
-- Adding or removing a human admin only requires running the playbook — it does not affect Ansible's ability to connect
-- The `ansible` account is set up during the bootstrap phase and baked into golden images
+- No credential is shared: when someone leaves, suspending their entry removes their access, Ansible's included, and nobody has to rotate a shared key or TOTP secret
+- auditd and the sudo log record which admin made each change (their audit UID survives sudo)
+- Ansible connects as your local user name; if your admin account is named differently, set `ANSIBLE_REMOTE_USER` (or `User` in `~/.ssh/config`)
+- Only superusers can run the playbook: it needs full sudo
 
 ---
 
@@ -238,7 +239,7 @@ If you use any CI secrets that hold the vault password, update those too. (The C
 
 The admin who merges a PR is responsible for applying it to the hosts. If that person is unavailable, explicitly hand off responsibility in the PR thread before merging.
 
-For teams that want stronger control, restrict runs to a single designated machine (a jumphost or a specific workstation). All playbook runs happen from that machine, which holds the `ansible` service account's SSH key.
+For teams that want stronger control, restrict runs to a single designated machine (a jumphost or a specific workstation). All playbook runs happen from that machine, where each admin logs in as themselves and keeps their own SSH key.
 
 ### Preventing simultaneous runs
 
@@ -256,9 +257,9 @@ A host is bootstrapped exactly once — the very first time it is provisioned fr
 
 **Bootstrap (once per host, ever):**
 ```bash
-ansible-playbook playbook.yml -i inventory/hosts.ini --tags bootstrap -k
+ansible-playbook playbook.yml -i inventory/hosts.ini --tags bootstrap -u root -k
 ```
-The `-k` flag prompts for an SSH password because no keys are deployed yet. Port 22 must be reachable. After this run, update `ansible_port` in `inventory/hosts.ini` to match `ssh_port` from `quickstart.yml`.
+`-u root -k` logs in as the provider's account with its password, because no admin account exists yet (Ansible then asks for a sudo password: press Enter for root, or give the provider account's). Port 22 must be reachable. After this run, update `ansible_port` in `inventory/hosts.ini` to match `ssh_port` from `quickstart.yml`, and each admin logs in once with `ssh -t` to set up TOTP and their sudo password ([TOTP enrollment](roles/ssh/README.md#totp-enrollment)).
 
 **Subsequent runs:**
 ```bash
@@ -266,7 +267,7 @@ scripts/ansible-connect.py -i inventory/hosts.ini          # your TOTP code, onc
 ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
 scripts/ansible-connect.py -i inventory/hosts.ini --close
 ```
-Connects via SSH key as the `ansible` service account, on `ansible_port` from `hosts.ini`.
+Connects as your own admin account, on `ansible_port` from `hosts.ini`, through the connections `ansible-connect.py` opened with your TOTP code. Ansible asks for your sudo password at the start (`become_ask_pass` in `ansible.cfg`).
 
 ### Always dry-run first
 
@@ -439,10 +440,11 @@ This creates a deployment log separate from the git history. Use the Ansible run
 
 ## Golden images and new nodes
 
-Golden images (built by the Packer templates in `packer/`) have the bootstrap roles pre-applied: OS hardening, the `ansible` service account, SSH configuration, and the firewall. When you launch a new node from an image, skip the bootstrap run and go straight to the full provisioning run:
+Golden images (built by the Packer templates in `packer/`) have the bootstrap roles pre-applied: OS hardening, the admin accounts, SSH configuration, and the firewall. When you launch a new node from an image, each admin first enrolls on it (`ssh -t <admin>@<new-host>`: TOTP and a sudo password, within the enrollment window that opens at its first boot); then skip the bootstrap run and go straight to the full provisioning run:
 
 ```bash
 # No -k flag, no --tags bootstrap — the image already has the bootstrap applied
+scripts/ansible-connect.py -l new-host
 ansible-playbook playbook.yml -i inventory/hosts.ini \
   -l new-host --ask-vault-pass
 ```

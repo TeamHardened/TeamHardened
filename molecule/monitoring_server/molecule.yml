@@ -88,7 +88,7 @@ provisioner:
   name: ansible
   inventory:
     # Connect as root inside the test containers (the images have no
-    # `ansible` account; see molecule/ssh/molecule.yml).
+    # account of the local user's name; see molecule/ssh/molecule.yml).
     group_vars:
       all:
         ansible_user: root

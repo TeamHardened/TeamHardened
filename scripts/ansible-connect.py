@@ -71,8 +71,11 @@ def resolve(inventory, limit):
         cmd += ['-i', inventory]
     if limit:
         cmd += ['-l', limit]
-    env = dict(os.environ, ANSIBLE_LOAD_CALLBACK_PLUGINS='1', ANSIBLE_STDOUT_CALLBACK='json')
-    out = subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, text=True)
+    # The lookup connects nowhere and needs no sudo: never prompt for the
+    # become password ansible.cfg asks for on real runs.
+    env = dict(os.environ, ANSIBLE_LOAD_CALLBACK_PLUGINS='1', ANSIBLE_STDOUT_CALLBACK='json',
+               ANSIBLE_BECOME_ASK_PASS='False')
+    out = subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     # Other callbacks enabled in ansible.cfg (task timers) may print around
     # the JSON document: read the first one.
     text = out.stdout[out.stdout.find('{'):] if '{' in out.stdout else ''

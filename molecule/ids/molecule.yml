@@ -99,10 +99,10 @@ platforms:
 provisioner:
   name: ansible
   inventory:
-    # Connect as root inside the test containers. ansible.cfg's
-    # remote_user = ansible is right for real servers, but the
-    # geerlingguy/docker-*-ansible images have no `ansible` account, and the
-    # community.docker connection plugin honours remote_user (`docker exec -u`).
+    # Connect as root inside the test containers. ansible.cfg names no remote_user, so
+    # Ansible would connect as the local user name (each admin's own account
+    # on real servers), which the geerlingguy/docker-*-ansible images do not
+    # have; the community.docker connection plugin honours it (`docker exec -u`).
     group_vars:
       all:
         ansible_user: root
