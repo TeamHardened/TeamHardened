@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 790 335" width="790" role="img" aria-labelledby="title desc">
+  <title id="title">How a backup leaves the host</title>
+  <desc id="desc">What is backed up: the project files, the container volumes (Docker’s, or each Podman project’s), /etc and /var/log, plus backup_sources. restic, on the host, deduplicates and encrypts everything before it leaves, with the password in /etc/restic, root-only and also kept in the vault. The repository (S3, B2, SFTP, MinIO or a local disk) sees only ciphertext. Timers run the backup and the prune (the retention policy) daily and a check weekly. A failed backup, prune or check, or no successful backup for 36 hours, raises an alert through host-alert. The risk to know: the host’s credentials can also delete snapshots, so root on the host can wipe the history. Restore from any machine with the repository address and the password from your vault.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="789" height="334" rx="12"/>
+  <rect class="neutral" x="20" y="20" width="220" height="150" rx="8"/>
+  <text class="ink title" x="30" y="41">What is backed up</text>
+  <text class="muted small" x="30" y="63">project files</text>
+  <text class="muted small" x="30" y="81">container volumes (Docker,</text>
+  <text class="muted small" x="30" y="96">or each Podman project's)</text>
+  <text class="muted small" x="30" y="114">/etc, /var/log</text>
+  <text class="muted small" x="30" y="136">+ backup_sources</text>
+  <rect class="protected" x="300" y="40" width="210" height="110" rx="8"/>
+  <text class="t-protected title" x="310" y="61">restic, on the host</text>
+  <text class="muted small" x="310" y="79">deduplicates, encrypts</text>
+  <text class="muted small" x="310" y="94">before anything leaves</text>
+  <text class="muted small" x="310" y="116">password: /etc/restic</text>
+  <text class="muted small" x="310" y="131">(root-only; also in Vault)</text>
+  <path class="line" d="M242 95 H298" marker-end="url(#arrow)"/>
+  <rect class="neutral" x="570" y="40" width="200" height="110" rx="8"/>
+  <text class="ink title" x="580" y="61">Repository</text>
+  <text class="muted small" x="580" y="79">S3, B2, SFTP, MinIO,</text>
+  <text class="muted small" x="580" y="94">a local disk</text>
+  <text class="muted small" x="580" y="116">sees only ciphertext</text>
+  <path class="line" d="M512 95 H568" marker-end="url(#arrow)"/>
+  <!-- timers -->
+  <rect class="control" x="300" y="190" width="210" height="96" rx="8"/>
+  <text class="t-control title" x="310" y="211">Timers</text>
+  <text class="muted small" x="310" y="229">backup daily, prune daily</text>
+  <text class="muted small" x="310" y="244">(retention), check weekly</text>
+  <path class="line" d="M405 188 V152" marker-end="url(#arrow)"/>
+  <rect class="alert" x="570" y="190" width="200" height="96" rx="8"/>
+  <text class="t-alert title" x="580" y="211">Alerts (host-alert)</text>
+  <text class="muted small" x="580" y="229">a failed backup, prune</text>
+  <text class="muted small" x="580" y="244">or check; no success</text>
+  <text class="muted small" x="580" y="259">for 36 hours</text>
+  <path class="line" d="M512 238 H568" marker-end="url(#arrow)"/>
+  <rect class="untrusted" x="20" y="200" width="220" height="86" rx="8"/>
+  <text class="t-untrusted title" x="30" y="221">The risk to know</text>
+  <text class="muted small" x="30" y="239">the host's credentials can also</text>
+  <text class="muted small" x="30" y="254">delete snapshots: root on the</text>
+  <text class="muted small" x="30" y="269">host can wipe the history</text>
+  <text class="muted small" x="20" y="315">Restore from any machine with the repository address and the password from your vault.</text>
+</svg>

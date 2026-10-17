@@ -1,77 +1,110 @@
 # Role: k8s_storage
 
-Installs Longhorn node prerequisites on each Kubernetes cluster node so that
-[Longhorn 🡽](https://longhorn.io/) (a CNCF project) can be deployed via its Helm chart
-after cluster bootstrap.
+![Layer: workloads](../../docs/diagrams/layer-workloads.svg)
 
-## What this role does
+## In one sentence
 
-Longhorn is a distributed block storage system for Kubernetes. It provides replicated
-PersistentVolumes using iSCSI as the volume frontend and NFS for ReadWriteMany (RWX)
-volumes. This role satisfies the node-level OS prerequisites that Longhorn requires
-before its Helm chart is applied:
+Prepares each Kubernetes node for [Longhorn 🡽](https://longhorn.io/), which keeps a copy of every volume on several nodes so a pod's data survives losing one of them; Longhorn itself is then installed from its Helm chart.
 
-- Installs `open-iscsi` (Debian/Ubuntu) or `iscsi-initiator-utils` (RHEL) or
-  `open-iscsi` (SUSE) — Longhorn uses iSCSI to attach block volumes to pods
-- Installs `nfs-common` / `nfs-utils` / `nfs-client` — required for Longhorn RWX
-  volumes provisioned via the NFS provisioner
-- Enables and starts `iscsid` — Longhorn Engine cannot attach volumes without it
+**Assumes:** `container_mode: kubernetes` and at least two nodes. **Builds on:** the [base](../base/README.md) role, whose disabled services it keeps disabled, and [WireGuard](../wireguard/README.md) or [Tailscale](../tailscale/README.md) for a private network between the nodes. Off by default (`k8s_storage_enabled`).
 
-The Longhorn Helm chart itself is applied separately after cluster bootstrap:
+## Concepts
+
+### Replicated volumes
+
+![Longhorn across the nodes](diagrams/longhorn.svg)
+
+A pod's data normally lives on the disk of the node it runs on; if that node dies, so does the data. Longhorn turns each volume into **replicas** on several nodes and serves it to the pod over iSCSI (shared, ReadWriteMany volumes over NFS). The host needs the iSCSI daemon and the NFS client for that, which is all this role installs.
+
+### Traffic to keep private
+
+Longhorn copies volume data between nodes without encrypting it. On a shared or public network anyone on the path could read it. Keep the nodes on a private network (a WireGuard mesh, a tailnet, a VLAN) and encrypt volumes at rest.
+
+## How this project hardens it
+
+### Security threats addressed
+
+| Threat | Mitigation in the code |
+|---|---|
+| A network service the storage stack drags in | [rpcbind switched off again](tasks/main.yml#L52 "§doc k8s_storage.rpcbind"): NFSv4 needs no portmapper |
+| An unreviewed Longhorn release | the Helm command [pins `longhorn_chart_version`](../../group_vars/all/advanced.yml#L160 "§doc k8s_storage.settings"), a release at least 7 days old |
+| Replication traffic read on the network | a private network between the nodes, and Longhorn's LUKS-encrypted volumes ([below](#post-quantum-cryptography-status)) |
+| Longhorn's ports reached from elsewhere | with egress filtering, they are allowed out to the inventory's peers only ([the egress rules](../firewall/tasks/egress.yml)) |
+
+### Security measures in detail
+
+<details id="prerequisites">
+<summary><strong>The node prerequisites</strong></summary>
+
+> **The iSCSI initiator (`open-iscsi`, `iscsi-initiator-utils` on RHEL) with `iscsid` running, and the NFS client.**
+>
+> Without `iscsid`, Longhorn creates volumes that pods cannot attach. The NFS client packages pull in `rpcbind`, which listens on port 111 on every address; the base role disables it, but these packages are installed later in the same play and start it again, so this role switches it off too.
+>
+> **In the code:** [what the role sets up](tasks/main.yml#L2 "§doc k8s_storage.overview"), [rpcbind](tasks/main.yml#L52 "§doc k8s_storage.rpcbind"), [iscsid](tasks/main.yml#L68 "§doc k8s_storage.iscsid").
+
+</details>
+
+<details id="firewall">
+<summary><strong>Firewall</strong></summary>
+
+> **Longhorn's traffic runs between pods on the cluster network; the host firewall opens nothing inbound for it.**
+>
+> With `egress_filtering_enabled`, the firewall role allows the Longhorn Manager ports (`longhorn_manager_port_start`–`_end`, 9500–9503) and iSCSI (`longhorn_iscsi_port`, 3260) out to the inventory's peers only.
+>
+> **Configurable:** `longhorn_manager_port_start`, `longhorn_manager_port_end`, `longhorn_iscsi_port`. **In the code:** [the settings](../../group_vars/all/advanced.yml#L160 "§doc k8s_storage.settings").
+
+</details>
+
+<details id="post-quantum-cryptography-status">
+<summary><strong>Encryption in transit and at rest</strong></summary>
+
+> **Longhorn does not encrypt replication; encrypt volumes at rest with a LUKS StorageClass.**
+>
+> A StorageClass with `encrypted: "true"` and a key secret makes Longhorn encrypt each volume with LUKS (AES-256, safe against quantum attacks at that key size). In transit, rely on the private network between the nodes.
+
+</details>
+
+## On your runtime
+
+Kubernetes only; on Compose hosts the role does nothing (`k8s_storage_enabled` stays false).
+
+## Check it yourself
 
 ```bash
-helm repo add longhorn https://charts.longhorn.io
-helm repo update
-helm install longhorn longhorn/longhorn \
-  --namespace longhorn-system \
-  --create-namespace
+systemctl is-active iscsid rpcbind.socket
 ```
 
-## Prerequisites
+`active`, then `inactive`. After installing Longhorn: `kubectl -n longhorn-system get pods` all `Running`.
 
-- `container_mode: kubernetes` — this role is designed for Kubernetes workloads only
-- `k8s_storage_enabled: true` — the role skips itself entirely unless this is set
-- At least 2 inventory hosts — Longhorn replicates data across nodes
+## Running it
 
-## Enabling the role
+1. Set `k8s_storage_enabled: true` ([advanced.yml](../../group_vars/all/advanced.yml#L160 "§doc k8s_storage.settings")) and run the playbook on all nodes.
+2. Install Longhorn, at the pinned version the role prints:
 
-The role is **disabled by default** (`k8s_storage_enabled: false`) so that single-node
-or compose deployments are unaffected. Set it in `group_vars/all/advanced.yml`:
+   ```bash
+   helm repo add longhorn https://charts.longhorn.io
+   helm repo update
+   helm install longhorn longhorn/longhorn --version 1.13.0 \
+     --namespace longhorn-system --create-namespace
+   ```
 
-```yaml
-k8s_storage_enabled: true
-```
+3. Longhorn's web UI (`longhorn-frontend` service) has **no login**: reach it with `kubectl port-forward` only, never through an Ingress without authentication in front.
 
-Then define volumes as PersistentVolumeClaims in your Kubernetes manifests or Helm
-values after the Longhorn chart is installed.
+To bump the chart, read Longhorn's release notes, wait at least 7 days after a release, set `longhorn_chart_version` and `helm upgrade`.
 
-## Variables
+## Where it lives in the code
 
-All variables are defined in `group_vars/all/advanced.yml` .
+- **Settings:** [on or off, ports, chart version](../../group_vars/all/advanced.yml#L160 "§doc k8s_storage.settings") (`advanced.yml`).
+- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc k8s_storage.overview") · [rpcbind off](tasks/main.yml#L52 "§doc k8s_storage.rpcbind") · [iscsid](tasks/main.yml#L68 "§doc k8s_storage.iscsid")
+- **Tests:** none: Longhorn needs iSCSI kernel modules and several nodes. The prerequisites were run by hand on Debian 13 and Rocky Linux 10 containers (rpcbind inactive, iscsid active).
 
-| Variable | Default | Description |
-|---|---|---|
-| `k8s_storage_enabled` | `false` | Master switch. Must be explicitly set to `true`. |
-| `longhorn_manager_port_start` | `9500` | Longhorn Manager API and gRPC port range start. UFW-restricted to inventory peer IPs only. |
-| `longhorn_manager_port_end` | `9503` | Longhorn Manager API and gRPC port range end. |
-| `longhorn_iscsi_port` | `3260` | iSCSI data replication port. UFW-restricted to inventory peer IPs only. |
+## Trade-offs
 
-## Firewall
+- **Replication is unencrypted** on the network.
+- **The UI has no authentication** of its own.
+- **Turning the role off does not uninstall** the prerequisites or Longhorn.
+- **Longhorn's pods are privileged** (they manage the nodes' disks): a compromised Longhorn is a compromised node.
 
-Longhorn cluster traffic must not be reachable from the public internet. When
-`egress_filtering_enabled: true`, the firewall role automatically adds egress rules
-to allow outbound Longhorn ports to inventory peer IPs only. Inbound rules are managed
-by the `k8s_storage/tasks/firewall.yml` sub-task, which restricts the Longhorn Manager
-port range and iSCSI port to inventory host IPs.
+## Going further
 
-## Post-quantum cryptography status
-
-Longhorn's inter-node replication traffic is not encrypted in transit by default.
-Longhorn does not currently expose a TLS option for its gRPC or iSCSI traffic.
-Until Longhorn adds TLS support, ensure all cluster nodes communicate over a private
-network interface (VPN or dedicated VLAN), not a public one.
-
-**At rest:** LUKS on the block devices used by Longhorn bricks provides AES-256
-encryption, which is safe against Grover's algorithm at the current key size.
-
-See `PQC_ROADMAP.md` at the repository root for the overall migration timeline.
+- [Longhorn documentation 🡽](https://longhorn.io/docs/): installation, encrypted volumes and backups.

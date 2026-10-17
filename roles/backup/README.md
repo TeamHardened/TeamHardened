@@ -1,168 +1,207 @@
 # Role: backup
 
-Configures encrypted, deduplicated backups using [Restic 🡽](https://restic.net/). All data is encrypted client-side with AES-256 before leaving the host — the backup destination never sees plaintext.
+![Layer: response](../../docs/diagrams/layer-response.svg)
 
-## How encryption works
+## In one sentence
 
-Restic generates a master key on `restic init`, then encrypts it with a passphrase (stored in `vault/secrets.yml` as `vault_backup_restic_password`). Every backup chunk is encrypted with AES-256-CTR and authenticated with Poly1305 before upload. The repository contains only ciphertext — without the passphrase, no data can be recovered even with full access to the storage backend.
+Restic backs up the server every night, projects' data included, encrypted before it leaves the host, to a repository anywhere from S3 to a disk; and it tells you when a backup failed or stopped happening.
 
-**Passphrase loss is permanent and unrecoverable.** Store `vault_backup_restic_password` in a password manager completely independent of the ansible-vault password. Losing both means losing all backups.
+**Assumes:** a repository you control (a bucket, an SFTP account or a disk). **Builds on:** the base role's `host-alert` for the alerts, and the container runtime roles, whose volumes it backs up. Off by default (`backup_enabled`).
 
-### Post-quantum cryptography status
+## Concepts
 
-| Layer | Algorithm | Quantum status |
-|---|---|---|
-| Chunk encryption | AES-256-CTR + Poly1305 | **Safe** — symmetric cipher; Grover's algorithm halves effective strength to ~128 bits, which remains infeasible |
-| Master key derivation | PBKDF2 (implicit — Restic default) | **Partially vulnerable** — PBKDF2 is not post-quantum-resistant; passphrase brute-force is faster on a CRQC |
+### Encrypted before it leaves
 
-**The practical risk is passphrase strength.** If `vault_backup_restic_password` is a weak or memorable phrase, a CRQC can brute-force the PBKDF2-derived master key and decrypt all backup archives. With a passphrase of 20+ random characters the brute-force cost remains infeasible even with quantum speedup.
+![How a backup leaves the host](diagrams/backup.svg)
 
-**Recommendation:** Generate the passphrase with a Cryptographically Secure Pseudorandom Number Generator (CSPRNG), not a human-memorable phrase. Human-chosen passphrases have far less entropy than they appear — common words, patterns, and substitutions are predictable. A CSPRNG pulls from the OS entropy pool (`/dev/urandom`) and produces output with no exploitable patterns:
-```bash
-openssl rand -base64 30   # generates a 40-character random passphrase
-```
+Restic splits files into chunks, stores each distinct chunk once (so nightly backups of mostly unchanged data are small), and encrypts everything on the server before uploading it. The repository, whether a cloud bucket or someone else's server, only ever holds ciphertext. The one key to it all is the **repository password**: lose it and the backups are gone for good.
 
-**Migration path:** Track Restic upstream for post-quantum KDF support (e.g. Argon2 + ML-KEM hybrid). Until then, passphrase strength is the only mitigation. See `PQC_ROADMAP.md` at the repository root.
+### A backup is only as good as its restore
 
-## Enabling
+What matters on the bad day is that the data you need is in the backup and comes back intact. So the backups include the projects' **container volumes**, where databases live; a weekly check verifies the repository, and a backup that fails, or quietly stops running, raises an alert.
 
-Set in `group_vars/all/features.yml`:
-```yaml
-backup_enabled: true
-backup_restic_repo: "s3:s3.amazonaws.com/my-backup-bucket"
-```
+### Running data and consistency
 
-Add credentials to `vault/secrets.yml`:
-```yaml
-vault_backup_restic_password: "a-strong-random-passphrase"
-vault_backup_aws_access_key_id: "AKIAIOSFODNN7EXAMPLE"    # if using S3/B2
-vault_backup_aws_secret_access_key: "wJalrXUtnFEMI..."    # if using S3/B2
-```
+Restic copies files as they are at that moment. A database written to during the copy may not restore cleanly. Either stop the projects for the backup (`backup_stop_compose`, a short outage), or have each database dump itself to a file the backup then copies.
 
-Run:
-```bash
-ansible-playbook playbook.yml --tags backup --ask-vault-pass
-```
+### The host can delete its own history
 
-## Repository URI formats
+The credentials on the server that write backups can also delete them (pruning old snapshots needs that), so an intruder with root, or ransomware, can wipe the history too. See [Trade-offs](#trade-offs) for repositories that refuse deletion.
 
-| Destination | URI format |
+## How this project hardens it
+
+### Security threats addressed
+
+| Threat | Mitigation in the code |
 |---|---|
-| Local path | `/mnt/backup-disk` |
-| SFTP | `sftp:user@backup-host:/path/to/repo` |
-| AWS S3 | `s3:s3.amazonaws.com/bucket-name` |
-| Wasabi | `s3:s3.wasabisys.com/bucket-name` |
-| Backblaze B2 | `b2:bucket-name:/path` |
-| Any rclone target | `rclone:remote:path` |
+| Backups read at the destination | restic's [client-side encryption](#how-encryption-works); [the password, root-only](tasks/packages.yml#L46 "§doc backup.credentials") |
+| Data that was never in the backup | [container volumes backed up](templates/restic-backup.sh.j2#L65 "§doc backup.sources") with the project files, `/etc` and `/var/log` |
+| An inconsistent copy of a running database | [projects stopped for the backup](templates/restic-backup.sh.j2#L14 "§doc backup.stop") (optional), or dumps |
+| A failing or silently stopped backup | [failure and overdue alerts](tasks/systemd.yml#L89 "§doc backup.alerts"); [a weekly repository check](tasks/systemd.yml#L23 "§doc backup.timers") |
+| An unbounded or vanishing history | [the retention policy](templates/restic-prune.service.j2#L30 "§doc backup.retention") |
+| Credentials left on a host that no longer backs up | [removed when backups are turned off](tasks/remove.yml#L2 "§doc backup.disable"), the repository kept |
 
-## What is backed up
+### Security measures in detail
 
-Controlled by `backup_sources` in `group_vars/all/features.yml` . Defaults:
+<details id="how-encryption-works">
+<summary><strong>How encryption works</strong></summary>
 
-| Path | What it contains |
-|---|---|
-| `/opt/docker-projects` | Compose project files and git repos |
-| `/etc` | System configuration |
-| `/var/log` | Audit and security logs |
+> **restic encrypts every chunk with AES-256 and authenticates it with Poly1305 before upload; the key is protected by the repository password.**
+>
+> `restic init` creates a random master key, encrypted with a key derived from `vault_backup_restic_password` (scrypt, deliberately slow to guess). Without the password the repository is unreadable, by the storage provider and by anyone who copies it. The password is in `/etc/restic/password` (root, 0600, in a 0700 directory) and in your vault; keep it also in a password manager separate from the vault password.
+>
+> **In the code:** [the credentials](tasks/packages.yml#L46 "§doc backup.credentials"), [the repository](tasks/repository.yml#L14 "§doc backup.init").
 
-Projects' named volumes are not in the defaults. If services keep data in them, add them to `backup_sources`: `/var/lib/docker/volumes` on Docker hosts; on Podman hosts each project account's `/var/lib/podman-accounts/ct-<project>/.local/share/containers/storage/volumes` (or `/var/lib/podman-accounts` as a whole, which also holds the images).
+</details>
 
-## Scheduled operations
+<details id="what-is-backed-up">
+<summary><strong>What is backed up</strong></summary>
 
-Three systemd timer pairs run automatically:
+> **The project directory, `/etc`, `/var/log`, and the container volumes: Docker's named volumes, or each Podman project account's volumes.**
+>
+> Volumes are where projects keep their data; images are not backed up, they come back from the registry. Add paths with `backup_sources`, skip patterns with `backup_excludes` (the systemd journal is skipped).
+>
+> **Configurable:** `backup_sources`, `backup_excludes`, `backup_include_container_volumes`. **In the code:** [the sources](templates/restic-backup.sh.j2#L65 "§doc backup.sources").
 
-| Timer | Schedule | What it does |
-|---|---|---|
-| `restic-backup.timer` | `backup_schedule` | Runs the backup script |
-| `restic-prune.timer` | `backup_prune_schedule` | Removes snapshots outside the retention policy |
-| `restic-check.timer` | `backup_check_schedule` | Verifies repository structural integrity |
+</details>
 
-Check timer status:
+<details id="consistency">
+<summary><strong>Consistent copies of running projects</strong></summary>
+
+> **With `backup_stop_compose: true` every project's service is stopped for the backup and started again afterwards, even if the backup fails.**
+>
+> That is a short outage each night. Without it (the default), have each database dump itself (`pg_dump`, `mysqldump`) into its project directory or a volume before `backup_schedule`; the backup then copies a dump that is always consistent.
+>
+> **Configurable:** `backup_stop_compose`. **In the code:** [stopping the projects](templates/restic-backup.sh.j2#L14 "§doc backup.stop").
+
+</details>
+
+<details id="schedules">
+<summary><strong>Backup, prune and check on timers</strong></summary>
+
+> **Backup and prune nightly, a repository check weekly.**
+>
+> Prune keeps `backup_keep_last` (7) snapshots plus one a day for 14 days, a week for 8 weeks and a month for 6 months, and deletes the rest. The check verifies the repository's structure, so damage is found before a restore needs it.
+>
+> **Configurable:** `backup_schedule`, `backup_prune_schedule`, `backup_check_schedule`, `backup_keep_*`. **In the code:** [the timers](tasks/systemd.yml#L23 "§doc backup.timers"), [the retention policy](templates/restic-prune.service.j2#L30 "§doc backup.retention").
+
+</details>
+
+<details id="alerts">
+<summary><strong>Failed and overdue backups alerted</strong></summary>
+
+> **A failed backup, prune or check raises an alert at once; so does no successful backup for `backup_max_age_hours` (36).**
+>
+> The second matters most: a backup whose timer was disabled, or whose host was off, never fails, it just stops. Each success records its time, and a daily check alerts when that is too old. Alerts go through `host-alert`: logged, a summary emailed to the security list, the failed unit's log kept on the server.
+>
+> **Configurable:** `backup_max_age_hours`. **In the code:** [the alerts](tasks/systemd.yml#L89 "§doc backup.alerts").
+
+</details>
+
+<details id="post-quantum-cryptography-status">
+<summary><strong>Post-quantum status</strong></summary>
+
+> **AES-256 stays strong against quantum computers; the password is the weak point.**
+>
+> Grover's algorithm halves AES-256's strength to about 128 bits, still out of reach. A quantum computer speeds up password guessing the same way, so use a random password of 30 or more characters (`openssl rand -base64 30`), never a memorable phrase.
+
+</details>
+
+<details id="removal">
+<summary><strong>Turning it off removes the credentials, never the repository</strong></summary>
+
+> **With `backup_enabled: false` the timers, services, scripts, state and `/etc/restic` are removed.**
+>
+> A host that no longer backs up has no reason to hold the key to every snapshot. The repository and its snapshots are never touched; the password is still in your vault for restoring.
+>
+> **In the code:** [the removal](tasks/remove.yml#L2 "§doc backup.disable").
+
+</details>
+
+## On your runtime
+
+<details>
+<summary><strong>Podman</strong> (default) — each project account's volumes</summary>
+
+The volumes under `/var/lib/podman-accounts/<account>/.local/share/containers/storage/volumes`, and the project directory; `backup_stop_compose` stops `podman-project-<name>` units.
+
+</details>
+
+<details>
+<summary><strong>Docker</strong> — named volumes</summary>
+
+`/var/lib/docker/volumes` and the project directory; `backup_stop_compose` stops `docker-project-<name>` units.
+
+</details>
+
+<details>
+<summary><strong>Kubernetes</strong> — the host only</summary>
+
+Volumes live in the cluster (for example Longhorn); this role backs up the node's own files. Give each node its own repository (`…/{{ inventory_hostname }}`) so nodes do not wait on each other's lock.
+
+</details>
+
+## Check it yourself
+
+1. **The timers:**
+
+   ```bash
+   systemctl list-timers 'restic-*' --no-pager
+   ```
+
+   `restic-backup`, `restic-prune`, `restic-check` and `restic-stale-check`.
+
+2. **The snapshots, and what the latest holds:**
+
+   ```bash
+   sudo bash -c 'set -a; . /etc/restic/env; restic snapshots; restic ls latest | head'
+   ```
+
+3. **The last runs:**
+
+   ```bash
+   sudo journalctl -u restic-backup.service -n 20 --no-pager
+   ```
+
+   `Sources: ...` (the volumes among them) and `Backup complete.`
+
+## Running it
+
+### Enabling
+
+1. Choose a repository and set `backup_enabled: true` and `backup_restic_repo` ([features.yml](../../group_vars/all/features.yml#L260 "§doc backup.enable-setting")): `s3:s3.amazonaws.com/bucket`, `b2:bucket:/path`, `sftp:user@host:/path`, `rclone:remote:path` or a local path.
+2. Add `vault_backup_restic_password` (`openssl rand -base64 30`) to `vault/secrets.yml`, and for S3 or B2 `vault_backup_aws_access_key_id` and `vault_backup_aws_secret_access_key`. For SFTP, put **root's** SSH key in the backup account's `authorized_keys` (restic runs as root).
+3. Run the playbook with `--tags backup`: the repository is created on the first run.
+
+### Restoring
+
 ```bash
-systemctl list-timers 'restic-*'
+sudo bash -c 'set -a; . /etc/restic/env
+  restic snapshots                                         # what is there
+  restic restore latest --target /tmp/restore --include /opt/docker-projects/myapp
+  restic mount /mnt/restore'                               # browse (FUSE), Ctrl-C to leave
 ```
 
-View backup logs:
-```bash
-journalctl -u restic-backup.service
-```
+From another machine, set `RESTIC_REPOSITORY` and `RESTIC_PASSWORD` (from your vault) and use the same commands. Restore a project's volume with its project stopped.
 
-### Alerts
+### Testing a restore
 
-A backup nobody hears about failing is discovered on the day a restore is needed. Two alerts go to `alert_email` through the [mail relay](../mail_relay/README.md):
+Restore a volume to `/tmp/restore` now and then and look at it: it is the only proof that the backups work.
 
-- **Failed run.** `restic-backup`, `restic-prune` and `restic-check` each have `OnFailure=restic-notify@%n.service` , which emails the failed unit's last 50 journal lines. restic's exit code 3 (snapshot written, but some files could not be read) counts as a failure.
-- **Overdue backup.** A backup that never runs (timer disabled or masked, host switched off at backup time, a run that hangs) never *fails*, so it produces no failure alert. After every successful backup the script touches `/var/lib/restic/last-success` ; `restic-stale-check.timer` checks it daily at 09:00 and emails when it is older than `backup_max_age_hours` (default 36). On a new host the clock starts when the playbook first deploys the role.
+## Where it lives in the code
 
-Test the alert path by hand: `sudo /usr/local/sbin/restic-alert.sh restic-backup.service` .
+- **Settings you change:** [on or off, repository, sources](../../group_vars/all/features.yml#L260 "§doc backup.enable-setting") (`features.yml`); [retention, schedules, alerts, volumes, consistency](../../group_vars/all/advanced.yml#L185 "§doc backup.settings") (`advanced.yml`); the password and cloud keys (`vault/secrets.yml`).
+- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc backup.overview") · [the repository required](tasks/main.yml#L29 "§doc backup.validate") · [credentials](tasks/packages.yml#L46 "§doc backup.credentials") · [the repository created](tasks/repository.yml#L14 "§doc backup.init") · [timers](tasks/systemd.yml#L23 "§doc backup.timers") · [alerts](tasks/systemd.yml#L89 "§doc backup.alerts") · [turning it off](tasks/remove.yml#L2 "§doc backup.disable")
+- **Templates:** [the sources](templates/restic-backup.sh.j2#L65 "§doc backup.sources") · [stopping the projects](templates/restic-backup.sh.j2#L14 "§doc backup.stop") · [retention](templates/restic-prune.service.j2#L30 "§doc backup.retention")
+- **Tests:** the [backup scenario](../../molecule/README.md#moleculebackup--backups-that-restore-backup-role) backs up a Podman-style and a Docker-style volume, restores and compares it, checks, prunes, raises both alerts and turns backups off.
 
-## Application-consistent backups
+## Trade-offs
 
-Restic copies files as they exist on disk at backup time. For running databases, this may produce an inconsistent snapshot. Two approaches:
+- **The host can delete its backups.** Its credentials allow `forget` and `prune`. Against an intruder with root or ransomware, use a repository that refuses deletion: [rest-server 🡽](https://github.com/restic/rest-server) with `--append-only`, or an S3 bucket with Object Lock (B2: file lock), and prune from a separate trusted machine. This role does not set that up.
+- **Live copies of databases** may not restore cleanly unless projects are stopped or dump themselves.
+- **A local repository on the same disk** protects against mistakes, not against losing the disk or the host. And with a repository on a removable disk, if the disk is not mounted the first run creates a new, empty repository on the root file system.
+- **Losing the password loses every backup.**
 
-**Option 1 — Stop the projects** (`backup_stop_compose: true`): The backup script stops the service of every running `docker_projects` entry before backing up (`docker-project-<name>` on Docker hosts, `podman-project-<name>` on Podman hosts) and restarts them after (a `trap` ensures restart even on backup failure). A project you stopped by hand stays stopped. The WAF is not stopped. Causes a brief outage of every project during the backup window.
+## Going further
 
-**Option 2 — Database dumps** (`backup_stop_compose: false`, default): Add a pre-backup script (cron or systemd) that runs `pg_dump` / `mysqldump` into a directory under `/opt/docker-projects/<name>/dumps/`. Restic captures the dump without stopping the service. No outage, but requires per-database configuration.
-
-## Restoring
-
-List snapshots:
-```bash
-export RESTIC_REPOSITORY=<your-repo>
-export RESTIC_PASSWORD_FILE=/etc/restic/password
-restic snapshots
-```
-
-Browse a snapshot (FUSE mount — most user-friendly):
-```bash
-mkdir /mnt/restic-restore
-restic mount /mnt/restic-restore
-# Navigate with any file manager or shell
-# Ctrl-C to unmount when done
-```
-
-Restore a specific path from a snapshot:
-```bash
-restic restore latest --target /tmp/restore --path /opt/docker-projects/myapp
-```
-
-Restore everything from a snapshot:
-```bash
-restic restore latest --target /
-```
-
-## Multi-node Kubernetes: one repository per node
-
-If multiple cluster nodes back up to the same repository concurrently, restic uses
-a lock file to prevent corruption — one backup will block until the other releases
-it. Avoid contention with either:
-
-- **Separate repositories per node** (recommended): `backup_restic_repo: "s3:s3.amazonaws.com/bucket/{{ inventory_hostname }}"` in `host_vars/<hostname>.yml`
-- **Offset schedules**: set different `backup_schedule` times per host via `host_vars/`
-
-## Variables
-
-| Variable | Default | Description |
-|---|---|---|
-| `backup_enabled` | `false` | Master switch |
-| `backup_restic_repo` | `""` | Repository URI (required when enabled) |
-| `backup_sources` | see all.yml | List of paths to back up |
-| `backup_excludes` | see all.yml | Glob patterns to exclude |
-| `backup_keep_last` | `7` | Always keep N most recent snapshots |
-| `backup_keep_daily` | `14` | Keep one snapshot per day for N days |
-| `backup_keep_weekly` | `8` | Keep one snapshot per week for N weeks |
-| `backup_keep_monthly` | `6` | Keep one snapshot per month for N months |
-| `backup_schedule` | `*-*-* 02:30:00` | systemd OnCalendar expression for backup timer |
-| `backup_prune_schedule` | `*-*-* 03:00:00` | systemd OnCalendar expression for prune timer |
-| `backup_check_schedule` | `Sun *-*-* 04:00:00` | systemd OnCalendar expression for check timer |
-| `backup_max_age_hours` | `36` | Email an alert when no backup has succeeded for this many hours |
-| `backup_compression` | `auto` | `auto`, `zstd`, `zlib`, or `off` |
-| `backup_stop_compose` | `false` | Stop the projects' services (Docker or Podman) before backup for consistency |
-
-## Vault secrets
-
-| Variable | Required | Description |
-|---|---|---|
-| `vault_backup_restic_password` | Always | Repository encryption passphrase |
-| `vault_backup_aws_access_key_id` | S3/B2 only | AWS or compatible access key |
-| `vault_backup_aws_secret_access_key` | S3/B2 only | AWS or compatible secret key |
+- [restic documentation 🡽](https://restic.readthedocs.io/): repositories, restores and append-only setups.
