@@ -98,6 +98,7 @@
 
 # In --check mode the shell task above is skipped, so everything that depends
 # on its result is skipped too — nothing unverified is installed.
+# §doc tailscale.key — Repository signing key verification
 - name: Verify Tailscale signing key matches the pinned fingerprint
   ansible.builtin.assert:
     that:

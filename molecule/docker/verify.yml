@@ -369,3 +369,37 @@
     - name: Lift the ban
       ansible.builtin.command: cscli decisions delete --ip {{ waf_ip }}
       changed_when: true
+
+# With egress filtering, the host reaches Cloudflare's tunnel endpoint on
+# 7844 through the firewall's cloudflared rule, and not without it: the
+# rule is deleted, the connection tried again, and the rule restored. Needs
+# internet access, like the rest of this scenario.
+- name: Verify — cloudflared's egress reaches Cloudflare's edge (firewall role)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Connect to Cloudflare's tunnel endpoint with and without the cloudflared rule
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          probe() {
+            if timeout 5 bash -c 'exec 3<>/dev/tcp/region1.v2.argotunnel.com/7844' 2>/dev/null
+            then echo open; else echo blocked; fi
+          }
+          rule=$(ufw show added | grep cloudflared | grep 7844 | grep tcp | head -1 | sed 's/^ufw //')
+          [ -n "$rule" ] || { echo "no cloudflared tcp/7844 rule"; exit 1; }
+          echo "with rule: $(probe)"
+          spec=${rule% comment *}
+          ufw delete $spec >/dev/null
+          echo "without rule: $(probe)"
+          eval "ufw $rule" >/dev/null
+          echo "restored: $(probe)"
+      register: cf_edge
+      changed_when: true
+
+    - name: Assert the rule is what lets the tunnel connection out
+      ansible.builtin.assert:
+        that: "cf_edge.stdout_lines == ['with rule: open', 'without rule: blocked', 'restored: open']"
+        fail_msg: "{{ cf_edge.stdout_lines }}"

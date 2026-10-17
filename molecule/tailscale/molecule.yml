@@ -1,0 +1,121 @@
+---
+# =============================================================================
+# molecule/tailscale/molecule.yml — the tailscale role on a Headscale tailnet
+#
+# A Headscale container is the coordination server; two nodes (Debian 13,
+# Rocky Linux 10) converge the firewall role with egress filtering and the
+# tailscale role, enrolling with a Headscale pre-auth key. The verify
+# playbook checks that both nodes enroll and talk directly, that a port is
+# reachable over tailscale0 and not on the physical address, and that
+# turning Tailscale off logs the node out and deletes its key.
+#
+# Run from the project root:
+#   molecule test -s tailscale
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  # Headscale, the self-hosted Tailscale coordination server (BSD-3-Clause).
+  # Distroless: no shell or Python, so Ansible never connects to it; its CLI
+  # runs through `docker exec` from the controller. Release 0.29.4
+  # (2026-09-23), pinned by digest.
+  - name: headscale
+    groups: [headscale]
+    image: "headscale/headscale:0.29.4@sha256:8833f828b414c0907b7e5c71da76473216fe17cce0818a166b536ec552c0903f"
+    pre_build_image: true
+    command: serve
+    tmpfs:
+      - /var/lib/headscale
+      - /var/run/headscale
+    volumes:
+      - "${MOLECULE_SCENARIO_DIRECTORY}/headscale.yaml:/etc/headscale/config.yaml:ro"
+    # A user-defined network: the nodes reach "headscale" and each other by name.
+    docker_networks:
+      - name: molecule-tailscale
+    networks:
+      - name: molecule-tailscale
+
+  - name: ts-debian13
+    groups: [ts_nodes]
+    docker_networks:
+      - name: molecule-tailscale
+    networks:
+      - name: molecule-tailscale
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
+
+  - name: ts-rockylinux10
+    groups: [ts_nodes]
+    docker_networks:
+      - name: molecule-tailscale
+    networks:
+      - name: molecule-tailscale
+    image: "geerlingguy/docker-rockylinux10-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /usr/lib/systemd/systemd'
+
+provisioner:
+  name: ansible
+  inventory:
+    # Connect as root inside the test containers. ansible.cfg's
+    # remote_user = ansible is right for real servers, but the
+    # geerlingguy/docker-*-ansible images have no `ansible` account, and the
+    # community.docker connection plugin honours remote_user (`docker exec -u`).
+    group_vars:
+      all:
+        ansible_user: root
+    host_vars:
+      ts-debian13:
+        ansible_python_interpreter: /usr/bin/python3
+      ts-rockylinux10:
+        ansible_python_interpreter: /usr/bin/python3
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+    # Molecule runs ansible-playbook with its own generated config, not the
+    # project's ansible.cfg, so fact injection is switched off here too: a
+    # top-level fact variable (ansible_os_family) left anywhere fails the
+    # scenario instead of breaking in ansible-core 2.24.
+    ANSIBLE_INJECT_FACT_VARS: "False"
+
+verifier:
+  name: ansible

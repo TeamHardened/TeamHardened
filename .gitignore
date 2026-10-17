@@ -37,3 +37,7 @@ docs/syslog-collector/tls/
 docs/syslog-collector/smtp-password
 docs/syslog-collector/alert-mail.conf
 docs/syslog-collector/.env
+
+# WireGuard client configs for admin workstations (wireguard role); each admin
+# pastes their private key into theirs
+wireguard-clients/

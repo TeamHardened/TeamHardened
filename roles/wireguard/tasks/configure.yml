@@ -1,7 +1,8 @@
 ---
-# Deploy wg0.conf. The template contains the private key in plaintext, so
-# no_log: true prevents the rendered content from appearing in Ansible's
-# diff output or log files. The file itself is root-only (mode 0600).
+# Deploy wg0.conf. It no longer contains the private key (wg-quick loads it
+# from wg0.key), but files written by older versions of this role did, and
+# replacing one would print the old key in --diff output: no_log: true
+# prevents that. The file stays root-only (mode 0600).
 - name: Deploy /etc/wireguard/wg0.conf
   ansible.builtin.template:
     src: wg0.conf.j2

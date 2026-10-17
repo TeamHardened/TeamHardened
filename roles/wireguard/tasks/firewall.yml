@@ -7,6 +7,7 @@
 # key is not in wg0.conf. Opening this port exposes no meaningful attack
 # surface — an unknown sender receives no response and cannot cause any
 # observable behaviour on the host.
+# §doc wireguard.firewall — The port, and the tunnel trusted
 - name: Allow WireGuard UDP port inbound (from any source — handshake initiations)
   community.general.ufw:
     rule: allow
@@ -30,7 +31,19 @@
     direction: in
     comment: "WireGuard mesh — kernel-authenticated, encrypted peer traffic only [managed]"
 
-# The two rules above carry the [managed] comment marker. Recording them here
+# And outbound: what this host sends to a peer leaves through wg0 (before
+# WireGuard encrypts it), so with egress filtering's default-deny outbound
+# nothing reached the peers and no handshake ever started. The peers are the
+# ones trusted inbound above; the encrypted packets themselves leave through
+# the egress rule for wireguard_port (firewall role).
+- name: Allow outbound traffic into the WireGuard tunnel (wg0)
+  community.general.ufw:
+    rule: allow
+    interface: wg0
+    direction: out
+    comment: "WireGuard mesh — traffic to the mesh peers [managed]"
+
+# The three rules above carry the [managed] comment marker. Recording them here
 # tells the firewall role's prune step (playbook.yml post_tasks) to keep them;
 # when wireguard_enabled is turned off (or wireguard_port changes) the stale
 # rule is deleted on the next full run. Keep the comments identical to the
@@ -42,3 +55,4 @@
         proto: udp
         comment: "WireGuard mesh — peer handshake port (unknown peers are silently discarded) [managed]"
       - comment: "WireGuard mesh — kernel-authenticated, encrypted peer traffic only [managed]"
+      - comment: "WireGuard mesh — traffic to the mesh peers [managed]"

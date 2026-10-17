@@ -22,6 +22,7 @@
     path: /etc/wireguard/wg0.key
   register: wireguard_wg_key_stat
 
+# §doc wireguard.keys — Keys made on each host, never copied
 - name: Generate WireGuard private key (first run only)
   ansible.builtin.shell:
     # umask 077 FIRST: the redirect creates the file, and with the default
@@ -70,23 +71,11 @@
   ansible.builtin.command: restorecon -Rv /etc/wireguard
   register: wireguard_wg_restorecon_keys
   changed_when: wireguard_wg_restorecon_keys.stdout | length > 0
-  when: ansible_facts.os_family == 'RedHat'
-
-# Slurp the private key into an in-memory fact for use by the wg0.conf template.
-# no_log: true ensures the key never appears in Ansible's output or log files.
-- name: Read private key into memory for template rendering
-  ansible.builtin.slurp:
-    src: /etc/wireguard/wg0.key
-  register: wireguard_wg_privkey_raw
-  no_log: true
-
-- name: Set wireguard_private_key fact (ephemeral — in-memory only)
-  ansible.builtin.set_fact:
-    wireguard_private_key: "{{ wireguard_wg_privkey_raw.content | b64decode | trim }}"
-  no_log: true
-  # This fact is consumed only by configure.yml's template task.
-  # It is not written to disk on the controller and is discarded when the
-  # play ends. The no_log guard prevents it from appearing in any diff output.
+  # Only where SELinux is on: without it there are no contexts to restore,
+  # and restorecon may not even be installed.
+  when:
+    - ansible_facts.os_family == 'RedHat'
+    - ansible_facts.selinux.status | default('disabled') == 'enabled'
 
 # Publish this host's public key to hostvars so every other host's wg0.conf
 # template can reference it as hostvars[hostname].wireguard_public_key.

@@ -1,4 +1,5 @@
 ---
+# §doc cloudflared.overview — What the role sets up
 # =============================================================================
 # Role: cloudflared — Cloudflare Tunnel connector (outbound-only)
 #
@@ -42,13 +43,14 @@
 #       dashboard without any changes to this playbook.
 #
 # IMPORTANT — no inbound firewall ports are opened by this role:
-#   cloudflared connects outbound over HTTPS (TCP 443) and QUIC (UDP 443).
-#   The tunnel carries inbound request traffic back through those same
-#   established outbound connections. Zero inbound ports are needed.
+#   cloudflared connects outbound to Cloudflare's edge on port 7844, over
+#   QUIC (UDP) or HTTP/2 (TCP). The tunnel carries inbound request traffic
+#   back through those same established outbound connections. Zero inbound
+#   ports are needed.
 #
 #   Egress filtering: when egress_filtering_enabled: true in advanced.yml ,
 #   the UFW outbound default is deny-all and explicit outbound rules are
-#   required. The firewall role auto-adds TCP 443 and UDP 443 allow rules
+#   required. The firewall role auto-adds TCP 7844 and UDP 7844 allow rules
 #   when cloudflared_enabled: true — you do not need to add them manually
 #   to firewall_egress_allow. If egress_filtering_enabled: false (default),
 #   all outbound traffic is permitted and no additional rules are needed.
@@ -71,6 +73,7 @@
 # disabling the feature in config removes the software, rather than leaving
 # an orphaned running service.
 # -----------------------------------------------------------------------------
+# §doc cloudflared.disable — Turning it off, token deleted
 - name: Unregister and remove cloudflared (cloudflared_enabled is false)
   when: not (cloudflared_enabled | bool)
   block:

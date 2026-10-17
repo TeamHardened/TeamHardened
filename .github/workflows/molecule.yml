@@ -4,7 +4,7 @@
 #
 # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker,
 #   webhook, monitoring_exporter, monitoring_server, podman, bunkerweb_k8s,
-#   security_scanning, knockd, wazuh_agent) against Debian 13,
+#   security_scanning, knockd, wazuh_agent, wireguard, tailscale) against Debian 13,
 # Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker containers with
 # systemd.
 #
@@ -85,7 +85,7 @@ jobs:
       # Run all matrix entries even if one fails — see all failures at once
       fail-fast: false
       matrix:
-        role: [ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server, podman, bunkerweb_k8s, security_scanning, knockd, wazuh_agent]
+        role: [ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server, podman, bunkerweb_k8s, security_scanning, knockd, wazuh_agent, wireguard, tailscale]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

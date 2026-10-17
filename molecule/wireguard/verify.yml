@@ -1,0 +1,149 @@
+---
+# =============================================================================
+# molecule/wireguard/verify.yml — traffic through the tunnel, and only there
+# =============================================================================
+
+- name: Verify — the mesh between the servers
+  hosts: wg_servers
+  become: true
+  gather_facts: true
+  vars:
+    peer: "{{ (groups['wg_servers'] | difference([inventory_hostname])) | first }}"
+  tasks:
+    - name: Read the key and configuration modes
+      ansible.builtin.command: stat -c '%n %a %U' /etc/wireguard /etc/wireguard/wg0.key /etc/wireguard/wg0.conf
+      register: modes
+      changed_when: false
+
+    - name: Assert the private key and the configuration are root-only
+      ansible.builtin.assert:
+        that: modes.stdout_lines == ['/etc/wireguard 700 root', '/etc/wireguard/wg0.key 600 root', '/etc/wireguard/wg0.conf 600 root']
+        fail_msg: "{{ modes.stdout_lines }}"
+
+    # The key stays in wg0.key: wg0.conf does not contain it, and the running
+    # interface uses the one in the file.
+    - name: Compare the interface's private key with wg0.key, and look for it in wg0.conf
+      ansible.builtin.shell: |
+        grep -c '^PrivateKey' /etc/wireguard/wg0.conf || true
+        [ "$(wg show wg0 private-key)" = "$(cat /etc/wireguard/wg0.key)" ] && echo same-key
+      register: key_check
+      changed_when: false
+      no_log: true
+
+    - name: Assert the private key is only in wg0.key, and in use
+      ansible.builtin.assert:
+        that: key_check.stdout_lines == ['0', 'same-key']
+        fail_msg: "PrivateKey lines in wg0.conf, key match: {{ key_check.stdout_lines }}"
+
+    - name: Ping the other server over the tunnel
+      ansible.builtin.command: ping -c 3 -W 2 {{ hostvars[peer].wireguard_ip }}
+      register: wg_ping
+      until: wg_ping.rc == 0
+      retries: 5
+      delay: 2
+      changed_when: false
+
+    # A listener on every address of each server; the other one connects to
+    # it through the tunnel and through the container network.
+    - name: Listen on a test port (all addresses)
+      ansible.builtin.shell: >-
+        nohup python3 -c 'import socket; s = socket.create_server(("", 9999));
+        [s.accept() for _ in iter(int, 1)]' >/dev/null 2>&1 &
+        echo $! > /run/molecule-9999.pid
+      changed_when: true
+
+    - name: Wait for both listeners
+      ansible.builtin.wait_for:
+        port: 9999
+        timeout: 10
+
+    - name: Connect to the other server's test port over the tunnel and over its own address
+      ansible.builtin.shell: |
+        c() { timeout 4 bash -c "exec 3<>/dev/tcp/$1/9999" 2>/dev/null && echo open || echo blocked; }
+        echo "tunnel: $(c {{ hostvars[peer].wireguard_ip }})"
+        echo "physical: $(c {{ hostvars[peer].ansible_facts.default_ipv4.address }})"
+      args:
+        executable: /bin/bash
+      register: reach
+      changed_when: false
+
+    - name: Stop the listener
+      ansible.builtin.shell: kill "$(cat /run/molecule-9999.pid)"; rm -f /run/molecule-9999.pid
+      changed_when: true
+
+    - name: Assert the port is reachable through the tunnel only
+      ansible.builtin.assert:
+        that: "reach.stdout_lines == ['tunnel: open', 'physical: blocked']"
+        fail_msg: "{{ reach.stdout_lines }}"
+
+# The admin workstation uses the client config the role wrote on the
+# controller, with its own private key pasted in, as the README tells an
+# admin to do.
+- name: Verify — the admin workstation joins with its generated client config
+  hosts: wg_admins
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Copy the generated client config to the workstation
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/wireguard-clients/molecule-admin.conf"
+        dest: /etc/wireguard/molecule-admin.conf
+        mode: "0600"
+
+    - name: Paste the admin's private key in and bring the tunnel up
+      ansible.builtin.shell: |
+        set -eu
+        key=$(cat /root/.wireguard/wg0.key)
+        sed -i "s|PASTE_YOUR_PRIVATE_KEY_HERE|$key|" /etc/wireguard/molecule-admin.conf
+        wg-quick down molecule-admin 2>/dev/null || true
+        wg-quick up molecule-admin
+      changed_when: true
+
+    - name: Ping both servers over the tunnel
+      ansible.builtin.command: ping -c 2 -W 2 {{ item }}
+      loop: [10.100.0.1, 10.100.0.2]
+      register: admin_ping
+      until: admin_ping.rc == 0
+      retries: 5
+      delay: 2
+      changed_when: false
+
+# Turning WireGuard off on one server: the interface goes down, the keys and
+# configuration are deleted, and the other server can no longer reach it.
+- name: Verify — wireguard_enabled false takes WireGuard off a server
+  hosts: wg-rockylinux10
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  tasks:
+    - name: Run the wireguard role with wireguard_enabled false
+      ansible.builtin.include_role:
+        name: wireguard
+      vars:
+        wireguard_enabled: false
+
+    - name: Read what is left
+      ansible.builtin.shell: |
+        ip link show wg0 >/dev/null 2>&1 && echo "wg0 up" || echo "wg0 gone"
+        ls /etc/wireguard 2>/dev/null | grep -c . || true
+        command -v wg >/dev/null && echo "wg installed" || echo "wg removed"
+      register: removed
+      changed_when: false
+
+    - name: Assert the interface, keys, configuration and tools are gone
+      ansible.builtin.assert:
+        that: removed.stdout_lines == ['wg0 gone', '0', 'wg removed']
+        fail_msg: "{{ removed.stdout_lines }}"
+
+- name: Verify — the other server no longer reaches it
+  hosts: wg-debian13
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Ping the removed server's tunnel address
+      ansible.builtin.command: ping -c 2 -W 2 10.100.0.2
+      register: gone_ping
+      changed_when: false
+      failed_when: gone_ping.rc == 0

@@ -37,6 +37,10 @@
   ansible.builtin.command: restorecon -Rv /etc/wireguard
   register: wireguard_wg_restorecon
   changed_when: wireguard_wg_restorecon.stdout | length > 0
-  when: ansible_facts.os_family == 'RedHat'
+  # Only where SELinux is on: without it there are no contexts to restore,
+  # and restorecon may not even be installed.
+  when:
+    - ansible_facts.os_family == 'RedHat'
+    - ansible_facts.selinux.status | default('disabled') == 'enabled'
   # Run after package install so the policy ships before we touch the directory.
   # The task is repeated in keys.yml after key generation for the same reason.

@@ -12,9 +12,9 @@
 # impersonate this host to every peer that still lists its public key.
 #
 # What is removed: the wg0 interface and its service, /etc/wireguard/wg0.conf
-# (it embeds the private key), wg0.key and wg0.pub, and wireguard-tools when
-# no other WireGuard configuration is left in /etc/wireguard. The two UFW
-# rules carry [managed] and are no longer recorded, so the prune step
+# (older versions of this role wrote the private key into it), wg0.key and
+# wg0.pub, and wireguard-tools when no other WireGuard configuration is left
+# in /etc/wireguard. The three UFW rules carry [managed] and are no longer recorded, so the prune step
 # (playbook.yml post_tasks) deletes them on the same full run.
 # Not touched: other tunnels (/etc/wireguard/<other>.conf) and the admin
 # client configs on the controller (wireguard-clients/ — delete those
@@ -31,6 +31,7 @@
 
 # Lockout guard: taking wg0 down while Ansible itself connects through it
 # would cut the connection halfway through the run.
+# §doc wireguard.disable — Turning it off
 - name: Refuse to remove WireGuard over a WireGuard connection
   ansible.builtin.assert:
     that:

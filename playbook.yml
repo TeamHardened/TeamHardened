@@ -1236,11 +1236,11 @@
     #     auditd events, fail2ban bans, and scan findings to Slack, Discord,
     #     or a generic HTTP endpoint via syslog-ng's native http() destination.
     #     Must run before ids and scanning so those roles' syslog messages
-    #     enter the webhook pipeline. Skipped when webhook_enabled: false.
+    #     enter the webhook pipeline. Always runs: with webhook_enabled false
+    #     it removes its configuration, so turning webhooks off stops the posts.
     # -------------------------------------------------------------------------
     - role: webhook
       tags: [webhook, alerting]
-      when: webhook_enabled | bool
 
     # -------------------------------------------------------------------------
     # 15. CrowdSec — collaborative intrusion prevention. Watches sshd auth logs,

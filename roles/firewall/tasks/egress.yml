@@ -494,30 +494,52 @@
     - wireguard_enabled | bool
     - (firewall_egress_allow | selectattr('process', 'equalto', 'wireguard') | list | length) == 0
 
-# Tailscale requires:
-#   UDP 41641 — WireGuard peer traffic (direct or via DERP relay)
-#   TCP 443   — coordination server (login.tailscale.com)
+# §doc firewall.egress-tailscale — Tailscale egress
+# Tailscale needs (https://tailscale.com/kb/1082/firewall-ports):
+#   UDP from port 41641 to any address and port — direct WireGuard paths. A
+#             peer behind NAT is reached on whatever port its NAT gave it, so
+#             the rule matches this host's SOURCE port; a rule for
+#             destination port 41641, as earlier versions had, sent every
+#             such peer through a DERP relay instead.
+#   UDP 3478  — STUN, which finds this host's public address for NAT traversal
+#   TCP 443   — the coordination server and the DERP relays
+#   the login server's port, when tailscale_login_server (Headscale) is on
+#             another one, or enrollment is blocked.
 - name: Collect Tailscale egress rules (tailscale_enabled=true)
   ansible.builtin.set_fact:
     firewall_egress_candidates: >-
       {{ firewall_egress_candidates + [{'proto': item.proto, 'port': item.port | string,
+           'from_port': item.from_port | default('') | string,
            'dest': 'any', 'comment': item.comment, 'tag': 'tailscale'}] }}
-  loop:
-    - { proto: udp, port: 41641, comment: "Tailscale WireGuard peers" }
-    - { proto: tcp, port: 443, comment: "Tailscale coordination server" }
+  loop: >-
+    {{ [{'proto': 'udp', 'port': 'any', 'from_port': 41641, 'comment': 'Tailscale WireGuard (direct peer paths)'},
+        {'proto': 'udp', 'port': 3478, 'comment': 'Tailscale STUN (NAT traversal)'},
+        {'proto': 'tcp', 'port': 443, 'comment': 'Tailscale coordination server and DERP relays'}]
+       + ([{'proto': 'tcp', 'port': _ts_login_port, 'comment': 'Tailscale login server ' ~ tailscale_login_server}]
+          if _ts_login_port | int not in [0, 443] else []) }}
+  vars:
+    _ts_login_port: >-
+      {{ (tailscale_login_server | default('') | urlsplit('port'))
+         or ({'http': 80, 'https': 443}[tailscale_login_server | default('') | urlsplit('scheme')] | default(0)) }}
   when:
     - tailscale_enabled | bool
     - (firewall_egress_allow | selectattr('process', 'equalto', 'tailscale') | list | length) == 0
 
-# cloudflared requires outbound HTTPS and QUIC to Cloudflare's edge:
-#   TCP 443 — initial HTTPS connection to the Cloudflare coordination server
-#             and tunnel management traffic
-#   UDP 443 — QUIC transport for tunnel data traffic (preferred over TCP 443
-#             when available; cloudflared falls back to TCP if UDP is blocked)
+# §doc firewall.egress-cloudflared — cloudflared egress
+# cloudflared connects to Cloudflare's edge (region1/region2.v2.argotunnel.com)
+# on port 7844, never 443:
+#   UDP 7844 — QUIC, the default transport
+#   TCP 7844 — HTTP/2, which cloudflared falls back to when UDP is blocked
+# Its 443 traffic (update checks against api.cloudflare.com) is optional, and
+# package_repos already allows 443. With only 443 open, as earlier versions
+# of this file did, the tunnel never connected under egress filtering.
+# https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/configure-tunnels/tunnel-with-firewall/
+# The destination is any address: Cloudflare moves its edge addresses, and
+# nothing else uses 7844.
 - name: Collect cloudflared egress rules (cloudflared_enabled=true)
   ansible.builtin.set_fact:
     firewall_egress_candidates: >-
-      {{ firewall_egress_candidates + [{'proto': item, 'port': '443',
+      {{ firewall_egress_candidates + [{'proto': item, 'port': '7844',
            'dest': 'any', 'comment': 'cloudflared → Cloudflare edge', 'tag': 'cloudflared'}] }}
   loop:
     - tcp
@@ -585,8 +607,8 @@
 # Merge and apply
 # =============================================================================
 
-# One entry per distinct UFW rule, keyed by (proto, port, destination) — the
-# fields UFW itself uses to tell rules apart. groupby sorts by that key, so
+# One entry per distinct UFW rule, keyed by (proto, port, source port,
+# destination) — the fields UFW itself uses to tell rules apart. groupby sorts by that key, so
 # the merged list (and every comment) comes out identical on every run, which
 # keeps the apply step below idempotent. Comments are joined in a stable
 # order, duplicates dropped; the [auto:...] tag lists every service that
@@ -594,40 +616,51 @@
 - name: Merge egress rule candidates that are the same UFW rule
   ansible.builtin.set_fact:
     firewall_egress_rules: >-
-      {%- set ns = namespace(rules=[]) -%}
-      {%- for key, group in firewall_egress_candidates | groupby('proto') -%}
+      {%- set ns = namespace(rules=[], candidates=[]) -%}
+      {%- for c in firewall_egress_candidates -%}
+        {%- set ns.candidates = ns.candidates + [{'from_port': ''} | combine(c)] -%}
+      {%- endfor -%}
+      {%- for key, group in ns.candidates | groupby('proto') -%}
         {%- for port_key, by_port in group | groupby('port') -%}
-          {%- for dest_key, same in by_port | groupby('dest') -%}
-            {%- set comments = same | map(attribute='comment') | unique | list -%}
-            {%- set tags = same | map(attribute='tag') | select | unique | sort | list -%}
-            {%- set ns.rules = ns.rules + [{
-                  'proto': key, 'port': port_key, 'dest': dest_key,
-                  'comment': 'Egress: ' ~ (comments | join('; '))
-                             ~ ((' [auto:' ~ (tags | join(',')) ~ ']') if tags | length > 0 else '')}] -%}
+          {%- for from_key, by_from in by_port | groupby('from_port') -%}
+            {%- for dest_key, same in by_from | groupby('dest') -%}
+              {%- set comments = same | map(attribute='comment') | unique | list -%}
+              {%- set tags = same | map(attribute='tag') | select | unique | sort | list -%}
+              {%- set ns.rules = ns.rules + [{
+                    'proto': key, 'port': port_key, 'from_port': from_key, 'dest': dest_key,
+                    'comment': 'Egress: ' ~ (comments | join('; '))
+                               ~ ((' [auto:' ~ (tags | join(',')) ~ ']') if tags | length > 0 else '')}] -%}
+            {%- endfor -%}
           {%- endfor -%}
         {%- endfor -%}
       {%- endfor -%}
       {{ ns.rules }}
 
 # dest: "any" is passed as omit so UFW generates "to any" rather than
-# "to any to any", which produces a cleaner `ufw status` display.
+# "to any to any", which produces a cleaner `ufw status` display. A rule
+# with a source port (from_port) and port "any" matches every destination
+# port.
 - name: Apply host egress allow rules
   community.general.ufw:
     rule: allow
     direction: out
-    port: "{{ item.port }}"
+    port: "{{ item.port if item.port != 'any' else omit }}"
+    from_port: "{{ item.from_port if item.from_port | length > 0 else omit }}"
     proto: "{{ item.proto }}"
     to_ip: "{{ item.dest if item.dest != 'any' else omit }}"
     comment: "{{ item.comment }} [managed]"
   loop: "{{ firewall_egress_rules }}"
   loop_control:
-    label: "{{ item.proto }}/{{ item.port }} → {{ item.dest }}"
+    label: "{{ item.proto }}/{{ item.port }}{{ (' from port ' ~ item.from_port) if item.from_port | length > 0 else '' }} → {{ item.dest }}"
 
+# The prune step reads a rule's port from the first " port N" in `ufw show
+# added` ("ufw allow out from any port 41641 proto udp ..."), which for a
+# source-port rule is the source port, so that is what is recorded.
 - name: Record the egress rules as managed
   ansible.builtin.set_fact:
     firewall_ufw_managed_rules: >-
-      {{ firewall_ufw_managed_rules + [{'port': item.port, 'proto': item.proto, 'to': item.dest,
-           'comment': item.comment ~ ' [managed]'}] }}
+      {{ firewall_ufw_managed_rules + [{'port': item.from_port if item.from_port | length > 0 else item.port,
+           'proto': item.proto, 'to': item.dest, 'comment': item.comment ~ ' [managed]'}] }}
   loop: "{{ firewall_egress_rules }}"
   loop_control:
     label: "{{ item.proto }}/{{ item.port }} → {{ item.dest }}"

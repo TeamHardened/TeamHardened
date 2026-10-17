@@ -1,0 +1,135 @@
+---
+# =============================================================================
+# molecule/tailscale/verify.yml — enrolled, direct, reachable only over the
+# tailnet, and gone when turned off
+# =============================================================================
+
+- name: Verify — Headscale lists both nodes online
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Wait until both nodes are online
+      ansible.builtin.command: docker exec headscale /ko-app/headscale nodes list -o json
+      register: hs_nodes
+      until: >-
+        (hs_nodes.stdout | from_json | default([], true)
+         | selectattr('online', 'defined') | selectattr('online') | map(attribute='given_name') | list | sort)
+        == (groups['ts_nodes'] | sort)
+      retries: 20
+      delay: 3
+      changed_when: false
+
+- name: Verify — direct traffic over the tailnet, and only there
+  hosts: ts_nodes
+  become: true
+  gather_facts: true
+  vars:
+    peer: "{{ (groups['ts_nodes'] | difference([inventory_hostname])) | first }}"
+  tasks:
+    - name: Read this node's tailnet address
+      ansible.builtin.command: tailscale ip -4
+      register: ts_ip
+      changed_when: false
+
+    # Direct means a WireGuard path between the nodes, not a DERP relay:
+    # what egress filtering must allow (UDP from 41641, STUN).
+    - name: Ping the other node until the path is direct
+      ansible.builtin.command: tailscale ping --c 5 --until-direct {{ peer }}
+      register: ts_ping
+      until: ts_ping.rc == 0 and ts_ping.stdout is search('pong from .* via [0-9a-f.:\[\]]+:[0-9]+ ')
+      retries: 6
+      delay: 5
+      changed_when: false
+
+    # tailscale_accept_dns (true): the tailnet's resolver serves this host,
+    # tailnet names and everything else.
+    - name: Resolve a tailnet name and a public name through Tailscale's resolver
+      ansible.builtin.shell: |
+        grep -c '^nameserver 100.100.100.100' /etc/resolv.conf
+        getent hosts {{ peer }}.tailnet.molecule.test | awk '{print $1}'
+        getent hosts pkgs.tailscale.com >/dev/null && echo public-ok
+      register: ts_dns
+      changed_when: false
+
+    - name: Assert DNS goes through the tailnet and works
+      ansible.builtin.assert:
+        that: "ts_dns.stdout_lines == ['1', hostvars[peer].ts_ip.stdout | trim, 'public-ok']"
+        fail_msg: "{{ ts_dns.stdout_lines }}"
+
+    - name: Listen on a test port (all addresses)
+      ansible.builtin.shell: >-
+        nohup python3 -c 'import socket; s = socket.create_server(("", 9999));
+        [s.accept() for _ in iter(int, 1)]' >/dev/null 2>&1 &
+        echo $! > /run/molecule-9999.pid
+      changed_when: true
+
+    - name: Wait for both listeners
+      ansible.builtin.wait_for:
+        port: 9999
+        timeout: 10
+
+    - name: Connect to the other node's test port over the tailnet and over its own address
+      ansible.builtin.shell: |
+        c() { timeout 4 bash -c "exec 3<>/dev/tcp/$1/9999" 2>/dev/null && echo open || echo blocked; }
+        echo "tailnet: $(c {{ hostvars[peer].ts_ip.stdout | trim }})"
+        echo "physical: $(c {{ hostvars[peer].ansible_facts.default_ipv4.address }})"
+      args:
+        executable: /bin/bash
+      register: reach
+      changed_when: false
+
+    - name: Stop the listener
+      ansible.builtin.shell: kill "$(cat /run/molecule-9999.pid)"; rm -f /run/molecule-9999.pid
+      changed_when: true
+
+    - name: Assert the port is reachable over the tailnet only
+      ansible.builtin.assert:
+        that: "reach.stdout_lines == ['tailnet: open', 'physical: blocked']"
+        fail_msg: "{{ reach.stdout_lines }}"
+
+- name: Verify — tailscale_enabled false takes a node off the tailnet
+  hosts: ts-rockylinux10
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  tasks:
+    - name: Run the tailscale role with tailscale_enabled false
+      ansible.builtin.include_role:
+        name: tailscale
+      vars:
+        tailscale_enabled: false
+
+    - name: Read what is left
+      ansible.builtin.shell: |
+        command -v tailscale >/dev/null && echo "tailscale installed" || echo "tailscale removed"
+        test -e /var/lib/tailscale && echo "state kept" || echo "state deleted"
+        ip link show tailscale0 >/dev/null 2>&1 && echo "tailscale0 up" || echo "tailscale0 gone"
+      register: removed
+      changed_when: false
+
+    - name: Assert the package, the node key and the interface are gone
+      ansible.builtin.assert:
+        that: "removed.stdout_lines == ['tailscale removed', 'state deleted', 'tailscale0 gone']"
+        fail_msg: "{{ removed.stdout_lines }}"
+
+- name: Verify — Headscale shows the node logged out
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Read the node list
+      ansible.builtin.command: docker exec headscale /ko-app/headscale nodes list -o json
+      register: hs_after
+      changed_when: false
+
+    # tailscale logout expires the node's key on the coordination server.
+    - name: Assert the removed node is offline and expired
+      vars:
+        _node: "{{ hs_after.stdout | from_json | selectattr('given_name', 'equalto', 'ts-rockylinux10') | first }}"
+      ansible.builtin.assert:
+        that:
+          - not (_node.online | default(false))
+          - _node.expiry is defined
+          - (_node.expiry.seconds | int) <= (now(utc=true).timestamp() | int)
+        fail_msg: "{{ _node | to_json }}"

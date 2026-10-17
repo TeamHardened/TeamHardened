@@ -27,6 +27,7 @@ tailscale_gpg_url: >-
 #            Debian, Ubuntu, RHEL 10 and openSUSE Leap 16.0 and signs the live
 #            repository metadata.
 #   checked: 2026-10-04 (corroborated: no)
+# §doc tailscale.fingerprint — The pinned key fingerprint
 tailscale_gpg_fingerprints:
   - 2596A99EAAB33821893C0A79458CA832957F5868
 

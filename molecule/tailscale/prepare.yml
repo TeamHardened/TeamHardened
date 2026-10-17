@@ -1,0 +1,55 @@
+---
+# =============================================================================
+# molecule/tailscale/prepare.yml — a Headscale user, package caches, ufw's
+# kernel modules
+# =============================================================================
+
+- name: Prepare — the tailnet's user on Headscale
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Wait for Headscale
+      ansible.builtin.command: docker exec headscale /ko-app/headscale users list
+      register: hs_users
+      until: hs_users.rc == 0
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Create the user the nodes enroll as
+      ansible.builtin.command: docker exec headscale /ko-app/headscale users create molecule
+      when: "'molecule' not in hs_users.stdout"
+      changed_when: true
+
+- name: Prepare — the nodes
+  hosts: ts_nodes
+  become: true
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Refresh dnf metadata (RHEL family)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_facts.os_family == 'RedHat'
+
+    # The base role installs it on a real host (vendor package holds use dnf
+    # versionlock; the tailscale role registers its package with them).
+    - name: Install the dnf versionlock plugin (Rocky)
+      ansible.builtin.dnf:
+        name: python3-dnf-plugin-versionlock
+        state: present
+      when: ansible_facts.os_family == 'RedHat'
+
+    # See molecule/firewall/prepare.yml: on WSL2, load ip6table_filter on the
+    # host once before testing.
+    - name: Load iptables/ip6tables filter modules (required by ufw)
+      community.general.modprobe:
+        name: "{{ item }}"
+      loop:
+        - iptable_filter
+        - ip6table_filter
+      failed_when: false

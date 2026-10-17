@@ -70,6 +70,7 @@
 # their own device in your tailnet.
 # -----------------------------------------------------------------------------
 
+# §doc tailscale.enroll — Enrollment with an auth key
 - name: Authenticate this host with Tailscale (tailscale up)
   ansible.builtin.command: >-
     tailscale up
@@ -80,6 +81,7 @@
     {% if tailscale_advertise_exit_node | bool %}--advertise-exit-node{% endif %}
     {% if tailscale_accept_routes | bool %}--accept-routes{% endif %}
     {% if tailscale_ssh | bool %}--ssh{% endif %}
+    --accept-dns={{ tailscale_accept_dns | bool | lower }}
     --timeout=60s
   when: not (_tailscale_authenticated | bool)
   no_log: true
@@ -97,6 +99,7 @@
   # The task only runs when not already authenticated, so every execution that
   # reaches this point represents a genuine state change (unauthenticated → authenticated).
 
+# §doc tailscale.converge — Settings kept in step after enrollment
 # -----------------------------------------------------------------------------
 # Step 3: Converge mutable settings on an already-enrolled host
 #
@@ -113,6 +116,7 @@
 #   tailscale_ssh                  → --ssh=true|false
 #   tailscale_accept_routes        → --accept-routes=true|false
 #   tailscale_advertise_exit_node  → --advertise-exit-node=true|false
+#   tailscale_accept_dns           → --accept-dns=true|false
 #   tailscale_hostname             → --hostname=<name>
 #
 # NOT handled here (they cannot be changed by `tailscale set`):
@@ -121,7 +125,7 @@
 #   enrollment" in roles/tailscale/README.md .
 #
 # Idempotency: `tailscale debug prefs` prints the node's current preferences
-# as JSON (RunSSH, RouteAll, AdvertiseRoutes, Hostname). We only call
+# as JSON (RunSSH, RouteAll, AdvertiseRoutes, CorpDNS, Hostname). We only call
 # `tailscale set` when one of them differs from group_vars, so an unchanged
 # host reports "ok", not "changed".
 # -----------------------------------------------------------------------------
@@ -145,6 +149,7 @@
         or (_prefs.RouteAll | default(false) | bool) != (tailscale_accept_routes | bool)
         or (('0.0.0.0/0' in (_prefs.AdvertiseRoutes | default([], true)))
             != (tailscale_advertise_exit_node | bool))
+        or (_prefs.CorpDNS | default(true) | bool) != (tailscale_accept_dns | bool)
         or (_prefs.Hostname | default('')) != tailscale_hostname
       }}
   vars:
@@ -164,6 +169,7 @@
     --ssh={{ tailscale_ssh | bool | lower }}
     --accept-routes={{ tailscale_accept_routes | bool | lower }}
     --advertise-exit-node={{ tailscale_advertise_exit_node | bool | lower }}
+    --accept-dns={{ tailscale_accept_dns | bool | lower }}
     --hostname={{ tailscale_hostname }}
   when:
     - _tailscale_authenticated | bool

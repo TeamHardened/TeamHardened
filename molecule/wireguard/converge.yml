@@ -1,0 +1,47 @@
+---
+# =============================================================================
+# molecule/wireguard/converge.yml — firewall (egress filtering on) and
+# wireguard on the two servers, with the admin workstation as a peer
+# =============================================================================
+
+- name: Converge — read the admin workstation's public key
+  hosts: wg_admins
+  gather_facts: false
+  tasks:
+    - name: Read the admin's public key
+      ansible.builtin.slurp:
+        src: /root/.wireguard/wg0.pub
+      register: admin_pub
+
+- name: Converge — firewall and wireguard
+  hosts: wg_servers
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  vars:
+    admin: "{{ groups['wg_admins'] | first }}"
+    test_vars: &test_vars
+      ssh_port: 22
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      from_email: alerts@molecule.test
+      alert_email: ops@molecule.test
+      container_mode: none
+      port_knocking_enabled: false
+      tailscale_enabled: false
+      cloudflared_enabled: false
+      webhook_enabled: false
+      ids_enabled: false
+      syslog_remote_host: ""
+      egress_filtering_enabled: true
+      wireguard_enabled: true
+      wireguard_admin_peers:
+        - name: molecule-admin
+          public_key: "{{ hostvars[admin].admin_pub.content | b64decode | trim }}"
+          wireguard_ip: 10.100.0.200
+  roles:
+    - role: firewall
+      vars: *test_vars
+    - role: wireguard
+      vars: *test_vars

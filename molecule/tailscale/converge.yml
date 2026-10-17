@@ -1,0 +1,49 @@
+---
+# =============================================================================
+# molecule/tailscale/converge.yml — firewall (egress filtering on) and
+# tailscale, enrolling with Headscale
+# =============================================================================
+
+# A fresh pre-auth key on every converge, as an operator would make one.
+# Not reported as a change: the key is input to the run, not host state.
+- name: Converge — a Headscale pre-auth key
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Create a reusable pre-auth key
+      ansible.builtin.command: >-
+        docker exec headscale /ko-app/headscale preauthkeys create
+        --user 1 --reusable --expiration 2h -o json
+      register: hs_key
+      changed_when: false
+
+- name: Converge — firewall and tailscale
+  hosts: ts_nodes
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  vars:
+    test_vars: &test_vars
+      ssh_port: 22
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      from_email: alerts@molecule.test
+      alert_email: ops@molecule.test
+      container_mode: none
+      port_knocking_enabled: false
+      cloudflared_enabled: false
+      wireguard_enabled: false
+      webhook_enabled: false
+      ids_enabled: false
+      syslog_remote_host: ""
+      egress_filtering_enabled: true
+      tailscale_enabled: true
+      tailscale_hostname: "{{ inventory_hostname }}"
+      tailscale_login_server: http://headscale:8080
+      vault_tailscale_authkey: "{{ (hostvars['localhost'].hs_key.stdout | from_json).key }}"
+  roles:
+    - role: firewall
+      vars: *test_vars
+    - role: tailscale
+      vars: *test_vars

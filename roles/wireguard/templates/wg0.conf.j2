@@ -2,6 +2,7 @@
 # Role: wireguard | Host: {{ inventory_hostname }}
 # To regenerate: ansible-playbook playbook.yml --tags wireguard
 
+{# §doc wireguard.interface — This host's tunnel #}
 [Interface]
 # This host's WireGuard mesh IP (assigned in host_vars/{{ inventory_hostname }}.yml).
 Address    = {{ wireguard_ip }}/24
@@ -9,14 +10,17 @@ Address    = {{ wireguard_ip }}/24
 # UDP port this host listens on. UFW opens this port automatically.
 ListenPort = {{ wireguard_port }}
 
-# Private key generated on this host by `wg genkey`. Stored at
-# /etc/wireguard/wg0.key (mode 0600, root-only). Never transmitted off-host.
-PrivateKey = {{ wireguard_private_key }}
+# The private key is not in this file: wg-quick loads it from
+# /etc/wireguard/wg0.key (made on this host by `wg genkey`, root-only 0600)
+# once the interface exists, so the key is never read by Ansible or copied
+# anywhere, not even into the controller's memory.
+PostUp = wg set %i private-key /etc/wireguard/wg0.key
 
 # MTU: physical MTU (typically 1500) minus WireGuard IPv4 overhead (60 bytes).
 # Prevents tunnel fragmentation, which degrades throughput significantly.
 MTU        = {{ wireguard_mtu }}
 
+{# §doc wireguard.peers — The server peers: one address each #}
 {% for host in ansible_play_hosts | sort %}
 {% if host != inventory_hostname and hostvars[host].wireguard_ip is defined and hostvars[host].wireguard_public_key is defined %}
 # ---------------------------------------------------------------------------
@@ -40,6 +44,7 @@ Endpoint   = {{ hostvars[host].ansible_host | default(hostvars[host].inventory_h
 
 {% endif %}
 {% endfor %}
+{# §doc wireguard.admin-peers — Admin workstations #}
 {% for peer in wireguard_admin_peers %}
 # ---------------------------------------------------------------------------
 # Admin peer: {{ peer.name }}

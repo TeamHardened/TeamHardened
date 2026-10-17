@@ -12,7 +12,7 @@
 # What is removed: the tailnet membership (`tailscale logout` expires this
 # node's key on the coordination server), the daemon, the package, its
 # repository and signing key, the vendor update registration and the state
-# directory holding the node key. The two UFW rules carry [managed] and are
+# directory holding the node key. The three UFW rules carry [managed] and are
 # no longer recorded by this role, so the prune step (playbook.yml
 # post_tasks) deletes them on the same full run; on a --tags run they stay
 # until the next full run.
@@ -43,6 +43,7 @@
 # Logs the node out of the tailnet: the coordination server expires its key,
 # so the host disappears from the admin console as "expired" and no peer
 # can reach it any more, even if the package came back later.
+# §doc tailscale.logout — Logged out, key deleted
 - name: Log this host out of the tailnet
   ansible.builtin.command: tailscale logout
   register: tailscale_logout

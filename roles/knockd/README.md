@@ -45,7 +45,7 @@ An opened port closes itself after `port_knocking_autoclose_seconds` (30): the r
 >
 > With port knocking on, the firewall role adds no SSH rule, and this role deletes any public one left from before (including the `allow SSH` that EPEL's `ufw` package adds on RHEL). knockd reads packets with libpcap on the public interface, so the knock ports stay closed too. A full sequence within `port_knocking_seq_timeout` (15 seconds) from one address runs `ufw allow from <address> to any port <ssh_port> proto tcp comment 'knockd'`.
 >
-> **Configurable:** `port_knocking_sequence`, `port_knocking_seq_timeout`, `port_knocking_interface`. **In the code:** [the open sequence](templates/knockd.conf.j2#L35 "§doc knockd.sequence"), [the settings](../../group_vars/all/advanced.yml#L868 "§doc knockd.settings").
+> **Configurable:** `port_knocking_sequence`, `port_knocking_seq_timeout`, `port_knocking_interface`. **In the code:** [the open sequence](templates/knockd.conf.j2#L35 "§doc knockd.sequence"), [the settings](../../group_vars/all/advanced.yml#L869 "§doc knockd.settings").
 
 </details>
 
@@ -143,7 +143,7 @@ Pick three or more ports between 1024 and 65535 that no service on the server us
 python3 -c "import random; print(random.sample(range(1024, 65535), 3))"
 ```
 
-Set it in `port_knocking_sequence` ([features.yml](../../group_vars/all/features.yml#L523 "§doc knockd.enable-setting")) before enabling: the default is a public example.
+Set it in `port_knocking_sequence` ([features.yml](../../group_vars/all/features.yml#L526 "§doc knockd.enable-setting")) before enabling: the default is a public example.
 
 ### Knocking
 
@@ -184,7 +184,7 @@ Set `port_knocking_enabled: false` and run the playbook. The firewall role adds 
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off, and the sequence](../../group_vars/all/features.yml#L523 "§doc knockd.enable-setting") (`features.yml`); [timing and interface](../../group_vars/all/advanced.yml#L868 "§doc knockd.settings") (`advanced.yml`).
+- **Settings you change:** [on or off, and the sequence](../../group_vars/all/features.yml#L526 "§doc knockd.enable-setting") (`features.yml`); [timing and interface](../../group_vars/all/advanced.yml#L869 "§doc knockd.settings") (`advanced.yml`).
 - **The tasks**, `tasks/main.yml`: [what the role sets up](tasks/main.yml#L2 "§doc knockd.overview") · [the configuration, root-only](tasks/main.yml#L73 "§doc knockd.config-mode") · [the rule cleanup](tasks/main.yml#L107 "§doc knockd.cleanup") · [knockd before SSH closes](tasks/main.yml#L100 "§doc knockd.order") · [turning it off](tasks/main.yml#L223 "§doc knockd.disable")
 - **knockd's configuration**, `templates/knockd.conf.j2`: [the open sequence](templates/knockd.conf.j2#L35 "§doc knockd.sequence") · [auto-close](templates/knockd.conf.j2#L46 "§doc knockd.autoclose") · [the close sequence](templates/knockd.conf.j2#L70 "§doc knockd.close-sequence")
 - **Tests:** the `knockd` Molecule scenario ([molecule/README.md](../../molecule/README.md#moleculeknockd--ssh-opened-by-a-knock-and-closed-again-knockd-role)) knocks from a second container and connects to SSH.

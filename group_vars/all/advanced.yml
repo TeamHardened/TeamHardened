@@ -241,8 +241,8 @@ ufw_blocked_ports: []
 #   process: rkhunter_updates — rkhunter_enabled: true
 #   process: suricata_rules  — suricata_enabled: true  (tcp/443, ET Open rules)
 #   process: wireguard       — wireguard_enabled: true  (udp/wireguard_port → any)
-#   process: tailscale       — tailscale_enabled: true  (udp/41641 + tcp/443)
-#   process: cloudflared     — cloudflared_enabled: true
+#   process: tailscale       — tailscale_enabled: true  (udp from 41641, udp/3478, tcp/443, the login server)
+#   process: cloudflared     — cloudflared_enabled: true  (tcp+udp/7844 → any)
 #   process: kubernetes      — container_mode: kubernetes (per inventory peer)
 #   process: longhorn        — k8s_storage_enabled: true     (per inventory peer)
 #
@@ -780,6 +780,7 @@ protonmail_bridge_version: "3.27.0"
 protonmail_bridge_checksum_deb: "4ae1f9a38392379a08ab6cfb61b44078a339f55d1d366bbba0a0d9acf901e900" # protonmail-bridge_3.27.0-1_amd64.deb
 protonmail_bridge_checksum_rpm: "edfdf032eadd2bc6c6a49279e5c2e6921d5955ea9d4f013b99094ce7cb73a08d" # protonmail-bridge-3.27.0-1.x86_64.rpm
 
+# §doc cloudflared.settings — openSUSE version pin and the ICMP proxy
 # cloudflared on openSUSE only (Debian/RHEL use Cloudflare's package
 # repository and follow vendor_packages_update_policy instead). Checksums:
 # the "SHA256 Checksums" list in the 2026.9.3 release notes
@@ -888,6 +889,7 @@ port_knocking_autoclose_seconds: 30
 # and public internet traffic arrives on a non-default one (e.g., "eth1").
 port_knocking_interface: ""
 
+# §doc wireguard.settings — Port, subnet, MTU, client configs
 # =============================================================================
 # WireGuard — advanced options
 # (only active when wireguard_enabled: true in features.yml)
@@ -920,6 +922,7 @@ wireguard_mtu: 1420
 # it contains convenience output, not source code.
 wireguard_client_configs_dir: "wireguard-clients"
 
+# §doc tailscale.settings — Exit node, routes, DNS, Tailscale SSH
 # =============================================================================
 # Tailscale — advanced options
 # (only active when tailscale_enabled: true in features.yml)
@@ -931,6 +934,18 @@ tailscale_advertise_exit_node: false
 
 # Accept subnet routes advertised by other tailnet peers.
 tailscale_accept_routes: false
+
+# Let the tailnet set this server's DNS (tailscale up --accept-dns).
+# true (Tailscale's default): /etc/resolv.conf points at Tailscale's
+#   resolver (100.100.100.100), which answers tailnet names (MagicDNS) and
+#   forwards the rest to the resolvers set in the tailnet's admin console.
+#   Whoever controls that console then decides where this server's lookups
+#   go, and lookups fail while tailscaled is down; set the console's global
+#   nameservers, or the server resolves nothing.
+# false: the server keeps its own resolvers; reach tailnet hosts by their
+#   100.x address or your own DNS names.
+# Changed on enrolled hosts too (tailscale set).
+tailscale_accept_dns: true
 
 # --- Tailscale SSH — escape hatch (default false = hardened sshd only) -------
 # What it does: tailscaled answers SSH itself on port 22 of this host's
@@ -977,6 +992,7 @@ syslog_mtls_enabled: false
 syslog_queue_dir: /var/spool/syslog-ng
 syslog_queue_max_mb: 256 # Max queue size; oldest dropped when full
 
+# §doc webhook.settings — Timeout and grouping window
 # =============================================================================
 # Webhook — advanced options
 # (only active when webhook_enabled: true in features.yml)

@@ -1,0 +1,142 @@
+---
+# =============================================================================
+# molecule/wireguard/molecule.yml — the wireguard role, a real mesh
+#
+# Two servers (Debian 13, Rocky Linux 10) converge the firewall role with
+# egress filtering and the wireguard role, with one admin workstation peer;
+# a third container plays that workstation with the client config the role
+# writes. The verify playbook pings and connects over the tunnel, checks
+# that the physical address stays closed, and takes WireGuard off one server.
+#
+# Needs the wireguard kernel module on the machine running the containers
+# (they share its kernel): `sudo modprobe wireguard` once on WSL2; CI
+# runners load it on demand.
+#
+# Run from the project root:
+#   molecule test -s wireguard
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  - name: wg-debian13
+    groups: [wg_servers]
+    # A user-defined network, so the containers reach each other by name
+    # (each server's WireGuard Endpoint is its inventory name).
+    docker_networks:
+      - name: molecule-wireguard
+    networks:
+      - name: molecule-wireguard
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
+
+  - name: wg-rockylinux10
+    groups: [wg_servers]
+    # A user-defined network, so the containers reach each other by name
+    # (each server's WireGuard Endpoint is its inventory name).
+    docker_networks:
+      - name: molecule-wireguard
+    networks:
+      - name: molecule-wireguard
+    image: "geerlingguy/docker-rockylinux10-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /usr/lib/systemd/systemd'
+
+  - name: wg-admin
+    # An admin workstation: not converged, it uses the client config the
+    # role writes on the controller.
+    groups: [wg_admins]
+    # A user-defined network, so the containers reach each other by name
+    # (each server's WireGuard Endpoint is its inventory name).
+    docker_networks:
+      - name: molecule-wireguard
+    networks:
+      - name: molecule-wireguard
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
+
+provisioner:
+  name: ansible
+  inventory:
+    # Connect as root inside the test containers. ansible.cfg's
+    # remote_user = ansible is right for real servers, but the
+    # geerlingguy/docker-*-ansible images have no `ansible` account, and the
+    # community.docker connection plugin honours remote_user (`docker exec -u`).
+    group_vars:
+      all:
+        ansible_user: root
+    host_vars:
+      wg-debian13:
+        ansible_python_interpreter: /usr/bin/python3
+        wireguard_ip: 10.100.0.1
+      wg-rockylinux10:
+        ansible_python_interpreter: /usr/bin/python3
+        wireguard_ip: 10.100.0.2
+      wg-admin:
+        ansible_python_interpreter: /usr/bin/python3
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+    # Molecule runs ansible-playbook with its own generated config, not the
+    # project's ansible.cfg, so fact injection is switched off here too: a
+    # top-level fact variable (ansible_os_family) left anywhere fails the
+    # scenario instead of breaking in ansible-core 2.24.
+    ANSIBLE_INJECT_FACT_VARS: "False"
+
+verifier:
+  name: ansible

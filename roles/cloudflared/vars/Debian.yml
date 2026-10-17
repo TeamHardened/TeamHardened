@@ -24,6 +24,7 @@ cloudflared_gpg_url: "https://pkg.cloudflare.com/cloudflare-main.gpg"
 #            ASCII (cloudflare-ascii-pubkey.gpg) files hold the same key, and
 #            it signs the live apt InRelease.
 #   checked: 2026-10-04 (corroborated: no)
+# §doc cloudflared.fingerprint — The pinned key fingerprint
 cloudflared_gpg_fingerprints:
   - CC94B39C77AE7342A68B89628A682D308D4E5E73
 

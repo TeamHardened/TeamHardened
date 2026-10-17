@@ -41,6 +41,7 @@
   # mode 0750: only root can list or enter the directory, a second barrier in
   # front of the 0600 token file.
 
+# §doc cloudflared.token — The token in a root-only file
 - name: Write cloudflared tunnel token file
   ansible.builtin.copy:
     content: "{{ vault_cloudflared_tunnel_token | trim }}\n"
@@ -120,6 +121,7 @@
 # in `journalctl -u cloudflared`, but does not fail the play.
 # -----------------------------------------------------------------------------
 
+# §doc cloudflared.status — The tunnel's connections checked
 - name: Check whether the tunnel has edge connections
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ cloudflared_metrics_port }}/ready"
@@ -149,4 +151,4 @@
       token is not valid", "Unauthorized" or "Failed to get tunnel" means the
       token in vault_cloudflared_tunnel_token
       is wrong or was regenerated; connection timeouts mean outbound TCP/UDP
-      443 is blocked.
+      7844 (Cloudflare's tunnel port) is blocked.

@@ -8,6 +8,7 @@
 # The playbook never sees admin private keys — admins generate their own
 # keypairs locally and supply only the public key in wireguard_admin_peers.
 
+# §doc wireguard.clients — Admin workstation configs
 - name: Ensure wireguard-clients output directory exists on controller
   ansible.builtin.file:
     path: "{{ playbook_dir }}/{{ wireguard_client_configs_dir }}"

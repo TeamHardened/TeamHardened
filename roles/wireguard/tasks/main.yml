@@ -1,4 +1,5 @@
 ---
+# §doc wireguard.overview — What the role sets up
 # =============================================================================
 # Role: wireguard — self-hosted WireGuard mesh VPN
 #
@@ -17,9 +18,8 @@
 #
 # Key design decisions:
 #   - Private keys are generated on each target host by `wg genkey` and never
-#     leave it. The controller reads only the public key (via slurp).
-#   - The private key is held in an ephemeral in-memory fact (no_log: true)
-#     for template rendering and discarded when the play ends.
+#     leave it: wg0.conf does not contain the key, wg-quick loads it from
+#     wg0.key (PostUp), and the controller reads only the public key.
 #   - AllowedIPs uses /32 per peer (mesh, not VPN gateway) — internet-bound
 #     traffic continues to use the physical interface unchanged.
 #   - Admin workstations are included as peers with PersistentKeepalive for
@@ -35,6 +35,7 @@
 # Tag: wireguard
 # =============================================================================
 
+# §doc wireguard.all-hosts — Every host in the play, or the mesh is partial
 # Catch the most common ordering mistake before any changes are made.
 - name: Verify all play hosts are active (required for public key exchange)
   ansible.builtin.assert:

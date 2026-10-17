@@ -1,0 +1,56 @@
+---
+# =============================================================================
+# molecule/wireguard/prepare.yml — package caches, ufw's modules, test tools,
+# and the admin workstation's own key pair
+# =============================================================================
+
+- name: Prepare — the servers
+  hosts: wg_servers
+  become: true
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Refresh dnf metadata (RHEL family)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_facts.os_family == 'RedHat'
+
+    # See molecule/firewall/prepare.yml: on WSL2, load ip6table_filter on the
+    # host once before testing (and wireguard, for this scenario).
+    - name: Load iptables/ip6tables filter modules (required by ufw)
+      community.general.modprobe:
+        name: "{{ item }}"
+      loop:
+        - iptable_filter
+        - ip6table_filter
+      failed_when: false
+
+    - name: Install ping (the tunnel test)
+      ansible.builtin.package:
+        name: "{{ 'iputils-ping' if ansible_facts.os_family == 'Debian' else 'iputils' }}"
+        state: present
+
+# The workstation makes its key pair itself, as the README asks an admin to:
+# the playbook only ever sees the public key.
+- name: Prepare — the admin workstation
+  hosts: wg_admins
+  become: true
+  tasks:
+    - name: Install WireGuard tools and ping
+      ansible.builtin.apt:
+        name: [wireguard-tools, iputils-ping, iproute2]
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Create the admin's key pair
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+        mkdir -p /root/.wireguard
+        wg genkey | tee /root/.wireguard/wg0.key | wg pubkey > /root/.wireguard/wg0.pub
+      args:
+        creates: /root/.wireguard/wg0.key

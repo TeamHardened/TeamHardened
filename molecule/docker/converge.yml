@@ -81,8 +81,14 @@
       vault_bunkerweb_ui_password: "Molecule-UI-pass-9!"
 
   roles:
+    # cloudflared_enabled for the firewall only: its egress rules for the
+    # tunnel (verify connects to Cloudflare's edge). The cloudflared role is
+    # not run (it needs a real tunnel token), and the WAF keeps trusting no
+    # Cloudflare header.
     - role: firewall
-      vars: *test_vars
+      vars:
+        <<: *test_vars
+        cloudflared_enabled: true
     - role: logging
       vars: *test_vars
     - role: docker

@@ -305,6 +305,7 @@ backup_sources:
   - /etc # System configuration
   - /var/log # Audit and security logs
 
+# §doc tailscale.enable-setting — Tailscale on or off, tags, login server
 # -----------------------------------------------------------------------------
 # Tailscale VPN
 #
@@ -331,6 +332,7 @@ tailscale_tags: [] # e.g. ["tag:server"] — must be defined in Tailscale/Headsc
 # e.g. "https://headscale.example.com"
 tailscale_login_server: ""
 
+# §doc wireguard.enable-setting — WireGuard on or off, admin peers
 # -----------------------------------------------------------------------------
 # WireGuard mesh VPN (fully self-hosted — no coordination server required)
 #
@@ -404,6 +406,7 @@ syslog_remote_port: 6514 # RFC 5425 syslog-over-TLS port
 # full disk or a failed syslog-ng are still mailed directly from here.
 alert_email_source: host
 
+# §doc webhook.enable-setting — Webhooks on or off, and the targets
 # -----------------------------------------------------------------------------
 # Webhook alerts (Slack / Discord / generic HTTPS)
 #
@@ -677,6 +680,7 @@ wazuh_manager_ca_cert: ""
 #     MIID...
 #     -----END CERTIFICATE-----
 
+# §doc cloudflared.enable-setting — Cloudflare Tunnel on or off
 # -----------------------------------------------------------------------------
 # Cloudflare Tunnel (cloudflared)
 #

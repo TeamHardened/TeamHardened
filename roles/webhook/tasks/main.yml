@@ -1,4 +1,5 @@
 ---
+# §doc webhook.overview — What the role sets up
 # =============================================================================
 # Role: webhook
 # Adds HTTP webhook delivery to the syslog-ng system daemon installed by the
@@ -27,11 +28,33 @@
 - name: Load OS-family-specific variables
   ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
+# §doc webhook.disable — Turning webhooks off
+# The role always runs (playbook.yml has no `when:` for it). When it was
+# skipped with webhooks off, the drop-in stayed: syslog-ng kept posting to
+# chat with the webhook URLs (credentials) left on disk. With
+# webhook_enabled false the drop-in and its pattern database are deleted,
+# and syslog-ng reloads without them. A host that never had webhooks
+# changes nothing. (Not `meta: end_host`, which would end the whole play.)
+- name: Remove the webhook configuration (webhook_enabled is false)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/syslog-ng/conf.d/90-webhook.conf
+    - /etc/syslog-ng/webhook-privileged-commands.pdb
+  notify: Reload syslog-ng
+  when: not (webhook_enabled | bool)
+
+- name: Skip the rest of this role (webhook_enabled is false)
+  ansible.builtin.meta: end_role
+  when: not (webhook_enabled | bool)
+
 # alert_level is a per-target severity threshold (see README "Severity
 # threshold per target"). A typo would otherwise silently send a target
 # everything or nothing, so reject unknown values before anything is
 # deployed. Earlier documentation showed "security", which was never
 # implemented — the message says what to use instead.
+# §doc webhook.validate — alert_level checked
 - name: Validate alert_level of each webhook target
   ansible.builtin.assert:
     that:
@@ -87,6 +110,7 @@
 # Deploy the webhook conf.d drop-in. References sources s_system and
 # s_fail2ban (defined in syslog-ng.conf by the logging role) and configures
 # http() destinations for each entry in webhook_targets.
+# §doc webhook.dropin — The drop-in, root-only
 - name: Deploy syslog-ng webhook conf.d drop-in
   ansible.builtin.template:
     src: syslog-ng-webhook-confd.conf.j2
@@ -102,6 +126,7 @@
 # syslog-ng (which would then refuse it at the next restart or reboot and
 # stop logging altogether). Skipped in --check mode: nothing was written.
 # Its own control socket: see the same check in the logging role.
+# §doc webhook.check — syslog-ng's configuration checked
 - name: Check the complete syslog-ng configuration with the webhook drop-in
   ansible.builtin.command: syslog-ng --check-startup --control=/run/syslog-ng-check.ctl
   changed_when: false

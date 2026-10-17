@@ -102,6 +102,7 @@
 
 # In --check mode the shell task above is skipped, so everything that depends
 # on its result is skipped too — nothing unverified is installed.
+# §doc cloudflared.key — Repository signing key verification
 - name: Verify Cloudflare signing key matches the pinned fingerprint
   ansible.builtin.assert:
     that:
@@ -271,6 +272,7 @@
 # folded scalar ansible-core does not unescape "\\", so "[ \\t]" would match
 # a backslash or the letter t instead of a tab, and a CRLF release body would
 # never match. (Checked with ansible-core 2.21.)
+# §doc cloudflared.suse — openSUSE: a checksum-verified binary
 - name: Determine expected cloudflared checksum (openSUSE Leap)
   ansible.builtin.set_fact:
     _cloudflared_asset: "{{ cloudflared_suse_binaries[ansible_facts.architecture] }}"
@@ -387,6 +389,7 @@
 # playbook's back — bypassing standalone_tools_update_policy: pinned and the
 # checksum verification above. Stop it so only the playbook (or the package
 # manager) replaces the binary. Harmless where the unit does not exist.
+# §doc cloudflared.no-self-update — cloudflared's own updater off
 - name: Disable cloudflared's built-in self-update timer
   ansible.builtin.systemd:
     name: cloudflared-update.timer

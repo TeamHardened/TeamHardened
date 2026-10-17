@@ -623,6 +623,7 @@
             name: webhook
           vars:
             server_hostname: "{{ inventory_hostname }}.molecule.test"
+            webhook_enabled: true
             webhook_targets:
               - name: bad
                 url: "http://127.0.0.1:8081/bad"
@@ -646,3 +647,47 @@
               - "'Allowed values' in failure_text"
               - "'security' in failure_text"
             fail_msg: "Unexpected failure: {{ failure_text }}"
+
+# Turning webhooks off must stop the posts, not just stop managing them: the
+# role removes its drop-in, syslog-ng reloads without it, and an alert that
+# was posted before reaches no sink. Runs last: it takes the webhooks away.
+- name: Verify — webhook_enabled false stops the posts
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  vars:
+    sink: /var/lib/webhook-sink
+  tasks:
+    - name: Run the webhook role with webhook_enabled false
+      ansible.builtin.include_role:
+        name: webhook
+      vars:
+        server_hostname: "{{ inventory_hostname }}.molecule.test"
+        webhook_enabled: false
+
+    - name: Reload syslog-ng now
+      ansible.builtin.meta: flush_handlers
+
+    - name: Empty the sink logs
+      ansible.builtin.file:
+        path: "{{ sink }}/{{ item }}.log"
+        state: absent
+      loop: [all, warn]
+
+    - name: Raise a critical scan finding, which a webhook would post
+      ansible.builtin.shell: |
+        printf 'report\n' | host-alert --tag security-scan --severity crit --subject 'molecule: after webhooks were turned off'
+        sleep 15
+        cat {{ sink }}/all.log {{ sink }}/warn.log 2>/dev/null | grep -c 'after webhooks were turned off' || true
+        ls /etc/syslog-ng/conf.d/90-webhook.conf /etc/syslog-ng/webhook-privileged-commands.pdb 2>&1 | grep -c 'No such file'
+        syslog-ng --check-startup --control=/run/syslog-ng-check.ctl >/dev/null 2>&1 && echo config-ok
+      register: after_disable
+      changed_when: true
+
+    - name: Assert nothing was posted, the files are gone and syslog-ng's configuration is valid
+      ansible.builtin.assert:
+        that: after_disable.stdout_lines == ['0', '2', 'config-ok']
+        fail_msg: "posted, files missing, config: {{ after_disable.stdout_lines }}"

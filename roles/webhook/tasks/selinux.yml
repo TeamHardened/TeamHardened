@@ -70,6 +70,7 @@
 # effects (`semanage port -m` moves it away from whatever service owns it).
 # -----------------------------------------------------------------------------
 
+# §doc webhook.selinux — SELinux and webhook ports
 - name: Warn about webhook URLs whose port SELinux may block for syslog-ng
   ansible.builtin.debug:
     msg: >-

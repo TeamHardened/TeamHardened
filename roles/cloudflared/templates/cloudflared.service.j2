@@ -51,6 +51,7 @@ TimeoutStartSec=0
 # no shell and no group memberships, owns no files on disk, and cannot write
 # anywhere outside its sandbox. An attacker who takes over cloudflared gets
 # this nobody-account, not root, and nothing persists across a restart.
+{# §doc cloudflared.sandbox — Not root: a throwaway account in a sandbox #}
 DynamicUser=yes
 # PrivateUsers=yes: run in a user namespace where only this user and root
 # exist (root mapped to "nobody", with no power). Other accounts' UIDs mean
@@ -66,6 +67,7 @@ PrivateUsers=yes
 # directly; other local users cannot read either copy. Because the copy is
 # made at every start, token rotation is: new file → restart (the playbook's
 # handler does that).
+{# §doc cloudflared.credential — The token handed over by systemd #}
 LoadCredential=token:{{ cloudflared_token_path }}
 
 # --no-autoupdate: never replace the binary from inside the daemon. Updates
@@ -170,6 +172,7 @@ MemoryDenyWriteExecute=yes
 # setrlimit) calls, which cloudflared never makes. (Go raises its open-file
 # limit with prlimit64, which stays allowed.) Native architecture only (no
 # 32-bit syscall ABI, a frequent source of kernel bugs).
+{# §doc cloudflared.syscalls — Only the system calls a service needs #}
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
 SystemCallErrorNumber=EPERM
