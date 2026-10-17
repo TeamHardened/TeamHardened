@@ -21,6 +21,7 @@ Documentation=file://{{ monitoring_server_bridge_script }}
 After=network.target
 
 [Socket]
+{# §doc mon.bridge-socket — Listening for Alertmanager only #}
 ListenStream={{ monitoring_server_internal_gateway }}:{{ monitoring_alert_bridge_port }}
 # Bind even though the address is not configured yet (Docker creates the
 # bridge interface after this unit may have started at boot).

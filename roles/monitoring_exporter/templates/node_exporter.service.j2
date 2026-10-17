@@ -93,6 +93,7 @@ ExecStart={{ monitoring_exporter_bin_path }} \
 # No Linux capabilities at all, and no way to regain any (setuid binaries,
 # file capabilities). node_exporter reads world-readable /proc and /sys files
 # and listens on an unprivileged port; it needs nothing more.
+{# §doc mexp.sandbox — No root, no capabilities, a read-only system #}
 CapabilityBoundingSet=
 AmbientCapabilities=
 NoNewPrivileges=yes
@@ -148,6 +149,7 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 # node_exporter sees them — even if UFW is disabled, misconfigured, or opened
 # wider by someone else (e.g. the VPN roles trust their whole interface).
 # localhost stays allowed for on-host checks.
+{# §doc mexp.ipfilter — Only the monitoring server, even if UFW changes #}
 IPAddressDeny=any
 {% if monitoring_exporter_local_prometheus | default('') | length > 0 %}
 # This host is a monitoring server: its own Prometheus container scrapes

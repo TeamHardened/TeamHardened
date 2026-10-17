@@ -15,6 +15,7 @@
 # it is skipped (not failed) and causes no "failed unit" alert.
 # =============================================================================
 
+# §doc mexp.smart — S.M.A.R.T. disk health
 - name: Install smartmontools and the S.M.A.R.T. collector
   when: monitoring_smart_enabled | bool
   block:

@@ -24,6 +24,7 @@
 # host stops being a monitoring server or the addresses change.
 # =============================================================================
 
+# §doc mon.firewall — Only Alertmanager reaches the bridge
 - name: Allow the Alertmanager container to reach the alert bridge
   community.general.ufw:
     rule: allow

@@ -19,6 +19,7 @@
 # the mode changes, or monitoring is switched off.
 # =============================================================================
 
+# §doc mexp.firewall — The port open to the monitoring server only
 - name: Allow the exporter port from the monitoring server
   community.general.ufw:
     rule: allow
@@ -64,6 +65,7 @@
 # hosts outside a --limit run keep being scraped, and Tailscale addresses
 # (known only from facts) are remembered between runs. Public data, no
 # secrets. Deleted again by the removal path.
+# §doc mexp.targets — The scrape target recorded
 - name: Record this host's scrape target on the controller
   ansible.builtin.copy:
     content: "{{ monitoring_exporter_target | to_nice_json }}\n"

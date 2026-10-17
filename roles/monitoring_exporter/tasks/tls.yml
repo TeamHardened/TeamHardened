@@ -41,6 +41,7 @@
 # sudo there and leave root-owned files the next run cannot read).
 # run_once: one CA for the whole inventory. The directory itself is created
 # in tasks/main.yml .
+# §doc mexp.ca — The monitoring CA, on the controller
 - name: Write the monitoring CA's OpenSSL configuration on the controller
   ansible.builtin.template:
     src: ca.cnf.j2
@@ -101,6 +102,7 @@
     group: root
     mode: "0700"
 
+# §doc mexp.host-cert — The host's key and certificate
 - name: Generate the host's TLS private key (once, on the host)
   ansible.builtin.command:
     argv: [openssl, genpkey, -algorithm, EC, -pkeyopt, "ec_paramgen_curve:P-256",

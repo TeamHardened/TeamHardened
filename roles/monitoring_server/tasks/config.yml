@@ -14,6 +14,7 @@
 
 # --- Host accounts for the containers -------------------------------------------
 
+# §doc mon.accounts — One host account per container
 - name: Create a host group for each monitoring container
   ansible.builtin.group:
     name: "{{ item }}"
@@ -111,6 +112,7 @@
 #   bridge_token — bearer token Alertmanager presents to the alert bridge.
 # `creates:` makes generation one-time; delete a file and re-run to rotate.
 # 32 random bytes as hex: no characters that need quoting in a URL or YAML.
+# §doc mon.secrets — Generated passwords and tokens
 - name: Generate the stack's internal secrets (once)
   ansible.builtin.shell: |
     set -eu
@@ -267,6 +269,7 @@
 
 # --- Configuration (each file validated before it goes live) --------------------------
 
+# §doc mon.validated — Every file checked before it is used
 - name: Write the Prometheus configuration
   ansible.builtin.template:
     src: prometheus.yml.j2

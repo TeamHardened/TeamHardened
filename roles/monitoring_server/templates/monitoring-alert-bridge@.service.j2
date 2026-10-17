@@ -15,6 +15,7 @@ Description=Alert bridge request (Alertmanager → email + syslog)
 # not pile up in `systemctl list-units`.
 CollectMode=inactive-or-failed
 
+{# §doc mon.bridge-sandbox — The bridge's sandbox #}
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 -I {{ monitoring_server_bridge_script }} \

@@ -6,6 +6,7 @@
 # Root-owned and world-readable: it holds no secrets (they are files mounted
 # into the containers), but nobody except root may change what runs.
 # Validated by `docker compose config` before it replaces the live file.
+# §doc mon.stack — The stack under systemd, healthy or failed
 - name: Write the monitoring stack's compose file
   ansible.builtin.template:
     src: compose.yml.j2

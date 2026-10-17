@@ -1,4 +1,5 @@
 ---
+# §doc mon.overview — What the role sets up
 # =============================================================================
 # Role: monitoring_server — Prometheus, Alertmanager and Grafana on the host(s)
 # in the [monitoring_server] inventory group, plus the alert bridge
@@ -70,6 +71,7 @@
 # self-skip: end_host ends the WHOLE play for the host, silently skipping
 # every later role and post_tasks. CI rejects it (ci/check-no-end-host.sh).
 # -----------------------------------------------------------------------------
+# §doc mon.disable — Removal, data kept
 - name: Remove the monitoring stack (not an active monitoring server)
   ansible.builtin.include_tasks: remove.yml
   when: not (monitoring_server_active | bool)

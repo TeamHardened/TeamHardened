@@ -48,6 +48,7 @@
 
 # --- Textfile collector directory --------------------------------------------
 
+# §doc mexp.textfile — The textfile collector, written by root only
 - name: Create the textfile collector directory (root-owned, read-only for the exporter)
   ansible.builtin.file:
     path: "{{ item }}"
@@ -106,6 +107,7 @@
 # instead of being readable by the service user. Every setting is explained
 # in templates/node_exporter.service.j2 ; the measured
 # `systemd-analyze security` exposure is in the README.
+# §doc mexp.unit — A role-owned unit replaces the package's
 - name: Install the role-owned, sandboxed node_exporter systemd unit
   ansible.builtin.template:
     src: node_exporter.service.j2

@@ -22,6 +22,7 @@
 #   monitoring-alert-mail.path/.service sends the queued mail jobs
 # =============================================================================
 
+# §doc mon.bridge — The alert bridge
 - name: Create the alert bridge group
   ansible.builtin.group:
     name: "{{ monitoring_server_bridge_user }}"

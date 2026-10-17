@@ -1,4 +1,5 @@
 ---
+# §doc mexp.overview — What the role sets up
 # =============================================================================
 # Role: monitoring_exporter — Prometheus node_exporter on every managed host
 #

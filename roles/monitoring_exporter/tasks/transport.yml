@@ -19,6 +19,7 @@
 # (advanced.yml) overrides the derivation for NAT setups.
 # =============================================================================
 
+# §doc mexp.transport — VPN or TLS, and who may scrape
 - name: Determine the exporter transport mode
   ansible.builtin.set_fact:
     monitoring_exporter_mode: >-

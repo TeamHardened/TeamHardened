@@ -19,6 +19,7 @@
 # On a host that never had the exporter every task is a no-op.
 # =============================================================================
 
+# §doc mexp.disable — Turning it off
 - name: Stop and disable node_exporter and the S.M.A.R.T. timer
   ansible.builtin.systemd:
     name: "{{ item }}"

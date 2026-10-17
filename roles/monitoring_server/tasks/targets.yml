@@ -39,6 +39,7 @@
          else (playbook_dir ~ '/' ~ monitoring_pki_dir) }}
 
 # The fileglob and file lookups read the CONTROLLER's files.
+# §doc mon.targets — The scrape targets, from the exporters' records
 - name: Read the scrape-target records on the controller
   ansible.builtin.set_fact:
     _monitoring_server_records: >-

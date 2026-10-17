@@ -16,6 +16,7 @@ global:
   # this long (Prometheus normally sends an explicit "resolved").
   resolve_timeout: 5m
 
+{# §doc mon.routing — Every alert to the bridge #}
 route:
   receiver: alert-bridge
   # One notification per alert name and host: "HostDiskSpaceLow on web01".

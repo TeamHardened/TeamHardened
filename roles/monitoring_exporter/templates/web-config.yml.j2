@@ -7,6 +7,7 @@
 # tls.crt and tls.key, so the relative file names below resolve inside the
 # service's credentials directory and the exporter's user never reads /etc.
 
+{# §doc mexp.web-config — TLS and the scrape password #}
 tls_server_config:
   cert_file: tls.crt
   key_file: tls.key

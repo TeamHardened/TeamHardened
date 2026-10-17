@@ -3,6 +3,7 @@
 # Local changes are overwritten on the next playbook run; change the
 # monitoring_* settings in group_vars/all/advanced.yml instead.
 #
+{# §doc mon.hardening — The containers' hardening #}
 # Hardening applied to ALL THREE containers, and why:
 #   image "<tag>@sha256:..."   exact release, pinned to the digest approved in
 #                              ci/image-digests.lock — a republished tag
@@ -157,6 +158,7 @@ services:
       # tunnel, so cross-site embedding is never legitimate.
       GF_SECURITY_COOKIE_SAMESITE: strict
       GF_SECURITY_DISABLE_GRAVATAR: "true"
+{# §doc mon.grafana — Grafana: no phoning home, no plugins #}
       # No phoning home: usage reporting, update checks, news feed,
       # feedback links, external snapshot sharing, plugin key downloads.
       GF_ANALYTICS_REPORTING_ENABLED: "false"
@@ -223,6 +225,7 @@ volumes:
     external: true
     name: {{ monitoring_server_volumes.grafana }}
 
+{# §doc mon.networks — An internal network with no route out #}
 networks:
   internal:
     name: monitoring-internal
