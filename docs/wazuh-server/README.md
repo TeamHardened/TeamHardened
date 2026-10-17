@@ -244,7 +244,7 @@ Adjust the ISM policy retention period based on your available disk. Compliance 
 
 Wazuh releases Manager, Indexer, and Dashboard as matching versions — all three must run the same version. Agents must never be **newer** than the manager: Wazuh only guarantees compatibility when the manager is the same version or newer than its agents, so the server is always upgraded first and the agents last.
 
-1. Update `WAZUH_VERSION` in `.env` (and `WAZUH_CERTS_GENERATOR_VERSION` if the new release pairs with a different generator — check the matching tag of [wazuh-docker 🡽](https://github.com/wazuh/wazuh-docker))
+1. Pick a release at least 7 days old, and in `docker-compose.yml` set the indexer, manager and dashboard images to its version and digest (`docker buildx imagetools inspect wazuh/wazuh-manager:<version>` prints the digest; the images are pinned by digest because a tag can be republished with other content). If the release pairs with a different certificate generator (see the matching tag of [wazuh-docker 🡽](https://github.com/wazuh/wazuh-docker)), update `generate-certs.yml` the same way
 2. `docker compose pull`
 3. `docker compose up -d`
 4. Set `wazuh_agent_version` in `group_vars/all/advanced.yml` to the same version, then run `ansible-playbook playbook.yml --tags wazuh_agent --ask-vault-pass` . The playbook pins and holds the agent at exactly this version, so it never auto-updates past the manager; the weekly vendor-package check emails you when a newer agent exists, as a reminder to upgrade the server first.

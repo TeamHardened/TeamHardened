@@ -33,6 +33,13 @@
 #   ssh -L 8443:localhost:443 admin@wazuh-server
 #   open https://localhost:8443
 #   (accept the self-signed certificate warning on first visit)
+#
+# Images are pinned by tag AND digest: a tag can be republished with other
+# content (as happened to Trivy's images in March 2026), a digest cannot.
+# The indexer, manager and dashboard must run the same Wazuh version, so
+# upgrade all three together (README.md, "Upgrading"): pick a release at
+# least 7 days old, then read each digest with
+#   docker buildx imagetools inspect wazuh/wazuh-manager:<version>
 
 services:
 
@@ -47,7 +54,7 @@ services:
   # recommended for production use with more than a few agents.
   # ---------------------------------------------------------------------------
   wazuh.indexer:
-    image: wazuh/wazuh-indexer:${WAZUH_VERSION}
+    image: wazuh/wazuh-indexer:4.14.8@sha256:6a9c1e3827da627a70859213b3e9cfe43193a492e358953de332b94de33b07de
     container_name: wazuh-indexer
     hostname: wazuh.indexer
     restart: unless-stopped
@@ -102,7 +109,7 @@ services:
   #   55000/tcp — Wazuh REST API
   # ---------------------------------------------------------------------------
   wazuh.manager:
-    image: wazuh/wazuh-manager:${WAZUH_VERSION}
+    image: wazuh/wazuh-manager:4.14.8@sha256:412f665c77af5497780d29d0d9f069d7a169c5eca45e9a3a47a587d9cfc99b55
     container_name: wazuh-manager
     hostname: wazuh.manager
     restart: unless-stopped
@@ -159,7 +166,7 @@ services:
   # Default login: admin / value of INDEXER_PASSWORD from .env
   # ---------------------------------------------------------------------------
   wazuh.dashboard:
-    image: wazuh/wazuh-dashboard:${WAZUH_VERSION}
+    image: wazuh/wazuh-dashboard:4.14.8@sha256:dd338d22355e8f0cdf8cc97d5b928539d56061b83c3274a79059e60ad5b8ac14
     container_name: wazuh-dashboard
     hostname: wazuh.dashboard
     restart: unless-stopped

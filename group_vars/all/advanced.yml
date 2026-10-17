@@ -1317,7 +1317,7 @@ wazuh_manager_port: 1514
 wazuh_manager_enrollment_port: 1515
 
 # Exact wazuh-agent version to install. MUST EQUAL your Wazuh manager's version
-# (docs/wazuh-server/.env.example → WAZUH_VERSION). Unlike the other vendor
+# (the image tags in docs/wazuh-server/docker-compose.yml). Unlike the other vendor
 # packages, the agent is ALWAYS pinned, whatever vendor_packages_update_policy
 # says: Wazuh only supports agents that are the same version as, or older
 # than, the manager — an agent that auto-upgraded past the manager can stop

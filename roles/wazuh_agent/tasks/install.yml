@@ -222,7 +222,7 @@
     fail_msg: >-
       wazuh_agent_version must be set (quoted) in group_vars/all/advanced.yml
       to the exact version of your Wazuh manager, e.g. "4.14.8" — see
-      docs/wazuh-server/.env.example (WAZUH_VERSION).
+      the images in docs/wazuh-server/docker-compose.yml .
 
 - name: Install Wazuh agent package
   ansible.builtin.import_role:

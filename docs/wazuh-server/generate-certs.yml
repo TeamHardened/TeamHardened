@@ -20,7 +20,10 @@
 
 services:
   certs-generator:
-    image: wazuh/wazuh-certs-generator:${WAZUH_CERTS_GENERATOR_VERSION}
+    # Pinned by tag and digest, like the stack's images. The generator is
+    # versioned on its own (0.0.x): use the version Wazuh's wazuh-docker
+    # repository pairs with your Wazuh release (0.0.4 for 4.14.x).
+    image: wazuh/wazuh-certs-generator:0.0.4@sha256:369b4d58509aab074b188596870c81584f7120e653d9ef83c591f0f785dcf325
     volumes:
       - ./config/certs.yml:/config/certs.yml:ro
       - ./config/certs:/certificates
