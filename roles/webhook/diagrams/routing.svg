@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 320" width="840" role="img" aria-labelledby="title desc">
+  <title id="title">From log lines to chat messages</title>
+  <desc id="desc">What is logged on the server: auditd account changes and commands run as root, fail2ban bans, alerts raised with host-alert (scan findings, CVEs, updates, CrowdSec bans), Suricata and Falco detections, blocked outgoing traffic and monitoring alerts. Everything else is never sent. syslog-ng, through its 90-webhook.conf drop-in, applies per-source filters (host-alert lines count only from root and trusted UIDs), gives each kind a severity, groups bursts (bans per jail, blocks, IDS alerts, and commands run as root as a first alert plus a digest), and sends each target the alerts at its alert_level and above: for example a security channel receiving everything and a pager receiving only critical alerts. Delivery is an HTTPS POST with the certificate verified; the URL is a secret kept in Vault. Email is separate and unaffected: chat is a faster second channel, not a replacement.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="839" height="319" rx="12"/>
+  <!-- sources -->
+  <rect class="neutral" x="20" y="20" width="220" height="250" rx="8"/>
+  <text class="ink title" x="30" y="41">What is logged</text>
+  <text class="muted small" x="30" y="63">auditd: account changes,</text>
+  <text class="muted small" x="30" y="78">commands run as root</text>
+  <text class="muted small" x="30" y="100">fail2ban bans</text>
+  <text class="muted small" x="30" y="122">host-alert: scans, CVEs,</text>
+  <text class="muted small" x="30" y="137">updates, CrowdSec bans</text>
+  <text class="muted small" x="30" y="159">Suricata, Falco</text>
+  <text class="muted small" x="30" y="181">blocked outgoing traffic</text>
+  <text class="muted small" x="30" y="203">monitoring alerts</text>
+  <text class="muted small" x="30" y="232">everything else: never sent</text>
+  <!-- syslog-ng -->
+  <rect class="control" x="300" y="40" width="250" height="210" rx="8"/>
+  <text class="t-control title" x="310" y="61">syslog-ng (90-webhook.conf)</text>
+  <text class="muted small" x="310" y="83">1. per-source filters; host-alert</text>
+  <text class="muted small" x="310" y="98">lines only from root and trusted UIDs</text>
+  <text class="muted small" x="310" y="120">2. a severity for each kind</text>
+  <text class="muted small" x="310" y="142">3. bursts grouped: bans per jail,</text>
+  <text class="muted small" x="310" y="157">blocks, IDS alerts; root commands</text>
+  <text class="muted small" x="310" y="172">as first alert plus digest</text>
+  <text class="muted small" x="310" y="194">4. each target: its alert_level</text>
+  <text class="muted small" x="310" y="209">and above</text>
+  <path class="line" d="M242 145 H298" marker-end="url(#arrow)"/>
+  <!-- targets -->
+  <rect class="alert" x="610" y="40" width="210" height="62" rx="8"/>
+  <text class="t-alert title" x="620" y="61">#security (all)</text>
+  <text class="muted small" x="620" y="79">Slack, Mattermost, ...</text>
+  <rect class="alert" x="610" y="120" width="210" height="62" rx="8"/>
+  <text class="t-alert title" x="620" y="141">pager (critical)</text>
+  <text class="muted small" x="620" y="159">Discord, generic JSON, ...</text>
+  <path class="line" d="M552 100 H580 V71 H608" marker-end="url(#arrow)"/>
+  <path class="line" d="M552 150 H608" marker-end="url(#arrow)"/>
+  <text class="muted small" x="610" y="214">HTTPS POST, certificate verified;</text>
+  <text class="muted small" x="610" y="229">the URL is a secret (Vault)</text>
+  <text class="muted small" x="20" y="300">Email is separate and unaffected: chat is a faster second channel, not a replacement.</text>
+</svg>

@@ -1,122 +1,208 @@
 # Role: webhook
 
-Configures the system's **syslog-ng** (installed by the [logging role](../logging/README.md)) to forward security alerts to HTTP webhook endpoints (Slack, Discord, Mattermost, or generic HTTP POST).
+![Layer: response](../../docs/diagrams/layer-response.svg)
 
-syslog-ng's `http()` destination driver POSTs log messages directly from within the `syslogd` process — no external helper script or agent is required. The role consumes auditd events (delivered via the `audisp-syslog` plugin on the `local6.*` syslog facility), fail2ban's ban log and alerts from other security tools, then delivers JSON payloads to one or more configured webhook URLs.
+## In one sentence
 
-## What this role does
+The server posts its security alerts to team chat (Slack, Discord, Mattermost or any HTTPS receiver) as they happen, next to the email, so someone notices within minutes.
 
-1. Installs syslog-ng's HTTP destination module, which every supported distribution packages separately from syslog-ng: `syslog-ng-mod-http` on Debian/Ubuntu, `syslog-ng-http` on Rocky/AlmaLinux 10 (EPEL) and openSUSE Leap 16.
+**Assumes:** [logging](../logging/README.md), whose syslog-ng does the posting. **Builds on:** every role that raises alerts: [auditd](../auditd/README.md), [ids](../ids/README.md), [crowdsec](../crowdsec/README.md), [falco](../falco/README.md), the scans and the base role's `host-alert`. Off by default (`webhook_enabled`).
 
-2. Deploys a syslog-ng configuration (`/etc/syslog-ng/conf.d/90-webhook.conf`) that:
-   - Reads auditd events from the system log (facility `local6`, program `audispd`, written by the auditd role's `audisp-syslog` plugin) and forwards account and security-configuration changes (audit keys `identity`, `sudoers`, `pam`, `sshd-config`, `kernel-module`, `useradd`/`userdel`/`usermod`) at once
-   - Reports commands admins run as root (audit key `privileged-commands`) as one immediate alert plus one digest per burst — see [Privileged commands: first alert, then a digest](#privileged-commands-first-alert-then-a-digest)
-   - Reads fail2ban bans from `/var/log/fail2ban.log` (source `s_fail2ban`, defined by the [logging role](../logging/README.md)): `pam-generic` bans are sent at once, bans from every other jail (`sshd`, `sshd-ddos`, …) are combined into one notification per jail and grouping window
-   - Forwards scan findings, CVE alerts, vendor package updates, failed IDS rule updates and CrowdSec ban digests (the alerts those scripts raise with `host-alert`, as the alert's subject; only alerts from root and trusted accounts count, so a local user cannot post a fake one), and Falco alerts
-   - Forwards monitoring alerts from the [monitoring_server](../monitoring_server/README.md#alert-bridge) role's alert bridge (program `monitoring-alert`, one line per alert, `[FIRING]` / `[RESOLVED]`), at the severity mapped from the alert's `severity` label; Alertmanager already groups and rate-limits them
-   - Counts Suricata network IDS alerts (facility `local5`, program `suricata`, priority 1–`suricata_email_max_priority`) into one notification per grouping window (or per 100 alerts), and forwards failed Suricata rule updates (`suricata-rules-update`, `daemon.err`)
-   - Counts UFW egress blocks into one notification per grouping window
-   - Sends each target only the events at or above its `alert_level` — see [Severity threshold per target](#severity-threshold-per-target)
-   - POSTs the result to each URL in `webhook_targets` with a JSON body
-   - Only those per-source filters decide what is sent, so routine log traffic never reaches a webhook
+## Concepts
 
-3. On **SELinux hosts** (Rocky/AlmaLinux 10, openSUSE Leap 16), checks the webhook URLs against what SELinux lets syslog-ng connect to (see [SELinux](#selinux-rockyalmalinux-10-and-opensuse-leap-16) below) and removes a redundant custom policy module installed by older versions of this role.
+### Chosen alerts, not the log
 
-## Variables
+![From log lines to chat messages](diagrams/routing.svg)
 
-All variables are set under `group_vars/all/` (`webhook_enabled` and `webhook_targets` in `features.yml`, the tuning options in `advanced.yml`). This role reads them from there; no defaults are defined in `defaults/` or `vars/`.
+A server logs thousands of lines an hour; a chat channel that showed them all would be muted within a day. So only alerts chosen source by source are posted: account and security-configuration changes, bans, scan findings, intrusion and runtime detections, blocked outgoing traffic, monitoring alerts. Everything else stays in the logs. Email is separate: chat is a faster second channel, not a replacement.
 
-| Variable | Type | Description |
-|---|---|---|
-| `webhook_enabled` | bool | Set `true` to activate this role. When `false`, the role is a no-op (main.yml skips all tasks). |
-| `webhook_targets` | list of dicts | One entry per webhook endpoint (see the fields below). Empty (`[]`) delivers nothing. |
-| `webhook_timeout_seconds` | int | Per-attempt HTTP POST timeout (`advanced.yml`). Default: `10`. |
-| `webhook_grouping_window_seconds` | int | Quiet period that closes a group of high-volume events (fail2ban bans per jail, UFW egress blocks, Suricata alerts, an admin's privileged commands): the group is sent as one notification once no new event has arrived for this many seconds (`advanced.yml`). Default: `120`. |
+### Bursts become one message
 
-Each `webhook_targets` entry:
+Attacks and admin work come in bursts: a bot gets banned in fifty jails at once, `sudo apt upgrade` runs hundreds of programs as root. Bursts are grouped: one message per jail, per kind of block or per admin, sent once nothing new has arrived for the **grouping window** (2 minutes). For commands run as root, the first one is posted at once, because someone starting to work as root is the moment worth knowing, and the rest of the burst follows as one digest.
 
-| Field | Required | Description |
-|---|---|---|
-| `name` | yes | Label for the target. Shown in the generated config and used in syslog-ng's `persist-name()`, so keep it unique and stable. |
-| `url` | yes | The HTTPS webhook URL. Reference a vault variable (`"{{ vault_webhook_url_slack }}"`), because the URL usually contains the access token. |
-| `type` | yes | Payload format: `slack` or `mattermost` (`{"text": ...}`), `discord` (`{"content": ...}`), or `generic` (flat JSON with hostname, program, facility, level, message and timestamp). |
-| `alert_level` | no | Lowest severity this target receives: `critical`, `error`, `warning`, `notice`, `info` or `all` (default: `all`, every alert). See [Severity threshold per target](#severity-threshold-per-target). Any other value stops the run with an explanation. |
+### A channel per level
 
-```yaml
-webhook_targets:
-  - name: "Slack #security-alerts"      # everything, including admin sudo activity
-    url: "{{ vault_webhook_url_slack }}"
-    type: slack
-  - name: "Pager channel"               # only what needs attention now
-    url: "{{ vault_webhook_url_discord }}"
-    type: discord
-    alert_level: critical
-```
+Every alert carries a severity. Each target receives the alerts at its **`alert_level`** or above: a team channel can see everything, a pager only what is critical.
 
-What reaches a webhook at all is decided by the per-source filters in `templates/syslog-ng-webhook-confd.conf.j2` (auditd keys, scan findings, fail2ban, CrowdSec, Falco, monitoring alerts, Suricata, UFW egress blocks); `alert_level` then narrows it per target.
+### Only genuine alerts
 
-## Severity threshold per target
+An alert in chat is believed, so a fake one is an attack in itself. Alerts raised with `host-alert` are posted only when root or a trusted service sent them: journald records the sender's UID from the kernel, so a local user's `logger` cannot post one.
 
-Every alert carries a syslog severity. A target with `alert_level` receives the alerts at that severity **or higher**; without it (or with `all`) it receives every alert, as before this option existed.
+## How this project hardens it
 
-| `alert_level` | Receives syslog severities | In practice |
-|---|---|---|
-| `critical` | crit, alert, emerg | Scan findings (rootkit/malware scan, CVE scan), Falco alerts at `critical` and above, critical monitoring alerts (host down, disk full, failing disk, ...) |
-| `error` | err and above | … plus failed Suricata rule updates, alert emails the monitoring alert bridge could not send |
-| `warning` | warning and above | … plus auditd account/configuration changes, `pam-generic` bans, UFW egress blocks, Suricata alerts, CrowdSec digests, Falco warnings, monitoring warnings |
-| `notice` | notice and above | … plus privileged-commands alerts and digests, sshd/sshd-ddos ban summaries |
-| `info` / `all` (default) | everything | Everything above |
+### Security threats addressed
 
-Several sources log every event at one fixed level (the auditd plugin always logs `info`), so the webhook configuration sets the severity of each kind of alert as listed in the table; scan scripts, Falco, CrowdSec and the monitoring alert bridge keep the level they logged. `type: generic` targets receive it as the `level` field.
+| Threat | Mitigation in the code |
+|---|---|
+| An alert noticed hours later | posted at once: [account and security-configuration changes](templates/syslog-ng-webhook-confd.conf.j2#L210 "§doc webhook.auditd"), [bans](templates/syslog-ng-webhook-confd.conf.j2#L242 "§doc webhook.fail2ban"), [host-alert alerts](templates/syslog-ng-webhook-confd.conf.j2#L252 "§doc webhook.host-alert"), [Suricata](templates/syslog-ng-webhook-confd.conf.j2#L299 "§doc webhook.suricata"), [Falco](templates/syslog-ng-webhook-confd.conf.j2#L330 "§doc webhook.falco"), [blocked egress](templates/syslog-ng-webhook-confd.conf.j2#L284 "§doc webhook.egress"), [monitoring](templates/syslog-ng-webhook-confd.conf.j2#L312 "§doc webhook.monitoring") |
+| A channel flooded until nobody reads it | [bursts grouped](templates/syslog-ng-webhook-confd.conf.j2#L65 "§doc webhook.grouping"), [root commands as one alert and a digest](templates/syslog-ng-webhook-confd.conf.j2#L136 "§doc webhook.privileged"), [a level per target](templates/syslog-ng-webhook-confd.conf.j2#L381 "§doc webhook.routing") |
+| A fake alert posted by a local user | [host-alert alerts only from root and trusted UIDs](templates/syslog-ng-webhook-confd.conf.j2#L252 "§doc webhook.host-alert") |
+| A webhook URL (a credential) read on the server | [the drop-in is root-only](tasks/main.yml#L113 "§doc webhook.dropin"); the URL lives in Vault |
+| Posts that continue after webhooks are turned off | [the drop-in deleted](tasks/main.yml#L31 "§doc webhook.disable") |
+| A configuration error that silences all logging | [syslog-ng's whole configuration checked](tasks/main.yml#L129 "§doc webhook.check") before it is reloaded |
+| A typo in `alert_level` sending everything or nothing | [the run stops](tasks/main.yml#L57 "§doc webhook.validate") |
 
-A common split: one channel with the default `all`, where the team sees everything including routine admin activity, and a second, louder channel (or a pager) with `warning` or `critical`.
+### Security measures in detail
 
-## Privileged commands: first alert, then a digest
+<details id="webhook-alerts-to-slack-discord-or-mattermost">
+<summary><strong>What is posted</strong></summary>
 
-The auditd role records every program an admin runs as root (`sudo …`, and setuid-root programs such as `passwd`) under the audit key `privileged-commands`. Forwarding each one would bury the channel: a single `sudo apt upgrade` runs hundreds of programs, a playbook run thousands. Per admin (audit UID) and host, the webhook therefore sends:
+> **Per-source filters in `/etc/syslog-ng/conf.d/90-webhook.conf` decide what reaches a webhook; nothing else does.**
+>
+> - auditd's account and security-configuration changes (audit keys `identity`, `sudoers`, `pam`, `sshd-config`, `kernel-module`, `useradd`/`userdel`/`usermod`), at once;
+> - commands admins run as root (`privileged-commands`), as described below;
+> - fail2ban bans: `pam-generic` at once, the other jails one message per jail and window;
+> - alerts raised with `host-alert`: scan findings, CVE alerts, vendor package updates, failed IDS rule updates and CrowdSec ban digests, posted as the alert's subject (the report stays on the server);
+> - Suricata alerts (counted per window) and Falco detections;
+> - blocked outgoing connections (counted per window);
+> - monitoring alerts from the [alert bridge](../monitoring_server/README.md#alert-bridge), `[FIRING]` and `[RESOLVED]`.
+>
+> **In the code:** [auditd](templates/syslog-ng-webhook-confd.conf.j2#L210 "§doc webhook.auditd") · [fail2ban](templates/syslog-ng-webhook-confd.conf.j2#L242 "§doc webhook.fail2ban") · [host-alert](templates/syslog-ng-webhook-confd.conf.j2#L252 "§doc webhook.host-alert") · [egress](templates/syslog-ng-webhook-confd.conf.j2#L284 "§doc webhook.egress") · [Suricata](templates/syslog-ng-webhook-confd.conf.j2#L299 "§doc webhook.suricata") · [monitoring](templates/syslog-ng-webhook-confd.conf.j2#L312 "§doc webhook.monitoring") · [Falco](templates/syslog-ng-webhook-confd.conf.j2#L330 "§doc webhook.falco")
 
-1. **The first command at once** — someone just started working as root, which is the moment worth knowing about:
-   `Privileged command: alice (auid 1000) ran /usr/bin/apt as root (tty pts0). Further commands by this admin are summarised in one digest after 120s without a new one. …`
-2. **One digest for the rest of the burst**, posted once the admin has run nothing as root for `webhook_grouping_window_seconds`: how many commands, how many different programs, and up to 15 programs with their counts:
-   `Privileged commands digest: alice (auid 1000) ran 5 command(s) as root in this burst, including the one already alerted. 4 program(s): /usr/bin/apt x1, /usr/bin/dpkg x2, /usr/bin/systemctl x1, my tool x1. Details: ausearch -k privileged-commands -ua 1000 -i`
+</details>
 
-A burst of a single command sends no digest. After a quiet period the next command is a "first" again. Both messages have severity `notice`, so a target with `alert_level: warning` or higher does not receive them. The full record (arguments, working directory, parent process) stays in the audit log; the `ausearch` command in each message shows it.
+<details id="privileged-commands-first-alert-then-a-digest">
+<summary><strong>Commands run as root: first alert, then a digest</strong></summary>
 
-How it is built: a small syslog-ng pattern database (`templates/webhook-privileged-commands.pdb.j2`, deployed to `/etc/syslog-ng/webhook-privileged-commands.pdb`) emits the first alert when an admin's context opens, and two `grouping-by()` parsers count the burst per program and then per admin. The name shown is the executable path, or the command name when auditd hex-encoded the path (it contains a space or other special character); `linux-audit-parser` decodes those fields.
+> **Per admin and host: the first command at once, then one digest for the rest of the burst.**
+>
+> `Privileged command: alice (auid 1000) ran /usr/bin/apt as root (tty pts0). ...`, then, once the admin has run nothing as root for the grouping window: `Privileged commands digest: alice (auid 1000) ran 5 command(s) as root in this burst ... 4 program(s): /usr/bin/apt x1, /usr/bin/dpkg x2, ... Details: ausearch -k privileged-commands -ua 1000 -i`. A burst of one command sends no digest. Both have severity `notice`. The full record (arguments, working directory) stays in the audit log.
+>
+> **In the code:** [the first alert and the digest](templates/syslog-ng-webhook-confd.conf.j2#L136 "§doc webhook.privileged"), with a small pattern database (`templates/webhook-privileged-commands.pdb.j2`).
 
-## SELinux (Rocky/AlmaLinux 10 and openSUSE Leap 16)
+</details>
 
-syslog-ng runs confined in the `syslogd_t` SELinux domain, and SELinux decides which TCP ports that domain may connect to. The stock targeted policy on both supported SELinux distributions already contains the rule the `http()` destination needs, unconditionally (no boolean to switch on):
+<details id="severity-threshold-per-target">
+<summary><strong>A severity threshold per target</strong></summary>
 
-```
-$ sesearch -A -s syslogd_t -t http_port_t -c tcp_socket -p name_connect
-allow syslogd_t http_port_t:tcp_socket name_connect;
-$ semanage port -l | grep '^http_port_t *tcp'
-http_port_t    tcp    80, 81, 443, 488, 8008, 8009, 8443, 9000
-```
+> **Each target receives the alerts at its `alert_level` or above.**
+>
+> | `alert_level` | Receives | In practice |
+> |---|---|---|
+> | `critical` | crit and above | scan findings, critical Falco and monitoring alerts |
+> | `error` | err and above | … plus failed Suricata rule updates, alert emails the monitoring bridge could not send |
+> | `warning` | warning and above | … plus account and configuration changes, `pam-generic` bans, blocked egress, Suricata, CrowdSec digests, Falco warnings, monitoring warnings |
+> | `notice` | notice and above | … plus commands run as root, sshd ban summaries |
+> | `info` / `all` (default) | everything | |
+>
+> Sources that log at one fixed level (auditd always logs `info`) get a severity per kind of alert; `host-alert`, Falco and the monitoring bridge keep the level they logged. Any other value stops the run with the allowed ones.
+>
+> **Configurable:** `alert_level` per target. **In the code:** [the severities](templates/syslog-ng-webhook-confd.conf.j2#L52 "§doc webhook.severity"), [the routing](templates/syslog-ng-webhook-confd.conf.j2#L381 "§doc webhook.routing"), [the check](tasks/main.yml#L57 "§doc webhook.validate").
 
-(Checked 2026-10-05 on Rocky 10 with `selinux-policy-targeted` 42.1.18 and on Leap 16.0 with `selinux-policy-targeted` 20250627. `sesearch` comes from the `setools-console` package, `semanage` from `policycoreutils-python-utils`.)
+</details>
 
-So webhooks on port 443 (every SaaS endpoint, and any self-hosted one behind a normal reverse proxy) work with no policy change. The role deliberately does **not**:
+<details id="grouping">
+<summary><strong>Bursts grouped</strong></summary>
 
-- relabel port 443 — it belongs to `http_port_t`, so `semanage port -a` fails with "already defined", and moving it to another type would break web servers on the host;
-- load a custom module — older versions compiled `syslog-ng-http.pp`, which granted exactly the rule above. The role now removes it (`semodule -r syslog-ng-http`) so there is no local policy to audit.
+> **High-volume events become one message once nothing new has arrived for `webhook_grouping_window_seconds` (120).**
+>
+> fail2ban bans per jail (up to 20 addresses listed), blocked outgoing traffic, Suricata alerts (also sent every 100 alerts) and each admin's root commands. That also keeps Slack and Discord from rate-limiting the server during a bot surge.
+>
+> **Configurable:** `webhook_grouping_window_seconds`. **In the code:** [the grouping](templates/syslog-ng-webhook-confd.conf.j2#L65 "§doc webhook.grouping").
 
-**Self-hosted endpoints on other ports.** A webhook URL with an explicit port outside the list above (for example ntfy on `:8080`, which is `http_cache_port_t`) is denied by SELinux: syslog-ng logs a connection error and the denial appears in `ausearch -m avc -c syslog-ng`. The role prints a warning for such URLs instead of relabelling the port, because changing a port's type is a policy decision that can affect other services. Either publish the endpoint on 443 (preferred) or, if `semanage port -l | grep -w <port>` shows the port is unlabelled, allow it with `semanage port -a -t http_port_t -p tcp <port>`.
+</details>
 
-For background, see the [RHEL 10 Using SELinux guide 🡽](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/html/using_selinux/index).
+<details id="delivery">
+<summary><strong>Delivery to each target</strong></summary>
 
-## Security notes
+> **One HTTPS destination per target, in the target's format, with the server's certificate verified.**
+>
+> `slack` and `mattermost` post `{"text": ...}`, `discord` `{"content": ...}`, `generic` a flat JSON object with host, program, facility, level, message and time. Every message starts with the server's name. The drop-in is root-only (0640) because the URLs are credentials; syslog-ng's whole configuration is checked before the reload, so a mistake cannot silence logging.
+>
+> **Configurable:** `webhook_targets`, `webhook_timeout_seconds`. **In the code:** [the destinations](templates/syslog-ng-webhook-confd.conf.j2#L340 "§doc webhook.destinations"), [the drop-in](tasks/main.yml#L113 "§doc webhook.dropin"), [the check](tasks/main.yml#L129 "§doc webhook.check").
 
-- Webhook URLs often contain authentication tokens (Slack, Discord). Store them in `vault/secrets.yml` and reference them via `{{ vault_webhook_url_slack }}` rather than embedding them plaintext in `group_vars/all/features.yml` .
-- syslog-ng validates the remote server's TLS certificate by default. Do not disable certificate verification (`tls(peer-verify(no))`) in the syslog-ng configuration templates.
-- Alerts tell the chat service which admin accounts exist, which programs they run as root, and which addresses were banned. With a SaaS chat (Slack, Discord) that information leaves your infrastructure; a self-hosted Mattermost or a `generic` receiver keeps it in-house, and `alert_level: warning` leaves out the per-admin command digests.
-- The per-source filters and the grouping window keep audit noise and bot surges from flooding webhook channels or hitting Slack/Discord API rate limits. Widening a filter (for example forwarding every `daemon.warn` message) on a busy server can trigger those rate limits.
+</details>
 
-## Security measures in detail
+<details id="disable">
+<summary><strong>Turning it off stops the posts</strong></summary>
 
-### Webhook alerts to Slack, Discord, or Mattermost
+> **With `webhook_enabled: false` the drop-in and its pattern database are deleted and syslog-ng reloads without them.**
+>
+> The role runs on every host for that reason: skipped, it left syslog-ng posting with the stored URLs.
+>
+> **In the code:** [the removal](tasks/main.yml#L31 "§doc webhook.disable").
 
-**Delivers real-time security event notifications to team chat alongside email.**
+</details>
 
-Email is reliable but often slow to notice. Webhook alerts to a dedicated `#security-alerts` channel provide near-instant visibility into critical events — fail2ban bans, CrowdSec detections, Falco runtime alerts, Suricata IDS alerts, account and security-configuration changes, admins acting as root, and CVE scan findings. Alert grouping batches rapid-fire events (such as a bot surge triggering dozens of bans in seconds, or an admin's `sudo apt upgrade`) into one message per quiet period of `webhook_grouping_window_seconds` (2 minutes by default) to prevent notification fatigue, and `alert_level` keeps routine notices out of channels meant for urgent alerts only.
+<details id="selinux-rockyalmalinux-10-and-opensuse-leap-16">
+<summary><strong>SELinux (RHEL and openSUSE)</strong></summary>
+
+> **syslog-ng may connect to the `http_port_t` ports (80, 81, 443, 488, 8008, 8009, 8443, 9000), so webhooks on 443 need no policy change.**
+>
+> The stock policy already allows it (`allow syslogd_t http_port_t:tcp_socket name_connect`), so the role loads no module (and removes the one older versions installed). A URL on another port (ntfy on 8080, say) would be denied; the role warns about it rather than relabel a port, which is a policy decision: `semanage port -a -t http_port_t -p tcp <port>`, or serve the endpoint on 443.
+>
+> **In the code:** [the check](tasks/selinux.yml#L73 "§doc webhook.selinux").
+
+</details>
+
+## On your runtime
+
+The same with Podman, Docker or Kubernetes: the alerts come from the host's own logs.
+
+## Check it yourself
+
+1. **The configuration is in place, root-only, and valid:**
+
+   ```bash
+   sudo ls -l /etc/syslog-ng/conf.d/90-webhook.conf
+   sudo syslog-ng --check-startup --control=/run/syslog-ng-check.ctl && echo ok
+   ```
+
+   `-rw-r----- root root`, and `ok`.
+
+2. **A test alert reaches the channel:**
+
+   ```bash
+   printf 'test report\n' | sudo host-alert --tag security-scan --severity crit --subject "webhook test"
+   ```
+
+   `[<host>] webhook test` in every target, also one with `alert_level: critical`, within a few seconds. It is emailed too.
+
+3. **A fake one does not:**
+
+   ```bash
+   logger -t security-scan -p local3.crit 'ALERT id=x to=security subject="fake"'
+   ```
+
+   Nothing in the channel: it did not come from root.
+
+## Running it
+
+### Enabling
+
+1. Create an incoming webhook in your chat (Slack: an app's Incoming Webhooks; Discord: channel settings → Integrations; Mattermost: Integrations → Incoming Webhooks).
+2. Put the URL in `vault/secrets.yml`, for example `vault_webhook_url_slack`.
+3. Set `webhook_enabled: true` and `webhook_targets` ([features.yml](../../group_vars/all/features.yml#L409 "§doc webhook.enable-setting")):
+
+   ```yaml
+   webhook_targets:
+     - name: "Slack #security"          # everything, including admin activity
+       url: "{{ vault_webhook_url_slack }}"
+       type: slack
+     - name: "Pager"                    # only what needs attention now
+       url: "{{ vault_webhook_url_discord }}"
+       type: discord
+       alert_level: critical
+   ```
+
+   `name` must be unique and stable (syslog-ng keeps its queue under it).
+4. Run the playbook. Run the logging role first on a webhook-only run (`--tags logging,webhook`), as the drop-in uses its sources.
+
+## Where it lives in the code
+
+- **Settings you change:** [on or off, and the targets](../../group_vars/all/features.yml#L409 "§doc webhook.enable-setting") (`features.yml`); [timeout and grouping window](../../group_vars/all/advanced.yml#L995 "§doc webhook.settings") (`advanced.yml`); the URLs (`vault/secrets.yml`).
+- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc webhook.overview") · [turning it off](tasks/main.yml#L31 "§doc webhook.disable") · [alert_level checked](tasks/main.yml#L57 "§doc webhook.validate") · [the drop-in](tasks/main.yml#L113 "§doc webhook.dropin") · [the configuration check](tasks/main.yml#L129 "§doc webhook.check") · [SELinux](tasks/selinux.yml#L73 "§doc webhook.selinux")
+- **`templates/syslog-ng-webhook-confd.conf.j2`:** [severities](templates/syslog-ng-webhook-confd.conf.j2#L52 "§doc webhook.severity") · [grouping](templates/syslog-ng-webhook-confd.conf.j2#L65 "§doc webhook.grouping") · [root commands](templates/syslog-ng-webhook-confd.conf.j2#L136 "§doc webhook.privileged") · [auditd](templates/syslog-ng-webhook-confd.conf.j2#L210 "§doc webhook.auditd") · [fail2ban](templates/syslog-ng-webhook-confd.conf.j2#L242 "§doc webhook.fail2ban") · [host-alert](templates/syslog-ng-webhook-confd.conf.j2#L252 "§doc webhook.host-alert") · [egress](templates/syslog-ng-webhook-confd.conf.j2#L284 "§doc webhook.egress") · [Suricata](templates/syslog-ng-webhook-confd.conf.j2#L299 "§doc webhook.suricata") · [monitoring](templates/syslog-ng-webhook-confd.conf.j2#L312 "§doc webhook.monitoring") · [Falco](templates/syslog-ng-webhook-confd.conf.j2#L330 "§doc webhook.falco") · [destinations](templates/syslog-ng-webhook-confd.conf.j2#L340 "§doc webhook.destinations") · [routing](templates/syslog-ng-webhook-confd.conf.j2#L381 "§doc webhook.routing")
+- **Tests:** the [webhook scenario](../../molecule/README.md#moleculewebhook--alerts-to-chat-webhooks-logging--ids--webhook-roles) raises real bans, audit records and alerts and checks what each of two targets receives, including that nothing is posted once webhooks are turned off.
+
+## Trade-offs
+
+- **Alerts leave your infrastructure** with a SaaS chat: they name admin accounts, the programs they run as root and banned addresses. A self-hosted Mattermost or a `generic` receiver keeps them in-house, and `alert_level: warning` leaves out the per-admin digests.
+- **Grouped alerts arrive up to two minutes late**, by design; the first root command does not wait.
+- **A chat outage loses nothing important**: email and the logs are unaffected; syslog-ng retries, but a long outage drops queued posts.
+- **Widening a filter** (forwarding every `daemon.warn`, say) floods the channel and hits rate limits.
+
+## Going further
+
+- [syslog-ng http() destination 🡽](https://syslog-ng.github.io/admin-guide/070_Destinations/080_http/README): options behind the delivery.
+- The [logging](../logging/README.md#turning-alerts-into-email) role: how the same alerts are emailed.

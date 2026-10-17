@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 392" width="960" role="img" aria-labelledby="title desc">
+  <title id="title">A WireGuard mesh: keys and paths</title>
+  <desc id="desc">Each server makes its own WireGuard key pair; the private key never leaves it and is readable by root only. The Ansible controller collects only the public keys and writes every server a wg0.conf listing the other servers as peers. Servers talk through an encrypted tunnel, each peer allowed only its own /32 tunnel address; each trusts its wg0 interface and opens UDP 51820. An admin workstation at .200 makes its own key and connects with a client config written on the controller, with a 25-second keepalive. Services bound to a tunnel address are reachable from the mesh only; internet traffic keeps using the normal interface.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="959" height="391" rx="12"/>
+  <!-- Ansible controller -->
+  <rect class="control" x="340" y="20" width="280" height="62" rx="8"/>
+  <text class="t-control title" x="350" y="41">Ansible controller</text>
+  <text class="muted small" x="350" y="59">collects public keys only; writes wg0.conf</text>
+  <!-- Servers -->
+  <rect class="protected" x="20" y="140" width="230" height="96" rx="8"/>
+  <text class="t-protected title" x="30" y="161">server1 · 10.100.0.1</text>
+  <text class="muted small" x="30" y="179">private key made here,</text>
+  <text class="muted small" x="30" y="194">never leaves (0600)</text>
+  <text class="muted small" x="30" y="217">wg0 trusted, UDP 51820 open</text>
+  <rect class="protected" x="710" y="140" width="230" height="96" rx="8"/>
+  <text class="t-protected title" x="720" y="161">server2 · 10.100.0.2</text>
+  <text class="muted small" x="720" y="179">private key made here,</text>
+  <text class="muted small" x="720" y="194">never leaves (0600)</text>
+  <text class="muted small" x="720" y="217">wg0 trusted, UDP 51820 open</text>
+  <path class="line-watch" d="M135 138 V51 H338" marker-end="url(#arrow-watch)"/>
+  <path class="line-watch" d="M825 138 V51 H622" marker-end="url(#arrow-watch)"/>
+  <text class="muted small" x="40" y="110">public key</text>
+  <text class="muted small" x="870" y="110">public key</text>
+  <!-- Tunnel -->
+  <path class="line" d="M252 175 H708" marker-end="url(#arrow)"/>
+  <path class="line" d="M708 205 H252" marker-end="url(#arrow)"/>
+  <text class="ink small" x="330" y="167">encrypted tunnel; each peer allowed only its own /32</text>
+  <!-- Admin -->
+  <rect class="neutral" x="360" y="270" width="240" height="72" rx="8"/>
+  <text class="ink title" x="370" y="291">Admin workstation · .200</text>
+  <text class="muted small" x="370" y="309">its own key; a client config</text>
+  <text class="muted small" x="370" y="324">from the controller, keepalive 25 s</text>
+  <path class="line" d="M400 268 L210 238" marker-end="url(#arrow)"/>
+  <path class="line" d="M560 268 L750 238" marker-end="url(#arrow)"/>
+  <text class="muted small" x="20" y="372">Services bound to a tunnel address are reachable from the mesh only; internet traffic keeps using the normal interface.</text>
+</svg>

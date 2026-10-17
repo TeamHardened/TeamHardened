@@ -626,7 +626,7 @@ The [wireguard](roles/wireguard/README.md) and [tailscale](roles/tailscale/READM
 ☐ [WireGuard mesh VPN](roles/wireguard/README.md#wireguard-mesh-vpn)<br>
 ☐ [Tailscale / Headscale mesh VPN](roles/tailscale/README.md#tailscale--headscale-mesh-vpn)<br>
 ☐ [Cloudflare Tunnel opens zero inbound firewall ports](roles/cloudflared/README.md#firewall-integration)<br>
-☐ [Tunnel token security and Zero Trust access policies](roles/cloudflared/README.md#security-considerations)<br>
+☐ [Tunnel token security and Zero Trust access policies](roles/cloudflared/README.md#token-security)<br>
 ☐ [Port knocking SSH pre-authorization](roles/knockd/README.md#port-knocking-ssh-pre-authorization)
 
 <details id="moving-ssh-to-a-non-standard-port-optional-post-provisioning">

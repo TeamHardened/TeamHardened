@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" width="960" role="img" aria-labelledby="title desc">
+  <title id="title">A tailnet: who talks to whom</title>
+  <desc id="desc">Each server and laptop enrolls with the coordination server, the hosted Tailscale or your own Headscale, which hands out WireGuard keys, 100.x addresses and access rules but never sees traffic. This server trusts its tailscale0 interface; on its public interface only UDP 41641 and the services you opened are reachable, and its DNS comes from the tailnet when tailscale_accept_dns is on. Traffic between nodes is WireGuard-encrypted end to end and goes directly when it can, otherwise through a DERP relay on TCP 443, which forwards packets it cannot read. Without Tailscale SSH, logins still go to sshd with key and TOTP.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="959" height="359" rx="12"/>
+  <!-- Coordination server -->
+  <rect class="control" x="330" y="20" width="300" height="72" rx="8"/>
+  <text class="t-control title" x="340" y="41">Coordination server</text>
+  <text class="muted small" x="340" y="59">Tailscale's, or your own Headscale:</text>
+  <text class="muted small" x="340" y="74">keys, 100.x addresses, ACLs; sees no traffic</text>
+  <!-- Nodes -->
+  <rect class="protected" x="20" y="150" width="250" height="110" rx="8"/>
+  <text class="t-protected title" x="30" y="171">This server</text>
+  <text class="muted small" x="30" y="189">tailscale0, 100.64.0.1: trusted</text>
+  <text class="muted small" x="30" y="204">public interface: only UDP 41641</text>
+  <text class="muted small" x="30" y="219">and the services you opened</text>
+  <text class="muted small" x="30" y="242">DNS from the tailnet (accept_dns)</text>
+  <rect class="neutral" x="690" y="150" width="250" height="110" rx="8"/>
+  <text class="ink title" x="700" y="171">Your laptop, other servers</text>
+  <text class="muted small" x="700" y="189">enrolled in the same tailnet</text>
+  <text class="muted small" x="700" y="204">(SSO login or an auth key)</text>
+  <!-- control lines -->
+  <path class="line-watch" d="M145 148 V56 H328" marker-end="url(#arrow-watch)"/>
+  <path class="line-watch" d="M815 148 V56 H632" marker-end="url(#arrow-watch)"/>
+  <text class="muted small" x="40" y="110">enrolls (auth key), gets peers' keys</text>
+  <!-- data plane -->
+  <path class="line" d="M272 190 H688" marker-end="url(#arrow)"/>
+  <path class="line" d="M688 220 H272" marker-end="url(#arrow)"/>
+  <text class="ink small" x="380" y="182">WireGuard, end to end, direct</text>
+  <rect class="neutral" x="400" y="262" width="160" height="50" rx="8"/>
+  <text class="ink small" x="410" y="283">DERP relay (TCP 443)</text>
+  <text class="muted small" x="410" y="299">when no direct path</text>
+  <path class="line-watch" d="M480 222 V260" marker-end="url(#arrow-watch)"/>
+  <text class="muted small" x="20" y="340">The relay forwards packets it cannot read. Without Tailscale SSH, logins still go to sshd with key and TOTP.</text>
+</svg>
