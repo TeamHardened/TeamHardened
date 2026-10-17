@@ -16,6 +16,7 @@
 # Avahi / mDNS: announces the server on the local network via multicast DNS.
 # On a server, this leaks the hostname and advertised services to anyone on the
 # LAN. It does not provide connectivity benefits since admins use static IPs/DNS.
+# §doc gui.services — What the desktop pulls in, switched off
 - name: Stop and disable Avahi (mDNS — not needed on a server)
   ansible.builtin.service:
     name: "{{ item }}"

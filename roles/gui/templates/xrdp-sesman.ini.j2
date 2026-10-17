@@ -6,16 +6,27 @@
 # xrdp-sesman creates and manages X11 sessions on behalf of xrdp connections.
 
 [Globals]
-ListenAddress=127.0.0.1   # session manager listens only on loopback; xrdp talks to it locally
-ListenPort=3350
-EnableUserWindowManager=true   # allow users to specify a custom ~/.xsession
+# No ListenAddress/ListenPort: since xrdp 0.10 the session manager listens on
+# a Unix socket (/run/xrdp/sockdir/sesman.socket), which xrdp reaches
+# locally; there is no network port. (The old TCP settings only produce
+# "obsolete setting" warnings.)
+# allow users to specify a custom ~/.xsession
+EnableUserWindowManager=true
 
 [Security]
 # Root login via RDP is explicitly forbidden. Root is the highest-privilege
 # account; requiring a named admin account creates an auditable trail of who
 # initiated a graphical session. Even if root's password were known, this
 # setting prevents xrdp-sesman from creating a root session.
+{# §doc gui.root — Never root #}
 AllowRootLogin=false
+
+{# §doc gui.rdp-admins — Admins only #}
+# Only members of admin_group ({{ admin_group }}) may start a session. Without
+# this, every local account with a password could log in over RDP (and RDP
+# logins check the password only: no second factor).
+TerminalServerUsers={{ admin_group }}
+AlwaysGroupCheck=true
 
 # Maximum failed authentication attempts before session manager disconnects.
 # After 3 failures the connection is closed. fail2ban (if enabled) then bans
@@ -28,6 +39,7 @@ MaxLoginRetry=3
 PAMAuthentication=true
 PAMSessionManagement=true
 
+{# §doc gui.sessions — Sessions that do not linger #}
 [Sessions]
 # Start X11 display numbers at :10 to avoid collision with any existing local
 # display (:0 is the physical console display, if one exists).
@@ -39,7 +51,8 @@ MaxSessions=10
 # attacker who gains physical access to the server cannot reconnect to a
 # session a departing admin left open.
 KillDisconnected=true
-DisconnectedTimeLimit=120   # seconds; 0 = never kill
+# seconds; 0 = never kill
+DisconnectedTimeLimit=120
 
 # Session type: Xorg (uses the real X.Org server). The Xvnc backend is an
 # alternative but adds a VNC layer that is not needed when using xrdp directly.
@@ -47,9 +60,12 @@ Type=Xorg
 
 [Logging]
 LogFile=/var/log/xrdp-sesman.log
-LogLevel=INFO        # INFO captures login/logout; DEBUG is verbose and not needed
-EnableSyslog=true    # also send to syslog for the logging/webhook pipeline
-SyslogLevel=WARNING  # only forward notable events to syslog (not every login tick)
+# INFO captures login/logout; DEBUG is verbose and not needed
+LogLevel=INFO
+# also send to syslog for the logging/webhook pipeline
+EnableSyslog=true
+# only forward notable events to syslog (not every login tick)
+SyslogLevel=WARNING
 
 [Xorg]
 # Path to the XFCE session startup script. This is executed as the connecting

@@ -1008,6 +1008,7 @@ webhook_timeout_seconds: 10 # Per-attempt HTTP POST timeout
 # Longer = fewer messages, later digests; shorter = more messages.
 webhook_grouping_window_seconds: 120
 
+# §doc gui.settings — RDP port, sources, acknowledgement, channels, jail
 # =============================================================================
 # Desktop GUI — advanced options
 # (only active when gui_enabled: true in features.yml)
@@ -1021,6 +1022,12 @@ gui_rdp_port: 3389 # xrdp, or gnome-remote-desktop on Rocky/AlmaLinux 10
 #   gui_rdp_allowed_sources: ["203.0.113.0/24", "198.51.100.7"]
 # Has no effect while gui_open_remote_port: false (Tailscale / SSH tunnel).
 gui_rdp_allowed_sources: []
+
+# Acknowledges that with gui_open_remote_port: true, RDP logins are guarded
+# by a password only (no TOTP, unlike SSH). The gui role refuses to open the
+# port without it. Prefer Tailscale or an SSH tunnel, whose login carries the
+# second factor.
+gui_rdp_public_password_only: false
 gui_x11_forwarding: false # Enable only when gui_remote_access: x11
 
 # Add a fail2ban jail for RDP login failures (strongly recommended if
@@ -1144,6 +1151,7 @@ bunkerweb_k8s_storage_class: ""
 bunkerweb_k8s_cluster_domain: cluster.local
 
 
+# §doc mexp.settings — Exporter port, scrape password, S.M.A.R.T., alert thresholds
 # =============================================================================
 # Monitoring — node_exporter on every host (roles/monitoring_exporter/README.md)
 # (only active when monitoring_enabled: true in features.yml)
@@ -1203,6 +1211,7 @@ monitoring_excluded_services:
 # S.M.A.R.T.-capable disks are found and nothing is reported.
 monitoring_smart_enabled: true
 
+# §doc mon.settings — The stack's retention, limits, ports and timing
 # =============================================================================
 # Monitoring server — Prometheus, Alertmanager and Grafana
 # (roles/monitoring_server/README.md). Only on hosts in the

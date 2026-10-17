@@ -18,8 +18,10 @@ port={{ gui_rdp_port }}
 # Require TLS for all connections. "tls" negotiates the TLS security layer;
 # clients that only support classic RDP encryption (RC4-based, deprecated)
 # are rejected. "hybrid" would allow fallback to classic — never use it.
+{# §doc gui.xrdp-tls — TLS only #}
 security_layer=tls
-crypt_level=high      # 128-bit minimum within the TLS session (belt-and-suspenders)
+# 128-bit minimum within the TLS session (belt-and-suspenders)
+crypt_level=high
 
 # TLS certificate. Self-signed; first-time clients should verify the
 # fingerprint out-of-band. Replace with a CA-signed cert if required.
@@ -35,7 +37,8 @@ ssl_protocols=TLSv1.2, TLSv1.3
 allow_root_login=false
 
 # Maximum simultaneous RDP sessions. 10 is generous for administration use.
-max_bpp=24            # 24-bit colour; sufficient for admin work, lower bandwidth
+# 24-bit colour; sufficient for admin work, lower bandwidth
+max_bpp=24
 bitmap_compression=true
 bulk_compression=true
 
@@ -51,6 +54,15 @@ bulk_compression=true
 # When false, no virtual channel processing occurs at all.
 allow_channels={{ (gui_rdp_channel_clipboard or gui_rdp_channel_drives or gui_rdp_channel_printer or gui_rdp_channel_audio) | lower }}
 
+# Log to /var/log/xrdp.log (and syslog). Without this section xrdp falls back
+# to defaults that only work as root, and it runs as the xrdp account
+# (tasks/xrdp.yml): "Could not start log", and it exits.
+[Logging]
+LogFile=xrdp.log
+LogLevel=INFO
+EnableSyslog=true
+
+{# §doc gui.channels — Virtual channels #}
 [channels]
 # Clipboard: copy/paste between the remote desktop and the admin's local machine.
 # Default: enabled (gui_rdp_channel_clipboard: true).
@@ -85,5 +97,6 @@ lib=libxup.so
 username=ask
 password=ask
 ip=127.0.0.1
-port=-1          # -1 means xrdp-sesman allocates a free display port
+# -1 means xrdp-sesman allocates a free display port
+port=-1
 xserverbpp=24

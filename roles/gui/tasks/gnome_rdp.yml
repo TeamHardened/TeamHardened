@@ -32,6 +32,7 @@
 # GNOME packages were NOT already installed and what the systemd default
 # target was. remove.yml removes only those packages and restores that target.
 
+# §doc gui.gnome — GNOME remote login (Rocky/AlmaLinux 10)
 - name: Gather installed package facts
   ansible.builtin.package_facts:
     manager: auto

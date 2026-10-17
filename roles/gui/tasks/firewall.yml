@@ -11,6 +11,7 @@
 # default) keeps the rule open to any source, exactly as before the variable
 # existed; ['any'] below is UFW's own spelling of "any source".
 
+# §doc gui.firewall — The RDP port, when opened
 - name: Open RDP port in UFW (xrdp)
   community.general.ufw:
     rule: allow

@@ -1,4 +1,5 @@
 ---
+# §doc gui.overview — What the role sets up
 # =============================================================================
 # Role: gui
 # Installs an optional XFCE desktop environment with remote access via xrdp
@@ -139,6 +140,28 @@
   when:
     - gui_enabled | bool
     - gui_stack == 'gnome'
+
+# §doc gui.public-port — A public RDP port must be acknowledged
+# RDP logins check a password only: xrdp a Linux password, gnome-remote-
+# desktop the shared gateway credentials and then a Linux password. There is
+# no second factor, unlike SSH (key + TOTP). Reached through Tailscale or an
+# SSH tunnel, the tunnel's own login supplies one; an open port puts the
+# password alone in front of the internet. So gui_open_remote_port needs
+# gui_rdp_public_password_only: true as well, a deliberate yes.
+- name: Require acknowledgement before opening RDP to the network
+  ansible.builtin.assert:
+    that:
+      - not (gui_open_remote_port | bool) or (gui_rdp_public_password_only | default(false) | bool)
+    fail_msg: >-
+      gui_open_remote_port is true, which opens the RDP port in the firewall.
+      RDP logins have no second factor: anyone who can reach the port can
+      guess passwords (rate-limited by UFW{{ ' and fail2ban' if gui_stack == 'xfce' and gui_fail2ban_jail | bool else '' }}).
+      Prefer Tailscale (tailscale_enabled) or an SSH tunnel and keep
+      gui_open_remote_port: false. To open the port anyway, also set
+      gui_rdp_public_password_only: true (advanced.yml), and narrow it with
+      gui_rdp_allowed_sources.
+    quiet: true
+  when: gui_enabled | bool
 
 - name: Install XFCE and remote access packages
   ansible.builtin.include_tasks: packages.yml

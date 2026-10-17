@@ -203,7 +203,7 @@ Converges the role with the real `group_vars/all/*.yml` defaults, overriding onl
 
 Container caveat: on Docker's overlay filesystem Samhain also reports `subdirectory count != hardlinks` for some directories; that does not happen on a real filesystem.
 
-### `molecule/gui/` — the gui role on Rocky Linux 10 (GNOME + gnome-remote-desktop)
+### `molecule/gui/` — the gui role (XFCE + xrdp on Debian 13, GNOME on Rocky Linux 10)
 
 Converges the `firewall` and `gui` roles with `gui_enabled: true`, `gui_open_remote_port: true` and `gui_rdp_allowed_sources: ["10.0.0.0/8"]`, using test gateway credentials from `molecule/gui/vars.yml`. `prepare.yml` installs the FreeRDP client and sets the default target to `multi-user.target`, as on a minimal server. The scenario's `test_sequence` adds `side_effect` after `verify`: `side_effect.yml` re-runs the role with `gui_enabled: false` and checks the removal. The GNOME install is about 700 MB inside the container, so allow a few minutes and about 2 GB of free disk.
 
@@ -216,9 +216,12 @@ Converges the `firewall` and `gui` roles with `gui_enabled: true`, `gui_open_rem
 | TLS-only and classic-RDP clients → `ERRCONNECT_SECURITY_NEGO_CONNECT_FAILED` | Without NLA the login screen would be shown to unauthenticated clients |
 | UFW: `3389/tcp LIMIT 10.0.0.0/8` and no rule open to Anywhere | Port exposure is source-restricted and rate-limited (the substitute for fail2ban on this stack) |
 | First `auth` rule in `/etc/pam.d/gdm-password` refuses root | Root never logs in remotely |
+| Debian (XFCE + xrdp): `xrdp` runs as the `xrdp` account (`xrdp-sesman` as root) with `NoNewPrivileges` and `ProtectSystem=full`; its key is a regular file `root:xrdp 0640` and its own certificate, not the package's link to the shared snakeoil one, whose key keeps group `ssl-cert` | xrdp parses every connection from the network; Debian ships no AppArmor profile for it |
+| Debian: real FreeRDP logins under Xvfb, each over TLS 1.2/1.3 with only TLS configured: an admin gets a session; a non-admin is refused (`not in TerminalServerUsers group`); root and a wrong password fail PAM | Only admins log in, and never in clear |
+| `gui_open_remote_port: true` without `gui_rdp_public_password_only` stops the role with an explanation | A password-only login is not opened to the network by accident |
 | After removal: packages gone, nothing on 3389, key/cert/credentials/`grd.conf`/state file deleted, `multi-user.target` restored, UFW rule gone, `gdm-password` removed with its package (not left as `.rpmsave`) | Switching the feature off must not leave secrets or an open port behind |
 
-Not covered: an actual graphical session. FreeRDP's `/auth-only` stops after NLA, so the GDM login screen, the user login and the handover into GNOME are untested here.
+Not covered: an actual graphical session. FreeRDP's `/auth-only` stops after NLA, so the GDM login screen, the user login and the handover into GNOME are untested here; on Debian the session is started but not looked at. The xrdp fail2ban jail (the ids role is not run), Ubuntu and openSUSE are not covered. On Debian removal is checked too: xrdp, its sandbox drop-in, its listener and its UFW rule are gone.
 
 ### `molecule/docker/` — container traffic, UFW and the BunkerWeb WAF (firewall + docker + bunkerweb + crowdsec roles)
 

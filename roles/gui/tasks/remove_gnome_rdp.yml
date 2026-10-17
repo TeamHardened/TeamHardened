@@ -9,6 +9,7 @@
 # with GUI" installer option) is left untouched, so this whole file costs one
 # stat on every normal run.
 
+# §doc gui.gnome-remove — Removing only what the role installed
 - name: Check for this role's GNOME RDP state file
   ansible.builtin.stat:
     path: "{{ gui_grd_state_file }}"

@@ -10,6 +10,7 @@
 # gui_x11_forwarding: true. We reload sshd here to pick up that config.
 # (On a first run, the ssh role already reloaded sshd — this is belt-and-
 # suspenders for subsequent gui-only runs with --tags gui.)
+# §doc gui.x11 — SSH X11 forwarding
 - name: Reload sshd to apply X11Forwarding configuration
   ansible.builtin.service:
     name: sshd

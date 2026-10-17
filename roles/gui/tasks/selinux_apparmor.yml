@@ -69,36 +69,10 @@
 
 # =============================================================================
 # AppArmor (Debian, Ubuntu)
+#
+# Debian's and Ubuntu's xrdp packages ship no AppArmor profile (checked for
+# xrdp 0.10.1 on Debian 13), so there is nothing to enforce: earlier versions
+# of this role ran aa-enforce on profiles that do not exist and warned on
+# every run. xrdp is confined with a systemd sandbox instead and drops root
+# after binding its port (tasks/xrdp.yml, templates/xrdp.ini.j2).
 # =============================================================================
-
-- name: Apply AppArmor configuration for xrdp
-  when:
-    - ansible_facts.os_family == 'Debian'
-    - gui_remote_access == 'xrdp'
-  block:
-    # Debian and Ubuntu ship AppArmor profiles for xrdp and xrdp-sesman
-    # in the xrdp package. Enforce mode prevents xrdp from making any access
-    # not explicitly permitted by the profile. Complain mode would only log
-    # violations — it provides no actual confinement.
-    - name: Enforce AppArmor profiles for xrdp daemons
-      ansible.builtin.command:
-        cmd: "aa-enforce {{ item }}"
-      loop: "{{ gui_apparmor_profiles }}"
-      register: gui_aa_enforce_result
-      # aa-enforce exits 0 if the profile is already enforced or was just enforced.
-      # It exits non-zero if the profile file does not exist (some distros package
-      # xrdp without AppArmor profiles). Treat missing profile as a warning, not
-      # an error — xrdp still functions, just without MAC confinement.
-      failed_when: false
-      changed_when: "'Setting' in gui_aa_enforce_result.stdout"
-      notify: Reload AppArmor
-
-    - name: Warn if xrdp AppArmor profiles are missing
-      ansible.builtin.debug:
-        msg: >-
-          WARNING: AppArmor profiles for xrdp not found at {{ item }}.
-          xrdp is running without AppArmor confinement.
-          Install the xrdp package's AppArmor profiles if available for
-          your distribution, or create a custom profile.
-      loop: "{{ gui_apparmor_profiles }}"
-      when: gui_aa_enforce_result.results[loop.index0].rc != 0

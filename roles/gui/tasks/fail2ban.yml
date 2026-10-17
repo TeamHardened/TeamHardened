@@ -8,6 +8,7 @@
 # Prerequisite: fail2ban must already be installed (by the ids role). This task
 # only adds a jail config — it does not install fail2ban.
 
+# §doc gui.fail2ban — A fail2ban jail for xrdp logins
 - name: Ensure /etc/fail2ban/jail.d exists
   ansible.builtin.file:
     path: /etc/fail2ban/jail.d

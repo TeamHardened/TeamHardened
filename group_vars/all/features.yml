@@ -485,6 +485,7 @@ bunkerweb_enabled: false
 # See roles/bunkerweb/README.md ("Kubernetes").
 bunkerweb_k8s_sites: []
 
+# §doc mon.enable-setting — Monitoring on or off
 # -----------------------------------------------------------------------------
 # Monitoring (Prometheus) — see roles/monitoring_exporter/README.md and
 # roles/monitoring_server/README.md
@@ -504,13 +505,17 @@ bunkerweb_k8s_sites: []
 # -----------------------------------------------------------------------------
 monitoring_enabled: false
 
+# §doc gui.enable-setting — The desktop on or off, the access method, the open port
 # -----------------------------------------------------------------------------
 # Desktop GUI (XFCE + remote access)
 #
 # WARNING: a desktop environment increases attack surface. Only enable on
 # servers that genuinely require graphical administration.
 # Strongly recommended: use Tailscale for access rather than opening the
-# RDP port to the public internet. See roles/gui/README.md .
+# RDP port to the public internet: RDP logins check a password only (no
+# TOTP), so gui_open_remote_port also needs gui_rdp_public_password_only
+# (advanced.yml). Only admin_group may log in over RDP. See
+# roles/gui/README.md .
 #
 # Rocky/AlmaLinux 10 install GNOME with gnome-remote-desktop (RDP through the
 # GDM login screen) instead of XFCE + xrdp; only gui_remote_access: xrdp is

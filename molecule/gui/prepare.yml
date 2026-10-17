@@ -11,6 +11,13 @@
     - name: Refresh dnf metadata
       ansible.builtin.dnf:
         update_cache: true
+      when: ansible_facts.os_family == 'RedHat'
+
+    - name: Update the apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'
 
     # See molecule/firewall/prepare.yml: ufw needs the host's iptables and
     # ip6tables filter modules (on WSL2 run `sudo modprobe ip6table_filter`
@@ -31,6 +38,36 @@
         name: freerdp
         state: present
         install_weak_deps: false
+      when: ansible_facts.os_family == 'RedHat'
+
+    # Debian: xrdp checks credentials after the TLS handshake, not with NLA,
+    # so verify.yml runs a full FreeRDP client under a virtual display (Xvfb)
+    # and reads xrdp-sesman's verdict from its log; nmap's rdp-enum-encryption
+    # script lists the security layers the server accepts.
+    - name: Install the RDP test tools (Debian)
+      ansible.builtin.apt:
+        name: [freerdp3-x11, xvfb, xauth, nmap]
+        state: present
+        install_recommends: false
+      when: ansible_facts.os_family == 'Debian'
+
+    # An admin (in admin_group) and an ordinary account, both with passwords,
+    # to test who xrdp-sesman lets in.
+    - name: Create the admin group (Debian)
+      ansible.builtin.group:
+        name: admins
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Create an admin and an ordinary account with passwords (Debian)
+      ansible.builtin.user:
+        name: "{{ item.name }}"
+        groups: "{{ item.groups }}"
+        password: "{{ 'Molecule-Rdp-Pass-42' | password_hash('sha512', 'moleculesalt') }}"
+        shell: /bin/bash
+      loop:
+        - { name: alice, groups: [admins] }
+        - { name: bob, groups: [] }
+      when: ansible_facts.os_family == 'Debian'
 
     # A minimal server boots into multi-user.target; the image may not. Start
     # from that so verify/side_effect can check the role switches to

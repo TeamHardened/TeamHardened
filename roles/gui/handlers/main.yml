@@ -1,8 +1,9 @@
 ---
 - name: Restart xrdp
-  ansible.builtin.service:
+  ansible.builtin.systemd:
     name: xrdp
     state: restarted
+    daemon_reload: true
 
 - name: Restart xrdp-sesman
   ansible.builtin.service:
@@ -18,12 +19,6 @@
   ansible.builtin.service:
     name: "{{ ids_fail2ban_service | default('fail2ban') }}"
     state: restarted
-
-- name: Reload AppArmor
-  ansible.builtin.service:
-    name: apparmor
-    state: reloaded
-  when: ansible_facts.os_family == 'Debian'
 
 - name: Restart gnome-remote-desktop
   ansible.builtin.systemd_service:

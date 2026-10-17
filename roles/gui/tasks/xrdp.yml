@@ -19,6 +19,47 @@
 # Migration path (when ready): replace `-newkey rsa:4096` with a post-quantum
 # or hybrid algorithm once OpenSSL + liboqs support stabilises (NIST FIPS 204
 # ML-DSA/Dilithium). See PQC_ROADMAP.md .
+# §doc gui.xrdp-cert — xrdp's own certificate
+# Debian's and Ubuntu's xrdp packages make /etc/xrdp/cert.pem and key.pem
+# symlinks to the system's "snakeoil" certificate, shared with every other
+# service. Earlier versions of this role took the symlink for its own
+# certificate (`creates:` saw a file) and then re-grouped the snakeoil key to
+# xrdp. The symlinks are replaced by xrdp's own key and certificate.
+- name: Check whether xrdp's certificate is the package's symlink
+  ansible.builtin.stat:
+    path: /etc/xrdp/cert.pem
+  register: gui_xrdp_cert_stat
+
+- name: Remove the package's symlinks to the shared snakeoil certificate
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/xrdp/cert.pem
+    - /etc/xrdp/key.pem
+  when: gui_xrdp_cert_stat.stat.islnk | default(false)
+
+# The snakeoil key belongs to group ssl-cert (Debian, Ubuntu); give it back
+# where an earlier run of this role re-grouped it.
+- name: Check the shared snakeoil key's group (Debian/Ubuntu)
+  ansible.builtin.stat:
+    path: /etc/ssl/private/ssl-cert-snakeoil.key
+  register: gui_snakeoil_key
+  when: ansible_facts.os_family == 'Debian'
+
+- name: Give the shared snakeoil certificate back its groups (Debian/Ubuntu)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    group: "{{ item.group }}"
+    follow: false
+  loop:
+    - { path: /etc/ssl/private/ssl-cert-snakeoil.key, group: ssl-cert }
+    - { path: /etc/ssl/certs/ssl-cert-snakeoil.pem, group: root }
+  when:
+    - ansible_facts.os_family == 'Debian'
+    - gui_snakeoil_key.stat.exists | default(false)
+    - gui_snakeoil_key.stat.gr_name | default('') == 'xrdp'
+
 - name: Generate self-signed TLS certificate for xrdp
   ansible.builtin.command:
     cmd: >-
@@ -32,14 +73,15 @@
   notify: Restart xrdp
 
 # Restrict certificate to xrdp-readable only — the private key must not be
-# world-readable. xrdp runs as the xrdp user; the cert/key need to be readable
-# by that user. We set group ownership to xrdp and mode 0640.
+# world-readable. xrdp runs as the xrdp user (the drop-in below); the key is
+# readable by that group and nobody else. Group xrdp, mode 0640.
 - name: Set xrdp TLS certificate permissions
   ansible.builtin.file:
     path: "{{ item.path }}"
     owner: root
     group: xrdp
     mode: "{{ item.mode }}"
+    follow: false
   loop:
     - { path: /etc/xrdp/cert.pem, mode: "0644" }
     - { path: /etc/xrdp/key.pem, mode: "0640" }
@@ -70,6 +112,56 @@
     group: root
     mode: "0755" # executable — xrdp-sesman runs this as the connecting user
   notify: Restart xrdp-sesman
+
+# §doc gui.xrdp-sandbox — xrdp without root, in a systemd sandbox
+# xrdp is the process that parses every connection from the network, TLS and
+# RDP alike; the package runs it as root, so one bug in it would be the whole
+# host. It needs no root: its port (3389) is above 1024, the package makes
+# its log writable for the xrdp account, and the TLS key is root:xrdp 0640.
+# (xrdp 0.10.1, Debian 13's, has no setting of its own to drop root.) So the
+# unit runs it as xrdp, with no capabilities and no new privileges, a
+# read-only /usr, /boot and /etc, no home directories, no kernel tunables,
+# modules or logs, and only the address families RDP needs. Debian's and
+# Ubuntu's packages ship no AppArmor profile for it, so this sandbox is its
+# confinement. xrdp-sesman stays root: it starts the users' sessions.
+- name: Create the xrdp unit drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/xrdp.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Confine xrdp with systemd
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/xrdp.service.d/hardening.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (gui role): see roles/gui/tasks/xrdp.yml .
+      [Service]
+      User=xrdp
+      Group=xrdp
+      CapabilityBoundingSet=
+      AmbientCapabilities=
+      NoNewPrivileges=yes
+      ProtectSystem=full
+      ProtectHome=yes
+      PrivateDevices=yes
+      ProtectKernelTunables=yes
+      ProtectKernelModules=yes
+      ProtectKernelLogs=yes
+      ProtectControlGroups=yes
+      ProtectClock=yes
+      ProtectHostname=yes
+      RestrictNamespaces=yes
+      RestrictRealtime=yes
+      RestrictSUIDSGID=yes
+      LockPersonality=yes
+      RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+      SystemCallArchitectures=native
+  notify: Restart xrdp
 
 - name: Enable and start xrdp
   ansible.builtin.service:

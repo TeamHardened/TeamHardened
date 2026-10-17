@@ -37,11 +37,5 @@ gui_bloat_services:
   - accounts-daemon
   - gvfs-daemon
 
-# AppArmor profile paths for GUI-related daemons.
-# enforce mode is set in selinux_apparmor.yml .
-gui_apparmor_profiles:
-  - /etc/apparmor.d/usr.sbin.xrdp
-  - /etc/apparmor.d/usr.sbin.xrdp-sesman
-
 # fail2ban log path for xrdp auth failures.
 gui_xrdp_log: /var/log/xrdp-sesman.log

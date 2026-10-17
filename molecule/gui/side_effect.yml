@@ -16,9 +16,16 @@
     gui_enabled: false
   roles:
     - role: gui
+  # As playbook.yml's post_tasks: the role no longer records its RDP rule,
+  # so the prune step deletes it.
+  post_tasks:
+    - name: Delete playbook-created firewall rules that are no longer configured
+      ansible.builtin.include_role:
+        name: firewall
+        tasks_from: prune
 
 - name: Side effect — assert the GNOME remote login was removed
-  hosts: all
+  hosts: gui-rockylinux10
   become: true
   vars_files:
     - vars.yml
@@ -93,3 +100,21 @@
       ansible.builtin.assert:
         that: not gdm_pam.stat.exists
         fail_msg: /etc/pam.d/gdm-password still exists after gdm was removed.
+
+- name: Side effect — assert xrdp was removed (Debian 13)
+  hosts: gui-debian13
+  become: true
+  tasks:
+    - name: Read what is left
+      ansible.builtin.shell: |
+        command -v xrdp >/dev/null && echo "xrdp installed" || echo "xrdp removed"
+        test -e /etc/systemd/system/xrdp.service.d && echo "drop-in kept" || echo "drop-in removed"
+        ss -ltnH | grep -c ':3389 ' || true
+        ufw show added | grep -c 'xrdp (RDP)' || true
+      register: xrdp_removed
+      changed_when: false
+
+    - name: Assert xrdp, its sandbox drop-in, its listener and its UFW rule are gone
+      ansible.builtin.assert:
+        that: xrdp_removed.stdout_lines == ['xrdp removed', 'drop-in removed', '0', '0']
+        fail_msg: "{{ xrdp_removed.stdout_lines }}"

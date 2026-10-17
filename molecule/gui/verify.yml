@@ -17,7 +17,7 @@
 # =============================================================================
 
 - name: Verify — gui role (Rocky Linux 10, gnome-remote-desktop)
-  hosts: all
+  hosts: gui-rockylinux10
   become: true
   vars_files:
     - vars.yml
@@ -209,3 +209,117 @@
         fail_msg: >-
           The state file must list the packages this role installed; the
           removal path relies on it.
+
+# -----------------------------------------------------------------------------
+# Debian 13: XFCE + xrdp (the stack Debian, Ubuntu and openSUSE use)
+#
+# Logins are real: FreeRDP connects under a virtual display (xvfb-run) with
+# the user's name and password, and xrdp-sesman's log says what it decided.
+# -----------------------------------------------------------------------------
+- name: Verify — gui role (Debian 13, XFCE + xrdp)
+  hosts: gui-debian13
+  become: true
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Read the xrdp processes, the unit's sandbox and the certificate
+      ansible.builtin.shell: |
+        ps -o user= -C xrdp | sort -u
+        ps -o user= -C xrdp-sesman | sort -u
+        systemctl show xrdp -p NoNewPrivileges -p ProtectSystem -p CapabilityBoundingSet --value | tr '\n' ' '; echo
+        stat -c '%F %U:%G %a' /etc/xrdp/key.pem
+        openssl x509 -in /etc/xrdp/cert.pem -noout -subject
+        stat -c '%G' /etc/ssl/private/ssl-cert-snakeoil.key
+      register: xrdp_state
+      changed_when: false
+
+    - name: Assert xrdp runs unprivileged and sandboxed, with its own certificate
+      ansible.builtin.assert:
+        that:
+          - xrdp_state.stdout_lines[0] == 'xrdp'
+          - xrdp_state.stdout_lines[1] == 'root'
+          # NoNewPrivileges=yes, ProtectSystem=full and an empty capability set
+          - xrdp_state.stdout_lines[2].split() | sort == ['full', 'yes']
+          - xrdp_state.stdout_lines[3] == 'regular file root:xrdp 640'
+          - xrdp_state.stdout_lines[4] is search('CN ?= ?molecule-gui')
+          - xrdp_state.stdout_lines[5] == 'ssl-cert'
+        fail_msg: "{{ xrdp_state.stdout_lines }}"
+
+    - name: Log in over RDP as an admin, a non-admin, root, and with a wrong password
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          try() {
+            n=$(wc -l < /var/log/xrdp-sesman.log); m=$(wc -l < /var/log/xrdp.log)
+            xvfb-run -a timeout 25 xfreerdp3 /v:127.0.0.1:{{ gui_rdp_port }} /u:"$1" /p:"$2" \
+              /cert:ignore /log-level:ERROR >/dev/null 2>&1
+            echo "== $1 $3"
+            tail -n +$((n+1)) /var/log/xrdp-sesman.log | grep -E "Access (granted|denied)|pam_authenticate failed|login status"
+            tail -n +$((m+1)) /var/log/xrdp.log | grep -E "Security protocol|TLS connection established" | head -2
+          }
+          try alice Molecule-Rdp-Pass-42 admin
+          try bob Molecule-Rdp-Pass-42 not-admin
+          try root Molecule-Rdp-Pass-42 root
+          try alice wrong-password-1 wrong-password
+      register: rdp_logins
+      changed_when: false
+
+    - name: Assert TLS only, and only the admin with the right password gets a session
+      vars:
+        _parts: "{{ rdp_logins.stdout.split('== ') | select | list }}"
+      ansible.builtin.assert:
+        that:
+          - _parts | length == 4
+          - _parts | select('search', 'configured \\[SSL\\]') | list | length == 4
+          - _parts | select('search', 'TLS connection established .* TLSv1\\.[23]') | list | length == 4
+          - _parts[0] is search('alice is in TerminalServerUsers group admins. Access granted')
+          - _parts[0] is search('login status for alice .{1,2}logged in')
+          - _parts[1] is search('bob is not in TerminalServerUsers group admins. Access denied')
+          - _parts[2] is search('pam_authenticate failed')
+          - _parts[2] is not search('login status for root .{1,2}logged in')
+          - _parts[3] is search('pam_authenticate failed')
+          - _parts[3] is not search('login status for alice .{1,2}logged in')
+        fail_msg: "{{ rdp_logins.stdout_lines }}"
+
+    - name: Read the UFW rule for the RDP port
+      ansible.builtin.command: ufw show added
+      register: gui_ufw
+      changed_when: false
+
+    - name: Assert the open port is limited to the allowed sources
+      ansible.builtin.assert:
+        that:
+          - gui_ufw.stdout is search('ufw allow from 10.0.0.0/8 to any port 3389 proto tcp comment .xrdp \\(RDP\\)')
+        fail_msg: "{{ gui_ufw.stdout_lines }}"
+
+# Opening RDP to the network needs the explicit acknowledgement.
+- name: Verify — an open RDP port without gui_rdp_public_password_only stops the role
+  hosts: gui-debian13
+  become: true
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Run the gui role without the acknowledgement
+      block:
+        - name: Include the gui role
+          ansible.builtin.include_role:
+            name: gui
+          vars:
+            gui_enabled: true
+            gui_rdp_public_password_only: false
+
+        - name: The role should have stopped
+          ansible.builtin.set_fact:
+            gui_stopped: false
+      rescue:
+        - name: Record why it stopped
+          ansible.builtin.set_fact:
+            gui_stopped: true
+            gui_stop_msg: "{{ ansible_failed_result.msg | default('') }}"
+
+    - name: Assert it stopped with the explanation
+      ansible.builtin.assert:
+        that:
+          - gui_stopped
+          - gui_stop_msg is search('no second factor')
+        fail_msg: "stopped={{ gui_stopped }}: {{ gui_stop_msg | default('') }}"

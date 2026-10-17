@@ -9,6 +9,7 @@
 # Debian/Ubuntu: install_recommends: false prevents the package manager from
 # pulling in Avahi, PulseAudio, Bluetooth, and cups as recommends of XFCE.
 # Without this flag, `apt install xfce4-session` installs ~50 extra packages.
+# §doc gui.packages — The desktop's packages, without recommends
 - name: Install XFCE packages (Debian/Ubuntu — without recommends)
   ansible.builtin.apt:
     name: "{{ gui_xfce_packages }}"
