@@ -161,11 +161,9 @@ The golden image gives you a hardened baseline. Finish provisioning each node:
    ```bash
    ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
    ```
-5. **Each admin must enroll TOTP** on first login:
+5. **Each admin enrolls TOTP** at their first login, within `ssh_totp_enroll_window_days` (the server runs the setup itself and shows a QR code; see [TOTP enrollment](../roles/ssh/README.md#totp-enrollment)):
    ```bash
-   ssh admin1@192.168.1.10
-   # Run the TOTP setup script deployed by the users role:
-   ~/setup-totp.sh
+   ssh -t admin1@192.168.1.10
    ```
 
 ---

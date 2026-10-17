@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 296" width="800" role="img" aria-labelledby="title desc">
   <title id="title">How sshd decides whether a login gets a session</title>
-  <desc id="desc">A client connects and passes five checks in order. Is the user in the admin group (AllowGroups)? If not, rejected. Does the key match one in authorized_keys? If not, rejected. Is TOTP on (ssh_totp_enabled)? If not, the session opens on the key alone. Has the admin enrolled, so a TOTP secret is on file? If not, the session opens on the key alone, but only while ssh_totp_allow_unenrolled allows the bootstrap window. Is the code from the phone valid? If yes, the session opens; if not, rejected. Every rejection is logged and counted by fail2ban.</desc>
+  <desc id="desc">A client connects and passes five checks in order. Is the user in the admin group (AllowGroups)? If not, rejected. Does the key match one in authorized_keys? If not, rejected. Is TOTP on (ssh_totp_enabled)? If not, the session opens on the key alone. Has the admin enrolled, so a TOTP secret is on file? If not, and the admin is inside their enrollment window, the key alone gets in, but only to set up TOTP; outside the window, rejected. Is the code from the phone valid? If yes, the session opens; if not, rejected. Every rejection is logged and counted by fail2ban.</desc>
   <style>
     /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
     .panel { fill: #f8fafc; stroke: #d0d7de; }
@@ -109,16 +109,18 @@
   <path class="line" d="M396 118 V36 H638" marker-end="url(#arrow)"/>
   <text class="muted small" x="404" y="30">no: key alone (TOTP off)</text>
 
-  <!-- Not enrolled yet: key alone while ssh_totp_allow_unenrolled is true -->
+  <!-- Not enrolled yet, inside the enrollment window: key alone, to enroll only -->
   <path class="line" d="M550 118 V58 H638" marker-end="url(#arrow)"/>
-  <text class="muted small" x="558" y="84">no: key alone,</text>
-  <text class="muted small" x="558" y="100">bootstrap only</text>
+  <text class="muted small" x="558" y="84">no, in its window:</text>
+  <text class="muted small" x="558" y="100">only to enroll</text>
 
   <!-- Outcome: rejected -->
   <line class="line" x1="88" y1="184" x2="88" y2="236" marker-end="url(#arrow)"/>
   <text class="muted small" x="96" y="214">no</text>
   <line class="line" x1="242" y1="184" x2="242" y2="236" marker-end="url(#arrow)"/>
   <text class="muted small" x="250" y="214">no</text>
+  <line class="line" x1="550" y1="184" x2="550" y2="236" marker-end="url(#arrow)"/>
+  <text class="muted small" x="558" y="214">no, window closed</text>
   <line class="line" x1="704" y1="184" x2="704" y2="236" marker-end="url(#arrow)"/>
   <text class="muted small" x="712" y="214">no</text>
   <rect class="untrusted" x="24" y="238" width="744" height="40" rx="8"/>

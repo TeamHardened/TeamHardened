@@ -37,12 +37,14 @@
         uid: 1001
         comment: "Molecule Test Admin"
         # Public half of the keypair prepare.yml generated in this container.
+        email: testadmin@example.com
         ssh_public_key: "{{ (_testadmin_pubkey.content | b64decode) | trim }}"
 
     # --- SSH role variables ---
     # Default port — matches what a freshly provisioned host uses before
     # change-ssh-port.yml is run.
     ssh_port: 22
+    ssh_totp_enroll_window_days: 7
 
     # GUI-related SSH variables
     gui_x11_forwarding: false

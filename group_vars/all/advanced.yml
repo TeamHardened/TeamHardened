@@ -862,11 +862,14 @@ cloudflared_icmp_proxy_enabled: false
 # =============================================================================
 
 ssh_totp_enabled: true # mandatory key+TOTP two-factor auth
-# While true, an admin who has not enrolled TOTP yet (no ~/.google_authenticator)
-# logs in with the SSH key alone — the bootstrap window after provisioning
-# (PAM "nullok"). Set false once every admin has run setup-totp.sh, then
-# re-run --tags ssh: from then on a missing secret file means no login.
-ssh_totp_allow_unenrolled: true
+# Days an admin without a TOTP secret (new, or after a totp_reset in
+# quickstart.yml) has to enroll. Inside the window a key-only login is
+# allowed but can only run setup-totp.sh (no shell, no forwarding); each
+# window opening and each enrollment is alerted. After it, the key alone is
+# refused until a new totp_reset or `sudo totp-enroll <admin>`. Shorter =
+# less time for a stolen new key to be used; longer = more slack for a new
+# admin to get round to it.
+ssh_totp_enroll_window_days: 7
 ssh_disable_password_authentication: true # blocks SSH password/credential-stuffing attacks
 ssh_disable_root_login: true # blocks direct root SSH login
 ssh_modern_host_keys_only: true # Ed25519/ECDSA-384 host keys only (no legacy RSA/DSA)

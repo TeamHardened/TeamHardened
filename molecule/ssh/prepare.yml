@@ -39,3 +39,14 @@
       ansible.builtin.command:
         cmd: ssh-keygen -q -t ed25519 -N '' -C testadmin@molecule -f /root/molecule_testadmin_key
         creates: /root/molecule_testadmin_key
+
+    # The base role, which deploys host-alert, is not part of this scenario.
+    # A stand-in records each alert the TOTP enrollment tools raise, so
+    # verify.yml can check who was told what.
+    - name: Install a host-alert stand-in that records alerts
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/host-alert
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          { echo "ALERT $*"; cat; echo "END"; } >> /var/log/molecule-host-alert.log

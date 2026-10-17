@@ -23,9 +23,10 @@
 #   correct code   → module SUCCESS, pam_permit SUCCESS          → login
 #   wrong code     → module FAILS; "required" records the failure
 #                    and the stack still fails after pam_permit   → refused
-#   not enrolled   → only with nullok: module returns PAM_IGNORE
-#   (no secret)      (not SUCCESS); an ignored module does not
-#                    decide anything, pam_permit supplies SUCCESS → login
+#   not enrolled   → only with nullok (an admin in their enrollment
+#   (no secret)      window, below): module returns PAM_IGNORE (not
+#                    SUCCESS); an ignored module does not decide
+#                    anything, pam_permit supplies SUCCESS        → login
 #
 # Why not "sufficient" + "required pam_deny" (what this file used before):
 # "sufficient" does turn a correct code into success, but PAM_IGNORE under
@@ -54,22 +55,42 @@
 # what it is for; protecting the seed from the admin's own session would
 # need a root-owned secret store and a root-run enrollment process.
 #
-# nullok — accept a login with no ~/.google_authenticator yet (the bootstrap
-# window right after provisioning; key-only for that admin until they run
-# setup-totp.sh). A file that exists but is unreadable or invalid is NOT
-# treated as "not enrolled": the module asks for a code and fails. Once
-# every admin has enrolled, set ssh_totp_allow_unenrolled: false
-# (group_vars/all/advanced.yml) and re-run --tags ssh; from then on an admin
-# without a secret file cannot log in at all.
+# --- Enrollment windows: who may still log in without a secret -----------
+{# §doc ssh.pam-enroll — Not enrolled yet: nullok for admins in their window only #}
+# nullok makes the module accept a login with no ~/.google_authenticator
+# yet: PAM_IGNORE, and pam_permit below lets the login through on the key
+# alone. It applies ONLY to the admins listed in /etc/security/totp-pending:
+# those inside their enrollment window (ssh_totp_enroll_window_days from
+# when the playbook first saw them without a secret, or from a totp_reset).
+# totp-enroll-sync keeps the list, and sshd gives those same admins a
+# forced command that does nothing but run setup-totp.sh
+# (/etc/ssh/sshd_totp_pending.conf), so a key-only login cannot open a shell.
+# Everyone else gets the module without nullok: no secret file, no login.
+# A secret file that exists but is unreadable or invalid is never "not
+# enrolled": the module asks for a code and fails.
+#
+# The jump on line 1 runs on SUCCESS only, on purpose. A PAM jump counts as
+# "ok", which hands the module's own result to the whole stack; jumping on
+# pam_listfile's failure would fail every login it skipped. So the list is
+# read with sense=deny: a listed admin gets AUTH_ERR (ignored, falls through
+# to the nullok line), anyone else SUCCESS, which jumps over the two lines
+# of the nullok path to the strict one. onerr=succeed: a missing or unsafe
+# list (not root-owned, world-writable) also means the strict path.
+#
+#   listed, no secret     → nullok returns PAM_IGNORE, pam_permit (jump 1) → login
+#   listed, secret        → nullok module asks for the code, like everyone
+#   not listed            → jump 2 → module without nullok → code required
 #
 # forward_pass is NOT used — typed characters must not be passed on to other
 # modules as a password; password authentication is disabled.
-auth    required    pam_google_authenticator.so{{ ' nullok' if ssh_totp_allow_unenrolled | default(true) | bool else '' }}
-
-# Supplies the SUCCESS the stack needs when the module above returned
-# PAM_IGNORE (nullok, not enrolled). It cannot override a FAILED TOTP check:
-# "required" failures are remembered until the end of the stack.
-auth    required    pam_permit.so
+auth    [success=2 default=ignore]    pam_listfile.so item=user sense=deny file=/etc/security/totp-pending onerr=succeed
+auth    required                      pam_google_authenticator.so nullok
+auth    [success=1 default=ignore]    pam_permit.so
+auth    required                      pam_google_authenticator.so
+# Supplies the SUCCESS the stack needs when the nullok module returned
+# PAM_IGNORE (in the window, not enrolled). It cannot override a FAILED
+# TOTP check: "required" failures are remembered until the end of the stack.
+auth    required                      pam_permit.so
 {% else %}
 # --- Keyboard-interactive auth: disabled (ssh_totp_enabled: false) ----------
 # 🚨 TOTP second-factor is disabled. sshd_config's AuthenticationMethods is

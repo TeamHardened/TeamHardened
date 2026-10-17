@@ -1,12 +1,35 @@
 ---
 # =============================================================================
-# TOTP enrollment helper
+# TOTP enrollment, for every admin, whenever they are added
 #
-# Deploys a convenience script that each admin runs once to enroll their phone
-# as a TOTP second factor. After running the script, future SSH logins require
-# both the SSH private key AND the 6-digit code from the Google Authenticator
-# (or compatible) app.
+# An admin without a TOTP secret (new, or reset after a lost phone) gets an
+# enrollment window: ssh_totp_enroll_window_days during which a key-only
+# login is allowed, but forced to run setup-totp.sh and nothing else. The
+# window opens when the playbook first sees the admin without a secret, or
+# on a newer totp_reset date in their admin_users entry; it closes when they
+# enroll, or expires. /usr/local/sbin/totp-enroll-sync keeps that state and
+# publishes it to sshd and PAM; a superuser can also enroll an admin
+# directly with `sudo totp-enroll <admin>`. See roles/ssh/README.md .
+#
+# Runs before sshd_config and the PAM stack are deployed, so the files they
+# read (/etc/ssh/sshd_totp_pending.conf, /etc/security/totp-pending) are
+# already current when they start using them.
 # =============================================================================
+
+- name: Check the enrollment settings
+  ansible.builtin.assert:
+    that:
+      - ssh_totp_enroll_window_days | string is match('^[0-9]+$')
+      - ssh_totp_enroll_window_days | int >= 1
+      - >-
+        admin_users | selectattr('totp_reset', 'defined') | rejectattr('totp_reset', 'none')
+        | map(attribute='totp_reset') | map('string')
+        | reject('match', '^[0-9]{4}-[0-9]{2}-[0-9]{2}$') | list | length == 0
+    fail_msg: >-
+      ssh_totp_enroll_window_days must be a whole number of days, 1 or more
+      (advanced.yml), and every totp_reset in admin_users a quoted date,
+      "YYYY-MM-DD" (quickstart.yml).
+    quiet: true
 
 # Deploy the TOTP setup script to a system-wide location. Placing it in
 # /usr/local/sbin/ makes it accessible via sudo without needing to know the
@@ -99,20 +122,138 @@
       echo "(password manager). They are single-use codes for when your"
       echo "TOTP device is unavailable."
 
-# Display a prominent reminder in the Ansible run output so the operator
-# does not forget to have each admin enroll TOTP before nullok is removed.
-# Shown only while unenrolled logins are still allowed.
-- name: Remind admins to enroll TOTP
+- name: Deploy the TOTP enrollment tools
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "/usr/local/sbin/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    # Run by sshd as the admin: must be executable by everyone.
+    - { src: totp-first-login.j2, dest: totp-first-login, mode: "0755" }
+    # Run as root only (timer, playbook, sudo).
+    - { src: totp-enroll-sync.j2, dest: totp-enroll-sync, mode: "0700" }
+    - { src: totp-enroll.j2, dest: totp-enroll, mode: "0700" }
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Create the TOTP enrollment state directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    # The admin list holds email addresses; the state, who may log in on
+    # the key alone. Root only.
+    mode: "0700"
+  loop:
+    - /etc/totp-enroll
+    - /var/lib/totp-enroll
+
+# §doc ssh.enroll-admins — The admins the windows are kept for
+- name: Write the list of active admins for totp-enroll-sync
+  ansible.builtin.copy:
+    dest: /etc/totp-enroll/admins
+    owner: root
+    group: root
+    mode: "0600"
+    # One active admin per line: name, email, totp_reset (- when unset),
+    # tab-separated. Same active test as the users role: a missing or false
+    # `suspended` is active. Suspended admins are left out, so their state
+    # is dropped and they never hold a window.
+    content: |
+      {% for u in (admin_users | rejectattr('suspended', 'defined') | list)
+                  + (admin_users | selectattr('suspended', 'defined') | rejectattr('suspended') | list) %}
+      {{ u.name }}	{{ u.email | default('-', true) }}	{{ u.totp_reset | default('-', true) }}
+      {% endfor %}
+
+# sshd_config Includes this file (sshd -t fails on a missing Include), so it
+# must exist before the template task validates. totp-enroll-sync owns it
+# afterwards: create it, never overwrite it.
+- name: Create the sshd file for admins still enrolling
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_totp_pending.conf
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+    content: |
+      # Managed by totp-enroll-sync — do not edit. Admins inside their TOTP
+      # enrollment window: a key-only login may only run setup-totp.sh.
+
+- name: Open, close and publish the enrollment windows
+  ansible.builtin.command: /usr/local/sbin/totp-enroll-sync
+  register: ssh_totp_sync
+  changed_when: "'changed' in ssh_totp_sync.stdout"
+  # It writes state and can reload sshd; nothing to preview in check mode.
+  when: not ansible_check_mode
+
+- name: Deploy the timer that keeps the enrollment windows current
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: "{{ item.content }}"
+  loop:
+    - name: totp-enroll-sync.service
+      content: |
+        # Managed by Ansible (ssh role). Closes a TOTP enrollment window as
+        # soon as the admin enrolls or the window expires, between playbook
+        # runs. See /usr/local/sbin/totp-enroll-sync .
+        [Unit]
+        Description=Keep the TOTP enrollment windows current
+
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/totp-enroll-sync
+        # It writes /etc/ssh, /etc/security, /var/lib/totp-enroll and, to
+        # apply a totp_reset dated in the future once that day comes, an
+        # admin's old secret in their home: no ProtectSystem/ProtectHome.
+        PrivateTmp=yes
+        NoNewPrivileges=yes
+    - name: totp-enroll-sync.timer
+      content: |
+        # Managed by Ansible (ssh role).
+        [Unit]
+        Description=Keep the TOTP enrollment windows current, every minute
+
+        [Timer]
+        OnBootSec=1min
+        OnUnitActiveSec=1min
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+  register: ssh_totp_units
+
+- name: Enable the enrollment timer
+  ansible.builtin.systemd:
+    name: totp-enroll-sync.timer
+    state: started
+    enabled: true
+    daemon_reload: "{{ ssh_totp_units is changed }}"
+
+- name: Read the enrollment state
+  ansible.builtin.command: /usr/local/sbin/totp-enroll-sync --status
+  register: ssh_totp_status
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+# Shown while any admin still has to enroll, or can no longer log in.
+- name: Show admins who still have to set up TOTP
   ansible.builtin.debug:
-    msg:
-      - "============================================================"
-      - "ACTION REQUIRED: Each admin must set up TOTP on first login."
-      - "Run as each admin user:"
-      - "  sudo -u <username> /usr/local/sbin/setup-totp.sh"
-      - "Or have each admin run it themselves after first login:"
-      - "  /usr/local/sbin/setup-totp.sh"
-      - "Until an admin enrolls, they log in with the SSH key alone"
-      - "(ssh_totp_allow_unenrolled: true). Once all admins have"
-      - "enrolled, set it to false in advanced.yml and re-run --tags ssh."
-      - "============================================================"
-  when: ssh_totp_allow_unenrolled | default(true) | bool
+    msg: >-
+      {{ ['TOTP enrollment (roles/ssh/README.md#totp-enrollment):']
+         + (ssh_totp_status.stdout_lines | reject('search', ': enrolled$') | list)
+         + ['Pending admins log in once with ssh -t <admin>@<host> to enroll;'
+            ' instructions were emailed to those with an address.'
+            ' Expired: set totp_reset to today on their admin_users entry, or'
+            ' sudo totp-enroll <admin> with them present.'] }}
+  when: >-
+    ssh_totp_status.stdout_lines | default([])
+    | reject('search', ': enrolled$') | list | length > 0

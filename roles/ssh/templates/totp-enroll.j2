@@ -1,0 +1,61 @@
+#!/bin/bash
+# Managed by Ansible — do not edit manually.
+# Role: ssh | Template: totp-enroll.j2
+# Deployed to: /usr/local/sbin/totp-enroll (root only)
+#
+{# §doc ssh.assisted-enroll — sudo totp-enroll: a superuser sets up an admin's TOTP #}
+# Run by a superuser, with the admin present (in person, or on a screen
+# share they control):  sudo totp-enroll <admin>
+#
+# For an admin whose enrollment window expired, who lost their phone, or who
+# wants help. It writes a new secret for the admin, owned by them (mode
+# 0400, where PAM requires it), shows its QR code for the admin to scan, and
+# asks for the first code from their app to confirm. The admin's previous
+# secret stops working at once.
+#
+# The trade-off: the superuser sees the seed as it is shown. Show it only to
+# the admin, never send it (email, chat, a photo of the screen) and do not
+# keep it. The self-service window (setup-totp.sh at first login) avoids
+# this and is the default path; this command is for when it is not enough.
+# Every use raises an alert to the security list, naming who ran it.
+set -euo pipefail
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+ADMIN_GROUP={{ admin_group }}
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Run it with sudo:  sudo totp-enroll <admin>" >&2
+  exit 1
+fi
+u=${1:-}
+if ! [[ $u =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]] || ! getent passwd "$u" > /dev/null; then
+  echo "usage: sudo totp-enroll <admin>   (no such account: '${u}')" >&2
+  exit 2
+fi
+if ! id -nG "$u" | tr ' ' '\n' | grep -qx "$ADMIN_GROUP"; then
+  echo "$u is not in $ADMIN_GROUP, so cannot log in over SSH; nothing to set up." >&2
+  exit 2
+fi
+by=${SUDO_USER:-root}
+secret="$(getent passwd "$u" | cut -d: -f6)/.google_authenticator"
+
+echo "This sets up a NEW TOTP secret for $u; any existing one stops working."
+echo "Its QR code appears on this screen: $u must be the one to scan it."
+echo "Never send it on, and do not keep a copy."
+read -r -p "Is $u here, ready to scan? [y/N] " ok
+case "$ok" in [yY]*) ;; *) echo "Nothing changed."; exit 0 ;; esac
+
+# The file is written by the admin's own account, so it is theirs, as the
+# PAM module requires. It replaces the old one only once it is complete: if
+# this is interrupted, the old secret still works.
+new="$secret.new"
+rm -f -- "$new"
+trap 'rm -f -- "$new"' EXIT
+runuser -u "$u" -- google-authenticator -t -d -f -r 3 -R 30 -w 3 -s "$new"
+chmod 0400 "$new"
+mv -f -- "$new" "$secret"
+
+/usr/local/sbin/totp-enroll-sync --assisted "$u" "$by" > /dev/null
+echo
+echo "TOTP set up for $u. $u logs in with the SSH key and a code from the app;"
+echo "the emergency scratch codes above belong in $u's password manager."

@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 344" width="800" role="img" aria-labelledby="title desc">
+  <title id="title">The life of an admin’s TOTP enrollment</title>
+  <desc id="desc">An admin with no TOTP secret yet, a new admin or one with a totp_reset date, gets an open window at the next sync. While it is open, the SSH key alone gets in, but can only run setup-totp.sh; it stays open for ssh_totp_enroll_window_days. When the admin enrolls they are Enrolled: every login needs the key and a code, and a lost secret means no login. A totp_reset moves an enrolled admin back to an open window. If the days run out, the window expires and the key alone is refused until a reset: a totp_reset opens a new window, or a superuser runs sudo totp-enroll, which enrolls the admin directly. Each change is alerted to the security list; the admin is emailed when the window opens and when they enroll.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="799" height="343" rx="12"/>
+  <!-- Start: an admin without a secret -->
+  <rect class="neutral" x="24" y="40" width="200" height="80" rx="8"/>
+  <text class="ink title" x="40" y="66">No secret yet</text>
+  <text class="muted small" x="40" y="86">a new admin, or</text>
+  <text class="muted small" x="40" y="102">a totp_reset date</text>
+  <!-- State: window open -->
+  <rect class="control" x="296" y="40" width="208" height="80" rx="8"/>
+  <text class="t-control title" x="312" y="66">Window open</text>
+  <text class="muted small" x="312" y="86">key alone: setup-totp.sh only</text>
+  <text class="muted small" x="312" y="102">ssh_totp_enroll_window_days</text>
+  <!-- State: enrolled -->
+  <rect class="protected" x="576" y="40" width="200" height="80" rx="8"/>
+  <text class="t-protected title" x="592" y="66">Enrolled</text>
+  <text class="muted small" x="592" y="86">every login: key + code</text>
+  <text class="muted small" x="592" y="102">a lost secret: no login</text>
+  <!-- State: expired -->
+  <rect class="untrusted" x="296" y="212" width="208" height="80" rx="8"/>
+  <text class="t-untrusted title" x="312" y="238">Window expired</text>
+  <text class="muted small" x="312" y="258">the key alone is refused</text>
+  <text class="muted small" x="312" y="274">until a reset</text>
+  <!-- Transitions -->
+  <path class="line" d="M224 80H292" marker-end="url(#arrow)"/>
+  <text class="muted small" x="258" y="72" text-anchor="middle">next sync</text>
+  <path class="line" d="M504 64H572" marker-end="url(#arrow)"/>
+  <text class="muted small" x="538" y="56" text-anchor="middle">enrolls</text>
+  <path class="line" d="M576 100H508" marker-end="url(#arrow)"/>
+  <text class="muted small" x="540" y="116" text-anchor="middle">totp_reset</text>
+  <path class="line" d="M352 120V208" marker-end="url(#arrow)"/>
+  <text class="muted small" x="344" y="168" text-anchor="end">days run out</text>
+  <path class="line" d="M448 212V124" marker-end="url(#arrow)"/>
+  <text class="muted small" x="456" y="168" text-anchor="start">totp_reset</text>
+  <path class="line" d="M504 252H676V124" marker-end="url(#arrow)"/>
+  <text class="muted small" x="520" y="244" text-anchor="start">sudo totp-enroll</text>
+  <!-- Every transition is alerted -->
+  <text class="muted small" x="24" y="324">Each change is alerted to the security list; the admin is emailed when the window opens and when they enroll.</text>
+</svg>

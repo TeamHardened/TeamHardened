@@ -545,3 +545,19 @@ AcceptEnv LANG LC_*
 # makes no changes for Tailscale — the tailscale role manages the daemon. The
 # comment is a reminder that two SSH auth paths exist while it is enabled.
 {% endif %}
+
+{% if ssh_totp_enabled | default(true) | bool %}
+# --- Admins still enrolling TOTP ----------------------------------------------
+{# §doc ssh.enroll-match — A key-only login can only enroll #}
+# /etc/ssh/sshd_totp_pending.conf holds one "Match User" block naming the
+# admins inside their TOTP enrollment window, written by
+# /usr/local/sbin/totp-enroll-sync (every minute, and on each playbook run).
+# PAM lets exactly those admins in on the key alone (/etc/pam.d/sshd), so
+# the block forces /usr/local/sbin/totp-first-login on them: it runs
+# setup-totp.sh and ends the session, with no shell, no command, no
+# forwarding. Someone holding only a new admin's key can therefore enroll
+# their own phone, nothing more, and that raises an alert to the security
+# list and to the admin. With nobody enrolling the file holds comments only.
+# It must stay the LAST line here: a Match block runs to the end of the file.
+Include /etc/ssh/sshd_totp_pending.conf
+{% endif %}

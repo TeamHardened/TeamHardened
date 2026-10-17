@@ -19,8 +19,11 @@
 #      without warnings
 #  11. Post-quantum hybrid key exchange is offered first and negotiated;
 #      a classical-only client still connects
-#  12. Real logins as testadmin over localhost succeed (enrolled TOTP and
-#      nullok paths) and the session's audit UID is testadmin's UID
+#  12. Real logins as testadmin over localhost through the TOTP enrollment
+#      lifecycle: a new admin's key only reaches the forced enrollment
+#      command; key + code succeeds with testadmin's audit UID; a wrong code
+#      or a lost secret is refused; a reset opens a window, which expires;
+#      sudo totp-enroll enrolls again; each step raises its alert
 # =============================================================================
 
 - name: Verify — ssh role security assertions
@@ -206,7 +209,8 @@
     # down prove it WORKS; these asserts say why it fails if it ever changes:
     #   - "required pam_google_authenticator" + "required pam_permit" is the
     #     upstream pattern: a wrong code stays a failure, a not-enrolled user
-    #     (PAM_IGNORE under nullok) is let in by pam_permit.
+    #     (PAM_IGNORE under nullok) is let in by pam_permit. nullok applies
+    #     only to admins in /etc/security/totp-pending (the pam_listfile jump).
     #   - "sufficient" + "pam_deny" (an earlier version) refuses every
     #     not-enrolled admin; "required" + "pam_deny" refuses everyone.
     #   - "user=root" makes the module accept only ROOT-owned secret files,
@@ -225,13 +229,20 @@
     - name: Assert the TOTP auth stack is required TOTP + pam_permit
       ansible.builtin.assert:
         that:
+          - >-
+            pam_sshd | regex_search('(?m)^auth\\s+\\[success=2 default=ignore\\]\\s+pam_listfile\\.so'
+            ~ ' item=user sense=deny file=/etc/security/totp-pending onerr=succeed\\s*$') is not none
           - pam_sshd | regex_search('(?m)^auth\\s+required\\s+pam_google_authenticator\\.so\\s+nullok\\s*$') is not none
+          - pam_sshd | regex_search('(?m)^auth\\s+\\[success=1 default=ignore\\]\\s+pam_permit\\.so\\s*$') is not none
+          - pam_sshd | regex_search('(?m)^auth\\s+required\\s+pam_google_authenticator\\.so\\s*$') is not none
           - pam_sshd | regex_search('(?m)^auth\\s+required\\s+pam_permit\\.so\\s*$') is not none
           - pam_sshd | regex_search('(?m)^auth\\s+\\S+\\s+pam_deny\\.so') is none
           - pam_sshd | regex_search('(?m)^auth\\s.*user=root') is none
         fail_msg: >-
-          /etc/pam.d/sshd's auth phase is not 'required pam_google_authenticator.so
-          nullok' followed by 'required pam_permit.so' (without user=root).
+          /etc/pam.d/sshd's auth phase is not the enrollment-window stack: the
+          pam_listfile jump, 'required pam_google_authenticator.so nullok' for
+          listed admins, the strict 'required pam_google_authenticator.so' for
+          everyone else, and 'required pam_permit.so' (without user=root).
           'sufficient'/'pam_deny' locks out admins who have not enrolled TOTP,
           and user=root rejects every admin-owned secret file. See
           roles/ssh/templates/pam_sshd.j2.
@@ -325,8 +336,11 @@
     - name: Assert the negotiated key exchange algorithms
       ansible.builtin.assert:
         that:
-          - ssh_kex_pq.rc == 0
-          - ssh_kex_classic.rc == 0
+          # testadmin has not enrolled yet, so the login reaches the forced
+          # enrollment command, which exits 1 without a terminal: the
+          # handshake and authentication succeeded either way (255 = not).
+          - ssh_kex_pq.rc in [0, 1]
+          - ssh_kex_classic.rc in [0, 1]
           # The CLIENT's preference order decides between the two hybrids
           # (openSUSE's ssh client prefers sntrup761); either is post-quantum.
           - >-
@@ -345,16 +359,47 @@
     # a wrong TOTP control flag or a secret file the module refuses to read
     # fails here even when every file assert above passes.
     #
-    # testadmin enrolls with the real /usr/local/sbin/setup-totp.sh (so the
-    # file's owner and mode are exactly what admins get); the random secret
-    # is then swapped for a fixed test secret so the code can be computed
-    # here and fed to ssh through SSH_ASKPASS (no terminal needed). Logins:
-    #   enrolled, correct code → must succeed
-    #   enrolled, wrong code   → must be refused (the second factor works)
-    #   not enrolled (nullok)  → must succeed (bootstrap window)
-    # Successful logins print /proc/self/loginuid and the UID: equal values
-    # prove pam_loginuid ran (unset would be 4294967295).
+    # It follows one admin through the TOTP enrollment lifecycle
+    # (roles/ssh/templates/totp-enroll-sync.j2):
+    #   new, in the window   → the key alone gets in, but only to the forced
+    #                          enrollment command: no command runs
+    #   enrolled             → correct code succeeds, wrong code is refused,
+    #                          a lost secret means no login (not a new window)
+    #   totp_reset           → a new window
+    #   window expired       → the key alone is refused
+    #   sudo totp-enroll     → enrolled again, by a superuser
+    # and that each step raised its alert. testadmin enrolls with the real
+    # /usr/local/sbin/setup-totp.sh (so the file's owner and mode are exactly
+    # what admins get); the random secret is then swapped for a fixed test
+    # secret so the code can be computed here and fed to ssh through
+    # SSH_ASKPASS (no terminal needed). Successful logins print
+    # /proc/self/loginuid and the UID: equal values prove pam_loginuid ran
+    # (unset would be 4294967295).
     # -------------------------------------------------------------------------
+
+    - name: Read testadmin's enrollment state after converge
+      ansible.builtin.command: /usr/local/sbin/totp-enroll-sync --status
+      register: totp_status_new
+      changed_when: false
+
+    - name: Read the pending lists PAM and sshd use
+      ansible.builtin.command: cat /etc/security/totp-pending /etc/ssh/sshd_totp_pending.conf
+      register: totp_lists_new
+      changed_when: false
+
+    - name: Assert a new admin gets an enrollment window, published to PAM and sshd
+      ansible.builtin.assert:
+        that:
+          - >-
+            totp_status_new.stdout is search('^testadmin: pending, may enroll until ', multiline=true)
+          - totp_lists_new.stdout_lines[0] == 'testadmin'
+          - "'Match User testadmin' in totp_lists_new.stdout"
+          - "'ForceCommand /usr/local/sbin/totp-first-login' in totp_lists_new.stdout"
+        fail_msg: >-
+          testadmin (no TOTP secret) should be inside an enrollment window, listed in
+          /etc/security/totp-pending and forced to totp-first-login by
+          /etc/ssh/sshd_totp_pending.conf. Status: {{ totp_status_new.stdout }};
+          lists: {{ totp_lists_new.stdout }}
 
     - name: Install a TOTP code generator for SSH_ASKPASS
       ansible.builtin.copy:
@@ -370,6 +415,52 @@
           mac = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()
           off = mac[-1] & 15
           print("%06d" % ((struct.unpack(">I", mac[off:off + 4])[0] & 0x7FFFFFFF) % 1000000))
+
+    - name: Log in as testadmin with the key alone, inside the window
+      ansible.builtin.command:
+        argv: &ssh_login_argv
+          - setsid
+          - ssh
+          - -i
+          - /root/molecule_testadmin_key
+          - -p
+          - "{{ ssh_port }}"
+          - -o
+          - StrictHostKeyChecking=no
+          - -o
+          - UserKnownHostsFile=/dev/null
+          - -o
+          - LogLevel=ERROR
+          - -o
+          - ConnectTimeout=10
+          - -o
+          - NumberOfPasswordPrompts=1
+          - testadmin@127.0.0.1
+          - cat /proc/self/loginuid; echo; id -u
+        stdin: ""
+      environment: &ssh_login_env
+        SSH_ASKPASS: /root/molecule_totp_askpass
+        SSH_ASKPASS_REQUIRE: force
+        DISPLAY: ":0"
+      register: ssh_login_window
+      changed_when: false
+      failed_when: false
+
+    # rc 1 and the message come from totp-first-login: authentication passed
+    # on the key alone (rc 255 would be a refusal), and the command asked
+    # for never ran (it would print two numbers).
+    - name: Assert the window lets the key in only to enroll
+      ansible.builtin.assert:
+        that:
+          - ssh_login_window.rc == 1
+          - "'has to set up TOTP before anything else' in ssh_login_window.stdout"
+          - ssh_login_window.stdout_lines | select('match', '^[0-9]+$') | list | length == 0
+        fail_msg: >-
+          A key-only login inside the enrollment window should reach the forced
+          command totp-first-login and run nothing else (rc={{ ssh_login_window.rc }},
+          stdout={{ ssh_login_window.stdout_lines }}, stderr={{ ssh_login_window.stderr }}).
+          rc 255: PAM or sshd refused it, so a new admin cannot enroll. Numbers in
+          stdout: the command ran, so a stolen new key is a shell.
 
     # google-authenticator asks for a first code to confirm the app works;
     # "-1" skips that check (there is no phone in CI).
@@ -403,32 +494,34 @@
           chmod 0400 ~/.google_authenticator'
       changed_when: true
 
+    - name: Close the window now (the timer would within a minute)
+      ansible.builtin.command: /usr/local/sbin/totp-enroll-sync
+      register: totp_sync_enrolled
+      changed_when: "'changed' in totp_sync_enrolled.stdout"
+
+    - name: Read the state and lists after enrollment
+      ansible.builtin.shell: |
+        /usr/local/sbin/totp-enroll-sync --status
+        echo "pam=[$(cat /etc/security/totp-pending)]"
+        grep -c '^Match' /etc/ssh/sshd_totp_pending.conf || true
+      register: totp_after_enroll
+      changed_when: false
+
+    - name: Assert enrolling closed the window
+      ansible.builtin.assert:
+        that:
+          - >-
+            totp_after_enroll.stdout_lines == ['testadmin: enrolled', 'pam=[]', '0']
+        fail_msg: >-
+          After testadmin enrolled, totp-enroll-sync should mark them enrolled and
+          empty both lists, so the key alone no longer gets in. Got
+          {{ totp_after_enroll.stdout_lines }}.
+
     - name: Log in as testadmin over SSH (key + correct TOTP code)
       ansible.builtin.command:
-        argv: &ssh_login_argv
-          - setsid
-          - ssh
-          - -i
-          - /root/molecule_testadmin_key
-          - -p
-          - "{{ ssh_port }}"
-          - -o
-          - StrictHostKeyChecking=no
-          - -o
-          - UserKnownHostsFile=/dev/null
-          - -o
-          - LogLevel=ERROR
-          - -o
-          - ConnectTimeout=10
-          - -o
-          - NumberOfPasswordPrompts=1
-          - testadmin@127.0.0.1
-          - cat /proc/self/loginuid; echo; id -u
+        argv: *ssh_login_argv
         stdin: ""
-      environment: &ssh_login_env
-        SSH_ASKPASS: /root/molecule_totp_askpass
-        SSH_ASKPASS_REQUIRE: force
-        DISPLAY: ":0"
+      environment: *ssh_login_env
       register: ssh_login_enrolled
       changed_when: false
       failed_when: false
@@ -444,7 +537,7 @@
       changed_when: false
       failed_when: false
 
-    - name: Remove testadmin's TOTP enrollment (back to a fresh admin)
+    - name: Lose testadmin's TOTP secret
       ansible.builtin.file:
         path: /home/testadmin/.google_authenticator
         state: absent
@@ -455,34 +548,68 @@
       ansible.builtin.pause:
         seconds: 8
 
-    - name: Log in as testadmin over SSH (key only, nullok TOTP path)
-      ansible.builtin.command:
-        argv: *ssh_login_argv
-        stdin: ""
+    - name: Sync, then try the key alone without a secret, outside any window
+      ansible.builtin.shell: |
+        /usr/local/sbin/totp-enroll-sync > /dev/null
+        setsid ssh -i /root/molecule_testadmin_key -p {{ ssh_port }} \
+          -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+          -o LogLevel=ERROR -o ConnectTimeout=10 -o NumberOfPasswordPrompts=1 \
+          testadmin@127.0.0.1 'id -u' < /dev/null
       environment: *ssh_login_env
-      register: ssh_login_nullok
+      register: ssh_login_lost
       changed_when: false
       failed_when: false
+
+    # A totp_reset dated today: the playbook writes it into this file.
+    - name: Request a reset for testadmin
+      ansible.builtin.shell: |
+        set -e
+        printf 'testadmin\ttestadmin@example.com\t%s\n' "$(date +%F)" > /etc/totp-enroll/admins
+        /usr/local/sbin/totp-enroll-sync > /dev/null
+        /usr/local/sbin/totp-enroll-sync --status
+        cat /etc/security/totp-pending
+      register: totp_after_reset
+      changed_when: true
+
+    - name: Let the window run out (backdate its start), then sync
+      ansible.builtin.shell: |
+        set -e
+        sed -i 's/^start=.*/start=1/' /var/lib/totp-enroll/testadmin
+        /usr/local/sbin/totp-enroll-sync > /dev/null
+        /usr/local/sbin/totp-enroll-sync --status
+        echo "pam=[$(cat /etc/security/totp-pending)]"
+      register: totp_after_expiry
+      changed_when: true
+
+    # google-authenticator's first-code check is skipped again with -1.
+    - name: Enroll testadmin as a superuser would, with sudo totp-enroll
+      ansible.builtin.shell: |
+        set -e
+        printf 'y\n-1\n' | /usr/local/sbin/totp-enroll testadmin > /dev/null
+        /usr/local/sbin/totp-enroll-sync --status
+        stat -c '%U %a' /home/testadmin/.google_authenticator
+      register: totp_after_assisted
+      changed_when: true
+
+    - name: Read the alerts raised
+      ansible.builtin.command: grep '^ALERT' /var/log/molecule-host-alert.log
+      register: totp_alerts
+      changed_when: false
 
     - name: Assert both valid SSH logins succeeded with the audit UID set
       ansible.builtin.assert:
         that:
-          - item.result.rc == 0
-          - item.result.stdout_lines | length == 2
-          - item.result.stdout_lines[0] == item.result.stdout_lines[1]
+          - ssh_login_enrolled.rc == 0
+          - ssh_login_enrolled.stdout_lines | length == 2
+          - ssh_login_enrolled.stdout_lines[0] == ssh_login_enrolled.stdout_lines[1]
         fail_msg: >-
-          SSH login as testadmin ({{ item.path }}) failed or the session's
-          audit UID is wrong (rc={{ item.result.rc }},
-          stdout={{ item.result.stdout_lines }}, stderr={{ item.result.stderr }}).
+          SSH login as testadmin (key + TOTP code) failed or the session's
+          audit UID is wrong (rc={{ ssh_login_enrolled.rc }},
+          stdout={{ ssh_login_enrolled.stdout_lines }}, stderr={{ ssh_login_enrolled.stderr }}).
           rc != 0 means sshd or the PAM stack rejects a valid login — admins
           in that state are locked out; check /etc/pam.d/sshd and journalctl
           (pam_google_authenticator logs why it refused). A loginuid of
           4294967295 means pam_loginuid did not run.
-      loop:
-        - { path: "enrolled: key + TOTP code", result: "{{ ssh_login_enrolled }}" }
-        - { path: "not enrolled: key + nullok", result: "{{ ssh_login_nullok }}" }
-      loop_control:
-        label: "{{ item.path }}"
 
     - name: Assert the wrong TOTP code was refused
       ansible.builtin.assert:
@@ -494,3 +621,47 @@
           (rc={{ ssh_login_wrong.rc }}, stdout={{ ssh_login_wrong.stdout_lines }}).
           The second factor is not enforced — check that the TOTP module is
           'required' in /etc/pam.d/sshd.
+
+    - name: Assert a lost secret outside a window means no login
+      ansible.builtin.assert:
+        that:
+          - ssh_login_lost.rc == 255
+          - ssh_login_lost.stdout_lines | length == 0
+        fail_msg: >-
+          An enrolled admin whose secret file is gone logged in on the key alone
+          (rc={{ ssh_login_lost.rc }}, stdout={{ ssh_login_lost.stdout_lines }}).
+          Only an admin inside an enrollment window may; deleting one's own
+          secret must not open a new one.
+
+    - name: Assert reset, expiry and assisted enrollment each did their part
+      ansible.builtin.assert:
+        that:
+          - >-
+            totp_after_reset.stdout_lines[0] is match('testadmin: pending, may enroll until ')
+          - totp_after_reset.stdout_lines[1] == 'testadmin'
+          - >-
+            totp_after_expiry.stdout_lines == ['testadmin: expired', 'pam=[]']
+          - >-
+            totp_after_assisted.stdout_lines == ['testadmin: enrolled', 'testadmin 400']
+        fail_msg: >-
+          After a totp_reset: {{ totp_after_reset.stdout_lines }} (expected a
+          pending window, listed for PAM). After the window ran out:
+          {{ totp_after_expiry.stdout_lines }} (expected expired, unlisted).
+          After sudo totp-enroll: {{ totp_after_assisted.stdout_lines }}
+          (expected enrolled, the secret owned by testadmin, mode 400).
+
+    - name: Assert each step raised its alert
+      ansible.builtin.assert:
+        that:
+          - totp_alerts.stdout is search('--to testadmin@example.com --subject Set up two-factor login on ')
+          - totp_alerts.stdout is search('--to security --subject TOTP enrollment open for testadmin ')
+          - totp_alerts.stdout is search('--to security --subject TOTP set up for testadmin ')
+          - totp_alerts.stdout is search('--to testadmin@example.com --subject Two-factor login set up on ')
+          - totp_alerts.stdout is search('--to security --subject TOTP for testadmin on \S+ reset')
+          - totp_alerts.stdout is search('--to security --subject TOTP enrollment for testadmin on \S+ expired')
+          - totp_alerts.stdout is search('--to security --subject TOTP for testadmin on \S+ set up by root')
+        fail_msg: >-
+          An enrollment step raised no alert (or not to whom it should). The
+          admin is told when their window opens and when they enrolled, the
+          security list of every window, enrollment, reset, expiry and assisted
+          enrollment. Alerts raised: {{ totp_alerts.stdout_lines }}

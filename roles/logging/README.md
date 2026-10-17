@@ -81,7 +81,7 @@ Writing to the log needs no privilege, so anyone on the server could write a lin
 >
 > Many security frameworks (PCI-DSS 10.7, HIPAA) require 12 months of log retention. Logrotate is configured for weekly rotation with 52 historical copies, compressed to minimize disk use. Combined with remote syslog forwarding, logs exist in at least two independent locations for the full retention period, satisfying both the retention requirement and the integrity requirement.
 >
-> **Configurable:** `log_rotate_frequency` and `log_rotate_keep`. **In the code:** [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate"), [the setting](../../group_vars/all/advanced.yml#L1010 "§doc logging.settings").
+> **Configurable:** `log_rotate_frequency` and `log_rotate_keep`. **In the code:** [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate"), [the setting](../../group_vars/all/advanced.yml#L1013 "§doc logging.settings").
 
 </details>
 
@@ -195,7 +195,7 @@ By default this server does. To let the remote collector send it instead, set up
 
 ## Where it lives in the code
 
-- **Settings you change:** [the remote collector](../../group_vars/all/features.yml#L391 "§doc logging.remote-setting") (`features.yml`), [rotation and the queue](../../group_vars/all/advanced.yml#L1010 "§doc logging.settings") (`advanced.yml`), [the certificates](../../vault/secrets.yml.example#L101 "§doc logging.vault") (`vault/secrets.yml`).
+- **Settings you change:** [the remote collector](../../group_vars/all/features.yml#L391 "§doc logging.remote-setting") (`features.yml`), [rotation and the queue](../../group_vars/all/advanced.yml#L1013 "§doc logging.settings") (`advanced.yml`), [the certificates](../../vault/secrets.yml.example#L101 "§doc logging.vault") (`vault/secrets.yml`).
 - **syslog-ng**, `templates/syslog-ng.conf.j2`: [the system log](templates/syslog-ng.conf.j2#L65 "§doc logging.source-system") · [fail2ban's ban log](templates/syslog-ng.conf.j2#L120 "§doc logging.source-fail2ban") · [the three files](templates/syslog-ng.conf.j2#L194 "§doc logging.files"); the remote copy, `templates/syslog-ng-remote.conf.j2`: [TLS and the disk queue](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") · [what is forwarded](templates/syslog-ng-remote.conf.j2#L102 "§doc logging.remote-filter")
 - **The tasks:** [syslog-ng replaces rsyslog](tasks/syslog_ng.yml#L18 "§doc logging.syslog-ng") · [checked before a restart](tasks/main.yml#L72 "§doc logging.check") · [one stanza per log](tasks/logrotate.yml#L2 "§doc logging.logrotate") · [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate") · [logs this playbook creates](tasks/logrotate.yml#L46 "§doc logging.security-logrotate") · [remote forwarding](tasks/remote_syslog.yml#L26 "§doc logging.remote") · [egress block alerts](tasks/egress_alert.yml#L2 "§doc logging.egress-alert")
 - **Alerts**: [collected](templates/syslog-ng-host-alerts.conf.j2#L5 "§doc logging.host-alerts") · [who counts](templates/syslog-ng.conf.j2#L172 "§doc logging.trusted-alerts") · [the mailer](files/host-alert-mail.py#L7 "§doc logging.alert-mailer") · [its tasks](tasks/host_alerts.yml#L2 "§doc logging.host-alerts-tasks")

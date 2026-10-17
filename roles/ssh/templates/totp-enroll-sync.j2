@@ -1,0 +1,261 @@
+#!/bin/bash
+# Managed by Ansible — do not edit manually.
+# Role: ssh | Template: totp-enroll-sync.j2
+# Deployed to: /usr/local/sbin/totp-enroll-sync (root only)
+#
+{# §doc ssh.enroll-sync — Enrollment windows, kept by one script #}
+# Keeps every admin's TOTP enrollment state, so an admin added long after
+# the first run (or one who lost their phone) can set up their second
+# factor without anyone relaxing SSH for everybody.
+#
+#   pending   the admin has no secret yet and may log in with the key alone
+#             to run setup-totp.sh, and nothing else, until the window
+#             closes (ssh_totp_enroll_window_days after it opened)
+#   enrolled  the admin has a secret; every login needs key + code
+#   expired   the window closed unused; key-only logins are refused until
+#             a new totp_reset date or `sudo totp-enroll <admin>`
+#
+# Input: /etc/totp-enroll/admins, written by the playbook, one active admin
+# per line: name, email (or -), totp_reset date (or -), tab-separated.
+# State: /var/lib/totp-enroll/<admin> (root, 0600), key=value lines.
+# Output: /etc/security/totp-pending (pam_listfile: these admins get nullok)
+# and /etc/ssh/sshd_totp_pending.conf (their forced command). The two always
+# agree, and a list change never lets anyone in on the key alone without the
+# forced command: an admin is added to sshd's block before PAM's list, and
+# removed from PAM's list before sshd's block.
+#
+# Run every minute by totp-enroll-sync.timer, and by the playbook. Each
+# change raises an alert with host-alert: a window opened (the admin gets
+# instructions by email), an admin enrolled (the admin and the security list
+# are told, so an enrollment by someone holding a stolen key is noticed), a
+# reset, a window expired.
+#
+#   totp-enroll-sync                      reconcile; prints "changed" if it did
+#   totp-enroll-sync --status             one line per admin: state, until when
+#   totp-enroll-sync --assisted <admin> <by>
+#                                         record an enrollment made by
+#                                         totp-enroll (run by that command)
+
+set -euo pipefail
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+
+ADMINS=/etc/totp-enroll/admins
+STATE_DIR=/var/lib/totp-enroll
+PAM_LIST=/etc/security/totp-pending
+SSHD_INCLUDE=/etc/ssh/sshd_totp_pending.conf
+FIRST_LOGIN=/usr/local/sbin/totp-first-login
+WINDOW_DAYS={{ ssh_totp_enroll_window_days | int }}
+SSHD_SERVICE={{ ssh_sshd_service }}
+NAME_RE='^[a-z_][a-z0-9_.-]{0,31}$'
+
+[ "$(id -u)" -eq 0 ] || { echo "totp-enroll-sync: run as root" >&2; exit 1; }
+exec 9>/run/totp-enroll-sync.lock
+flock 9
+
+HOST=$(hostname -f 2>/dev/null || hostname)
+now=$(date +%s)
+today=$(date +%F)
+changed=0
+
+field() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1; }
+
+# write_state <admin> <state> <start> <reset> <email> <notified>
+write_state() {
+  local tmp
+  tmp=$(mktemp "$STATE_DIR/.$1.XXXXXX")
+  printf 'state=%s\nstart=%s\nreset=%s\nemail=%s\nnotified=%s\n' "$2" "$3" "$4" "$5" "$6" > "$tmp"
+  mv -f -- "$tmp" "$STATE_DIR/$1"
+  changed=1
+}
+
+secret_of() {
+  local home
+  home=$(getent passwd "$1" | cut -d: -f6)
+  [ -n "$home" ] && printf '%s/.google_authenticator' "$home"
+}
+
+# alert <severity> <to> <subject> <text>
+alert() {
+  if [ -x /usr/local/sbin/host-alert ]; then
+    printf '%s\n' "$4" | /usr/local/sbin/host-alert --tag totp-enroll \
+      --severity "$1" --to "$2" --subject "$3" || true
+  else
+    logger -t totp-enroll -- "$3"
+  fi
+}
+
+deadline_of() { date -d "@$(( $1 + WINDOW_DAYS * 86400 ))" '+%F %H:%M %Z'; }
+
+if [ "${1:-}" = "--status" ]; then
+  for f in "$STATE_DIR"/*; do
+    [ -f "$f" ] || continue
+    st=$(field "$f" state)
+    if [ "$st" = pending ]; then
+      echo "${f##*/}: pending, may enroll until $(deadline_of "$(field "$f" start)")"
+    else
+      echo "${f##*/}: $st"
+    fi
+  done
+  exit 0
+fi
+
+if [ "${1:-}" = "--assisted" ]; then
+  u=${2:-}; by=${3:-root}
+  [[ $u =~ $NAME_RE ]] || { echo "totp-enroll-sync: bad admin name" >&2; exit 2; }
+  f=$STATE_DIR/$u
+  write_state "$u" enrolled "$now" "$(field "$f" reset)" "$(field "$f" email)" 1
+  alert warning security "TOTP for $u on $HOST set up by $by" \
+"$by set up a new TOTP secret for $u on $HOST with totp-enroll. $u's previous
+secret, if any, no longer works. If this was not arranged, log in and check
+/var/log/auth.log (or the journal), then reset $u again."
+fi
+
+# --- 1. Reconcile with the playbook's list of active admins ------------------
+declare -A active=()
+if [ -f "$ADMINS" ]; then
+  while IFS=$'\t' read -r u email reset; do
+    [[ $u =~ $NAME_RE ]] || continue
+    getent passwd "$u" > /dev/null || continue
+    active[$u]=1
+    [ "$email" = - ] && email=""
+    [ "$reset" = - ] && reset=""
+    f=$STATE_DIR/$u
+    secret=$(secret_of "$u")
+    if [ ! -f "$f" ]; then
+      # First sight. A reset date already in the configuration counts as
+      # applied: it is about an older secret, not this one.
+      if [ -e "$secret" ]; then
+        write_state "$u" enrolled "$now" "$reset" "$email" 1
+      else
+        write_state "$u" pending "$now" "$reset" "$email" 0
+      fi
+      continue
+    fi
+    applied=$(field "$f" reset)
+    # A totp_reset date that is today or past, and newer than the last one
+    # applied: the old secret goes, a new window opens (ISO dates compare
+    # as strings).
+    if [ -n "$reset" ] && [[ ! $reset > $today ]] && [[ $reset > $applied ]]; then
+      rm -f -- "$secret"
+      write_state "$u" pending "$now" "$reset" "$email" 0
+      alert warning security "TOTP for $u on $HOST reset" \
+"totp_reset: $reset for $u: the old TOTP secret is deleted. $u may log in
+with the SSH key alone, only to set up a new one, for $WINDOW_DAYS days."
+      continue
+    fi
+    if [ "$(field "$f" email)" != "$email" ]; then
+      write_state "$u" "$(field "$f" state)" "$(field "$f" start)" "$applied" "$email" "$(field "$f" notified)"
+    fi
+  done < "$ADMINS"
+fi
+# Admins no longer active (suspended, removed) keep no state: if they come
+# back, they start again from whether they have a secret.
+for f in "$STATE_DIR"/*; do
+  [ -f "$f" ] || continue
+  [ -n "${active[${f##*/}]:-}" ] || { rm -f -- "$f"; changed=1; }
+done
+
+# --- 2. Close the windows: enrolled or expired ---------------------------------
+pending=()
+for f in "$STATE_DIR"/*; do
+  [ -f "$f" ] || continue
+  u=${f##*/}
+  [ "$(field "$f" state)" = pending ] || continue
+  start=$(field "$f" start); email=$(field "$f" email); reset=$(field "$f" reset)
+  secret=$(secret_of "$u")
+  if [ -e "$secret" ]; then
+    write_state "$u" enrolled "$start" "$reset" "$email" 1
+    text="$u set up TOTP on $HOST: from now on every login needs the SSH key
+and a code. If $u did not do this, someone who has $u's SSH key did: remove
+that key from admin_users, then reset $u (totp_reset, or sudo totp-enroll $u)."
+    alert warning security "TOTP set up for $u on $HOST" "$text"
+    [ -n "$email" ] && alert notice "$email" "Two-factor login set up on $HOST" "$text"
+    continue
+  fi
+  if (( now >= start + WINDOW_DAYS * 86400 )); then
+    write_state "$u" expired "$start" "$reset" "$email" 1
+    alert warning security "TOTP enrollment for $u on $HOST expired" \
+"$u did not set up TOTP within $WINDOW_DAYS days, so $u can no longer log in.
+To give $u a new window, set totp_reset to today's date on $u's admin_users
+entry and run the playbook; or have a superuser run sudo totp-enroll $u
+with $u present."
+    continue
+  fi
+  if [ "$(field "$f" notified)" != 1 ]; then
+    until=$(deadline_of "$start")
+    if [ -n "$email" ]; then
+      alert notice "$email" "Set up two-factor login on $HOST by $until" \
+"Your account $u on $HOST is ready. Logins there need your SSH key and a
+6-digit code from an authenticator app on your phone (any TOTP app).
+
+Before $until, log in once with your SSH key:
+
+    ssh -t $u@$HOST
+
+The server shows a QR code: scan it with the app, type the first code to
+confirm, and save the emergency scratch codes in a password manager. Then
+log in again, with your key and a code. After that date the server refuses
+your key until an administrator resets your enrollment."
+    fi
+    alert notice security "TOTP enrollment open for $u on $HOST until $until" \
+"$u has no TOTP secret on $HOST yet. Until $until, $u may log in with the
+SSH key alone, but only to run setup-totp.sh: sshd forces that command.
+${email:+Instructions were emailed to $u.}${email:-$u has no email address in admin_users: pass on the instructions (roles/ssh/README.md).}"
+    write_state "$u" pending "$start" "$reset" "$email" 1
+  fi
+  pending+=("$u")
+done
+
+# --- 3. Publish the list to sshd and PAM ----------------------------------------
+# install_if_changed <content> <path> <mode>; returns 0 if it wrote
+install_if_changed() {
+  if [ -f "$2" ] && [ "$(cat "$2")" = "$1" ]; then return 1; fi
+  local tmp
+  tmp=$(mktemp "$(dirname "$2")/.$(basename "$2").XXXXXX")
+  printf '%s\n' "$1" > "$tmp"
+  chmod "$3" "$tmp"
+  mv -f -- "$tmp" "$2"
+  changed=1
+}
+
+list_of() { [ $# -gt 0 ] && printf '%s\n' "$@" | sort -u; return 0; }
+
+new_list=$(list_of "${pending[@]}")
+old_list=$(cat "$PAM_LIST" 2>/dev/null || true)
+# Step 1: PAM keeps only admins in both lists (removals take effect first).
+both=$(comm -12 <(printf '%s\n' "$old_list" | sed '/^$/d' | sort -u) \
+                <(printf '%s\n' "$new_list" | sed '/^$/d'))
+install_if_changed "$both" "$PAM_LIST" 0644 || true
+
+# Step 2: sshd's forced command for the new list.
+block="# Managed by totp-enroll-sync — do not edit. Admins inside their TOTP
+# enrollment window: a key-only login may only run setup-totp.sh."
+if [ -n "$new_list" ]; then
+  block="$block
+Match User $(printf '%s' "$new_list" | paste -sd, -)
+    ForceCommand $FIRST_LOGIN
+    AllowTcpForwarding no
+    AllowAgentForwarding no
+    AllowStreamLocalForwarding no
+    X11Forwarding no
+    PermitTunnel no
+    PermitUserRC no"
+fi
+old_block=$(cat "$SSHD_INCLUDE" 2>/dev/null || true)
+if install_if_changed "$block" "$SSHD_INCLUDE" 0644; then
+  if ! err=$(sshd -t 2>&1); then
+    printf '%s\n' "$old_block" > "$SSHD_INCLUDE"
+    alert crit security "totp-enroll-sync could not update sshd on $HOST" "$err"
+    exit 1
+  fi
+  if systemctl is-active --quiet "$SSHD_SERVICE"; then
+    systemctl reload "$SSHD_SERVICE"
+  fi
+fi
+
+# Step 3: PAM gets the whole new list, now that sshd forces the command.
+install_if_changed "$new_list" "$PAM_LIST" 0644 || true
+
+[ "$changed" -eq 1 ] && echo changed
+exit 0

@@ -14,7 +14,9 @@
 #   6. Deploys a hardened sshd_config (with validation before deployment)
 #   7. Deploys a PAM config that enforces TOTP as the second factor
 #   8. Enables and starts the sshd service
-#   9. Deploys the TOTP enrollment script and displays an enrollment reminder
+#   9. Keeps a TOTP enrollment window for each admin without a secret, and
+#      deploys setup-totp.sh and totp-enroll (before steps 6 and 7, whose
+#      files read the windows)
 #
 # Every measure below defaults to the hardened posture and can be individually
 # relaxed via a per-measure ssh_* boolean variable (see README.md's Variables
@@ -115,6 +117,20 @@
       window (e.g. an air-gapped lab network) and re-enable it as soon as
       possible.
   when: not (ssh_totp_enabled | default(true) | bool)
+
+# Retired 2026-10-17: one switch for every admin left either everyone
+# without a secret on the key alone, forever, or every admin added later
+# locked out. Each admin now gets their own enrollment window.
+- name: Warn that ssh_totp_allow_unenrolled is retired
+  ansible.builtin.debug:
+    msg: >-
+      ssh_totp_allow_unenrolled is retired and ignored: remove it from your
+      group_vars. An admin without a TOTP secret now gets an enrollment
+      window of ssh_totp_enroll_window_days (advanced.yml), during which a
+      key-only login can only run setup-totp.sh; totp_reset on an admin_users
+      entry opens a new one, and `sudo totp-enroll <admin>` enrolls an admin
+      directly. See roles/ssh/README.md#totp-enrollment .
+  when: ssh_totp_allow_unenrolled is defined
 
 # =============================================================================
 # sshd_config.d directory and conflicting drop-ins
@@ -355,6 +371,27 @@
          or (ssh_sshd_probe.stdout_lines | select('match', '^printlastlog ') | list | length > 0) }}
     ssh_pq_kex_algorithms: "{{ _ssh_pq_kex_preferred | select('in', _ssh_default_kex) | list }}"
 
+# =============================================================================
+# TOTP enrollment
+# =============================================================================
+
+# Before sshd_config and the PAM stack: both read files these tasks keep
+# (who is inside an enrollment window). Kept in a separate file.
+# §doc ssh.totp-helper — Enrollment windows, setup-totp.sh and totp-enroll
+- name: Set up TOTP enrollment
+  ansible.builtin.include_tasks: totp.yml
+  when: ssh_totp_enabled | default(true) | bool
+
+# With TOTP off, nothing enrolls: stop the timer (its files stay, harmless,
+# for when TOTP is turned back on).
+- name: Stop the TOTP enrollment timer (TOTP disabled)
+  ansible.builtin.systemd:
+    name: totp-enroll-sync.timer
+    state: stopped
+    enabled: false
+  failed_when: false
+  when: not (ssh_totp_enabled | default(true) | bool)
+
 # Deploy the hardened sshd_config. The validate clause runs sshd -t against
 # the file BEFORE Ansible places it at the destination — if the config has a
 # syntax error or an unsupported directive for this OpenSSH version, the task
@@ -512,13 +549,3 @@
     name: "{{ ssh_sshd_service }}"
     state: started
     enabled: true
-
-# =============================================================================
-# TOTP enrollment
-# =============================================================================
-
-# Deploy the TOTP setup script and display a reminder to enroll each admin.
-# Kept in a separate file for readability; this include always runs.
-# §doc ssh.totp-helper — setup-totp.sh deployed
-- name: Deploy TOTP enrollment helpers
-  ansible.builtin.include_tasks: totp.yml

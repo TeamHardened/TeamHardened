@@ -60,6 +60,14 @@ ssh_port: 22
 #   deleting the account. Leave blank (or omit) for active admins.
 #   Preserves file ownership audit trails on shared storage.
 #
+# totp_reset — optional date (YYYY-MM-DD) to reset this admin's TOTP, e.g.
+#   after a lost phone. On the first playbook run on or after that date the
+#   old secret is deleted and the admin gets a new enrollment window
+#   (ssh_totp_enroll_window_days): their next key-only login sets up a new
+#   phone. Each date applies once; leave it as a record, or change it to
+#   reset again. A new admin needs nothing here: they get a window on the
+#   first run that sees them, and enrollment instructions at their email.
+#
 # email — alert delivery address for this admin. Omit to receive no email
 #   alerts for this account.
 #

@@ -203,7 +203,7 @@ These commands only read, apart from the last two, which send one test message e
 
 ### Choosing a provider
 
-Set `alert_smtp_provider` and `from_email` ([quickstart.yml](../../group_vars/all/quickstart.yml#L137 "§doc mail.provider-setting")), and put the account's credentials in `vault_alert_smtp_user` and `vault_alert_smtp_password` ([vault/secrets.yml](../../vault/secrets.yml.example#L20 "§doc mail.vault")). `from_email` must be the account's address or an alias the provider lets you send as.
+Set `alert_smtp_provider` and `from_email` ([quickstart.yml](../../group_vars/all/quickstart.yml#L145 "§doc mail.provider-setting")), and put the account's credentials in `vault_alert_smtp_user` and `vault_alert_smtp_password` ([vault/secrets.yml](../../vault/secrets.yml.example#L20 "§doc mail.vault")). `from_email` must be the account's address or an alias the provider lets you send as.
 
 | Provider | Value | Password to use |
 |---|---|---|
@@ -269,7 +269,7 @@ Put the version and the two hashes in [the pins](../../group_vars/all/advanced.y
 
 ## Where it lives in the code
 
-- **Settings you change:** [provider and sender](../../group_vars/all/quickstart.yml#L137 "§doc mail.provider-setting") (`quickstart.yml`), [the relay's tuning](../../group_vars/all/advanced.yml#L36 "§doc mail.settings") and [the Bridge pins](../../group_vars/all/advanced.yml#L806 "§doc mail.bridge-pins") (`advanced.yml`), [the credentials](../../vault/secrets.yml.example#L20 "§doc mail.vault") (`vault/secrets.yml`).
+- **Settings you change:** [provider and sender](../../group_vars/all/quickstart.yml#L145 "§doc mail.provider-setting") (`quickstart.yml`), [the relay's tuning](../../group_vars/all/advanced.yml#L36 "§doc mail.settings") and [the Bridge pins](../../group_vars/all/advanced.yml#L806 "§doc mail.bridge-pins") (`advanced.yml`), [the credentials](../../vault/secrets.yml.example#L20 "§doc mail.vault") (`vault/secrets.yml`).
 - **Postfix**, `templates/main.cf.j2`: [identity](templates/main.cf.j2#L19 "§doc mail.identity") · [no listener](templates/main.cf.j2#L31 "§doc mail.no-listener") · [no local delivery](templates/main.cf.j2#L49 "§doc mail.no-local") · [address rewriting](templates/main.cf.j2#L74 "§doc mail.rewrite") · [the relay](templates/main.cf.j2#L94 "§doc mail.relay") · [TLS](templates/main.cf.j2#L109 "§doc mail.tls") · [authentication](templates/main.cf.j2#L161 "§doc mail.sasl") · [the queue](templates/main.cf.j2#L179 "§doc mail.queue"); the maps: [recipients](templates/recipient_rewrite.regexp.j2#L4 "§doc mail.recipient-map") · [senders](templates/sender_rewrite.regexp.j2#L4 "§doc mail.sender-map")
 - **The tasks**, `tasks/main.yml`: [settings checked](tasks/main.yml#L50 "§doc mail.validate") · [every listener disabled](tasks/main.yml#L206 "§doc mail.master-cf") · [credentials](tasks/main.yml#L250 "§doc mail.credentials") · [configuration checked](tasks/main.yml#L288 "§doc mail.check") · [test email](tasks/main.yml#L324 "§doc mail.test-email")
 - **The Bridge**, `tasks/protonmail_bridge.yml`: [overview](tasks/protonmail_bridge.yml#L2 "§doc mail.bridge") · [which version](tasks/protonmail_bridge.yml#L97 "§doc mail.bridge-version") · [the key](tasks/protonmail_bridge.yml#L187 "§doc mail.bridge-key") · [the signature](tasks/protonmail_bridge.yml#L236 "§doc mail.bridge-signature"); [the pinned fingerprint](vars/main.yml#L120 "§doc mail.bridge-fingerprint") in `vars/main.yml`.
