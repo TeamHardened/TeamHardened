@@ -27,7 +27,7 @@ Red is untrusted: the internet, visitors, attackers. Blue is a control: somethin
 2. **Self-contained:** no `<script>`, and no external fonts, stylesheets or images. Git hosts strip or block them, and loading them would leak the reader's address. Text uses the system font stack from the palette.
 3. **One palette:** the `<style>` contains [palette.css](palette.css) unchanged. Use its classes; never write a colour into an element.
 4. **Shown somewhere:** a diagram no README shows is deleted.
-5. **Readable at page width:** at most 800 units wide (`width` set to the same value), text at least 12 units, about 10 boxes at most. A bigger picture is two diagrams.
+5. **Readable at page width:** any width (`width` set to the viewBox width; 800 is a good default), text at least 12 units, about 10 boxes at most. Git hosts and browsers scale a wider diagram down to the page, so its text shrinks with it: check it at page width, and split a picture that only reads at full size into two.
 6. **Reviewable source:** one element per line, a comment naming each group (`<!-- Layer 2: access -->`), coordinates on a 4-unit grid, and the same words as the README, so a diff shows what changed and `grep` finds a setting's name in the pictures too.
 7. **Checked in both themes** before committing (below).
 

@@ -147,7 +147,7 @@ Diagrams are hand-drawn SVG files (E2): the layer map, the walkthroughs and the 
 - **Self-contained.** No scripts and no external fonts, styles or images (git hosts strip or block them, and they would leak the reader's address); text uses the system font stack.
 - **One palette, light and dark.** Every diagram uses the same classes for the same roles: untrusted (internet, visitor, attacker), control (checks or blocks), protected (a service or data), detection (watches), alert path (tells someone), neutral. Each file carries its colors in an embedded style with a `prefers-color-scheme: dark` variant and draws its own background panel, so it reads on either page theme.
 - **Accessible.** `role="img"`, a `<title>` (what it shows) and a `<desc>` (the diagram in words).
-- **Readable at the page's width.** At most 800 units wide, text at least 12 units, about 10 boxes; a bigger picture is split in two.
+- **Readable at the page's width.** Any width (renderers scale the diagram to the page; 800 units is the default), text at least 12 units, about 10 boxes; a picture that only reads at full size is split in two.
 - **Reviewable source.** Hand-written XML, one element per line, one commented group per component, coordinates on a 4-unit grid, the same words as the README. A diff then shows which box or label changed, and `grep` finds a setting's name in the diagrams too.
 - **Diagram types by purpose:** nested layers for structure, numbered left-to-right steps for walkthroughs, branching boxes for choices.
 
