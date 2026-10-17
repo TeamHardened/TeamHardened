@@ -16,6 +16,7 @@
 # -----------------------------------------------------------------------------
 # §doc base.identity-setting — Hostname and timezone
 # Server identity
+# Learn: roles/base/README.md#utc-timezone-enforcement
 # -----------------------------------------------------------------------------
 server_hostname: "server.example.com" # ← CHANGE THIS
 
@@ -36,6 +37,7 @@ server_timezone: "UTC"
 #   1. Update this value
 #   2. Run: ansible-playbook change-ssh-port.yml -i inventory/hosts.ini --ask-vault-pass
 #   3. Update ansible_port in inventory/hosts.ini to match
+# Learn: roles/ssh/README.md#why-ssh-needs-hardening
 # -----------------------------------------------------------------------------
 ssh_port: 22
 
@@ -91,6 +93,7 @@ ssh_port: 22
 #     ssh-rsa              (legacy; use 4096-bit minimum)
 #     ecdsa-sha2-nistp256  (elliptic curve)
 #     sk-ssh-ed25519@openssh.com  (hardware security key, e.g. YubiKey)
+# Learn: roles/users/README.md#one-person-one-account
 # -----------------------------------------------------------------------------
 
 admin_group: admins
@@ -141,6 +144,7 @@ admin_users: # ← CHANGE THIS
 # vault/secrets.yml .
 #
 # Providers: gmail | outlook | fastmail | protonmail | custom
+# Learn: roles/mail_relay/README.md#how-alerts-leave-the-host
 # -----------------------------------------------------------------------------
 from_email: "server@example.com" # ← CHANGE THIS — must match SMTP provider rules
 alert_email_subject_prefix: "[SERVER]"
@@ -172,6 +176,7 @@ container_mode: compose # compose | kubernetes | none
 # Add your workstation's IP here before bootstrap. Without it, repeated failed
 # SSH attempts from your own machine (wrong key, typo) can trigger a ban and
 # lock you out — especially dangerous right after hardening is first applied.
+# Learn: roles/ids/README.md#banning-a-repeat-offender
 # -----------------------------------------------------------------------------
 fail2ban_ignoreip: "127.0.0.1/8 ::1" # ← ADD YOUR WORKSTATION IP
 # e.g. "127.0.0.1/8 ::1 203.0.113.5"
@@ -184,6 +189,7 @@ fail2ban_ignoreip: "127.0.0.1/8 ::1" # ← ADD YOUR WORKSTATION IP
 # do not list it here. Add ports only when a service genuinely needs to be
 # reachable from the public internet. Reach admin tools via SSH tunnel:
 #   ssh -L 8080:localhost:8080 admin1@server.example.com
+# Learn: roles/firewall/README.md#public-port-whitelist
 # -----------------------------------------------------------------------------
 ufw_allowed_ports: []
   # - { port: 80,  proto: tcp, comment: "HTTP  — add only if running a web server" }
@@ -204,6 +210,7 @@ ufw_allowed_ports: []
 #   - LAN IP  — plain network, no encryption (trust your LAN)
 #   - WireGuard IP (10.100.0.x) — wireguard_enabled: true in features.yml
 #   - Tailscale IP (100.x.x.x)  — tailscale_enabled: true in features.yml
+# Learn: roles/firewall/README.md#peer-to-peer-port-restriction
 # -----------------------------------------------------------------------------
 ufw_cross_host_rules: []
   # Example: custom service port not in cross_host_services:

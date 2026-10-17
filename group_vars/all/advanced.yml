@@ -35,7 +35,8 @@ protonmail_bridge_port: 1025
 
 # §doc mail.settings — Mail relay settings
 # =============================================================================
-# Mail relay (Postfix null client) — see roles/mail_relay/README.md
+# Mail relay (Postfix null client)
+# Learn: roles/mail_relay/README.md#verified-tls
 # =============================================================================
 
 # Master switch for the mail_relay role. Disabling this does not reduce attack
@@ -68,6 +69,7 @@ mail_relay_test_email: true
 # §doc base.alert-settings — Alert settings
 # =============================================================================
 # Alerts (host-alert) — see roles/base/templates/host-alert.j2
+# Learn: roles/base/README.md#one-way-to-raise-an-alert
 # =============================================================================
 
 # Longest report logged with one alert, in lines. Every line is recorded in
@@ -101,6 +103,7 @@ alert_mail_max_per_hour: 30
 # §doc docker.settings — Docker settings
 # =============================================================================
 # Docker daemon and project tuning
+# Learn: roles/docker/README.md#safer-daemon-defaults
 # =============================================================================
 
 # How often (minutes) the auto-update timer runs. Pulls new images and rolls
@@ -125,8 +128,9 @@ docker_daemon_hardening_enabled: true
 
 # §doc podman.settings — Podman settings
 # =============================================================================
-# Podman (container_runtime: podman) — see roles/podman/README.md
+# Podman (container_runtime: podman)
 # docker_update_interval_minutes above sets the update interval here too.
+# Learn: roles/podman/README.md#user-namespaces
 # =============================================================================
 
 # Home directories of the project, builder and pull accounts. Each holds that
@@ -161,6 +165,7 @@ podman_no_new_privileges_enabled: true
 # =============================================================================
 # Storage replication
 # (replicated persistent volumes for Kubernetes workloads)
+# Learn: roles/k8s_storage/README.md#replicated-volumes
 # =============================================================================
 
 # Enable replicated storage. Requires at least 2 inventory hosts and
@@ -186,6 +191,7 @@ longhorn_chart_version: "1.13.0"
 # =============================================================================
 # Backup — Restic tuning
 # (only active when backup_enabled: true)
+# Learn: roles/backup/README.md#a-backup-is-only-as-good-as-its-restore
 # =============================================================================
 
 # Glob patterns excluded from all backup sources.
@@ -231,6 +237,7 @@ backup_stop_compose: false
 # =============================================================================
 # §doc firewall.egress-settings — Egress filtering and blocked ports
 # Firewall — egress filtering
+# Learn: roles/firewall/README.md#egress-filtering
 # =============================================================================
 
 # UFW blocked ports — explicit DENY rules for host services. For containers,
@@ -284,6 +291,7 @@ firewall_egress_allow: []
 # - { process: my_service, proto: tcp, port: 8443, dest: 203.0.113.10, comment: "Custom API" }
 
 # §doc firewall.settings — Firewall escape hatches
+# Learn: roles/firewall/README.md#default-deny
 # Firewall — escape hatches for otherwise-mandatory inbound controls
 # (default true = hardened). Note: the default-deny inbound policy itself has
 # NO toggle — it is the foundational control of this role and of the whole
@@ -296,6 +304,7 @@ firewall_port_blocking_enabled: true # ufw_blocked_ports explicit DENY safety ne
 firewall_logging_enabled: true # UFW logging at 'low' level; visibility only, never changes what's allowed/blocked
 
 # §doc firewall.prune-setting — Rule pruning on or off
+# Learn: roles/firewall/README.md#rules-that-follow-the-configuration
 # Delete playbook-created UFW rules (comment ends in "[managed]") that are no
 # longer in the configuration — e.g. a port removed from ufw_allowed_ports, a
 # feature switched off, a peer gone from the inventory. Runs at the end of
@@ -308,6 +317,7 @@ firewall_prune_enabled: true
 # §doc scan.settings — Security scanning settings
 # =============================================================================
 # Security scanning
+# Learn: roles/security_scanning/README.md#four-kinds-of-scan
 # =============================================================================
 
 # Set false to skip the security_scanning role entirely. Disable individual
@@ -346,6 +356,7 @@ maldet_tarball_url: "https://www.rfxn.com/downloads/maldetect-current.tar.gz"
 maldet_tarball_sha256: "76f1d260dac5e0bb3ca487f8d3e119655196de87b08ec89dfd73155e083feb5d"
 
 # §doc scan.schedule — When the scans run
+# Learn: roles/security_scanning/README.md#scans-on-a-schedule
 # Scan schedules. All times are in server_timezone. Spread across off-peak
 # hours to avoid concurrent disk I/O.
 aide_check_hour: 3 # AIDE: daily
@@ -384,6 +395,7 @@ kube_bench_scan_minute: 30
 # =============================================================================
 # SBOM scanning — tuning
 # (only active when sbom_scan_enabled: true in features.yml)
+# Learn: roles/sbom_scan/README.md#alert-on-what-is-urgent-digest-the-rest
 # =============================================================================
 
 # Severity levels that trigger immediate email + webhook alert.
@@ -415,6 +427,7 @@ sbom_scan_schedule: "Mon *-*-* 07:00:00"
 # §doc ids.settings — Intrusion detection settings
 # =============================================================================
 # IDS — per-tool toggles and tuning
+# Learn: roles/ids/README.md#three-places-to-look
 # =============================================================================
 
 # Set false to skip the ids role entirely.
@@ -471,6 +484,7 @@ samhain_digest_interval_minutes: 15
 # =============================================================================
 # CrowdSec — collaborative intrusion prevention
 # (only active when crowdsec_enabled: true in features.yml)
+# Learn: roles/crowdsec/README.md#local-api-port
 # =============================================================================
 
 # How often the digest timer reports new local-scenario bans, as one alert
@@ -495,6 +509,7 @@ crowdsec_extra_collections: []
 # =============================================================================
 
 # §doc falco.settings — Falco's priority threshold, digest and rule files
+# Learn: roles/falco/README.md#warnings-and-above
 # Minimum alert priority forwarded to syslog. Falco's default `debug` floods
 # the log channel with routine events. `warning` is recommended for production:
 # it includes anomalies (shell in container, sensitive file read, etc.) while
@@ -517,6 +532,7 @@ falco_custom_rules: []
 # §doc auditd.settings — Rotation, disk space and rule groups
 # =============================================================================
 # auditd
+# Learn: roles/auditd/README.md#keeping-a-year-of-history
 # =============================================================================
 
 # Audit log rotation is done by auditd itself, by size (there is no logrotate
@@ -572,6 +588,7 @@ auditd_immutable_enabled: true
 # =============================================================================
 # §doc base.sysctl-setting — Kernel settings on or off
 # Kernel / sysctl hardening
+# Learn: roles/base/README.md#kernel-settings
 # =============================================================================
 
 # Set false only if a specific sysctl setting conflicts with required
@@ -582,6 +599,7 @@ sysctl_hardening: true
 # =============================================================================
 # §doc base.settings — Base escape hatches
 # Base role — escape hatches (default true = current hardened behavior)
+# Learn: roles/base/README.md#a-smaller-target
 # =============================================================================
 
 # Whether Ansible sets/enforces the configured server timezone. Escape hatch
@@ -610,6 +628,7 @@ pam_password_quality_enabled: true
 # =============================================================================
 # §doc base.updates-setting — Automatic updates
 # Unattended upgrades
+# Learn: roles/base/README.md#patching
 # =============================================================================
 
 # Whether to configure and run the distro's automatic security-patch
@@ -626,6 +645,7 @@ unattended_upgrades_reboot_time: "04:00"
 # =============================================================================
 # §doc base.vendor-setting — Vendor package policy and pins
 # Vendor package updates (Docker, Tailscale, CrowdSec, Falco, cloudflared, Wazuh)
+# Learn: roles/base/README.md#choosing-auto-or-pinned
 # =============================================================================
 
 # Software installed from a VENDOR's own repository (download.docker.com,
@@ -706,6 +726,7 @@ vendor_packages_check_schedule: "Mon *-*-* 07:30:00"
 # =============================================================================
 # §doc base.standalone-setting — Standalone tools policy and pins
 # Standalone tools (Trivy, kube-bench, Proton Mail Bridge, cloudflared on openSUSE)
+# Learn: roles/base/README.md#choosing-auto-or-pinned
 # =============================================================================
 
 # Tools this playbook installs OUTSIDE the distro and the vendor-package
@@ -783,6 +804,7 @@ helm_checksum_amd64: "61f88ab166748cb19604d7884cb100ae9ccb13804ddeb98e08af167eac
 helm_checksum_arm64: "b54c04b4e0b2540bbdc08c17a121dab70e9a2ed0de5705528fec68a5fd3b85a7"
 
 # §doc mail.bridge-pins — Bridge version pins
+# Learn: roles/mail_relay/README.md#bridge-updates-and-package-verification
 # Proton Mail Bridge (only with alert_smtp_provider: protonmail; amd64 only).
 # Proton publishes GPG signatures, not checksum files. These are the sha256sum
 # of the v3.27.0 packages downloaded 2026-10-04 after verifying their
@@ -794,6 +816,7 @@ protonmail_bridge_checksum_deb: "4ae1f9a38392379a08ab6cfb61b44078a339f55d1d366bb
 protonmail_bridge_checksum_rpm: "edfdf032eadd2bc6c6a49279e5c2e6921d5955ea9d4f013b99094ce7cb73a08d" # protonmail-bridge-3.27.0-1.x86_64.rpm
 
 # §doc cloudflared.settings — openSUSE version pin and the ICMP proxy
+# Learn: roles/cloudflared/README.md#updates
 # cloudflared on openSUSE only (Debian/RHEL use Cloudflare's package
 # repository and follow vendor_packages_update_policy instead). Checksums:
 # the "SHA256 Checksums" list in the 2026.9.3 release notes
@@ -835,6 +858,7 @@ cloudflared_icmp_proxy_enabled: false
 # SSH hardening — escape hatches (default true = fully hardened)
 # All 10 default to true; only disable one if you have a specific,
 # understood reason. See roles/ssh/README.md for full threat models.
+# Learn: roles/ssh/README.md#proving-who-you-are-a-key-and-a-second-factor
 # =============================================================================
 
 ssh_totp_enabled: true # mandatory key+TOTP two-factor auth
@@ -860,6 +884,7 @@ ssh_login_banner_enabled: true # pre-login legal warning banner
 # NO toggle here — see roles/users/README.md for why (disabling either would
 # delete the admin-access model or silently defeat an operator's explicit
 # per-user suspended: true setting).
+# Learn: roles/users/README.md#access-that-follows-the-configuration
 # =============================================================================
 
 users_exclusive_authorized_keys: true # prevents keys added outside Ansible's control from persisting
@@ -883,6 +908,7 @@ users_preserved_groups: []
 # =============================================================================
 # Port knocking — advanced options
 # (only active when port_knocking_enabled: true in features.yml)
+# Learn: roles/knockd/README.md#open-briefly-then-closed-again
 # =============================================================================
 
 # Seconds to complete the knock sequence. All ports must be knocked within
@@ -906,6 +932,7 @@ port_knocking_interface: ""
 # =============================================================================
 # WireGuard — advanced options
 # (only active when wireguard_enabled: true in features.yml)
+# Learn: roles/wireguard/README.md#only-the-tunnel-addresses
 # =============================================================================
 
 # UDP port WireGuard listens on. The IANA assigned port is 51820.
@@ -939,6 +966,7 @@ wireguard_client_configs_dir: "wireguard-clients"
 # =============================================================================
 # Tailscale — advanced options
 # (only active when tailscale_enabled: true in features.yml)
+# Learn: roles/tailscale/README.md#settings-kept-in-step
 # =============================================================================
 
 # Advertise this host as a Tailscale exit node (VPN gateway for other tailnet
@@ -982,6 +1010,7 @@ tailscale_ssh: false
 # §doc logging.settings — Rotation and the remote queue
 # =============================================================================
 # Logging
+# Learn: roles/logging/README.md#a-year-of-history
 # =============================================================================
 
 logging_enabled: true
@@ -1009,6 +1038,7 @@ syslog_queue_max_mb: 256 # Max queue size; oldest dropped when full
 # =============================================================================
 # Webhook — advanced options
 # (only active when webhook_enabled: true in features.yml)
+# Learn: roles/webhook/README.md#bursts-become-one-message
 # =============================================================================
 
 webhook_timeout_seconds: 10 # Per-attempt HTTP POST timeout
@@ -1025,6 +1055,7 @@ webhook_grouping_window_seconds: 120
 # =============================================================================
 # Desktop GUI — advanced options
 # (only active when gui_enabled: true in features.yml)
+# Learn: roles/gui/README.md#two-ways-in
 # =============================================================================
 
 gui_rdp_port: 3389 # xrdp, or gnome-remote-desktop on Rocky/AlmaLinux 10
@@ -1062,6 +1093,7 @@ gui_rdp_channel_audio: false # Play server audio through local speakers
 # §doc bw.settings — WAF tuning
 # BunkerWeb WAF — advanced options
 # (only active when bunkerweb_enabled: true in features.yml)
+# Learn: roles/bunkerweb/README.md#walkthrough-a-visitor-loads-a-website
 # =============================================================================
 
 # BunkerWeb's version is pinned (with image digests) in
@@ -1113,6 +1145,7 @@ bunkerweb_blacklist_countries: []
 bunkerweb_use_crowdsec: false
 
 # §doc bw.database-settings — The database choice
+# Learn: roles/bunkerweb/README.md#the-database
 # BunkerWeb's settings database.
 #   mariadb  — a MariaDB container next to the WAF, with NO network at all:
 #              it serves the scheduler and the UI through a Unix socket in a
@@ -1132,6 +1165,7 @@ bunkerweb_database_port: 3306
 bunkerweb_database_ca_file: ""   # CA certificate on the control machine that signed it
 
 # §doc bw.ui-settings — The admin UI
+# Learn: roles/bunkerweb/README.md#the-admin-ui
 # Web UI (bound to 127.0.0.1 only — access via SSH tunnel or Tailscale).
 # Needs bunkerweb_database: mariadb or external (the UI shares the
 # scheduler's database). Credentials go in vault/secrets.yml .
@@ -1141,6 +1175,7 @@ bunkerweb_ui_open_on_tailscale: true # Reachable at http://100.x.x.x:7000 on tai
 # (On Kubernetes the UI is a ClusterIP Service only: kubectl port-forward.)
 
 # §doc bw.k8s-settings — Kubernetes options
+# Learn: roles/bunkerweb/README.md#kubernetes
 # Kubernetes (container_mode: kubernetes) — BunkerWeb in the cluster, from
 # its Helm chart, installed from the first host of the kube_control_plane
 # inventory group. Sites: bunkerweb_k8s_sites in features.yml . Needs
@@ -1168,6 +1203,7 @@ bunkerweb_k8s_cluster_domain: cluster.local
 # =============================================================================
 # Monitoring — node_exporter on every host (roles/monitoring_exporter/README.md)
 # (only active when monitoring_enabled: true in features.yml)
+# Learn: roles/monitoring_exporter/README.md#inside-a-tunnel-or-behind-a-password
 # =============================================================================
 
 # TCP port node_exporter listens on (9100 is the registered Prometheus
@@ -1231,6 +1267,7 @@ monitoring_smart_enabled: true
 # [monitoring_server] inventory group, and only when monitoring_enabled: true.
 # That host needs container_mode: compose. The Grafana admin password is
 # vault_monitoring_grafana_admin_password (vault/secrets.yml).
+# Learn: roles/monitoring_server/README.md#a-target-worth-protecting
 # =============================================================================
 
 # How often Prometheus collects metrics from every host (and evaluates the
@@ -1306,6 +1343,7 @@ monitoring_server_purge_data: false
 # =============================================================================
 # Wazuh agent — advanced options
 # (only active when wazuh_agent_enabled: true in features.yml)
+# Learn: roles/wazuh_agent/README.md#version-pinned
 # =============================================================================
 
 # TCP port the agent uses to send events to the manager. Matches the manager's

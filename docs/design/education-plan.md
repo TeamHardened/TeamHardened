@@ -73,7 +73,7 @@ Every role README gets the same order, so a reader learns the layout once. The R
 | 1 | **In one sentence** | what it does, its layer (the small layer strip), and "Assumes:" links to the concepts it builds on |
 | 2 | **Concepts** | the problem in plain words, the idea that solves it, diagrams and the walkthrough |
 | 3 | **How this project hardens it** | the threats → measures table, whose mitigations link to the code, then the expandable measure entries (each with one "Configurable" sentence and a link to the code) |
-| 4 | **On your runtime** | only in the 13 runtime-dependent roles: one collapsed block each for Podman, Docker and Kubernetes (§6), concepts only, linking to the code for specifics |
+| 4 | **On your runtime** | required in the runtime-dependent roles, optional elsewhere: one collapsed block each for Podman, Docker and Kubernetes (§6), concepts only, linking to the code for specifics |
 | 5 | **Check it yourself** | read-only commands and what their output should show |
 | 6 | **Running it** | operational how-tos the role already has (TOTP enrollment, upgrades, migration notes), under their existing headings so existing links keep working |
 | 7 | **Where it lives in the code** | a list of links: the settings in `group_vars/all/`, then each template, task file and per-distribution file section that implements a measure |
@@ -151,7 +151,7 @@ Diagrams are hand-drawn SVG files (E2): the layer map, the walkthroughs and the 
 - **Reviewable source.** Hand-written XML, one element per line, one commented group per component, coordinates on a 4-unit grid, the same words as the README. A diff then shows which box or label changed, and `grep` finds a setting's name in the diagrams too.
 - **Diagram types by purpose:** nested layers for structure, numbered left-to-right steps for walkthroughs, branching boxes for choices.
 
-The 11 Mermaid diagrams in the READMEs and docs/remote-access.md are redrawn in this style as their pages reach the skeleton (phase 4). Design plans and REVIEW-FINDINGS.md are records and keep theirs.
+The 11 Mermaid diagrams in the READMEs and docs/remote-access.md were redrawn in this style (done 2026-10-17). Design plans and REVIEW-FINDINGS.md are records and keep theirs.
 
 ## 8. Pace and practice
 
@@ -163,7 +163,7 @@ The 11 Mermaid diagrams in the READMEs and docs/remote-access.md are redrawn in 
 ## 9. Keeping it accurate
 
 - **CI: links, anchors and diagrams** (done, `ci/check-doc-links.py`). Fails on any broken in-repo link, image or `#anchor` in Markdown, and on any diagram without `role="img"`, a title and a description, with a script or an external load, or shown by no README. The `Learn:` pointers in `group_vars/` are YAML comments; the skeleton check (below) covers them.
-- **CI: skeleton.** Each role README contains sections 1–3 and 5–8 in order, and section 4 exactly when its role reads `container_runtime` or `container_mode`.
+- **CI: skeleton** (done, `ci/check-readme-skeleton.py`). Each role README has the skeleton's level-2 sections and no others, in order: 1–3 and 5–8 always, section 4 whenever its role reads `container_runtime` or `container_mode`, and 9 optionally. Roles that read neither may keep section 4 to say what does or does not differ (cloudflared, Falco and the IDS do differ in what they see). Every `§doc` settings section in `group_vars/all/` has exactly one `Learn:` pointer whose anchor resolves.
 - **READMEs name their sources.** A concept or walkthrough step names the variable and role it depends on, so a reviewer of a code change can grep for the text it affects.
 - **Review rule:** a change to a default, a runtime or a port updates the README sections that mention it in the same commit, as `CLAUDE.md` asks for today.
 

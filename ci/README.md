@@ -80,6 +80,7 @@ python3 ci/check-template-exists.py
 python3 ci/check-vault-example-sync.py
 python3 ci/check-vars-consumed.py
 python3 ci/check-doc-links.py
+python3 ci/check-readme-skeleton.py
 python3 ci/check-alert-path.py
 bash ci/check-role-parity.sh
 
@@ -187,7 +188,7 @@ Lines marked `WARNING` do not fail CI — they are style notes. Lines marked `ER
 
 **Companion check, `ci/check-no-end-host.sh`:** the same CI job also fails if any file under `roles/` contains an `ansible.builtin.meta: end_host` (or `end_play`) task. It looks like "skip the rest of this role", but it ends the whole play for the host: every later role and `post_tasks` are silently skipped while the run still looks green. Run it with `bash ci/check-no-end-host.sh` ; it prints the offending `file:line` . To skip a role, use a `when:` on the role in `playbook.yml` (feature flags), a `block:` with `when:` inside the role (conditions only known at runtime, such as "not packaged on this distribution"), or `ansible.builtin.meta: end_role` , which really stops only the current role. Comments that mention `end_host` are ignored.
 
-**Repository consistency checks.** The same job runs five small scripts (Python standard library and bash only, each well under a second). Each script's header explains the bug class it prevents; each failure line names the file and line to fix.
+**Repository consistency checks.** The same job runs seven small scripts (Python standard library and bash only, each well under a second). Each script's header explains the bug class it prevents; each failure line names the file and line to fix.
 
 | Script | Fails when | Typical fix |
 |---|---|---|
@@ -195,6 +196,7 @@ Lines marked `WARNING` do not fail CI — they are style notes. Lines marked `ER
 | `ci/check-vault-example-sync.py` | A `vault_*` variable is used but not documented in `vault/secrets.yml.example`, or the example lists one nothing uses | Add it to the example (commented out if optional), or delete the stale entry |
 | `ci/check-vars-consumed.py` | A top-level key in `group_vars/all/*.yml` is not read by any role, playbook or template | Remove the dead setting (and its README row) or wire it up. Intentional exceptions go in the script's `ALLOWED` list with a reason (the `monitoring_*` settings wait there for a pending redesign) |
 | `ci/check-doc-links.py` | A Markdown link, image or `#anchor` inside the repository points at nothing; a code link's `§doc` marker is missing, duplicated, in another file, indented in a template, or not on the linked line; or a diagram (`.svg` under `docs/` or `roles/`) lacks `role="img"`, a `<title>` or a `<desc>`, contains a script, loads anything external, or is shown by no README | Fix the path or heading the link names (a renamed heading changes its anchor), run `python3 ci/check-doc-links.py --fix` for moved code-link line numbers, or add what the diagram is missing |
+| `ci/check-readme-skeleton.py` | A `roles/<role>/README.md` has other level-2 sections than the [skeleton](../docs/design/education-plan.md#5-the-feature-readme-skeleton), or has them out of order, or lacks "On your runtime" although the role reads `container_runtime` or `container_mode`; or a `§doc` settings section in `group_vars/all/` lacks exactly one `# Learn: <path>#<anchor>` line, or its anchor resolves to nothing | Rename or move the heading (extra sections become `###` under a skeleton one), add the runtime section, or add or fix the Learn: pointer |
 | `ci/check-alert-path.py` | A script in `roles/` or the playbooks runs `sendmail`, `mail -s` or `mailx`, or logs to `local3` with `logger`, instead of raising its alert with `host-alert` (which logs it, saves the report and has a summary emailed). The helper, the mailer and the mail relay are allowed | Pipe the report to `host-alert --tag <program> --severity <level> --subject "<text>"`; see `roles/base/templates/host-alert.j2` |
 | `ci/check-role-parity.sh` | A `roles/<name>/` has no `README.md`, is not run by `playbook.yml`, or is not linked from `README.md` (or `playbook.yml` runs a role that does not exist) | Add the README, the playbook entry or the README link |
 

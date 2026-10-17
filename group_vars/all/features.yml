@@ -265,6 +265,7 @@ docker_projects: []
 # repository types: s3:, sftp:, b2:, rclone:, local path.
 # Repository passphrase goes in vault/secrets.yml — losing it is unrecoverable.
 # See roles/backup/README.md for restore procedures.
+# Learn: roles/backup/README.md#encrypted-before-it-leaves
 # -----------------------------------------------------------------------------
 backup_enabled: false
 
@@ -324,6 +325,7 @@ backup_sources:
 # Get a Tailscale auth key at: https://login.tailscale.com/admin/settings/keys
 # For Headscale: generate a pre-auth key in the Headscale admin UI or CLI.
 # Set vault_tailscale_authkey in vault/secrets.yml .
+# Learn: roles/tailscale/README.md#the-coordination-server
 # -----------------------------------------------------------------------------
 tailscale_enabled: false
 
@@ -361,6 +363,7 @@ tailscale_login_server: ""
 #     Tailscale's (proprietary SaaS) or your own Headscale (see above).
 # Both can be enabled simultaneously — they use different interfaces (wg0 vs
 # tailscale0) — but running both is rarely useful.
+# Learn: roles/wireguard/README.md#a-mesh-of-keys
 # -----------------------------------------------------------------------------
 wireguard_enabled: false
 
@@ -395,11 +398,13 @@ wireguard_admin_peers: []
 #
 # CA certificate (and optionally client cert/key for mTLS) go in
 # vault/secrets.yml . See advanced.yml for mTLS and queue options.
+# Learn: roles/logging/README.md#a-copy-the-intruder-cannot-reach
 # -----------------------------------------------------------------------------
 syslog_remote_host: "" # e.g. "syslog.example.com" — leave blank to disable
 syslog_remote_port: 6514 # RFC 5425 syslog-over-TLS port
 
 # §doc logging.alert-source — Who emails the alerts
+# Learn: roles/logging/README.md#turning-alerts-into-email
 # Which machine emails the alerts: "host" (this server, default) or
 # "collector" (the remote collector, docs/syslog-collector/; needs
 # syslog_remote_host). With "collector" this server only records and
@@ -428,6 +433,7 @@ alert_email_source: host
 # Other values stop the run. Sources: auditd keys, scan findings, fail2ban,
 # CrowdSec, Falco, Suricata, UFW egress blocks (roles/webhook/README.md).
 # Operational notices (upgrade reports, digests) go to email only.
+# Learn: roles/webhook/README.md#chosen-alerts-not-the-log
 # -----------------------------------------------------------------------------
 webhook_enabled: false
 
@@ -460,6 +466,7 @@ webhook_targets: []
 # Generates a CycloneDX SBOM from installed OS packages and scans weekly for
 # CVEs using distro-specific OVAL data (eliminates false positives from
 # backported security fixes). CRITICAL/HIGH findings trigger immediate alerts.
+# Learn: roles/sbom_scan/README.md#a-software-bill-of-materials
 # -----------------------------------------------------------------------------
 sbom_scan_enabled: false
 
@@ -474,7 +481,8 @@ sbom_scan_enabled: false
 # the WAF on the host's network; Podman hosts run it rootless as its own
 # account. On Kubernetes (container_mode: kubernetes) the sites are
 # bunkerweb_k8s_sites below. LE email and UI credentials go in
-# vault/secrets.yml . See roles/bunkerweb/README.md .
+# vault/secrets.yml .
+# Learn: roles/bunkerweb/README.md#what-a-waf-does-that-a-firewall-cannot
 # -----------------------------------------------------------------------------
 bunkerweb_enabled: false
 
@@ -504,6 +512,7 @@ bunkerweb_k8s_sites: []
 # false removes the exporter from every host and stops the monitoring stack
 # (its data volumes are kept). Tuning (ports, retention, thresholds, excluded
 # units, S.M.A.R.T.) is in advanced.yml .
+# Learn: roles/monitoring_server/README.md#collect-decide-tell
 # -----------------------------------------------------------------------------
 monitoring_enabled: false
 
@@ -523,6 +532,7 @@ monitoring_enabled: false
 # GDM login screen) instead of XFCE + xrdp; only gui_remote_access: xrdp is
 # accepted there, and vault_gui_rdp_username / vault_gui_rdp_password must be
 # set in vault/secrets.yml .
+# Learn: roles/gui/README.md#should-a-server-have-a-desktop
 # -----------------------------------------------------------------------------
 gui_enabled: false
 
@@ -553,6 +563,7 @@ gui_display_manager: false # Only for physical workstations with a local monitor
 #
 # See roles/knockd/README.md for full client setup, security tradeoffs, and
 # lockout recovery instructions.
+# Learn: roles/knockd/README.md#hidden-not-encrypted
 # -----------------------------------------------------------------------------
 port_knocking_enabled: false
 
@@ -579,6 +590,7 @@ port_knocking_sequence: # ← CHANGE THESE before enabling
 # Leave empty to use the private ranges (10/8, 172.16/12, 192.168/16,
 # fc00::/7) plus every address configured on this host — right for almost
 # every server. Otherwise list CIDRs, e.g. "203.0.113.10/32, 10.0.0.0/8".
+# Learn: roles/ids/README.md#watching-the-traffic
 # -----------------------------------------------------------------------------
 suricata_enabled: false
 
@@ -601,7 +613,7 @@ suricata_home_net: ""
 #
 # Supported: Debian 13, Ubuntu 26.04 LTS, Rocky/AlmaLinux 10.
 # Not supported: openSUSE (no official zypper repository available).
-# See roles/crowdsec/README.md .
+# Learn: roles/crowdsec/README.md#detect-decide-enforce
 # -----------------------------------------------------------------------------
 crowdsec_enabled: false
 
@@ -631,7 +643,7 @@ crowdsec_enroll: false
 # Supported: Debian 13, Ubuntu 26.04 LTS, Rocky/AlmaLinux 10.
 # Not supported: openSUSE (no official zypper repository available;
 #   consider the Falco Helm chart for K8s nodes on openSUSE).
-# See roles/falco/README.md .
+# Learn: roles/falco/README.md#watching-system-calls
 # -----------------------------------------------------------------------------
 falco_enabled: false
 
@@ -662,7 +674,7 @@ falco_enabled: false
 #
 # Supported: Debian 13, Ubuntu 26.04 LTS, Rocky/AlmaLinux 10.
 # Not supported: openSUSE (no official package repository).
-# See roles/wazuh_agent/README.md .
+# Learn: roles/wazuh_agent/README.md#trusting-the-manager
 # -----------------------------------------------------------------------------
 wazuh_agent_enabled: false
 
@@ -710,5 +722,6 @@ wazuh_manager_ca_cert: ""
 # Create a tunnel at: https://one.dash.cloudflare.com/ → Networks → Tunnels
 # Set vault_cloudflared_tunnel_token in vault/secrets.yml .
 # See roles/cloudflared/README.md for full setup instructions.
+# Learn: roles/cloudflared/README.md#a-door-opened-from-the-inside
 # -----------------------------------------------------------------------------
 cloudflared_enabled: false

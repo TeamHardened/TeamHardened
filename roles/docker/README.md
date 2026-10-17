@@ -62,7 +62,7 @@ A few daemon settings close common escape routes for every container at once, wh
 >
 > It also caps container log files and keeps containers running while the daemon restarts (`live-restore`, so a Docker update does not stop them). Three settings can be relaxed for old images: `docker_no_new_privileges_enabled` (images that need setuid tools such as `ping`), `docker_disable_icc` (containers that rely on the default bridge) and `docker_daemon_hardening_enabled` (`userland-proxy`, for hairpin NAT). Each relaxation omits just that key and warns on every run.
 >
-> **Configurable:** those three, `docker_log_max_size`, `docker_log_max_file`. **In the code:** [the settings](templates/daemon.json.j2#L1 "§doc docker.daemon"), [their deployment](tasks/main.yml#L368 "§doc docker.daemon-deploy"), [the defaults](../../group_vars/all/advanced.yml#L101 "§doc docker.settings").
+> **Configurable:** those three, `docker_log_max_size`, `docker_log_max_file`. **In the code:** [the settings](templates/daemon.json.j2#L1 "§doc docker.daemon"), [their deployment](tasks/main.yml#L368 "§doc docker.daemon-deploy"), [the defaults](../../group_vars/all/advanced.yml#L103 "§doc docker.settings").
 
 </details>
 
@@ -171,7 +171,7 @@ Docker's packages come from Docker's repository, which the distribution's update
 
 ## Where it lives in the code
 
-- **Settings you change:** `container_mode`, `docker_projects` (`quickstart.yml`, `features.yml`); [the Docker settings](../../group_vars/all/advanced.yml#L101 "§doc docker.settings") (`advanced.yml`).
+- **Settings you change:** `container_mode`, `docker_projects` (`quickstart.yml`, `features.yml`); [the Docker settings](../../group_vars/all/advanced.yml#L103 "§doc docker.settings") (`advanced.yml`).
 - **Installation**, `tasks/main.yml`: [overview](tasks/main.yml#L2 "§doc docker.install") · [the key check](tasks/main.yml#L111 "§doc docker.key") · [daemon.json](tasks/main.yml#L368 "§doc docker.daemon-deploy") · [the docker group](tasks/main.yml#L453 "§doc docker.group"); [the daemon settings](templates/daemon.json.j2#L1 "§doc docker.daemon"); the pins: [Debian, Ubuntu](vars/Debian.yml#L35 "§doc docker.fingerprint-debian") · [Rocky, AlmaLinux](vars/RedHat.yml#L34 "§doc docker.fingerprint-redhat")
 - **The firewall**: [UFW owns DOCKER-USER](tasks/ufw_docker.yml#L2 "§doc docker.ufw") · [the allow-list](tasks/ufw_docker.yml#L88 "§doc docker.egress") · [the rules](templates/ufw-docker-after.rules.j2#L25 "§doc docker.after-rules") · [published ports](tasks/mode_compose.yml#L25 "§doc docker.published-ports")
 - **Projects**: [directory permissions](tasks/project_repos.yml#L61 "§doc docker.project-perms") · [the update timer](tasks/compose_project_services.yml#L38 "§doc docker.update-timer") · [updates and rollback](templates/docker-update-rollback.sh.j2#L3 "§doc docker.rollback") · [Kubernetes nodes](tasks/mode_kubernetes.yml#L2 "§doc docker.k8s")
