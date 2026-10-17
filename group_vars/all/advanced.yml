@@ -109,7 +109,7 @@ alert_mail_max_per_hour: 30
 # How often (minutes) the auto-update timer runs, on Podman and Docker hosts
 # alike. Pulls new images and rolls back if health checks fail. Only active
 # when container_mode: compose.
-docker_update_interval_minutes: 60
+projects_update_interval_minutes: 60
 
 # Docker only: container log file limits. json-file driver rotates at
 # max-size and keeps max-file copies. At 50m × 5 files = 250 MB maximum per
@@ -117,21 +117,25 @@ docker_update_interval_minutes: 60
 docker_log_max_size: "50m"
 docker_log_max_file: "5"
 
+# no-new-privileges for every container on Podman and Docker hosts: blocks
+# privilege gain through setuid/setgid binaries and file capabilities inside
+# containers; images that need setuid tooling (ping, sudo, mount) break with
+# it. Docker sets it daemon-wide (daemon.json); Podman, which has no
+# host-wide switch, per service (podman-project's override).
+containers_no_new_privileges_enabled: true
+
 # Docker daemon hardening — escape hatches (default true = hardened).
-# no-new-privileges blocks setuid/setgid-based privilege escalation inside
-# containers; legacy images relying on setuid tooling (ping, sudo, mount) may
-# break. icc: false disables inter-container communication on the default
+# icc: false disables inter-container communication on the default
 # bridge, forcing explicit named networks; legacy flat-network containers may
 # lose connectivity. The umbrella flag covers the remaining hardened setting
 # not broken out individually (currently userland-proxy: false).
-docker_no_new_privileges_enabled: true
 docker_disable_icc: true
 docker_daemon_hardening_enabled: true
 
 # §doc podman.settings — Podman settings
 # =============================================================================
 # Podman (container_runtime: podman)
-# docker_update_interval_minutes above sets the update interval here too.
+# projects_update_interval_minutes above sets the update interval here too.
 # Learn: roles/podman/README.md#user-namespaces
 # =============================================================================
 
@@ -152,16 +156,9 @@ podman_subid_base: 1000000000
 # target until N+2 succeeds.
 podman_rollback_generations: 1
 
-# Public ports below 1024 (docker_projects[].public_ports) are redirected to
+# Public ports below 1024 (projects[].public_ports) are redirected to
 # port + this offset, which the project publishes instead: 443 → 8443.
 podman_low_port_offset: 8000
-
-# Add no-new-privileges to every service (Podman has no host-wide switch, so
-# podman-project adds it per service). Blocks privilege gain through setuid
-# binaries and file capabilities inside containers; images that need setuid
-# tooling (ping, sudo, mount) break with it. Same as
-# docker_no_new_privileges_enabled.
-podman_no_new_privileges_enabled: true
 
 # §doc k8s_storage.settings — On or off, Longhorn's ports and chart version
 # =============================================================================
@@ -231,7 +228,7 @@ backup_compression: auto
 backup_include_container_volumes: true
 
 # Stop the projects' services before backup for consistent snapshots
-# (docker-project-<name> on Docker hosts, podman-project-<name> on Podman).
+# (project-<name>, on Podman and Docker hosts alike).
 # Causes a brief outage during the backup window — see roles/backup/README.md
 # for the database-dump alternative that avoids downtime.
 backup_stop_compose: false
@@ -269,7 +266,7 @@ ufw_blocked_ports: []
 #   process: longhorn        — k8s_storage_enabled: true     (per inventory peer)
 #
 # Container egress is declared per-project via egress_ports on each
-# docker_projects entry in features.yml (plus process: docker_user entries
+# projects entry in features.yml (plus process: docker_user entries
 # below). The docker role writes it into its UFW-owned DOCKER-USER block in
 # /etc/ufw/after.rules, so UFW restores it at boot. A docker_user entry with
 # port: "any" turns container egress filtering off (Mode A).
@@ -899,14 +896,14 @@ users_sudo_session_logging_enabled: true # sudo I/O session recording for forens
 
 # Supplementary groups an admin may keep although this playbook does not grant
 # them. The users role sets each active admin's group list EXACTLY (admins,
-# sudo/wheel, docker, docker-projects, docker-project-<name> — by role), so a
+# sudo/wheel, docker, projects_group, project-<name> — by role), so a
 # demotion or removal from a project revokes the old groups on the next run.
 # Any other group is removed too — including one added by hand with
 # `usermod -aG` or by a package — unless it is named here (applies to every
 # admin) or in that admin's own preserved_groups list (quickstart.yml).
 # A listed group is only KEPT, never granted: add the admin to it once by
-# hand. Playbook-managed groups (admin_group, docker_projects_group, sudo,
-# wheel, docker, docker-project-*) are rejected here — they follow the role.
+# hand. Playbook-managed groups (admin_group, projects_group, sudo,
+# wheel, docker, project-*) are rejected here — they follow the role.
 users_preserved_groups: []
 # - systemd-journal   # e.g. read the full journal without sudo
 
@@ -1106,7 +1103,7 @@ gui_rdp_channel_audio: false # Play server audio through local speakers
 # roles/bunkerweb/vars/main.yml and changes with a reviewed commit.
 
 # Automatically obtain and renew Let's Encrypt certificates for every
-# docker_projects[].waf.server_names entry. Public port 80 must reach the
+# projects[].waf.server_names entry. Public port 80 must reach the
 # host (the firewall redirects it to the WAF).
 bunkerweb_auto_lets_encrypt: true
 
@@ -1184,7 +1181,8 @@ bunkerweb_ui_open_on_tailscale: true # Reachable at http://100.x.x.x:7000 on tai
 # Learn: roles/bunkerweb/README.md#kubernetes
 # Kubernetes (container_mode: kubernetes) — BunkerWeb in the cluster, from
 # its Helm chart, installed from the first host of the kube_control_plane
-# inventory group. Sites: bunkerweb_k8s_sites in features.yml . Needs
+# inventory group. Sites: the projects entries with waf: and kubernetes:
+# sections (features.yml). Needs
 # bunkerweb_database: mariadb or external (the chart gives the scheduler
 # no persistent volume, so SQLite would lose certificates on restart).
 bunkerweb_k8s_namespace: bunkerweb
@@ -1312,7 +1310,7 @@ monitoring_alertmanager_critical_repeat_interval: "4h"
 
 # Container resource limits. A runaway query or a memory leak then kills
 # only that container (Docker restarts it) instead of starving the host —
-# which may also run docker_projects. Prometheus needs roughly 3-5 KB of
+# which may also run projects. Prometheus needs roughly 3-5 KB of
 # memory per active series: ~1,500 series per host → 1 GB is plenty for
 # 50+ hosts.
 monitoring_prometheus_memory_limit: "1g"

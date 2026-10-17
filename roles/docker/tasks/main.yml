@@ -384,14 +384,14 @@
 - name: Warn that no-new-privileges is disabled
   ansible.builtin.debug:
     msg: >-
-      🚨 DANGER: docker_no_new_privileges_enabled is false — containers on
+      🚨 DANGER: containers_no_new_privileges_enabled is false — containers on
       this host can use setuid/setgid binaries and file capabilities to
       gain additional Linux capabilities beyond what they started with.
       This significantly widens the container-breakout / host privilege-
       escalation attack surface. Only disable this if a legacy image
       genuinely requires setuid tooling (e.g. ping, sudo, mount) inside
       the container.
-  when: not (docker_no_new_privileges_enabled | default(true) | bool)
+  when: not (containers_no_new_privileges_enabled | default(true) | bool)
 
 - name: Warn that inter-container communication (ICC) is enabled
   ansible.builtin.debug:
@@ -443,11 +443,12 @@
     state: started
     enabled: true
 
-# The docker-projects group owns Compose project directories. Members can
-# edit project files (e.g. update environment variables) without sudo.
-- name: Create docker-projects group
+# projects_group owns the project directories (created by the users role;
+# here too, so --tags docker alone works). Members can edit project files
+# (e.g. update environment variables) without sudo.
+- name: Create the projects group ({{ projects_group }})
   ansible.builtin.group:
-    name: docker-projects
+    name: "{{ projects_group }}"
     state: present
 
 # §doc docker.group — Who may use Docker

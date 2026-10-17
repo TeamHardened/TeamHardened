@@ -130,7 +130,7 @@
     # Container logs for project-admins (scoped sudo, users role): the
     # accounts' container output is in the system journal, which they
     # cannot read — this shows one project's entries only.
-    - { src: podman-project-logs.py, dest: /usr/local/sbin/podman-project-logs }
+    - { src: project-logs.py, dest: /usr/local/sbin/project-logs }
   loop_control:
     label: "{{ item.dest }}"
 

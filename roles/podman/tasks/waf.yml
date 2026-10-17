@@ -2,7 +2,7 @@
 # =============================================================================
 # podman role — the BunkerWeb WAF as an internal project (bunkerweb_enabled)
 #
-# The bunkerweb role validates docker_projects[].waf and renders the WAF's
+# The bunkerweb role validates projects[].waf and renders the WAF's
 # Compose file and secrets (roles/bunkerweb/tasks/podman.yml); this role
 # then runs it like any project, as the account ct-bunkerweb:
 #   - public 80/tcp, 443/tcp and 443/udp are redirected to 8080/8443

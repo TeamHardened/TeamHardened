@@ -59,7 +59,7 @@
 
 # Active = monitoring is on AND this host is in the [monitoring_server]
 # inventory group (design decision M3: any host may be the monitoring server,
-# including one that also runs docker_projects).
+# including one that also runs projects).
 - name: Decide whether this host runs the monitoring stack
   ansible.builtin.set_fact:
     monitoring_server_active: >-

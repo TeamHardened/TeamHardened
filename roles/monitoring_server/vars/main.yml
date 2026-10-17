@@ -47,7 +47,7 @@ monitoring_server_image_lockfile: "{{ role_path }}/../../ci/image-digests.lock"
 # change what the containers run (a writable compose file is root access).
 monitoring_server_dir: /opt/monitoring-server
 # Compose project name (prefix of container names, e.g.
-# monitoring-server-prometheus-1). Do not reuse it for a docker_projects entry.
+# monitoring-server-prometheus-1). Do not reuse it for a projects entry.
 monitoring_server_project: monitoring-server
 # systemd unit that runs the Compose project.
 monitoring_server_unit: monitoring-server

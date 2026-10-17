@@ -172,7 +172,7 @@
         systemctl reset-failed docker.service docker.socket || true
         systemctl start ufw.service
         systemctl start docker.service
-        systemctl start docker-project-webtest.service
+        systemctl start project-webtest.service
       changed_when: true
 
     - name: Checks after boot replay (UFW, then Docker)
@@ -187,7 +187,7 @@
         nft flush ruleset
         systemctl reset-failed docker.service docker.socket || true
         systemctl start docker.service
-        systemctl start docker-project-webtest.service
+        systemctl start project-webtest.service
         systemctl start ufw.service
       changed_when: true
 
@@ -403,3 +403,27 @@
       ansible.builtin.assert:
         that: "cf_edge.stdout_lines == ['with rule: open', 'without rule: blocked', 'restored: open']"
         fail_msg: "{{ cf_edge.stdout_lines }}"
+
+- name: Verify — project names shared with Podman hosts
+  hosts: all
+  become: true
+  tasks:
+    # The same service, group and log command a Podman host has
+    # (roles/docker/templates/project-logs.py.j2).
+    - name: Read a project's service, group and logs the runtime-neutral way
+      ansible.builtin.shell: |
+        printf 'unit: %s\n' "$(systemctl is-active project-webtest.service)"
+        printf 'dir: %s\n' "$(stat -c %G /srv/projects/webtest)"
+        printf 'logs: %s\n' "$(/usr/local/sbin/project-logs webtest -n 5 >/dev/null 2>&1; echo $?)"
+        printf 'bad-arg: %s\n' "$(/usr/local/sbin/project-logs webtest --file /etc/shadow >/dev/null 2>&1; echo $?)"
+        printf 'unknown: %s\n' "$(/usr/local/sbin/project-logs nosuch >/dev/null 2>&1; echo $?)"
+      register: neutral
+      changed_when: false
+
+    - name: Assert Docker projects use the runtime-neutral names
+      ansible.builtin.assert:
+        that: "neutral.stdout_lines == ['unit: active', 'dir: projects', 'logs: 0', 'bad-arg: 2', 'unknown: 2']"
+        fail_msg: >-
+          Expected project-webtest active, its directory owned by the projects
+          group under /srv/projects, project-logs showing its logs and refusing
+          other options and unknown projects. Got {{ neutral.stdout_lines }}.

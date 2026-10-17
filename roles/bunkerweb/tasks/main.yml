@@ -6,9 +6,10 @@
 # bans, bot challenges, optional CrowdSec, optional admin UI and database.
 # Design: docs/design/bunkerweb-plan.md .
 #
-# Sites come from docker_projects[].waf (never from container labels). This
+# Sites come from projects[].waf (never from container labels). This
 # file runs on DOCKER hosts (container_runtime: docker) and on Kubernetes
-# nodes (container_mode: kubernetes, sites from bunkerweb_k8s_sites); on
+# nodes (container_mode: kubernetes, sites from the projects with a
+# kubernetes: section); on
 # Podman hosts the podman role calls tasks/podman.yml instead and runs the
 # WAF itself.
 #

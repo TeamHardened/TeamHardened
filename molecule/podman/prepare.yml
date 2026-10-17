@@ -209,3 +209,23 @@
       register: _git_init
       changed_when: "'created' in _git_init.stdout"
       loop: "{{ ['/srv/webtest', '/srv/second'] + (['/srv/extdb'] if inventory_hostname == 'podman-rockylinux10' else []) }}"
+
+    # A host as the playbook left it before 2026-10-17: projects under
+    # /opt/docker-projects, the group docker-projects, a running unit named
+    # podman-project-<name>. The converge must move all three to the new
+    # names (roles/docker/tasks/migrate_names.yml, the users role's rename).
+    - name: Set up the old project names
+      ansible.builtin.shell: |
+        set -e
+        getent group docker-projects >/dev/null || groupadd -g 2500 docker-projects
+        mkdir -p /opt/docker-projects/legacy
+        echo "kept across the move" > /opt/docker-projects/legacy/README
+        chgrp -R docker-projects /opt/docker-projects
+        u=/etc/systemd/system/podman-project-legacy.service
+        printf '[Unit]\nDescription=old-style project unit\n' > "$u"
+        printf '[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/true\n' >> "$u"
+        printf '[Install]\nWantedBy=multi-user.target\n' >> "$u"
+        systemctl daemon-reload
+        systemctl enable --now podman-project-legacy.service
+      args:
+        creates: /opt/docker-projects/legacy/README

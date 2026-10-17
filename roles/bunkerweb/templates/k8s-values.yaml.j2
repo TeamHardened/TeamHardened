@@ -93,12 +93,12 @@ scheduler:
     # MULTISITE (set by the chart): each site has its own settings; settings
     # prefixed with a site's first host name apply to that site only.
     - name: SERVER_NAME
-      value: "{{ bunkerweb_k8s_sites | map(attribute='server_names') | map('first') | join(' ') }}"
+      value: "{{ bunkerweb_k8s_site_list | map(attribute='server_names') | map('first') | join(' ') }}"
     # Requests for any other host name are refused instead of answered by a
     # default site: a scanner probing by IP address learns nothing.
     - name: DISABLE_DEFAULT_SERVER
       value: "yes"
-{% for s in bunkerweb_k8s_sites %}
+{% for s in bunkerweb_k8s_site_list %}
 {%   set id = s.server_names | first %}
     # {{ id }} → Service {{ s.namespace }}/{{ s.service }}:{{ s.port }}
     - name: {{ id }}_SERVER_NAME

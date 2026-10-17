@@ -9,8 +9,8 @@
 #   3. Sets default policies: deny inbound, allow outbound, deny routed
 #   4. Allows SSH with rate limiting BEFORE enabling UFW (lockout safety)
 #   5. Opens public-internet ports from ufw_allowed_ports and
-#      docker_projects[].public_ports
-#   6. Applies cross-host rules — auto-generated from docker_projects[].peer_ports
+#      projects[].public_ports
+#   6. Applies cross-host rules — auto-generated from projects[].peer_ports
 #      for each peer host, merged with manual ufw_cross_host_rules
 #   7. Blocks ports listed in ufw_blocked_ports with explicit DENY rules
 #   8. Enables UFW and ensures it starts at boot
@@ -279,7 +279,7 @@
 # -----------------------------------------------------------------------------
 
 # Threat model: without this whitelist mechanism, ufw_allowed_ports and
-# docker_projects[].public_ports would have no code path opening them, so
+# projects[].public_ports would have no code path opening them, so
 # every port would stay closed except the SSH rate-limit rule above. That is
 # a safe (if inconvenient) failure mode — disabling this measure never widens
 # access, it only prevents intentionally-public ports from being opened.
@@ -336,9 +336,9 @@
   when: not (firewall_port_whitelist_enabled | default(true) | bool)
 
 # -----------------------------------------------------------------------------
-# Step 5b: Open public ports declared in docker_projects[].public_ports
+# Step 5b: Open public ports declared in projects[].public_ports
 #
-# Each docker_projects entry may declare public_ports: a list of {port, proto}
+# Each projects entry may declare public_ports: a list of {port, proto}
 # pairs to open to the public internet. Equivalent to adding those ports to
 # ufw_allowed_ports; declaring them here keeps all firewall intent for a
 # Compose project in one place. Only use public_ports for services that
@@ -347,7 +347,7 @@
 # -----------------------------------------------------------------------------
 
 # §doc firewall.public-ports — Projects' public ports
-- name: Open public ports declared in docker_projects
+- name: Open public ports declared in projects
   community.general.ufw:
     rule: allow
     port: "{{ item.1.port | string }}"
@@ -355,19 +355,19 @@
     comment: "{{ item.0.name }} — {{ item.1.comment | default(item.1.port | string) }} [managed]"
     state: enabled
   loop: >-
-    {{ docker_projects | default([])
+    {{ host_projects | default([])
        | selectattr('public_ports', 'defined')
        | subelements('public_ports') }}
   loop_control:
     label: "{{ item.0.name }}: {{ item.1.port }}/{{ item.1.proto | default('tcp') }}"
 
-- name: Record the docker_projects public port rules as managed
+- name: Record the projects public port rules as managed
   ansible.builtin.set_fact:
     firewall_ufw_managed_rules: >-
       {{ firewall_ufw_managed_rules + [{'port': item.1.port | string, 'proto': item.1.proto | default('tcp'),
            'comment': item.0.name ~ ' — ' ~ item.1.comment | default(item.1.port | string) ~ ' [managed]'}] }}
   loop: >-
-    {{ docker_projects | default([])
+    {{ host_projects | default([])
        | selectattr('public_ports', 'defined')
        | subelements('public_ports') }}
   loop_control:
@@ -400,7 +400,7 @@
   ansible.builtin.debug:
     msg: >-
       🚨 DANGER: firewall_peer_restrictions_enabled is false. No inbound
-      rules will be generated from docker_projects[].peer_ports or
+      rules will be generated from projects[].peer_ports or
       ufw_cross_host_rules — sibling hosts (e.g. database replication peers,
       cluster members) lose all access to the internal-only ports they were
       granted. Multi-host deployments that depend on peer_ports will break.

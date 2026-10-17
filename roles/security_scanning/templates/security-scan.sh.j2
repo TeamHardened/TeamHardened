@@ -90,7 +90,7 @@ Investigate: rkhunter --check --nocolors 2>&1 | less
     # malware families including Windows malware dropped on Linux servers.
     echo "=== ClamAV ===" >> "$REPORT"
     clamscan --recursive --infected --no-summary \
-        /home /opt/docker-projects /tmp /var/tmp \
+        /home {{ projects_dir | default('/srv/projects') | quote }} /tmp /var/tmp \
         2>&1 | tee -a "$REPORT" || {
         echo "[WARN] ClamAV found infected files" >> "$REPORT"
         FOUND_ISSUES=1

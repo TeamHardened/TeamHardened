@@ -6,19 +6,36 @@
 
 # --- Sites and settings ---------------------------------------------------------
 
-# Each site: host names → a Service (namespace, port). Names become nginx
-# server names and environment variable names (<name>_SETTING), and the
-# Service and namespace part of a cluster DNS name, so all are checked
-# strictly.
+# §doc bw.k8s-sites — Sites from projects, as on Compose hosts
+# The sites are the projects entries with both a waf: and a kubernetes:
+# section, the same waf: a Compose host serves: host names → the project's
+# Service (namespace, port). Names become nginx server names and
+# environment variable names (<name>_SETTING), and the Service and namespace
+# part of a cluster DNS name, so all are checked strictly.
+- name: Collect the WAF's Kubernetes sites from projects
+  ansible.builtin.set_fact:
+    bunkerweb_k8s_site_list: >-
+      {%- set out = [] -%}
+      {%- for p in host_projects | default([]) if p.waf is defined -%}
+        {%- set _ = out.append({'project': p.name,
+                                'server_names': p.waf.server_names | default([]),
+                                'service': p.kubernetes.service | default(''),
+                                'namespace': p.kubernetes.namespace | default(''),
+                                'port': p.kubernetes.port | default(0),
+                                'settings': p.waf.settings | default({})}) -%}
+      {%- endfor -%}
+      {{ out }}
+
 - name: Validate the WAF's Kubernetes sites
   ansible.builtin.assert:
     that:
-      - bunkerweb_k8s_sites | length > 0
-      - bunkerweb_k8s_sites | rejectattr('server_names', 'defined') | list | length == 0
+      - bunkerweb_k8s_site_list | length > 0
+      - bunkerweb_k8s_site_list | rejectattr('server_names', 'defined') | list | length == 0
     fail_msg: >-
-      bunkerweb_enabled on Kubernetes needs at least one bunkerweb_k8s_sites
-      entry (features.yml): server_names, service, namespace, port. See
-      roles/bunkerweb/README.md ("Kubernetes").
+      bunkerweb_enabled on Kubernetes needs at least one projects entry
+      (features.yml) with a waf: section (server_names) and a kubernetes:
+      section (namespace, service, port). See roles/bunkerweb/README.md
+      ("Kubernetes").
     quiet: true
 
 - name: Validate each Kubernetes site
@@ -34,26 +51,26 @@
       - (item.settings | default({})).keys() | reject('match', '^[A-Z][A-Z0-9_]*$') | list | length == 0
       - (item.settings | default({})).values() | map('string') | select('search', '[\n\r]') | list | length == 0
     fail_msg: >-
-      bunkerweb_k8s_sites entry {{ item.server_names | default(['?']) | first }}:
+      projects '{{ item.project }}' (waf: and kubernetes:):
       server_names must be a non-empty list of lowercase host names; service
       and namespace Kubernetes names (lowercase letters, digits, -), the
       namespace not the WAF's own ({{ bunkerweb_k8s_namespace }}); port the
       Service's port (1-65535); settings keys BunkerWeb setting names with
       single-line values. Got: {{ item | to_json }}
     quiet: true
-  loop: "{{ bunkerweb_k8s_sites }}"
+  loop: "{{ bunkerweb_k8s_site_list }}"
   loop_control:
-    label: "{{ item.server_names | default(['?']) | first }}"
+    label: "{{ item.project }}"
 
 - name: Require every host name to belong to one site only
   ansible.builtin.assert:
     that: _names | length == _names | unique | length
     fail_msg: >-
-      A host name is listed in more than one bunkerweb_k8s_sites entry:
+      A host name is listed in more than one projects[].waf.server_names:
       {{ _names | difference(_names | unique) }}.
     quiet: true
   vars:
-    _names: "{{ bunkerweb_k8s_sites | map(attribute='server_names') | flatten }}"
+    _names: "{{ bunkerweb_k8s_site_list | map(attribute='server_names') | flatten }}"
 
 - name: Validate the WAF settings
   ansible.builtin.include_tasks: validate.yml

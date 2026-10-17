@@ -30,7 +30,7 @@
       wireguard_enabled: false
       ids_enabled: false
       syslog_remote_host: ""
-      docker_projects: []
+      projects: []
       egress_filtering_enabled: true
       ufw_allowed_ports:
         - { port: "22", proto: tcp, comment: "SSH" }

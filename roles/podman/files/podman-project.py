@@ -166,7 +166,7 @@ def project(name):
 
 
 def project_dir(name):
-    """A docker_projects checkout, or (internal projects such as the WAF)
+    """A projects checkout, or (internal projects such as the WAF)
     the directory the role rendered the Compose file into."""
     return project(name).get("dir") or os.path.join(S["projects_dir"], name)
 
@@ -763,7 +763,7 @@ def sweep():
             if f.endswith((".tar", ".partial")):
                 with contextlib.suppress(FileNotFoundError):
                     os.unlink(os.path.join(d, f))
-    # Directories and state of projects removed from docker_projects.
+    # Directories and state of projects removed from projects.
     for root in (PRIVATE_ROOT, BUILD_ROOT):
         for n in (os.listdir(root) if os.path.isdir(root) else []):
             if n not in CFG["projects"]:

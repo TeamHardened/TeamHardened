@@ -4,27 +4,27 @@ Documentation=https://docs.docker.com/compose/
 After=docker.service network-online.target
 Requires=docker.service
 Wants=network-online.target
-OnFailure=docker-project-notify@%n.service
+OnFailure=project-notify@%n.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-WorkingDirectory={{ docker_projects_dir }}/{{ item.name }}
+WorkingDirectory={{ projects_dir }}/{{ item.name }}
 
 ExecStartPre=/usr/bin/docker compose \
-    -f {{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }} \
+    -f {{ projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }} \
     pull --quiet
 
 ExecStart=/usr/bin/docker compose \
-    -f {{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }} \
+    -f {{ projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }} \
     up -d --remove-orphans
 
 ExecStop=/usr/bin/docker compose \
-    -f {{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }} \
+    -f {{ projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }} \
     down
 
 ExecReload=/usr/bin/docker compose \
-    -f {{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }} \
+    -f {{ projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }} \
     up -d --remove-orphans
 
 Restart=on-failure
@@ -33,7 +33,7 @@ TimeoutStartSec=300
 
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=docker-{{ item.name }}
+SyslogIdentifier=project-{{ item.name }}
 
 [Install]
 # docker.service too: stopping Docker stops this unit (Requires=, and its

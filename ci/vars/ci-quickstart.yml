@@ -29,8 +29,8 @@ ssh_port: 22
 # The admin group name — must match what the ssh role sets in AllowGroups.
 admin_group: admins
 
-# The Docker projects group (used by users role).
-docker_projects_group: docker-projects
+# The group of every superuser, owner of all projects (users role).
+projects_group: projects
 
 # A single synthetic admin user for CI testing.
 # The SSH key is obviously fake (NotReal suffix) and will never authenticate

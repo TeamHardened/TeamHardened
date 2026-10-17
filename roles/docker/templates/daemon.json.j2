@@ -25,7 +25,7 @@
   {# that.                                                                     #}
   "userland-proxy": false,
 {% endif %}
-{% if docker_no_new_privileges_enabled | default(true) | bool %}
+{% if containers_no_new_privileges_enabled | default(true) | bool %}
   {# no-new-privileges: true — prevents setuid/setgid binaries and file        #}
   {# capabilities inside containers from granting the process additional      #}
   {# Linux capabilities. Mitigates container-breakout via privilege           #}

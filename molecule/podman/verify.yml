@@ -12,6 +12,34 @@
   become: true
   gather_facts: true
   tasks:
+    - name: Read what became of the old project names
+      ansible.builtin.shell: |
+        printf 'old-dir: %s\n' "$(test -e /opt/docker-projects && echo present || echo gone)"
+        printf 'moved: %s\n' "$(cat /srv/projects/legacy/README 2>/dev/null)"
+        printf 'group: %s\n' "$(getent group projects | cut -d: -f3) $(stat -c %G /srv/projects/legacy/README)"
+        printf 'old-group: %s\n' "$(getent group docker-projects >/dev/null && echo present || echo gone)"
+        u=podman-project-legacy.service
+        printf 'old-unit: %s %s\n' "$(test -e /etc/systemd/system/$u && echo present || echo gone)" "$(systemctl is-active $u)"
+        printf 'new-units: %s\n' "$(systemctl is-active project-webtest.service)"
+      register: rename
+      changed_when: false
+
+    - name: Assert the old project names moved to the new ones
+      ansible.builtin.assert:
+        that:
+          - "'old-dir: gone' in rename.stdout_lines"
+          - "'moved: kept across the move' in rename.stdout_lines"
+          - "'group: 2500 projects' in rename.stdout_lines"
+          - "'old-group: gone' in rename.stdout_lines"
+          - >-
+            rename.stdout is search('old-unit: gone (inactive|unknown)')
+          - "'new-units: active' in rename.stdout_lines"
+        fail_msg: >-
+          The rename from the Docker-era names is incomplete:
+          {{ rename.stdout_lines }}. Expected /opt/docker-projects moved to
+          /srv/projects, the group docker-projects renamed to projects with its
+          GID (2500), and the old unit stopped and removed.
+
     - name: Create the listener content
       ansible.builtin.shell: |
         for p in 4443 4444; do
@@ -81,7 +109,7 @@
         for a in ct-webtest ct-second; do
           printf '%s ' "$a"; molecule-as $a podman ps --format '{{ '{{' }}.Names{{ '}}' }}={{ '{{' }}.State{{ '}}' }}' | sort | tr '\n' ' '; echo
         done
-        printf 'units: %s %s\n' "$(systemctl is-active podman-project-webtest)" "$(systemctl is-active podman-project-second)"
+        printf 'units: %s %s\n' "$(systemctl is-active project-webtest)" "$(systemctl is-active project-second)"
         pid=$(molecule-as ct-webtest podman inspect -f '{{ '{{' }}.State.Pid{{ '}}' }}' webtest-web-1)
         printf 'web-host-user: %s\n' "$(stat -c %U /proc/$pid)"
         printf 'web-nnp: %s\n' "$(molecule-as ct-webtest podman inspect -f '{{ '{{' }}.HostConfig.SecurityOpt{{ '}}' }}' webtest-web-1)"
@@ -225,7 +253,7 @@
           ansible.builtin.shell: |
             for c in bunkerweb-bw-scheduler-1 bunkerweb-bunkerweb-1; do
               echo "== $c"
-              /usr/local/sbin/podman-project-logs bunkerweb -n 80 -c "$c" | sed 's/^.*\]: //' | grep -v 'PRO.DOWNLOAD'
+              /usr/local/sbin/project-logs bunkerweb -n 80 -c "$c" | sed 's/^.*\]: //' | grep -v 'PRO.DOWNLOAD'
             done
           register: waf_logs
           changed_when: false
@@ -248,7 +276,7 @@
     # log must show this host's address — not a gateway or loopback address.
     - name: Read the peer's WAF log for this host's address
       ansible.builtin.shell: |
-        /usr/local/sbin/podman-project-logs bunkerweb -n 2000 -c bunkerweb-bunkerweb-1 | grep -c '{{ ansible_facts.default_ipv4.address }}' || true
+        /usr/local/sbin/project-logs bunkerweb -n 2000 -c bunkerweb-bunkerweb-1 | grep -c '{{ ansible_facts.default_ipv4.address }}' || true
       delegate_to: "{{ peer }}"
       register: client_ip
       changed_when: false
@@ -365,11 +393,11 @@
     - name: Try to read another project's files
       ansible.builtin.shell: |
         r() { if runuser -u "$1" -- cat "$2" >/dev/null 2>&1; then echo "$3=readable"; else echo "$3=denied"; fi; }
-        r ct-second /opt/docker-projects/webtest/docker-compose.yml second-reads-webtest-compose
-        r ct-webtest /opt/docker-projects/webtest/docker-compose.yml webtest-reads-own-compose
+        r ct-second /srv/projects/webtest/docker-compose.yml second-reads-webtest-compose
+        r ct-webtest /srv/projects/webtest/docker-compose.yml webtest-reads-own-compose
         r ct-second /var/lib/podman-accounts/ct-webtest/.config/containers/storage.conf second-reads-webtest-home
         w() { if runuser -u ct-webtest -- touch "$1" 2>/dev/null; then echo "$2=yes"; else echo "$2=no"; fi; }
-        w /opt/docker-projects/webtest/x webtest-writes-repo
+        w /srv/projects/webtest/x webtest-writes-repo
         w /var/lib/container-images/shared/x webtest-writes-shared
       register: disk
       changed_when: false
@@ -394,12 +422,12 @@
         printf 'other-podman: %s\n' "$(s -u ct-second /usr/bin/podman ps)"
         printf 'root-podman: %s\n' "$(s /usr/bin/podman ps)"
         printf 'shell-as-account: %s\n' "$(s -u ct-webtest /bin/sh -c id)"
-        printf 'restart-own: %s\n' "$(s /usr/bin/systemctl restart podman-project-webtest.service)"
-        printf 'restart-other: %s\n' "$(s /usr/bin/systemctl restart podman-project-second.service)"
-        printf 'own-logs: %s\n' "$(s /usr/local/sbin/podman-project-logs webtest -n 5)"
-        printf 'own-logs-bad-arg: %s\n' "$(s /usr/local/sbin/podman-project-logs webtest --file /etc/shadow)"
-        printf 'other-logs: %s\n' "$(s /usr/local/sbin/podman-project-logs second)"
-        printf 'after-restart: %s\n' "$(systemctl is-active podman-project-webtest.service)"
+        printf 'restart-own: %s\n' "$(s /usr/bin/systemctl restart project-webtest.service)"
+        printf 'restart-other: %s\n' "$(s /usr/bin/systemctl restart project-second.service)"
+        printf 'own-logs: %s\n' "$(s /usr/local/sbin/project-logs webtest -n 5)"
+        printf 'own-logs-bad-arg: %s\n' "$(s /usr/local/sbin/project-logs webtest --file /etc/shadow)"
+        printf 'other-logs: %s\n' "$(s /usr/local/sbin/project-logs second)"
+        printf 'after-restart: %s\n' "$(systemctl is-active project-webtest.service)"
       register: sudo_out
       changed_when: false
 
@@ -439,11 +467,11 @@
     # syslog (facility local3, 19): the alert's header line is checked there.
     - name: Run the failure notifier for a project unit
       ansible.builtin.shell: |
-        u='podman-project-notify@podman-project-second.service.service'
+        u='project-notify@project-second.service.service'
         t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
         systemctl start "$u"
         printf 'warnings: %s\n' "$(journalctl -u "$u" --since "$t" --no-pager -o cat | grep -ciE 'unset environment|invalid environment')"
-        journalctl -t podman-project SYSLOG_FACILITY=19 --since "$t" --no-pager -o cat | grep -m1 '^ALERT id='
+        journalctl -t project SYSLOG_FACILITY=19 --since "$t" --no-pager -o cat | grep -m1 '^ALERT id='
       register: notify
       changed_when: false
 

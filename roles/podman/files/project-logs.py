@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-# /usr/local/sbin/podman-project-logs
+# /usr/local/sbin/project-logs
 # Managed by Ansible (podman role) — do not edit manually.
 #
 # §doc podman.logs — Reading a project's logs safely
@@ -14,7 +14,7 @@
 # root and shows only the entries written by ONE project's account
 # (_UID=<account>).
 #
-# Usage: podman-project-logs <project> [-n LINES] [-f] [-c CONTAINER] [-s SINCE]
+# Usage: project-logs <project> [-n LINES] [-f] [-c CONTAINER] [-s SINCE]
 #
 # Every argument is checked against a fixed pattern, and journalctl always
 # runs with --no-pager: a pager started as root (less) can open a root shell
@@ -27,7 +27,7 @@ import re
 import sys
 
 CONFIG = "/etc/podman-host/projects.json"
-USAGE = "usage: podman-project-logs <project> [-n LINES] [-f] [-c CONTAINER] [-s SINCE]"
+USAGE = "usage: project-logs <project> [-n LINES] [-f] [-c CONTAINER] [-s SINCE]"
 
 
 def fail(msg):

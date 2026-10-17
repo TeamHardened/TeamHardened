@@ -7,14 +7,14 @@
 # are recreated), `systemctl stop` stops the stack. Containers also carry
 # `restart: unless-stopped`, so Docker restarts a crashed one by itself.
 #
-# Unlike docker_projects there is no image pull here and no auto-update
+# Unlike projects there is no image pull here and no auto-update
 # timer: the images are pinned by digest, and an upgrade is a reviewed
 # change to roles/monitoring_server/vars/main.yml + ci/image-digests.lock,
 # applied by the playbook (which validates the configuration with the new
 # images before restarting anything).
 #
 # A failure is mailed to the alert address by the docker role's
-# docker-project-notify@ unit (OnFailure=).
+# project-notify@ unit (OnFailure=).
 
 [Unit]
 Description=Monitoring stack (Prometheus, Alertmanager, Grafana)
@@ -22,7 +22,7 @@ Documentation=file://{{ monitoring_server_dir }}/compose.yml
 After=docker.service network-online.target
 Requires=docker.service
 Wants=network-online.target
-OnFailure=docker-project-notify@%n.service
+OnFailure=project-notify@%n.service
 
 [Service]
 Type=oneshot

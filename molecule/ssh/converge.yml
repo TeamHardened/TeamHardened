@@ -25,7 +25,7 @@
 
     # --- Admin accounts ---
     admin_group: admins
-    docker_projects_group: docker-projects
+    projects_group: projects
 
     # Required unconditionally by the users role's project-admin notification
     # helper script, even when no project-admins are configured. Normally

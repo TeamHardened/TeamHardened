@@ -41,7 +41,7 @@ Unattended-Upgrade::MinimalSteps "true";
 // (kernel upgrades, glibc, etc.). The reboot is scheduled at {{ unattended_upgrades_reboot_time }}.
 // Enable only if this host has an acceptable maintenance window at that time.
 // IMPORTANT: A reboot will bring down all Docker containers. Ensure
-// your services restart cleanly via systemd (docker-project-*.service).
+// your services restart cleanly via systemd (project-*.service).
 Unattended-Upgrade::Automatic-Reboot "true";
 Unattended-Upgrade::Automatic-Reboot-Time "{{ unattended_upgrades_reboot_time }}";
 {% else %}

@@ -212,11 +212,11 @@
         printf 'account: %s\n' "$(getent passwd ct-second || echo gone)"
         printf 'group: %s\n' "$(getent group ct-second || echo gone)"
         printf 'subuid: %s\n' "$(grep -c '^ct-second:' /etc/subuid)"
-        printf 'unit: %s\n' "$(test -e /etc/systemd/system/podman-project-second.service && echo present || echo gone)"
+        printf 'unit: %s\n' "$(test -e /etc/systemd/system/project-second.service && echo present || echo gone)"
         printf 'state: %s\n' "$(test -e /var/lib/container-images/state/second.json && echo present || echo gone)"
         printf 'home: %s\n' "$(test -e /var/lib/podman-accounts/ct-second && echo present || echo gone)"
         printf 'chains: %s\n' "$(grep -c 'ct-second' /etc/ufw/before.rules)"
-        printf 'webtest: %s\n' "$(systemctl is-active podman-project-webtest.service)"
+        printf 'webtest: %s\n' "$(systemctl is-active project-webtest.service)"
         printf 'waf: %s\n' "$(curl -s -m 5 -H 'Host: webtest.molecule.test' http://127.0.0.1:80/ || echo FAIL)"
       register: removed
       changed_when: false

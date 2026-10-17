@@ -243,7 +243,7 @@ docs/infisical/
   with a complete database restore. Store it in a password manager alongside the
   old ansible-vault password.
 - Back up the `infisical-postgres` Docker volume with the same Restic job that
-  covers `/opt/docker-projects`. A database restore without the `ENCRYPTION_KEY`
+  covers `/srv/projects`. A database restore without the `ENCRYPTION_KEY`
   is worthless, so back them up together.
 - Machine identity client secrets should be rotated periodically. Infisical logs
   every secret access with timestamp and identity — review the audit log

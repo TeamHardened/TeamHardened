@@ -43,7 +43,7 @@
         {{ restic }} snapshots --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'
         {{ restic }} ls latest --json | python3 -c 'import json,sys
         paths=[json.loads(l).get("path","") for l in sys.stdin if l.strip()]
-        for want in ("{{ volume }}/table.dat", "/opt/docker-projects/webtest/compose.yml", "/etc/hostname"):
+        for want in ("{{ volume }}/table.dat", "/srv/projects/webtest/compose.yml", "/etc/hostname"):
             print(want in paths)'
       register: snaps
       changed_when: false

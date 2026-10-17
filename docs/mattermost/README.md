@@ -39,9 +39,9 @@ the URL during Mattermost setup (step 5 below) and add it then.
 
 **1. Copy this directory into a git repo your server can clone.**
 
-The playbook manages Compose projects as git repos (see `docker_projects`
+The playbook manages Compose projects as git repos (see `projects`
 in `features.yml`). Create a private git repo, copy these files into it, and
-set the `repo:` URL in `docker_projects`.
+set the `repo:` URL in `projects`.
 
 **2. Create the environment file:**
 
@@ -60,13 +60,13 @@ Set `MATTERMOST_SITE_URL` to the address where users will reach Mattermost.
 For SSH-tunnel-only access use `http://localhost:8065`. For Tailscale access
 use `http://100.x.x.x:8065` (the host's Tailscale IP).
 
-**3. Start the stack** by running the playbook: it clones the repository and runs the project as a systemd service (`docker-project-mattermost` on Docker, `podman-project-mattermost` on Podman), with auto-update and rollback:
+**3. Start the stack** by running the playbook: it clones the repository and runs the project as a systemd service (`project-mattermost`, on Docker and Podman alike), with auto-update and rollback:
 
 ```bash
 ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
 ```
 
-The `.env` file is not in git: put it in the project directory on the server (`/opt/docker-projects/mattermost/.env`) before this run.
+The `.env` file is not in git: put it in the project directory on the server (`/srv/projects/mattermost/.env`) before this run.
 
 **4. Complete initial setup via SSH tunnel:**
 

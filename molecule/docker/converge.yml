@@ -56,7 +56,7 @@
         - { process: test_client, proto: tcp, port: "9100", dest: any, comment: "test: blocked port" }
         - { process: test_client, proto: tcp, port: "4443", dest: any, comment: "test: egress target" }
         - { process: test_client, proto: tcp, port: "4444", dest: any, comment: "test: egress target" }
-      docker_projects:
+      projects:
         - name: webtest
           repo: "file:///srv/webtest"
           branch: main

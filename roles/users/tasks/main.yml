@@ -26,9 +26,9 @@
 
 # =============================================================================
 # Groups
-# Both groups are created here (users role) rather than in the docker role
-# so they exist during bootstrap before Docker is installed. The docker role
-# also creates docker-projects as a defensive no-op.
+# Both groups are created here (users role) rather than in the container
+# runtime roles so they exist during bootstrap, before any runtime is
+# installed.
 # =============================================================================
 
 - name: Create admin group ({{ admin_group }})
@@ -36,9 +36,33 @@
     name: "{{ admin_group }}"
     state: present
 
-- name: Create docker-projects group ({{ docker_projects_group }})
+# §doc users.group-rename — Groups renamed from docker-project(s), GIDs kept
+# The project groups were called docker-projects and docker-project-<name>
+# until 2026-10-17, on Podman hosts too. groupmod -n renames a group in
+# place: its GID, and so every file's group, stays the same, and so does
+# its membership. Only where the old group exists and the new one does not.
+- name: Read the groups, for the rename from docker-project(s)
+  ansible.builtin.getent:
+    database: group
+
+- name: Rename the old project groups (GIDs kept)
+  ansible.builtin.command:
+    argv: [groupmod, -n, "{{ _new }}", "{{ item }}"]
+  vars:
+    _new: >-
+      {{ projects_group if item == 'docker-projects'
+         else 'project-' ~ item[('docker-project-' | length):] }}
+  changed_when: true
+  loop: >-
+    {{ ansible_facts.getent_group | dict2items | map(attribute='key')
+       | select('match', '^docker-project(s|-.+)$') | reject('equalto', projects_group) | list }}
+  loop_control:
+    label: "{{ item }} → {{ _new }}"
+  when: _new not in ansible_facts.getent_group
+
+- name: Create the group of all superusers, owner of every project ({{ projects_group }})
   ansible.builtin.group:
-    name: "{{ docker_projects_group }}"
+    name: "{{ projects_group }}"
     state: present
 
 # =============================================================================
@@ -83,10 +107,10 @@
   ansible.builtin.assert:
     that: item.1 in (admin_users | map(attribute='name') | list)
     fail_msg: >-
-      docker_projects entry '{{ item.0.name }}' lists project_admin
+      projects entry '{{ item.0.name }}' lists project_admin
       '{{ item.1 }}' which is not in admin_users.
   loop: >-
-    {{ docker_projects | default([])
+    {{ projects | default([])
        | selectattr('project_admins', 'defined')
        | subelements('project_admins', skip_missing=True) }}
   loop_control:
@@ -131,10 +155,12 @@
          + (users_active_users | selectattr('role', 'defined') | rejectattr('role', 'equalto', 'project-admin') | list) }}
     users_project_admins: "{{ users_active_users | selectattr('role', 'defined') | selectattr('role', 'equalto', 'project-admin') | list }}"
 
+# Project groups and the scoped sudo rules exist on Compose hosts only: a
+# Kubernetes node runs no project service a project-admin could restart.
 - name: Build list of projects with project_admins
   ansible.builtin.set_fact:
     users_projects_with_admins: >-
-      {{ docker_projects | default([])
+      {{ (host_projects | default([]) if container_mode | default('compose') == 'compose' else [])
          | selectattr('project_admins', 'defined')
          | rejectattr('project_admins', 'equalto', [])
          | list }}
@@ -151,8 +177,9 @@
 
 # =============================================================================
 # Dev server warning
-# When unsafe_dev_server: true is set in inventory, project-admins gain docker group
-# membership and writable compose files — both of which are root-equivalent.
+# When unsafe_dev_server: true is set in inventory, project-admins gain
+# writable compose files and, on Docker hosts, docker group membership: on
+# Docker both are root-equivalent.
 # This warning ensures the operator is aware of the security trade-off.
 # =============================================================================
 
@@ -164,8 +191,8 @@
       - "║  WARNING: unsafe_dev_server is TRUE on {{ inventory_hostname }}"
       - "║"
       - "║  Project-admins on this host will receive:"
-      - "║    • Docker group membership (root-equivalent host access)"
-      - "║    • Write access to docker-compose.yml files"
+      - "║    • Write access to their projects' Compose files"
+      - "║    • On Docker hosts: docker group membership (root-equivalent)"
       - "║"
       - "║  DO NOT enable unsafe_dev_server on production hosts."
       - "╚══════════════════════════════════════════════════════════════════╝"
@@ -173,14 +200,14 @@
 
 # =============================================================================
 # Per-project groups
-# Created for each docker_projects entry that declares project_admins.
+# Created for each projects entry that declares project_admins.
 # These groups scope file access and sudo rules to specific projects.
 # =============================================================================
 
 # §doc users.project-groups — One group per project
 - name: Create per-project groups for projects with project_admins
   ansible.builtin.group:
-    name: "docker-project-{{ item.name }}"
+    name: "project-{{ item.name }}"
     state: present
   loop: "{{ users_projects_with_admins }}"
   loop_control:
@@ -195,9 +222,9 @@
 # append: false, so the account ends up in exactly these groups and no others:
 #
 #   every active admin   admin_group (SSH AllowGroups)
-#   superuser            + the OS sudo group (sudo / wheel), docker_projects_group,
+#   superuser            + the OS sudo group (sudo / wheel), projects_group,
 #                          and docker
-#   project-admin        + docker-project-<name> for each project listing them
+#   project-admin        + project-<name> for each project listing them
 #                          in project_admins; + docker only when
 #                          unsafe_dev_server is true for this host
 #   anyone               + groups named in users_preserved_groups or their own
@@ -247,11 +274,11 @@
     that:
       - item is string
       - item not in users_managed_groups
-      - not (item is match('docker-project-'))
+      - not (item is match('project-'))
     fail_msg: >-
       '{{ item }}' is listed in users_preserved_groups or an admin's
       preserved_groups, but it is a group this playbook grants by role
-      ({{ users_managed_groups | join(', ') }}, docker-project-*). Grant it by
+      ({{ users_managed_groups | join(', ') }}, project-*). Grant it by
       changing the admin's role or a project's project_admins instead.
     quiet: true
   loop: >-
@@ -261,7 +288,7 @@
   vars:
     users_managed_groups:
       - "{{ admin_group }}"
-      - "{{ docker_projects_group }}"
+      - "{{ projects_group }}"
       - sudo
       - wheel
       - docker
@@ -279,10 +306,9 @@
   vars:
     _is_superuser: "{{ item.name in (users_superusers | map(attribute='name')) }}"
     _project_groups: >-
-      {{ docker_projects | default([])
-         | selectattr('project_admins', 'defined')
+      {{ users_projects_with_admins
          | selectattr('project_admins', 'contains', item.name)
-         | map(attribute='name') | map('regex_replace', '^', 'docker-project-') | list }}
+         | map(attribute='name') | map('regex_replace', '^', 'project-') | list }}
     # Groups that currently list this user as a member. The member field is a
     # comma-separated string, so match the name as a whole list element.
     _current_groups: >-
@@ -294,7 +320,7 @@
          | select('in', _current_groups) | list }}
     _groups: >-
       {{ [admin_group]
-         + ([users_sudo_group, docker_projects_group, 'docker'] if _is_superuser else _project_groups)
+         + ([users_sudo_group, projects_group, 'docker'] if _is_superuser else _project_groups)
          + (['docker'] if (not _is_superuser and unsafe_dev_server | default(false) | bool) else [])
          + _preserved_groups }}
   loop: "{{ users_active_users }}"

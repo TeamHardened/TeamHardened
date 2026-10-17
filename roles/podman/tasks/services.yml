@@ -3,10 +3,10 @@
 # podman role — project units, failure notification, update and cleanup timers
 # =============================================================================
 
-- name: Deploy the podman-project-notify@ unit
+- name: Deploy the project-notify@ unit
   ansible.builtin.template:
-    src: podman-project-notify@.service.j2
-    dest: /etc/systemd/system/podman-project-notify@.service
+    src: project-notify@.service.j2
+    dest: /etc/systemd/system/project-notify@.service
     owner: root
     group: root
     mode: "0644"
@@ -14,8 +14,8 @@
 
 - name: Deploy a systemd unit per project
   ansible.builtin.template:
-    src: podman-project.service.j2
-    dest: "/etc/systemd/system/podman-project-{{ item.name }}.service"
+    src: project.service.j2
+    dest: "/etc/systemd/system/project-{{ item.name }}.service"
     owner: root
     group: root
     mode: "0644"
@@ -25,7 +25,7 @@
   notify: Reload systemd
 
 # §doc podman.update-timer — The update timer
-# Hourly by default (docker_update_interval_minutes, shared with Docker
+# Hourly by default (projects_update_interval_minutes, shared with Docker
 # hosts): pull and build new images, update services one at a time in
 # dependency order, roll a service back if its health check fails, then
 # remove images no project can still roll back to.
@@ -57,7 +57,7 @@
 
         [Timer]
         OnBootSec=10min
-        OnUnitActiveSec={{ docker_update_interval_minutes }}min
+        OnUnitActiveSec={{ projects_update_interval_minutes }}min
         Persistent=true
 
         [Install]
@@ -67,7 +67,7 @@
         # Managed by Ansible (podman role).
         # Removes images and archives no project runs or can roll back to.
         # Every update run does this too; the daily run also catches
-        # projects removed from docker_projects.
+        # projects removed from projects.
         [Unit]
         Description=Podman projects: remove unused images
 
@@ -122,7 +122,7 @@
 
 - name: Enable and start each project
   ansible.builtin.systemd:
-    name: "podman-project-{{ item.name }}.service"
+    name: "project-{{ item.name }}.service"
     state: started
     enabled: true
   loop: "{{ podman_projects }}"
@@ -135,7 +135,7 @@
 # silently (found in testing). Wait until each unit is really active.
 - name: Wait until every project is running
   ansible.builtin.command:
-    argv: [systemctl, is-active, "podman-project-{{ item.name }}.service"]
+    argv: [systemctl, is-active, "project-{{ item.name }}.service"]
   register: _podman_active
   changed_when: false
   failed_when: false
@@ -150,8 +150,8 @@
   ansible.builtin.assert:
     that: item.stdout == 'active'
     fail_msg: >-
-      podman-project-{{ item.item.name }}.service is {{ item.stdout }}, not active,
-      after 10 minutes. See: journalctl -u podman-project-{{ item.item.name }}
+      project-{{ item.item.name }}.service is {{ item.stdout }}, not active,
+      after 10 minutes. See: journalctl -u project-{{ item.item.name }}
     quiet: true
   loop: "{{ _podman_active.results }}"
   loop_control:

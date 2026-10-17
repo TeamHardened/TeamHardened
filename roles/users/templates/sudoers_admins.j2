@@ -53,7 +53,7 @@ Defaults!USERS_FIRST_PASSWORD    !log_input, !log_output
 %{{ users_sudo_group }}    ALL=(root) NOPASSWD: USERS_FIRST_PASSWORD
 {% set _pa_names = users_project_admins | default([]) | map(attribute='name') | list -%}
 {% set _pa_seen = [] -%}
-{% for project in docker_projects | default([]) -%}
+{% for project in users_projects_with_admins | default([]) -%}
 {%   for username in project.project_admins | default([]) -%}
 {%     if username in _pa_names and username not in _pa_seen -%}
 {%       set _ = _pa_seen.append(username) -%}
@@ -66,7 +66,7 @@ Defaults!USERS_FIRST_PASSWORD    !log_input, !log_output
 # Project-admins — scoped sudo for assigned project services only
 #
 # Each project-admin can start, stop, restart, reload, and check the status
-# of their assigned docker-project-<name>.service units. They cannot run
+# of their assigned project-<name>.service units. They cannot run
 # arbitrary commands, access the docker socket, or manage other projects.
 #
 # NOPASSWD is used because project-admins are not in the OS sudo group and
@@ -98,26 +98,26 @@ Defaults:{{ username }}    log_host
 
 # Podman: `sudo -u ct-<project> podman ...` (ps, exec, inspect, secret ...)
 # for assigned projects, starting/stopping the project unit, and
-# `sudo podman-project-logs <project>` for its container logs (they are in
+# `sudo project-logs <project>` for its container logs (they are in
 # the system journal; the helper shows that project's entries only and
 # never starts a pager).
-{% for project in docker_projects | default([]) -%}
+{% for project in users_projects_with_admins | default([]) -%}
 {%   if project.project_admins | default([]) | select('in', _pa_names) | list | length > 0 %}
 Defaults>ct-{{ project.name }}    runcwd=~
 {%   endif -%}
 {%   for username in project.project_admins | default([]) -%}
 {%     if username in _pa_names %}
 {{ username }}    ALL=(ct-{{ project.name }}) NOPASSWD: /usr/bin/podman
-{{ username }}    ALL=(root) NOPASSWD: /usr/bin/systemctl start podman-project-{{ project.name }}.service, /usr/bin/systemctl stop podman-project-{{ project.name }}.service, /usr/bin/systemctl restart podman-project-{{ project.name }}.service, /usr/local/sbin/podman-project-logs {{ project.name }}, /usr/local/sbin/podman-project-logs {{ project.name }} *
+{{ username }}    ALL=(root) NOPASSWD: /usr/bin/systemctl start project-{{ project.name }}.service, /usr/bin/systemctl stop project-{{ project.name }}.service, /usr/bin/systemctl restart project-{{ project.name }}.service, /usr/local/sbin/project-logs {{ project.name }}, /usr/local/sbin/project-logs {{ project.name }} *
 {%     endif -%}
 {%   endfor -%}
 {% endfor -%}
 {% else %}
 {# §doc users.sudo-docker — Project-admins on Docker hosts #}
-{% for project in docker_projects | default([]) -%}
+{% for project in users_projects_with_admins | default([]) -%}
 {%   for username in project.project_admins | default([]) -%}
 {%     if username in _pa_names %}
-{{ username }}    ALL=(root) NOPASSWD: /usr/bin/systemctl start docker-project-{{ project.name }}.service, /usr/bin/systemctl stop docker-project-{{ project.name }}.service, /usr/bin/systemctl restart docker-project-{{ project.name }}.service, /usr/bin/systemctl reload docker-project-{{ project.name }}.service
+{{ username }}    ALL=(root) NOPASSWD: /usr/bin/systemctl start project-{{ project.name }}.service, /usr/bin/systemctl stop project-{{ project.name }}.service, /usr/bin/systemctl restart project-{{ project.name }}.service, /usr/bin/systemctl reload project-{{ project.name }}.service, /usr/local/sbin/project-logs {{ project.name }}, /usr/local/sbin/project-logs {{ project.name }} *
 {%     endif -%}
 {%   endfor -%}
 {% endfor -%}

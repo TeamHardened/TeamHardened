@@ -9,11 +9,11 @@
 # — no daemon, no network, nothing is started.
 # =============================================================================
 
-# docker_projects plus the internal projects other roles add (the WAF,
-# waf.yml), which live in their own directory instead of docker_projects_dir.
+# projects plus the internal projects other roles add (the WAF,
+# waf.yml), which live in their own directory instead of projects_dir.
 - name: List the projects to run
   ansible.builtin.set_fact:
-    _podman_sources: "{{ docker_projects + (podman_internal_projects | default([])) }}"
+    _podman_sources: "{{ host_projects + (podman_internal_projects | default([])) }}"
 
 - name: Normalise each project's Compose file
   ansible.builtin.command:
@@ -22,11 +22,11 @@
       - -p
       - "{{ item.name }}"
       - -f
-      - "{{ item.dir | default(docker_projects_dir ~ '/' ~ item.name) }}/{{ item.compose_file | default('docker-compose.yml') }}"
+      - "{{ item.dir | default(projects_dir ~ '/' ~ item.name) }}/{{ item.compose_file | default('docker-compose.yml') }}"
       - config
       - --format
       - json
-    chdir: "{{ item.dir | default(docker_projects_dir ~ '/' ~ item.name) }}"
+    chdir: "{{ item.dir | default(projects_dir ~ '/' ~ item.name) }}"
   register: _podman_compose_models
   changed_when: false
   failed_when: false

@@ -1,4 +1,4 @@
-# /etc/systemd/system/podman-project-{{ item.name }}.service
+# /etc/systemd/system/project-{{ item.name }}.service
 # Managed by Ansible (podman role) — do not edit manually.
 #
 # Starts project {{ item.name }} at boot and stops it at shutdown. The unit
@@ -8,13 +8,13 @@
 
 [Unit]
 Description=Podman Compose project — {{ item.name }} (account {{ item.account }})
-Documentation=file://{{ item.dir or (docker_projects_dir ~ '/' ~ item.name) }}
+Documentation=file://{{ item.dir or (projects_dir ~ '/' ~ item.name) }}
 # The account's user manager owns the containers; its firewall rules come
 # from UFW, which must be up before a container can talk to anything.
 Requires=user@{{ ansible_facts.getent_passwd[item.account][1] }}.service
 After=user@{{ ansible_facts.getent_passwd[item.account][1] }}.service network-online.target ufw.service
 Wants=network-online.target
-OnFailure=podman-project-notify@%n.service
+OnFailure=project-notify@%n.service
 
 [Service]
 Type=oneshot
@@ -25,7 +25,7 @@ Restart=on-failure
 RestartSec=60s
 # First start pulls (or builds) every image.
 TimeoutStartSec=900
-SyslogIdentifier=podman-project-{{ item.name }}
+SyslogIdentifier=project-{{ item.name }}
 
 [Install]
 WantedBy=multi-user.target

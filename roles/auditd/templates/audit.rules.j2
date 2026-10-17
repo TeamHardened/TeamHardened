@@ -532,7 +532,7 @@
 -w /etc/containers/            -p wa -k podman-config
 -w /etc/podman-host/           -p wa -k podman-projects
 -w /usr/local/sbin/podman-project       -p wa -k podman-helpers
--w /usr/local/sbin/podman-project-logs  -p wa -k podman-helpers
+-w /usr/local/sbin/project-logs         -p wa -k podman-helpers
 -w /etc/subuid                 -p wa -k podman-subids
 -w /etc/subgid                 -p wa -k podman-subids
 -w /var/lib/container-images/  -p wa -k podman-images
@@ -558,6 +558,10 @@
 
 ## Direct writes to Docker data directory (outside of Docker daemon operations)
 -w /var/lib/docker/      -p wa   -k docker-data
+
+## The project-logs helper — run as root through project-admins' sudo rules,
+## like on Podman hosts; a changed helper would run anything as root
+-w /usr/local/sbin/project-logs  -p wa  -k docker-helpers
 
 ## Docker daemon and client configuration
 -w /etc/docker/          -p wa   -k docker-config

@@ -14,7 +14,7 @@
       - bunkerweb_version is not defined
     fail_msg: >-
       bunkerweb_server_names and bunkerweb_version are no longer used. Sites now
-      come from a waf: section in each protected docker_projects entry (see
+      come from a waf: section in each protected projects entry (see
       roles/bunkerweb/README.md, "Sites"), and BunkerWeb's version is pinned in
       roles/bunkerweb/vars/main.yml . Remove both from group_vars.
     quiet: true

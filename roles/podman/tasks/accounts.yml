@@ -249,7 +249,7 @@
 # ACL mask, the next chmod resets it — tested.)
 - name: Let each project and builder account into its project directory
   ansible.posix.acl:
-    path: "{{ docker_projects_dir }}/{{ item.0.name }}"
+    path: "{{ projects_dir }}/{{ item.0.name }}"
     entity: "{{ item.1 }}"
     etype: user
     permissions: rx
@@ -275,7 +275,7 @@
 # top directory itself stays closed to other accounts.
 - name: Keep files created in the project directory readable to its containers
   ansible.posix.acl:
-    path: "{{ docker_projects_dir }}/{{ item.name }}"
+    path: "{{ projects_dir }}/{{ item.name }}"
     etype: other
     permissions: rx
     default: true

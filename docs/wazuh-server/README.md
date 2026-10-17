@@ -193,7 +193,7 @@ Create a per-group override so the stack is deployed as a Compose project, on Do
 ```yaml
 # group_vars/monitoring_server/overrides.yml
 container_runtime: docker   # the stack is written for Docker (see Prerequisites)
-docker_projects:
+projects:
   - name: wazuh-server
     repo: "https://github.com/YOUR-ORG/wazuh-server-compose.git"
     peer_ports:

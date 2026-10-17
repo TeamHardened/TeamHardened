@@ -3,7 +3,7 @@
 # Managed by Ansible (users role) — do not edit manually.
 #
 # Raises an alert (host-alert, base role) addressed to the project-admins
-# assigned to a docker project: recorded in syslog, then emailed to them.
+# assigned to a project: recorded in syslog, then emailed to them.
 # Reads /etc/project-admins.json (rendered by the users role) to resolve
 # project name → email addresses.
 #
@@ -14,7 +14,7 @@
 #
 # Examples:
 #   echo "Service crashed" | notify-project-admins.sh wordpress "Service failure"
-#   journalctl -u docker-project-wordpress -n50 | notify-project-admins.sh wordpress "Service failure"
+#   journalctl -u project-wordpress -n50 | notify-project-admins.sh wordpress "Service failure"
 
 set -euo pipefail
 

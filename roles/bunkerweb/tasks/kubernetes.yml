@@ -5,8 +5,9 @@
 # BunkerWeb's Helm chart WITHOUT its Ingress controller: the controller
 # watches Secrets in every namespace and cannot run with less, so a
 # compromised controller would read every Secret in the cluster. Sites come
-# from bunkerweb_k8s_sites instead, as docker_projects[].waf does on Docker
-# and Podman hosts. Design: docs/design/bunkerweb-plan.md (B5, 3.4).
+# from the projects entries with a waf: and a kubernetes: section, the same
+# waf: that Docker and Podman hosts serve. Design:
+# docs/design/bunkerweb-plan.md (B5, 3.4).
 #
 # Runs on every Kubernetes node in the play but changes the cluster from the
 # first kube_control_plane host only (one Helm release per cluster).

@@ -24,14 +24,14 @@ log() {
 # is more important than snapshot consistency, and use database-native dump
 # scripts instead (pg_dump, mysqldump) to a directory that restic captures.
 #
-# The units are the docker_projects entries: docker-project-<name> on Docker
-# hosts, podman-project-<name> on Podman hosts. Only these are stopped — not
-# the WAF (bunkerweb.service / podman-project-bunkerweb) and not the
-# *-project-notify@ failure notifiers.
+# The units are the projects this host runs: project-<name>, on Podman and
+# Docker hosts alike. Only these are stopped — not the WAF
+# (bunkerweb.service / project-bunkerweb) and not the project-notify@
+# failure notifiers.
 # =============================================================================
 PROJECT_UNITS=(
-{% for project in docker_projects | default([]) %}
-    "{{ 'podman' if container_runtime | default('docker') == 'podman' else 'docker' }}-project-{{ project.name }}.service"
+{% for project in host_projects | default([]) %}
+    "project-{{ project.name }}.service"
 {% endfor %}
 )
 {# Bash's ${#array[@]} would read as a Jinja comment tag: no templating in this part. #}

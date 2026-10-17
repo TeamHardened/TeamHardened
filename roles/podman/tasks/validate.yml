@@ -20,14 +20,14 @@
   ansible.builtin.assert:
     that:
       - item.name is match('^[a-z][a-z0-9-]{0,22}$')
-      - docker_projects | selectattr('name', 'equalto', item.name) | list | length == 1
+      - projects | selectattr('name', 'equalto', item.name) | list | length == 1
     fail_msg: >-
-      docker_projects entry '{{ item.name }}': with container_runtime: podman a
+      projects entry '{{ item.name }}': with container_runtime: podman a
       project name must start with a lowercase letter, contain only a-z, 0-9
       and "-", be at most 23 characters (it becomes the account names
       ct-{{ item.name }} and ct-build-{{ item.name }}) and be unique.
     quiet: true
-  loop: "{{ docker_projects }}"
+  loop: "{{ host_projects }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -49,9 +49,9 @@
   ansible.builtin.assert:
     that: >-
       bunkerweb_enabled | default(false) | bool
-      or docker_projects | selectattr('waf', 'defined') | list | length == 0
+      or host_projects | selectattr('waf', 'defined') | list | length == 0
     fail_msg: >-
-      docker_projects entries {{ docker_projects | selectattr('waf', 'defined') | map(attribute='name') | list }}
+      projects entries {{ host_projects | selectattr('waf', 'defined') | map(attribute='name') | list }}
       have a waf: section, but bunkerweb_enabled is false. Enable the WAF or
       remove the waf: sections.
     quiet: true
@@ -68,12 +68,12 @@
       - item.1.proto | default('tcp') in ['tcp', 'udp']
       - item.1.port | int >= 1024 or (item.1.port | int + podman_low_port_offset | int) <= 65535
     fail_msg: >-
-      docker_projects '{{ item.0.name }}' public_ports entry {{ item.1 }}: port
+      projects '{{ item.0.name }}' public_ports entry {{ item.1 }}: port
       must be 1–65535 and proto tcp or udp. Ports below 1024 are redirected to
       port + podman_low_port_offset ({{ podman_low_port_offset }}), which must
       stay at or below 65535.
     quiet: true
-  loop: "{{ docker_projects | selectattr('public_ports', 'defined') | subelements('public_ports') }}"
+  loop: "{{ host_projects | selectattr('public_ports', 'defined') | subelements('public_ports') }}"
   loop_control:
     label: "{{ item.0.name }}: {{ item.1.port }}/{{ item.1.proto | default('tcp') }}"
 
@@ -90,12 +90,12 @@
         or item.1.dest | string is match('^[0-9.]+(/[0-9]{1,2})?$')
         or item.1.dest | string is match('^[0-9A-Fa-f:]+(/[0-9]{1,3})?$')
     fail_msg: >-
-      docker_projects '{{ item.0.name }}' egress_ports entry {{ item.1 }}:
+      projects '{{ item.0.name }}' egress_ports entry {{ item.1 }}:
       proto must be tcp, udp or any; port a number, a range like 8000:8100, or
       "any" (no egress restriction for this project); dest "any" or an IP
       address / CIDR — never a host name.
     quiet: true
-  loop: "{{ docker_projects | selectattr('egress_ports', 'defined') | subelements('egress_ports') }}"
+  loop: "{{ host_projects | selectattr('egress_ports', 'defined') | subelements('egress_ports') }}"
   loop_control:
     label: "{{ item.0.name }}: {{ item.1.port }}"
 

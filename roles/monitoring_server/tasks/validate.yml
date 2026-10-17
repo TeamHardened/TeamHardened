@@ -100,16 +100,16 @@
     _internal: "{{ monitoring_server_internal_subnet | regex_replace('0/[0-9]+$', '') }}"
     _scrape: "{{ monitoring_server_scrape_subnet | regex_replace('0/[0-9]+$', '') }}"
 
-# A docker_projects entry with the same Compose project name would share
+# A projects entry with the same Compose project name would share
 # containers and networks with this stack.
-- name: Refuse a docker_projects entry named like the monitoring stack
+- name: Refuse a projects entry named like the monitoring stack
   ansible.builtin.assert:
     that:
-      - monitoring_server_project not in (docker_projects | default([]) | map(attribute='name') | list)
+      - monitoring_server_project not in (projects | default([]) | map(attribute='name') | list)
     fail_msg: >-
-      docker_projects has an entry named "{{ monitoring_server_project }}",
+      projects has an entry named "{{ monitoring_server_project }}",
       the Compose project name of the monitoring stack this role deploys.
       Rename that project. (Older guides suggested running Prometheus and
-      Grafana as a docker_projects entry; the monitoring_server role
+      Grafana as a projects entry; the monitoring_server role
       replaces that — remove the old entry and its containers.)
     quiet: true

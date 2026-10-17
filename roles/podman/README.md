@@ -44,7 +44,7 @@ Because each project's traffic leaves the server as that project's account, the 
 | A compromised project calling out | [per-account egress rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"), from [the firewall data](tasks/firewall.yml#L2 "§doc podman.firewall") |
 | A setuid program inside a container gaining privileges | [no-new-privileges on every service](files/podman-project.py#L249 "§doc podman.override") |
 | A bad image update taking a project down | [health checks, rollback and holds](files/podman-project.py#L649 "§doc podman.update") |
-| A project-admin's log reader opening a root shell | [a log helper with fixed options and no pager](files/podman-project-logs.py#L5 "§doc podman.logs") |
+| A project-admin's log reader opening a root shell | [a log helper with fixed options and no pager](files/project-logs.py#L5 "§doc podman.logs") |
 
 ### Security measures in detail
 
@@ -66,7 +66,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > `ct-pull` pulls every image (a digest-pinned reference, `name:tag@sha256:…`, is checked by the pull itself); a project's builder builds its `build:` services from its own checkout only. Each image is saved as an archive and loaded into the project account, and root checks that the loaded ID equals the pulled or built one. The override root writes for each project points every service at its verified ID, forbids pulls and adds `no-new-privileges`; your Compose file is never changed. (Digests do not survive the hand-over, since saving an image re-encodes its manifest; image IDs do, which is why the override names IDs.)
 >
-> **Configurable:** `podman_no_new_privileges_enabled`. **In the code:** [the supply steps](files/podman-project.py#L282 "§doc podman.image-supply"), [the ID check](files/podman-project.py#L295 "§doc podman.hand-over"), [the override](files/podman-project.py#L249 "§doc podman.override"), [short names](tasks/install.yml#L101 "§doc podman.short-names").
+> **Configurable:** `containers_no_new_privileges_enabled`. **In the code:** [the supply steps](files/podman-project.py#L282 "§doc podman.image-supply"), [the ID check](files/podman-project.py#L295 "§doc podman.hand-over"), [the override](files/podman-project.py#L249 "§doc podman.override"), [short names](tasks/install.yml#L101 "§doc podman.short-names").
 
 </details>
 
@@ -77,7 +77,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > The rules sit in a block in UFW's `before.rules`, ahead of UFW's own output chain, so a host-wide egress allowance can never open anything for a project; blocked attempts are logged as `[UFW PODMAN EGRESS BLOCK]` and reported by the [logging](../logging/README.md) role. This applies whatever `egress_filtering_enabled` says; `egress_ports: [{port: any}]` lifts it for one project. An unprivileged account cannot bind a port below 1024, so each such `public_ports` entry is redirected to the port plus `podman_low_port_offset` (443 → 8443), and the target accepts only redirected traffic. A project behind the WAF publishes its upstream on `127.0.0.1`, which only `ct-bunkerweb`, the project's own account and root may reach. Published ports are not opened by themselves: list them in `public_ports` or `peer_ports`. The block is loaded into a throwaway network namespace before UFW sees it, since a block UFW cannot load would leave the server without a firewall at the next boot.
 >
-> **Configurable:** `docker_projects[].egress_ports`, `public_ports`, `peer_ports`, `podman_low_port_offset`. **In the code:** [the firewall data](tasks/firewall.yml#L2 "§doc podman.firewall"), [the rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"), [no low ports in Compose files](tasks/inspect.yml#L103 "§doc podman.no-low-ports").
+> **Configurable:** `projects[].egress_ports`, `public_ports`, `peer_ports`, `podman_low_port_offset`. **In the code:** [the firewall data](tasks/firewall.yml#L2 "§doc podman.firewall"), [the rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"), [no low ports in Compose files](tasks/inspect.yml#L103 "§doc podman.no-low-ports").
 
 </details>
 
@@ -86,15 +86,15 @@ Because each project's traffic leaves the server as that project's account, the 
 
 > **A failed update rolls the service back and holds the bad image; cleanup never removes a rollback target.**
 >
-> Every `docker_update_interval_minutes`, the project's repository is fast-forwarded, new images are pulled and built, and changed services restart one at a time in dependency order. A service that fails its health check within `rollback_wait_seconds` goes back to its previous image, which is then **held**: not retried until a different image is published. The alert reaches the security list and the project's project-admins. Root-owned state files record the running image set and `podman_rollback_generations` previous sets; cleanup removes only images outside those, never with `podman image prune`, and volumes are never touched.
+> Every `projects_update_interval_minutes`, the project's repository is fast-forwarded, new images are pulled and built, and changed services restart one at a time in dependency order. A service that fails its health check within `rollback_wait_seconds` goes back to its previous image, which is then **held**: not retried until a different image is published. The alert reaches the security list and the project's project-admins. Root-owned state files record the running image set and `podman_rollback_generations` previous sets; cleanup removes only images outside those, never with `podman image prune`, and volumes are never touched.
 >
-> **Configurable:** `docker_update_interval_minutes`, `docker_projects[].update_enabled`, `podman_rollback_generations`. **In the code:** [the update and rollback](files/podman-project.py#L649 "§doc podman.update"), [what cleanup keeps](files/podman-project.py#L615 "§doc podman.cleanup"), [the timer](tasks/services.yml#L27 "§doc podman.update-timer").
+> **Configurable:** `projects_update_interval_minutes`, `projects[].update_enabled`, `podman_rollback_generations`. **In the code:** [the update and rollback](files/podman-project.py#L649 "§doc podman.update"), [what cleanup keeps](files/podman-project.py#L615 "§doc podman.cleanup"), [the timer](tasks/services.yml#L27 "§doc podman.update-timer").
 
 </details>
 
 ## On your runtime
 
-This role **is** the Podman runtime. On a host with `container_runtime: docker` the [docker](../docker/README.md) role runs the same `docker_projects` instead, with one root daemon and shared egress rules.
+This role **is** the Podman runtime. On a host with `container_runtime: docker` the [docker](../docker/README.md) role runs the same `projects` instead, with one root daemon and shared egress rules.
 
 ## Check it yourself
 
@@ -130,8 +130,8 @@ These commands only read.
 4. **The project runs, and its logs are readable:**
 
    ```bash
-   systemctl status podman-project-<project> --no-pager | head -n 3
-   sudo podman-project-logs <project> -n 5
+   systemctl status project-<project> --no-pager | head -n 3
+   sudo project-logs <project> -n 5
    ```
 
    `active (exited)` or `active (running)`, and the last lines its containers wrote.
@@ -154,18 +154,18 @@ Also:
 - **The checkout is read-only to the project**; keep writable data in named volumes, which live in the account's private home.
 - **Keep secrets out of the repository.** Files in the checkout stay world-readable inside the project directory (rootless containers read bind-mounted files through those bits). Prefer `podman secret` (`sudo -u ct-<project> podman secret create …`) or named volumes.
 - **Mounting the whole project directory** (`./:/app`) into a container running as a non-root user fails: that user cannot enter the directory. Mount a subdirectory.
-- **Container logs go to the journal**, which the accounts cannot read, so `podman logs` shows nothing: use `sudo podman-project-logs <project> [-c <container>]`.
+- **Container logs go to the journal**, which the accounts cannot read, so `podman logs` shows nothing: use `sudo project-logs <project> [-c <container>]`.
 - **`build_network: false`** runs a project's `RUN` steps with no network.
 - **Behind a Compose network, a container sees Podman's gateway address**, not the client's. Only `pasta` networking keeps the real address; the [WAF](../bunkerweb/README.md#on-your-runtime) uses it.
 
 ### Project-admins
 
-A project-admin assigned to a project (`docker_projects[].project_admins`) may run:
+A project-admin assigned to a project (`projects[].project_admins`) may run:
 
 ```text
 sudo -u ct-<project> podman …                     # Podman, as that project's account only
-sudo systemctl start|stop|restart podman-project-<project>.service
-sudo podman-project-logs <project> [-n LINES] [-f] [-c CONTAINER] [-s SINCE]
+sudo systemctl start|stop|restart project-<project>.service
+sudo project-logs <project> [-n LINES] [-f] [-c CONTAINER] [-s SINCE]
 ```
 
 They reach that project's containers, images, volumes and secrets, and nothing else; they cannot run other programs as the account or gain root ([users](../users/README.md) role). Compose changes still go through git, reviewed by a superuser.
@@ -176,22 +176,22 @@ Put a registry credentials file (the format `podman login --authfile` writes) at
 
 ### Removing a project
 
-Removing an entry from `docker_projects` and running the playbook stops the project and deletes its accounts **with their homes**: image store, named volumes and secrets. Export what you want to keep first: `sudo -u ct-<project> podman volume export <volume> > backup.tar`.
+Removing an entry from `projects` and running the playbook stops the project and deletes its accounts **with their homes**: image store, named volumes and secrets. Export what you want to keep first: `sudo -u ct-<project> podman volume export <volume> > backup.tar`.
 
 ### Moving a Docker host to Podman
 
-The playbook stops on a host that still runs `docker-project-<name>` services, until you either set `container_runtime: docker` (keep Docker) or move the projects:
+A project's entry is the same on both runtimes, and so are its directory (`projects_dir/<name>`), its service (`project-<name>`) and its groups; what moves is the data in its volumes. The playbook stops on a host whose `project-<name>` services still run Docker Compose, until you either set `container_runtime: docker` (keep Docker) or move the projects:
 
-1. Stop each project and remove its service: `systemctl disable --now docker-project-<name>` and `rm /etc/systemd/system/docker-project-<name>.service`.
+1. Stop each project and remove its service: `systemctl disable --now project-<name>` and `rm /etc/systemd/system/project-<name>.service`.
 2. Copy each volume: `docker run --rm -v <volume>:/v -v $PWD:/b busybox tar cf /b/<volume>.tar -C /v .`
 3. Run the playbook, then restore each volume as the project account: `sudo -u ct-<project> podman volume import <volume> <volume>.tar`.
 4. Remove Docker; the role warns while `docker.service` is still running.
 
 ## Where it lives in the code
 
-- **Settings you change:** `docker_projects` and `container_runtime` (`features.yml`); [the Podman settings](../../group_vars/all/advanced.yml#L131 "§doc podman.settings") (`advanced.yml`).
+- **Settings you change:** [`projects`, the same on every runtime](../../group_vars/all/features.yml#L41 "§doc podman.projects-setting") and `container_runtime` (`features.yml`); [the Podman settings](../../group_vars/all/advanced.yml#L135 "§doc podman.settings") (`advanced.yml`).
 - **The tasks:** [settings checked](tasks/validate.yml#L2 "§doc podman.validate") · [Compose files checked](tasks/inspect.yml#L2 "§doc podman.inspect") · [the accounts](tasks/accounts.yml#L2 "§doc podman.accounts") · [ID ranges](tasks/accounts.yml#L130 "§doc podman.subids") · [private homes](tasks/accounts.yml#L64 "§doc podman.homes") · [short names](tasks/install.yml#L101 "§doc podman.short-names") · [firewall data](tasks/firewall.yml#L2 "§doc podman.firewall") · [the update timer](tasks/services.yml#L27 "§doc podman.update-timer") · [removing a project](tasks/remove.yml#L2 "§doc podman.remove")
-- **podman-project** (`files/podman-project.py`): [overview](files/podman-project.py#L5 "§doc podman.helper") · [the override](files/podman-project.py#L249 "§doc podman.override") · [image supply](files/podman-project.py#L282 "§doc podman.image-supply") · [the ID check](files/podman-project.py#L295 "§doc podman.hand-over") · [what cleanup keeps](files/podman-project.py#L615 "§doc podman.cleanup") · [updates and rollback](files/podman-project.py#L649 "§doc podman.update"); [the log helper](files/podman-project-logs.py#L5 "§doc podman.logs"); [host-wide Podman settings](templates/containers-hardening.conf.j2#L3 "§doc podman.containers-conf")
+- **podman-project** (`files/podman-project.py`): [overview](files/podman-project.py#L5 "§doc podman.helper") · [the override](files/podman-project.py#L249 "§doc podman.override") · [image supply](files/podman-project.py#L282 "§doc podman.image-supply") · [the ID check](files/podman-project.py#L295 "§doc podman.hand-over") · [what cleanup keeps](files/podman-project.py#L615 "§doc podman.cleanup") · [updates and rollback](files/podman-project.py#L649 "§doc podman.update"); [the log helper](files/project-logs.py#L5 "§doc podman.logs"); [host-wide Podman settings](templates/containers-hardening.conf.j2#L3 "§doc podman.containers-conf")
 - **Elsewhere:** [the firewall rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules") (firewall role), [project-admins' sudo](../users/templates/sudoers_admins.j2#L90 "§doc users.sudo-podman") (users role), [Podman's audit rules](../auditd/templates/audit.rules.j2#L505 "§doc auditd.rules-podman") (auditd role).
 
 | Distribution | Podman | docker-compose |
@@ -204,7 +204,7 @@ The playbook stops on a host that still runs `docker-project-<name>` services, u
 ## Trade-offs
 
 - **Clients' addresses are hidden behind Compose networks**: a container sees Podman's gateway unless it uses `pasta` networking.
-- **`no-new-privileges` breaks images that need setuid tools** (ping, sudo, mount); `podman_no_new_privileges_enabled: false` turns it off for every project.
+- **`no-new-privileges` breaks images that need setuid tools** (ping, sudo, mount); `containers_no_new_privileges_enabled: false` turns it off for every project.
 - **Updates use `podman-project`, not Podman's own auto-update**, whose rollback on Podman 5.4 (Debian 13, Leap 16) leaves a failed service down.
 - **The monitoring server still needs Docker**; the role refuses to run there with `monitoring_enabled`.
 - **A deleted project loses its volumes** with its account; export them first.

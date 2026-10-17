@@ -89,7 +89,7 @@
 # -----------------------------------------------------------------------------
 # Container egress allow-list (Mode A / Mode B)
 #
-# Sources, merged: every docker_projects[].egress_ports entry plus every
+# Sources, merged: every projects[].egress_ports entry plus every
 # firewall_egress_allow entry with process: docker_user. The allow-list is
 # global (any container may use any listed port): DOCKER-USER sees IP
 # addresses, not Compose projects.
@@ -106,11 +106,11 @@
 #            external names.
 # -----------------------------------------------------------------------------
 
-- name: Collect container egress rules from docker_projects[].egress_ports and docker_user entries
+- name: Collect container egress rules from projects[].egress_ports and docker_user entries
   ansible.builtin.set_fact:
     docker_egress_rules: >-
       {%- set rules = [] -%}
-      {%- for project in docker_projects | default([]) -%}
+      {%- for project in host_projects | default([]) -%}
         {%- for ep in project.egress_ports | default([]) -%}
           {%- set _ = rules.append({
             'proto': ep.proto | default('tcp') | string | lower,

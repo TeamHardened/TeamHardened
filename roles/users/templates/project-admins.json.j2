@@ -1,7 +1,7 @@
 {# Rendered by the users role. Maps project names to project-admin emails. #}
 {# Read by /usr/local/sbin/notify-project-admins.sh to route alerts.    #}
 {%- set mapping = {} -%}
-{%- for project in docker_projects | default([]) -%}
+{%- for project in host_projects | default([]) -%}
   {%- set emails = [] -%}
   {%- for username in project.project_admins | default([]) -%}
     {%- for user in admin_users -%}

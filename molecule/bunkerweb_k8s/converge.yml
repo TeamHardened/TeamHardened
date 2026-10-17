@@ -34,11 +34,13 @@
       ufw_allowed_ports:
         - { port: "22", proto: tcp, comment: "SSH" }
       bunkerweb_enabled: true
-      bunkerweb_k8s_sites:
-        - server_names: [web.k8s.molecule.test]
-          service: web
-          namespace: app
-          port: 80
+      # One project, described for the cluster: its waf: is served by the
+      # cluster's BunkerWeb, as on a Compose host.
+      projects:
+        - name: web
+          kubernetes: {namespace: app, service: web, port: 80}
+          waf:
+            server_names: [web.k8s.molecule.test]
       bunkerweb_auto_lets_encrypt: false
       bunkerweb_use_antibot: false
       bunkerweb_use_limit_req: false

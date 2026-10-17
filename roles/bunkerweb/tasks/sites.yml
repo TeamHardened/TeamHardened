@@ -2,18 +2,18 @@
 # =============================================================================
 # bunkerweb role — collect and check the WAF's sites (every runtime)
 #
-# Sites come from docker_projects[].waf, never from container labels:
+# Sites come from projects[].waf, never from container labels:
 #   waf:
 #     server_names: [app.example.com, www.app.example.com]
 #     upstream_port: 20001     # the project publishes "127.0.0.1:20001:<port>"
 #     settings: {}             # extra BunkerWeb settings for this site only
 # =============================================================================
 
-- name: Collect the WAF sites from docker_projects
+- name: Collect the WAF sites from projects
   ansible.builtin.set_fact:
     bunkerweb_sites: >-
       {%- set out = [] -%}
-      {%- for p in docker_projects | default([]) if p.waf is defined -%}
+      {%- for p in host_projects | default([]) if p.waf is defined -%}
         {%- set _ = out.append({'project': p.name,
                                 'server_names': p.waf.server_names | default([]),
                                 'upstream_port': p.waf.upstream_port | default(0) | int,
@@ -25,7 +25,7 @@
   ansible.builtin.assert:
     that: bunkerweb_sites | length > 0
     fail_msg: >-
-      bunkerweb_enabled needs at least one docker_projects entry with a waf:
+      bunkerweb_enabled needs at least one projects entry with a waf:
       section (server_names, upstream_port). The WAF's sites come from the
       inventory, not from bunkerweb_server_names or container labels — see
       roles/bunkerweb/README.md ("Sites").
@@ -47,7 +47,7 @@
       - item.settings.keys() | reject('match', '^[A-Z][A-Z0-9_]*$') | list | length == 0
       - item.settings.values() | map('string') | select('search', '[\n\r]') | list | length == 0
     fail_msg: >-
-      docker_projects '{{ item.project }}' waf: server_names must be a non-empty
+      projects '{{ item.project }}' waf: server_names must be a non-empty
       list of lowercase host names; upstream_port a port from 1024 to 65535,
       unique across projects and not {{ bunkerweb_podman_http_port }} or
       {{ bunkerweb_podman_https_port }}; settings keys BunkerWeb setting names
@@ -61,7 +61,7 @@
   ansible.builtin.assert:
     that: _names | length == _names | unique | length
     fail_msg: >-
-      A host name is listed in more than one docker_projects[].waf.server_names:
+      A host name is listed in more than one projects[].waf.server_names:
       {{ _names | difference(_names | unique) }} — each name can be served by
       one project only.
     quiet: true

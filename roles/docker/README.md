@@ -38,8 +38,8 @@ A few daemon settings close common escape routes for every container at once, wh
 | Published ports open behind the firewall's back | [UFW owns DOCKER-USER](tasks/ufw_docker.yml#L2 "§doc docker.ufw"), [its rules](templates/ufw-docker-after.rules.j2#L25 "§doc docker.after-rules"); [route rules only for published ports](tasks/mode_compose.yml#L25 "§doc docker.published-ports") |
 | A compromised container calling out | [the container allow-list](tasks/ufw_docker.yml#L88 "§doc docker.egress") |
 | Privilege escalation inside a container, lateral movement | [daemon defaults](templates/daemon.json.j2#L1 "§doc docker.daemon"), [warned when relaxed](tasks/main.yml#L368 "§doc docker.daemon-deploy") |
-| Docker access handed to the wrong person | [the docker group managed by the users role](tasks/main.yml#L453 "§doc docker.group") |
-| A project's Compose file changed by someone without the right | [project directory permissions](tasks/project_repos.yml#L61 "§doc docker.project-perms") |
+| Docker access handed to the wrong person | [the docker group managed by the users role](tasks/main.yml#L454 "§doc docker.group") |
+| A project's Compose file changed by someone without the right | [project directory permissions](tasks/project_repos.yml#L65 "§doc docker.project-perms") |
 | A bad image update taking a project down | [health checks and rollback](templates/docker-update-rollback.sh.j2#L3 "§doc docker.rollback") |
 
 ### Security measures in detail
@@ -60,7 +60,7 @@ A few daemon settings close common escape routes for every container at once, wh
 
 > **`daemon.json` sets safer defaults for every container: no-new-privileges, no inter-container traffic on the default network, no userland proxy.**
 >
-> It also caps container log files and keeps containers running while the daemon restarts (`live-restore`, so a Docker update does not stop them). Three settings can be relaxed for old images: `docker_no_new_privileges_enabled` (images that need setuid tools such as `ping`), `docker_disable_icc` (containers that rely on the default bridge) and `docker_daemon_hardening_enabled` (`userland-proxy`, for hairpin NAT). Each relaxation omits just that key and warns on every run.
+> It also caps container log files and keeps containers running while the daemon restarts (`live-restore`, so a Docker update does not stop them). Three settings can be relaxed for old images: `containers_no_new_privileges_enabled` (images that need setuid tools such as `ping`), `docker_disable_icc` (containers that rely on the default bridge) and `docker_daemon_hardening_enabled` (`userland-proxy`, for hairpin NAT). Each relaxation omits just that key and warns on every run.
 >
 > **Configurable:** those three, `docker_log_max_size`, `docker_log_max_file`. **In the code:** [the settings](templates/daemon.json.j2#L1 "§doc docker.daemon"), [their deployment](tasks/main.yml#L368 "§doc docker.daemon-deploy"), [the defaults](../../group_vars/all/advanced.yml#L103 "§doc docker.settings").
 
@@ -82,15 +82,15 @@ A few daemon settings close common escape routes for every container at once, wh
 
 > **With egress filtering, containers may open connections only to the listed ports and addresses.**
 >
-> The list is every `docker_projects[].egress_ports` entry plus every `firewall_egress_allow` entry with `process: docker_user`, shared by all containers. **Mode A** (egress filtering off, or any entry with `port: "any"`) restricts nothing. **Mode B** allows only the listed `proto`/`port`/`dest` and logs the rest as `[UFW DOCKER EGRESS BLOCK]`, which the [logging](../logging/README.md) role reports. Destinations must be addresses, never host names: UFW loads these rules at boot, before DNS works, and a name would stop UFW from starting. Containers' own DNS lookups pass through the filter too, so list `udp` and `tcp` port 53 when they resolve external names. On an active monitoring server one more rule lets Prometheus, and only Prometheus, reach the exporters.
+> The list is every `projects[].egress_ports` entry plus every `firewall_egress_allow` entry with `process: docker_user`, shared by all containers. **Mode A** (egress filtering off, or any entry with `port: "any"`) restricts nothing. **Mode B** allows only the listed `proto`/`port`/`dest` and logs the rest as `[UFW DOCKER EGRESS BLOCK]`, which the [logging](../logging/README.md) role reports. Destinations must be addresses, never host names: UFW loads these rules at boot, before DNS works, and a name would stop UFW from starting. Containers' own DNS lookups pass through the filter too, so list `udp` and `tcp` port 53 when they resolve external names. On an active monitoring server one more rule lets Prometheus, and only Prometheus, reach the exporters.
 >
-> **Configurable:** `egress_filtering_enabled`, `docker_projects[].egress_ports`, `firewall_egress_allow`. **In the code:** [the allow-list](tasks/ufw_docker.yml#L88 "§doc docker.egress").
+> **Configurable:** `egress_filtering_enabled`, `projects[].egress_ports`, `firewall_egress_allow`. **In the code:** [the allow-list](tasks/ufw_docker.yml#L88 "§doc docker.egress").
 
 </details>
 
 ## On your runtime
 
-This role **is** the Docker runtime. In `container_mode: compose` it runs `docker_projects` as one systemd service each, with updates and rollback; with `none` it installs and hardens Docker and nothing more; on Kubernetes nodes ([mode notes](tasks/mode_kubernetes.yml#L2 "§doc docker.k8s")) it prepares containerd and leaves the firewall to the cluster.
+This role **is** the Docker runtime. In `container_mode: compose` it runs `projects` as one systemd service each, with updates and rollback; with `none` it installs and hardens Docker and nothing more; on Kubernetes nodes ([mode notes](tasks/mode_kubernetes.yml#L2 "§doc docker.k8s")) it prepares containerd and leaves the firewall to the cluster.
 
 ## Check it yourself
 
@@ -134,11 +134,11 @@ These commands only read.
 
 ### Projects
 
-In `container_mode: compose`, each `docker_projects` entry is cloned into `docker_projects_dir` and gets a service, `docker-project-<name>.service`. Every `docker_update_interval_minutes` the update timer pulls new images and restarts changed services one at a time; a service that fails its health check within `rollback_wait_seconds` goes back to its previous image and stays there until a different image is published, and the alert reaches the security list and the project's project-admins. A project's fields:
+In `container_mode: compose`, each `projects` entry with a `repo` is cloned into `projects_dir` and gets a service, `project-<name>.service`: the same entry, directory, service and groups as on a Podman host, so a project moves between the two runtimes without being renamed. Project-admins read its logs with `sudo project-logs <name>`, as on Podman. Every `projects_update_interval_minutes` the update timer pulls new images and restarts changed services one at a time; a service that fails its health check within `rollback_wait_seconds` goes back to its previous image and stays there until a different image is published, and the alert reaches the security list and the project's project-admins. A project's fields:
 
 ```yaml
-docker_projects:
-  - name: my-app                         # directory under docker_projects_dir
+projects:
+  - name: my-app                         # directory under projects_dir
     repo: "https://github.com/org/app"
     branch: main
     compose_file: docker-compose.yml
@@ -171,10 +171,10 @@ Docker's packages come from Docker's repository, which the distribution's update
 
 ## Where it lives in the code
 
-- **Settings you change:** `container_mode`, `docker_projects` (`quickstart.yml`, `features.yml`); [the Docker settings](../../group_vars/all/advanced.yml#L103 "§doc docker.settings") (`advanced.yml`).
-- **Installation**, `tasks/main.yml`: [overview](tasks/main.yml#L2 "§doc docker.install") · [the key check](tasks/main.yml#L111 "§doc docker.key") · [daemon.json](tasks/main.yml#L368 "§doc docker.daemon-deploy") · [the docker group](tasks/main.yml#L453 "§doc docker.group"); [the daemon settings](templates/daemon.json.j2#L1 "§doc docker.daemon"); the pins: [Debian, Ubuntu](vars/Debian.yml#L35 "§doc docker.fingerprint-debian") · [Rocky, AlmaLinux](vars/RedHat.yml#L34 "§doc docker.fingerprint-redhat")
+- **Settings you change:** `container_mode`, `projects` (`quickstart.yml`, `features.yml`); [the Docker settings](../../group_vars/all/advanced.yml#L103 "§doc docker.settings") (`advanced.yml`).
+- **Installation**, `tasks/main.yml`: [overview](tasks/main.yml#L2 "§doc docker.install") · [the key check](tasks/main.yml#L111 "§doc docker.key") · [daemon.json](tasks/main.yml#L368 "§doc docker.daemon-deploy") · [the docker group](tasks/main.yml#L454 "§doc docker.group"); [the daemon settings](templates/daemon.json.j2#L1 "§doc docker.daemon"); the pins: [Debian, Ubuntu](vars/Debian.yml#L35 "§doc docker.fingerprint-debian") · [Rocky, AlmaLinux](vars/RedHat.yml#L34 "§doc docker.fingerprint-redhat")
 - **The firewall**: [UFW owns DOCKER-USER](tasks/ufw_docker.yml#L2 "§doc docker.ufw") · [the allow-list](tasks/ufw_docker.yml#L88 "§doc docker.egress") · [the rules](templates/ufw-docker-after.rules.j2#L25 "§doc docker.after-rules") · [published ports](tasks/mode_compose.yml#L25 "§doc docker.published-ports")
-- **Projects**: [directory permissions](tasks/project_repos.yml#L61 "§doc docker.project-perms") · [the update timer](tasks/compose_project_services.yml#L38 "§doc docker.update-timer") · [updates and rollback](templates/docker-update-rollback.sh.j2#L3 "§doc docker.rollback") · [Kubernetes nodes](tasks/mode_kubernetes.yml#L2 "§doc docker.k8s")
+- **Projects**: [directory permissions](tasks/project_repos.yml#L65 "§doc docker.project-perms") · [the update timer](tasks/compose_project_services.yml#L38 "§doc docker.update-timer") · [updates and rollback](templates/docker-update-rollback.sh.j2#L3 "§doc docker.rollback") · [Kubernetes nodes](tasks/mode_kubernetes.yml#L2 "§doc docker.k8s")
 
 ## Trade-offs
 

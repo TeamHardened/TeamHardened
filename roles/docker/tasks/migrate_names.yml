@@ -1,0 +1,98 @@
+---
+# §doc docker.rename — Projects moved from their Docker-era names
+# =============================================================================
+# Until 2026-10-17 a project lived in /opt/docker-projects/<name> and ran as
+# docker-project-<name>.service (Docker) or podman-project-<name>.service
+# (Podman). Both runtimes now use the same names: projects_dir (/srv/projects)
+# and project-<name>.service, so moving between runtimes, or reading a
+# runbook, does not depend on which one a host uses. The groups are renamed
+# by the users role.
+#
+# Included at the start of project_repos.yml, so it runs on Docker and
+# Podman hosts before anything is cloned or started. On a host that still has
+# the old names:
+#   1. the old project units are stopped and removed (the projects are down
+#      from here until the role starts project-<name>.service later in this
+#      run);
+#   2. /opt/docker-projects moves to projects_dir, unless projects_dir already
+#      exists or is the old path. mv keeps every file's owner, mode, ACLs and
+#      SELinux label; Compose project names come from the directory's base
+#      name, so containers, volumes and networks keep their names. A Compose
+#      file that names /opt/docker-projects in an absolute bind mount must be
+#      changed by hand (CHANGELOG.md, 2026-10-17).
+# On a host with no old names nothing here changes anything.
+# =============================================================================
+
+- name: Find project units with their old names
+  ansible.builtin.find:
+    paths: /etc/systemd/system
+    patterns:
+      - "docker-project-*.service"
+      - "podman-project-*.service"
+  register: _docker_old_units
+
+- name: Stop and disable the old project units
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: >-
+    {{ _docker_old_units.files | map(attribute='path') | map('basename')
+       | reject('search', '@') | list }}
+  failed_when: false
+
+- name: Remove the old project unit files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ _docker_old_units.files | map(attribute='path') | list }}"
+  register: _docker_old_units_removed
+
+- name: Reload systemd after removing the old units
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: _docker_old_units_removed is changed
+
+- name: Look for the old project directory
+  ansible.builtin.stat:
+    path: /opt/docker-projects
+  register: _docker_old_dir
+  when: projects_dir != '/opt/docker-projects'
+
+- name: Look for the new project directory
+  ansible.builtin.stat:
+    path: "{{ projects_dir }}"
+  register: _docker_new_dir
+  when: projects_dir != '/opt/docker-projects'
+
+- name: Create the parent of the new project directory
+  ansible.builtin.file:
+    path: "{{ projects_dir | dirname }}"
+    state: directory
+    mode: "0755"
+  when:
+    - projects_dir != '/opt/docker-projects'
+    - _docker_old_dir.stat.isdir | default(false)
+    - not (_docker_old_dir.stat.islnk | default(false))
+    - not _docker_new_dir.stat.exists
+
+- name: Move /opt/docker-projects to {{ projects_dir }}
+  ansible.builtin.command:
+    argv: [mv, -T, /opt/docker-projects, "{{ projects_dir }}"]
+  changed_when: true
+  when:
+    - projects_dir != '/opt/docker-projects'
+    - _docker_old_dir.stat.isdir | default(false)
+    - not (_docker_old_dir.stat.islnk | default(false))
+    - not _docker_new_dir.stat.exists
+
+- name: Warn that both the old and the new project directory exist
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  Both /opt/docker-projects and {{ projects_dir }} exist on
+      {{ inventory_hostname }}. The projects run from {{ projects_dir }};
+      move anything still needed out of /opt/docker-projects, then remove it.
+  when:
+    - projects_dir != '/opt/docker-projects'
+    - _docker_old_dir.stat.isdir | default(false)
+    - _docker_new_dir.stat.exists

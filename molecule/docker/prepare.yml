@@ -4,7 +4,7 @@
 #
 #   * refresh package caches and load the netfilter modules UFW needs
 #   * create a local git repository holding the test Compose project
-#     (docker_projects[].repo is cloned by the docker role)
+#     (projects[].repo is cloned by the docker role)
 #   * upgrade path — install what earlier versions of the docker role used to
 #     persist DOCKER-USER, so converge proves it is removed safely:
 #       Debian: iptables-persistent (its "Breaks" with ufw removed UFW)

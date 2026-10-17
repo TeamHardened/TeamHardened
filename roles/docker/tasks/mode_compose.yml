@@ -10,9 +10,9 @@
 #   3. Discovers published ports from each compose file and allows them with
 #      UFW route rules (container traffic is handed to UFW — ufw_docker.yml)
 #
-# If docker_projects is empty, only the shared directory and auto-update
-# infrastructure are created. Projects can be added later by updating
-# docker_projects in group_vars/all/features.yml and re-running with
+# If this host runs no project (host_projects is empty), only the shared
+# directory and auto-update infrastructure are created. Projects can be
+# added later in projects (group_vars/all/features.yml) and applied with
 # --tags docker.
 # =============================================================================
 
@@ -74,15 +74,15 @@
 - name: Normalise compose files to JSON (discover published ports)
   ansible.builtin.command: >-
     docker compose
-    -f {{ docker_projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }}
+    -f {{ projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }}
     config --format json
   register: docker_compose_configs
-  loop: "{{ docker_projects }}"
+  loop: "{{ host_projects }}"
   loop_control:
     label: "{{ item.name }}"
   changed_when: false
   failed_when: false
-  when: docker_projects | length > 0
+  when: host_projects | length > 0
 
 # Warn about any projects whose compose file could not be normalised (e.g.
 # because a required environment variable is missing). Their ports will not
@@ -97,7 +97,7 @@
   loop_control:
     label: "{{ item.item.name }}"
   when:
-    - docker_projects | length > 0
+    - host_projects | length > 0
     - item.rc | default(0) != 0
 
 # Step 2: Extract published ports from every successfully-normalised config.
@@ -138,12 +138,12 @@
       {%- endfor -%}
       {{ ns.ports }}
     docker_compose_published_ports: []
-  when: docker_projects | length > 0
+  when: host_projects | length > 0
 
 - name: Select the published ports to allow (not in ufw_blocked_ports)
   ansible.builtin.set_fact:
     docker_compose_published_ports: "{{ docker_compose_ports_all | rejectattr('blocked') | list }}"
-  when: docker_projects | length > 0
+  when: host_projects | length > 0
 
 # A route rule matches the CONTAINER port, so if a blocked host port and an
 # allowed host port both map to the same container port/protocol, the
@@ -165,7 +165,7 @@
        | list }}
   loop_control:
     label: "{{ item.comment }}:{{ item.port }}"
-  when: docker_projects | length > 0
+  when: host_projects | length > 0
 
 # Step 3: Allow each discovered port with a UFW route rule for its container
 # port. community.general.ufw is idempotent. The comment ties each rule to

@@ -82,7 +82,7 @@
         - { port: "4444", proto: tcp, comment: "test: egress target (not allowed)" }
       # side_effect.yml re-runs this playbook with remove_second: true to
       # test the removal of a project.
-      docker_projects: >-
+      projects: >-
         {{ [_webtest] + ([] if remove_second | default(false) | bool else [_second])
            + ([_extdb] if inventory_hostname == 'podman-rockylinux10' else []) }}
     _webtest:
@@ -115,7 +115,7 @@
       update_enabled: true
 
   # What playbook.yml's pre_tasks derive for cross-host firewall rules
-  # (docker_projects[].peer_ports): each host's address for its peers.
+  # (projects[].peer_ports): each host's address for its peers.
   pre_tasks:
     - name: Resolve each host's address for its peers (as playbook.yml does)
       ansible.builtin.set_fact:

@@ -4,7 +4,7 @@
 # per project (container_runtime: podman)
 #
 # Design and decisions: docs/design/podman-plan.md . In short:
-#   - Each docker_projects entry runs as its own system account ct-<name>
+#   - Each projects entry runs as its own system account ct-<name>
 #     with its own subordinate UID/GID range. Container "root" is that
 #     account on the host; an escape from a container lands in an account
 #     that owns nothing but its project.

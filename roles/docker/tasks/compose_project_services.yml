@@ -2,7 +2,7 @@
 # =============================================================================
 # Deploy Compose auto-update infrastructure and per-project services.
 #
-# Called from mode_compose.yml. Expects `docker_projects` to be set by the caller.
+# Called from mode_compose.yml, for the projects this host runs (host_projects).
 # =============================================================================
 
 # The update-rollback script is rendered from a Jinja2 template so the
@@ -47,7 +47,7 @@
 
       [Timer]
       OnBootSec=5min
-      OnUnitActiveSec={{ docker_update_interval_minutes }}min
+      OnUnitActiveSec={{ projects_update_interval_minutes }}min
       Persistent=true
 
       [Install]
@@ -67,30 +67,40 @@
 # Instantiated template unit triggered by OnFailure= on project services.
 # Sends the failed service's journal output to the global alert email and
 # to the project's project-admins.
-- name: Deploy docker-project-notify@ systemd template unit
+- name: Deploy the project-notify@ systemd template unit
   ansible.builtin.template:
-    src: docker-project-notify@.service.j2
-    dest: /etc/systemd/system/docker-project-notify@.service
+    src: project-notify@.service.j2
+    dest: /etc/systemd/system/project-notify@.service
     owner: root
     group: root
     mode: "0644"
   notify: Reload systemd
 
+# project-logs: a project's container logs for its project-admins (one sudo
+# rule per project, users role), as on Podman hosts.
+- name: Deploy project-logs
+  ansible.builtin.template:
+    src: project-logs.py.j2
+    dest: /usr/local/sbin/project-logs
+    owner: root
+    group: root
+    mode: "0755"
+
 # Each project gets a dedicated systemd service. On boot it pulls the latest
 # image and starts the stack. ExecStop brings the stack down cleanly on shutdown.
-- name: Create systemd service for each docker project
+- name: Create the systemd service of each project (project-<name>)
   ansible.builtin.template:
-    src: docker-project.service.j2
-    dest: "/etc/systemd/system/docker-project-{{ item.name }}.service"
+    src: project.service.j2
+    dest: "/etc/systemd/system/project-{{ item.name }}.service"
     owner: root
     group: root
     mode: "0644"
-  loop: "{{ docker_projects }}"
+  loop: "{{ host_projects }}"
   loop_control:
     label: "{{ item.name }}"
   register: _docker_project_units
   notify: Reload systemd
-  when: docker_projects | length > 0
+  when: host_projects | length > 0
 
 - name: Apply systemd changes before enabling projects
   ansible.builtin.meta: flush_handlers
@@ -98,7 +108,7 @@
 # `enabled: true` does not add the links of a changed [Install] section
 # (WantedBy=docker.service) to a unit that is already enabled; reenable does.
 - name: Re-enable project services whose unit changed # noqa: command-instead-of-module (the systemd module has no reenable)
-  ansible.builtin.command: "systemctl reenable docker-project-{{ item.item.name }}.service"
+  ansible.builtin.command: "systemctl reenable project-{{ item.item.name }}.service"
   changed_when: true
   loop: "{{ _docker_project_units.results | default([]) | selectattr('changed') | list }}"
   loop_control:
@@ -106,11 +116,11 @@
 
 - name: Enable and start each project service
   ansible.builtin.systemd:
-    name: "docker-project-{{ item.name }}.service"
+    name: "project-{{ item.name }}.service"
     state: started
     enabled: true
     daemon_reload: true
-  loop: "{{ docker_projects }}"
+  loop: "{{ host_projects }}"
   loop_control:
     label: "{{ item.name }}"
-  when: docker_projects | length > 0
+  when: host_projects | length > 0

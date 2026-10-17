@@ -102,7 +102,7 @@ spec:
     matchLabels: {{ {c: 'bunkerweb'} | to_json }}
   policyTypes: [Egress]
   egress:
-{% for n in bunkerweb_k8s_sites | map(attribute='namespace') | unique | sort %}
+{% for n in bunkerweb_k8s_site_list | map(attribute='namespace') | unique | sort %}
     - to:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: {{ n }}}

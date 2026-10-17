@@ -77,7 +77,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Daylight saving time transitions create a 1-hour window where log timestamps repeat (fall-back) or skip (spring-forward). If you are correlating logs from multiple servers during a security incident and they use different timezones, events appear out of order or missing. Keeping all servers in UTC eliminates these gaps and makes cross-host forensic timelines unambiguous.
 >
-> **Configurable:** `base_timezone_enforcement_enabled` — turn it off only where cloud-init or an image already owns the timezone. **In the code:** [the task](tasks/main.yml#L59 "§doc base.timezone"), [the setting](../../group_vars/all/advanced.yml#L603 "§doc base.settings").
+> **Configurable:** `base_timezone_enforcement_enabled` — turn it off only where cloud-init or an image already owns the timezone. **In the code:** [the task](tasks/main.yml#L59 "§doc base.timezone"), [the setting](../../group_vars/all/advanced.yml#L600 "§doc base.settings").
 
 </details>
 
@@ -88,7 +88,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Legacy protocols like telnet, FTP, and rsh were designed before encryption was standard — they send your username, password, and all data in plaintext that anyone on the same network can read with a packet sniffer. There is no situation on a modern server where these should be installed. Removing the packages prevents them from being accidentally started or exploited via a vulnerability in a daemon you didn't know was there.
 >
-> **Configurable:** `base_remove_insecure_packages` — turning it off leaves cleartext-password tools installed. **In the code:** [the task](tasks/packages.yml#L24 "§doc base.remove-packages"), [the setting](../../group_vars/all/advanced.yml#L603 "§doc base.settings").
+> **Configurable:** `base_remove_insecure_packages` — turning it off leaves cleartext-password tools installed. **In the code:** [the task](tasks/packages.yml#L24 "§doc base.remove-packages"), [the setting](../../group_vars/all/advanced.yml#L600 "§doc base.settings").
 
 </details>
 
@@ -275,7 +275,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Every running service is a potential attack surface — an unpatched vulnerability in a daemon you don't need is just as dangerous as one you do. The `base` role stops and disables services like Bluetooth, CUPS (printing), and avahi (mDNS discovery) that have no place on a headless server. Fewer running processes means fewer things that can be exploited.
 >
-> **Configurable:** `base_disable_unused_services` — turning it off leaves those listening daemons running. **In the code:** [the task](tasks/services.yml#L19 "§doc base.services"), [the setting](../../group_vars/all/advanced.yml#L603 "§doc base.settings").
+> **Configurable:** `base_disable_unused_services` — turning it off leaves those listening daemons running. **In the code:** [the task](tasks/services.yml#L19 "§doc base.services"), [the setting](../../group_vars/all/advanced.yml#L600 "§doc base.settings").
 
 </details>
 
@@ -286,7 +286,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > While SSH password authentication is disabled, local passwords still matter — for sudo prompts, console access, and service accounts. The `pam_pwquality` module enforces a minimum of 12 characters with mixed case, digits, and symbols; rejects passwords containing the username; checks against a dictionary of common words; and requires 8 different characters from any previous password. This prevents trivially-guessable passwords on accounts that have local shell access.
 >
-> **Configurable:** `pam_password_quality_enabled` — turning it off allows trivially weak local passwords. **In the code:** [the task](tasks/pam.yml#L28 "§doc base.pwquality"), [the setting](../../group_vars/all/advanced.yml#L603 "§doc base.settings").
+> **Configurable:** `pam_password_quality_enabled` — turning it off allows trivially weak local passwords. **In the code:** [the task](tasks/pam.yml#L28 "§doc base.pwquality"), [the setting](../../group_vars/all/advanced.yml#L600 "§doc base.settings").
 >
 > [Read more 🡽](https://github.com/libpwquality/libpwquality)
 
@@ -299,7 +299,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The time between a CVE being published and an attacker having a working exploit is shrinking — sometimes measured in hours. Waiting for a weekly patch window leaves systems exposed. This playbook enables unattended-upgrades (Debian/Ubuntu), dnf-automatic (RHEL), or a zypper-based systemd timer (openSUSE) to apply security advisories daily, with email confirmation of what was patched. Only security packages are updated automatically; major version changes require a manual run.
 >
-> **Configurable:** `unattended_upgrades_enabled` — turning it off leaves known vulnerabilities open until someone patches by hand. **In the code:** [the task](tasks/unattended_upgrades.yml#L2 "§doc base.updates"), [the setting](../../group_vars/all/advanced.yml#L632 "§doc base.updates-setting").
+> **Configurable:** `unattended_upgrades_enabled` — turning it off leaves known vulnerabilities open until someone patches by hand. **In the code:** [the task](tasks/unattended_upgrades.yml#L2 "§doc base.updates"), [the setting](../../group_vars/all/advanced.yml#L629 "§doc base.updates-setting").
 >
 > [Read more 🡽](https://wiki.debian.org/UnattendedUpgrades)
 
@@ -312,7 +312,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Software installed from a vendor's own repository is invisible to unattended-upgrades, dnf-automatic and `zypper patch`, which only apply the distro's own security updates. Left alone, these root-level, mostly network-facing daemons would keep the version they had on provisioning day, so every CVE published afterwards would stay exploitable on this host. Under the default `auto` policy a daily timer upgrades exactly the packages the vendor roles registered in `/etc/vendor-packages.d/` and emails what changed (`old → new`); failures are emailed too. Under `pinned`, every vendor package is installed at a reviewed version and held, so a freshly published malicious or broken release cannot reach your hosts until you bump the pin, and a weekly email lists what you are missing. The Wazuh agent is always pinned because it must never be newer than the Wazuh manager. How to switch policies and bump a pin is under [Running it](#running-it).
 >
-> **Configurable:** `vendor_packages_update_policy` — `auto` (default) or `pinned`; see [Choosing auto or pinned](#choosing-auto-or-pinned). **In the code:** [the task](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates"), [the setting](../../group_vars/all/advanced.yml#L649 "§doc base.vendor-setting").
+> **Configurable:** `vendor_packages_update_policy` — `auto` (default) or `pinned`; see [Choosing auto or pinned](#choosing-auto-or-pinned). **In the code:** [the task](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates"), [the setting](../../group_vars/all/advanced.yml#L646 "§doc base.vendor-setting").
 
 </details>
 
@@ -407,7 +407,7 @@ Every email subject starts with `alert_email_subject_prefix`. *Vendor packages u
 ### Pinning, and raising a pin
 
 1. On a host that runs the packages, print the installed versions: `sudo /usr/local/sbin/vendor-package-update.sh report`.
-2. Paste the output into `vendor_package_versions` and set `vendor_packages_update_policy: pinned` ([advanced.yml](../../group_vars/all/advanced.yml#L649 "§doc base.vendor-setting")). Quote every version, so YAML does not read `1.10` as `1.1`.
+2. Paste the output into `vendor_package_versions` and set `vendor_packages_update_policy: pinned` ([advanced.yml](../../group_vars/all/advanced.yml#L646 "§doc base.vendor-setting")). Quote every version, so YAML does not read `1.10` as `1.1`.
 3. Run the playbook. Each vendor role installs the exact version and holds it.
 
 To raise a pin, change the version and run the playbook (or just that role, `--tags docker`): the hold is released, the new version installed and held again. A pin lower than the installed version stops the run instead of downgrading a security daemon. To go back to `auto`, set the policy and run the playbook; the holds are released.
@@ -424,7 +424,7 @@ journalctl -u vendor-package-update.service            # past runs
 
 ## Where it lives in the code
 
-- **Settings you change:** [hostname and timezone](../../group_vars/all/quickstart.yml#L17 "§doc base.identity-setting") (`quickstart.yml`); [kernel settings on or off](../../group_vars/all/advanced.yml#L592 "§doc base.sysctl-setting"), [the escape hatches](../../group_vars/all/advanced.yml#L603 "§doc base.settings"), [automatic updates and reboots](../../group_vars/all/advanced.yml#L632 "§doc base.updates-setting"), [the vendor package policy and pins](../../group_vars/all/advanced.yml#L649 "§doc base.vendor-setting") and [the standalone tools policy and pins](../../group_vars/all/advanced.yml#L730 "§doc base.standalone-setting") (`advanced.yml`).
+- **Settings you change:** [hostname and timezone](../../group_vars/all/quickstart.yml#L17 "§doc base.identity-setting") (`quickstart.yml`); [kernel settings on or off](../../group_vars/all/advanced.yml#L589 "§doc base.sysctl-setting"), [the escape hatches](../../group_vars/all/advanced.yml#L600 "§doc base.settings"), [automatic updates and reboots](../../group_vars/all/advanced.yml#L629 "§doc base.updates-setting"), [the vendor package policy and pins](../../group_vars/all/advanced.yml#L646 "§doc base.vendor-setting") and [the standalone tools policy and pins](../../group_vars/all/advanced.yml#L727 "§doc base.standalone-setting") (`advanced.yml`).
 - **The tasks:** [hostname](tasks/main.yml#L32 "§doc base.identity") · [timezone](tasks/main.yml#L59 "§doc base.timezone") · [insecure packages](tasks/packages.yml#L24 "§doc base.remove-packages") · [essential packages](tasks/packages.yml#L47 "§doc base.packages") · [kernel settings](tasks/sysctl.yml#L31 "§doc base.sysctl") · [core dumps](tasks/sysctl.yml#L47 "§doc base.core-dumps") · [unused services](tasks/services.yml#L19 "§doc base.services") · [/dev/shm](tasks/mounts.yml#L24 "§doc base.shm") · [password quality](tasks/pam.yml#L28 "§doc base.pwquality") · [banners](tasks/banner.yml#L29 "§doc base.banners")
 - **The kernel settings**, `templates/sysctl-hardening.conf.j2`, each with the attack it stops: [ICMP](templates/sysctl-hardening.conf.j2#L10 "§doc base.sysctl-icmp") · [routing](templates/sysctl-hardening.conf.j2#L27 "§doc base.sysctl-routing") · [TCP](templates/sysctl-hardening.conf.j2#L79 "§doc base.sysctl-tcp") · [kernel memory](templates/sysctl-hardening.conf.j2#L96 "§doc base.sysctl-kernel") · [filesystem](templates/sysctl-hardening.conf.j2#L146 "§doc base.sysctl-fs") · [BPF](templates/sysctl-hardening.conf.j2#L179 "§doc base.sysctl-bpf") · [Kubernetes](templates/sysctl-hardening.conf.j2#L208 "§doc base.sysctl-k8s")
 - **Updates:** [distribution updaters](tasks/unattended_upgrades.yml#L2 "§doc base.updates") · [config files kept](templates/50unattended-upgrades.j2#L60 "§doc base.updates-conffiles") · [vendor updates](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates") · [the vendor update script](templates/vendor-package-update.sh.j2#L2 "§doc base.vendor-script") · [how a role installs a vendor package](tasks/vendor_package.yml#L2 "§doc base.vendor-package") · [vendor apt repositories](tasks/apt_vendor_repo.yml#L2 "§doc base.apt-vendor-repo") · [standalone tools](tasks/github_release.yml#L2 "§doc base.github-release")
