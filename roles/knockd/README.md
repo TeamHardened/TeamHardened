@@ -162,7 +162,7 @@ Enable `tailscale_enabled` too and point the inventory at the server's Tailscale
 
 ### Without Tailscale: knock before running the playbook
 
-`scripts/ansible-knock.sh` (or `scripts/ansible-knock.ps1` on Windows) knocks with the sequence and host name from `group_vars`, then runs `ansible-playbook` with your arguments:
+`scripts/ansible-knock.sh` (or `scripts/ansible-knock.ps1` on Windows) knocks with the sequence and host name from `group_vars`, logs in to each host once with your TOTP code (`scripts/ansible-connect.py`, see [Running the playbook after enrollment](../ssh/README.md#running-the-playbook-after-enrollment)), then runs `ansible-playbook` with your arguments:
 
 ```bash
 scripts/ansible-knock.sh playbook.yml --ask-vault-pass

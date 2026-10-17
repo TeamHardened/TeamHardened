@@ -111,8 +111,11 @@ ansible-vault encrypt vault/secrets.yml
 # First run (fresh server, default SSH port 22)
 ansible-playbook playbook.yml -i inventory/hosts.ini -k --ask-vault-pass
 
-# Subsequent runs
+# Subsequent runs: first log in to each host once with your TOTP code
+# (Ansible cannot type it; see "Running the playbook after enrollment" in roles/ssh/README.md)
+scripts/ansible-connect.py -i inventory/hosts.ini
 ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
+scripts/ansible-connect.py -i inventory/hosts.ini --close
 
 # Dry run — see what would change without applying it
 ansible-playbook playbook.yml -i inventory/hosts.ini --check --diff --ask-vault-pass

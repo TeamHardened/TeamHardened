@@ -3,7 +3,10 @@
 #
 # When port_knocking_enabled: true, the SSH port is closed to the public
 # internet. This script sends the knock sequence to open SSH for this machine's
-# IP before handing off to ansible-playbook. All arguments are forwarded as-is.
+# IP, then opens one TOTP-authenticated SSH connection per host
+# (scripts/ansible-connect.py, which asks for each host's code), before
+# handing off to ansible-playbook. All arguments are forwarded as-is. Close
+# the connections afterwards with scripts/ansible-connect.py --close .
 #
 # Usage:
 #   scripts/ansible-knock.sh playbook.yml --ask-vault-pass
@@ -88,6 +91,22 @@ knock "$KNOCK_HOST" $KNOCK_SEQUENCE
 # attempts to connect. knockd typically fires within milliseconds, but the
 # `ufw allow` command adds a small delay while iptables is updated.
 sleep 1
+
+# ---------------------------------------------------------------------------
+# Log in to each host once with its TOTP code (ansible-playbook cannot type
+# it), while the knock still holds the port open; Ansible reuses these
+# connections. The playbook's own -i/--inventory and -l/--limit apply.
+# ---------------------------------------------------------------------------
+
+connect_args=()
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+    case "${args[i]}" in
+        -i|--inventory|-l|--limit) connect_args+=("${args[i]}" "${args[i+1]:-}") ;;
+        --inventory=*|--limit=*)   connect_args+=("${args[i]}") ;;
+    esac
+done
+"$REPO_ROOT/scripts/ansible-connect.py" "${connect_args[@]}" || exit 1
 
 # ---------------------------------------------------------------------------
 # Run ansible-playbook with all forwarded arguments

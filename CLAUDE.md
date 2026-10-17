@@ -43,7 +43,9 @@ ansible-galaxy collection install -r requirements.yml     # installs into ./coll
 # First run (fresh server on port 22)
 ansible-playbook playbook.yml -i inventory/hosts.ini -k --ask-vault-pass
 
-# Full provisioning run
+# Full provisioning run (after TOTP enrollment: open one TOTP-authenticated
+# connection per host first, which Ansible reuses; --close afterwards)
+scripts/ansible-connect.py -i inventory/hosts.ini
 ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
 
 # Change SSH port on an already-provisioned host (then update ansible_port in hosts.ini)

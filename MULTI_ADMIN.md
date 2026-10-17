@@ -262,7 +262,9 @@ The `-k` flag prompts for an SSH password because no keys are deployed yet. Port
 
 **Subsequent runs:**
 ```bash
+scripts/ansible-connect.py -i inventory/hosts.ini          # your TOTP code, once per host
 ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
+scripts/ansible-connect.py -i inventory/hosts.ini --close
 ```
 Connects via SSH key as the `ansible` service account, on `ansible_port` from `hosts.ini`.
 

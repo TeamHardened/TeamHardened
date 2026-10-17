@@ -306,6 +306,18 @@ It shows the QR code on the superuser's screen for the admin to scan, there and 
 
 The secret is `~/.google_authenticator` in the home directory from the account's passwd entry, owned by the admin with mode `0400`; do not `chown` it to root (the module would refuse it).
 
+### Running the playbook after enrollment
+
+Once the account Ansible connects as has enrolled, `ansible-playbook` cannot log in by itself: it tells ssh not to answer the code prompt, and the server refuses it (`Permission denied (keyboard-interactive)`). Log in to each host once yourself, and Ansible reuses that connection:
+
+```bash
+scripts/ansible-connect.py -i inventory/hosts.ini        # asks for each host's code
+ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
+scripts/ansible-connect.py -i inventory/hosts.ini --close
+```
+
+The script opens one SSH master connection per host, as Ansible would connect (the same address, port, user, key and options), with its socket where `ansible.cfg`'s `control_path` tells Ansible to look; every task then runs through it without a new login. The socket is yours alone and works only from this workstation; it closes by itself after an hour idle (`--persist`), or with `--close`. `--status` shows which are open, and `-l` limits it to some hosts, as with Ansible. With port knocking on, knock first. The very first run (`-k`) does not need it, because no one has enrolled yet. Turning TOTP off for Ansible instead would make its key a single-factor way in as root.
+
 ### Bootstrap safety
 
 This role is tagged `bootstrap` and runs third, after `base` and `users` and before `firewall`. The users role has already put every admin, including the Ansible control user, in the admin group, so `AllowGroups` cannot lock Ansible out when sshd reloads.

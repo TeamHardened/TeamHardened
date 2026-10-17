@@ -127,6 +127,20 @@ Start-Sleep -Seconds 1
 # Convert the repo root to a WSL-compatible path
 $WslRepoRoot = wsl.exe wslpath -a ($RepoRoot -replace '\\', '/')
 
+# Log in to each host once with its TOTP code (ansible-playbook cannot type
+# it), while the knock still holds the port open; Ansible reuses these
+# connections. The playbook's own -i/--inventory and -l/--limit apply.
+$ConnectArgs = @()
+for ($i = 0; $i -lt $args.Count; $i++) {
+    if ($args[$i] -in @('-i', '--inventory', '-l', '--limit') -and $i + 1 -lt $args.Count) {
+        $ConnectArgs += $args[$i], $args[$i + 1]
+    } elseif ($args[$i] -match '^--(inventory|limit)=') {
+        $ConnectArgs += $args[$i]
+    }
+}
+& wsl.exe bash -c "cd '$WslRepoRoot' && scripts/ansible-connect.py $($ConnectArgs -join ' ')"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 Write-Host "Running: ansible-playbook $($args -join ' ')"
 & wsl.exe bash -c "cd '$WslRepoRoot' && ansible-playbook $($args -join ' ')"
 exit $LASTEXITCODE
