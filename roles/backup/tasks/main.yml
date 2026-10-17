@@ -1,4 +1,5 @@
 ---
+# §doc backup.overview — What the role sets up
 # =============================================================================
 # Role: backup — encrypted, deduplicated backups via Restic
 #
@@ -11,13 +12,21 @@
 # backed up to an unconfigured destination.
 # =============================================================================
 
-# NOTE: enablement is gated at the play level (playbook.yml: `when:
-# backup_enabled`), so with backup_enabled: false no task in this role runs —
-# even with --tags backup. Do not add a `meta: end_host` self-skip here:
-# end_host ends the WHOLE play for the host, silently skipping every
-# later role and post_tasks, not just this role. CI rejects it
+# The role always runs (playbook.yml has no `when:` for it): with
+# backup_enabled false it removes what it set up (tasks/remove.yml). Do not
+# use a `meta: end_host` self-skip: end_host ends the WHOLE play for the
+# host, silently skipping every later role and post_tasks. CI rejects it
 # (ci/check-no-end-host.sh).
+- name: Remove the backup timers and credentials (backup_enabled is false)
+  ansible.builtin.include_tasks: remove.yml
+  when: not (backup_enabled | bool)
 
+- name: Skip the rest of this role (backup_enabled is false)
+  ansible.builtin.meta: end_role
+  when: not (backup_enabled | bool)
+
+
+# §doc backup.validate — A repository required
 - name: Validate backup_restic_repo is set
   ansible.builtin.assert:
     that: backup_restic_repo | length > 0

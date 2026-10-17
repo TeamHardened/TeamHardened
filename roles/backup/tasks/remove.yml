@@ -1,0 +1,52 @@
+---
+# §doc backup.disable — Turning backups off
+# =============================================================================
+# Role: backup | Task: remove.yml
+# Stops and removes the backups when backup_enabled is false.
+#
+# WHY: the role used to be skipped entirely when disabled, so turning
+# backups off left the timers backing up and the repository password and
+# cloud credentials in /etc/restic: a key to every snapshot, on a host that
+# no longer needs it. Removed: the timers and services, the scripts, the
+# state directory and /etc/restic. Never touched: the repository and its
+# snapshots (wherever they are), and the restic package. The password is
+# still in your vault, so the snapshots can be restored from anywhere.
+#
+# On a host that never had backups every task is a no-op.
+# =============================================================================
+
+- name: Stop and disable the backup timers and services
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop:
+    - restic-backup.timer
+    - restic-prune.timer
+    - restic-check.timer
+    - restic-stale-check.timer
+    - restic-backup.service
+    - restic-prune.service
+    - restic-check.service
+  failed_when: false # the units do not exist on a host that never had backups
+
+- name: Remove the backup units, scripts, state and credentials
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/restic-backup.service
+    - /etc/systemd/system/restic-backup.timer
+    - /etc/systemd/system/restic-prune.service
+    - /etc/systemd/system/restic-prune.timer
+    - /etc/systemd/system/restic-check.service
+    - /etc/systemd/system/restic-check.timer
+    - /etc/systemd/system/restic-stale-check.service
+    - /etc/systemd/system/restic-stale-check.timer
+    - /etc/systemd/system/restic-notify@.service
+    - /usr/local/sbin/restic-backup.sh
+    - /usr/local/sbin/restic-alert.sh
+    - /var/lib/restic
+    - /var/cache/restic
+    - /etc/restic
+  notify: Reload systemd

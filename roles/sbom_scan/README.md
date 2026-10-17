@@ -49,7 +49,7 @@ Trivy runs as root and reads every package and container on the server, so a mal
 >
 > The host SBOM is read from the package database. On a Docker host each running container's image is read directly. On a Podman host each project's images live in that project account's private store, so each running container's image is exported through the account into a file only root can read and scanned as root; the account never runs Trivy. SBOMs are kept in `/var/lib/sbom`, rebuilt on every run, so a container that stopped no longer reports. Findings in a project's containers also reach that project's project-admins.
 >
-> **Configurable:** `sbom_scan_enabled`, `sbom_scan_images_enabled`, `sbom_scan_schedule`. **In the code:** [the overview](tasks/main.yml#L3 "§doc sbom.overview"), [the host](templates/cve-scan.sh.j2#L58 "§doc sbom.host"), [Docker](templates/cve-scan.sh.j2#L293 "§doc sbom.docker"), [Podman](templates/cve-scan.sh.j2#L365 "§doc sbom.podman"), [the settings](../../group_vars/all/advanced.yml#L370 "§doc sbom.settings").
+> **Configurable:** `sbom_scan_enabled`, `sbom_scan_images_enabled`, `sbom_scan_schedule`. **In the code:** [the overview](tasks/main.yml#L3 "§doc sbom.overview"), [the host](templates/cve-scan.sh.j2#L58 "§doc sbom.host"), [Docker](templates/cve-scan.sh.j2#L293 "§doc sbom.docker"), [Podman](templates/cve-scan.sh.j2#L365 "§doc sbom.podman"), [the settings](../../group_vars/all/advanced.yml#L383 "§doc sbom.settings").
 
 </details>
 
@@ -174,7 +174,7 @@ Aqua's repository keeps only its newest release: an older pin keeps working wher
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off](../../group_vars/all/features.yml#L454 "§doc sbom.enable-setting") (`features.yml`); [severities, schedule, Trivy pin](../../group_vars/all/advanced.yml#L370 "§doc sbom.settings") (`advanced.yml`).
+- **Settings you change:** [on or off](../../group_vars/all/features.yml#L456 "§doc sbom.enable-setting") (`features.yml`); [severities, schedule, Trivy pin](../../group_vars/all/advanced.yml#L383 "§doc sbom.settings") (`advanced.yml`).
 - **Installation:** [Trivy, auto or pinned](tasks/install.yml#L2 "§doc sbom.install") · [the key check](tasks/install.yml#L62 "§doc sbom.key") · [the pin](vars/Debian.yml#L13 "§doc sbom.fingerprint") · [openSUSE](tasks/install.yml#L257 "§doc sbom.opensuse") · [what the role sets up](tasks/main.yml#L3 "§doc sbom.overview")
 - **The scan**, `templates/cve-scan.sh.j2`: [alerts and digests](templates/cve-scan.sh.j2#L36 "§doc sbom.alerts") · [the host](templates/cve-scan.sh.j2#L58 "§doc sbom.host") · [the cluster](templates/cve-scan.sh.j2#L167 "§doc sbom.k8s") · [Docker](templates/cve-scan.sh.j2#L293 "§doc sbom.docker") · [Podman](templates/cve-scan.sh.j2#L365 "§doc sbom.podman")
 

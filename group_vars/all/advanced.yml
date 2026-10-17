@@ -157,6 +157,7 @@ podman_low_port_offset: 8000
 # docker_no_new_privileges_enabled.
 podman_no_new_privileges_enabled: true
 
+# §doc k8s_storage.settings — On or off, Longhorn's ports and chart version
 # =============================================================================
 # Storage replication
 # (replicated persistent volumes for Kubernetes workloads)
@@ -168,15 +169,20 @@ k8s_storage_enabled: false
 
 # --- Longhorn ----------------------------------------------------------------
 
-# Longhorn Manager API and internal gRPC port range (node-to-node).
-# UFW restricts these to inventory peer IPs only.
+# Longhorn Manager API and internal gRPC port range (node-to-node), and its
+# iSCSI port. Longhorn's own traffic runs between pods on the cluster network;
+# with egress_filtering_enabled the firewall role allows these ports out to
+# the inventory's peers only (no inbound host rule is involved).
 longhorn_manager_port_start: 9500
 longhorn_manager_port_end: 9503
-
-# iSCSI data replication port (default Longhorn volume frontend).
-# UFW restricts this to inventory peer IPs only.
 longhorn_iscsi_port: 3260
 
+# Longhorn Helm chart version to install after cluster bootstrap (the role
+# prints the command). A release at least 7 days old, as for every
+# third-party release in this project: v1.13.0 was published 2026-09-29.
+longhorn_chart_version: "1.13.0"
+
+# §doc backup.settings — Retention, schedules, alerts, volumes, consistency
 # =============================================================================
 # Backup — Restic tuning
 # (only active when backup_enabled: true)
@@ -208,6 +214,13 @@ backup_max_age_hours: 36
 
 # "auto" uses zstd for compressible data and skips already-compressed formats.
 backup_compression: auto
+
+# Also back up the container runtime's volumes, where projects keep their
+# data: Docker's named volumes (/var/lib/docker/volumes), or each Podman
+# project account's volumes (not its images). On Compose hosts only. A
+# database copied while it runs may not restore cleanly: see
+# backup_stop_compose below, or have the project dump it to a volume.
+backup_include_container_volumes: true
 
 # Stop the projects' services before backup for consistent snapshots
 # (docker-project-<name> on Docker hosts, podman-project-<name> on Podman).

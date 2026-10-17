@@ -43,6 +43,7 @@
 
 # --- Credentials directory ---
 
+# §doc backup.credentials — The credentials, root-only
 - name: Create /etc/restic credentials directory
   ansible.builtin.file:
     path: /etc/restic

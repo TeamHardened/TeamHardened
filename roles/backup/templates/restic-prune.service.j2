@@ -27,6 +27,7 @@ Environment=RESTIC_CACHE_DIR=%C/restic
 #   keep-daily   {{ backup_keep_daily }} days
 #   keep-weekly  {{ backup_keep_weekly }} weeks
 #   keep-monthly {{ backup_keep_monthly }} months
+{# §doc backup.retention — The retention policy #}
 ExecStart=/usr/bin/restic forget \
     --prune \
     --keep-last {{ backup_keep_last }} \

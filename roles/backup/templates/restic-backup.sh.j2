@@ -11,6 +11,7 @@ log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"
 }
 
+{# §doc backup.stop — Projects stopped for a consistent copy (optional) #}
 {% if backup_stop_compose %}
 # =============================================================================
 # Stop the Compose projects before backing up.
@@ -61,15 +62,40 @@ fi
 {% endraw %}
 {% endif %}
 
+{# §doc backup.sources — What is backed up, container volumes included #}
+# What is backed up: backup_sources, and with backup_include_container_volumes
+# the container runtime's volumes, where projects keep their data (databases
+# above all): Docker's named volumes, or each Podman project account's
+# volumes (not its images, which come back from the registry). nullglob: a
+# pattern that matches nothing (no project yet) is dropped instead of being
+# passed to restic as a path that does not exist.
+shopt -s nullglob
+SOURCES=(
+{% for src in backup_sources %}
+    {{ src | quote }}
+{% endfor %}
+{% if backup_include_container_volumes | default(true) | bool and container_mode | default('none') == 'compose' %}
+{%   if container_runtime | default('docker') == 'podman' %}
+    {{ podman_accounts_home | quote }}/*/.local/share/containers/storage/volumes
+{%   else %}
+    /var/lib/docker/volumes
+{%   endif %}
+{% endif %}
+)
+shopt -u nullglob
+
 log "Starting restic backup to: ${RESTIC_REPOSITORY}"
+{% raw %}
+log "Sources: ${SOURCES[*]}"
+{% endraw %}
 
 restic backup \
     --verbose \
     --compression {{ backup_compression }} \
 {% for excl in backup_excludes %}
-    --exclude="{{ excl }}" \
+    --exclude={{ excl | quote }} \
 {% endfor %}
-    {{ backup_sources | join(' \\\n    ') }}
+    "${SOURCES[@]}"
 
 log "Backup complete."
 

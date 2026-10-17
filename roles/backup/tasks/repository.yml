@@ -11,6 +11,7 @@
 # "repository already exists" — a clear error that does not cause data loss.
 # =============================================================================
 
+# §doc backup.init — The repository created once
 - name: Check whether Restic repository is already initialised
   ansible.builtin.command: restic snapshots
   environment:

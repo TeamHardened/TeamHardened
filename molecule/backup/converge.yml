@@ -1,0 +1,38 @@
+---
+# =============================================================================
+# molecule/backup/converge.yml — host-alert and the backup role
+# =============================================================================
+
+- name: Converge — the backup role with a local repository
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  vars:
+    test_vars: &test_vars
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      from_email: alerts@molecule.test
+      alert_email: ops@molecule.test
+      alert_email_ops: ""
+      alert_email_subject_prefix: "[MOLECULE]"
+      container_mode: compose
+      container_runtime: "{{ 'podman' if inventory_hostname == 'backup-debian13' else 'docker' }}"
+      backup_enabled: true
+      backup_restic_repo: /srv/restic-repo
+      vault_backup_restic_password: "molecule-restic-password-0123"
+      # Small numbers, so verify can watch the retention policy work.
+      backup_keep_last: 2
+      backup_keep_daily: 0
+      backup_keep_weekly: 0
+      backup_keep_monthly: 0
+  pre_tasks:
+    - name: Install the alert helper (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: alerts
+      vars: *test_vars
+  roles:
+    - role: backup
+      vars: *test_vars

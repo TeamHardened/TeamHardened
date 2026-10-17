@@ -1,0 +1,34 @@
+---
+# =============================================================================
+# molecule/backup/prepare.yml — package caches, and test data where a
+# project's files and volumes would be
+# =============================================================================
+
+- name: Prepare — test data
+  hosts: all
+  become: true
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Refresh dnf metadata (RHEL family)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_facts.os_family == 'RedHat'
+
+    # Debian plays a Podman host (a project account's volume), Rocky a Docker
+    # host (a named volume).
+    - name: Create a project directory and a container volume with data
+      ansible.builtin.shell: |
+        set -eu
+        mkdir -p /opt/docker-projects/webtest
+        echo "compose file" > /opt/docker-projects/webtest/compose.yml
+        v={{ '/var/lib/podman-accounts/ct-webtest/.local/share/containers/storage/volumes/db/_data'
+             if inventory_hostname == 'backup-debian13' else '/var/lib/docker/volumes/db/_data' }}
+        mkdir -p "$v"
+        head -c 100000 /dev/urandom | base64 > "$v/table.dat"
+      args:
+        creates: /opt/docker-projects/webtest/compose.yml

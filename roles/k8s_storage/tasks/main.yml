@@ -1,4 +1,5 @@
 ---
+# §doc k8s_storage.overview — What the role sets up
 # =============================================================================
 # Role: k8s_storage — replicated block storage for Kubernetes workloads
 #
@@ -48,6 +49,23 @@
   when:
     - ansible_facts.os_family == 'Suse'
 
+# §doc k8s_storage.rpcbind — rpcbind switched off again
+# The NFS client packages pull in rpcbind, the RPC portmapper, which listens
+# on port 111 on every address. The base role disables it, but these
+# packages install after the base role in the same play and start it again.
+# Longhorn's ReadWriteMany volumes are NFSv4.1, which needs no portmapper, so
+# it is switched off here too.
+- name: Stop and disable rpcbind (NFSv4 needs no portmapper)
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop:
+    - rpcbind.socket
+    - rpcbind.service
+  failed_when: false # not installed on every family
+
+# §doc k8s_storage.iscsid — iscsid for Longhorn's volumes
 # iscsid must be running so Longhorn Engine can attach volumes. Without it,
 # Longhorn creates volumes successfully but they cannot be attached to pods.
 - name: Enable and start iscsid (required for Longhorn iSCSI frontend)
@@ -63,4 +81,4 @@
       - "Install the Longhorn Helm chart after cluster bootstrap:"
       - "  helm repo add longhorn https://charts.longhorn.io"
       - "  helm repo update"
-      - "  helm install longhorn longhorn/longhorn --namespace longhorn-system --create-namespace"
+      - "  helm install longhorn longhorn/longhorn --version {{ longhorn_chart_version }} --namespace longhorn-system --create-namespace"

@@ -1,0 +1,138 @@
+---
+# =============================================================================
+# molecule/backup/verify.yml — backups that restore, and alerts that fire
+# =============================================================================
+
+- name: Verify — backup, restore, check, retention and alerts
+  hosts: all
+  become: true
+  vars:
+    restic: >-
+      env RESTIC_REPOSITORY=/srv/restic-repo RESTIC_PASSWORD_FILE=/etc/restic/password restic
+    volume: >-
+      {{ '/var/lib/podman-accounts/ct-webtest/.local/share/containers/storage/volumes/db/_data'
+         if inventory_hostname == 'backup-debian13' else '/var/lib/docker/volumes/db/_data' }}
+  tasks:
+    - name: Read the backup timers
+      ansible.builtin.command: systemctl is-enabled restic-backup.timer restic-prune.timer restic-check.timer restic-stale-check.timer
+      register: timers
+      changed_when: false
+
+    - name: Assert the four timers are enabled
+      ansible.builtin.assert:
+        that: timers.stdout_lines == ['enabled', 'enabled', 'enabled', 'enabled']
+        fail_msg: "{{ timers.stdout_lines }}"
+
+    - name: Assert the credentials are root-only
+      ansible.builtin.command: stat -c '%a %U' /etc/restic /etc/restic/env /etc/restic/password
+      register: creds
+      changed_when: false
+      failed_when: creds.stdout_lines != ['700 root', '600 root', '600 root']
+
+    - name: Run three backups
+      ansible.builtin.shell: |
+        set -eu
+        for i in 1 2 3; do systemctl start restic-backup.service; sleep 1; done
+        systemctl is-failed restic-backup.service || true
+      register: backups
+      changed_when: true
+
+    - name: List the snapshots and what the latest holds
+      ansible.builtin.shell: |
+        set -eu
+        {{ restic }} snapshots --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'
+        {{ restic }} ls latest --json | python3 -c 'import json,sys
+        paths=[json.loads(l).get("path","") for l in sys.stdin if l.strip()]
+        for want in ("{{ volume }}/table.dat", "/opt/docker-projects/webtest/compose.yml", "/etc/hostname"):
+            print(want in paths)'
+      register: snaps
+      changed_when: false
+
+    - name: Assert three snapshots holding the volume, the project and /etc
+      ansible.builtin.assert:
+        that: snaps.stdout_lines == ['3', 'True', 'True', 'True']
+        fail_msg: "{{ backups.stdout_lines }} / {{ snaps.stdout_lines }}"
+
+    - name: Restore the volume and compare it with the original
+      ansible.builtin.shell: |
+        set -eu
+        rm -rf /tmp/restore
+        {{ restic }} restore latest --target /tmp/restore --include '{{ volume }}' >/dev/null
+        cmp "{{ volume }}/table.dat" "/tmp/restore{{ volume }}/table.dat" && echo identical
+      register: restored
+      changed_when: false
+
+    - name: Assert the restored volume is identical
+      ansible.builtin.assert:
+        that: restored.stdout == 'identical'
+
+    - name: Check the repository and apply the retention policy
+      ansible.builtin.shell: |
+        set -eu
+        systemctl start restic-check.service
+        systemctl start restic-prune.service
+        {{ restic }} snapshots --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'
+      register: pruned
+      changed_when: true
+
+    - name: Assert the check passed and only backup_keep_last (2) snapshots remain
+      ansible.builtin.assert:
+        that: pruned.stdout_lines[-1] == '2'
+        fail_msg: "{{ pruned.stdout_lines }}"
+
+    # A wrong password makes the backup fail; its OnFailure unit raises the
+    # alert with host-alert (logged on local3).
+    - name: Make a backup fail, then let a stale backup alert
+      ansible.builtin.shell: |
+        set -u
+        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        cp -p /etc/restic/password /root/password.keep
+        echo wrong > /etc/restic/password
+        systemctl start restic-backup.service; echo "backup rc=$?"
+        cp -p /root/password.keep /etc/restic/password
+        touch -d '3 days ago' /var/lib/restic/last-success
+        systemctl start restic-stale-check.service
+        sleep 2
+        journalctl -t restic-alert SYSLOG_FACILITY=19 --since "$t" --no-pager -o cat | grep '^ALERT id='
+      register: alerts
+      changed_when: true
+
+    - name: Assert the failure and the stale backup were both alerted
+      ansible.builtin.assert:
+        that:
+          - "'backup rc=0' not in alerts.stdout"
+          - alerts.stdout_lines | select('match', '^ALERT id=') | list | length == 2
+          - alerts.stdout is search('restic-backup')
+        fail_msg: "{{ alerts.stdout_lines }}"
+
+# Turning backups off removes the timers and credentials, never the
+# repository: the snapshots are still there, readable with the vault password.
+- name: Verify — backup_enabled false stops and removes the backups
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  tasks:
+    - name: Run the backup role with backup_enabled false
+      ansible.builtin.include_role:
+        name: backup
+      vars:
+        backup_enabled: false
+
+    - name: Read what is left
+      ansible.builtin.shell: |
+        systemctl list-unit-files 'restic-*' --no-legend | wc -l
+        test -e /etc/restic && echo "credentials kept" || echo "credentials removed"
+        echo "molecule-restic-password-0123" > /root/pw
+        RESTIC_REPOSITORY=/srv/restic-repo RESTIC_PASSWORD_FILE=/root/pw restic snapshots --json |
+          python3 -c 'import json,sys; print(len(json.load(sys.stdin)), "snapshots kept")'
+        rm -f /root/pw
+      register: removed
+      changed_when: false
+
+    - name: Assert the units and credentials are gone and the snapshots kept
+      ansible.builtin.assert:
+        that: removed.stdout_lines == ['0', 'credentials removed', '2 snapshots kept']
+        fail_msg: "{{ removed.stdout_lines }}"

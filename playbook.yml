@@ -1310,13 +1310,13 @@
       tags: [gui]
 
     # -------------------------------------------------------------------------
-    # 21. Restic encrypted backups — backs up project files, /etc, and /var/log
-    #    on a scheduled basis. Skipped when
-    #    backup_enabled: false (default). See roles/backup/README.md .
+    # 21. Restic encrypted backups — backs up project files, container
+    #    volumes, /etc and /var/log on a schedule. Always runs: with
+    #    backup_enabled: false (default) it removes its timers and credentials
+    #    (never the repository). See roles/backup/README.md .
     # -------------------------------------------------------------------------
     - role: backup
       tags: [backup]
-      when: backup_enabled | bool
 
     # -------------------------------------------------------------------------
     # 22. BunkerWeb WAF — NGINX-based Web Application Firewall with OWASP CRS,

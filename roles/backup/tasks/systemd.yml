@@ -20,6 +20,7 @@
 #   systemctl list-timers 'restic-*'
 # =============================================================================
 
+# §doc backup.timers — Backup, prune and check on timers
 - name: Deploy restic-backup service unit
   ansible.builtin.template:
     src: restic-backup.service.j2
@@ -85,6 +86,7 @@
     group: root
     mode: "0700"
 
+# §doc backup.alerts — Failed and overdue backups alerted
 - name: Deploy the backup alert script
   ansible.builtin.template:
     src: restic-alert.sh.j2

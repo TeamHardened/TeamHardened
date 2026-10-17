@@ -257,6 +257,7 @@ docker_projects: []
 # see advanced.yml .
 # -----------------------------------------------------------------------------
 
+# §doc backup.enable-setting — Backups on or off, the repository, the sources
 # -----------------------------------------------------------------------------
 # Encrypted backups (Restic)
 #
@@ -288,9 +289,10 @@ backup_restic_repo: ""
   #
   # SFTP — any SSH server; no proprietary account required:
   #   "sftp:backupuser@backup-host.example.com:/backups/{{ inventory_hostname }}"
-  #   Uses SSH key authentication. Ensure the ansible service account's SSH key
-  #   is in backupuser's authorized_keys on the backup host. No vault variables
-  #   needed when using key-based auth.
+  #   Uses SSH key authentication. The backup runs as ROOT, so root's key
+  #   (/root/.ssh/id_ed25519 on this host) must be in backupuser's
+  #   authorized_keys on the backup host, and the backup host must be in
+  #   root's known_hosts. No vault variables needed with key-based auth.
   #
   # Local path — disk attached to this host (no off-site protection):
   #   "/var/backups/restic"

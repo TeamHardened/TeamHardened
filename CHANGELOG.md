@@ -4,6 +4,13 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-10-17
+
+- ⚠️ **Backups include the container volumes.** The default sources were the project directory, `/etc` and `/var/log`, so a project's data in a Docker named volume or a Podman project's volume (databases above all) was never backed up. With `backup_include_container_volumes` (true) the backup now adds `/var/lib/docker/volumes`, or each Podman project account's volumes, on Compose hosts. The next backup is larger; check the repository's space. A database copied while it runs may still not restore cleanly: see `backup_stop_compose`, or have it dump itself.
+- **Turning backups off stops them.** The role was skipped with `backup_enabled: false`, so the timers kept backing up and `/etc/restic` kept the repository password and cloud credentials. It now always runs and, when backups are off, removes the timers, scripts, state and `/etc/restic`; the repository and its snapshots are never touched.
+- **rpcbind stays off on Longhorn nodes** (`k8s_storage`). The NFS client packages started it again after the base role had disabled it, listening on port 111; NFSv4 needs no portmapper. The Longhorn install command the role prints pins the chart (`longhorn_chart_version`, 1.13.0).
+- **For contributors:** a new Molecule scenario, `backup`, backs up a Podman-style and a Docker-style volume, restores and compares it, prunes, raises the failure and overdue alerts, and turns backups off.
+
 ## 2026-10-16
 
 - ⚠️ **xrdp has its own certificate, and no longer runs as root** (Debian, Ubuntu, openSUSE). Debian's and Ubuntu's packages link xrdp's certificate to the system's shared "snakeoil" one, which the role took for its own: xrdp served the snakeoil certificate, and the role re-grouped the snakeoil key to `xrdp`. The links are replaced by xrdp's own key and certificate (RSA 4096, two years) and the snakeoil key gets its group `ssl-cert` back. **RDP clients see a new certificate**: check its fingerprint (`openssl x509 -in /etc/xrdp/cert.pem -noout -fingerprint -sha256`) before accepting it. xrdp, which parses every connection, ran as root; it now runs as the `xrdp` account with no capabilities in a systemd sandbox (xrdp-sesman stays root to start sessions). The AppArmor step, which warned on every run about profiles the packages do not ship, is gone.
