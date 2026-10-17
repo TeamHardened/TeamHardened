@@ -125,44 +125,18 @@ ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role_name> --ask-va
 
 ## Architecture
 
-`playbook.yml` runs the roles below top to bottom on every host. The first four are tagged `bootstrap`: they are safe on a fresh server still listening on port 22, and they put admin accounts, key + TOTP SSH and the default-deny firewall in place before anything else runs. Roles marked `*` are off by default (a feature flag in `group_vars/all/features.yml` or `advanced.yml`); the remote-access roles still run when off, to remove themselves from a host that had them.
+`playbook.yml` runs the roles below top to bottom on every host. The first four are tagged `bootstrap`: they are safe on a fresh server still listening on port 22, and they put admin accounts, key + TOTP SSH and the default-deny firewall in place before anything else runs. Roles marked `*` are off by default (a feature flag in `group_vars/all/features.yml` or `advanced.yml`). Most of them still run when off (the remote-access roles, webhook, gui, backup and the monitoring roles), to remove themselves from a host that had them.
 
-```mermaid
-flowchart TD
-    PRE["pre_tasks (tag: always)<br/>check distribution and settings,<br/>derive alert_email"] --> BOOT
-    subgraph BOOT["bootstrap: safe first run"]
-        direction LR
-        B1[base] --> B2[users] --> B3[ssh] --> B4[firewall]
-    end
-    BOOT --> ACCESS
-    subgraph ACCESS["remote access"]
-        direction LR
-        A1["knockd *"] --> A2["tailscale *"] --> A3["cloudflared *"] --> A4["wireguard *"]
-    end
-    ACCESS --> CORE
-    subgraph CORE["audit, logs, containers"]
-        direction LR
-        C1[auditd] --> C2[logging] --> C3[docker] --> C4["k8s_storage *"]
-    end
-    CORE --> DETECT
-    subgraph DETECT["alerting and detection"]
-        direction LR
-        D1[mail_relay] --> D2["webhook *"] --> D3["crowdsec *"] --> D4[ids] --> D5["falco *"] --> D6["wazuh_agent *"] --> D7[security_scanning]
-    end
-    DETECT --> EXTRA
-    subgraph EXTRA["optional services"]
-        direction LR
-        E1["gui *"] --> E2["backup *"] --> E3["bunkerweb *"] --> E4["monitoring_exporter *"] --> E5["monitoring_server *"] --> E6["sbom_scan *"]
-    end
-    EXTRA --> POST["post_tasks<br/>prune stale firewall rules,<br/>check logrotate, print summary"]
-```
+![The order playbook.yml runs its roles](docs/diagrams/playbook-order.svg)
+
+Seven stages run top to bottom. The `pre_tasks` check the distribution and your settings, ask for any placeholder still unset and derive values such as `alert_email`; they are tagged `always`, so they also run before a single role chosen with `--tags`. Bootstrap secures logins and the firewall. Remote access comes next, so a VPN or knock is in place before services start. Then the audit trail, logging and the container runtime (Docker or Podman, as `container_runtime` chooses), then alerting and detection, which watch what came before, and finally the optional services. The `post_tasks` remove firewall rules no role claimed on this run, check the logrotate configuration and print a summary.
 
 | Directory | Purpose |
 |---|---|
 | roles/ | Playbook roles (in order run) — [base](#kernel--system-hardening), [users](#user-and-account-management), [ssh](#ssh-hardening), [firewall](#firewall), [knockd](#vpn-and-private-access), [tailscale](#vpn-and-private-access), [cloudflared](#vpn-and-private-access), [wireguard](#vpn-and-private-access), [auditd](#audit-logging), [logging](#logging-and-alerting), [docker](#container-and-deployed-service-security), [k8s_storage](#kubernetes-storage), [mail_relay](#logging-and-alerting), [webhook](#logging-and-alerting), [crowdsec](#intrusion-detection), [ids](#intrusion-detection), [falco](#runtime-security), [wazuh_agent](#host-intrusion-detection-and-siem-agent), [security_scanning](#file-integrity-and-malware-detection), [gui](#remote-graphical-access), [backup](#backups), [bunkerweb](#web-application-firewall), [monitoring_exporter](#host-monitoring), [monitoring_server](#host-monitoring), [sbom_scan](#container-and-deployed-service-security) |
 | [packer/](packer/README.md) | Golden image builds — pre-baked bootstrap hardening for Linode, Hetzner, Proxmox, vSphere, VirtualBox, and Hyper-V |
 | [ci/](ci/README.md) | CI pipeline helpers — conflict checker, pip requirements, lint configuration |
-| [molecule/](molecule/README.md) | Molecule test scenarios for the ssh, firewall, mail_relay, ids, docker, gui, webhook, monitoring_exporter and monitoring_server roles (Debian 13, Ubuntu 26.04, Rocky Linux 10, depending on the scenario) |
+| [molecule/](molecule/README.md) | Molecule test scenarios, one or more per role that can be tested in containers (ssh, firewall, knockd, tailscale, wireguard, mail_relay, webhook, ids, docker, podman, wazuh_agent, security_scanning, gui, backup, bunkerweb, monitoring_exporter, monitoring_server), on Debian 13, Ubuntu 26.04 or Rocky Linux 10 depending on the scenario |
 | [sbom/](sbom/README.md) | SBOM (Software Bill of Materials) and VEX (Vulnerability Exploitability eXchange) for CVE scan false-positive suppression |
 
 Companion service guides (Docker Compose stacks for management services referenced in `features.yml`):
@@ -313,23 +287,9 @@ If you are new to server administration or security, this section introduces the
 >
 > The same layers in the order a connection meets them (`*` = off by default):
 >
-> ```mermaid
-> flowchart TD
->     A["New connection to the SSH port"] --> B{"Source IP banned?<br/>fail2ban, CrowdSec *"}
->     B -- yes --> X1["Blocked ahead of UFW's rules"]
->     B -- no --> C{"Port knocking on? *"}
->     C -- no --> D{"UFW limit rule:<br/>too many new connections?"}
->     C -- yes --> K{"knockd: has this IP<br/>sent the knock?"}
->     K -- no --> X2["Dropped by UFW<br/>(port looks closed)"]
->     K -- "yes: per-IP UFW allow" --> E
->     D -- yes --> X3["Dropped by UFW"]
->     D -- no --> E{"sshd: MaxStartups ok and<br/>user in AllowGroups?"}
->     E -- no --> X4["Refused by sshd"]
->     E -- yes --> F{"Key + TOTP code valid<br/>within MaxAuthTries 3?"}
->     F -- no --> X5["Disconnected, failure logged"]
->     X5 -. "auth log feeds the next ban" .-> B
->     F -- yes --> G["Session opens; auditd records<br/>every command with the admin's audit UID"]
-> ```
+> ![The layers an SSH connection meets](docs/diagrams/ssh-layers.svg)
+>
+> A banned address is dropped before any other rule. With port knocking on, the port looks closed to an address that has not knocked; one that has gets its own allow rule, ahead of the rate limit. sshd then refuses too many unauthenticated connections and users outside the admin group, and a login needs both the key and the TOTP code within three tries. Each failure is logged, and fail2ban and CrowdSec read that log to ban the next attempt from the same address (the dashed arrow). A session that gets through every layer is still recorded by auditd.
 >
 > If any one of these layers fails (say, a bug in the TOTP implementation) the remaining seven still stand — redundancy is the point. The same principle runs through the whole system: [audit rule immutability](roles/auditd/README.md#audit-rule-immutability--e-2) preserves logs if an attacker gains root, [remote syslog](roles/logging/README.md#remote-syslog-over-tls) preserves them if the host is wiped, and [core dumps are disabled at three independent layers](roles/base/README.md#core-dumps-disabled-three-layers) because any single layer can be bypassed.
 

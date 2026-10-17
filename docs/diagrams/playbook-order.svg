@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 636" width="800" role="img" aria-labelledby="title desc">
+  <title id="title">The order playbook.yml runs its roles</title>
+  <desc id="desc">Seven stages run top to bottom on every host. pre_tasks, tagged always: check the distribution and settings, ask for placeholders, derive alert_email. Bootstrap, tagged bootstrap and safe on a fresh server: base, users, ssh, firewall. Remote access: knockd, tailscale, cloudflared, wireguard, all off by default. Audit, logs, containers: auditd, logging, docker or podman as container_runtime chooses, and k8s_storage, off by default. Alerting and detection: mail_relay, webhook (off by default), crowdsec (off by default), ids, falco (off by default), wazuh_agent (off by default), security_scanning. Optional services, all off by default: gui, backup, bunkerweb, monitoring_exporter, monitoring_server, sbom_scan. post_tasks: prune stale firewall rules, check logrotate, print a summary.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="799" height="635" rx="12"/>
+  <!-- Stage 1: pre_tasks -->
+  <rect class="neutral" x="24" y="24" width="752" height="60" rx="8"/>
+  <text class="ink title" x="40" y="48">pre_tasks</text>
+  <text class="muted small" x="760" y="48" text-anchor="end">tag: always</text>
+  <text class="ink" x="40" y="70" font-size="13">check the distribution and settings, ask for placeholders, derive alert_email</text>
+  <path class="line" d="M400 84V104" marker-end="url(#arrow)"/>
+  <!-- Stage 2: Bootstrap: safe first run -->
+  <rect class="control" x="24" y="108" width="752" height="60" rx="8"/>
+  <text class="t-control title" x="40" y="132">Bootstrap: safe first run</text>
+  <text class="muted small" x="760" y="132" text-anchor="end">tag: bootstrap</text>
+  <text class="ink" x="40" y="154" font-size="13">base · users · ssh · firewall</text>
+  <path class="line" d="M400 168V188" marker-end="url(#arrow)"/>
+  <!-- Stage 3: Remote access -->
+  <rect class="control" x="24" y="192" width="752" height="60" rx="8"/>
+  <text class="t-control title" x="40" y="216">Remote access</text>
+  <text class="ink" x="40" y="238" font-size="13">knockd * · tailscale * · cloudflared * · wireguard *</text>
+  <path class="line" d="M400 252V272" marker-end="url(#arrow)"/>
+  <!-- Stage 4: Audit, logs, containers -->
+  <rect class="protected" x="24" y="276" width="752" height="60" rx="8"/>
+  <text class="t-protected title" x="40" y="300">Audit, logs, containers</text>
+  <text class="ink" x="40" y="322" font-size="13">auditd · logging · docker or podman (container_runtime) · k8s_storage *</text>
+  <path class="line" d="M400 336V356" marker-end="url(#arrow)"/>
+  <!-- Stage 5: Alerting and detection -->
+  <rect class="detection" x="24" y="360" width="752" height="60" rx="8"/>
+  <text class="t-detection title" x="40" y="384">Alerting and detection</text>
+  <text class="ink" x="40" y="406" font-size="13">mail_relay · webhook * · crowdsec * · ids · falco * · wazuh_agent * · security_scanning</text>
+  <path class="line" d="M400 420V440" marker-end="url(#arrow)"/>
+  <!-- Stage 6: Optional services -->
+  <rect class="neutral" x="24" y="444" width="752" height="60" rx="8"/>
+  <text class="ink title" x="40" y="468">Optional services</text>
+  <text class="ink" x="40" y="490" font-size="13">gui * · backup * · bunkerweb * · monitoring_exporter * · monitoring_server * · sbom_scan *</text>
+  <path class="line" d="M400 504V524" marker-end="url(#arrow)"/>
+  <!-- Stage 7: post_tasks -->
+  <rect class="neutral" x="24" y="528" width="752" height="60" rx="8"/>
+  <text class="ink title" x="40" y="552">post_tasks</text>
+  <text class="ink" x="40" y="574" font-size="13">prune stale firewall rules, check logrotate, print a summary</text>
+  <!-- Key -->
+  <text class="muted small" x="24" y="620" text-anchor="start">* off by default: a feature flag in features.yml or advanced.yml</text>
+</svg>

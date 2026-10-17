@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 548" width="800" role="img" aria-labelledby="title desc">
+  <title id="title">The layers an SSH connection meets</title>
+  <desc id="desc">A new connection to the SSH port meets five checks in order; failing one stops it there. One, the ban list: an address banned by fail2ban or CrowdSec (off by default) is blocked ahead of UFW’s rules. Two, port knocking (off by default): without the knock the connection is dropped and the port looks closed. Three, the UFW limit rule: too many new connections are dropped; an address that sent a valid knock has its own allow rule and skips it. Four, sshd: MaxStartups and AllowGroups, or it refuses the connection. Five, a valid key and TOTP code within MaxAuthTries 3, or it disconnects and logs the failure. A dashed arrow shows that logged failures feed the next ban. Through every layer, the session opens and auditd records every command with the admin’s audit UID.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="799" height="547" rx="12"/>
+  <!-- The connection -->
+  <rect class="untrusted" x="24" y="24" width="440" height="40" rx="8"/>
+  <text class="t-untrusted title" x="40" y="49">New connection to the SSH port</text>
+  <path class="line" d="M244 64V84" marker-end="url(#arrow)"/>
+  <!-- Layer 1: Ban list -->
+  <rect class="control" x="24" y="88" width="440" height="56" rx="8"/>
+  <text class="t-control title" x="40" y="112">Ban list</text>
+  <text class="muted small" x="40" y="132">fail2ban, CrowdSec *: is this address banned?</text>
+  <rect class="untrusted" x="520" y="96" width="256" height="40" rx="8"/>
+  <text class="t-untrusted title" x="536" y="121">Blocked ahead of UFW’s rules</text>
+  <path class="line" d="M464 116H516" marker-end="url(#arrow)"/>
+  <path class="line" d="M244 144V160" marker-end="url(#arrow)"/>
+  <!-- Layer 2: Port knocking * -->
+  <rect class="control" x="24" y="164" width="440" height="56" rx="8"/>
+  <text class="t-control title" x="40" y="188">Port knocking *</text>
+  <text class="muted small" x="40" y="208">has this address sent the knock?</text>
+  <rect class="untrusted" x="520" y="172" width="256" height="40" rx="8"/>
+  <text class="t-untrusted title" x="536" y="197">Dropped: the port looks closed</text>
+  <path class="line" d="M464 192H516" marker-end="url(#arrow)"/>
+  <path class="line" d="M244 220V236" marker-end="url(#arrow)"/>
+  <!-- Layer 3: UFW limit rule -->
+  <rect class="control" x="24" y="240" width="440" height="56" rx="8"/>
+  <text class="t-control title" x="40" y="264">UFW limit rule</text>
+  <text class="muted small" x="40" y="284">too many new connections? (a knock skips it)</text>
+  <rect class="untrusted" x="520" y="248" width="256" height="40" rx="8"/>
+  <text class="t-untrusted title" x="536" y="273">Dropped by UFW</text>
+  <path class="line" d="M464 268H516" marker-end="url(#arrow)"/>
+  <path class="line" d="M244 296V312" marker-end="url(#arrow)"/>
+  <!-- Layer 4: sshd -->
+  <rect class="control" x="24" y="316" width="440" height="56" rx="8"/>
+  <text class="t-control title" x="40" y="340">sshd</text>
+  <text class="muted small" x="40" y="360">MaxStartups, and the user in AllowGroups?</text>
+  <rect class="untrusted" x="520" y="324" width="256" height="40" rx="8"/>
+  <text class="t-untrusted title" x="536" y="349">Refused by sshd</text>
+  <path class="line" d="M464 344H516" marker-end="url(#arrow)"/>
+  <path class="line" d="M244 372V388" marker-end="url(#arrow)"/>
+  <!-- Layer 5: Key + TOTP code -->
+  <rect class="control" x="24" y="392" width="440" height="56" rx="8"/>
+  <text class="t-control title" x="40" y="416">Key + TOTP code</text>
+  <text class="muted small" x="40" y="436">both valid within MaxAuthTries 3?</text>
+  <rect class="untrusted" x="520" y="400" width="256" height="40" rx="8"/>
+  <text class="t-untrusted title" x="536" y="425">Disconnected, failure logged</text>
+  <path class="line" d="M464 420H516" marker-end="url(#arrow)"/>
+  <path class="line" d="M244 448V464" marker-end="url(#arrow)"/>
+  <!-- Through every layer -->
+  <rect class="protected" x="24" y="468" width="440" height="56" rx="8"/>
+  <text class="t-protected title" x="40" y="492">Session opens</text>
+  <text class="muted small" x="40" y="512">auditd records every command with the admin’s audit UID</text>
+  <!-- Failures feed the next ban -->
+  <path class="line-watch" d="M776 420H788V116H780" marker-end="url(#arrow-watch)"/>
+  <text class="muted small" x="776" y="492" text-anchor="end">dashed: the auth log</text>
+  <text class="muted small" x="776" y="508" text-anchor="end">feeds the next ban</text>
+</svg>

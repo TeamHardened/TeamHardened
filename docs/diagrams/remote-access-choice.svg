@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 472" width="800" role="img" aria-labelledby="title desc">
+  <title id="title">Choosing a remote-access role</title>
+  <desc id="desc">Three questions lead to one of four roles. Who needs to connect? If the public, to a website or API published from a container: cloudflared, an outbound tunnel to Cloudflare with no inbound port and the host IP hidden. If only your admins, for SSH and admin tools: is hiding the SSH port from scanners enough? If yes: knockd, which keeps SSH closed until a client sends the secret knock. If no, because you also want private access to admin web UIs or traffic between hosts: is it OK to depend on a coordination server? If yes, Tailscale’s service or self-hosted Headscale: tailscale, which handles NAT and changing IPs with login through an identity provider. If no, everything self-managed: wireguard, a kernel WireGuard mesh that needs static IPs or DDNS.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="799" height="471" rx="12"/>
+  <!-- Question 1 -->
+  <rect class="neutral" x="24" y="24" width="264" height="64" rx="8"/>
+  <text class="ink title" x="40" y="61">Who needs to connect?</text>
+  <!-- Question 2 -->
+  <rect class="neutral" x="24" y="144" width="264" height="64" rx="8"/>
+  <text class="ink title" x="40" y="172">Is hiding the SSH port</text>
+  <text class="ink title" x="40" y="192">from scanners enough?</text>
+  <!-- Question 3 -->
+  <rect class="neutral" x="24" y="264" width="264" height="64" rx="8"/>
+  <text class="ink title" x="40" y="292">OK to depend on a</text>
+  <text class="ink title" x="40" y="312">coordination server?</text>
+  <!-- Answer: cloudflared -->
+  <rect class="control" x="520" y="24" width="256" height="64" rx="8"/>
+  <text class="t-control title" x="536" y="48">cloudflared</text>
+  <text class="muted small" x="536" y="66">outbound tunnel to Cloudflare;</text>
+  <text class="muted small" x="536" y="82">no inbound port, host IP hidden</text>
+  <path class="line" d="M288 56H516" marker-end="url(#arrow)"/>
+  <text class="muted small" x="404" y="34" text-anchor="middle">the public: a website or</text>
+  <text class="muted small" x="404" y="50" text-anchor="middle">an API from a container</text>
+  <!-- Answer: knockd -->
+  <rect class="control" x="520" y="144" width="256" height="64" rx="8"/>
+  <text class="t-control title" x="536" y="168">knockd</text>
+  <text class="muted small" x="536" y="186">SSH stays closed until a</text>
+  <text class="muted small" x="536" y="202">client sends the secret knock</text>
+  <path class="line" d="M288 176H516" marker-end="url(#arrow)"/>
+  <text class="muted small" x="404" y="170" text-anchor="middle">yes</text>
+  <!-- Answer: tailscale -->
+  <rect class="control" x="520" y="264" width="256" height="64" rx="8"/>
+  <text class="t-control title" x="536" y="288">tailscale</text>
+  <text class="muted small" x="536" y="306">handles NAT and changing IPs;</text>
+  <text class="muted small" x="536" y="322">login through an identity provider</text>
+  <path class="line" d="M288 296H516" marker-end="url(#arrow)"/>
+  <text class="muted small" x="404" y="274" text-anchor="middle">yes: Tailscale’s service,</text>
+  <text class="muted small" x="404" y="290" text-anchor="middle">or self-hosted Headscale</text>
+  <!-- Answer: wireguard -->
+  <rect class="control" x="520" y="384" width="256" height="64" rx="8"/>
+  <text class="t-control title" x="536" y="408">wireguard</text>
+  <text class="muted small" x="536" y="426">kernel WireGuard mesh;</text>
+  <text class="muted small" x="536" y="442">needs static IPs or DDNS</text>
+  <!-- Down: the other answers -->
+  <path class="line" d="M156 88V140" marker-end="url(#arrow)"/>
+  <text class="muted small" x="168" y="112" text-anchor="start">only your admins: SSH and admin tools</text>
+  <path class="line" d="M156 208V260" marker-end="url(#arrow)"/>
+  <text class="muted small" x="168" y="226" text-anchor="start">no: also private access to admin web UIs,</text>
+  <text class="muted small" x="168" y="242" text-anchor="start">or traffic between hosts</text>
+  <path class="line" d="M156 328V416H516" marker-end="url(#arrow)"/>
+  <text class="muted small" x="168" y="368" text-anchor="start">no: everything self-managed</text>
+</svg>

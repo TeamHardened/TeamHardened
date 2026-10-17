@@ -2,16 +2,9 @@
 
 Four optional roles change how people reach this host. They solve different problems, so the right choice depends on **who** needs to connect and **to what**. All four are off by default; with none of them, admins connect to the public SSH port (key + TOTP, rate-limited by UFW) and everything else stays closed.
 
-```mermaid
-flowchart TD
-    Q1{"Who needs to connect?"}
-    Q1 -->|"The public: a website or API<br/>published from a container"| CF["cloudflared<br/>outbound tunnel to Cloudflare;<br/>no inbound port, host IP hidden"]
-    Q1 -->|"Only your admins:<br/>SSH and admin tools"| Q2{"Is hiding the SSH port<br/>from scanners enough?"}
-    Q2 -->|yes| KN["knockd<br/>SSH port stays closed until<br/>a client sends the secret knock"]
-    Q2 -->|"no: also private access to admin<br/>web UIs, or traffic between hosts"| Q3{"OK to depend on a<br/>coordination server?"}
-    Q3 -->|"yes: Tailscale's service,<br/>or self-hosted Headscale"| TS["tailscale<br/>handles NAT and changing IPs;<br/>login through an identity provider"]
-    Q3 -->|"no: everything self-managed"| WG["wireguard<br/>kernel WireGuard mesh;<br/>needs static IPs or DDNS"]
-```
+![Choosing a remote-access role](diagrams/remote-access-choice.svg)
+
+Start with who connects. A public website or API needs cloudflared, which publishes it through an outbound tunnel, so no port opens and the host's address stays hidden. If only admins connect, and hiding SSH from scanners is all you need, knockd keeps the port closed until a client sends the secret knock. If admins also need private access to web dashboards, or hosts must talk to each other privately, you need a VPN: tailscale if a coordination server (Tailscale's own or a self-hosted Headscale) is acceptable, wireguard if everything must be self-managed.
 
 | Role | Solves | Leaves the public SSH port open? | Depends on | Trade-off |
 |---|---|---|---|---|
