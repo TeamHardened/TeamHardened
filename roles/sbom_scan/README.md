@@ -6,7 +6,7 @@
 
 A weekly scan lists every software package on the server and in its running containers, and reports the ones with a published vulnerability, so you learn about a known hole before an attacker uses it.
 
-**Assumes:** [patching](../../README.md#patching-and-updates). **Builds on:** the [base](../base/README.md) role (Trivy's updates, and `host-alert` for the findings) and the runtime roles ([podman](../podman/README.md), [docker](../docker/README.md)) whose containers it reads. Off by default (`sbom_scan_enabled`).
+**Assumes:** [patching](../../README.md#patching-and-updates). **Builds on:** the [base](../base/README.md) role (Trivy's updates, and `host-alert` for the findings) and the runtime roles ([podman](../projects/README.md), [docker](../docker/README.md)) whose containers it reads. Off by default (`sbom_scan_enabled`).
 
 ## Concepts
 

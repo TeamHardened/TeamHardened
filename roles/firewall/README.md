@@ -123,7 +123,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 
 > **Limits what external destinations containers can reach.**
 >
-> On Podman hosts every project account has its own outbound rules, always on, whatever `egress_filtering_enabled` says (see the [podman role](../podman/README.md#firewall)). On Docker hosts it works as follows. Docker containers run with outbound network access by default, and their traffic crosses `FORWARD`, so UFW's outbound policy (OUTPUT) does not apply to them. With `egress_filtering_enabled: true`, the `egress_ports` of every `projects[]` entry (plus `process: docker_user` entries) form an allow-list in the docker role's block in `/etc/ufw/after.rules`: new container connections to anything else are logged and dropped, and UFW restores the list at every boot. A web application container that only needs to reach an SMTP relay should not be able to connect to arbitrary internet addresses. Details: [Container egress](../docker/README.md#container-egress-mode-a--mode-b).
+> On Podman hosts every project account has its own outbound rules, always on, whatever `egress_filtering_enabled` says (see the [podman role](../projects/README.md#firewall)). On Docker hosts it works as follows. Docker containers run with outbound network access by default, and their traffic crosses `FORWARD`, so UFW's outbound policy (OUTPUT) does not apply to them. With `egress_filtering_enabled: true`, the `egress_ports` of every `projects[]` entry (plus `process: docker_user` entries) form an allow-list in the docker role's block in `/etc/ufw/after.rules`: new container connections to anything else are logged and dropped, and UFW restores the list at every boot. A web application container that only needs to reach an SMTP relay should not be able to connect to arbitrary internet addresses. Details: [Container egress](../docker/README.md#container-egress-mode-a--mode-b).
 
 </details>
 
@@ -147,7 +147,7 @@ How a container's published port meets the firewall depends on the runtime:
 <details>
 <summary><strong>Podman</strong> (default) — an ordinary socket on the INPUT path</summary>
 
-A rootless project publishes a port as an ordinary socket of its own account, so it meets the firewall on the INPUT path like any service on the server: it is reachable only if the project lists it in `public_ports` or `peer_ports`. A public port below 1024 (80, 443) is redirected to port + 8000, because unprivileged accounts cannot listen below 1024. Outgoing connections are limited per project account, always. These rules live in UFW's `before.rules`, written through [the per-account rules task](tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"); the [podman role](../podman/README.md#firewall) explains them.
+A rootless project publishes a port as an ordinary socket of its own account, so it meets the firewall on the INPUT path like any service on the server: it is reachable only if the project lists it in `public_ports` or `peer_ports`. A public port below 1024 (80, 443) is redirected to port + 8000, because unprivileged accounts cannot listen below 1024. Outgoing connections are limited per project account, always. These rules live in UFW's `before.rules`, written through [the per-account rules task](tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"); the [podman role](../projects/README.md#firewall) explains them.
 
 </details>
 
@@ -245,4 +245,4 @@ This role is tagged `bootstrap` and runs fourth, after `base`, `users` and `ssh`
 
 - [UFW manual 🡽](https://manpages.ubuntu.com/manpages/noble/man8/ufw.8.html): rule syntax, `limit`, route rules.
 - [docs/remote-access.md](../../docs/remote-access.md): port knocking, VPNs and tunnels in front of the firewall.
-- The [docker](../docker/README.md#container-traffic-and-ufw) and [podman](../podman/README.md#firewall) roles: how each runtime's containers meet the firewall.
+- The [docker](../docker/README.md#container-traffic-and-ufw) and [podman](../projects/README.md#firewall) roles: how each runtime's containers meet the firewall.

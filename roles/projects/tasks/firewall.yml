@@ -1,5 +1,5 @@
 ---
-# §doc podman.firewall — The firewall data
+# §doc projects.firewall — The firewall data
 # =============================================================================
 # podman role — UFW: per-account egress and the low-port redirect
 #
@@ -11,10 +11,10 @@
 
 - name: Build the firewall data for each account
   ansible.builtin.set_fact:
-    podman_fw_accounts: >-
+    projects_fw_accounts: >-
       {%- set out = [] -%}
-      {%- for a in podman_accounts -%}
-        {%- set p = podman_projects | selectattr('name', 'equalto', a.project) | first | default({}) -%}
+      {%- for a in projects_accounts -%}
+        {%- set p = projects_running | selectattr('name', 'equalto', a.project) | first | default({}) -%}
         {%- set eg = [] -%}
         {%- for e in (p.egress_ports | default([]) if a.kind == 'project' else []) -%}
           {%- set _ = eg.append({'port': e.port | string, 'proto': e.proto | default('tcp') | string | lower,
@@ -27,20 +27,20 @@
                                 'egress': eg}) -%}
       {%- endfor -%}
       {{ out }}
-    podman_fw_redirects: >-
+    projects_fw_redirects: >-
       {%- set out = [] -%}
-      {%- for p in podman_projects -%}
+      {%- for p in projects_running -%}
         {%- for pp in p.public_ports if pp.port | int < 1024 -%}
           {%- set _ = out.append({'port': pp.port | int, 'proto': pp.proto | default('tcp'),
-                                  'target': pp.port | int + podman_low_port_offset | int}) -%}
+                                  'target': pp.port | int + projects_low_port_offset | int}) -%}
         {%- endfor -%}
       {%- endfor -%}
       {{ out | unique }}
     # Each WAF upstream on loopback: only the WAF's account, the project's
     # own account (its health checks) and root may connect.
-    podman_fw_guards: >-
+    projects_fw_guards: >-
       {%- set out = [] -%}
-      {%- for p in podman_projects -%}
+      {%- for p in projects_running -%}
         {%- for u in p.waf_upstreams | default([]) -%}
           {%- set _ = out.append({'port': u.upstream_port | int,
                                   'allowed_uids': [ansible_facts.getent_passwd[p.account][1],
@@ -62,7 +62,7 @@
       upstream guards. Rootless Podman writes no firewall rules itself: a
       published port is an ordinary socket owned by the project account's
       pasta/rootlessport process, so UFW's normal INPUT rules govern it.
-    firewall_owner_rules_redirects: "{{ podman_fw_redirects }}"
-    firewall_owner_rules_guards: "{{ podman_fw_guards }}"
-    firewall_owner_rules_accounts: "{{ podman_fw_accounts }}"
-    firewall_owner_rules_stage_dir: "{{ podman_config_dir }}/ufw"
+    firewall_owner_rules_redirects: "{{ projects_fw_redirects }}"
+    firewall_owner_rules_guards: "{{ projects_fw_guards }}"
+    firewall_owner_rules_accounts: "{{ projects_fw_accounts }}"
+    firewall_owner_rules_stage_dir: "{{ projects_config_dir }}/ufw"

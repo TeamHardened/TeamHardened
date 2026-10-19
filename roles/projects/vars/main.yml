@@ -13,7 +13,7 @@
 #            `systemctl --user` uses; RHEL and SUSE ship it by default.
 #   acl    — setfacl, used to grant each project account read access to its
 #            own project directory only.
-podman_packages:
+projects_packages:
   Debian: [podman, passt, uidmap, acl, git, dbus-user-session]
   RedHat: [podman, passt, shadow-utils, acl, git]
   Suse: [podman, passt, shadow, acl, git]
@@ -28,31 +28,31 @@ podman_packages:
 #   Leap 16      — packaged, but it hard-requires the docker engine.
 # So Rocky and Leap get the upstream release binary, checked against its
 # published SHA-256 before it is installed.
-podman_compose_package:
+projects_compose_package:
   Debian: docker-compose
   Ubuntu: docker-compose-v2
-podman_compose_bin_path:
+projects_compose_bin_path:
   Debian: /usr/bin/docker-compose
   Ubuntu: /usr/libexec/docker/cli-plugins/docker-compose # installed as a CLI plugin only
   RedHat: /usr/local/bin/docker-compose
   Suse: /usr/local/bin/docker-compose
-podman_compose_release: v2.40.3
-podman_compose_sha256:
+projects_compose_release: v2.40.3
+projects_compose_sha256:
   x86_64: dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372
   aarch64: d26373b19e89160546d15407516cc59f453030d9bc5b43ba7faf16f7b4980137
 
-# Fixed paths (podman-project.py reads them from projects.json)
-podman_config_dir: /etc/podman-host
-podman_images_dir: /var/lib/container-images
-podman_auth_dir: /etc/podman-host/registry-auth
-podman_helper: /usr/local/sbin/podman-project
-podman_log_file: /var/log/podman-updates.log
+# Fixed paths (projectctl.py reads them from projects.json)
+projects_config_dir: /etc/projects
+projects_images_dir: /var/lib/container-images
+projects_auth_dir: /etc/projects/registry-auth
+projects_helper: /usr/local/sbin/projectctl
+projects_log_file: /var/log/project-updates.log
 
 # Shared accounts
-podman_pull_account: ct-pull
-podman_images_group: ct-images
-podman_subid_count: 65536 # IDs per account: a container can use UIDs 0–65535
+projects_pull_account: ct-pull
+projects_images_group: ct-images
+projects_subid_count: 65536 # IDs per account: a container can use UIDs 0–65535
 
 # Marker in the GECOS field of every account this role creates. Removal
 # (remove.yml) only ever touches accounts carrying it.
-podman_account_marker: "podman-host managed account"
+projects_account_marker: "projects managed account"

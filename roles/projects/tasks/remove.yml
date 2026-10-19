@@ -1,5 +1,5 @@
 ---
-# §doc podman.remove — Removing a project
+# §doc projects.remove — Removing a project
 # =============================================================================
 # podman role — remove projects that are no longer in projects
 #
@@ -7,29 +7,29 @@
 # considered, so an account this role did not create is never touched.
 # A removed project's account is deleted WITH its home: its image store,
 # named volumes and podman secrets. Back up volumes you want to keep before
-# removing a project from projects (roles/podman/README.md).
+# removing a project from projects (roles/projects/README.md).
 # =============================================================================
 
 - name: Find accounts created by this role
   ansible.builtin.set_fact:
-    _podman_stale_accounts: >-
+    _projects_stale_accounts: >-
       {{ ansible_facts.getent_passwd | dict2items
-         | selectattr('value.3', 'search', podman_account_marker)
+         | selectattr('value.3', 'search', projects_account_marker)
          | map(attribute='key')
-         | reject('in', podman_accounts | map(attribute='name') | list)
+         | reject('in', projects_accounts | map(attribute='name') | list)
          | list }}
 
 - name: Find project units of removed projects
   ansible.builtin.find:
     paths: /etc/systemd/system
     patterns: "project-*.service"
-  register: _podman_units
+  register: _projects_units
 
 - name: Select the stale project units
   ansible.builtin.set_fact:
-    _podman_stale_units: >-
-      {{ _podman_units.files | map(attribute='path') | map('basename')
-         | reject('in', podman_projects | map(attribute='name') | map('regex_replace', '^(.*)$', 'project-\1.service') | list)
+    _projects_stale_units: >-
+      {{ _projects_units.files | map(attribute='path') | map('basename')
+         | reject('in', projects_running | map(attribute='name') | map('regex_replace', '^(.*)$', 'project-\1.service') | list)
          | reject('equalto', 'project-notify@.service')
          | list }}
 
@@ -38,7 +38,7 @@
     name: "{{ item }}"
     state: stopped
     enabled: false
-  loop: "{{ _podman_stale_units }}"
+  loop: "{{ _projects_stale_units }}"
   failed_when: false
 
 - name: Remove units and overrides of removed projects
@@ -46,15 +46,15 @@
     path: "{{ item }}"
     state: absent
   loop: >-
-    {{ (_podman_stale_units | map('regex_replace', '^', '/etc/systemd/system/') | list)
-       + (_podman_stale_units | map('regex_replace', '^project-(.*)\.service$', podman_config_dir ~ '/overrides/\1.json') | list) }}
+    {{ (_projects_stale_units | map('regex_replace', '^', '/etc/systemd/system/') | list)
+       + (_projects_stale_units | map('regex_replace', '^project-(.*)\.service$', projects_config_dir ~ '/overrides/\1.json') | list) }}
   notify: Reload systemd
 
 - name: Disable lingering for removed accounts
   ansible.builtin.command:
     argv: [loginctl, disable-linger, "{{ item }}"]
     removes: "/var/lib/systemd/linger/{{ item }}"
-  loop: "{{ _podman_stale_accounts }}"
+  loop: "{{ _projects_stale_accounts }}"
 
 # Stopping the user manager stops every container of the account (they run
 # in its cgroup), so nothing keeps running as a UID that is about to vanish.
@@ -62,7 +62,7 @@
   ansible.builtin.systemd:
     name: "user@{{ ansible_facts.getent_passwd[item][1] }}.service"
     state: stopped
-  loop: "{{ _podman_stale_accounts }}"
+  loop: "{{ _projects_stale_accounts }}"
   failed_when: false
 
 - name: Delete removed accounts with their homes
@@ -71,13 +71,13 @@
     state: absent
     remove: true
     force: true
-  loop: "{{ _podman_stale_accounts }}"
+  loop: "{{ _projects_stale_accounts }}"
 
 - name: Delete the private groups of removed accounts
   ansible.builtin.group:
     name: "{{ item }}"
     state: absent
-  loop: "{{ _podman_stale_accounts }}"
+  loop: "{{ _projects_stale_accounts }}"
 
 # userdel normally removes these too; making sure. The range itself is never
 # handed out again (high-water mark), because files owned by its IDs can
@@ -87,22 +87,22 @@
     path: "{{ item.1 }}"
     regexp: "^{{ item.0 }}:"
     state: absent
-  loop: "{{ _podman_stale_accounts | product(['/etc/subuid', '/etc/subgid']) | list }}"
+  loop: "{{ _projects_stale_accounts | product(['/etc/subuid', '/etc/subgid']) | list }}"
   loop_control:
     label: "{{ item.0 }} ({{ item.1 }})"
 
 # Hand-off directories and state files of removed projects: the next sweep
-# removes them (podman-project gc) — run it now so nothing is left behind.
+# removes them (projectctl gc) — run it now so nothing is left behind.
 - name: Clean up after removed projects
   ansible.builtin.command:
-    argv: ["{{ podman_helper }}", gc]
+    argv: ["{{ projects_helper }}", gc]
   changed_when: true
-  when: _podman_stale_accounts | length > 0 or _podman_stale_units | length > 0
+  when: _projects_stale_accounts | length > 0 or _projects_stale_units | length > 0
 
 # The WAF's rendered settings and secrets (bunkerweb role) once the WAF is
 # switched off. Its account, volumes and unit go with the steps above.
 - name: Remove the WAF project directory when the WAF is disabled
   ansible.builtin.file:
-    path: /etc/podman-host/bunkerweb
+    path: /etc/projects/bunkerweb
     state: absent
   when: not (bunkerweb_enabled | default(false) | bool)

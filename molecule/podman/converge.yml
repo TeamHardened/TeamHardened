@@ -132,7 +132,7 @@
       vars: *test_vars
     - role: firewall
       vars: *test_vars
-    - role: podman
+    - role: projects
       vars: *test_vars
     # CVE scanning of the projects' images (sbom_scan role; it runs after
     # the podman role in the playbook too). Verify checks one scan run.

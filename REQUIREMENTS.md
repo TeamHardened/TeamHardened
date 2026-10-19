@@ -39,7 +39,7 @@ containers on top of system daemons.
 total after provisioning), 1-year security log archives (~2–3 GB at default
 weekly rotation with 52 weeks retained), and container images and logs. Each
 Podman project keeps its own image store in its account's home
-(`podman_accounts_home`), plus the rollback images it holds, and its containers
+(`projects_accounts_home`), plus the rollback images it holds, and its containers
 log to the systemd journal, which journald caps; on Docker hosts, budget
 ~300 MB per container for logs at `max-size: 50m, max-file: 5`. The 20 GB
 recommendation accommodates all three with room for a few container images.

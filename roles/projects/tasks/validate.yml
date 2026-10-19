@@ -1,5 +1,5 @@
 ---
-# §doc podman.validate — Settings checked
+# §doc projects.validate — Settings checked
 # =============================================================================
 # podman role — configuration checks that need no host state
 # =============================================================================
@@ -57,7 +57,7 @@
     quiet: true
 
 # Public ports below 1024 cannot be bound by an unprivileged account. They
-# are redirected by the firewall to port + podman_low_port_offset, which the
+# are redirected by the firewall to port + projects_low_port_offset, which the
 # project publishes instead (firewall.yml).
 - name: Validate public ports and their redirect targets
   ansible.builtin.assert:
@@ -66,11 +66,11 @@
       - item.1.port | int >= 1
       - item.1.port | int <= 65535
       - item.1.proto | default('tcp') in ['tcp', 'udp']
-      - item.1.port | int >= 1024 or (item.1.port | int + podman_low_port_offset | int) <= 65535
+      - item.1.port | int >= 1024 or (item.1.port | int + projects_low_port_offset | int) <= 65535
     fail_msg: >-
       projects '{{ item.0.name }}' public_ports entry {{ item.1 }}: port
       must be 1–65535 and proto tcp or udp. Ports below 1024 are redirected to
-      port + podman_low_port_offset ({{ podman_low_port_offset }}), which must
+      port + projects_low_port_offset ({{ projects_low_port_offset }}), which must
       stay at or below 65535.
     quiet: true
   loop: "{{ host_projects | selectattr('public_ports', 'defined') | subelements('public_ports') }}"
@@ -102,7 +102,7 @@
 - name: Check whether Docker is running on this host
   ansible.builtin.systemd:
     name: docker.service
-  register: _podman_docker_unit
+  register: _projects_docker_unit
   failed_when: false
 
 - name: Warn that Docker is still running next to Podman
@@ -110,7 +110,7 @@
     msg: >-
       ⚠️  WARNING: docker.service is active on a host with container_runtime:
       podman. This role does not migrate or remove Docker projects (see the
-      migration notes in roles/podman/README.md). The Docker daemon is still
+      migration notes in roles/projects/README.md). The Docker daemon is still
       root-equivalent: members of the docker group, and every container it
       runs, keep their access until Docker is removed.
-  when: _podman_docker_unit.status.ActiveState | default('inactive') == 'active'
+  when: _projects_docker_unit.status.ActiveState | default('inactive') == 'active'

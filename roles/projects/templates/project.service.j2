@@ -2,7 +2,7 @@
 # Managed by Ansible (podman role) — do not edit manually.
 #
 # Starts project {{ item.name }} at boot and stops it at shutdown. The unit
-# runs podman-project as root, which runs docker-compose as the project's
+# runs projectctl as root, which runs docker-compose as the project's
 # own account ({{ item.account }}) against that account's Podman API socket:
 # the containers live under the account's user manager, not under this unit.
 
@@ -19,8 +19,8 @@ OnFailure=project-notify@%n.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart={{ podman_helper }} start {{ item.name }}
-ExecStop={{ podman_helper }} stop {{ item.name }}
+ExecStart={{ projects_helper }} start {{ item.name }}
+ExecStop={{ projects_helper }} stop {{ item.name }}
 Restart=on-failure
 RestartSec=60s
 # First start pulls (or builds) every image.

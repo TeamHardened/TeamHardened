@@ -23,7 +23,7 @@
 
 - name: Add the WAF as an internal project
   ansible.builtin.set_fact:
-    podman_internal_projects:
+    projects_internal_projects:
       - name: bunkerweb
         dir: "{{ bunkerweb_podman_dir }}"
         compose_file: compose.yml

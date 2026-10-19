@@ -5,12 +5,12 @@
 
 - name: Install Podman and its rootless helpers
   ansible.builtin.package:
-    name: "{{ podman_packages[ansible_facts.os_family] }}"
+    name: "{{ projects_packages[ansible_facts.os_family] }}"
     state: present
 
 - name: Install docker-compose from the distribution (Debian/Ubuntu)
   ansible.builtin.apt:
-    name: "{{ podman_compose_package[ansible_facts.distribution] | default(podman_compose_package['Debian']) }}"
+    name: "{{ projects_compose_package[ansible_facts.distribution] | default(projects_compose_package['Debian']) }}"
     state: present
     install_recommends: false
   when: ansible_facts.os_family == 'Debian'
@@ -23,26 +23,26 @@
 # download never becomes executable.
 - name: Install the pinned docker-compose release binary (RHEL/SUSE)
   ansible.builtin.get_url:
-    url: "https://github.com/docker/compose/releases/download/{{ podman_compose_release }}/docker-compose-linux-{{ ansible_facts.architecture }}"
-    dest: "{{ podman_compose_bin_path[ansible_facts.os_family] }}"
-    checksum: "sha256:{{ podman_compose_sha256[ansible_facts.architecture] }}"
+    url: "https://github.com/docker/compose/releases/download/{{ projects_compose_release }}/docker-compose-linux-{{ ansible_facts.architecture }}"
+    dest: "{{ projects_compose_bin_path[ansible_facts.os_family] }}"
+    checksum: "sha256:{{ projects_compose_sha256[ansible_facts.architecture] }}"
     owner: root
     group: root
     mode: "0755"
     timeout: 60
-  register: _podman_compose_download
+  register: _projects_compose_download
   retries: 3
   delay: 10
-  until: _podman_compose_download is succeeded
+  until: _projects_compose_download is succeeded
   when: ansible_facts.os_family in ['RedHat', 'Suse']
   # timeout/retries: GitHub's release CDN occasionally stalls; the default
   # 10-second timeout failed a test run.
 
 - name: Set the docker-compose path for this distribution
   ansible.builtin.set_fact:
-    podman_compose_bin: >-
-      {{ podman_compose_bin_path[ansible_facts.distribution]
-         | default(podman_compose_bin_path[ansible_facts.os_family]) }}
+    projects_compose_bin: >-
+      {{ projects_compose_bin_path[ansible_facts.distribution]
+         | default(projects_compose_bin_path[ansible_facts.os_family]) }}
 
 # -----------------------------------------------------------------------------
 # openSUSE: give user managers their cgroup controllers back
@@ -76,7 +76,7 @@
     group: root
     mode: "0644"
   when: ansible_facts.os_family == 'Suse'
-  register: _podman_delegate
+  register: _projects_delegate
   notify: Reload systemd
 
 - name: Create Podman drop-in directories
@@ -93,12 +93,12 @@
 - name: Deploy host-wide Podman settings
   ansible.builtin.template:
     src: containers-hardening.conf.j2
-    dest: /etc/containers/containers.conf.d/50-podman-host.conf
+    dest: /etc/containers/containers.conf.d/50-projects.conf
     owner: root
     group: root
     mode: "0644"
 
-# §doc podman.short-names — Short names on Docker Hub only
+# §doc projects.short-names — Short names on Docker Hub only
 # Docker resolves a short image name ("nginx:1.27") on Docker Hub only.
 # Podman would otherwise try every registry in unqualified-search-registries,
 # and an attacker who registers the same name on another registry could get
@@ -106,7 +106,7 @@
 # keeps Docker's meaning and makes the lookup unambiguous.
 - name: Resolve short image names on Docker Hub only
   ansible.builtin.copy:
-    dest: /etc/containers/registries.conf.d/50-podman-host.conf
+    dest: /etc/containers/registries.conf.d/50-projects.conf
     content: |
       # Managed by Ansible (podman role).
       # A short name ("nginx:1.27") means docker.io, as with Docker. One
@@ -118,7 +118,7 @@
     group: root
     mode: "0644"
 
-- name: Deploy the podman-project helpers
+- name: Deploy the projectctl helpers
   ansible.builtin.copy:
     src: "{{ item.src }}"
     dest: "{{ item.dest }}"
@@ -126,7 +126,7 @@
     group: root
     mode: "0750"
   loop:
-    - { src: podman-project.py, dest: "{{ podman_helper }}" }
+    - { src: projectctl.py, dest: "{{ projects_helper }}" }
     # Container logs for project-admins (scoped sudo, users role): the
     # accounts' container output is in the system journal, which they
     # cannot read — this shows one project's entries only.

@@ -1,5 +1,5 @@
 ---
-# §doc podman.inspect — Compose files checked
+# §doc projects.inspect — Compose files checked
 # =============================================================================
 # podman role — read each project's Compose model and refuse what rootless
 # Podman cannot (or must not) run
@@ -13,12 +13,12 @@
 # waf.yml), which live in their own directory instead of projects_dir.
 - name: List the projects to run
   ansible.builtin.set_fact:
-    _podman_sources: "{{ host_projects + (podman_internal_projects | default([])) }}"
+    _projects_sources: "{{ host_projects + (projects_internal_projects | default([])) }}"
 
 - name: Normalise each project's Compose file
   ansible.builtin.command:
     argv:
-      - "{{ podman_compose_bin }}"
+      - "{{ projects_compose_bin }}"
       - -p
       - "{{ item.name }}"
       - -f
@@ -27,10 +27,10 @@
       - --format
       - json
     chdir: "{{ item.dir | default(projects_dir ~ '/' ~ item.name) }}"
-  register: _podman_compose_models
+  register: _projects_compose_models
   changed_when: false
   failed_when: false
-  loop: "{{ _podman_sources }}"
+  loop: "{{ _projects_sources }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -45,15 +45,15 @@
       (exit {{ item.rc }}): {{ (item.stderr | default('')) | trim | truncate(400) }}.
       Fix it (often a missing environment variable or .env file), then re-run.
     quiet: true
-  loop: "{{ _podman_compose_models.results }}"
+  loop: "{{ _projects_compose_models.results }}"
   loop_control:
     label: "{{ item.item.name }}"
 
 - name: Summarise each project's services
   ansible.builtin.set_fact:
-    podman_projects: >-
+    projects_running: >-
       {%- set out = [] -%}
-      {%- for r in _podman_compose_models.results -%}
+      {%- for r in _projects_compose_models.results -%}
         {%- set m = r.stdout | from_json -%}
         {%- set ns = namespace(build=false, low=[], host=[], sock=[], published=[], loopback=[]) -%}
         {%- for svc, s in (m.services | default({})).items() -%}
@@ -100,7 +100,7 @@
       {%- endfor -%}
       {{ out }}
 
-# §doc podman.no-low-ports — No ports below 1024
+# §doc projects.no-low-ports — No ports below 1024
 # An unprivileged account cannot bind ports below 1024. The firewall
 # redirects them instead (firewall.yml); the project must publish the
 # redirect target.
@@ -110,15 +110,15 @@
     fail_msg: >-
       Project '{{ item.name }}' publishes {{ item.low_published | join(', ') }}.
       Rootless containers cannot bind ports below 1024. Publish port +
-      {{ podman_low_port_offset }} instead (e.g. "{{ 443 + podman_low_port_offset | int }}:443"
+      {{ projects_low_port_offset }} instead (e.g. "{{ 443 + projects_low_port_offset | int }}:443"
       for HTTPS) and list the public port (443) in the project's public_ports:
-      the firewall then redirects 443 to {{ 443 + podman_low_port_offset | int }}.
+      the firewall then redirects 443 to {{ 443 + projects_low_port_offset | int }}.
     quiet: true
-  loop: "{{ podman_projects }}"
+  loop: "{{ projects_running }}"
   loop_control:
     label: "{{ item.name }}"
 
-# §doc podman.no-host-net — No host networking
+# §doc projects.no-host-net — No host networking
 # Rootless host networking shares the HOST's network namespace, including
 # every service that listens only on 127.0.0.1 (other projects' upstreams,
 # local admin interfaces). It would undo the per-project isolation.
@@ -131,11 +131,11 @@
       the project reach every service bound to the host's loopback, including
       other projects. Publish the ports it needs instead.
     quiet: true
-  loop: "{{ podman_projects }}"
+  loop: "{{ projects_running }}"
   loop_control:
     label: "{{ item.name }}"
 
-# §doc podman.no-socket — No engine sockets
+# §doc projects.no-socket — No engine sockets
 - name: Refuse container-engine socket mounts
   ansible.builtin.assert:
     that: item.socket_mounts | length == 0
@@ -145,7 +145,7 @@
       Podman host, and giving a container the account's Podman socket would
       let it start containers with any setting. Remove the mount.
     quiet: true
-  loop: "{{ podman_projects }}"
+  loop: "{{ projects_running }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -163,7 +163,7 @@
       "127.0.0.1:{{ item.waf.upstream_port }}:<container port>" — and not on
       any other address, where it would be reachable without the WAF.
     quiet: true
-  loop: "{{ podman_projects | selectattr('waf.upstream_port', 'defined') | list }}"
+  loop: "{{ projects_running | selectattr('waf.upstream_port', 'defined') | list }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -172,13 +172,13 @@
     msg: >-
       ⚠️  WARNING: project '{{ item.0.name }}' lists public port
       {{ item.1.port }}/{{ item.1.proto | default('tcp') }}, which the firewall
-      redirects to {{ item.1.port | int + podman_low_port_offset | int }}, but its
-      Compose file does not publish {{ item.1.port | int + podman_low_port_offset | int }}.
+      redirects to {{ item.1.port | int + projects_low_port_offset | int }}, but its
+      Compose file does not publish {{ item.1.port | int + projects_low_port_offset | int }}.
       Connections to {{ item.1.port }} will be refused.
-  loop: "{{ podman_projects | subelements('public_ports') }}"
+  loop: "{{ projects_running | subelements('public_ports') }}"
   loop_control:
     label: "{{ item.0.name }}: {{ item.1.port }}"
   when:
     - item.1.port | int < 1024
-    - ((item.1.port | int + podman_low_port_offset | int) | string ~ '/' ~ (item.1.proto | default('tcp')))
+    - ((item.1.port | int + projects_low_port_offset | int) | string ~ '/' ~ (item.1.proto | default('tcp')))
       not in item.0.published

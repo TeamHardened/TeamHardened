@@ -16,7 +16,7 @@
 #            unprivileged account (ct-<name>) with its own UID range and its
 #            own egress rules; images are pulled by one separate account.
 #            A container escape lands in an account that owns only its
-#            project. See roles/podman/README.md — compose files need small
+#            project. See roles/projects/README.md — compose files need small
 #            changes (ports below 1024, no host networking).
 #            With bunkerweb_enabled, the WAF's sites are the projects
 #            entries with a waf: section.
@@ -28,7 +28,7 @@
 #
 # A host that already runs Docker projects stops before anything changes
 # when this resolves to podman: set docker to keep them, or migrate them
-# first (roles/podman/README.md, "Moving a Docker host to Podman").
+# first (roles/projects/README.md, "Moving a Docker host to Podman").
 # -----------------------------------------------------------------------------
 container_runtime: >-
   {{ 'docker'
@@ -38,7 +38,7 @@ container_runtime: >-
      else 'podman' }}
 
 # -----------------------------------------------------------------------------
-# §doc podman.projects-setting — Projects, on Podman, Docker and Kubernetes
+# §doc projects.projects-setting — Projects, on Podman, Docker and Kubernetes
 # Projects: the applications this deployment runs, on any runtime
 #
 # One list for rootless Podman, Docker and Kubernetes, so moving a project
@@ -73,7 +73,7 @@ container_runtime: >-
 #                      internet-facing access. Not needed for published ports.
 #                      Podman: this is how a published port is opened. Ports
 #                      below 1024 are redirected to port + 8000
-#                      (podman_low_port_offset): publish "8443:443" in the
+#                      (projects_low_port_offset): publish "8443:443" in the
 #                      compose file and list 443 here.
 #
 #   peer_ports       — opened only to peer hosts in this Ansible play, using
@@ -103,7 +103,7 @@ container_runtime: >-
 # need no new firewall rules (e.g. services reached exclusively via SSH
 # tunnel). On Kubernetes nodes public_ports and peer_ports open the node's
 # own INPUT path (hostNetwork pods); egress_ports apply to Compose hosts only.
-# Learn: roles/podman/README.md#writing-compose-files-for-a-podman-host
+# Learn: roles/projects/README.md#writing-compose-files-for-a-podman-host
 # -----------------------------------------------------------------------------
 # Where Compose projects are cloned (projects_dir/<name>).
 projects_dir: /srv/projects
@@ -150,7 +150,7 @@ host_projects: >-
 # Companion service examples — complete Docker Compose files, .env templates,
 # and setup guides are in docs/ for each service listed below. They are
 # written for Docker: on a host that runs one, set container_runtime: docker
-# (host_vars), or adapt the stack for Podman first (roles/podman/README.md,
+# (host_vars), or adapt the stack for Podman first (roles/projects/README.md,
 # "Writing Compose files for a Podman host").
 #
 # ---------------------------------------------------------------------------

@@ -6,13 +6,13 @@
 
 Docker runs containers from one daemon that acts as root; this role installs it from a verified source, sets the daemon's safer defaults, and makes the firewall, not Docker, decide which container ports the internet can reach.
 
-**Assumes:** [least privilege](../../README.md#principle-of-least-privilege) and [attack surfaces](../../README.md#attack-surfaces). **Builds on:** the [firewall](../firewall/README.md) role (UFW, which this role hands container traffic to) and the [users](../users/README.md) role (who may use Docker). It runs when `container_runtime` is `docker`: on Kubernetes nodes, with `container_mode: none`, on the monitoring server, or when you choose it; Compose hosts use the [podman](../podman/README.md) role by default.
+**Assumes:** [least privilege](../../README.md#principle-of-least-privilege) and [attack surfaces](../../README.md#attack-surfaces). **Builds on:** the [firewall](../firewall/README.md) role (UFW, which this role hands container traffic to) and the [users](../users/README.md) role (who may use Docker). It runs when `container_runtime` is `docker`: on Kubernetes nodes, with `container_mode: none`, on the monitoring server, or when you choose it; Compose hosts use the [podman](../projects/README.md) role by default.
 
 ## Concepts
 
 ### One daemon, as root
 
-Every Docker container is started by `dockerd`, which runs as root, and anyone who can use its socket can start a container with full access to the host. Membership of the `docker` group is therefore the same as root. This project gives it to superusers only; project-admins get no Docker access on production servers. If you need projects isolated from each other, the [podman](../podman/README.md#why-rootless-podman) role runs each one as its own account.
+Every Docker container is started by `dockerd`, which runs as root, and anyone who can use its socket can start a container with full access to the host. Membership of the `docker` group is therefore the same as root. This project gives it to superusers only; project-admins get no Docker access on production servers. If you need projects isolated from each other, the [podman](../projects/README.md#why-rootless-podman) role runs each one as its own account.
 
 ### Why `ufw allow` does not open a container port
 
@@ -22,7 +22,7 @@ Publishing a port (`"8080:80"`) makes Docker rewrite each packet for host port 8
 
 ### Containers calling out
 
-A compromised container usually tries to reach its operator. With egress filtering, the same chain lets containers open connections only to an allow-list. Docker's firewall sees addresses, not projects, so the list is shared by every container on the server (the [podman](../podman/README.md) role can give each project its own).
+A compromised container usually tries to reach its operator. With egress filtering, the same chain lets containers open connections only to an allow-list. Docker's firewall sees addresses, not projects, so the list is shared by every container on the server (the [podman](../projects/README.md) role can give each project its own).
 
 ### Safer daemon defaults
 

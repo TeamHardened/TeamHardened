@@ -2,7 +2,7 @@
 # /usr/local/sbin/project-logs
 # Managed by Ansible (podman role) — do not edit manually.
 #
-# §doc podman.logs — Reading a project's logs safely
+# §doc projects.logs — Reading a project's logs safely
 # Shows a project's container logs to its project-admins (scoped sudo rule,
 # users role) and superusers.
 #
@@ -26,7 +26,7 @@ import pwd
 import re
 import sys
 
-CONFIG = "/etc/podman-host/projects.json"
+CONFIG = "/etc/projects/projects.json"
 USAGE = "usage: project-logs <project> [-n LINES] [-f] [-c CONTAINER] [-s SINCE]"
 
 

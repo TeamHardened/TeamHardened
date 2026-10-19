@@ -10,7 +10,7 @@
 # ci/image-digests.lock: the role deploys "<tag>@<digest>", so a tag the
 # publisher's registry account republishes with different content is never
 # pulled, and on Podman hosts the hourly update never asks the registry
-# about them again (podman-project skips digest-pinned images it already
+# about them again (projectctl skips digest-pinned images it already
 # has). An upgrade is a reviewed change: bump the tags here, run
 # `ci/check-image-digests.sh update <image:tag>` for each, review, and commit
 # both files together. The CI "Trivy CVE scan" jobs scan the same tags.
@@ -39,7 +39,7 @@ bunkerweb_image_lockfile: "{{ role_path }}/../../ci/image-digests.lock"
 # Podman hosts readable by the ct-bunkerweb account only. (On Docker hosts the
 # same directory the earlier versions of this role used, so the running
 # Compose project keeps its name and its certificate volume.)
-bunkerweb_podman_dir: /etc/podman-host/bunkerweb
+bunkerweb_podman_dir: /etc/projects/bunkerweb
 bunkerweb_podman_account: ct-bunkerweb
 bunkerweb_docker_dir: /opt/bunkerweb
 
@@ -49,7 +49,7 @@ bunkerweb_docker_dir: /opt/bunkerweb
 bunkerweb_container_uid: 101
 
 # Ports inside the BunkerWeb container; the podman role redirects public
-# 80/443 to these (podman_low_port_offset 8000).
+# 80/443 to these (projects_low_port_offset 8000).
 bunkerweb_podman_http_port: 8080
 bunkerweb_podman_https_port: 8443
 

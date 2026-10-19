@@ -14,7 +14,7 @@ Security tool (fail2ban, AIDE, …)
 
 ## Prerequisites
 
-**Container runtime.** This stack is written for Docker Compose (`docker compose`). If this machine is provisioned by this playbook, it runs Compose projects on rootless Podman by default, so either give it `container_runtime: docker` (in `host_vars/<host>.yml`, or the group's vars), or first adapt the stack as [Writing Compose files for a Podman host](../../roles/podman/README.md#writing-compose-files-for-a-podman-host) describes (ports below 1024, host networking and kernel tuning are what usually need changes).
+**Container runtime.** This stack is written for Docker Compose (`docker compose`). If this machine is provisioned by this playbook, it runs Compose projects on rootless Podman by default, so either give it `container_runtime: docker` (in `host_vars/<host>.yml`, or the group's vars), or first adapt the stack as [Writing Compose files for a Podman host](../../roles/projects/README.md#writing-compose-files-for-a-podman-host) describes (ports below 1024, host networking and kernel tuning are what usually need changes).
 
 ### On this host (via Ansible)
 

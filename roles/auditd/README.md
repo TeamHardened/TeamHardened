@@ -208,7 +208,7 @@ The rules for the container runtime follow `container_mode`:
 <details>
 <summary><strong>Podman</strong> (default) — configuration, project files, ID ranges, and podman run by people</summary>
 
-Rootless Podman has no root daemon and no socket that grants root. What could break a project's isolation, or run code as root, is recorded instead ([the rules](templates/audit.rules.j2#L505 "§doc auditd.rules-podman")): changes to the runtime configuration (`/etc/containers`), to the project definitions and the WAF's files (`/etc/podman-host`), to the root-run `podman-project` helpers, to the subordinate ID ranges that keep projects apart (`/etc/subuid`, `/etc/subgid`) and to the records of verified images; and every `podman` command run by a person, including project-admins through `sudo -u ct-<project>`. Runs started by systemd (updates, health checks) are not recorded, so the log stays readable.
+Rootless Podman has no root daemon and no socket that grants root. What could break a project's isolation, or run code as root, is recorded instead ([the rules](templates/audit.rules.j2#L505 "§doc auditd.rules-podman")): changes to the runtime configuration (`/etc/containers`), to the project definitions and the WAF's files (`/etc/projects`), to the root-run `projectctl` helpers, to the subordinate ID ranges that keep projects apart (`/etc/subuid`, `/etc/subgid`) and to the records of verified images; and every `podman` command run by a person, including project-admins through `sudo -u ct-<project>`. Runs started by systemd (updates, health checks) are not recorded, so the log stays readable.
 
 </details>
 

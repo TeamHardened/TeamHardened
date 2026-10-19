@@ -48,7 +48,7 @@
 
 # A directory of its own: this task sets it to root-only, so it must never
 # be a directory other accounts need to traverse (found in testing: passing
-# /etc/podman-host itself locked the project accounts out of it).
+# /etc/projects itself locked the project accounts out of it).
 - name: Create the staging directory for the checked blocks
   ansible.builtin.file:
     path: "{{ firewall_owner_rules_stage_dir }}"

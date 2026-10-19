@@ -511,9 +511,9 @@
 ##
 ##   1. Runtime configuration (/etc/containers/) — the registries, the image
 ##      signature policy and the hardening defaults every container inherits.
-##   2. Project definitions (/etc/podman-host/) — which repository each project
+##   2. Project definitions (/etc/projects/) — which repository each project
 ##      runs, the WAF's configuration and the registry credentials.
-##   3. The podman-project helpers — run as root by systemd; a changed helper
+##   3. The projectctl helpers — run as root by systemd; a changed helper
 ##      is code running as root.
 ##   4. Subordinate ID ranges (/etc/subuid, /etc/subgid) — each project's
 ##      private UID range; two projects given overlapping ranges could read
@@ -524,14 +524,14 @@
 ##      `sudo -u ct-<project> podman`. Runs started by systemd (updates, health
 ##      checks) have no login UID and are not recorded, so the log stays quiet.
 ##
-## The paths are fixed in roles/podman/vars/main.yml. This role runs before the
+## The paths are fixed in roles/projects/vars/main.yml. This role runs before the
 ## podman role, so on a first run some do not exist yet: every watch names a
 ## path whose parent always exists, and the kernel starts watching when the
 ## path is created.
 
 -w /etc/containers/            -p wa -k podman-config
--w /etc/podman-host/           -p wa -k podman-projects
--w /usr/local/sbin/podman-project       -p wa -k podman-helpers
+-w /etc/projects/           -p wa -k podman-projects
+-w /usr/local/sbin/projectctl       -p wa -k podman-helpers
 -w /usr/local/sbin/project-logs         -p wa -k podman-helpers
 -w /etc/subuid                 -p wa -k podman-subids
 -w /etc/subgid                 -p wa -k podman-subids

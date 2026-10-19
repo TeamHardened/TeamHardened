@@ -203,7 +203,7 @@ Ported in Phase 3. Each needs a per-account view, because there's no single daem
 
 ## 7. Phase 1 as built (2026-10-12)
 
-The `podman` role ([roles/podman/README.md](../../roles/podman/README.md)) implements §4.1–4.7. The molecule `podman` scenario passes on Debian 13 and Rocky 10 (CI) and, by hand, on Ubuntu 26.04 and openSUSE Leap 16. Still to check on real VMs before production use: the IPv6 redirect, SELinux enforcing, Ubuntu's AppArmor user-namespace restriction, memory limits on Leap's own kernel, and the start order at boot. Where it differs from the text above, and why:
+The `podman` role ([roles/projects/README.md](../../roles/projects/README.md)) implements §4.1–4.7. The molecule `podman` scenario passes on Debian 13 and Rocky 10 (CI) and, by hand, on Ubuntu 26.04 and openSUSE Leap 16. Still to check on real VMs before production use: the IPv6 redirect, SELinux enforcing, Ubuntu's AppArmor user-namespace restriction, memory limits on Leap's own kernel, and the start order at boot. Where it differs from the text above, and why:
 
 - **Builders pull their own base images.** P9 planned for `ct-pull` to fetch the `FROM` images. The builder already needs tcp/443 for package installs in `RUN` steps, so fetching bases through `ct-pull` would add a Dockerfile parser without closing anything. `build_network: false` removes network from the `RUN` steps only.
 - **Per-project egress is always enforced** on Podman hosts, whatever `egress_filtering_enabled` says (that switch keeps its meaning for the host itself). `egress_ports: [{port: any}]` lifts it for one project.

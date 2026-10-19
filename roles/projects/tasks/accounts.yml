@@ -1,5 +1,5 @@
 ---
-# §doc podman.accounts — One account per project
+# §doc projects.accounts — One account per project
 # =============================================================================
 # podman role — accounts, subordinate ID ranges, user managers
 #
@@ -11,9 +11,9 @@
 
 - name: Collect the accounts this host needs
   ansible.builtin.set_fact:
-    podman_accounts: >-
-      {%- set out = [{'name': podman_pull_account, 'project': '', 'kind': 'pull'}] -%}
-      {%- for p in podman_projects -%}
+    projects_accounts: >-
+      {%- set out = [{'name': projects_pull_account, 'project': '', 'kind': 'pull'}] -%}
+      {%- for p in projects_running -%}
         {%- set _ = out.append({'name': p.account, 'project': p.name, 'kind': 'project'}) -%}
         {%- if p.build_account -%}
           {%- set _ = out.append({'name': p.build_account, 'project': p.name, 'kind': 'build'}) -%}
@@ -25,7 +25,7 @@
 # project account is a member; ct-pull owns and writes the directory.
 - name: Create the shared image-archive group
   ansible.builtin.group:
-    name: "{{ podman_images_group }}"
+    name: "{{ projects_images_group }}"
     system: true
     state: present
 
@@ -34,7 +34,7 @@
     name: "{{ item.name }}"
     system: true
     state: present
-  loop: "{{ podman_accounts }}"
+  loop: "{{ projects_accounts }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -42,34 +42,34 @@
   ansible.builtin.user:
     name: "{{ item.name }}"
     group: "{{ item.name }}"
-    groups: "{{ [podman_images_group] if item.kind == 'project' else [] }}"
+    groups: "{{ [projects_images_group] if item.kind == 'project' else [] }}"
     append: false
     system: true
-    home: "{{ podman_accounts_home }}/{{ item.name }}"
+    home: "{{ projects_accounts_home }}/{{ item.name }}"
     create_home: true
     shell: /usr/sbin/nologin
     password: "!"
     comment: >-
       {{ {'pull': 'Podman image downloads', 'project': 'Podman project ' ~ item.project,
-          'build': 'Podman image builds for ' ~ item.project}[item.kind] }} ({{ podman_account_marker }})
-  loop: "{{ podman_accounts }}"
+          'build': 'Podman image builds for ' ~ item.project}[item.kind] }} ({{ projects_account_marker }})
+  loop: "{{ projects_accounts }}"
   loop_control:
     label: "{{ item.name }}"
-  register: _podman_users
+  register: _projects_users
   # password "!" locks the account: there is no password that could ever
   # match. nologin refuses interactive logins even if a key were added.
   # append: false — the account's groups are exactly these, so a project
   # removed from ct-images by mistake is corrected on the next run.
 
-# §doc podman.homes — Private homes
+# §doc projects.homes — Private homes
 - name: Make account homes private
   ansible.builtin.file:
-    path: "{{ podman_accounts_home }}/{{ item.name }}"
+    path: "{{ projects_accounts_home }}/{{ item.name }}"
     state: directory
     owner: "{{ item.name }}"
     group: "{{ item.name }}"
     mode: "0700"
-  loop: "{{ podman_accounts }}"
+  loop: "{{ projects_accounts }}"
   loop_control:
     label: "{{ item.name }}"
   # The home holds the account's image store, volumes and podman secrets.
@@ -83,15 +83,15 @@
     group: "{{ item.group | default('root') }}"
     mode: "{{ item.mode }}"
   loop:
-    - { path: "{{ podman_config_dir }}", mode: "0755" }
-    - { path: "{{ podman_config_dir }}/overrides", mode: "0755" }
-    - { path: "{{ podman_auth_dir }}", group: "{{ podman_pull_account }}", mode: "0750" }
-    - { path: /var/lib/podman-host, mode: "0700" }
-    - { path: "{{ podman_images_dir }}", mode: "0755" }
-    - { path: "{{ podman_images_dir }}/state", mode: "0700" }
-    - { path: "{{ podman_images_dir }}/shared", owner: "{{ podman_pull_account }}", group: "{{ podman_images_group }}", mode: "02750" }
-    - { path: "{{ podman_images_dir }}/projects", mode: "0755" }
-    - { path: "{{ podman_images_dir }}/builds", mode: "0755" }
+    - { path: "{{ projects_config_dir }}", mode: "0755" }
+    - { path: "{{ projects_config_dir }}/overrides", mode: "0755" }
+    - { path: "{{ projects_auth_dir }}", group: "{{ projects_pull_account }}", mode: "0750" }
+    - { path: /var/lib/projects, mode: "0700" }
+    - { path: "{{ projects_images_dir }}", mode: "0755" }
+    - { path: "{{ projects_images_dir }}/state", mode: "0700" }
+    - { path: "{{ projects_images_dir }}/shared", owner: "{{ projects_pull_account }}", group: "{{ projects_images_group }}", mode: "02750" }
+    - { path: "{{ projects_images_dir }}/projects", mode: "0755" }
+    - { path: "{{ projects_images_dir }}/builds", mode: "0755" }
   loop_control:
     label: "{{ item.path }}"
   # shared/      written by ct-pull only; readable by ct-images (project
@@ -107,36 +107,36 @@
 
 - name: Create per-project hand-off directories
   ansible.builtin.file:
-    path: "{{ podman_images_dir }}/{{ item.0 }}/{{ item.1.name }}"
+    path: "{{ projects_images_dir }}/{{ item.0 }}/{{ item.1.name }}"
     state: directory
-    owner: "{{ podman_pull_account if item.0 == 'projects' else item.1.build_account }}"
+    owner: "{{ projects_pull_account if item.0 == 'projects' else item.1.build_account }}"
     group: "{{ item.1.account }}"
     mode: "02750"
   loop: >-
-    {{ (['projects'] | product(podman_projects) | list)
-       + (['builds'] | product(podman_projects | rejectattr('build_account', 'equalto', '')) | list) }}
+    {{ (['projects'] | product(projects_running) | list)
+       + (['builds'] | product(projects_running | rejectattr('build_account', 'equalto', '')) | list) }}
   loop_control:
     label: "{{ item.0 }}/{{ item.1.name }}"
 
-- name: Render the project list for podman-project
+- name: Render the project list for projectctl
   ansible.builtin.template:
     src: projects.json.j2
-    dest: "{{ podman_config_dir }}/projects.json"
+    dest: "{{ projects_config_dir }}/projects.json"
     owner: root
     group: root
     mode: "0644"
     validate: "python3 -c \"import json; json.load(open('%s'))\""
 
-# §doc podman.subids — Subordinate ID ranges
-# Ranges come from a high-water mark that only grows (podman-project
+# §doc projects.subids — Subordinate ID ranges
+# Ranges come from a high-water mark that only grows (projectctl
 # subid-ensure), above everything useradd hands out automatically, so two
 # accounts never share IDs and a deleted account's range is never reused.
 - name: Allocate a subordinate UID/GID range per account
   ansible.builtin.command:
-    argv: ["{{ podman_helper }}", subid-ensure, "{{ item.name }}"]
-  register: _podman_subids
-  changed_when: "'allocated' in _podman_subids.stdout"
-  loop: "{{ podman_accounts }}"
+    argv: ["{{ projects_helper }}", subid-ensure, "{{ item.name }}"]
+  register: _projects_subids
+  changed_when: "'allocated' in _projects_subids.stdout"
+  loop: "{{ projects_accounts }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -146,7 +146,7 @@
   ansible.builtin.command:
     argv: [loginctl, enable-linger, "{{ item.name }}"]
     creates: "/var/lib/systemd/linger/{{ item.name }}"
-  loop: "{{ podman_accounts }}"
+  loop: "{{ projects_accounts }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -158,10 +158,10 @@
   ansible.builtin.systemd:
     name: "user@{{ ansible_facts.getent_passwd[item.item.name][1] }}.service"
     state: restarted
-  loop: "{{ _podman_users.results }}"
+  loop: "{{ _projects_users.results }}"
   loop_control:
     label: "{{ item.item.name }}"
-  when: item is changed or _podman_delegate is changed
+  when: item is changed or _projects_delegate is changed
   # A user manager reads its account's groups when it starts, so a new
   # ct-images membership only applies after a restart (Phase 0). Restarting
   # stops that account's containers; its project unit (Requires=) restarts
@@ -171,7 +171,7 @@
   ansible.builtin.systemd:
     name: "user@{{ ansible_facts.getent_passwd[item.name][1] }}.service"
     state: started
-  loop: "{{ podman_accounts }}"
+  loop: "{{ projects_accounts }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -187,7 +187,7 @@
       - --
       - env
       - -i
-      - "HOME={{ podman_accounts_home }}/{{ item.name }}"
+      - "HOME={{ projects_accounts_home }}/{{ item.name }}"
       - "XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[item.name][1] }}"
       - "PATH=/usr/local/bin:/usr/bin:/bin"
       - podman
@@ -195,12 +195,12 @@
       - cat
       - /proc/self/uid_map
     chdir: /
-  register: _podman_uidmap
+  register: _projects_uidmap
   changed_when: false
   failed_when: >-
-    _podman_uidmap.rc != 0
-    or (_podman_uidmap.stdout_lines | map('split') | map('last') | map('int') | sum) < podman_subid_count + 1
-  loop: "{{ podman_accounts }}"
+    _projects_uidmap.rc != 0
+    or (_projects_uidmap.stdout_lines | map('split') | map('last') | map('int') | sum) < projects_subid_count + 1
+  loop: "{{ projects_accounts }}"
   loop_control:
     label: "{{ item.name }}"
   # On failure, check `ls -l /usr/bin/newuidmap` (setuid root) or
@@ -224,8 +224,8 @@
       - --now
       - podman.socket
     chdir: /
-    creates: "{{ podman_accounts_home }}/{{ item.account }}/.config/systemd/user/sockets.target.wants/podman.socket"
-  loop: "{{ podman_projects }}"
+    creates: "{{ projects_accounts_home }}/{{ item.account }}/.config/systemd/user/sockets.target.wants/podman.socket"
+  loop: "{{ projects_running }}"
   loop_control:
     label: "{{ item.account }}"
   # docker-compose drives the account's containers through this socket
@@ -256,7 +256,7 @@
     state: present
   loop: >-
     {%- set out = [] -%}
-    {%- for p in podman_projects | selectattr('dir', 'equalto', '') -%}
+    {%- for p in projects_running | selectattr('dir', 'equalto', '') -%}
       {%- for acct in [p.account] + ([p.build_account] if p.build_account else []) -%}
         {%- set _ = out.append([p, acct]) -%}
       {%- endfor -%}
@@ -280,6 +280,6 @@
     permissions: rx
     default: true
     state: present
-  loop: "{{ podman_projects | selectattr('dir', 'equalto', '') | list }}"
+  loop: "{{ projects_running | selectattr('dir', 'equalto', '') | list }}"
   loop_control:
     label: "{{ item.name }}"

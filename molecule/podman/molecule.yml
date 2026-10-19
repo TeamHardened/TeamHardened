@@ -23,7 +23,7 @@
 #     this at boot on a real host)
 #   * Rocky: newuidmap/newgidmap get their file capabilities back — rpm
 #     cannot set them inside a container image build
-#   * /var/lib/podman-accounts is an anonymous volume: the accounts'
+#   * /var/lib/project-accounts is an anonymous volume: the accounts'
 #     overlay image stores cannot stack on the outer container's overlay
 #     filesystem. `molecule destroy` leaves these volumes behind; remove
 #     them afterwards on a workstation (`docker volume prune`)
@@ -62,7 +62,7 @@ platforms:
     # overlayfs), and the BunkerWeb images (~0.9 GB, kept by ct-pull and by
     # ct-bunkerweb) are too large for a RAM-backed tmpfs.
     volumes:
-      - /var/lib/podman-accounts
+      - /var/lib/project-accounts
 
   - name: podman-rockylinux10
     image: "geerlingguy/docker-rockylinux10-ansible:latest"
@@ -83,7 +83,7 @@ platforms:
     # overlayfs), and the BunkerWeb images (~0.9 GB, kept by ct-pull and by
     # ct-bunkerweb) are too large for a RAM-backed tmpfs.
     volumes:
-      - /var/lib/podman-accounts
+      - /var/lib/project-accounts
 
 provisioner:
   name: ansible

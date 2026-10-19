@@ -1,8 +1,8 @@
 #!/usr/bin/python3 -I
-# /usr/local/sbin/podman-project
+# /usr/local/sbin/projectctl
 # Managed by Ansible (podman role) — do not edit manually.
 #
-# §doc podman.helper — podman-project: root switches accounts, runs nothing
+# §doc projects.helper — projectctl: root switches accounts, runs nothing
 # Runs, updates, rolls back and cleans up rootless Podman Compose projects.
 # Runs as root, but never runs a container as root: root only switches
 # between unprivileged accounts (runuser), so no account needs any right over
@@ -25,11 +25,11 @@
 # through a generated override file instead.
 #
 # Commands:
-#   podman-project subid-ensure <account>   allocate a subordinate ID range
-#   podman-project start <project>          start (boot, systemd unit)
-#   podman-project stop <project>           stop (shutdown, systemd unit)
-#   podman-project update [<project> ...]   pull/build, update, roll back
-#   podman-project gc                       remove images no project needs
+#   projectctl subid-ensure <account>   allocate a subordinate ID range
+#   projectctl start <project>          start (boot, systemd unit)
+#   projectctl stop <project>           stop (shutdown, systemd unit)
+#   projectctl update [<project> ...]   pull/build, update, roll back
+#   projectctl gc                       remove images no project needs
 #
 # Python standard library only, -I (isolated mode): no user site-packages or
 # environment variables can change which modules this root program loads.
@@ -46,10 +46,10 @@ import subprocess
 import sys
 import time
 
-CONFIG_FILE = "/etc/podman-host/projects.json"
-OVERRIDE_DIR = "/etc/podman-host/overrides"
-SUBID_HIGH_WATER = "/var/lib/podman-host/subid-next"
-LOCK_FILE = "/run/podman-project.lock"
+CONFIG_FILE = "/etc/projects/projects.json"
+OVERRIDE_DIR = "/etc/projects/overrides"
+SUBID_HIGH_WATER = "/var/lib/projects/subid-next"
+LOCK_FILE = "/run/projectctl.lock"
 ENV_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 
@@ -246,7 +246,7 @@ def save_state(name, st):
     os.replace(tmp, state_path(name))
 
 
-# §doc podman.override — The Compose override: verified IDs, no-new-privileges
+# §doc projects.override — The Compose override: verified IDs, no-new-privileges
 def write_override(name, images, services, cfg):
     """Point every service at a verified image ID; add no-new-privileges.
 
@@ -279,7 +279,7 @@ def write_override(name, images, services, cfg):
     os.replace(tmp, path)
 
 
-# §doc podman.image-supply — Pull, build, hand over, verify
+# §doc projects.image-supply — Pull, build, hand over, verify
 # =============================================================================
 # Image supply: pull (ct-pull) or build (ct-build-<project>), hand over, verify
 # =============================================================================
@@ -292,7 +292,7 @@ def build_dir(name):
     return os.path.join(BUILD_ROOT, name)
 
 
-# §doc podman.hand-over — The image ID check
+# §doc projects.hand-over — The image ID check
 def hand_over(name, producer, ref, image, out_dir):
     """Save `ref` (ID `image`) as `producer`, load it into the project
     account, and verify the loaded ID. Skipped when already present."""
@@ -612,7 +612,7 @@ def cmd_stop(name):
     log("%s stopped" % name)
 
 
-# §doc podman.cleanup — What cleanup keeps
+# §doc projects.cleanup — What cleanup keeps
 def keep_set(st, generations):
     keep = set(st["current"].values())
     for gen in st["previous"][:generations]:
@@ -646,7 +646,7 @@ def prune_account(account, keep):
     # IDs above, which no state file keeps, are ever removed.
 
 
-# §doc podman.update — Updates, health checks, rollback and holds
+# §doc projects.update — Updates, health checks, rollback and holds
 def update_project(name):
     p = project(name)
     gens = int(S["rollback_generations"])
@@ -740,7 +740,7 @@ def cmd_update(names):
         sweep()
     log("====== Podman project update complete ======")
     if failed:
-        # Non-zero, so podman-auto-update.service shows as failed in
+        # Non-zero, so projects-update.service shows as failed in
         # `systemctl --failed` and monitoring (failed-unit alert) sees it.
         raise SystemExit("update failed for: %s" % ", ".join(failed))
 
@@ -833,10 +833,10 @@ def cmd_subid_ensure(account):
 
 def main(argv):
     if os.geteuid() != 0:
-        raise SystemExit("podman-project must run as root")
+        raise SystemExit("projectctl must run as root")
     os.umask(0o027)
     if len(argv) < 2:
-        raise SystemExit(__doc__ or "usage: podman-project {start|stop|update|gc|subid-ensure}")
+        raise SystemExit(__doc__ or "usage: projectctl {start|stop|update|gc|subid-ensure}")
     cmd, args = argv[1], argv[2:]
     if cmd == "subid-ensure" and len(args) == 1:
         cmd_subid_ensure(args[0])
@@ -849,7 +849,7 @@ def main(argv):
     elif cmd == "gc" and not args:
         cmd_gc()
     else:
-        raise SystemExit("usage: podman-project {start NAME|stop NAME|update [NAME...]|gc|subid-ensure ACCOUNT}")
+        raise SystemExit("usage: projectctl {start NAME|stop NAME|update [NAME...]|gc|subid-ensure ACCOUNT}")
 
 
 if __name__ == "__main__":

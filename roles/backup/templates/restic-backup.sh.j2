@@ -76,7 +76,7 @@ SOURCES=(
 {% endfor %}
 {% if backup_include_container_volumes | default(true) | bool and container_mode | default('none') == 'compose' %}
 {%   if container_runtime | default('docker') == 'podman' %}
-    {{ podman_accounts_home | quote }}/*/.local/share/containers/storage/volumes
+    {{ projects_accounts_home | quote }}/*/.local/share/containers/storage/volumes
 {%   else %}
     /var/lib/docker/volumes
 {%   endif %}

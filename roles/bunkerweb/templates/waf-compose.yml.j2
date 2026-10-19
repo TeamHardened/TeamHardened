@@ -10,7 +10,7 @@
 # BunkerWeb on a Podman host. Run by the podman role as the internal project
 # "bunkerweb", rootless, as the unprivileged account
 # {{ bunkerweb_podman_account }}: images are pulled by ct-pull and ID-checked,
-# updates roll back on failed health checks (podman-project).
+# updates roll back on failed health checks (projectctl).
 {% else %}
 # BunkerWeb on a Docker host, on the HOST's network (bunkerweb-plan.md, B2):
 # it reaches each protected project on 127.0.0.1:<upstream_port>, exactly as

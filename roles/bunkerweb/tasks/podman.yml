@@ -2,7 +2,7 @@
 # =============================================================================
 # BunkerWeb on a Podman host (container_runtime: podman)
 #
-# Called by the podman role (roles/podman/tasks/waf.yml) BEFORE it inspects
+# Called by the podman role (roles/projects/tasks/waf.yml) BEFORE it inspects
 # and starts its projects: this file validates the WAF configuration and
 # renders the Compose file and secrets; the podman role runs them as the
 # internal project "bunkerweb" (account ct-bunkerweb), with the image
@@ -32,6 +32,6 @@
 
 - name: Remember the files for the podman role
   ansible.builtin.set_fact:
-    # The podman role applies a changed configuration (podman-project start)
+    # The podman role applies a changed configuration (projectctl start)
     # after its projects are up.
     bunkerweb_podman_files_changed: "{{ bunkerweb_files_changed }}"

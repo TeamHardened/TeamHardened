@@ -10,7 +10,7 @@
     restic: >-
       env RESTIC_REPOSITORY=/srv/restic-repo RESTIC_PASSWORD_FILE=/etc/restic/password restic
     volume: >-
-      {{ '/var/lib/podman-accounts/ct-webtest/.local/share/containers/storage/volumes/db/_data'
+      {{ '/var/lib/project-accounts/ct-webtest/.local/share/containers/storage/volumes/db/_data'
          if inventory_hostname == 'backup-debian13' else '/var/lib/docker/volumes/db/_data' }}
   tasks:
     - name: Read the backup timers

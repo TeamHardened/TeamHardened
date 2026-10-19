@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 852 332" width="852" role="img" aria-labelledby="title desc">
   <title id="title">One daemon as root, or one account per project</title>
-  <desc id="desc">Two ways to run containers. With Docker, one daemon, dockerd, runs as root and serves every project through one socket; whoever can use the socket is effectively root. Projects A and B both run under that daemon, so an escape from project A's containers reaches root: every project and the whole host. With rootless Podman, root only runs podman-project, which switches between accounts and runs no container itself. Each project runs as its own account, ct-a and ct-b, each with its own range of user IDs and a private home. An escape from ct-a's containers lands in the account ct-a: it reaches no other project and not root.</desc>
+  <desc id="desc">Two ways to run containers. With Docker, one daemon, dockerd, runs as root and serves every project through one socket; whoever can use the socket is effectively root. Projects A and B both run under that daemon, so an escape from project A's containers reaches root: every project and the whole host. With rootless Podman, root only runs projectctl, which switches between accounts and runs no container itself. Each project runs as its own account, ct-a and ct-b, each with its own range of user IDs and a private home. An escape from ct-a's containers lands in the account ct-a: it reaches no other project and not root.</desc>
   <style>
     /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
     .panel { fill: #f8fafc; stroke: #d0d7de; }
@@ -85,7 +85,7 @@
   <rect class="panel" x="436" y="16" width="400" height="300" rx="10"/>
   <text class="ink title" x="450" y="40">Rootless Podman: one account per project</text>
   <rect class="control" x="450" y="56" width="372" height="62" rx="8"/>
-  <text class="ink title" x="460" y="77">root (podman-project)</text>
+  <text class="ink title" x="460" y="77">root (projectctl)</text>
   <text class="muted small" x="460" y="95">switches accounts; runs no container</text>
   <rect class="protected" x="450" y="150" width="176" height="62" rx="8"/>
   <text class="t-protected title" x="460" y="171">ct-a</text>

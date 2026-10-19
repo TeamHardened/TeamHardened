@@ -9,7 +9,7 @@
 # recorded with the project in projects.json.
 - name: Read the Podman projects' accounts (BunkerWeb on Podman)
   ansible.builtin.slurp:
-    src: /etc/podman-host/projects.json
+    src: /etc/projects/projects.json
   register: _crowdsec_podman_projects
   when: &crowdsec_waf_on_podman
     - bunkerweb_enabled | bool

@@ -123,7 +123,7 @@ The credentials on the server that write backups can also delete them (pruning o
 <details>
 <summary><strong>Podman</strong> (default) — each project account's volumes</summary>
 
-The volumes under `/var/lib/podman-accounts/<account>/.local/share/containers/storage/volumes`, and the project directory; `backup_stop_compose` stops `project-<name>` units.
+The volumes under `/var/lib/project-accounts/<account>/.local/share/containers/storage/volumes`, and the project directory; `backup_stop_compose` stops `project-<name>` units.
 
 </details>
 

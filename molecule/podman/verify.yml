@@ -56,7 +56,7 @@
       changed_when: listen.rc == 0
       failed_when: listen.rc != 0 and 'already' not in listen.stderr
 
-    # Test-only: run a command as an account the way podman-project does
+    # Test-only: run a command as an account the way projectctl does
     # (runuser with a clean environment pointing at the account's runtime).
     - name: Install the molecule-as test helper
       ansible.builtin.copy:
@@ -89,7 +89,7 @@
         su, sg = ranges("/etc/subuid"), ranges("/etc/subgid")
         for a in accts:
             pw = pwd.getpwnam(a)
-            assert "podman-host managed account" in pw.pw_gecos, a + " marker"
+            assert "projects managed account" in pw.pw_gecos, a + " marker"
             assert pw.pw_shell.endswith("nologin"), a + " shell"
             assert os.path.exists("/var/lib/systemd/linger/" + a), a + " linger"
             assert oct(os.stat(pw.pw_dir).st_mode)[-3:] == "700", a + " home mode"
@@ -155,7 +155,7 @@
         EOF
         stat -c 'state-dir %a %U' /var/lib/container-images/state
         stat -c 'shared %a %U:%G' /var/lib/container-images/shared
-        stat -c 'override %a %U:%G' /etc/podman-host/overrides/webtest.json
+        stat -c 'override %a %U:%G' /etc/projects/overrides/webtest.json
       register: img
       changed_when: false
 
@@ -395,7 +395,7 @@
         r() { if runuser -u "$1" -- cat "$2" >/dev/null 2>&1; then echo "$3=readable"; else echo "$3=denied"; fi; }
         r ct-second /srv/projects/webtest/docker-compose.yml second-reads-webtest-compose
         r ct-webtest /srv/projects/webtest/docker-compose.yml webtest-reads-own-compose
-        r ct-second /var/lib/podman-accounts/ct-webtest/.config/containers/storage.conf second-reads-webtest-home
+        r ct-second /var/lib/project-accounts/ct-webtest/.config/containers/storage.conf second-reads-webtest-home
         w() { if runuser -u ct-webtest -- touch "$1" 2>/dev/null; then echo "$2=yes"; else echo "$2=no"; fi; }
         w /srv/projects/webtest/x webtest-writes-repo
         w /var/lib/container-images/shared/x webtest-writes-shared
@@ -449,7 +449,7 @@
 
     # ---- digest-pinned images are not fetched again ---------------------------
     - name: Update the project whose only image is pinned by digest
-      ansible.builtin.command: /usr/local/sbin/podman-project update second
+      ansible.builtin.command: /usr/local/sbin/projectctl update second
       register: pinned
       changed_when: false
 
@@ -627,7 +627,7 @@
                 setpriv --reuid="$1" --regid="$1" --clear-groups logger --journald
             done
           }
-          waf=$(python3 -c 'import json; print(json.load(open("/etc/podman-host/projects.json"))["projects"]["bunkerweb"]["account"])')
+          waf=$(python3 -c 'import json; print(json.load(open("/etc/projects/projects.json"))["projects"]["bunkerweb"]["account"])')
           burst "$(id -u "$waf")" {{ waf_ip }}
           burst 65534 198.51.100.{{ waf_ip.split(".")[-1] }}
       changed_when: true

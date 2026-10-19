@@ -896,6 +896,10 @@
               docker_update_interval_minutes: projects_update_interval_minutes
               docker_no_new_privileges_enabled: containers_no_new_privileges_enabled
               podman_no_new_privileges_enabled: containers_no_new_privileges_enabled
+              podman_accounts_home: projects_accounts_home
+              podman_subid_base: projects_subid_base
+              podman_rollback_generations: projects_rollback_generations
+              podman_low_port_offset: projects_low_port_offset
               bunkerweb_k8s_sites: >-
                 projects entries with a waf: section (server_names, settings)
                 and a kubernetes: section (namespace, service, port)
@@ -915,7 +919,7 @@
         # the host.
         # Docker project units run `docker compose`: project-<name>.service
         # since 2026-10-17, docker-project-<name>.service before (Podman's
-        # units of either name run podman-project instead).
+        # units of either name run projectctl instead).
         - name: Find Docker projects installed on this host
           ansible.builtin.find:
             paths: /etc/systemd/system
@@ -935,7 +939,7 @@
               To keep Docker, set container_runtime: docker in
               group_vars/all/features.yml (or for this host only, in its
               host_vars). To move to rootless Podman, follow
-              "Moving a Docker host to Podman" in roles/podman/README.md :
+              "Moving a Docker host to Podman" in roles/projects/README.md :
               stop and remove each of these services first, then run the
               playbook again.
             quiet: true
@@ -1237,9 +1241,9 @@
     # 11b. Rootless Podman (container_runtime: podman): every projects
     #    entry runs as its own unprivileged account with its own UID range
     #    and egress rules; one separate account pulls all images. Needs the
-    #    firewall role (its UFW block) — see roles/podman/README.md .
+    #    firewall role (its UFW block) — see roles/projects/README.md .
     # -------------------------------------------------------------------------
-    - role: podman
+    - role: projects
       tags: [podman]
       when: container_runtime == 'podman'
 

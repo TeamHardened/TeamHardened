@@ -1,7 +1,7 @@
-{#- /etc/podman-host/projects.json — read by podman-project (JSON has no
+{#- /etc/projects/projects.json — read by projectctl (JSON has no
     comments; this template is the documentation). Managed by Ansible. -#}
 {%- set _projects = {} -%}
-{%- for p in podman_projects -%}
+{%- for p in projects_running -%}
 {%-   set _ = _projects.update({p.name: {
         'account': p.account,
         'dir': p.dir,
@@ -15,14 +15,14 @@
 {{ {
   'settings': {
     'projects_dir': projects_dir,
-    'images_dir': podman_images_dir,
-    'auth_dir': podman_auth_dir,
-    'compose_bin': podman_compose_bin,
-    'log_file': podman_log_file,
-    'pull_account': podman_pull_account,
-    'subid_base': podman_subid_base | int,
-    'subid_count': podman_subid_count | int,
-    'rollback_generations': podman_rollback_generations | int,
+    'images_dir': projects_images_dir,
+    'auth_dir': projects_auth_dir,
+    'compose_bin': projects_compose_bin,
+    'log_file': projects_log_file,
+    'pull_account': projects_pull_account,
+    'subid_base': projects_subid_base | int,
+    'subid_count': projects_subid_count | int,
+    'rollback_generations': projects_rollback_generations | int,
     'no_new_privileges': containers_no_new_privileges_enabled | bool,
     'hostname': server_hostname
   },

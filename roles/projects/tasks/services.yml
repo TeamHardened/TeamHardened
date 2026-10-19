@@ -19,12 +19,12 @@
     owner: root
     group: root
     mode: "0644"
-  loop: "{{ podman_projects }}"
+  loop: "{{ projects_running }}"
   loop_control:
     label: "{{ item.name }}"
   notify: Reload systemd
 
-# §doc podman.update-timer — The update timer
+# §doc projects.update-timer — The update timer
 # Hourly by default (projects_update_interval_minutes, shared with Docker
 # hosts): pull and build new images, update services one at a time in
 # dependency order, roll a service back if its health check fails, then
@@ -37,7 +37,7 @@
     group: root
     mode: "0644"
   loop:
-    - name: podman-auto-update.service
+    - name: projects-update.service
       content: |
         # Managed by Ansible (podman role).
         [Unit]
@@ -47,9 +47,9 @@
 
         [Service]
         Type=oneshot
-        ExecStart={{ podman_helper }} update
-        SyslogIdentifier=podman-auto-update
-    - name: podman-auto-update.timer
+        ExecStart={{ projects_helper }} update
+        SyslogIdentifier=projects-update
+    - name: projects-update.timer
       content: |
         # Managed by Ansible (podman role).
         [Unit]
@@ -62,7 +62,7 @@
 
         [Install]
         WantedBy=timers.target
-    - name: podman-images-gc.service
+    - name: projects-images-gc.service
       content: |
         # Managed by Ansible (podman role).
         # Removes images and archives no project runs or can roll back to.
@@ -73,9 +73,9 @@
 
         [Service]
         Type=oneshot
-        ExecStart={{ podman_helper }} gc
-        SyslogIdentifier=podman-images-gc
-    - name: podman-images-gc.timer
+        ExecStart={{ projects_helper }} gc
+        SyslogIdentifier=projects-images-gc
+    - name: projects-images-gc.timer
       content: |
         # Managed by Ansible (podman role).
         [Unit]
@@ -94,10 +94,10 @@
 
 - name: Rotate the Podman update log
   ansible.builtin.copy:
-    dest: /etc/logrotate.d/podman-updates
+    dest: /etc/logrotate.d/project-updates
     content: |
       # Managed by Ansible (podman role).
-      {{ podman_log_file }} {
+      {{ projects_log_file }} {
           weekly
           rotate 8
           compress
@@ -118,14 +118,14 @@
     name: "{{ item }}"
     state: started
     enabled: true
-  loop: [podman-auto-update.timer, podman-images-gc.timer]
+  loop: [projects-update.timer, projects-images-gc.timer]
 
 - name: Enable and start each project
   ansible.builtin.systemd:
     name: "project-{{ item.name }}.service"
     state: started
     enabled: true
-  loop: "{{ podman_projects }}"
+  loop: "{{ projects_running }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -136,13 +136,13 @@
 - name: Wait until every project is running
   ansible.builtin.command:
     argv: [systemctl, is-active, "project-{{ item.name }}.service"]
-  register: _podman_active
+  register: _projects_active
   changed_when: false
   failed_when: false
-  until: _podman_active.stdout == 'active'
+  until: _projects_active.stdout == 'active'
   retries: 60
   delay: 10
-  loop: "{{ podman_projects }}"
+  loop: "{{ projects_running }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -153,17 +153,17 @@
       project-{{ item.item.name }}.service is {{ item.stdout }}, not active,
       after 10 minutes. See: journalctl -u project-{{ item.item.name }}
     quiet: true
-  loop: "{{ _podman_active.results }}"
+  loop: "{{ _projects_active.results }}"
   loop_control:
     label: "{{ item.item.name }}"
 
 # A changed WAF setting (a new site, a new upstream) is in the scheduler's
-# environment; `podman-project start` runs `compose up`, which recreates
+# environment; `projectctl start` runs `compose up`, which recreates
 # exactly the containers whose configuration changed. (Image changes are the
 # update timer's job, with health checks and rollback.)
 - name: Apply changed WAF settings
   ansible.builtin.command:
-    argv: ["{{ podman_helper }}", start, bunkerweb]
+    argv: ["{{ projects_helper }}", start, bunkerweb]
   changed_when: true
   when:
     - bunkerweb_enabled | default(false) | bool
