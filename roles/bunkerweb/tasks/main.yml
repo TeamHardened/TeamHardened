@@ -8,7 +8,7 @@
 #
 # Sites come from projects[].waf (never from container labels). On Compose
 # hosts the projects role runs the WAF as its own rootless project (it
-# includes tasks/podman.yml); the playbook runs this file only on Kubernetes
+# includes tasks/project.yml); the playbook runs this file only on Kubernetes
 # nodes (container_mode: kubernetes, sites from the projects with a
 # kubernetes: section).
 #
@@ -29,7 +29,7 @@
   when: container_mode == 'kubernetes'
 
 # On Compose hosts the projects role runs the WAF as its own rootless
-# project and includes tasks/podman.yml itself; the playbook runs this role
+# project and includes tasks/project.yml itself; the playbook runs this role
 # only for Kubernetes.
 - name: Require Kubernetes when this role runs on its own
   ansible.builtin.assert:

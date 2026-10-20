@@ -1,20 +1,21 @@
 ---
 # =============================================================================
 # bunkerweb role — database, UI, images, secrets; render the WAF project
-# (Docker and Podman). Parameters:
-#   bunkerweb_runtime   docker | podman
-#   bunkerweb_dir       where compose.yml and bw.env go
-#   bunkerweb_group     group that may read them (root on Docker hosts, the
-#                       WAF's account on Podman hosts)
+# (Compose hosts, either rootless engine). Parameters:
+#   bunkerweb_runtime   podman | docker
+#   bunkerweb_dir       where compose.yml and the env files go
+#   bunkerweb_group     group that may read them (the WAF's account)
 # =============================================================================
 
 - name: Validate the WAF settings
   ansible.builtin.include_tasks: validate.yml
 
 # Podman hosts: pasta forwards each upstream port to the host's loopback.
+# (Rootless Docker maps the host's loopback for the WAF's account instead:
+# bunkerweb_upstream_host.)
 - name: Set the WAF's Podman network
   ansible.builtin.set_fact:
-    bunkerweb_podman_network: >-
+    bunkerweb_pasta_network: >-
       {{ 'pasta:' ~ (bunkerweb_sites | map(attribute='upstream_port') | map('string')
                      | map('regex_replace', '^', '-T,') | join(',')) }}
 
@@ -27,10 +28,8 @@
     mode: "0750"
 
 # BunkerWeb's API (the scheduler pushes configuration through it) answers
-# on loopback only, and on Docker hosts — host networking — that is the
-# host's loopback. The token makes a local process that is not the
-# scheduler unable to use it; the firewall's loopback guard is the second
-# layer. Generated on the host, never leaves it.
+# on the WAF containers' own loopback only. The token is a second lock: a
+# process that reached it anyway, but is not the scheduler, cannot use it. Generated on the host, never leaves it.
 - name: Generate the WAF API token
   ansible.builtin.shell: |
     set -eu
@@ -104,7 +103,7 @@
 - name: Render the WAF Compose file
   ansible.builtin.template:
     src: waf-compose.yml.j2
-    dest: "{{ bunkerweb_dir }}/{{ 'compose.yml' if bunkerweb_runtime == 'podman' else 'docker-compose.yml' }}"
+    dest: "{{ bunkerweb_dir }}/compose.yml"
     owner: root
     group: "{{ bunkerweb_group }}"
     mode: "0640"

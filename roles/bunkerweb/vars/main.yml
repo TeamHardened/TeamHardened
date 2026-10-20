@@ -35,23 +35,27 @@ bunkerweb_images:
 
 bunkerweb_image_lockfile: "{{ role_path }}/../../ci/image-digests.lock"
 
-# Where the WAF's Compose file, settings and secrets live. Root-owned; on
-# Podman hosts readable by the ct-bunkerweb account only. (On Docker hosts the
-# same directory the earlier versions of this role used, so the running
-# Compose project keeps its name and its certificate volume.)
-bunkerweb_podman_dir: /etc/projects/bunkerweb
-bunkerweb_podman_account: ct-bunkerweb
-bunkerweb_docker_dir: /opt/bunkerweb
+# Where the WAF's Compose file, settings and secrets live (Compose hosts,
+# either engine). Root-owned, readable by the WAF's account only.
+bunkerweb_project_dir: /etc/projects/bunkerweb
+bunkerweb_project_account: ct-bunkerweb
 
-# BunkerWeb's container user (nginx) — on Docker hosts, with host networking
-# and no user namespace, also the host UID its processes run as. The
-# firewall's WAF rules match it.
+# Where the WAF reaches the protected projects' upstreams, which listen on
+# the host's 127.0.0.1. Podman: its container's own 127.0.0.1, which pasta
+# forwards port by port to the host's (bunkerweb_pasta_network). Rootless
+# Docker: RootlessKit's gateway address, which the WAF account's daemon maps
+# to the host's loopback (projects role, host_loopback); 10.0.2.2 is
+# RootlessKit's fixed default.
+bunkerweb_upstream_host: "{{ '10.0.2.2' if container_runtime | default('podman') == 'docker' else '127.0.0.1' }}"
+
+# BunkerWeb's container user (nginx); in the user namespace of the WAF's
+# account, an unprivileged subordinate ID on the host.
 bunkerweb_container_uid: 101
 
 # Ports inside the BunkerWeb container; the projects role redirects public
 # 80/443 to these (projects_low_port_offset 8000).
-bunkerweb_podman_http_port: 8080
-bunkerweb_podman_https_port: 8443
+bunkerweb_http_port: 8080
+bunkerweb_https_port: 8443
 
 # --- Kubernetes (container_mode: kubernetes) ------------------------------------
 #

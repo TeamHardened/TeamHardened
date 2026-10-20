@@ -3,7 +3,7 @@
 # projects role — the BunkerWeb WAF as an internal project (bunkerweb_enabled)
 #
 # The bunkerweb role validates projects[].waf and renders the WAF's
-# Compose file and secrets (roles/bunkerweb/tasks/podman.yml); this role
+# Compose file and secrets (roles/bunkerweb/tasks/project.yml); this role
 # then runs it like any project, as the account ct-bunkerweb:
 #   - public 80/tcp, 443/tcp and 443/udp are redirected to 8080/8443
 #   - its egress is DNS and tcp/443 only (Let's Encrypt, rule-set and
@@ -14,18 +14,18 @@
 #     the host can reach a project around the WAF
 # =============================================================================
 
-# §doc bw.podman — Podman hosts: the WAF as an internal project
+# §doc bw.project — Podman hosts: the WAF as an internal project
 - name: Validate the WAF sites and render the WAF project (bunkerweb role)
   ansible.builtin.include_role:
     name: bunkerweb
-    tasks_from: podman.yml
+    tasks_from: project.yml
     public: true
 
 - name: Add the WAF as an internal project
   ansible.builtin.set_fact:
     projects_internal_projects:
       - name: bunkerweb
-        dir: "{{ bunkerweb_podman_dir }}"
+        dir: "{{ bunkerweb_project_dir }}"
         compose_file: compose.yml
         update_enabled: true
         # BunkerWeb generates its configuration on first start; its health
@@ -41,3 +41,7 @@
                   'comment': 'WAF: external database ' ~ bunkerweb_database_host}]
                 if bunkerweb_database == 'external' else []) }}
         waf_upstreams: "{{ bunkerweb_sites }}"
+        # The only loopback ports the WAF's account may reach: its upstreams
+        # (and DNS). On rootless Docker this also maps the host's loopback
+        # into the account's daemon, which is how the WAF reaches them.
+        host_loopback: "{{ bunkerweb_sites | map(attribute='upstream_port') | map('int') | list }}"

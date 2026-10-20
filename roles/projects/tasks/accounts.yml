@@ -14,7 +14,8 @@
     projects_accounts: >-
       {%- set out = [{'name': projects_pull_account, 'project': '', 'kind': 'pull'}] -%}
       {%- for p in projects_running -%}
-        {%- set _ = out.append({'name': p.account, 'project': p.name, 'kind': 'project'}) -%}
+        {%- set _ = out.append({'name': p.account, 'project': p.name, 'kind': 'project',
+                                'host_loopback': p.host_loopback}) -%}
         {%- if p.build_account -%}
           {%- set _ = out.append({'name': p.build_account, 'project': p.name, 'kind': 'build'}) -%}
         {%- endif -%}

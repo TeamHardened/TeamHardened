@@ -15,7 +15,9 @@
 #   firewall_owner_rules_redirects  [{port, proto, target}]   public port -> local port
 #   firewall_owner_rules_guards     [{port, allowed_uids, label}] loopback services for
 #                          the listed accounts only
-#   firewall_owner_rules_accounts   [{name, uid, kind, egress_any, egress}]
+#   firewall_owner_rules_accounts   [{name, uid, kind, egress_any, egress, loopback_only}]
+#                          loopback_only: if set, the only loopback ports (and DNS)
+#                          the account may reach
 #   firewall_owner_rules_stage_dir  where the checked copies are kept
 #
 # Written like the docker role's DOCKER-USER block in after.rules: UFW

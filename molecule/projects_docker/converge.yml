@@ -9,15 +9,20 @@
 #       webtest only), to test the scoped `sudo -u ct-webtest docker` rule
 #   egress_filtering_enabled: false — the HOST may send anywhere; the
 #       per-account restrictions must apply anyway
-#   webtest publishes 8080, the port the firewall redirects public 80 to
-#       (public_ports, projects_low_port_offset)
+#   bunkerweb_enabled — the WAF as an internal project (ct-bunkerweb, its
+#       own rootless daemon with the host's loopback mapped in), with
+#       webtest behind it (waf: section, upstream 127.0.0.1:20001); Debian
+#       with SQLite, Rocky with the managed MariaDB and the admin UI. HTTP
+#       only (no Let's Encrypt: the test names do not resolve publicly),
+#       antibot and rate limits off so plain curl requests pass
 #   ufw_allowed_ports — the hosts serve tcp/4443 and tcp/4444 to each other
 #       (the "internet" for the egress tests)
 #   projects_docker_registry_mirrors — Docker Hub through mirror.gcr.io, to
 #       stay under its anonymous pull limit
 # The base role's alert helper (host-alert) is installed first, as in the
-# playbook. The sbom_scan role runs last, to check it scans the projects'
-# images through their accounts' daemons.
+# playbook. The sbom_scan role then checks it scans the projects' images
+# through their accounts' daemons, and the crowdsec role that it reads the
+# WAF's log from the journal.
 # =============================================================================
 
 - name: Converge — users, firewall and projects roles (rootless Docker)
@@ -61,7 +66,15 @@
       gui_x11_forwarding: false
       syslog_remote_host: ""
       egress_filtering_enabled: false
-      bunkerweb_enabled: false
+      bunkerweb_enabled: true
+      bunkerweb_auto_lets_encrypt: false
+      bunkerweb_use_antibot: false
+      bunkerweb_use_limit_req: false
+      bunkerweb_database: "{{ 'mariadb' if inventory_hostname == 'rldocker-rockylinux10' else 'sqlite' }}"
+      bunkerweb_ui_enabled: "{{ inventory_hostname == 'rldocker-rockylinux10' }}"
+      vault_bunkerweb_db_password: "molecule-db-password-1234"
+      vault_bunkerweb_ui_user: molecule
+      vault_bunkerweb_ui_password: "Molecule-UI-pass-9!"
       projects_docker_registry_mirrors: ["https://mirror.gcr.io"]
       ufw_allowed_ports:
         - { port: "22", proto: tcp, comment: "SSH" }
@@ -78,10 +91,11 @@
       update_enabled: true
       rollback_wait_seconds: 40
       project_admins: [padmin]
-      # Public 80, redirected to 8080 (80 + projects_low_port_offset), which
-      # webtest publishes.
-      public_ports:
-        - { port: 80, proto: tcp, comment: "test: webtest HTTP" }
+      # Behind the WAF: public 80/443 belong to BunkerWeb, which proxies
+      # webtest.molecule.test to 127.0.0.1:20001.
+      waf:
+        server_names: [webtest.molecule.test]
+        upstream_port: 20001
       egress_ports:
         - { port: 4443, proto: tcp, dest: any, comment: "test: the one allowed egress port" }
     _second:
@@ -115,3 +129,7 @@
         <<: *test_vars
         sbom_scan_enabled: true
         sbom_scan_images_enabled: true
+    - role: crowdsec
+      vars:
+        <<: *test_vars
+        crowdsec_enabled: true

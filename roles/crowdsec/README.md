@@ -132,9 +132,9 @@ Enrolled in CrowdSec's Console, a server also receives addresses that other Crow
 ## On your runtime
 
 <details>
-<summary><strong>Compose hosts</strong> (Podman) — the WAF's log from the journal</summary>
+<summary><strong>Compose hosts</strong> (Podman or Docker) — the WAF's log from the journal</summary>
 
-CrowdSec reads the journal entries of the container `bunkerweb-bunkerweb-1` sent by the WAF's account (`ct-bunkerweb`). (The WAF does not run on rootless Docker yet.)
+CrowdSec reads the journal entries of the container `bunkerweb-bunkerweb-1` sent by the WAF's account (`ct-bunkerweb`): its conmon on Podman, its own rootless daemon on Docker.
 
 </details>
 

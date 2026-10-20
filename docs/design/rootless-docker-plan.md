@@ -1,6 +1,6 @@
 # Plan: rootless Docker, one daemon per project
 
-**Status:** phase 1 built (2026-10-19): the projects role runs Compose projects on rootless Docker, tested by `molecule/projects_docker`. Phase 0 (the spike) results are in section 3. Decided (section 5): R1 (a), R2 (b), R3 none needed (nothing deployed yet), R4 (a), R5 (a), in phase 2. Phase 2 (BunkerWeb) is next.
+**Status:** built. Phase 1 (2026-10-19): the projects role runs Compose projects on rootless Docker. Phase 2 (2026-10-20): BunkerWeb as its own account there, as on Podman (section 7). Both tested by `molecule/projects_docker`. Phase 0 (the spike) results are in section 3. Decided (section 5): R1 (a), R2 (b), R3 none needed (nothing deployed yet), R4 (a), R5 (a).
 
 ## 1. Why
 
@@ -74,3 +74,16 @@ Egress was measured on Rocky only; the mechanism (the account's own network help
 1. **Rootless Docker engine** for Compose projects: daemons, image supply, override, updates and rollback, egress, logs, project-admins, CVE scan, backups, audit rules; a Molecule scenario on all four distributions (the podman scenario's checks, with Docker as the engine).
 2. **BunkerWeb** on rootless-Docker hosts.
 3. **Migration** of existing rootful Docker hosts (R3), and the monitoring server.
+
+## 7. Phase 2: BunkerWeb on rootless Docker (2026-10-20)
+
+The WAF runs as the internal project `bunkerweb` under `ct-bunkerweb`, as on Podman; only how it reaches the protected projects' upstreams (on the host's 127.0.0.1) differs. Podman gives the WAF container one `pasta -T` forward per upstream. Rootless Docker has no per-container pasta, so the WAF account's daemon is started with `DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=false`: RootlessKit's pasta then maps the host's loopback to its gateway address, 10.0.2.2, and the WAF proxies to `http://10.0.2.2:<upstream_port>`. Measured on the test hosts:
+
+- the host-side connection belongs to the account (an owner match counted it), so the existing upstream guards admit it unchanged;
+- every other account's daemon keeps RootlessKit's default `--disable-host-loopback`;
+- a published UDP port (HTTP/3) works through the implicit port driver;
+- a connection from the host itself to 127.0.0.1:<published port> reaches the container from the gateway of its bridge network, a connection to the host's own address from that address: behind a Cloudflare tunnel, `REAL_IP_FROM` therefore adds `projects_docker_address_pool`.
+
+**The new exposure, and its fix.** The mapping exposes the host's *whole* loopback to the WAF's containers, not just the upstreams, while the per-account chains let every account through on loopback. An account entry may now carry `loopback_only`: those ports, and DNS, are all it may reach on loopback (and on the host's own addresses, also routed over `lo`); the rest is logged and refused. The WAF's account gets its upstreams there on both engines, so a compromised WAF reaches neither CrowdSec's local API nor a project's loopback-only port. The scenario checks it from the host and from inside the WAF's network namespace.
+
+**Found along the way:** Docker's journald log driver names each line's program (`SYSLOG_IDENTIFIER`) after the container's ID, Podman after its name; CrowdSec's BunkerWeb parser takes only programs starting with `bunkerweb`, so it read the WAF's lines and parsed none. Each account's `daemon.json` sets `log-opts.tag` to the container's name. Also, Docker's default build attestations (provenance, recording the build time) are covered by the image ID on the containerd image store, so every rebuild of an unchanged project counted as an update; projectctl builds with `--provenance=false --sbom=false`.

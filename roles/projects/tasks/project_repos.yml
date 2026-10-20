@@ -10,9 +10,6 @@
 # project_admins use the blanket projects_group (all superusers).
 # =============================================================================
 
-- name: Move projects from their old names
-  ansible.builtin.include_tasks: migrate_names.yml
-
 # setgid (02775) means newly created files and subdirectories inherit the
 # projects_group group. Group members can collaborate on project files
 # without needing sudo or manually chgrp-ing each new file.

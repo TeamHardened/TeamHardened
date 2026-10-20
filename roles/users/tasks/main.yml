@@ -36,30 +36,6 @@
     name: "{{ admin_group }}"
     state: present
 
-# §doc users.group-rename — Groups renamed from docker-project(s), GIDs kept
-# The project groups were called docker-projects and docker-project-<name>
-# until 2026-10-17, on Podman hosts too. groupmod -n renames a group in
-# place: its GID, and so every file's group, stays the same, and so does
-# its membership. Only where the old group exists and the new one does not.
-- name: Read the groups, for the rename from docker-project(s)
-  ansible.builtin.getent:
-    database: group
-
-- name: Rename the old project groups (GIDs kept)
-  ansible.builtin.command:
-    argv: [groupmod, -n, "{{ _new }}", "{{ item }}"]
-  vars:
-    _new: >-
-      {{ projects_group if item == 'docker-projects'
-         else 'project-' ~ item[('docker-project-' | length):] }}
-  changed_when: true
-  loop: >-
-    {{ ansible_facts.getent_group | dict2items | map(attribute='key')
-       | select('match', '^docker-project(s|-.+)$') | reject('equalto', projects_group) | list }}
-  loop_control:
-    label: "{{ item }} → {{ _new }}"
-  when: _new not in ansible_facts.getent_group
-
 - name: Create the group of all superusers, owner of every project ({{ projects_group }})
   ansible.builtin.group:
     name: "{{ projects_group }}"

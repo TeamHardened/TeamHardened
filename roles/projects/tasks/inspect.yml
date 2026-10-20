@@ -1,8 +1,8 @@
 ---
 # §doc projects.inspect — Compose files checked
 # =============================================================================
-# projects role — read each project's Compose model and refuse what rootless
-# Podman cannot (or must not) run
+# projects role — read each project's Compose model and refuse what a
+# rootless engine cannot (or must not) run
 #
 # `docker-compose config --format json` normalises the file: variables,
 # extends and every short/long syntax become one structure. It only parses
@@ -34,9 +34,8 @@
   loop_control:
     label: "{{ item.name }}"
 
-# Unlike the docker role (which skips such a project and leaves its ports
-# closed), Podman needs the model to know whether a builder account and
-# which firewall rules are needed, so a file that cannot be read stops here.
+# The model says whether a builder account and which firewall rules are
+# needed, so a file that cannot be read stops here.
 - name: Require every Compose file to be readable
   ansible.builtin.assert:
     that: item.rc == 0
@@ -95,7 +94,8 @@
           'published': ns.published,
           'loopback_published': ns.loopback,
           'waf': r.item.waf | default({}),
-          'waf_upstreams': r.item.waf_upstreams | default([])
+          'waf_upstreams': r.item.waf_upstreams | default([]),
+          'host_loopback': r.item.host_loopback | default([])
         }) -%}
       {%- endfor -%}
       {{ out }}
@@ -127,9 +127,10 @@
     that: item.host_network | length == 0
     fail_msg: >-
       Project '{{ item.name }}' uses network_mode: host
-      ({{ item.host_network | join(', ') }}). On a Podman host that would let
-      the project reach every service bound to the host's loopback, including
-      other projects. Publish the ports it needs instead.
+      ({{ item.host_network | join(', ') }}). On Podman that would let the
+      project reach every service bound to the host's loopback, including
+      other projects; on rootless Docker it would share the daemon's own
+      network namespace. Publish the ports it needs instead.
     quiet: true
   loop: "{{ projects_running }}"
   loop_control:
@@ -141,9 +142,9 @@
     that: item.socket_mounts | length == 0
     fail_msg: >-
       Project '{{ item.name }}' mounts a container-engine socket
-      ({{ item.socket_mounts | join(', ') }}). There is no Docker socket on a
-      Podman host, and giving a container the account's Podman socket would
-      let it start containers with any setting. Remove the mount.
+      ({{ item.socket_mounts | join(', ') }}). Giving a container its
+      account's engine socket would let it start containers with any
+      setting, and no root socket exists on this host. Remove the mount.
     quiet: true
   loop: "{{ projects_running }}"
   loop_control:

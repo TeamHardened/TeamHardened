@@ -1,6 +1,7 @@
 ---
 # =============================================================================
-# BunkerWeb on a Podman host (container_runtime: podman)
+# BunkerWeb on a Compose host (container_runtime: podman or docker, both
+# rootless)
 #
 # Called by the projects role (roles/projects/tasks/waf.yml) BEFORE it inspects
 # and starts its projects: this file validates the WAF configuration and
@@ -16,16 +17,16 @@
 # here first so the files can be readable by it from the start.
 - name: Create the WAF account's group
   ansible.builtin.group:
-    name: "{{ bunkerweb_podman_account }}"
+    name: "{{ bunkerweb_project_account }}"
     system: true
     state: present
 
 - name: Validate the database and UI settings and render the WAF project
   ansible.builtin.include_tasks: settings.yml
   vars:
-    bunkerweb_runtime: podman
-    bunkerweb_dir: "{{ bunkerweb_podman_dir }}"
-    bunkerweb_group: "{{ bunkerweb_podman_account }}"
+    bunkerweb_runtime: "{{ container_runtime }}"
+    bunkerweb_dir: "{{ bunkerweb_project_dir }}"
+    bunkerweb_group: "{{ bunkerweb_project_account }}"
 
 - name: Open the admin UI on the Tailscale interface (if enabled)
   ansible.builtin.include_tasks: ui_firewall.yml
@@ -34,4 +35,4 @@
   ansible.builtin.set_fact:
     # The projects role applies a changed configuration (projectctl start)
     # after its projects are up.
-    bunkerweb_podman_files_changed: "{{ bunkerweb_files_changed }}"
+    bunkerweb_project_files_changed: "{{ bunkerweb_files_changed }}"

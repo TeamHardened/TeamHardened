@@ -48,24 +48,6 @@
   ansible.builtin.include_tasks: fail2ban.yml
   when: fail2ban_enabled | bool
 
-# Variables from earlier versions that no longer do anything. Warn instead
-# of silently ignoring an operator's setting.
-- name: Warn about retired ids variables
-  ansible.builtin.debug:
-    msg: >-
-      ⚠️  WARNING: {{ item.name }} is set but no longer used. {{ item.hint }}
-  loop:
-    - { name: snort_enabled, hint: "Snort was replaced by Suricata — use suricata_enabled (default false)." }
-    - { name: snort_home_net, hint: "Renamed to suricata_home_net (group_vars/all/features.yml)." }
-    - { name: snort_interface, hint: "Renamed to suricata_interface (group_vars/all/advanced.yml)." }
-    - { name: psad_enabled, hint: "PSAD was removed (blind behind UFW's rate-limited logging); port scans are detected by CrowdSec and Suricata." }
-    - { name: psad_auto_block_danger_level, hint: "PSAD was removed; CrowdSec's iptables collection blocks scanners instead." }
-    - { name: psad_email_alert_danger_level, hint: "PSAD was removed; CrowdSec's iptables collection detects scanners instead." }
-    - { name: psad_block_timeout, hint: "PSAD was removed; CrowdSec decisions control block duration instead." }
-  loop_control:
-    label: "{{ item.name }}"
-  when: lookup('ansible.builtin.vars', item.name, default='__unset__') != '__unset__'
-
 # Suricata availability is distribution-dependent (see vars/*.yml):
 # Debian 13 main, Ubuntu 26.04 universe, EPEL 10 — but not openSUSE Leap 16.
 - name: Configure Suricata network intrusion detection

@@ -875,37 +875,6 @@
               container_mode must be one of: compose, kubernetes, none.
               Got: '{{ container_mode }}'
 
-        # Retired 2026-10-17 for names that mean the same on every runtime
-        # (CHANGELOG.md). Silently ignoring one would leave a host without
-        # its projects, or a WAF without its Kubernetes sites.
-        - name: Refuse the retired project settings
-          ansible.builtin.assert:
-            that: _retired | length == 0
-            fail_msg: >-
-              These settings were renamed so Podman, Docker and Kubernetes
-              share them; rename them in your group_vars or host_vars, then
-              run again: {{ _retired | join('; ') }}. Projects and their
-              groups, units and directory move to the new names on the next
-              run by themselves (CHANGELOG.md, 2026-10-17).
-            quiet: true
-          vars:
-            _renamed:
-              docker_projects: projects
-              docker_projects_dir: projects_dir
-              docker_projects_group: projects_group
-              docker_update_interval_minutes: projects_update_interval_minutes
-              docker_no_new_privileges_enabled: containers_no_new_privileges_enabled
-              podman_no_new_privileges_enabled: containers_no_new_privileges_enabled
-              podman_accounts_home: projects_accounts_home
-              podman_subid_base: projects_subid_base
-              podman_rollback_generations: projects_rollback_generations
-              podman_low_port_offset: projects_low_port_offset
-              bunkerweb_k8s_sites: >-
-                projects entries with a waf: section (server_names, settings)
-                and a kubernetes: section (namespace, service, port)
-            _found: "{{ query('varnames', '^(' ~ (_renamed | list | join('|')) ~ ')$') | sort }}"
-            _retired: "{{ _found | zip(_found | map('extract', _renamed)) | map('join', ' → ') | list }}"
-
         - name: Validate container_runtime value
           ansible.builtin.assert:
             that: container_runtime in ['docker', 'podman']

@@ -1,9 +1,11 @@
 ---
 # =============================================================================
-# Role: podman — rootless Podman Compose projects, one unprivileged account
-# per project (container_runtime: podman)
+# Role: projects — rootless Compose projects, one unprivileged account per
+# project, on Podman or on one rootless Docker daemon per account
+# (container_runtime: podman | docker)
 #
-# Design and decisions: docs/design/podman-plan.md . In short:
+# Design and decisions: docs/design/podman-plan.md and
+# docs/design/rootless-docker-plan.md . In short:
 #   - Each projects entry runs as its own system account ct-<name>
 #     with its own subordinate UID/GID range. Container "root" is that
 #     account on the host; an escape from a container lands in an account
@@ -11,18 +13,18 @@
 #   - ct-pull is the only account that downloads images; project accounts
 #     get no registry egress. Images are handed over as archives and their
 #     IDs checked. Projects with a `build:` service get a builder account.
-#   - Rootless Podman writes no firewall rules: published ports are ordinary
-#     sockets filtered by UFW's INPUT rules. This role adds per-account
+#   - A rootless engine writes no firewall rules on the host: published
+#     ports are ordinary sockets filtered by UFW's INPUT rules. This role adds per-account
 #     egress rules and the redirect for public ports below 1024.
 #
 # Order matters: accounts and their firewall rules exist before any
 # container starts.
 # =============================================================================
 
-- name: Validate the Podman configuration
+- name: Validate the projects configuration
   ansible.builtin.include_tasks: validate.yml
 
-- name: Install Podman, its helpers and docker-compose
+- name: Install the engine, its helpers and docker-compose
   ansible.builtin.include_tasks: install.yml
 
 - name: Clone project repositories and set their ownership

@@ -58,9 +58,8 @@
       changed_when: false
       when: ansible_facts.os_family == 'RedHat'
 
-    # webtest: web    — busybox httpd on 8080, published on 8080, the port the
-    #                   firewall redirects public 80 to; -vv logs each
-    #                   client's address (the test reads it from the journal)
+    # webtest: web    — busybox httpd on 8080, published on 127.0.0.1:20001
+    #                   only: the WAF's upstream (waf: section)
     #          app    — built from ./app (a `build:` service → builder account)
     #          probe  — idle container used to test egress from the project
     # second:  probe  — a second project with no egress at all
@@ -82,9 +81,9 @@
             services:
               web:
                 image: docker.io/library/busybox:1.37
-                command: ["httpd", "-f", "-vv", "-p", "8080", "-h", "/www"]
+                command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
                 ports:
-                  - "8080:8080"
+                  - "127.0.0.1:20001:8080"
                 volumes:
                   - ./www:/www:ro
                 read_only: true

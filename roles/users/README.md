@@ -48,15 +48,15 @@ A host marked `unsafe_dev_server=true` in the inventory relaxes this for project
 
 | Threat | Mitigation in the code |
 |---|---|
-| A shared account hiding who did what | [named accounts with fixed UIDs](tasks/main.yml#L337 "§doc users.accounts"), and [every sudo session recorded](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers") |
-| Root reached without a record | [root password locked](tasks/main.yml#L465 "§doc users.root-lock"); root login over SSH refused by the [ssh](../ssh/README.md) role |
-| Stale keys (departed admins, leaked keys) | [exclusive authorized_keys](tasks/main.yml#L363 "§doc users.keys"): keys not in `admin_users` are removed on every run |
-| A demoted admin keeping old access | [exact group membership](tasks/main.yml#L302 "§doc users.exact-groups"): groups the role no longer grants are removed |
-| A departed admin still able to log in | [suspension](tasks/main.yml#L419 "§doc users.suspension"): shell, password, keys and groups revoked in one run |
-| A UID reused, handing over someone's files | [UIDs checked present and unique](tasks/main.yml#L75 "§doc users.validate"); suspended accounts are kept, never deleted |
-| A project-admin escalating to root | [narrowly scoped sudo](templates/sudoers_admins.j2#L90 "§doc users.sudo-projects"), [one group per project](tasks/main.yml#L208 "§doc users.project-groups"), compose files owned by root |
+| A shared account hiding who did what | [named accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts"), and [every sudo session recorded](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers") |
+| Root reached without a record | [root password locked](tasks/main.yml#L441 "§doc users.root-lock"); root login over SSH refused by the [ssh](../ssh/README.md) role |
+| Stale keys (departed admins, leaked keys) | [exclusive authorized_keys](tasks/main.yml#L339 "§doc users.keys"): keys not in `admin_users` are removed on every run |
+| A demoted admin keeping old access | [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups"): groups the role no longer grants are removed |
+| A departed admin still able to log in | [suspension](tasks/main.yml#L395 "§doc users.suspension"): shell, password, keys and groups revoked in one run |
+| A UID reused, handing over someone's files | [UIDs checked present and unique](tasks/main.yml#L51 "§doc users.validate"); suspended accounts are kept, never deleted |
+| A project-admin escalating to root | [narrowly scoped sudo](templates/sudoers_admins.j2#L90 "§doc users.sudo-projects"), [one group per project](tasks/main.yml#L184 "§doc users.project-groups"), compose files owned by root |
 | A sudo password known to someone other than its admin | accounts are created without one; [each superuser sets their own first one](templates/set-first-password.j2#L6 "§doc users.first-password"), checked against the password policy and never I/O-logged |
-| A sudoers typo locking every admin out | the fragment is [validated with visudo](tasks/main.yml#L509 "§doc users.sudoers-deploy") before it replaces the old one |
+| A sudoers typo locking every admin out | the fragment is [validated with visudo](tasks/main.yml#L485 "§doc users.sudoers-deploy") before it replaces the old one |
 
 ### Security measures in detail
 
@@ -80,7 +80,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Without exclusive key management, manually-added keys accumulate over time — ex-employees, temporary access grants, forgotten emergency keys. Ansible's `exclusive: true` on `authorized_key` tasks removes any key not present in the playbook before adding the current ones. Running the playbook after an employee leaves revokes their access within seconds, with no risk of missing a server they once touched.
 >
-> **Configurable:** `users_exclusive_authorized_keys` — 🚨 turning it off lets keys added outside the playbook, including a departed admin's, survive every run. **In the code:** [the task](tasks/main.yml#L363 "§doc users.keys"), [the setting](../../group_vars/all/advanced.yml#L903 "§doc users.settings").
+> **Configurable:** `users_exclusive_authorized_keys` — 🚨 turning it off lets keys added outside the playbook, including a departed admin's, survive every run. **In the code:** [the task](tasks/main.yml#L339 "§doc users.keys"), [the setting](../../group_vars/all/advanced.yml#L903 "§doc users.settings").
 
 </details>
 
@@ -102,7 +102,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A locked root password (`!` in `/etc/shadow`) means no password — not even a blank one — will authenticate as root via console, PAM, or any other mechanism that checks the password hash. All elevated operations must go through `sudo`, which logs the requesting user's name, the command run, and the timestamp. This creates an attributable audit trail even for root-level operations.
 >
-> **Configurable:** `users_lock_root_password` — 🚨 turning it off leaves whatever root password the image had as a way in that bypasses sudo's record. **In the code:** [the task](tasks/main.yml#L465 "§doc users.root-lock"), [the setting](../../group_vars/all/advanced.yml#L903 "§doc users.settings").
+> **Configurable:** `users_lock_root_password` — 🚨 turning it off leaves whatever root password the image had as a way in that bypasses sudo's record. **In the code:** [the task](tasks/main.yml#L441 "§doc users.root-lock"), [the setting](../../group_vars/all/advanced.yml#L903 "§doc users.settings").
 
 </details>
 
@@ -126,7 +126,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > sudo asks superusers for their password, the speed bump against a stolen session. A password the playbook handed out would be known to whoever set it, so accounts are created without one. The one sudo rule a superuser can use without a password runs `/usr/local/sbin/set-first-password`, which changes only the caller's own account, only while it has no password at all, and only to one the host's password policy accepts (`pwscore`). sudo does not I/O-log it, since its input is the password. Later changes are `passwd`, which asks for the current one. Each first password raises a notice to the security list, and every run lists superusers who have none yet.
 >
-> **In the code:** [the helper](templates/set-first-password.j2#L6 "§doc users.first-password"), [the tasks](tasks/main.yml#L519 "§doc users.first-password-tasks").
+> **In the code:** [the helper](templates/set-first-password.j2#L6 "§doc users.first-password"), [the tasks](tasks/main.yml#L495 "§doc users.first-password-tasks").
 
 </details>
 
@@ -290,7 +290,7 @@ This role is tagged `bootstrap` and runs second, after `base` and before `ssh`: 
 ## Where it lives in the code
 
 - **Settings you change:** [admin_users and its fields](../../group_vars/all/quickstart.yml#L45 "§doc users.admin-users") (`quickstart.yml`), [the escape hatches and preserved groups](../../group_vars/all/advanced.yml#L903 "§doc users.settings") (`advanced.yml`), `project_admins` on each `projects` entry, and `unsafe_dev_server` in the inventory.
-- **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L75 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L147 "§doc users.roles") · [dev servers](tasks/main.yml#L188 "§doc users.dev-server") · [one group per project](tasks/main.yml#L208 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L302 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L337 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L363 "§doc users.keys") · [suspension](tasks/main.yml#L419 "§doc users.suspension") · [root password locked](tasks/main.yml#L465 "§doc users.root-lock") · [sudoers, validated](tasks/main.yml#L509 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L583 "§doc users.notifications") · [shell profile](tasks/main.yml#L612 "§doc users.profile")
+- **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L51 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L123 "§doc users.roles") · [dev servers](tasks/main.yml#L164 "§doc users.dev-server") · [one group per project](tasks/main.yml#L184 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L339 "§doc users.keys") · [suspension](tasks/main.yml#L395 "§doc users.suspension") · [root password locked](tasks/main.yml#L441 "§doc users.root-lock") · [sudoers, validated](tasks/main.yml#L485 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L559 "§doc users.notifications") · [shell profile](tasks/main.yml#L588 "§doc users.profile")
 - **sudo**, `templates/sudoers_admins.j2`: [superusers and the session record](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers") · [project-admins](templates/sudoers_admins.j2#L90 "§doc users.sudo-projects")
 - **The dev-server banner**, [templates/admin_profile.j2](templates/admin_profile.j2#L31 "§doc users.dev-banner")
 

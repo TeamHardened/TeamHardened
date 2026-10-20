@@ -4,55 +4,6 @@
 # resolve the pinned image references (every runtime, Kubernetes included)
 # =============================================================================
 
-# Earlier versions configured Docker hosts through bunkerweb_server_names and
-# project labels (which BunkerWeb 1.6 no longer reads). Stop instead of
-# silently serving nothing.
-- name: Refuse the retired site settings
-  ansible.builtin.assert:
-    that:
-      - bunkerweb_server_names | default([]) | length == 0
-      - bunkerweb_version is not defined
-    fail_msg: >-
-      bunkerweb_server_names and bunkerweb_version are no longer used. Sites now
-      come from a waf: section in each protected projects entry (see
-      roles/bunkerweb/README.md, "Sites"), and BunkerWeb's version is pinned in
-      roles/bunkerweb/vars/main.yml . Remove both from group_vars.
-    quiet: true
-
-# BunkerWeb 1.6 has no paranoia-level setting: the variable never changed
-# anything, so a host that sets it would believe it runs stricter rules
-# than it does.
-- name: Refuse the retired paranoia-level setting
-  ansible.builtin.assert:
-    that: bunkerweb_crs_paranoia_level is not defined
-    fail_msg: >-
-      bunkerweb_crs_paranoia_level is no longer used: BunkerWeb 1.6 has no
-      such setting, and the Core Rule Set always ran at paranoia level 1.
-      Remove it from group_vars. A stricter level needs a custom ModSecurity
-      CRS configuration that sets tx.blocking_paranoia_level (see BunkerWeb's
-      documentation on custom configurations).
-    quiet: true
-
-# Earlier settings that now do nothing but are harmless if left: warn, so an
-# operator never believes a setting still has an effect.
-- name: Warn about retired BunkerWeb settings
-  ansible.builtin.debug:
-    msg: >-
-      ⚠️  WARNING: {{ item.name }} is set but no longer used. {{ item.hint }}
-      Remove it from group_vars.
-  loop:
-    - name: bunkerweb_auto_update_enabled
-      hint: "Images are pinned by digest in roles/bunkerweb/vars/main.yml and change with a reviewed commit (README: Upgrading BunkerWeb)."
-    - name: bunkerweb_auto_update_schedule
-      hint: "Images are pinned by digest in roles/bunkerweb/vars/main.yml and change with a reviewed commit (README: Upgrading BunkerWeb)."
-    - name: bunkerweb_log_to_volume
-      hint: "The WAF logs to the system journal (Podman) or Docker's log driver, like every project."
-    - name: bunkerweb_cloudflared_real_ip_from
-      hint: "With cloudflared_enabled, the role trusts CF-Connecting-IP from loopback and the host's own addresses by itself."
-  loop_control:
-    label: "{{ item.name }}"
-  when: lookup('ansible.builtin.vars', item.name, default='__unset__') != '__unset__'
-
 # §doc bw.validate — Database, UI and secret checks
 - name: Validate the database choice
   ansible.builtin.assert:

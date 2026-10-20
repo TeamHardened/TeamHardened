@@ -4,6 +4,10 @@
       log-driver journald   container output in the system journal under the
                             account's UID: project-logs and the logging
                             role read it there, as on Podman hosts
+      log-opts tag          the container's name as SYSLOG_IDENTIFIER, as
+                            Podman writes it (Docker's default is its ID):
+                            CrowdSec's BunkerWeb parser takes only lines
+                            whose program starts with "bunkerweb"
       no-new-privileges     setuid/setgid binaries and file capabilities
                             inside containers gain nothing
                             (containers_no_new_privileges_enabled)
@@ -18,6 +22,7 @@
     account's network namespace, and icc false needs them. -#}
 {{ {
   'log-driver': 'journald',
+  'log-opts': {'tag': '{' ~ '{.Name}' ~ '}'},
   'no-new-privileges': containers_no_new_privileges_enabled | default(true) | bool,
   'icc': false,
   'userland-proxy': false,

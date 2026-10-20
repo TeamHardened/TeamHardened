@@ -186,7 +186,7 @@ Companion service guides (Docker Compose stacks for management services referenc
 > | **Isolation** | [one unprivileged account per project](roles/projects/README.md#separate-accounts), its own UID range and outbound rules; images pulled and verified by a separate account | the same accounts, ranges, rules and images, each account with [its own daemon](roles/projects/README.md#docker-engine) | containerd on each node; pods isolated by the cluster's policies |
 > | **Published ports** | ordinary sockets: open only when listed in `public_ports` or `peer_ports` | the same | hostPorts and NodePorts bypass the host firewall |
 > | **Memory** | a few MB per container | about 200–230 MB per project, for its daemon | the cluster's own components on each node |
-> | **WAF** | its own account | not yet | in the cluster |
+> | **WAF** | its own account | its own account and daemon | in the cluster |
 > | **Best for** | one server, or a few | images or tools that need Docker itself | many nodes, or workloads that need the cluster's scheduling |
 >
 > One `projects` list serves all three, with the same `name`, `project_admins`, `waf:`, `public_ports` and `peer_ports` everywhere, so a project moves between runtimes by gaining a section, not by being rewritten: on Podman and Docker hosts it is also the same account, directory (`projects_dir`), service (`project-<name>`), groups and log command (`project-logs`). A root Docker daemon runs only on Kubernetes nodes, `container_mode: none` hosts (Docker CE only, for containers you manage yourself) and the monitoring server. A host's engine cannot change under its projects, since each engine keeps its own volumes ([Changing a host's engine](roles/projects/README.md#changing-a-hosts-engine)).

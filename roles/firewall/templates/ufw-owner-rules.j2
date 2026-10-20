@@ -6,7 +6,8 @@
       firewall_owner_rules_title      what the block is for (comment)
       firewall_owner_rules_redirects  [{port, proto, target}]
       firewall_owner_rules_guards     [{port, allowed_uids, label}]
-      firewall_owner_rules_accounts   [{name, uid, kind, egress_any, egress}]
+      firewall_owner_rules_accounts   [{name, uid, kind, egress_any, egress,
+                                       loopback_only}]
 -#}
 {% set p = firewall_owner_rules_prefix %}
 {% set lo = '::1' if firewall_owner_rules_family == '6' else '127.0.0.0/8' %}
@@ -72,6 +73,23 @@ COMMIT
 {% endfor %}
 
 {% endif %}
+{% for a in firewall_owner_rules_accounts if a.loopback_only | default([]) | length > 0 %}
+# {{ a.name }} reaches the host's loopback for a few ports only: its
+# upstreams ({{ a.loopback_only | join(', ') }}, accepted by the guards above when guarded) and
+# DNS (the resolver may listen on loopback). Such an account's containers
+# can be forwarded to ANY loopback port (rootless Docker maps the whole of
+# the host's loopback to its gateway address), where services listen that
+# trust their callers to be local: CrowdSec's API, projects' loopback-only
+# ports. Everything else on loopback, and on the host's own addresses
+# (also routed over lo), is logged and refused.
+-A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -p udp --dport 53 -j RETURN
+-A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -p tcp --dport 53 -j RETURN
+{%   for port in a.loopback_only %}
+-A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -p tcp --dport {{ port }} -j RETURN
+{%   endfor %}
+-A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[{{ p | upper | replace('-', ' ') }} EGRESS BLOCK] "
+-A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -j REJECT
+{% endfor %}
 -A {{ p }}-output -o lo -j RETURN
 {% for a in firewall_owner_rules_accounts %}
 -A {{ p }}-output -m owner --uid-owner {{ a.uid }} -j {{ p }}-uid-{{ a.uid }}

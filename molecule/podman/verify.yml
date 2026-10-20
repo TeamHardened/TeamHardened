@@ -12,34 +12,6 @@
   become: true
   gather_facts: true
   tasks:
-    - name: Read what became of the old project names
-      ansible.builtin.shell: |
-        printf 'old-dir: %s\n' "$(test -e /opt/docker-projects && echo present || echo gone)"
-        printf 'moved: %s\n' "$(cat /srv/projects/legacy/README 2>/dev/null)"
-        printf 'group: %s\n' "$(getent group projects | cut -d: -f3) $(stat -c %G /srv/projects/legacy/README)"
-        printf 'old-group: %s\n' "$(getent group docker-projects >/dev/null && echo present || echo gone)"
-        u=podman-project-legacy.service
-        printf 'old-unit: %s %s\n' "$(test -e /etc/systemd/system/$u && echo present || echo gone)" "$(systemctl is-active $u)"
-        printf 'new-units: %s\n' "$(systemctl is-active project-webtest.service)"
-      register: rename
-      changed_when: false
-
-    - name: Assert the old project names moved to the new ones
-      ansible.builtin.assert:
-        that:
-          - "'old-dir: gone' in rename.stdout_lines"
-          - "'moved: kept across the move' in rename.stdout_lines"
-          - "'group: 2500 projects' in rename.stdout_lines"
-          - "'old-group: gone' in rename.stdout_lines"
-          - >-
-            rename.stdout is search('old-unit: gone (inactive|unknown)')
-          - "'new-units: active' in rename.stdout_lines"
-        fail_msg: >-
-          The rename from the Docker-era names is incomplete:
-          {{ rename.stdout_lines }}. Expected /opt/docker-projects moved to
-          /srv/projects, the group docker-projects renamed to projects with its
-          GID (2500), and the old unit stopped and removed.
-
     - name: Create the listener content
       ansible.builtin.shell: |
         for p in 4443 4444; do
@@ -269,6 +241,7 @@
         u ct-second; u ct-pull; u nobody; u ct-webtest
         printf 'root-20001: %s\n' "$(curl -s -m 5 http://127.0.0.1:20001/ || echo FAIL)"
         printf 'waf-egress-4443: %s\n' "$(molecule-as ct-bunkerweb curl -s -m 5 -o /dev/null -w '%{http_code}' http://{{ peer_ip }}:4443/ || true)"
+        printf 'waf-host-lapi: %s\n' "$(molecule-as ct-bunkerweb curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:6070/ || true)"
       register: waf
       changed_when: false
 
@@ -292,6 +265,7 @@
           - "'ct-webtest=open' in waf.stdout"               # the project itself (health checks)
           - "'root-20001: webtest-ok' in waf.stdout"
           - "'waf-egress-4443: 000' in waf.stdout"          # WAF egress: DNS + 443 only
+          - "'waf-host-lapi: 000' in waf.stdout"            # loopback: its upstream only
         fail_msg: "{{ waf.stdout }} / client address lines in the peer's WAF log: {{ client_ip.stdout }}"
 
     # ---- the WAF's database ------------------------------------------------------

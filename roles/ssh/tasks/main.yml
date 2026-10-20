@@ -118,20 +118,6 @@
       possible.
   when: not (ssh_totp_enabled | default(true) | bool)
 
-# Retired 2026-10-17: one switch for every admin left either everyone
-# without a secret on the key alone, forever, or every admin added later
-# locked out. Each admin now gets their own enrollment window.
-- name: Warn that ssh_totp_allow_unenrolled is retired
-  ansible.builtin.debug:
-    msg: >-
-      ssh_totp_allow_unenrolled is retired and ignored: remove it from your
-      group_vars. An admin without a TOTP secret now gets an enrollment
-      window of ssh_totp_enroll_window_days (advanced.yml), during which a
-      key-only login can only run setup-totp.sh; totp_reset on an admin_users
-      entry opens a new one, and `sudo totp-enroll <admin>` enrolls an admin
-      directly. See roles/ssh/README.md#totp-enrollment .
-  when: ssh_totp_allow_unenrolled is defined
-
 # =============================================================================
 # sshd_config.d directory and conflicting drop-ins
 # =============================================================================

@@ -52,18 +52,6 @@
       {{ (_projects_current_config.content | b64decode | from_json)
          if _projects_current_config.content is defined else {} }}
 
-# Phase 2 of docs/design/rootless-docker-plan.md: the WAF's own account on
-# rootless Docker, reaching the projects' loopback upstreams, is not built
-# and tested yet.
-- name: Refuse the WAF on the Docker engine (not yet supported)
-  ansible.builtin.assert:
-    that: container_runtime == 'podman' or not (bunkerweb_enabled | default(false) | bool)
-    fail_msg: >-
-      bunkerweb_enabled with container_runtime: docker is not supported yet
-      (docs/design/rootless-docker-plan.md, phase 2). Use container_runtime:
-      podman on hosts that serve the WAF.
-    quiet: true
-
 # Account names are ct-<project> and ct-build-<project>. Linux account names
 # are limited to 32 characters, and a name that is also a valid number or
 # starts with "-" confuses tools, so project names are kept simple.

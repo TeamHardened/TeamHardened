@@ -24,7 +24,8 @@
         {%- set _ = out.append({'name': a.name, 'kind': a.kind,
                                 'uid': ansible_facts.getent_passwd[a.name][1],
                                 'egress_any': eg | selectattr('port', 'equalto', 'any') | list | length > 0,
-                                'egress': eg}) -%}
+                                'egress': eg,
+                                'loopback_only': a.host_loopback | default([])}) -%}
       {%- endfor -%}
       {{ out }}
     projects_fw_redirects: >-
@@ -58,10 +59,11 @@
     firewall_owner_rules_prefix: ufw-projects
     firewall_owner_rules_owner: projects role
     firewall_owner_rules_title: >-
-      Rootless Podman — per-account egress, the low-port redirect and the WAF
-      upstream guards. Rootless Podman writes no firewall rules itself: a
-      published port is an ordinary socket owned by the project account's
-      pasta/rootlessport process, so UFW's normal INPUT rules govern it.
+      Rootless projects (Podman or Docker) — per-account egress, the
+      low-port redirect and the WAF upstream guards. A rootless engine writes
+      no firewall rules in the host's network namespace: a published port is
+      an ordinary socket owned by the project account's pasta process, so
+      UFW's normal INPUT rules govern it.
     firewall_owner_rules_redirects: "{{ projects_fw_redirects }}"
     firewall_owner_rules_guards: "{{ projects_fw_guards }}"
     firewall_owner_rules_accounts: "{{ projects_fw_accounts }}"

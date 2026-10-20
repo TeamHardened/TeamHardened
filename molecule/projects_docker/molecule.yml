@@ -6,15 +6,15 @@
 # The podman scenario's checks with Docker as the engine: inside the Debian 13
 # and Rocky Linux 10 test containers, each project account runs its own
 # rootless dockerd. Converges users, firewall and projects with two Compose
-# projects (one with an egress port, a public port 80 and a `build:` service;
-# one with no egress at all), then proves the isolation: each project runs as
+# projects (one behind the BunkerWeb WAF, with an egress port and a `build:`
+# service; one with no egress at all), then proves the isolation: each project runs as
 # its own account and daemon with its own UID range, no root daemon runs,
 # project accounts cannot pull or reach anything but their egress ports, the
-# image hand-off is ID-checked, public 80 reaches the project through the
-# redirect with the client's real address, and a project-admin drives exactly
+# image hand-off is ID-checked, public 80 reaches the project only through
+# the WAF, with the client's real address, the WAF's account reaches nothing
+# on loopback but its upstream, and a project-admin drives exactly
 # their own project's daemon. side_effect.yml then runs a failing update
-# (rollback + hold), good ones (cleanup) and the removal of a project. The
-# BunkerWeb WAF on this engine is phase 2 of docs/design/rootless-docker-plan.md.
+# (rollback + hold), good ones (cleanup) and the removal of a project.
 #
 # Test-only adjustments (prepare.yml), none needed on a real host: / made a
 # shared mount; Rocky's newuidmap/newgidmap file capabilities restored;
@@ -22,7 +22,8 @@
 # cannot stack on the outer container's overlayfs); Docker Hub through
 # mirror.gcr.io (projects_docker_registry_mirrors).
 #
-# Each project account's daemon takes ~200 MB: about 2.5 GB of free RAM.
+# Each project account's daemon takes ~200 MB, the WAF a few hundred more:
+# about 3.5 GB of free RAM.
 # Run from the project root:
 #   molecule test -s projects_docker
 # =============================================================================

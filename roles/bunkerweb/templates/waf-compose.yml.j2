@@ -1,24 +1,15 @@
-{#- The WAF project on every Compose runtime (bunkerweb_runtime: docker |
-    podman). Rendered by tasks/settings.yml. -#}
+{#- The WAF project on Compose hosts, either rootless engine
+    (bunkerweb_runtime: podman | docker). Rendered by tasks/settings.yml. -#}
 {% set podman = bunkerweb_runtime == 'podman' %}
 {% set ui_addr = '0.0.0.0' if (bunkerweb_ui_open_on_tailscale | bool and tailscale_enabled | default(false) | bool) else '127.0.0.1' %}
 # Managed by Ansible — do not edit manually. Changes will be overwritten.
 # Role: bunkerweb | Template: waf-compose.yml.j2
 # Deployed to: {{ bunkerweb_dir }} (root:{{ bunkerweb_group }} 0640)
 #
-{% if podman %}
-# BunkerWeb on a Podman host. Run by the projects role as the internal project
-# "bunkerweb", rootless, as the unprivileged account
-# {{ bunkerweb_podman_account }}: images are pulled by ct-pull and ID-checked,
+# BunkerWeb on a {{ 'Podman' if podman else 'rootless Docker' }} host. Run by the projects role as the
+# internal project "bunkerweb", rootless, as the unprivileged account
+# {{ bunkerweb_project_account }}: images are pulled by ct-pull and ID-checked,
 # updates roll back on failed health checks (projectctl).
-{% else %}
-# BunkerWeb on a Docker host, on the HOST's network (bunkerweb-plan.md, B2):
-# it reaches each protected project on 127.0.0.1:<upstream_port>, exactly as
-# on Podman hosts, and sees real client addresses. The firewall (ufw-waf block
-# in before.rules) redirects public 80/443 to 8080/8443, lets only BunkerWeb
-# (UID {{ bunkerweb_container_uid }}) and root reach the upstreams and the API, and limits
-# BunkerWeb's egress to DNS + 443.
-{% endif %}
 #
 # NO AUTODISCOVERY: every site comes from projects[].waf in the
 # inventory, so no container needs access to a container-engine API, and a
@@ -29,13 +20,13 @@
 #
 # Sites ({{ bunkerweb_sites | length }}):
 {% for s in bunkerweb_sites %}
-#   {{ s.server_names | join(' ') }} → project {{ s.project }} on 127.0.0.1:{{ s.upstream_port }}
+#   {{ s.server_names | join(' ') }} → project {{ s.project }} on the host's 127.0.0.1:{{ s.upstream_port }}
 {% endfor %}
 
 x-bunkerweb-api: &bunkerweb-api
-  # The scheduler pushes configuration to BunkerWeb's API, on loopback only.
-  # The token (in the env files) is checked on every call: on a Docker host
-  # loopback is the host's, shared with every local process.
+  # The scheduler pushes configuration to BunkerWeb's API, on loopback only:
+  # the WAF containers' own, which they share (network_mode service:bunkerweb).
+  # The token (in the env files) is checked on every call as well.
   API_LISTEN_IP: "127.0.0.1"
   API_WHITELIST_IP: "127.0.0.0/8"
 
@@ -47,7 +38,8 @@ x-hardening: &hardening
 services:
 
   # ===========================================================================
-  # bunkerweb — the WAF / reverse proxy (UID {{ bunkerweb_container_uid }} inside{{ ', an unprivileged subordinate UID of ' ~ bunkerweb_podman_account ~ ' on the host' if podman else ', and on the host' }}).
+  # bunkerweb — the WAF / reverse proxy (UID {{ bunkerweb_container_uid }} inside, an unprivileged
+  # subordinate UID of {{ bunkerweb_project_account }} on the host).
   # ===========================================================================
 {# §doc bw.compose-waf — The WAF container #}
   bunkerweb:
@@ -59,22 +51,24 @@ services:
     # 127.0.0.1:<port> to the HOST's 127.0.0.1:<port> — one per protected
     # project's upstream. The connection then belongs to this account, which
     # is what the projects role's firewall lets through to the upstream.
-    network_mode: "{{ bunkerweb_podman_network }}"
+    network_mode: "{{ bunkerweb_pasta_network }}"
+{% else %}
+    # The project's Compose network. The account's daemon publishes ports
+    # through pasta, which keeps the REAL client address (rate limits,
+    # bad-behaviour bans and logs need it), and maps the host's loopback to
+    # {{ bunkerweb_upstream_host }}, where the upstreams are reached: the connection belongs to
+    # this account, which is what the projects role's firewall lets through
+    # to an upstream, and the only loopback ports it may reach.
+{% endif %}
     ports:
       # Public 80/443 are redirected to these by the firewall (an
       # unprivileged account cannot bind ports below 1024).
-      - "{{ bunkerweb_podman_http_port }}:8080/tcp"
-      - "{{ bunkerweb_podman_https_port }}:8443/tcp"
-      - "{{ bunkerweb_podman_https_port }}:8443/udp" # HTTP/3 (QUIC)
-{%   if bunkerweb_ui_enabled | bool %}
+      - "{{ bunkerweb_http_port }}:8080/tcp"
+      - "{{ bunkerweb_https_port }}:8443/tcp"
+      - "{{ bunkerweb_https_port }}:8443/udp" # HTTP/3 (QUIC)
+{% if bunkerweb_ui_enabled | bool %}
       # The admin UI shares this network namespace; published here.
       - "{{ ui_addr }}:{{ bunkerweb_ui_port }}:7000/tcp"
-{%   endif %}
-{% else %}
-    # Host networking: listens on the host's 8080/8443 (unprivileged ports;
-    # public 80/443 are redirected to them) and reaches the projects'
-    # loopback upstreams directly.
-    network_mode: host
 {% endif %}
     env_file: [bunkerweb.env]
     environment:
@@ -89,7 +83,7 @@ services:
 {# §doc bw.compose-scheduler — The scheduler container #}
   bw-scheduler:
     image: "{{ bunkerweb_image_refs.scheduler }}"
-    network_mode: "{{ 'service:bunkerweb' if podman else 'host' }}"
+    network_mode: "service:bunkerweb"
     depends_on:
       bunkerweb: { condition: service_started }
 {% if bunkerweb_database == 'mariadb' %}
@@ -116,7 +110,7 @@ services:
       # {{ s.project }}
       {{ id }}_SERVER_NAME: "{{ s.server_names | join(' ') }}"
       {{ id }}_USE_REVERSE_PROXY: "yes"
-      {{ id }}_REVERSE_PROXY_HOST: "http://127.0.0.1:{{ s.upstream_port }}"
+      {{ id }}_REVERSE_PROXY_HOST: "http://{{ bunkerweb_upstream_host }}:{{ s.upstream_port }}"
       {{ id }}_REVERSE_PROXY_URL: "/"
 {%   for k, v in (s.settings | default({})).items() %}
       {{ id }}_{{ k }}: {{ v | string | to_json }}
@@ -135,12 +129,15 @@ services:
 
 {# §doc bw.compose-cloudflare — Real visitor addresses behind Cloudflare #}
       # --- Cloudflare Tunnel -----------------------------------------------------
-      # cloudflared connects from this host. pasta shows such a connection as
-      # coming from loopback or the host's own address, so those are the
-      # only sources whose CF-Connecting-IP header (the real client, set by
-      # Cloudflare's edge) is believed.
+      # cloudflared connects from this host, to 127.0.0.1. pasta shows such a
+      # connection as coming from loopback or the host's own address{% if not podman %};
+      # rootless Docker, from the gateway of the WAF's Compose network, a
+      # subnet of projects_docker_address_pool ({{ projects_docker_address_pool }}), which only this
+      # account's own containers share{% endif %}. Those are the only sources whose
+      # CF-Connecting-IP header (the real client, set by Cloudflare's edge)
+      # is believed.
       USE_REAL_IP: "yes"
-      REAL_IP_FROM: "127.0.0.1 {{ ansible_facts.all_ipv4_addresses | join(' ') }}"
+      REAL_IP_FROM: "127.0.0.1 {{ ansible_facts.all_ipv4_addresses | join(' ') }}{{ (' ' ~ projects_docker_address_pool) if not podman else '' }}"
       REAL_IP_HEADER: "CF-Connecting-IP"
 {% endif %}
     volumes:
@@ -192,7 +189,7 @@ services:
 {# §doc bw.compose-ui — The admin UI container #}
   bw-ui:
     image: "{{ bunkerweb_image_refs.ui }}"
-    network_mode: "{{ 'service:bunkerweb' if podman else 'host' }}"
+    network_mode: "service:bunkerweb"
     depends_on:
 {% if bunkerweb_database == 'mariadb' %}
       bw-db: { condition: service_healthy }
@@ -201,8 +198,9 @@ services:
 {% endif %}
     env_file: [ui.env]
     environment:
-      UI_LISTEN_ADDR: "{{ ui_addr if not podman else '0.0.0.0' }}"
-      UI_LISTEN_PORT: "{{ bunkerweb_ui_port if not podman else 7000 }}"
+      # Inside the WAF's network namespace; published on {{ ui_addr }}:{{ bunkerweb_ui_port }} above.
+      UI_LISTEN_ADDR: "0.0.0.0"
+      UI_LISTEN_PORT: "7000"
     volumes:
       # Session secret and 2FA encryption keys: kept across recreation, or
       # every update would sign everyone out and break 2FA.
@@ -216,14 +214,7 @@ services:
 {% endif %}
 
 volumes:
-{% if podman %}
   bw-storage: {}
-{% else %}
-  bw-storage:
-    # The name earlier versions of this role used: certificates survive the
-    # move to this layout.
-    name: bw-data
-{% endif %}
 {% if bunkerweb_database == 'mariadb' %}
   bw-db: {}
   bw-db-socket: {}

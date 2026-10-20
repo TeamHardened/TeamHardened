@@ -97,20 +97,23 @@ RULES = [
         ),
     },
     # -------------------------------------------------------------------------
-    # WAF002 — BunkerWeb enabled but no server names configured
+    # WAF002 — BunkerWeb enabled but no site to protect
     #
-    # BunkerWeb is an NGINX-based reverse proxy. Without hostnames to proxy,
+    # Sites come from the waf: section of projects entries. BunkerWeb is an
+    # NGINX-based reverse proxy. Without hostnames to proxy,
     # it cannot generate Let's Encrypt certificates, configure virtual hosts,
     # or apply WAF rules. The stack will start but handle no traffic.
     # -------------------------------------------------------------------------
     {
         "id": "WAF002",
         "severity": "ERROR",
-        "check": lambda v: v.get("bunkerweb_enabled") and not v.get("bunkerweb_server_names"),
-        "message": "bunkerweb_enabled: true but bunkerweb_server_names is empty",
+        "check": lambda v: v.get("bunkerweb_enabled") and not any(
+            isinstance(p, dict) and p.get("waf") for p in (v.get("projects") or [])
+            if isinstance(v.get("projects"), list)),
+        "message": "bunkerweb_enabled: true but no projects entry has a waf: section",
         "remediation": (
-            "BunkerWeb is enabled but has no hostnames to proxy. Add at least one "
-            "hostname to bunkerweb_server_names in features.yml."
+            "BunkerWeb is enabled but has no hostnames to proxy. Give at least one "
+            "projects entry a waf: section with its server_names (features.yml)."
         ),
     },
     # -------------------------------------------------------------------------

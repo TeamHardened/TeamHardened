@@ -10,8 +10,18 @@
 # pasta networking (DOCKERD_ROOTLESS_ROOTLESSKIT_NET=pasta, port driver
 # implicit): the only setup that kept the client's real address on all four
 # distributions (docs/design/rootless-docker-plan.md, phase 0); the builtin
-# port driver showed a gateway address on openSUSE's RootlessKit 2.0. The
-# account cannot reach the host's loopback (RootlessKit's default).
+# port driver showed a gateway address on openSUSE's RootlessKit 2.0.
+{% if item.host_loopback | default([]) | length > 0 %}
+#
+# HOST LOOPBACK ON for this account: its containers reach the host's
+# 127.0.0.1 at RootlessKit's gateway, 10.0.2.2 (the WAF reaching each
+# protected project's upstream). The connection is this account's, so the
+# firewall's upstream guards admit it; and the firewall lets this account
+# reach only {{ item.host_loopback | join(', ') }} and DNS on loopback
+# (loopback_only, roles/firewall/templates/ufw-owner-rules.j2).
+{% else %}
+# The account cannot reach the host's loopback (RootlessKit's default).
+{% endif %}
 #
 # Project accounts run their daemon always (WantedBy default.target: their
 # containers live in it); ct-pull and builders have the unit but start it
@@ -24,6 +34,9 @@ Description=Docker (rootless) for {{ item.name }}
 Environment=PATH=/usr/bin:/bin:/usr/sbin:/sbin
 Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=pasta
 Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=implicit
+{% if item.host_loopback | default([]) | length > 0 %}
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=false
+{% endif %}
 ExecStart=/usr/bin/dockerd-rootless.sh
 ExecReload=/bin/kill -s HUP $MAINPID
 TimeoutSec=0

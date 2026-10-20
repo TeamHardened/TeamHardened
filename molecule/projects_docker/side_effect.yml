@@ -89,7 +89,7 @@
 
     - name: Assert web serves again after the rollback
       ansible.builtin.uri:
-        url: http://127.0.0.1:8080/
+        url: http://127.0.0.1:20001/
         return_content: true
       register: served1
       failed_when: "'webtest-ok' not in served1.content"
@@ -163,7 +163,7 @@
         printf 'home: %s\n' "$(test -e /var/lib/project-accounts/ct-second && echo present || echo gone)"
         printf 'chains: %s\n' "$(grep -c 'ct-second' /etc/ufw/before.rules)"
         printf 'webtest: %s\n' "$(systemctl is-active project-webtest.service)"
-        printf 'served: %s\n' "$(curl -s -m 5 http://127.0.0.1:8080/ || echo FAIL)"
+        printf 'served: %s\n' "$(curl -s -m 5 http://127.0.0.1:20001/ || echo FAIL)"
       register: removed
       changed_when: false
 
