@@ -2,6 +2,10 @@
 # =============================================================================
 # molecule/docker/verify.yml — UFW owns DOCKER-USER, on Debian and Rocky
 #
+# A container_mode: none host: the playbook installs and hardens Docker, the
+# admin runs the containers. So the test starts them by hand (docker compose
+# in /srv/webtest) and adds the one route rule that publishes them.
+#
 # The hosts serve each other: each runs small HTTP listeners on tcp/4443
 # (in the containers' egress allow-list) and tcp/4444 (not in it), and each
 # curls the other's published ports. The traffic checks (checks.yml) run
@@ -39,14 +43,14 @@
       register: ufw_status
       changed_when: false
 
-    - name: Assert UFW is active, routed deny, and the route rule for container port 80 exists
+    # Nothing is published until an admin says so: the playbook adds no
+    # route rule on a container_mode: none host.
+    - name: Assert UFW is active, routed deny, and no route rule exists yet
       ansible.builtin.assert:
         that:
           - "ufw_status.stdout is search('Status: active')"
           - ufw_status.stdout is search('deny \(routed\)')
-          - ufw_status.stdout is search('80/tcp\s+ALLOW FWD\s+Anywhere')
-          # no route rule for the blocked service's container port 81
-          - ufw_status.stdout is not search('81/tcp\s+ALLOW FWD')
+          - ufw_status.stdout is not search('ALLOW FWD')
         fail_msg: "{{ ufw_status.stdout_lines }}"
 
     - name: Read package state (Debian)
@@ -93,6 +97,19 @@
       changed_when: false
       failed_when: blocks.stdout_lines | map('regex_replace', '^.*:', '') | map('int') | list != [2, 2]
 
+- name: Verify — start the test containers by hand
+  hosts: all
+  become: true
+  tasks:
+    # restart: unless-stopped (prepare.yml) brings them back whenever
+    # dockerd starts, as an admin's containers on a real host.
+    - name: Start the test containers with docker compose
+      ansible.builtin.command:
+        cmd: docker compose -p webtest up -d --wait
+        chdir: /srv/webtest
+      register: compose_up
+      changed_when: true
+
 - name: Verify — traffic, then survival of reloads and restarts (one host at a time)
   hosts: all
   become: true
@@ -102,34 +119,26 @@
     peer_ip: "{{ hostvars[peer].ansible_facts.default_ipv4.address }}"
     my_ip: "{{ ansible_facts.default_ipv4.address }}"
   tasks:
-    - name: Checks after converge
-      ansible.builtin.include_tasks: checks.yml
-      vars:
-        phase: converge
-
     # The route rule is what opens the port: without it the published port
-    # is dropped by DOCKER-USER.
-    - name: Delete the route rule for container port 80
-      ansible.builtin.command: ufw route delete allow proto tcp to any port 80
-      changed_when: true
-
-    - name: Published port 8081 is NOT reachable without the route rule
+    # is dropped by DOCKER-USER. Route rules name the CONTAINER port (80),
+    # because DOCKER-USER sees the packet after Docker rewrote it.
+    - name: Published port 8081 is NOT reachable without a route rule
       ansible.builtin.command: curl -sS -m 4 http://{{ my_ip }}:8081/
       delegate_to: "{{ peer }}"
       register: no_route
       changed_when: false
       failed_when: no_route.rc == 0
 
-    - name: Restore the route rule
+    - name: Add the route rule for container port 80, as an admin would
       ansible.builtin.command: >-
         ufw route allow proto tcp to any port 80
-        comment 'Compose: webtest/web (host port 8081)'
+        comment 'webtest web (host port 8081), added by hand'
       changed_when: true
 
-    - name: Checks after restoring the route rule
+    - name: Checks after adding the route rule
       ansible.builtin.include_tasks: checks.yml
       vars:
-        phase: route rule restored
+        phase: route rule added
 
     - name: ufw reload
       ansible.builtin.command: ufw reload
@@ -161,9 +170,8 @@
         phase: restart ufw
 
     # Boot equivalent: empty ruleset, then the services in boot order (UFW
-    # before the network, dockerd after it, then the project unit, which
-    # Requires= docker and is stopped with it), and again with Docker and
-    # the containers up before UFW.
+    # before the network, dockerd after it, which restarts the containers),
+    # and again with Docker and the containers up before UFW.
     - name: Replay a boot — UFW first, then Docker
       ansible.builtin.shell: |
         set -e
@@ -172,7 +180,6 @@
         systemctl reset-failed docker.service docker.socket || true
         systemctl start ufw.service
         systemctl start docker.service
-        systemctl start project-webtest.service
       changed_when: true
 
     - name: Checks after boot replay (UFW, then Docker)
@@ -187,7 +194,6 @@
         nft flush ruleset
         systemctl reset-failed docker.service docker.socket || true
         systemctl start docker.service
-        systemctl start project-webtest.service
         systemctl start ufw.service
       changed_when: true
 
@@ -207,168 +213,6 @@
       register: filters
       changed_when: false
       failed_when: filters.stdout | int != 2
-
-# =============================================================================
-# BunkerWeb on the host's network (bunkerweb role). After the reload/restart
-# checks above, so it also proves the WAF came back after them.
-# =============================================================================
-- name: Verify — the WAF in front of the test project (one host at a time)
-  hosts: all
-  become: true
-  serial: 1
-  vars:
-    peer: "{{ (groups['all'] | difference([inventory_hostname])) | first }}"
-    peer_ip: "{{ hostvars[peer].ansible_facts.default_ipv4.address }}"
-  tasks:
-    - name: Wait until the peer's WAF serves webtest through its port 80
-      ansible.builtin.uri:
-        url: "http://{{ peer_ip }}:80/"
-        headers:
-          Host: webtest.molecule.test
-        return_content: true
-      register: waf_ready
-      until: "'web-ok' in (waf_ready.content | default(''))"
-      retries: 60
-      delay: 5
-
-    - name: Connect to the peer through and around the WAF
-      ansible.builtin.shell: |
-        c() { curl -s -m 5 -o /dev/null -w '%{http_code}' "$@" || true; }
-        printf 'xss: %s\n' "$(c -H 'Host: webtest.molecule.test' 'http://{{ peer_ip }}:80/?q=<script>alert(1)</script>')"
-        printf 'unknown-host: %s\n' "$(c -H 'Host: elsewhere.example' http://{{ peer_ip }}:80/)"
-        printf 'direct-8080: %s\n' "$(c -H 'Host: webtest.molecule.test' http://{{ peer_ip }}:8080/)"
-        printf 'api-5000: %s\n' "$(c http://{{ peer_ip }}:5000/)"
-      register: waf_in
-      changed_when: false
-
-    - name: Assert the project is reachable from outside only through the WAF
-      ansible.builtin.assert:
-        that:
-          - "'xss: 403' in waf_in.stdout"               # ModSecurity CRS
-          - "'unknown-host: 200' not in waf_in.stdout"  # DISABLE_DEFAULT_SERVER
-          - "'direct-8080: 000' in waf_in.stdout"       # only redirected traffic
-          - "'api-5000: 000' in waf_in.stdout"          # the API is loopback-only
-        fail_msg: "{{ waf_in.stdout }}"
-
-    - name: Read the peer's WAF log for this host's address
-      ansible.builtin.shell: |
-        docker logs bunkerweb-bunkerweb-1 2>&1 | grep -c '{{ ansible_facts.default_ipv4.address }}' || true
-      delegate_to: "{{ peer }}"
-      register: waf_client
-      changed_when: false
-
-    - name: Check the loopback guards, the local redirect and the retired rules
-      ansible.builtin.shell: |
-        u() { if runuser -u "$1" -- curl -s -m 5 -o /dev/null "$2" 2>/dev/null; then echo "$1 $2=open"; else echo "$1 $2=refused"; fi; }
-        u nobody http://127.0.0.1:8090/
-        u nobody http://127.0.0.1:5000/
-        printf 'root-8090: %s\n' "$(curl -s -m 5 http://127.0.0.1:8090/ || echo FAIL)"
-        printf 'local-80: %s\n' "$(curl -s -m 5 -H 'Host: webtest.molecule.test' http://127.0.0.1:80/ || echo FAIL)"
-        printf 'route-rules: %s\n' "$(ufw status | grep -cE '^(8080|8443)/tcp +ALLOW FWD')"
-        printf 'waf-netmode: %s\n' "$(docker inspect -f '{{ '{{' }}.HostConfig.NetworkMode{{ '}}' }}' bunkerweb-bunkerweb-1)"
-        m='{{ '{{' }}range .Mounts{{ '}}' }}{{ '{{' }}.Source{{ '}}' }} {{ '{{' }}end{{ '}}' }}'
-        printf 'socket-mounts: %s\n' "$(docker inspect -f "$m" $(docker ps -q) | grep -c docker.sock)"
-      register: waf_host
-      changed_when: false
-
-    - name: Assert the WAF keeps client addresses and guards its loopback services
-      ansible.builtin.assert:
-        that:
-          - waf_client.stdout | trim | int > 0                       # real client address
-          - "'nobody http://127.0.0.1:8090/=refused' in waf_host.stdout"  # no bypass of the WAF
-          - "'nobody http://127.0.0.1:5000/=refused' in waf_host.stdout"  # nor its API
-          - "'root-8090: web-ok' in waf_host.stdout"
-          - "'local-80: web-ok' in waf_host.stdout"                  # cloudflared path
-          - "'route-rules: 0' in waf_host.stdout"                    # old 8080/8443 route rules gone
-          - "'waf-netmode: host' in waf_host.stdout"
-          - "'socket-mounts: 0' in waf_host.stdout"                  # no container holds docker.sock
-        fail_msg: "{{ waf_host.stdout }} / client address lines in the peer's WAF log: {{ waf_client.stdout }}"
-
-    # Debian: bunkerweb_database: mariadb and the admin UI.
-    - name: Check the managed database and the admin UI
-      ansible.builtin.shell: |
-        printf 'db-netmode: %s\n' "$(docker inspect -f '{{ '{{' }}.HostConfig.NetworkMode{{ '}}' }}' bunkerweb-bw-db-1)"
-        printf 'db-user: %s\n' "$(docker inspect -f '{{ '{{' }}.Config.User{{ '}}' }}' bunkerweb-bw-db-1)"
-        q='SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA="bunkerweb"'
-        db="mariadb --socket=/run/mysqld/mysqld.sock -u bunkerweb -p\$MARIADB_PASSWORD -N"
-        printf 'db-tables: %s\n' "$(docker exec bunkerweb-bw-db-1 sh -c "$db -e '$q'")"
-        printf 'scheduler-has-db-pw: %s\n' "$(docker exec bunkerweb-bw-scheduler-1 env | grep -c '^MARIADB_PASSWORD=')"
-        printf 'db-has-api-token: %s\n' "$(docker exec bunkerweb-bw-db-1 env | grep -c '^API_TOKEN=')"
-        printf 'ui: %s\n' "$(curl -s -m 5 -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:7000/)"
-        printf 'ui-listen: %s\n' "$(ss -ltnH 'sport = :7000' | awk '{print $4}' | sort -u | tr '\n' ' ')"
-      register: waf_db
-      changed_when: false
-      when: inventory_hostname == 'docker-debian13'
-
-    - name: Assert the database has no network and every container only its own secrets
-      ansible.builtin.assert:
-        that:
-          - "'db-netmode: none' in waf_db.stdout"
-          - "'db-user: 999:999' in waf_db.stdout"
-          - "waf_db.stdout is search('db-tables: [1-9]')"            # the scheduler wrote its settings
-          - "'scheduler-has-db-pw: 0' in waf_db.stdout"
-          - "'db-has-api-token: 0' in waf_db.stdout"
-          - "'ui: 303 http://127.0.0.1:7000/login' in waf_db.stdout"
-          - "'ui-listen: 127.0.0.1:7000 ' in waf_db.stdout"           # loopback only
-        fail_msg: "{{ waf_db.stdout }}"
-      when: inventory_hostname == 'docker-debian13'
-
-- name: Verify — CrowdSec bans from the WAF's output (crowdsec role)
-  hosts: all
-  become: true
-  gather_facts: false
-  tasks:
-    # Fresh documentation address on every run: CrowdSec ignores an address
-    # for a few minutes after a scenario fired for it ("blackhole").
-    - name: Pick this run's test address
-      ansible.builtin.set_fact:
-        waf_ip: "203.0.113.{{ 254 | random(start=1) }}"
-
-    - name: List CrowdSec's listening sockets
-      ansible.builtin.command: ss -ltnpH
-      register: listeners
-      changed_when: false
-
-    - name: Assert the local API is on its own loopback port
-      ansible.builtin.assert:
-        that: listeners.stdout_lines | select('search', '127\.0\.0\.1:6070 .*"crowdsec"') | list | length == 1
-        fail_msg: "{{ listeners.stdout_lines }}"
-
-    # The lines go to the WAF container's own output, which is what Docker
-    # hands CrowdSec: a burst of probes for sensitive files.
-    - name: Write a burst of probe lines to the WAF container's output
-      ansible.builtin.shell:
-        executable: /bin/bash
-        cmd: |
-          set -euo pipefail
-          now=$(date -u +'%d/%b/%Y:%H:%M:%S +0000')
-          for p in .env .git/config wp-config.php.bak backup.sql .aws/credentials \
-                   admin.php phpinfo.php config.json .htpasswd server-status db.sql test.php; do
-            line="webtest.molecule.test {{ waf_ip }} - r$RANDOM - [$now] \"GET /$p HTTP/1.1\" 404 10 \"-\" \"Mozilla/5.0\""
-            docker exec bunkerweb-bunkerweb-1 sh -c 'printf "%s\n" "$1" > /proc/1/fd/1' _ "$line"
-          done
-      changed_when: true
-
-    - name: Wait for the burst to be banned
-      ansible.builtin.command: cscli decisions list --ip {{ waf_ip }} -o json
-      register: waf_ban
-      until: waf_ban.stdout | from_json | default([], true) | length > 0
-      retries: 15
-      delay: 2
-      changed_when: false
-
-    # The bouncer pulls new decisions every 10 seconds.
-    - name: Wait for the bouncer to put the address in its firewall set
-      ansible.builtin.command: ipset test crowdsec-blacklists-0 {{ waf_ip }}
-      register: banned
-      until: banned.rc == 0
-      retries: 10
-      delay: 3
-      changed_when: false
-
-    - name: Lift the ban
-      ansible.builtin.command: cscli decisions delete --ip {{ waf_ip }}
-      changed_when: true
 
 # With egress filtering, the host reaches Cloudflare's tunnel endpoint on
 # 7844 through the firewall's cloudflared rule, and not without it: the
@@ -403,27 +247,3 @@
       ansible.builtin.assert:
         that: "cf_edge.stdout_lines == ['with rule: open', 'without rule: blocked', 'restored: open']"
         fail_msg: "{{ cf_edge.stdout_lines }}"
-
-- name: Verify — project names shared with Podman hosts
-  hosts: all
-  become: true
-  tasks:
-    # The same service, group and log command a Podman host has
-    # (roles/docker/templates/project-logs.py.j2).
-    - name: Read a project's service, group and logs the runtime-neutral way
-      ansible.builtin.shell: |
-        printf 'unit: %s\n' "$(systemctl is-active project-webtest.service)"
-        printf 'dir: %s\n' "$(stat -c %G /srv/projects/webtest)"
-        printf 'logs: %s\n' "$(/usr/local/sbin/project-logs webtest -n 5 >/dev/null 2>&1; echo $?)"
-        printf 'bad-arg: %s\n' "$(/usr/local/sbin/project-logs webtest --file /etc/shadow >/dev/null 2>&1; echo $?)"
-        printf 'unknown: %s\n' "$(/usr/local/sbin/project-logs nosuch >/dev/null 2>&1; echo $?)"
-      register: neutral
-      changed_when: false
-
-    - name: Assert Docker projects use the runtime-neutral names
-      ansible.builtin.assert:
-        that: "neutral.stdout_lines == ['unit: active', 'dir: projects', 'logs: 0', 'bad-arg: 2', 'unknown: 2']"
-        fail_msg: >-
-          Expected project-webtest active, its directory owned by the projects
-          group under /srv/projects, project-logs showing its logs and refusing
-          other options and unknown projects. Got {{ neutral.stdout_lines }}.

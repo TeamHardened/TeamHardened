@@ -47,6 +47,31 @@
     # egress.yml sets this when the SMTP relay rules come from DNS.
     firewall_smtp_resolve: false
 
+# §doc firewall.comments — Rule comments without quotes
+# Every rule's comment comes from the configuration (ufw_allowed_ports,
+# ufw_blocked_ports, ufw_cross_host_rules, egress_ports, and each project's
+# public_ports, peer_ports and egress_ports). The ufw module hands it to ufw
+# on a command line it splits shell-style, so a quote in a comment ("the
+# app's port") fails the run halfway through the firewall (found in testing).
+# Checked here, before any rule changes.
+- name: Refuse quotes in firewall rule comments
+  ansible.builtin.assert:
+    that: _quoted | length == 0
+    fail_msg: >-
+      Firewall rule comments cannot contain quotes (' or "): ufw would fail
+      halfway through setting up the firewall. Reword: {{ _quoted | join('; ') }}
+    quiet: true
+  vars:
+    _entries: >-
+      {{ (ufw_allowed_ports | default([])) + (ufw_blocked_ports | default([]))
+         + (ufw_cross_host_rules | default([])) + (egress_ports | default([]))
+         + (host_projects | default([]) | selectattr('public_ports', 'defined') | map(attribute='public_ports') | flatten)
+         + (host_projects | default([]) | selectattr('peer_ports', 'defined') | map(attribute='peer_ports') | flatten)
+         + (host_projects | default([]) | selectattr('egress_ports', 'defined') | map(attribute='egress_ports') | flatten) }}
+    _quoted: >-
+      {{ _entries | selectattr('comment', 'defined') | map(attribute='comment') | map('string')
+         | select('search', "['\"]") | list }}
+
 # -----------------------------------------------------------------------------
 # Step 1: Install UFW
 #

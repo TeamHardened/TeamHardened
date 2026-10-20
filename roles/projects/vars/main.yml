@@ -1,7 +1,8 @@
 ---
 # =============================================================================
-# podman role — internal constants (not user configuration; tuning lives in
-# group_vars/all/advanced.yml under "Podman")
+# projects role — internal constants (not user configuration; tuning lives in
+# group_vars/all/advanced.yml, "Projects"). container_runtime picks the
+# engine: podman, or docker (rootless, one daemon per project account).
 # =============================================================================
 
 # Packages from each distribution's own repositories — no vendor repository,
@@ -14,12 +15,31 @@
 #   acl    — setfacl, used to grant each project account read access to its
 #            own project directory only.
 projects_packages:
-  Debian: [podman, passt, uidmap, acl, git, dbus-user-session]
-  RedHat: [podman, passt, shadow-utils, acl, git]
-  Suse: [podman, passt, shadow, acl, git]
+  podman:
+    Debian: [podman, passt, uidmap, acl, git, dbus-user-session]
+    RedHat: [podman, passt, shadow-utils, acl, git]
+    Suse: [podman, passt, shadow, acl, git]
+  # Docker itself (with its rootless extras: RootlessKit, dockerd-rootless.sh)
+  # comes from the docker role's verified repository; these are the rest.
+  # passt provides pasta, the network stack that keeps clients' addresses
+  # (docs/design/rootless-docker-plan.md, phase 0).
+  docker:
+    Debian: [passt, uidmap, acl, git, dbus-user-session]
+    RedHat: [passt, shadow-utils, acl, git]
+    Suse: [passt, shadow, acl, git]
 
-# docker-compose (the Compose v2 CLI) talks to each account's own Podman API
-# socket. Where it comes from (Phase 0 of docs/design/podman-plan.md):
+# Per engine: the CLI projectctl drives, and each account's API socket
+# (under /run/user/<uid>) that docker-compose talks to. Only that account
+# can open it.
+projects_engine_cli:
+  podman: /usr/bin/podman
+  docker: /usr/bin/docker
+projects_engine_socket:
+  podman: podman/podman.sock
+  docker: docker.sock
+
+# Podman engine: docker-compose (the Compose v2 CLI) talks to each
+# account's own Podman API socket. Where it comes from (Phase 0 of docs/design/podman-plan.md):
 #   Debian 13    — package docker-compose; pulls in only the Docker *client*.
 #   Ubuntu 26.04 — package docker-compose-v2, installed WITHOUT recommended
 #                  packages: its "Recommends: docker.io" would otherwise
@@ -36,6 +56,13 @@ projects_compose_bin_path:
   Ubuntu: /usr/libexec/docker/cli-plugins/docker-compose # installed as a CLI plugin only
   RedHat: /usr/local/bin/docker-compose
   Suse: /usr/local/bin/docker-compose
+# With the Docker engine, Docker's own Compose plugin (docker-compose-plugin
+# from Docker's repository; openSUSE's docker-compose package). A CLI plugin
+# binary also runs on its own, as `docker-compose`.
+projects_docker_compose_bin_path:
+  Debian: /usr/libexec/docker/cli-plugins/docker-compose
+  RedHat: /usr/libexec/docker/cli-plugins/docker-compose
+  Suse: /usr/lib/docker/cli-plugins/docker-compose
 projects_compose_release: v2.40.3
 projects_compose_sha256:
   x86_64: dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372
@@ -44,6 +71,9 @@ projects_compose_sha256:
 # Fixed paths (projectctl.py reads them from projects.json)
 projects_config_dir: /etc/projects
 projects_images_dir: /var/lib/container-images
+# Each project's git data (project_repos.yml): root-only, outside the
+# group-writable checkout, which holds only a .git file pointing here.
+projects_git_dir: /var/lib/projects-git
 projects_auth_dir: /etc/projects/registry-auth
 projects_helper: /usr/local/sbin/projectctl
 projects_log_file: /var/log/project-updates.log

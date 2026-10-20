@@ -1,0 +1,182 @@
+---
+# =============================================================================
+# molecule/projects_docker/side_effect.yml — updates, rollback, cleanup,
+# removal: the podman scenario's, with Docker as the engine
+# =============================================================================
+
+- name: Side effect — failing and successful updates
+  hosts: all
+  become: true
+  tasks:
+    # Every test image's ID, read once through ct-pull's storage: the
+    # updates' cleanup later removes images from there (it keeps only what
+    # some project runs), so IDs looked up afterwards would come back empty
+    # and every "removed" check would pass vacuously.
+    # ct-pull's daemon runs only while projectctl pulls: started here for
+    # the lookup and stopped again, as projectctl leaves it.
+    - name: Record the ID of every test image
+      ansible.builtin.shell: |
+        molecule-as ct-pull systemctl --user start docker.service
+        for t in $(seq 30); do molecule-as ct-pull docker info >/dev/null 2>&1 && break; sleep 1; done
+        for r in busybox:1.37 busybox:1.36 busybox:1.35 busybox:1.34 alpine:3.22; do
+          molecule-as ct-pull docker pull -q docker.io/library/$r >/dev/null
+          id=$(molecule-as ct-pull docker image inspect -f '{% raw %}{{.Id}}{% endraw %}' docker.io/library/$r)
+          printf '%s %s\n' "docker.io/library/$r" "${id#sha256:}"
+        done
+        molecule-as ct-pull systemctl --user stop docker.service
+      register: ref_ids_raw
+      changed_when: false
+
+    - name: Keep the IDs
+      ansible.builtin.set_fact:
+        ref_ids: "{{ dict(ref_ids_raw.stdout_lines | map('split') ) }}"
+
+    - name: Define the helpers
+      ansible.builtin.set_fact:
+        _commit_web: |
+          set -e
+          cd /srv/webtest
+          sed -i "0,/image:/s|image: .*|image: $1|" docker-compose.yml
+          git -c user.name=molecule -c user.email=molecule@test commit -q -am "web: $1"
+        _ids: |
+          python3 - <<'EOF'
+          import json, subprocess
+          st = json.load(open("/var/lib/container-images/state/webtest.json"))
+          run = subprocess.run(["molecule-as", "ct-webtest", "docker", "inspect", "-f", "{% raw %}{{.Image}}{% endraw %}",
+                                "webtest-web-1"], capture_output=True, text=True).stdout.strip()
+          run = run[7:] if run.startswith("sha256:") else run
+          def has(acct, ref):
+              r = subprocess.run(["molecule-as", acct, "docker", "image", "inspect", "-f", "{% raw %}{{.Id}}{% endraw %}", ref],
+                                 capture_output=True, text=True)
+              return r.returncode == 0
+          ids = json.loads('{{ ref_ids | to_json }}')
+          print(json.dumps({"state": st, "running_web": run,
+                            "has": {r: has("ct-webtest", i) for r, i in ids.items()},
+                            "archives": subprocess.run("find /var/lib/container-images -name '*.tar*' | wc -l",
+                                                       shell=True, capture_output=True, text=True).stdout.strip()}))
+          EOF
+
+    - name: Record the image running before the updates
+      ansible.builtin.shell: "{{ _ids }}"
+      register: before
+      changed_when: false
+
+    # ---- 1. a broken image -------------------------------------------------
+    - name: Commit an image without httpd for web, and update
+      ansible.builtin.shell: |
+        set -- docker.io/library/alpine:3.22
+        {{ _commit_web }}
+        /usr/local/sbin/projectctl update webtest
+      register: upd1
+      changed_when: true
+
+    - name: Read the state after the failed update
+      ansible.builtin.shell: "{{ _ids }}"
+      register: after1
+      changed_when: false
+
+    - name: Assert web was rolled back and the failed image is held
+      ansible.builtin.assert:
+        that:
+          - "'ROLLBACK of web' in upd1.stdout"
+          - "'rollback of web succeeded' in upd1.stdout"
+          - (after1.stdout | from_json).running_web == (before.stdout | from_json).running_web
+          - (after1.stdout | from_json).running_web == ref_ids['docker.io/library/busybox:1.37']
+          - (after1.stdout | from_json).state.current.web == (before.stdout | from_json).state.current.web
+          - (after1.stdout | from_json).state.held.web == ref_ids['docker.io/library/alpine:3.22']
+          - (after1.stdout | from_json).archives == '0'
+        fail_msg: "{{ upd1.stdout }} {{ after1.stdout }}"
+
+    - name: Assert web serves again after the rollback
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/
+        return_content: true
+      register: served1
+      failed_when: "'webtest-ok' not in served1.content"
+
+    # ---- 2. the held image is not retried -----------------------------------
+    - name: Update again without a new commit
+      ansible.builtin.command: /usr/local/sbin/projectctl update webtest
+      register: upd2
+      changed_when: false
+
+    - name: Assert the held image was not tried again
+      ansible.builtin.assert:
+        that:
+          - "'up to date' in upd2.stdout"
+          - "'updating web' not in upd2.stdout"
+        fail_msg: "{{ upd2.stdout }}"
+
+    # ---- 3. three good updates ------------------------------------------------
+    - name: Update web to busybox 1.36, 1.35 and 1.34
+      ansible.builtin.shell: |
+        set -- {{ item }}
+        {{ _commit_web }}
+        /usr/local/sbin/projectctl update webtest
+        python3 -c "import json; print('current-web', json.load(open('/var/lib/container-images/state/webtest.json'))['current']['web'])"
+      loop:
+        - docker.io/library/busybox:1.36
+        - docker.io/library/busybox:1.35
+        - docker.io/library/busybox:1.34
+      register: good
+      changed_when: true
+
+    - name: Read the state after the good updates
+      ansible.builtin.shell: "{{ _ids }}"
+      register: after3
+      changed_when: false
+
+    - name: Assert the running set plus one previous set is kept, older ones removed
+      ansible.builtin.assert:
+        that:
+          - _a.state.held == {}
+          - _a.state.previous | length == 1
+          - _a.running_web == _a.state.current.web
+          - _a.running_web == ref_ids['docker.io/library/busybox:1.34']
+          - _a.has['docker.io/library/busybox:1.34']        # running
+          - _a.has['docker.io/library/busybox:1.35']        # rollback target
+          - not _a.has['docker.io/library/busybox:1.36']    # two updates ago: removed
+          - not _a.has['docker.io/library/alpine:3.22']     # failed, never ran: removed
+          - _a.has['docker.io/library/busybox:1.37']        # still used by probe
+          - _a.archives == '0'
+          - good.results | map(attribute='stdout') | select('search', 'updating web') | list | length == 3
+        fail_msg: "{{ after3.stdout }} || {{ good.results | map(attribute='stdout') | join(' || ') }}"
+      vars:
+        _a: "{{ after3.stdout | from_json }}"
+
+- name: Side effect — remove the second project
+  ansible.builtin.import_playbook: converge.yml
+  vars:
+    remove_second: true
+
+- name: Side effect — check the removal
+  hosts: all
+  become: true
+  tasks:
+    - name: Look for anything left of the second project
+      ansible.builtin.shell: |
+        printf 'account: %s\n' "$(getent passwd ct-second || echo gone)"
+        printf 'group: %s\n' "$(getent group ct-second || echo gone)"
+        printf 'subuid: %s\n' "$(grep -c '^ct-second:' /etc/subuid)"
+        printf 'unit: %s\n' "$(test -e /etc/systemd/system/project-second.service && echo present || echo gone)"
+        printf 'state: %s\n' "$(test -e /var/lib/container-images/state/second.json && echo present || echo gone)"
+        printf 'home: %s\n' "$(test -e /var/lib/project-accounts/ct-second && echo present || echo gone)"
+        printf 'chains: %s\n' "$(grep -c 'ct-second' /etc/ufw/before.rules)"
+        printf 'webtest: %s\n' "$(systemctl is-active project-webtest.service)"
+        printf 'served: %s\n' "$(curl -s -m 5 http://127.0.0.1:8080/ || echo FAIL)"
+      register: removed
+      changed_when: false
+
+    - name: Assert the second project is gone and webtest untouched
+      ansible.builtin.assert:
+        that:
+          - "'account: gone' in removed.stdout"
+          - "'group: gone' in removed.stdout"
+          - "'subuid: 0' in removed.stdout"
+          - "'unit: gone' in removed.stdout"
+          - "'state: gone' in removed.stdout"
+          - "'home: gone' in removed.stdout"
+          - "'chains: 0' in removed.stdout"
+          - "'webtest: active' in removed.stdout"
+          - "'served: webtest-ok' in removed.stdout"
+        fail_msg: "{{ removed.stdout }}"

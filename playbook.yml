@@ -913,38 +913,6 @@
               container_runtime (group_vars/all/features.yml) must be docker or
               podman. Got: '{{ container_runtime }}'
 
-        # container_runtime defaults to podman. A host provisioned with Docker
-        # would otherwise get Podman projects next to its running Docker
-        # ones, both claiming the same ports — stop before any role changes
-        # the host.
-        # Docker project units run `docker compose`: project-<name>.service
-        # since 2026-10-17, docker-project-<name>.service before (Podman's
-        # units of either name run projectctl instead).
-        - name: Find Docker projects installed on this host
-          ansible.builtin.find:
-            paths: /etc/systemd/system
-            patterns: ["project-*.service", "docker-project-*.service"]
-            excludes: ["project-notify@*", "docker-project-notify@*"]
-            contains: '/usr/bin/docker compose'
-          register: _installed_docker_projects
-          when: container_runtime == 'podman'
-
-        - name: Refuse to switch a host with Docker projects to Podman
-          ansible.builtin.assert:
-            that: _installed_docker_projects.files | default([]) | length == 0
-            fail_msg: >-
-              container_runtime is podman (the default for Compose hosts), but
-              this host runs Docker projects
-              ({{ _installed_docker_projects.files | map(attribute='path') | map('basename') | join(', ') }}).
-              To keep Docker, set container_runtime: docker in
-              group_vars/all/features.yml (or for this host only, in its
-              host_vars). To move to rootless Podman, follow
-              "Moving a Docker host to Podman" in roles/projects/README.md :
-              stop and remove each of these services first, then run the
-              playbook again.
-            quiet: true
-          when: container_runtime == 'podman'
-
         # Detect when the Ansible controller's IP is not covered by fail2ban_ignoreip.
         # SSH_CONNECTION contains "src_ip src_port dst_ip dst_port" — the first field
         # is the IP address this playbook is connecting from. If that IP is not in the
@@ -1228,24 +1196,24 @@
       when: logging_enabled | bool
 
     # -------------------------------------------------------------------------
-    # 11. Docker CE + daemon hardening + orchestration mode configuration.
-    #    Mode (compose/kubernetes/none) is controlled by container_mode.
-    #    Skipped when container_runtime: podman (the podman role below runs
-    #    the Compose projects instead).
+    # 11. The ROOT Docker daemon, hardened, where one is still needed
+    #    (docker_rootful): Kubernetes nodes, container_mode: none, the
+    #    monitoring server's stack. Projects never run on it.
     # -------------------------------------------------------------------------
     - role: docker
       tags: [docker]
-      when: container_runtime == 'docker'
+      when: docker_rootful | bool
 
     # -------------------------------------------------------------------------
-    # 11b. Rootless Podman (container_runtime: podman): every projects
-    #    entry runs as its own unprivileged account with its own UID range
-    #    and egress rules; one separate account pulls all images. Needs the
-    #    firewall role (its UFW block) — see roles/projects/README.md .
+    # 11b. Compose projects, rootless (container_mode: compose): every
+    #    projects entry runs as its own unprivileged account with its own UID
+    #    range and egress rules, on Podman or rootless Docker
+    #    (container_runtime); one separate account pulls all images. Needs
+    #    the firewall role (its UFW block) — see roles/projects/README.md .
     # -------------------------------------------------------------------------
     - role: projects
-      tags: [podman]
-      when: container_runtime == 'podman'
+      tags: [projects]
+      when: container_mode == 'compose'
 
     # -------------------------------------------------------------------------
     # 12. Storage — replicated block storage for Kubernetes workloads.
@@ -1367,14 +1335,14 @@
     # -------------------------------------------------------------------------
     - role: bunkerweb
       tags: [bunkerweb, waf]
-      # On Podman hosts the podman role runs the WAF (its own rootless
+      # On Compose hosts the projects role runs the WAF (its own rootless
       # project, sites from projects[].waf) and calls this role's
       # tasks/podman.yml itself; see roles/bunkerweb/README.md . On
       # Kubernetes nodes it installs the WAF into the cluster (from the
       # first kube_control_plane host).
       when: >-
         bunkerweb_enabled | bool
-        and (container_mode == 'kubernetes' or container_runtime == 'docker')
+        and container_mode == 'kubernetes'
 
     # -------------------------------------------------------------------------
     # 23. Monitoring exporter — Prometheus node_exporter for the monitoring

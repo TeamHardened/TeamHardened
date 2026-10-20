@@ -437,6 +437,32 @@
 ## that access. Default true: this socket is the single most valuable
 ## privileged interface on a container host. The container_mode branch below
 ## (which rule set is rendered) is independent of whether monitoring is on.
+{# §doc auditd.rules-docker — The root Docker daemon #}
+{% macro root_docker_rules() -%}
+## --- Root Docker daemon (docker_rootful: container_mode none, the monitoring
+##     server's stack) --------------------------------------------------------
+##
+## Docker's threat model is layered. On this host we monitor:
+##   1. The Docker socket (/var/run/docker.sock) — anyone with access to this
+##      socket has effective root over the host because they can start a
+##      privileged container that mounts the host filesystem.
+##   2. The Docker data directory (/var/lib/docker) — direct writes to image
+##      or container layers bypass Docker's copy-on-write integrity.
+##   3. The docker binary — execution of docker commands is security-relevant
+##      for non-root users (docker group members have root-equivalent access).
+
+## Docker socket — access is root-equivalent; any non-daemon access is suspicious
+-w /var/run/docker.sock  -p rwxa -k docker-socket
+
+## Docker binary execution
+-w /usr/bin/docker       -p x    -k docker
+
+## Direct writes to Docker data directory (outside of Docker daemon operations)
+-w /var/lib/docker/      -p wa   -k docker-data
+
+## Docker daemon and client configuration
+-w /etc/docker/          -p wa   -k docker-config
+{%- endmacro %}
 {% if auditd_container_runtime_monitoring_enabled | default(true) %}
 {% if container_mode | default('compose') == 'kubernetes' %}
 {# §doc auditd.rules-k8s — Kubernetes nodes #}
@@ -501,70 +527,58 @@
 -w /var/run/docker.sock  -p rwxa -k docker-socket
 -w /usr/bin/docker       -p x    -k docker
 
-{% elif container_runtime | default('docker') == 'podman' %}
-{# §doc auditd.rules-podman — Podman hosts #}
-## --- Podman host (container_runtime: podman) ---------------------------------
+{% elif container_mode | default('compose') == 'compose' %}
+{# §doc auditd.rules-projects — Compose hosts: rootless projects #}
+## --- Compose host: rootless projects (projects role) --------------------------
 ##
-## Rootless Podman has no root daemon and no socket that grants root, so the
-## Docker rules below do not apply. Each project runs as its own account; what
-## would let an attacker break that isolation, or run code as root, is:
+## Every project runs as its own account, on rootless Podman or its own
+## rootless dockerd (container_runtime): no project's engine is root, and no
+## socket here grants root. What would let an attacker break that isolation,
+## or run code as root, is:
 ##
-##   1. Runtime configuration (/etc/containers/) — the registries, the image
-##      signature policy and the hardening defaults every container inherits.
-##   2. Project definitions (/etc/projects/) — which repository each project
+##   1. Project definitions (/etc/projects/) — which repository each project
 ##      runs, the WAF's configuration and the registry credentials.
-##   3. The projectctl helpers — run as root by systemd; a changed helper
+##   2. The projectctl helpers — run as root by systemd; a changed helper
 ##      is code running as root.
-##   4. Subordinate ID ranges (/etc/subuid, /etc/subgid) — each project's
+##   3. Subordinate ID ranges (/etc/subuid, /etc/subgid) — each project's
 ##      private UID range; two projects given overlapping ranges could read
 ##      each other's files.
-##   5. The verified-image records (/var/lib/container-images/) — which image
+##   4. The verified-image records (/var/lib/container-images/) — which image
 ##      IDs each project may run; a forged entry would run an unreviewed image.
-##   6. podman run by a person — an admin, or a project-admin through
-##      `sudo -u ct-<project> podman`. Runs started by systemd (updates, health
-##      checks) have no login UID and are not recorded, so the log stays quiet.
+##   5. The engine, run by a person — an admin, or a project-admin through
+##      `sudo -u ct-<project> podman` (or docker). Runs started by systemd
+##      (updates, health checks) have no login UID and are not recorded, so
+##      the log stays quiet.
+##   Podman: its configuration (/etc/containers/), which every container
+##   inherits. Docker: the rootless daemon's launchers (dockerd-rootless.sh,
+##   RootlessKit), which each account's daemon runs; each account's
+##   daemon.json and unit are root-owned in its home.
 ##
 ## The paths are fixed in roles/projects/vars/main.yml. This role runs before the
-## podman role, so on a first run some do not exist yet: every watch names a
+## projects role, so on a first run some do not exist yet: every watch names a
 ## path whose parent always exists, and the kernel starts watching when the
 ## path is created.
 
+-w /etc/projects/              -p wa -k projects-config
+-w /usr/local/sbin/projectctl  -p wa -k projects-helpers
+-w /usr/local/sbin/project-logs -p wa -k projects-helpers
+-w /etc/subuid                 -p wa -k projects-subids
+-w /etc/subgid                 -p wa -k projects-subids
+-w /var/lib/container-images/  -p wa -k projects-images
+{%   if container_runtime | default('podman') == 'podman' %}
 -w /etc/containers/            -p wa -k podman-config
--w /etc/projects/           -p wa -k podman-projects
--w /usr/local/sbin/projectctl       -p wa -k podman-helpers
--w /usr/local/sbin/project-logs         -p wa -k podman-helpers
--w /etc/subuid                 -p wa -k podman-subids
--w /etc/subgid                 -p wa -k podman-subids
--w /var/lib/container-images/  -p wa -k podman-images
--a always,exit -F path=/usr/bin/podman -F perm=x -F auid>=1000 -F auid!=unset -k podman-admin
+-a always,exit -F path=/usr/bin/podman -F perm=x -F auid>=1000 -F auid!=unset -k projects-admin
+{%   else %}
+-w /usr/bin/dockerd-rootless.sh -p wa -k projects-helpers
+-w /usr/bin/rootlesskit        -p wa -k projects-helpers
+-a always,exit -F path=/usr/bin/docker -F perm=x -F auid>=1000 -F auid!=unset -k projects-admin
+{%   endif %}
+{%   if docker_rootful | default(false) | bool %}
+
+{{ root_docker_rules() }}
+{%-  endif %}
 {% else %}
-{# §doc auditd.rules-docker — Docker and Compose hosts #}
-## --- Docker host (container_runtime: docker, or container_mode: none) ---------
-##
-## Docker's threat model is layered. On this host we monitor:
-##   1. The Docker socket (/var/run/docker.sock) — anyone with access to this
-##      socket has effective root over the host because they can start a
-##      privileged container that mounts the host filesystem.
-##   2. The Docker data directory (/var/lib/docker) — direct writes to image
-##      or container layers bypass Docker's copy-on-write integrity.
-##   3. The docker binary — execution of docker commands is security-relevant
-##      for non-root users (docker group members have root-equivalent access).
-
-## Docker socket — access is root-equivalent; any non-daemon access is suspicious
--w /var/run/docker.sock  -p rwxa -k docker-socket
-
-## Docker binary execution
--w /usr/bin/docker       -p x    -k docker
-
-## Direct writes to Docker data directory (outside of Docker daemon operations)
--w /var/lib/docker/      -p wa   -k docker-data
-
-## The project-logs helper — run as root through project-admins' sudo rules,
-## like on Podman hosts; a changed helper would run anything as root
--w /usr/local/sbin/project-logs  -p wa  -k docker-helpers
-
-## Docker daemon and client configuration
--w /etc/docker/          -p wa   -k docker-config
+{{ root_docker_rules() }}
 {% endif %}
 {% endif %}
 

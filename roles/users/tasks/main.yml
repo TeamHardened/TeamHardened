@@ -178,13 +178,15 @@
 # =============================================================================
 # Dev server warning
 # When unsafe_dev_server: true is set in inventory, project-admins gain
-# writable compose files and, on Docker hosts, docker group membership: on
-# Docker both are root-equivalent.
+# writable compose files: their next update runs whatever they wrote, without
+# a superuser's review. (They never get the docker group: projects run
+# rootless on either engine, and a root Docker daemon, root-equivalent, runs
+# only where no project-admin works.)
 # This warning ensures the operator is aware of the security trade-off.
 # =============================================================================
 
 # §doc users.dev-server — Dev servers
-- name: "WARNING: unsafe_dev_server=true — project-admins will have root-equivalent docker access"
+- name: "WARNING: unsafe_dev_server=true — project-admins can change their Compose files unreviewed"
   ansible.builtin.debug:
     msg:
       - "╔══════════════════════════════════════════════════════════════════╗"
@@ -192,7 +194,6 @@
       - "║"
       - "║  Project-admins on this host will receive:"
       - "║    • Write access to their projects' Compose files"
-      - "║    • On Docker hosts: docker group membership (root-equivalent)"
       - "║"
       - "║  DO NOT enable unsafe_dev_server on production hosts."
       - "╚══════════════════════════════════════════════════════════════════╝"
@@ -225,8 +226,7 @@
 #   superuser            + the OS sudo group (sudo / wheel), projects_group,
 #                          and docker
 #   project-admin        + project-<name> for each project listing them
-#                          in project_admins; + docker only when
-#                          unsafe_dev_server is true for this host
+#                          in project_admins
 #   anyone               + groups named in users_preserved_groups or their own
 #                          preserved_groups field, IF they are already a member
 #
@@ -321,7 +321,6 @@
     _groups: >-
       {{ [admin_group]
          + ([users_sudo_group, projects_group, 'docker'] if _is_superuser else _project_groups)
-         + (['docker'] if (not _is_superuser and unsafe_dev_server | default(false) | bool) else [])
          + _preserved_groups }}
   loop: "{{ users_active_users }}"
   loop_control:
@@ -577,7 +576,7 @@
 # =============================================================================
 # Project-admin notification infrastructure
 # A JSON mapping of project names to project-admin email addresses and a
-# helper script that reads it. Used by the docker role's service failure
+# helper script that reads it. Used by the projects role's service failure
 # handler, auto-update rollback alerts, and CVE scan per-project alerts.
 # =============================================================================
 

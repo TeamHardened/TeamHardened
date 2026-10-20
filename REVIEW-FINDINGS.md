@@ -58,20 +58,20 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
 
 ## Remaining — High
 
-1. 🔧 **docker — compose-file lockdown is bypassable (privilege escalation).** Scoped
+1. ✅ **SUPERSEDED (2026-10-19)** — projects no longer run on a root daemon: both engines run them rootless, as the project's account (projects role), so a replaced Compose file runs with that account's rights, not root's. It still skips the playbook's Compose checks until the next run. ~~**docker — compose-file lockdown is bypassable (privilege escalation).** Scoped
    project dirs are `02775` group-writable with **no sticky bit**; POSIX unlink permission
    comes from the *directory*, so a project-admin can `rm docker-compose.yml && cp own one`
    and replace the root-owned file, which the per-project systemd unit then runs **as root**
    (`volumes: [/:/host]`, `privileged: true`, …). *Fix:* run compose from a root-only copy
    (e.g. `/etc/docker-projects/<name>/docker-compose.yml`) instead of the admin-writable git
    checkout, or set the sticky bit + a root-owned non-writable parent for the compose file.
-   [project_repos.yml:98-160](roles/docker/tasks/project_repos.yml)
-2. 🔧 **docker — root `git pull` in an admin-writable repo → git-hook RCE as root.** The
+   [project_repos.yml](roles/projects/tasks/project_repos.yml)~~
+2. ✅ **FIXED (2026-10-19)** — the finding carried over to projectctl's root `git pull`; `.git` is now root:root and not group-writable on every host (projects role, project_repos.yml), and git's own ownership check refuses a replaced `.git`. ~~**docker — root `git pull` in an admin-writable repo → git-hook RCE as root.** The
    auto-update service (root) runs `git pull` in the group-writable tree; a planted
    `.git/hooks/post-merge` executes as root. Same fix as #1 (run as a per-project non-root
    user, or `core.hooksPath=/dev/null` + root-owned `.git`).
-   [docker-update-rollback.sh.j2:290](roles/docker/templates/docker-update-rollback.sh.j2)
-3. 🔧 **docker — `.env` interpolation bypasses the compose lockdown.** `.env` stays
+   (the retired docker-update-rollback.sh.j2)~~
+3. 🔧 **Reduced (2026-10-19)**: projects run rootless now, so a `.env` change reaches only what the project's account may, and `image:` is replaced by the override's verified IDs; host paths still change without review. **docker — `.env` interpolation bypasses the compose lockdown.** `.env` stays
    admin-writable and Compose interpolates it into `image:`/`volumes:` — a project-admin can
    point `IMAGE=` or a `${DATA}` host path anywhere even with a locked compose file. Document
    the constraint and/or lock `.env` with a separate non-interpolating overrides mechanism.

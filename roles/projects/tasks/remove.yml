@@ -1,7 +1,7 @@
 ---
 # §doc projects.remove — Removing a project
 # =============================================================================
-# podman role — remove projects that are no longer in projects
+# projects role — remove projects that are no longer in projects
 #
 # Only accounts carrying the podman-host marker in their GECOS field are ever
 # considered, so an account this role did not create is never touched.

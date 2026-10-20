@@ -364,12 +364,12 @@
       ansible.builtin.shell: |
         c() { "$1" -S "$2" 2>/dev/null | grep -c -- "-j $3"; }
         n() { printf '%s nat=%s/%s local=%s/%s in=%s/%s out=%s/%s\n' "$1" \
-          "$(iptables -t nat -S PREROUTING | grep -c -- '-j ufw-podman-redirect$')" \
-          "$(ip6tables -t nat -S PREROUTING | grep -c -- '-j ufw-podman-redirect$')" \
-          "$(iptables -t nat -S OUTPUT | grep -c -- '-j ufw-podman-redirect-local')" \
-          "$(ip6tables -t nat -S OUTPUT | grep -c -- '-j ufw-podman-redirect-local')" \
-          "$(c iptables ufw-before-input ufw-podman-input)" "$(c ip6tables ufw6-before-input ufw-podman-input)" \
-          "$(c iptables ufw-before-output ufw-podman-output)" "$(c ip6tables ufw6-before-output ufw-podman-output)"; }
+          "$(iptables -t nat -S PREROUTING | grep -c -- '-j ufw-projects-redirect$')" \
+          "$(ip6tables -t nat -S PREROUTING | grep -c -- '-j ufw-projects-redirect$')" \
+          "$(iptables -t nat -S OUTPUT | grep -c -- '-j ufw-projects-redirect-local')" \
+          "$(ip6tables -t nat -S OUTPUT | grep -c -- '-j ufw-projects-redirect-local')" \
+          "$(c iptables ufw-before-input ufw-projects-input)" "$(c ip6tables ufw6-before-input ufw-projects-input)" \
+          "$(c iptables ufw-before-output ufw-projects-output)" "$(c ip6tables ufw6-before-output ufw-projects-output)"; }
         n start; ufw reload >/dev/null; ufw reload >/dev/null; n reloaded
         systemctl restart ufw; n restarted
         ufw disable >/dev/null; n disabled
@@ -386,7 +386,7 @@
           - "'restarted nat=1/1 local=1/1 in=1/1 out=1/1' in hooks.stdout"
           - "'disabled nat=0/0 local=0/0 in=0/0 out=0/0' in hooks.stdout"
           - "'enabled nat=1/1 local=1/1 in=1/1 out=1/1' in hooks.stdout"
-          - "'first-in-output: -A ufw-before-output -j ufw-podman-output' in hooks.stdout"
+          - "'first-in-output: -A ufw-before-output -j ufw-projects-output' in hooks.stdout"
         fail_msg: "{{ hooks.stdout }}"
 
     # ---- project isolation on disk --------------------------------------------
@@ -427,6 +427,11 @@
         printf 'own-logs: %s\n' "$(s /usr/local/sbin/project-logs webtest -n 5)"
         printf 'own-logs-bad-arg: %s\n' "$(s /usr/local/sbin/project-logs webtest --file /etc/shadow)"
         printf 'other-logs: %s\n' "$(s /usr/local/sbin/project-logs second)"
+        w() { if runuser -u padmin -- sh -c "$1" >/dev/null 2>&1; then echo yes; else echo no; fi; }
+        printf 'writes-checkout: %s\n' "$(w 'touch /srv/projects/webtest/padmin-probe && rm /srv/projects/webtest/padmin-probe')"
+        printf 'writes-git-pointer: %s\n' "$(w 'echo >> /srv/projects/webtest/.git')"
+        printf 'writes-git-config: %s\n' "$(w 'echo >> /var/lib/projects-git/webtest/config')"
+        printf 'writes-git-hook: %s\n' "$(w 'touch /var/lib/projects-git/webtest/hooks/post-merge')"
         printf 'after-restart: %s\n' "$(systemctl is-active project-webtest.service)"
       register: sudo_out
       changed_when: false
@@ -445,6 +450,11 @@
           - "'own-logs-bad-arg: denied' in sudo_out.stdout"   # only whitelisted options
           - "'other-logs: denied' in sudo_out.stdout"
           - "'after-restart: active' in sudo_out.stdout"
+          # root runs git in the checkout: its git data must stay out of reach
+          - "'writes-git-pointer: no' in sudo_out.stdout"
+          - "'writes-checkout: yes' in sudo_out.stdout"
+          - "'writes-git-config: no' in sudo_out.stdout"
+          - "'writes-git-hook: no' in sudo_out.stdout"
         fail_msg: "{{ sudo_out.stdout }}"
 
     # ---- digest-pinned images are not fetched again ---------------------------

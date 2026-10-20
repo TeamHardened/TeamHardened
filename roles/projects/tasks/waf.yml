@@ -1,6 +1,6 @@
 ---
 # =============================================================================
-# podman role — the BunkerWeb WAF as an internal project (bunkerweb_enabled)
+# projects role — the BunkerWeb WAF as an internal project (bunkerweb_enabled)
 #
 # The bunkerweb role validates projects[].waf and renders the WAF's
 # Compose file and secrets (roles/bunkerweb/tasks/podman.yml); this role

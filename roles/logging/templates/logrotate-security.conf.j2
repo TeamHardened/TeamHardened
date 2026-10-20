@@ -107,22 +107,6 @@
 }
 
 # -------------------------------------------------------------------------
-# Docker auto-update script log
-# The docker role deploys an auto-update-rollback script that pulls new
-# container images and rolls back on health-check failure. Its cron output
-# goes here, providing an audit trail of which images were updated and whether
-# any rollbacks occurred.
-# -------------------------------------------------------------------------
-/var/log/docker-updates.log {
-    {{ log_rotate_frequency }}
-    rotate {{ log_rotate_keep }}
-    compress
-    delaycompress
-    missingok
-    notifempty
-}
-
-# -------------------------------------------------------------------------
 # Alerts raised with host-alert
 # Written by syslog-ng's 80-host-alerts.conf drop-in; the host-alert-mail
 # service follows it and emails each alert. A year of alerts, like the other

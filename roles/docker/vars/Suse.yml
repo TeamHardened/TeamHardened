@@ -45,3 +45,8 @@ docker_old_packages:
 # Alias of the Docker CE zypper repository older versions of this role added.
 # Removed on existing hosts so zypper no longer trusts or refreshes it.
 docker_legacy_zypper_repo: docker-ce-stable
+
+# Rootless mode (projects role, container_runtime: docker): RootlessKit and
+# dockerd-rootless.sh, which run one unprivileged daemon per project account.
+docker_rootless_packages:
+  - docker-rootless-extras

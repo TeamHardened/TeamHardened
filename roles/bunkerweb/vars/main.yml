@@ -48,7 +48,7 @@ bunkerweb_docker_dir: /opt/bunkerweb
 # firewall's WAF rules match it.
 bunkerweb_container_uid: 101
 
-# Ports inside the BunkerWeb container; the podman role redirects public
+# Ports inside the BunkerWeb container; the projects role redirects public
 # 80/443 to these (projects_low_port_offset 8000).
 bunkerweb_podman_http_port: 8080
 bunkerweb_podman_https_port: 8443

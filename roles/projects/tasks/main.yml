@@ -25,14 +25,10 @@
 - name: Install Podman, its helpers and docker-compose
   ansible.builtin.include_tasks: install.yml
 
-- name: Clone project repositories (shared with the docker role)
-  ansible.builtin.include_role:
-    name: docker
-    tasks_from: project_repos.yml
-  # The same clone/ownership logic as Docker hosts: repositories stay
-  # root-owned, compose files of projects with project_admins stay
-  # root:root 0644 on production hosts. Only the tasks file is used — the
-  # docker role itself (Docker CE, dockerd) does not run on a Podman host.
+- name: Clone project repositories and set their ownership
+  ansible.builtin.include_tasks: project_repos.yml
+  # Repositories stay root-owned; compose files of projects with
+  # project_admins stay root:root 0644 on production hosts.
 
 - name: Render the BunkerWeb WAF project
   ansible.builtin.include_tasks: waf.yml

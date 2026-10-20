@@ -1,0 +1,190 @@
+---
+# §doc projects.dockerd — Rootless Docker: one daemon per account
+# =============================================================================
+# projects role — each account's own rootless dockerd (container_runtime:
+# docker). Everything here is root-owned inside the account's home: the
+# account runs its daemon but cannot change how it runs (its unit, its
+# daemon.json, which socket its CLI talks to).
+#
+#   ~/.config/docker/daemon.json          dockerd-daemon.json.j2
+#   ~/.config/systemd/user/docker.service  dockerd-user.service.j2
+#   ~/.docker/contexts, config.json        the CLI's context: this account's
+#                                          own socket, so `sudo -u ct-<p>
+#                                          docker ps` (project-admins) reaches
+#                                          that project's daemon only
+#                                          (~/.docker itself is the account's:
+#                                          the CLI's builder writes there)
+# Project accounts run their daemon always; ct-pull and builders only while
+# projectctl uses them.
+# =============================================================================
+
+# ~/.docker itself belongs to the account: the CLI keeps its builder's state
+# there (buildx). The context it reads stays root-owned inside.
+- name: Give each account its own CLI directory
+  ansible.builtin.file:
+    path: "{{ projects_accounts_home }}/{{ item.name }}/.docker"
+    state: directory
+    owner: "{{ item.name }}"
+    group: "{{ item.name }}"
+    mode: "0700"
+  loop: "{{ projects_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Create the root-owned configuration directories in each account's home
+  ansible.builtin.file:
+    path: "{{ projects_accounts_home }}/{{ item.0.name }}/{{ item.1 }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: >-
+    {{ projects_accounts | product(['.config', '.config/docker', '.config/systemd', '.config/systemd/user',
+                                    '.config/systemd/user/default.target.wants', '.docker/contexts',
+                                    '.docker/contexts/meta', '.docker/contexts/meta/' ~ ('rootless' | hash('sha256'))]) | list }}
+  loop_control:
+    label: "{{ item.0.name }}: ~/{{ item.1 }}"
+
+- name: Configure each account's daemon (daemon.json)
+  ansible.builtin.template:
+    src: dockerd-daemon.json.j2
+    dest: "{{ projects_accounts_home }}/{{ item.name }}/.config/docker/daemon.json"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ projects_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _projects_dockerd_config
+
+- name: Deploy each account's daemon unit
+  ansible.builtin.template:
+    src: dockerd-user.service.j2
+    dest: "{{ projects_accounts_home }}/{{ item.name }}/.config/systemd/user/docker.service"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ projects_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _projects_dockerd_unit
+
+# The CLI's current context names the account's own socket. DOCKER_HOST, which
+# projectctl sets, overrides it; this is for people using `docker` as the
+# account (sudo -u ct-<project> docker ..., users role).
+- name: Point each account's docker CLI at its own daemon
+  ansible.builtin.copy:
+    dest: "{{ projects_accounts_home }}/{{ item.0.name }}/.docker/{{ item.1.path }}"
+    content: "{{ item.1.content | to_nice_json(indent=2) }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: >-
+    {%- set out = [] -%}
+    {%- for a in projects_accounts -%}
+      {%- set _ = out.append([a, {'path': 'config.json', 'content': {'currentContext': 'rootless'}}]) -%}
+      {%- set _ = out.append([a, {'path': 'contexts/meta/' ~ ('rootless' | hash('sha256')) ~ '/meta.json',
+            'content': {'Name': 'rootless', 'Metadata': {'Description': 'rootless daemon of ' ~ a.name},
+                        'Endpoints': {'docker': {'Host': 'unix:///run/user/' ~ ansible_facts.getent_passwd[a.name][1] ~ '/docker.sock',
+                                                 'SkipTLSVerify': false}}}}]) -%}
+    {%- endfor -%}
+    {{ out }}
+  loop_control:
+    label: "{{ item.0.name }}: ~/.docker/{{ item.1.path }}"
+
+- name: Start project accounts' daemons at boot (root-owned symlink)
+  ansible.builtin.file:
+    src: ../docker.service
+    dest: "{{ projects_accounts_home }}/{{ item.account }}/.config/systemd/user/default.target.wants/docker.service"
+    state: link
+    owner: root
+    group: root
+    force: true
+  loop: "{{ projects_running }}"
+  loop_control:
+    label: "{{ item.account }}"
+
+- name: Reload each account's user manager after its unit changed
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ item.item.name }}"
+      - --
+      - env
+      - -i
+      - "XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[item.item.name][1] }}"
+      - "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ ansible_facts.getent_passwd[item.item.name][1] }}/bus"
+      - systemctl
+      - --user
+      - daemon-reload
+    chdir: /
+  changed_when: true
+  loop: "{{ _projects_dockerd_unit.results | selectattr('changed') | list }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+# A changed daemon.json or unit restarts the daemon, which stops that
+# project's containers (rootless dockerd has no live-restore); the project
+# unit is restarted after it (services.yml), which starts them again.
+- name: Start (or restart, if its configuration changed) each project's daemon
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ item.account }}"
+      - --
+      - env
+      - -i
+      - "XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[item.account][1] }}"
+      - "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ ansible_facts.getent_passwd[item.account][1] }}/bus"
+      - systemctl
+      - --user
+      - "{{ 'restart' if _changed else 'start' }}"
+      - docker.service
+    chdir: /
+  vars:
+    _changed: >-
+      {{ (_projects_dockerd_config.results + _projects_dockerd_unit.results)
+         | selectattr('changed') | map(attribute='item.name') | select('equalto', item.account) | list | length > 0 }}
+  register: _projects_dockerd_started
+  changed_when: _changed | bool
+  loop: "{{ projects_running }}"
+  loop_control:
+    label: "{{ item.account }}"
+
+- name: Record which projects' daemons were restarted
+  ansible.builtin.set_fact:
+    projects_dockerd_restarted: >-
+      {{ _projects_dockerd_started.results | selectattr('changed') | map(attribute='item.name') | list }}
+
+- name: Wait for each project's daemon to answer
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ item.account }}"
+      - --
+      - env
+      - -i
+      - "HOME={{ projects_accounts_home }}/{{ item.account }}"
+      - "PATH=/usr/bin:/bin"
+      - "DOCKER_HOST=unix:///run/user/{{ ansible_facts.getent_passwd[item.account][1] }}/docker.sock"
+      - docker
+      - info
+      - --format
+      - json
+    chdir: /
+  register: _projects_dockerd_info
+  changed_when: false
+  retries: 15
+  delay: 2
+  until: _projects_dockerd_info.rc == 0
+  failed_when: >-
+    _projects_dockerd_info.rc != 0
+    or 'name=rootless' not in (_projects_dockerd_info.stdout | from_json).SecurityOptions
+  loop: "{{ projects_running }}"
+  loop_control:
+    label: "{{ item.account }}"
+  # name=rootless in the security options proves the daemon runs in the
+  # account's user namespace, not as root.

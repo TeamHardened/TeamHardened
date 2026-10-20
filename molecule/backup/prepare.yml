@@ -27,7 +27,7 @@
         mkdir -p /srv/projects/webtest
         echo "compose file" > /srv/projects/webtest/compose.yml
         v={{ '/var/lib/project-accounts/ct-webtest/.local/share/containers/storage/volumes/db/_data'
-             if inventory_hostname == 'backup-debian13' else '/var/lib/docker/volumes/db/_data' }}
+             if inventory_hostname == 'backup-debian13' else '/var/lib/project-accounts/ct-webtest/.local/share/docker/volumes/db/_data' }}
         mkdir -p "$v"
         head -c 100000 /dev/urandom | base64 > "$v/table.dat"
       args:

@@ -38,15 +38,15 @@ Every rule this playbook creates is marked `[managed]` in its comment. At the en
 
 | Threat | Mitigation in the code |
 |---|---|
-| A service exposed by mistake | [default deny inbound and routed](tasks/main.yml#L178 "§doc firewall.defaults") |
-| SSH brute force | [SSH rate limit](tasks/main.yml#L226 "§doc firewall.ssh-limit"), before fail2ban |
+| A service exposed by mistake | [default deny inbound and routed](tasks/main.yml#L203 "§doc firewall.defaults") |
+| SSH brute force | [SSH rate limit](tasks/main.yml#L251 "§doc firewall.ssh-limit"), before fail2ban |
 | A port left open after its service went | [rule pruning](tasks/prune.yml#L2 "§doc firewall.prune") |
 | A peer-only service reachable from the internet | [peer rules](tasks/cross_host_rules.yml#L2 "§doc firewall.cross-host-gen") name each peer's address |
-| A port that must never open | [explicit DENY rules](tasks/main.yml#L438 "§doc firewall.blocked") |
+| A port that must never open | [explicit DENY rules](tasks/main.yml#L463 "§doc firewall.blocked") |
 | A compromised server calling out | [egress filtering](tasks/egress.yml#L48 "§doc firewall.egress"), with [rules per enabled feature](tasks/egress.yml#L116 "§doc firewall.egress-auto") |
 | A mail relay rule open to the whole internet | [the provider's published ranges](filter_plugins/smtp_egress.py#L2 "§doc firewall.smtp-ranges"), or [its DNS answers, refreshed daily](tasks/smtp_resolved.yml#L2 "§doc firewall.smtp-resolved") |
-| A second firewall manager undoing UFW's rules | [firewalld masked](tasks/main.yml#L521 "§doc firewall.firewalld"); [conflicting iptables services removed](tasks/main.yml#L114 "§doc firewall.legacy") |
-| Scans going unnoticed | [logging at low](tasks/main.yml#L566 "§doc firewall.logging") feeds CrowdSec's scan detection |
+| A second firewall manager undoing UFW's rules | [firewalld masked](tasks/main.yml#L546 "§doc firewall.firewalld"); [conflicting iptables services removed](tasks/main.yml#L139 "§doc firewall.legacy") |
+| Scans going unnoticed | [logging at low](tasks/main.yml#L591 "§doc firewall.logging") feeds CrowdSec's scan detection |
 
 ### Security measures in detail
 
@@ -70,7 +70,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > `ufw limit <port>/tcp` refuses new connections from a source address that has opened 6 or more in the last 30 seconds. This is applied to the SSH port before any application-layer rate limiting (fail2ban). It is a kernel-level defense that requires no daemon and survives a fail2ban crash. It also reduces the log noise that fail2ban must process during large-scale connection floods.
 >
-> UFW stops at the first rule that matches, so the limit works only if no `ALLOW` for the same port comes before it. On RHEL, EPEL's `ufw` package adds `allow SSH` (and `allow mDNS`) by default, so the role [deletes those rules](tasks/main.yml#L246 "§doc firewall.epel-defaults").
+> UFW stops at the first rule that matches, so the limit works only if no `ALLOW` for the same port comes before it. On RHEL, EPEL's `ufw` package adds `allow SSH` (and `allow mDNS`) by default, so the role [deletes those rules](tasks/main.yml#L271 "§doc firewall.epel-defaults").
 >
 > [Read more 🡽](https://ubuntu.com/server/docs/security-firewall)
 
@@ -83,7 +83,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Docker and other services can bind to `0.0.0.0` and accidentally become internet-accessible if the firewall doesn't have explicit rules. This playbook derives UFW allow rules from the `public_ports` list in `projects[]` — the firewall configuration is the single source of truth for internet exposure, not the application's bind address. A service that binds to a public port not in this list stays unreachable.
 >
-> **Configurable:** `firewall_port_whitelist_enabled` — turning it off opens nothing new; it only withholds the ports you meant to open. **In the code:** [the task](tasks/main.yml#L286 "§doc firewall.allowed-ports"), [the setting](../../group_vars/all/advanced.yml#L292 "§doc firewall.settings").
+> **Configurable:** `firewall_port_whitelist_enabled` — turning it off opens nothing new; it only withholds the ports you meant to open. **In the code:** [the task](tasks/main.yml#L311 "§doc firewall.allowed-ports"), [the setting](../../group_vars/all/advanced.yml#L311 "§doc firewall.settings").
 
 </details>
 
@@ -94,7 +94,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Some inter-service ports (replication, cluster communication, admin APIs) should be accessible from sibling servers but not from the open internet. The `peer_ports` field in `projects[]` generates UFW rules that allow a given port from specific source IPs only. A database replication port open to a known peer is a very different risk profile from the same port open to `0.0.0.0`.
 >
-> **Configurable:** `firewall_peer_restrictions_enabled` — turning it off removes the access granted to peers; nothing becomes more exposed. **In the code:** [the task](tasks/main.yml#L394 "§doc firewall.cross-host"), [the setting](../../group_vars/all/advanced.yml#L292 "§doc firewall.settings").
+> **Configurable:** `firewall_peer_restrictions_enabled` — turning it off removes the access granted to peers; nothing becomes more exposed. **In the code:** [the task](tasks/main.yml#L419 "§doc firewall.cross-host"), [the setting](../../group_vars/all/advanced.yml#L311 "§doc firewall.settings").
 
 </details>
 
@@ -103,9 +103,9 @@ The measures are applied in the order listed. Expand each to read what it does a
 
 > **Ports in ufw_blocked_ports stay closed, for host services and for container ports alike.**
 >
-> For services on the host, a port in `ufw_blocked_ports` gets an explicit `DENY` rule (INPUT), so it stays closed even if something later adds an `ALLOW` for it, and `ufw status` shows the intent. Container ports are different: Docker rewrites a published port to the container before filtering, so it crosses `FORWARD`, never `INPUT`, and an INPUT `DENY` cannot touch it. There the list works by omission. The docker role creates no route rule for a blocked host port, and its UFW-owned `DOCKER-USER` chain drops every published port without one (see [Container traffic and UFW](../docker/README.md#container-traffic-and-ufw), including the caveat for two host ports that share a container port).
+> For services on the host, a port in `ufw_blocked_ports` gets an explicit `DENY` rule (INPUT), so it stays closed even if something later adds an `ALLOW` for it, and `ufw status` shows the intent. Container ports are different: Docker rewrites a published port to the container before filtering, so it crosses `FORWARD`, never `INPUT`, and an INPUT `DENY` cannot touch it. There the list works by omission: add no route rule for a blocked host port, and the docker role's UFW-owned `DOCKER-USER` chain drops every published port without one (see [Container traffic and UFW](../docker/README.md#container-traffic-and-ufw), including the caveat for two host ports that share a container port).
 >
-> **Configurable:** `firewall_port_blocking_enabled` — turning it off removes the explicit DENY for host services; a blocked container port still gets no route rule. **In the code:** [the task](tasks/main.yml#L438 "§doc firewall.blocked"), [the setting](../../group_vars/all/advanced.yml#L292 "§doc firewall.settings").
+> **Configurable:** `firewall_port_blocking_enabled` — turning it off removes the explicit DENY for host services; a blocked container port still gets no route rule. **In the code:** [the task](tasks/main.yml#L463 "§doc firewall.blocked"), [the setting](../../group_vars/all/advanced.yml#L311 "§doc firewall.settings").
 
 </details>
 
@@ -123,7 +123,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 
 > **Limits what external destinations containers can reach.**
 >
-> On Podman hosts every project account has its own outbound rules, always on, whatever `egress_filtering_enabled` says (see the [podman role](../projects/README.md#firewall)). On Docker hosts it works as follows. Docker containers run with outbound network access by default, and their traffic crosses `FORWARD`, so UFW's outbound policy (OUTPUT) does not apply to them. With `egress_filtering_enabled: true`, the `egress_ports` of every `projects[]` entry (plus `process: docker_user` entries) form an allow-list in the docker role's block in `/etc/ufw/after.rules`: new container connections to anything else are logged and dropped, and UFW restores the list at every boot. A web application container that only needs to reach an SMTP relay should not be able to connect to arbitrary internet addresses. Details: [Container egress](../docker/README.md#container-egress-mode-a--mode-b).
+> On Compose hosts every project account has its own outbound rules, on either engine, always on, whatever `egress_filtering_enabled` says (see the [projects role](../projects/README.md#firewall)). On a root Docker daemon (`container_mode: none`, the monitoring server) it works as follows. Its containers run with outbound network access by default, and their traffic crosses `FORWARD`, so UFW's outbound policy (OUTPUT) does not apply to them. With `egress_filtering_enabled: true`, the `process: docker_user` entries form an allow-list in the docker role's block in `/etc/ufw/after.rules`: new container connections to anything else are logged and dropped, and UFW restores the list at every boot. A web application container that only needs to reach an SMTP relay should not be able to connect to arbitrary internet addresses. Details: [Container egress](../docker/README.md#container-egress-mode-a--mode-b).
 
 </details>
 
@@ -134,7 +134,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > UFW logging writes a `[UFW BLOCK]` line to the kernel log for dropped packets (rate-limited to about 3 per minute at `low`). By itself this is just visibility. With the crowdsec role, its `crowdsecurity/iptables` collection reads these lines from `/var/log/kern.log` and bans scanners. Logging is set to "low" (only blocked traffic, not allowed traffic) to avoid filling disks during normal operation.
 >
-> **Configurable:** `firewall_logging_enabled` — turning it off changes nothing that is allowed or blocked, but removes the log lines CrowdSec and incident response read. **In the code:** [the task](tasks/main.yml#L566 "§doc firewall.logging"), [the setting](../../group_vars/all/advanced.yml#L292 "§doc firewall.settings").
+> **Configurable:** `firewall_logging_enabled` — turning it off changes nothing that is allowed or blocked, but removes the log lines CrowdSec and incident response read. **In the code:** [the task](tasks/main.yml#L591 "§doc firewall.logging"), [the setting](../../group_vars/all/advanced.yml#L311 "§doc firewall.settings").
 >
 > [Read more 🡽](https://ubuntu.com/server/docs/security-firewall)
 
@@ -145,16 +145,16 @@ The measures are applied in the order listed. Expand each to read what it does a
 How a container's published port meets the firewall depends on the runtime:
 
 <details>
-<summary><strong>Podman</strong> (default) — an ordinary socket on the INPUT path</summary>
+<summary><strong>Compose hosts</strong> (Podman or Docker, rootless) — an ordinary socket on the INPUT path</summary>
 
-A rootless project publishes a port as an ordinary socket of its own account, so it meets the firewall on the INPUT path like any service on the server: it is reachable only if the project lists it in `public_ports` or `peer_ports`. A public port below 1024 (80, 443) is redirected to port + 8000, because unprivileged accounts cannot listen below 1024. Outgoing connections are limited per project account, always. These rules live in UFW's `before.rules`, written through [the per-account rules task](tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"); the [podman role](../projects/README.md#firewall) explains them.
+A rootless project publishes a port as an ordinary socket of its own account, so it meets the firewall on the INPUT path like any service on the server: it is reachable only if the project lists it in `public_ports` or `peer_ports`. A public port below 1024 (80, 443) is redirected to port + 8000, because unprivileged accounts cannot listen below 1024. Outgoing connections are limited per project account, always. These rules live in UFW's `before.rules`, written through [the per-account rules task](tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"); the [projects role](../projects/README.md#firewall) explains them.
 
 </details>
 
 <details>
-<summary><strong>Docker</strong> — rewritten before the firewall sees it; opened by route rules</summary>
+<summary><strong>A root Docker daemon</strong> (<code>container_mode: none</code>, the monitoring server) — rewritten before the firewall sees it; opened by route rules</summary>
 
-Docker rewrites a published port's destination to the container's address before the firewall looks, so the traffic crosses the FORWARD path and INPUT rules never see it. The docker role therefore makes UFW the owner of Docker's `DOCKER-USER` chain and opens each published port with a route rule; a port in `ufw_blocked_ports` simply gets none. With egress filtering, containers may reach only the destinations their projects list. Details: [Container traffic and UFW](../docker/README.md#container-traffic-and-ufw).
+Docker rewrites a published port's destination to the container's address before the firewall looks, so the traffic crosses the FORWARD path and INPUT rules never see it. The docker role therefore makes UFW the owner of Docker's `DOCKER-USER` chain, and a published port opens only with a route rule you add; a port in `ufw_blocked_ports` simply gets none. With egress filtering, containers may reach only the `process: docker_user` destinations. Details: [Container traffic and UFW](../docker/README.md#container-traffic-and-ufw).
 
 </details>
 
@@ -217,7 +217,7 @@ Add it to `ufw_allowed_ports` ([quickstart.yml](../../group_vars/all/quickstart.
 
 ### Turning on egress filtering
 
-Leave `egress_filtering_enabled` off until you know what the server must reach. Then turn it on, run the playbook, and watch the blocked-connection log (`/var/log/ufw-egress-block.log`, set up by the [logging role](../logging/README.md)) for a while: anything legitimate that shows up there needs an entry in `firewall_egress_allow` ([advanced.yml](../../group_vars/all/advanced.yml#L237 "§doc firewall.egress-settings")).
+Leave `egress_filtering_enabled` off until you know what the server must reach. Then turn it on, run the playbook, and watch the blocked-connection log (`/var/log/ufw-egress-block.log`, set up by the [logging role](../logging/README.md)) for a while: anything legitimate that shows up there needs an entry in `firewall_egress_allow` ([advanced.yml](../../group_vars/all/advanced.yml#L254 "§doc firewall.egress-settings")).
 
 ### Rule pruning
 
@@ -229,9 +229,9 @@ This role is tagged `bootstrap` and runs fourth, after `base`, `users` and `ssh`
 
 ## Where it lives in the code
 
-- **Settings you change:** [public ports](../../group_vars/all/quickstart.yml#L193 "§doc firewall.allowed-ports-setting") and [manual peer rules](../../group_vars/all/quickstart.yml#L207 "§doc firewall.cross-host-setting") (`quickstart.yml`); [egress filtering and blocked ports](../../group_vars/all/advanced.yml#L237 "§doc firewall.egress-settings"), [the escape hatches](../../group_vars/all/advanced.yml#L292 "§doc firewall.settings") and [pruning](../../group_vars/all/advanced.yml#L305 "§doc firewall.prune-setting") (`advanced.yml`); each project's `public_ports`, `peer_ports` and `egress_ports` in `projects` (`features.yml`).
-- **The tasks**, `tasks/main.yml`: [UFW installed](tasks/main.yml#L59 "§doc firewall.install") · [conflicting iptables services removed](tasks/main.yml#L114 "§doc firewall.legacy") · [a clean baseline on the first run](tasks/main.yml#L134 "§doc firewall.reset") · [default policies](tasks/main.yml#L178 "§doc firewall.defaults") · [SSH rate limit](tasks/main.yml#L226 "§doc firewall.ssh-limit") · [public ports](tasks/main.yml#L286 "§doc firewall.allowed-ports") · [projects' public ports](tasks/main.yml#L349 "§doc firewall.public-ports") · [peer rules](tasks/main.yml#L394 "§doc firewall.cross-host") · [explicit DENY](tasks/main.yml#L438 "§doc firewall.blocked") · [UFW enabled](tasks/main.yml#L488 "§doc firewall.enable") · [firewalld masked](tasks/main.yml#L521 "§doc firewall.firewalld") · [logging](tasks/main.yml#L566 "§doc firewall.logging")
-- **Peers**, [tasks/cross_host_rules.yml](tasks/cross_host_rules.yml#L2 "§doc firewall.cross-host-gen"); **per-account rules** for Podman and the WAF, [tasks/owner_rules.yml](tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"); **pruning**, [tasks/prune.yml](tasks/prune.yml#L2 "§doc firewall.prune")
+- **Settings you change:** [public ports](../../group_vars/all/quickstart.yml#L193 "§doc firewall.allowed-ports-setting") and [manual peer rules](../../group_vars/all/quickstart.yml#L207 "§doc firewall.cross-host-setting") (`quickstart.yml`); [egress filtering and blocked ports](../../group_vars/all/advanced.yml#L254 "§doc firewall.egress-settings"), [the escape hatches](../../group_vars/all/advanced.yml#L311 "§doc firewall.settings") and [pruning](../../group_vars/all/advanced.yml#L324 "§doc firewall.prune-setting") (`advanced.yml`); each project's `public_ports`, `peer_ports` and `egress_ports` in `projects` (`features.yml`).
+- **The tasks**, `tasks/main.yml`: [UFW installed](tasks/main.yml#L84 "§doc firewall.install") · [conflicting iptables services removed](tasks/main.yml#L139 "§doc firewall.legacy") · [a clean baseline on the first run](tasks/main.yml#L159 "§doc firewall.reset") · [default policies](tasks/main.yml#L203 "§doc firewall.defaults") · [SSH rate limit](tasks/main.yml#L251 "§doc firewall.ssh-limit") · [public ports](tasks/main.yml#L311 "§doc firewall.allowed-ports") · [projects' public ports](tasks/main.yml#L374 "§doc firewall.public-ports") · [peer rules](tasks/main.yml#L419 "§doc firewall.cross-host") · [explicit DENY](tasks/main.yml#L463 "§doc firewall.blocked") · [UFW enabled](tasks/main.yml#L513 "§doc firewall.enable") · [firewalld masked](tasks/main.yml#L546 "§doc firewall.firewalld") · [logging](tasks/main.yml#L591 "§doc firewall.logging")
+- **Peers**, [tasks/cross_host_rules.yml](tasks/cross_host_rules.yml#L2 "§doc firewall.cross-host-gen"); **per-account rules** for the projects and the WAF, [tasks/owner_rules.yml](tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"); **pruning**, [tasks/prune.yml](tasks/prune.yml#L2 "§doc firewall.prune")
 - **Egress**, `tasks/egress.yml`: [the overview](tasks/egress.yml#L48 "§doc firewall.egress") · [rules per feature](tasks/egress.yml#L116 "§doc firewall.egress-auto") · [the mail relay](tasks/egress.yml#L152 "§doc firewall.egress-smtp") · [webhooks](tasks/egress.yml#L397 "§doc firewall.egress-webhook") · [shared rules merged](tasks/egress.yml#L605 "§doc firewall.egress-merge"); the mail relay's [provider ranges](filter_plugins/smtp_egress.py#L2 "§doc firewall.smtp-ranges"), [DNS-following rules](tasks/smtp_resolved.yml#L2 "§doc firewall.smtp-resolved") and [their refresh script](templates/smtp-egress-refresh.sh.j2#L2 "§doc firewall.smtp-refresh")
 
 ## Trade-offs
@@ -245,4 +245,4 @@ This role is tagged `bootstrap` and runs fourth, after `base`, `users` and `ssh`
 
 - [UFW manual 🡽](https://manpages.ubuntu.com/manpages/noble/man8/ufw.8.html): rule syntax, `limit`, route rules.
 - [docs/remote-access.md](../../docs/remote-access.md): port knocking, VPNs and tunnels in front of the firewall.
-- The [docker](../docker/README.md#container-traffic-and-ufw) and [podman](../projects/README.md#firewall) roles: how each runtime's containers meet the firewall.
+- The [projects](../projects/README.md#firewall) and [docker](../docker/README.md#container-traffic-and-ufw) roles: how projects' and a root daemon's containers meet the firewall.

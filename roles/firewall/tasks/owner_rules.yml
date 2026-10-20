@@ -4,13 +4,13 @@
 # firewall role — a per-account egress / redirect / loopback-guard block in
 # UFW's before.rules and before6.rules (with its before.init hook)
 #
-# Included by the podman role (Podman hosts: every project account) and by
+# Included by the projects role (Compose hosts: every project account) and by
 # the bunkerweb role (the WAF on Docker hosts, which uses host networking).
 # A host runs one container runtime, so only one of them writes the block.
 #
 # Parameters:
-#   firewall_owner_rules_prefix     chain name prefix (ufw-podman, ufw-waf)
-#   firewall_owner_rules_owner      who writes it, for comments ("podman role")
+#   firewall_owner_rules_prefix     chain name prefix (ufw-projects)
+#   firewall_owner_rules_owner      who writes it, for comments ("projects role")
 #   firewall_owner_rules_title      first comment line of the block
 #   firewall_owner_rules_redirects  [{port, proto, target}]   public port -> local port
 #   firewall_owner_rules_guards     [{port, allowed_uids, label}] loopback services for

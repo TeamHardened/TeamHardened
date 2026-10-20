@@ -87,39 +87,30 @@ Defaults:{{ username }}    log_host
    root shell (a GTFOBins-style escape) — turning a read-only status check into
    full root. Project-admins can still run `systemctl status` WITHOUT sudo to
    read a unit's state; only the lifecycle verbs below actually need root. #}
-{# §doc users.sudo-podman — Project-admins on Podman hosts #}
-{% if container_runtime | default('docker') == 'podman' %}
-{#- Podman hosts (podman role): each project runs as its own unprivileged
-    account ct-<project>, so full Podman control of THAT account is safe —
-    it reaches that project's containers, images, volumes and secrets, and
-    nothing else (no root, no other project). runcwd=~ starts the command in
-    the account's home: rootless Podman cannot run from a directory the
-    account cannot enter, such as the admin's own home. #}
+{# §doc users.sudo-projects — Project-admins: their project's own engine #}
+{#- Compose hosts (projects role): each project runs as its own unprivileged
+    account ct-<project>, on rootless Podman or its own rootless dockerd, so
+    full engine control of THAT account is safe: it reaches that project's
+    containers, images, volumes and secrets, and nothing else (no root, no
+    other project). runcwd=~ starts the command in the account's home: a
+    rootless engine cannot run from a directory the account cannot enter,
+    such as the admin's own home. always_set_home: the docker CLI finds the
+    account's own socket through ~/.docker (projects role, dockerd.yml). #}
 
-# Podman: `sudo -u ct-<project> podman ...` (ps, exec, inspect, secret ...)
+# `sudo -u ct-<project> {{ container_runtime | default('podman') }} ...` (ps, exec, inspect, ...)
 # for assigned projects, starting/stopping the project unit, and
 # `sudo project-logs <project>` for its container logs (they are in
 # the system journal; the helper shows that project's entries only and
 # never starts a pager).
 {% for project in users_projects_with_admins | default([]) -%}
 {%   if project.project_admins | default([]) | select('in', _pa_names) | list | length > 0 %}
-Defaults>ct-{{ project.name }}    runcwd=~
+Defaults>ct-{{ project.name }}    runcwd=~, always_set_home
 {%   endif -%}
 {%   for username in project.project_admins | default([]) -%}
 {%     if username in _pa_names %}
-{{ username }}    ALL=(ct-{{ project.name }}) NOPASSWD: /usr/bin/podman
+{{ username }}    ALL=(ct-{{ project.name }}) NOPASSWD: /usr/bin/{{ container_runtime | default('podman') }}
 {{ username }}    ALL=(root) NOPASSWD: /usr/bin/systemctl start project-{{ project.name }}.service, /usr/bin/systemctl stop project-{{ project.name }}.service, /usr/bin/systemctl restart project-{{ project.name }}.service, /usr/local/sbin/project-logs {{ project.name }}, /usr/local/sbin/project-logs {{ project.name }} *
 {%     endif -%}
 {%   endfor -%}
 {% endfor -%}
-{% else %}
-{# §doc users.sudo-docker — Project-admins on Docker hosts #}
-{% for project in users_projects_with_admins | default([]) -%}
-{%   for username in project.project_admins | default([]) -%}
-{%     if username in _pa_names %}
-{{ username }}    ALL=(root) NOPASSWD: /usr/bin/systemctl start project-{{ project.name }}.service, /usr/bin/systemctl stop project-{{ project.name }}.service, /usr/bin/systemctl restart project-{{ project.name }}.service, /usr/bin/systemctl reload project-{{ project.name }}.service, /usr/local/sbin/project-logs {{ project.name }}, /usr/local/sbin/project-logs {{ project.name }} *
-{%     endif -%}
-{%   endfor -%}
-{% endfor -%}
-{% endif %}
 {% endif %}

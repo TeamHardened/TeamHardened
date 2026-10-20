@@ -89,10 +89,11 @@
 # -----------------------------------------------------------------------------
 # Container egress allow-list (Mode A / Mode B)
 #
-# Sources, merged: every projects[].egress_ports entry plus every
-# firewall_egress_allow entry with process: docker_user. The allow-list is
-# global (any container may use any listed port): DOCKER-USER sees IP
-# addresses, not Compose projects.
+# Source: every firewall_egress_allow entry with process: docker_user. Not
+# projects[].egress_ports: projects never run on this root daemon (they run
+# rootless, and their egress is per account: roles/projects). The
+# allow-list is global (any container may use any listed port): DOCKER-USER
+# sees IP addresses, not containers.
 # Plus, on an active monitoring server (monitoring_server role): the
 # node_exporter port, from Prometheus' fixed scrape-network address ONLY
 # (rule field `src`) — Prometheus must reach every monitored host, and no
@@ -106,20 +107,10 @@
 #            external names.
 # -----------------------------------------------------------------------------
 
-- name: Collect container egress rules from projects[].egress_ports and docker_user entries
+- name: Collect container egress rules from docker_user entries
   ansible.builtin.set_fact:
     docker_egress_rules: >-
       {%- set rules = [] -%}
-      {%- for project in host_projects | default([]) -%}
-        {%- for ep in project.egress_ports | default([]) -%}
-          {%- set _ = rules.append({
-            'proto': ep.proto | default('tcp') | string | lower,
-            'port': ep.port | string,
-            'dest': ep.dest | default('any') | string,
-            'comment': project.name ~ ' - ' ~ (ep.comment | default(ep.port | string))
-          }) -%}
-        {%- endfor -%}
-      {%- endfor -%}
       {%- for e in firewall_egress_allow | default([]) | selectattr('process', 'equalto', 'docker_user') -%}
         {%- set _ = rules.append({
           'proto': e.proto | default('tcp') | string | lower,

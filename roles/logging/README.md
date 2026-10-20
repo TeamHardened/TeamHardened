@@ -26,7 +26,7 @@ Intrusions are often discovered months later. Every security log keeps 52 weekly
 
 ### Hearing about a server that calls out
 
-Malware that lands on a server usually tries to contact its operator first. Where outgoing traffic is limited (with egress filtering, for every Podman project, and for the WAF), the firewall blocks that attempt and logs a line; this role collects those lines into their own log and emails a daily digest, so a blocked call does not go unnoticed.
+Malware that lands on a server usually tries to contact its operator first. Where outgoing traffic is limited (with egress filtering, for every project, and for the WAF), the firewall blocks that attempt and logs a line; this role collects those lines into their own log and emails a daily digest, so a blocked call does not go unnoticed.
 
 ### Turning alerts into email
 
@@ -43,14 +43,14 @@ Writing to the log needs no privilege, so anyone on the server could write a lin
 | Logs deleted after a break-in | [forwarded to a remote collector](tasks/remote_syslog.yml#L26 "§doc logging.remote") as they are written |
 | The forwarded logs read or forged in transit | [TLS with a verified certificate](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") |
 | Logs lost while the collector is down | [a disk queue](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") |
-| A disk filled by logs, or rotation silently stopped | [one logrotate stanza per log](tasks/logrotate.yml#L2 "§doc logging.logrotate"), [checked on every run](../../playbook.yml#L1462 "§doc logging.logrotate-check") |
+| A disk filled by logs, or rotation silently stopped | [one logrotate stanza per log](tasks/logrotate.yml#L2 "§doc logging.logrotate"), [checked on every run](../../playbook.yml#L1430 "§doc logging.logrotate-check") |
 | History too short for a late discovery | [a year for the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate") and [for every log this playbook creates](tasks/logrotate.yml#L46 "§doc logging.security-logrotate") |
-| A broken logging configuration stopping all logging | [checked before syslog-ng restarts](tasks/main.yml#L72 "§doc logging.check") |
+| A broken logging configuration stopping all logging | [checked before syslog-ng restarts](tasks/main.yml#L70 "§doc logging.check") |
 | A blocked call-out going unnoticed | [egress block log and daily digest](tasks/egress_alert.yml#L2 "§doc logging.egress-alert") |
 | An alert lost with its email | [collected into the alert log](templates/syslog-ng-host-alerts.conf.j2#L5 "§doc logging.host-alerts") before [the mailer](files/host-alert-mail.py#L7 "§doc logging.alert-mailer") sends it, retried until it goes through |
 | A local account faking alerts, or mailing anyone through the server | [only root's and trusted accounts' alerts count](templates/syslog-ng.conf.j2#L172 "§doc logging.trusted-alerts") |
 | Inboxes or the provider's sending limit flooded | [an hourly cap](files/host-alert-mail.py#L7 "§doc logging.alert-mailer"), the rest listed in one summary |
-| An intruder with root stopping alerts before they are sent | [the collector sends them](../../group_vars/all/features.yml#L443 "§doc logging.alert-source") (`alert_email_source: collector`) |
+| An intruder with root stopping alerts before they are sent | [the collector sends them](../../group_vars/all/features.yml#L446 "§doc logging.alert-source") (`alert_email_source: collector`) |
 
 ### Security measures in detail
 
@@ -61,7 +61,7 @@ Writing to the log needs no privilege, so anyone on the server could write a lin
 >
 > The most common post-compromise cleanup step is deleting or truncating log files on the compromised host. Remote syslog defeats this: events are forwarded to a separate server in real time, before any local cleanup can occur. TLS encryption prevents interception in transit. syslog-ng queues logs to disk (256 MiB by default) when the remote server is unreachable, so no events are lost during network outages or server restarts. Only security-relevant facilities are forwarded ([the filter](templates/syslog-ng-remote.conf.j2#L102 "§doc logging.remote-filter")), plus [fail2ban's ban log](templates/syslog-ng.conf.j2#L120 "§doc logging.source-fail2ban").
 >
-> **Configurable:** `syslog_remote_host` (empty: no forwarding) and `syslog_mtls_enabled` for collectors that authenticate clients by certificate. **In the code:** [the forwarding](tasks/remote_syslog.yml#L26 "§doc logging.remote"), [the setting](../../group_vars/all/features.yml#L428 "§doc logging.remote-setting").
+> **Configurable:** `syslog_remote_host` (empty: no forwarding) and `syslog_mtls_enabled` for collectors that authenticate clients by certificate. **In the code:** [the forwarding](tasks/remote_syslog.yml#L26 "§doc logging.remote"), [the setting](../../group_vars/all/features.yml#L431 "§doc logging.remote-setting").
 
 </details>
 
@@ -81,7 +81,7 @@ Writing to the log needs no privilege, so anyone on the server could write a lin
 >
 > Many security frameworks (PCI-DSS 10.7, HIPAA) require 12 months of log retention. Logrotate is configured for weekly rotation with 52 historical copies, compressed to minimize disk use. Combined with remote syslog forwarding, logs exist in at least two independent locations for the full retention period, satisfying both the retention requirement and the integrity requirement.
 >
-> **Configurable:** `log_rotate_frequency` and `log_rotate_keep`. **In the code:** [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate"), [the setting](../../group_vars/all/advanced.yml#L1013 "§doc logging.settings").
+> **Configurable:** `log_rotate_frequency` and `log_rotate_keep`. **In the code:** [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate"), [the setting](../../group_vars/all/advanced.yml#L1032 "§doc logging.settings").
 
 </details>
 
@@ -98,19 +98,17 @@ Writing to the log needs no privilege, so anyone on the server could write a lin
 
 ## On your runtime
 
-Each runtime's project update log has its own rotation:
-
 <details>
-<summary><strong>Podman</strong> (default) — the podman role rotates its own update log</summary>
+<summary><strong>Compose hosts</strong> (Podman or Docker) — the projects role rotates its own update log</summary>
 
-`/var/log/project-updates.log` is rotated by `/etc/logrotate.d/project-updates`, which the [podman](../projects/README.md) role installs with the log. Containers write to the system journal, which `project-logs` reads per project. Each project account's outgoing connections are always limited, so the egress block log and its digest are deployed on every Podman host; a blocked project connection is logged as `[UFW PODMAN EGRESS BLOCK]`.
+`/var/log/project-updates.log` is rotated by `/etc/logrotate.d/project-updates`, which the [projects](../projects/README.md) role installs with the log. Containers write to the system journal on either engine, which `project-logs` reads per project. Each project account's outgoing connections are always limited, so the egress block log and its digest are deployed on every Compose host; a blocked project connection is logged as `[UFW PROJECTS EGRESS BLOCK]`.
 
 </details>
 
 <details>
-<summary><strong>Docker</strong> — the update log, and blocked container connections</summary>
+<summary><strong>A root Docker daemon</strong> (<code>container_mode: none</code>, the monitoring server) — blocked container connections</summary>
 
-`/var/log/docker-updates.log` is rotated with the other logs this playbook creates. With egress filtering, blocked connections from containers appear in the egress block log tagged `[UFW DOCKER EGRESS BLOCK]`. Container output itself goes to Docker's own log files, rotated by Docker (`docker_log_max_size`, `docker_log_max_file`).
+With egress filtering, blocked connections from its containers appear in the egress block log tagged `[UFW DOCKER EGRESS BLOCK]`. Container output goes to Docker's own log files, rotated by Docker (`docker_log_max_size`, `docker_log_max_file`).
 
 </details>
 
@@ -150,7 +148,7 @@ These commands only read; they are safe on a production server.
 
    Expect `0` errors, and as many `rotate 52` as `weekly` lines.
 
-4. **Blocked call-outs are collected** (with egress filtering, on Podman hosts, or with the WAF on Docker):
+4. **Blocked call-outs are collected** (with egress filtering, or on Compose hosts):
 
    ```bash
    systemctl list-timers ufw-egress-alert.timer
@@ -180,11 +178,11 @@ These commands only read; they are safe on a production server.
 
 ### Sending logs to a collector
 
-Set `syslog_remote_host` and `syslog_remote_port` ([features.yml](../../group_vars/all/features.yml#L428 "§doc logging.remote-setting")), put the collector's CA certificate in `vault_syslog_ca_cert` ([vault/secrets.yml](../../vault/secrets.yml.example#L101 "§doc logging.vault")), and run the playbook. For a collector that authenticates clients, also set `syslog_mtls_enabled: true` and the client certificate and key. Use ECDSA-384 or stronger certificates with short lifetimes; see [PQC_ROADMAP.md](../../PQC_ROADMAP.md) for post-quantum certificates. To stop forwarding, empty `syslog_remote_host` and run the playbook.
+Set `syslog_remote_host` and `syslog_remote_port` ([features.yml](../../group_vars/all/features.yml#L431 "§doc logging.remote-setting")), put the collector's CA certificate in `vault_syslog_ca_cert` ([vault/secrets.yml](../../vault/secrets.yml.example#L101 "§doc logging.vault")), and run the playbook. For a collector that authenticates clients, also set `syslog_mtls_enabled: true` and the client certificate and key. Use ECDSA-384 or stronger certificates with short lifetimes; see [PQC_ROADMAP.md](../../PQC_ROADMAP.md) for post-quantum certificates. To stop forwarding, empty `syslog_remote_host` and run the playbook.
 
 ### Who sends the alert email
 
-By default this server does. To let the remote collector send it instead, set up its mailer ([docs/syslog-collector/](../../docs/syslog-collector/README.md#emailing-alerts-from-the-collector)), then set `alert_email_source: collector` ([features.yml](../../group_vars/all/features.yml#L443 "§doc logging.alert-source")) and run the playbook. The server keeps its alert log and still mails a full disk or a failed syslog-ng itself.
+By default this server does. To let the remote collector send it instead, set up its mailer ([docs/syslog-collector/](../../docs/syslog-collector/README.md#emailing-alerts-from-the-collector)), then set `alert_email_source: collector` ([features.yml](../../group_vars/all/features.yml#L446 "§doc logging.alert-source")) and run the playbook. The server keeps its alert log and still mails a full disk or a failed syslog-ng itself.
 
 ### When something goes wrong
 
@@ -195,11 +193,11 @@ By default this server does. To let the remote collector send it instead, set up
 
 ## Where it lives in the code
 
-- **Settings you change:** [the remote collector](../../group_vars/all/features.yml#L428 "§doc logging.remote-setting") (`features.yml`), [rotation and the queue](../../group_vars/all/advanced.yml#L1013 "§doc logging.settings") (`advanced.yml`), [the certificates](../../vault/secrets.yml.example#L101 "§doc logging.vault") (`vault/secrets.yml`).
+- **Settings you change:** [the remote collector](../../group_vars/all/features.yml#L431 "§doc logging.remote-setting") (`features.yml`), [rotation and the queue](../../group_vars/all/advanced.yml#L1032 "§doc logging.settings") (`advanced.yml`), [the certificates](../../vault/secrets.yml.example#L101 "§doc logging.vault") (`vault/secrets.yml`).
 - **syslog-ng**, `templates/syslog-ng.conf.j2`: [the system log](templates/syslog-ng.conf.j2#L65 "§doc logging.source-system") · [fail2ban's ban log](templates/syslog-ng.conf.j2#L120 "§doc logging.source-fail2ban") · [the three files](templates/syslog-ng.conf.j2#L194 "§doc logging.files"); the remote copy, `templates/syslog-ng-remote.conf.j2`: [TLS and the disk queue](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") · [what is forwarded](templates/syslog-ng-remote.conf.j2#L102 "§doc logging.remote-filter")
-- **The tasks:** [syslog-ng replaces rsyslog](tasks/syslog_ng.yml#L18 "§doc logging.syslog-ng") · [checked before a restart](tasks/main.yml#L72 "§doc logging.check") · [one stanza per log](tasks/logrotate.yml#L2 "§doc logging.logrotate") · [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate") · [logs this playbook creates](tasks/logrotate.yml#L46 "§doc logging.security-logrotate") · [remote forwarding](tasks/remote_syslog.yml#L26 "§doc logging.remote") · [egress block alerts](tasks/egress_alert.yml#L2 "§doc logging.egress-alert")
+- **The tasks:** [syslog-ng replaces rsyslog](tasks/syslog_ng.yml#L18 "§doc logging.syslog-ng") · [checked before a restart](tasks/main.yml#L70 "§doc logging.check") · [one stanza per log](tasks/logrotate.yml#L2 "§doc logging.logrotate") · [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate") · [logs this playbook creates](tasks/logrotate.yml#L46 "§doc logging.security-logrotate") · [remote forwarding](tasks/remote_syslog.yml#L26 "§doc logging.remote") · [egress block alerts](tasks/egress_alert.yml#L2 "§doc logging.egress-alert")
 - **Alerts**: [collected](templates/syslog-ng-host-alerts.conf.j2#L5 "§doc logging.host-alerts") · [who counts](templates/syslog-ng.conf.j2#L172 "§doc logging.trusted-alerts") · [the mailer](files/host-alert-mail.py#L7 "§doc logging.alert-mailer") · [its tasks](tasks/host_alerts.yml#L2 "§doc logging.host-alerts-tasks")
-- **The end-of-run logrotate check**, [playbook.yml](../../playbook.yml#L1462 "§doc logging.logrotate-check"); **per distribution**, the file names: `vars/Debian.yml`, `vars/RedHat.yml`, `vars/Suse.yml`.
+- **The end-of-run logrotate check**, [playbook.yml](../../playbook.yml#L1430 "§doc logging.logrotate-check"); **per distribution**, the file names: `vars/Debian.yml`, `vars/RedHat.yml`, `vars/Suse.yml`.
 
 ## Trade-offs
 

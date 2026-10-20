@@ -125,17 +125,17 @@ silently open or silently closed.
 
 The general text stays visible, so the blocks do not hide a section's whole content. The same pattern serves distribution differences where a feature has them (E5).
 
-**The containers section** of the root README teaches the concepts every container feature relies on, once. Each row is a runtime-neutral paragraph followed by the three blocks; the podman and docker READMEs then cover only how their runtime is installed and hardened, and the Kubernetes notes live with the roles that act on clusters.
+**The containers section** of the root README teaches the concepts every container feature relies on, once. Each row is a runtime-neutral paragraph followed by the three blocks; the projects and docker READMEs then cover only how their runtime is installed and hardened, and the Kubernetes notes live with the roles that act on clusters.
 
-| Concept | Podman (default) | Docker | Kubernetes |
+| Concept | Podman (default) | Rootless Docker | Kubernetes |
 |---|---|---|---|
-| What isolates a container | one unprivileged account and UID range per project | one root daemon for all projects; root in a container is close to root on the host | the pod's security context and the node's runtime |
-| Who can control containers | a project-admin, as that project's account only | the docker group, which is root-equivalent | Kubernetes RBAC |
-| Publishing a port | an ordinary socket, opened with `public_ports`; low ports redirected | rewritten before UFW, opened by ROUTE rules | hostPort and Services, which bypass UFW |
-| Limiting outbound traffic | per-account firewall rules, always on | one shared DOCKER-USER list, with `egress_filtering_enabled` | NetworkPolicies |
-| Images and updates | a separate pull account, verified image IDs, rollback | the update timer with health-check rollback | charts and manifests (the playbook manages only its own) |
-| Secrets | `podman secret` in the account's home | files and environment variables | Kubernetes Secrets |
-| Logs | the system journal, read through `podman-project-logs` | json-file with rotation | `kubectl logs` |
+| What isolates a container | one unprivileged account and UID range per project | the same accounts and ranges, each with its own rootless daemon | the pod's security context and the node's runtime |
+| Who can control containers | a project-admin, as that project's account only | the same, through the account's own daemon | Kubernetes RBAC |
+| Publishing a port | an ordinary socket, opened with `public_ports`; low ports redirected | the same (pasta keeps the client's address) | hostPort and Services, which bypass UFW |
+| Limiting outbound traffic | per-account firewall rules, always on | the same | NetworkPolicies |
+| Images and updates | a separate pull account, verified image IDs, rollback | the same | charts and manifests (the playbook manages only its own) |
+| Secrets | `podman secret` in the account's home | named volumes, files and environment variables | Kubernetes Secrets |
+| Logs | the system journal, read through `project-logs` | the same | `kubectl logs` |
 
 Each cell is checked against the code when the section is written; this table records the intended scope, not final wording.
 

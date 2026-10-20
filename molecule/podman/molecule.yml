@@ -1,9 +1,9 @@
 ---
 # =============================================================================
-# molecule/podman/molecule.yml — rootless Podman projects (podman role)
+# molecule/podman/molecule.yml — rootless Podman projects (projects role)
 #
 # Runs rootless Podman inside the Debian 13 and Rocky Linux 10 test
-# containers, converges the users, firewall and podman roles with two
+# containers, converges the users, firewall and projects roles with two
 # Compose projects (one behind the BunkerWeb WAF, with an egress port and a
 # `build:` service; one with no egress at all) and the WAF itself, then
 # proves the isolation:

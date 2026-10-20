@@ -132,16 +132,16 @@ containers_no_new_privileges_enabled: true
 docker_disable_icc: true
 docker_daemon_hardening_enabled: true
 
-# §doc projects.settings — Podman settings
+# §doc projects.settings — Project settings, on either engine
 # =============================================================================
-# Podman (container_runtime: podman)
+# Projects, on either engine (container_runtime: podman or docker)
 # projects_update_interval_minutes above sets the update interval here too.
 # Learn: roles/projects/README.md#user-namespaces
 # =============================================================================
 
 # Home directories of the project, builder and pull accounts. Each holds that
-# account's image store, named volumes and podman secrets (mode 0700). Put it
-# on the disk that should hold container data.
+# account's image store, named volumes and secrets (mode 0700). Put it on the
+# disk that should hold container data.
 projects_accounts_home: /var/lib/project-accounts
 
 # First subordinate UID/GID handed to a project account. Each account gets
@@ -159,6 +159,23 @@ projects_rollback_generations: 1
 # Public ports below 1024 (projects[].public_ports) are redirected to
 # port + this offset, which the project publishes instead: 443 → 8443.
 projects_low_port_offset: 8000
+
+# Docker engine only: the address ranges each project's rootless daemon
+# gives its bridge and its Compose networks. They live inside the account's
+# own network namespace, so every account may use the same ones, but they
+# must not overlap a network this host talks to (its LAN, a VPN, a peer):
+# traffic to an overlapping address would stay inside the account and never
+# leave (found in docs/design/rootless-docker-plan.md, phase 0, with Docker's
+# default 172.17.0.0/16). Change them if your networks use these.
+projects_docker_bridge: "10.213.0.1/24"
+projects_docker_address_pool: "10.214.0.0/16"
+
+# Docker engine only: pull-through mirrors of Docker Hub, tried before it
+# (e.g. ["https://mirror.gcr.io"], Google's public cache), to stay under
+# Docker Hub's anonymous pull limit. A mirror can only serve what Docker Hub
+# has: image IDs are still checked on every hand-over, and a digest-pinned
+# reference must match its digest. Empty: Docker Hub directly.
+projects_docker_registry_mirrors: []
 
 # §doc k8s_storage.settings — On or off, Longhorn's ports and chart version
 # =============================================================================
@@ -266,10 +283,12 @@ ufw_blocked_ports: []
 #   process: longhorn        — k8s_storage_enabled: true     (per inventory peer)
 #
 # Container egress is declared per-project via egress_ports on each
-# projects entry in features.yml (plus process: docker_user entries
-# below). The docker role writes it into its UFW-owned DOCKER-USER block in
+# projects entry in features.yml: each project account's own rules, always
+# on (projects role). Containers on a ROOT Docker daemon (container_mode:
+# none, the monitoring server) get process: docker_user entries below; the
+# docker role writes them into its UFW-owned DOCKER-USER block in
 # /etc/ufw/after.rules, so UFW restores it at boot. A docker_user entry with
-# port: "any" turns container egress filtering off (Mode A).
+# port: "any" turns that filtering off (Mode A).
 #
 # IMPORTANT — Safe adoption: leave egress_filtering_enabled: false until you
 # have verified your auto-generated rules are complete. A missing rule silently

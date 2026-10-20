@@ -1,6 +1,6 @@
 # Plan: rootless Docker, one daemon per project
 
-**Status:** draft (2026-10-19). Phase 0 (the spike) done, results in section 3. Decisions needed are marked **R1–R5** (section 5). Nothing in the roles has changed yet.
+**Status:** phase 1 built (2026-10-19): the projects role runs Compose projects on rootless Docker, tested by `molecule/projects_docker`. Phase 0 (the spike) results are in section 3. Decided (section 5): R1 (a), R2 (b), R3 none needed (nothing deployed yet), R4 (a), R5 (a), in phase 2. Phase 2 (BunkerWeb) is next.
 
 ## 1. Why
 

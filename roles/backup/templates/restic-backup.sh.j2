@@ -63,10 +63,13 @@ fi
 {% endif %}
 
 {# §doc backup.sources — What is backed up, container volumes included #}
-# What is backed up: backup_sources, and with backup_include_container_volumes
-# the container runtime's volumes, where projects keep their data (databases
-# above all): Docker's named volumes, or each Podman project account's
-# volumes (not its images, which come back from the registry). nullglob: a
+# What is backed up: backup_sources (with the project checkouts, their git
+# data, which the projects role keeps out of them in /var/lib/projects-git),
+# and with backup_include_container_volumes
+# the projects' volumes, where they keep their data (databases above all):
+# each project account's volumes, in its Podman store or its rootless
+# dockerd's (not its images, which come back from the registry), and on the
+# monitoring server the root daemon's named volumes too. nullglob: a
 # pattern that matches nothing (no project yet) is dropped instead of being
 # passed to restic as a path that does not exist.
 shopt -s nullglob
@@ -75,14 +78,22 @@ SOURCES=(
     {{ src | quote }}
 {% endfor %}
 {% if backup_include_container_volumes | default(true) | bool and container_mode | default('none') == 'compose' %}
-{%   if container_runtime | default('docker') == 'podman' %}
+{%   if container_runtime | default('podman') == 'podman' %}
     {{ projects_accounts_home | quote }}/*/.local/share/containers/storage/volumes
 {%   else %}
+    {{ projects_accounts_home | quote }}/*/.local/share/docker/volumes
+{%   endif %}
+{%   if docker_rootful | default(false) | bool %}
     /var/lib/docker/volumes
 {%   endif %}
 {% endif %}
 )
 shopt -u nullglob
+{% if (projects_dir | default('')) in backup_sources %}
+# The checkouts' git data, if this host has projects (restic fails on a
+# source that does not exist).
+[ -d /var/lib/projects-git ] && SOURCES+=(/var/lib/projects-git)
+{% endif %}
 
 log "Starting restic backup to: ${RESTIC_REPOSITORY}"
 {% raw %}

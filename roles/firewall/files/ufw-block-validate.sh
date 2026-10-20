@@ -2,7 +2,7 @@
 # /usr/local/sbin/ufw-block-validate <4|6> <rules file>
 # Managed by Ansible (firewall role, tasks/owner_rules.yml) — do not edit manually.
 #
-# Loads a UFW block (podman role, or the WAF on Docker hosts) into a
+# Loads a UFW block (projects role) into a
 # THROWAWAY network namespace (empty tables, nothing on the host is
 # touched) before it is written into
 # /etc/ufw/before*.rules. A block UFW cannot load would make UFW fail at the

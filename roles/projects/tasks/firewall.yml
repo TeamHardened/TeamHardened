@@ -1,7 +1,7 @@
 ---
 # §doc projects.firewall — The firewall data
 # =============================================================================
-# podman role — UFW: per-account egress and the low-port redirect
+# projects role — UFW: per-account egress and the low-port redirect
 #
 # Written as a block in UFW's before.rules / before6.rules (and its
 # before.init hook), like the docker role's DOCKER-USER block in
@@ -55,8 +55,8 @@
     name: firewall
     tasks_from: owner_rules.yml
   vars:
-    firewall_owner_rules_prefix: ufw-podman
-    firewall_owner_rules_owner: podman role
+    firewall_owner_rules_prefix: ufw-projects
+    firewall_owner_rules_owner: projects role
     firewall_owner_rules_title: >-
       Rootless Podman — per-account egress, the low-port redirect and the WAF
       upstream guards. Rootless Podman writes no firewall rules itself: a

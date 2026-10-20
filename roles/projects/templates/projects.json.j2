@@ -14,6 +14,9 @@
 {%- endfor -%}
 {{ {
   'settings': {
+    'engine': container_runtime,
+    'engine_cli': projects_engine_cli[container_runtime],
+    'engine_socket': projects_engine_socket[container_runtime],
     'projects_dir': projects_dir,
     'images_dir': projects_images_dir,
     'auth_dir': projects_auth_dir,

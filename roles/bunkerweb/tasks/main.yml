@@ -6,17 +6,12 @@
 # bans, bot challenges, optional CrowdSec, optional admin UI and database.
 # Design: docs/design/bunkerweb-plan.md .
 #
-# Sites come from projects[].waf (never from container labels). This
-# file runs on DOCKER hosts (container_runtime: docker) and on Kubernetes
+# Sites come from projects[].waf (never from container labels). On Compose
+# hosts the projects role runs the WAF as its own rootless project (it
+# includes tasks/podman.yml); the playbook runs this file only on Kubernetes
 # nodes (container_mode: kubernetes, sites from the projects with a
-# kubernetes: section); on
-# Podman hosts the podman role calls tasks/podman.yml instead and runs the
-# WAF itself.
+# kubernetes: section).
 #
-# Manual operations (Docker hosts):
-#   Status  : docker compose -f /opt/bunkerweb/docker-compose.yml ps
-#   Logs    : journalctl -u bunkerweb.service ; docker logs bunkerweb-bunkerweb-1
-#   Restart : systemctl restart bunkerweb.service
 # Kubernetes (on the first kube_control_plane host):
 #   Status  : kubectl -n bunkerweb get pods
 #   Logs    : kubectl -n bunkerweb logs deploy/scheduler-bunkerweb
@@ -33,15 +28,14 @@
   ansible.builtin.include_tasks: kubernetes.yml
   when: container_mode == 'kubernetes'
 
-- name: Assert container_mode is compose (BunkerWeb runs as a Compose project)
+# On Compose hosts the projects role runs the WAF as its own rootless
+# project and includes tasks/podman.yml itself; the playbook runs this role
+# only for Kubernetes.
+- name: Require Kubernetes when this role runs on its own
   ansible.builtin.assert:
-    that: container_mode == 'compose'
+    that: container_mode == 'kubernetes'
     fail_msg: >-
-      bunkerweb_enabled: true requires container_mode: compose or kubernetes.
-      Current value: '{{ container_mode }}'.
+      The bunkerweb role on its own installs the WAF into a Kubernetes cluster.
+      On Compose hosts the projects role runs it (container_mode: compose);
+      container_mode: none has no WAF. Current value: '{{ container_mode }}'.
     quiet: true
-  when: container_mode != 'kubernetes'
-
-- name: Run the WAF on Docker
-  ansible.builtin.include_tasks: docker_host.yml
-  when: container_mode == 'compose'

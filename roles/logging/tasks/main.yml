@@ -35,15 +35,13 @@
 # it is here and not in the firewall role (see egress_alert.yml).
 # Anything that blocks outbound traffic needs its blocks reported: egress
 # filtering for the whole host, and the egress rules that are always on for
-# Podman project accounts and for the WAF on Docker hosts. A blocked call-out
+# the project accounts on Compose hosts (either engine). A blocked call-out
 # that nobody hears about is a compromise nobody notices.
 - name: Deploy egress block alerting
   ansible.builtin.include_tasks: egress_alert.yml
   when: >-
     egress_filtering_enabled | default(false) | bool
-    or (container_mode | default('none') == 'compose'
-        and (container_runtime | default('docker') == 'podman'
-             or bunkerweb_enabled | default(false) | bool))
+    or container_mode | default('none') == 'compose'
 
 # Every alert raised with host-alert is emailed from here, after syslog-ng
 # has recorded it (and forwarded it, with a remote collector).

@@ -1,0 +1,296 @@
+---
+# =============================================================================
+# molecule/projects_docker/verify.yml — isolation of rootless Docker projects
+#
+# Each host serves the other HTTP listeners on tcp/4443 (in webtest's
+# egress_ports) and tcp/4444 (in nobody's). Every check runs on both hosts,
+# one at a time, so the peer is always stable.
+# =============================================================================
+
+- name: Verify — peer listeners and the test helper
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Create the listener content
+      ansible.builtin.shell: |
+        for p in 4443 4444; do
+          mkdir -p /srv/listen-$p && echo "egress-$p" > /srv/listen-$p/index.html
+        done
+      changed_when: false
+
+    - name: Start HTTP listeners on tcp/4443 and tcp/4444
+      ansible.builtin.command: >-
+        systemd-run --unit=test-listen-{{ item }} --collect
+        python3 -m http.server {{ item }} --directory /srv/listen-{{ item }}
+      loop: [4443, 4444]
+      register: listen
+      changed_when: listen.rc == 0
+      failed_when: listen.rc != 0 and 'already' not in listen.stderr
+
+    # Test-only: run a command as an account the way projectctl does
+    # (runuser with a clean environment pointing at the account's own daemon).
+    - name: Install the molecule-as test helper
+      ansible.builtin.copy:
+        dest: /usr/local/bin/molecule-as
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          a="$1"; shift; u=$(id -u "$a"); h=$(getent passwd "$a" | cut -d: -f6)
+          cd / && exec runuser -u "$a" -- env -i HOME="$h" PATH=/usr/local/bin:/usr/bin:/bin \
+            XDG_RUNTIME_DIR=/run/user/$u DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus \
+            DOCKER_HOST=unix:///run/user/$u/docker.sock "$@"
+
+- name: Verify — accounts, daemons, images, firewall, sudo (one host at a time)
+  hosts: all
+  become: true
+  serial: 1
+  vars:
+    peer: "{{ (groups['all'] | difference([inventory_hostname])) | first }}"
+    peer_ip: "{{ hostvars[peer].ansible_facts.default_ipv4.address }}"
+  tasks:
+    # ---- accounts -----------------------------------------------------------
+    - name: Check the accounts and their subordinate ID ranges
+      ansible.builtin.shell: |
+        python3 - <<'EOF'
+        import pwd, os
+        accts = ["ct-pull", "ct-webtest", "ct-build-webtest", "ct-second"]
+        def ranges(p):
+            return {l.split(":")[0]: (int(l.split(":")[1]), int(l.split(":")[2]))
+                    for l in open(p) if l.count(":") == 2}
+        su, sg = ranges("/etc/subuid"), ranges("/etc/subgid")
+        for a in accts:
+            pw = pwd.getpwnam(a)
+            assert "projects managed account" in pw.pw_gecos, a + " marker"
+            assert pw.pw_shell.endswith("nologin"), a + " shell"
+            assert os.path.exists("/var/lib/systemd/linger/" + a), a + " linger"
+            assert oct(os.stat(pw.pw_dir).st_mode)[-3:] == "700", a + " home mode"
+            assert su[a] == sg[a] and su[a][1] == 65536 and su[a][0] >= 1000000000, a + " range"
+            for f in (".config/docker/daemon.json", ".config/systemd/user/docker.service"):
+                st = os.stat(os.path.join(pw.pw_dir, f))
+                assert st.st_uid == 0 and oct(st.st_mode)[-3:] == "644", a + " " + f + " not root 0644"
+        spans = sorted(su[a] for a in accts)
+        for (s1, n1), (s2, _) in zip(spans, spans[1:]):
+            assert s1 + n1 <= s2, "overlapping ranges"
+        print("accounts-ok")
+        EOF
+      register: accts
+      changed_when: false
+      failed_when: "'accounts-ok' not in accts.stdout"
+
+    # ---- one rootless daemon per project, no root daemon ----------------------
+    - name: Read the daemons
+      ansible.builtin.shell: |
+        a() { molecule-as "$1" systemctl --user is-active docker.service 2>/dev/null || true; }
+        for x in ct-webtest ct-second ct-pull ct-build-webtest; do printf 'daemon-%s: %s\n' "$x" "$(a $x)"; done
+        for x in ct-webtest ct-second; do
+          printf 'rootless-%s: %s\n' "$x" "$(molecule-as $x docker info --format json \
+            | python3 -c 'import json,sys; print("name=rootless" in json.load(sys.stdin)["SecurityOptions"])')"
+          printf 'dockerd-user-%s: %s\n' "$x" "$(ps -o user= -C dockerd | grep -c "^$x$")"
+        done
+        printf 'root-dockerd: %s\n' "$(ps -o user= -C dockerd | grep -c '^root$')"
+        printf 'root-unit: %s\n' "$(systemctl is-enabled docker.service 2>/dev/null || true)"
+        printf 'host-docker0: %s\n' "$(ip link show docker0 >/dev/null 2>&1 && echo present || echo absent)"
+        printf 'cli-context: %s\n' "$(molecule-as ct-webtest env -u DOCKER_HOST docker context show)"
+      register: daemons
+      changed_when: false
+
+    - name: Assert each project has its own rootless daemon and no root daemon runs
+      ansible.builtin.assert:
+        that:
+          - "'daemon-ct-webtest: active' in daemons.stdout"
+          - "'daemon-ct-second: active' in daemons.stdout"
+          - "'daemon-ct-pull: inactive' in daemons.stdout"         # started only to pull
+          - "'daemon-ct-build-webtest: inactive' in daemons.stdout"
+          - "'rootless-ct-webtest: True' in daemons.stdout"
+          - "'rootless-ct-second: True' in daemons.stdout"
+          - "'dockerd-user-ct-webtest: 1' in daemons.stdout"
+          - "'root-dockerd: 0' in daemons.stdout"
+          - "'root-unit: masked' in daemons.stdout"
+          - "'host-docker0: absent' in daemons.stdout"
+          - "'cli-context: rootless' in daemons.stdout"
+        fail_msg: "{{ daemons.stdout }}"
+
+    # ---- projects run as their own accounts -----------------------------------
+    - name: Read the running containers of each project account
+      ansible.builtin.shell: |
+        for a in ct-webtest ct-second; do
+          printf '%s ' "$a"; molecule-as $a docker ps --format '{{ '{{' }}.Names{{ '}}' }}={{ '{{' }}.State{{ '}}' }}' | sort | tr '\n' ' '; echo
+        done
+        printf 'units: %s %s\n' "$(systemctl is-active project-webtest)" "$(systemctl is-active project-second)"
+        pid=$(molecule-as ct-webtest docker inspect -f '{{ '{{' }}.State.Pid{{ '}}' }}' webtest-web-1)
+        printf 'web-host-user: %s\n' "$(stat -c %U /proc/$pid)"
+        printf 'web-nnp: %s\n' "$(molecule-as ct-webtest docker inspect -f '{{ '{{' }}.HostConfig.SecurityOpt{{ '}}' }}' webtest-web-1)"
+        printf 'web-ro: %s capdrop: %s\n' "$(molecule-as ct-webtest docker inspect -f '{{ '{{' }}.HostConfig.ReadonlyRootfs{{ '}}' }}' webtest-web-1)" \
+          "$(molecule-as ct-webtest docker inspect -f '{{ '{{' }}.HostConfig.CapDrop{{ '}}' }}' webtest-web-1)"
+        printf 'app-built: %s\n' "$(molecule-as ct-webtest docker exec webtest-app-1 cat /built)"
+      register: run
+      changed_when: false
+
+    - name: Assert both projects run, as their accounts, hardened
+      ansible.builtin.assert:
+        that:
+          - "'webtest-web-1=running' in run.stdout"
+          - "'webtest-app-1=running' in run.stdout"
+          - "'second-probe-1=running' in run.stdout"
+          - "'units: active active' in run.stdout"
+          - "'web-host-user: ct-webtest' in run.stdout"
+          - "'no-new-privileges' in run.stdout"
+          - run.stdout is search('web-ro. true capdrop. \\[ALL\\]')
+          - "'app-built: built-by-the-builder' in run.stdout"
+        fail_msg: "{{ run.stdout }}"
+
+    # ---- image hand-off -------------------------------------------------------
+    - name: Read the recorded and the loaded image IDs
+      ansible.builtin.shell: |
+        python3 - <<'EOF'
+        import json, subprocess
+        st = json.load(open("/var/lib/container-images/state/webtest.json"))
+        def iid(acct, ref):
+            r = subprocess.run(["molecule-as", acct, "docker", "image", "inspect", "-f", "{% raw %}{{.Id}}{% endraw %}", ref],
+                               capture_output=True, text=True)
+            return r.stdout.strip()
+        def bare(i): return i[7:] if i.startswith("sha256:") else i
+        for svc in ("web", "app", "probe"):
+            running = subprocess.run(["molecule-as", "ct-webtest", "docker", "inspect", "-f", "{% raw %}{{.Image}}{% endraw %}",
+                                      "webtest-%s-1" % svc], capture_output=True, text=True).stdout.strip()
+            assert bare(running) == bare(st["current"][svc]), (svc, running, st["current"][svc])
+            assert bare(iid("ct-webtest", st["current"][svc])) == bare(st["current"][svc]), svc + " not in project storage"
+        print("images-ok")
+        EOF
+        stat -c 'state-dir %a %U' /var/lib/container-images/state
+        stat -c 'shared %a %U:%G' /var/lib/container-images/shared
+        stat -c 'override %a %U:%G' /etc/projects/overrides/webtest.json
+      register: img
+      changed_when: false
+
+    - name: Assert services run exactly the recorded, verified images
+      ansible.builtin.assert:
+        that:
+          - "'images-ok' in img.stdout"
+          - "'state-dir 700 root' in img.stdout"
+          - "'shared 2750 ct-pull:ct-images' in img.stdout"
+          - "'override 640 root:ct-webtest' in img.stdout"
+        fail_msg: "{{ img.stdout }} {{ img.stderr }}"
+
+    # ---- egress ---------------------------------------------------------------
+    - name: Try outbound connections from each account
+      ansible.builtin.shell: |
+        t() { if molecule-as "$1" docker exec "$2" wget -q -T 5 -O /dev/null "$3" 2>/dev/null; then echo "$4=open"; else echo "$4=blocked"; fi; }
+        t ct-webtest webtest-probe-1 http://{{ peer_ip }}:4443/ webtest-4443
+        t ct-webtest webtest-probe-1 http://{{ peer_ip }}:4444/ webtest-4444
+        t ct-second second-probe-1 http://{{ peer_ip }}:4443/ second-4443
+        if molecule-as ct-webtest docker pull -q docker.io/library/alpine:3.22 >/dev/null 2>&1; then echo webtest-pull=open; else echo webtest-pull=blocked; fi
+        if molecule-as ct-pull curl -s -m 8 -o /dev/null https://registry-1.docker.io/v2/; then echo pull-registry=open; else echo pull-registry=blocked; fi
+        if molecule-as ct-pull curl -s -m 5 -o /dev/null http://{{ peer_ip }}:4443/; then echo pull-4443=open; else echo pull-4443=blocked; fi
+        if curl -s -m 5 -o /dev/null http://{{ peer_ip }}:4444/; then echo root-4444=open; else echo root-4444=blocked; fi
+      register: egress
+      changed_when: false
+
+    - name: Assert each account reaches only what it is allowed
+      ansible.builtin.assert:
+        that:
+          - "'webtest-4443=open' in egress.stdout"       # its egress_ports entry
+          - "'webtest-4444=blocked' in egress.stdout"    # not listed
+          - "'second-4443=blocked' in egress.stdout"     # another project's port
+          - "'webtest-pull=blocked' in egress.stdout"    # projects never pull
+          - "'pull-registry=open' in egress.stdout"      # ct-pull: 443 only
+          - "'pull-4443=blocked' in egress.stdout"
+          - "'root-4444=open' in egress.stdout"          # the host itself: unrestricted here
+        fail_msg: "{{ egress.stdout }}"
+
+    # ---- inbound: public 80 -> 8080 (the redirect), the client's address -------
+    - name: Connect to the peer's webtest through and around the redirect
+      ansible.builtin.shell: |
+        c() { curl -s -m 5 -o /dev/null -w '%{http_code}' "$@" || true; }
+        printf 'public-80: %s\n' "$(curl -s -m 5 http://{{ peer_ip }}/ || echo FAIL)"
+        printf 'direct-8080: %s\n' "$(c http://{{ peer_ip }}:8080/)"
+      register: inbound
+      changed_when: false
+
+    - name: Read the address the peer's container saw
+      ansible.builtin.shell: |
+        journalctl _UID=$(id -u ct-webtest) CONTAINER_NAME=webtest-web-1 -o cat --no-pager \
+          | grep -c -F {{ client | quote }} || true
+      vars:
+        client: "{{ ansible_facts.default_ipv4.address }}"   # this host, the client
+      delegate_to: "{{ peer }}"
+      register: client_ip
+      changed_when: false
+
+    - name: Assert public 80 reaches the project, with the client's real address
+      ansible.builtin.assert:
+        that:
+          - "'public-80: webtest-ok' in inbound.stdout"
+          - "'direct-8080: 000' in inbound.stdout"       # only redirected traffic
+          - client_ip.stdout | int > 0                    # the real client, not a gateway
+        fail_msg: "{{ inbound.stdout }} / lines with this host's address in the peer's log: {{ client_ip.stdout }}"
+
+    # ---- project-admin ----------------------------------------------------------
+    - name: Try the project-admin's scoped sudo rules
+      ansible.builtin.shell: |
+        s() { if runuser -u padmin -- sudo -n "$@" >/dev/null 2>&1; then echo ok; else echo refused; fi; }
+        printf 'own-docker: %s\n' "$(s -u ct-webtest /usr/bin/docker ps)"
+        printf 'own-docker-sees: %s\n' "$(runuser -u padmin -- sudo -n -u ct-webtest /usr/bin/docker ps \
+          --format '{{ '{{' }}.Names{{ '}}' }}' 2>/dev/null | sort | tr '\n' ' ')"
+        printf 'other-docker: %s\n' "$(s -u ct-second /usr/bin/docker ps)"
+        printf 'root-docker: %s\n' "$(s /usr/bin/docker ps)"
+        printf 'restart-own: %s\n' "$(s /usr/bin/systemctl restart project-webtest.service)"
+        printf 'restart-other: %s\n' "$(s /usr/bin/systemctl restart project-second.service)"
+        printf 'own-logs: %s\n' "$(s /usr/local/sbin/project-logs webtest -n 5)"
+        printf 'other-logs: %s\n' "$(s /usr/local/sbin/project-logs second)"
+        w() { if runuser -u padmin -- sh -c "$1" >/dev/null 2>&1; then echo yes; else echo no; fi; }
+        printf 'writes-checkout: %s\n' "$(w 'touch /srv/projects/webtest/padmin-probe && rm /srv/projects/webtest/padmin-probe')"
+        printf 'writes-git-pointer: %s\n' "$(w 'echo >> /srv/projects/webtest/.git')"
+        printf 'writes-git-config: %s\n' "$(w 'echo >> /var/lib/projects-git/webtest/config')"
+        printf 'writes-git-hook: %s\n' "$(w 'touch /var/lib/projects-git/webtest/hooks/post-merge')"
+        printf 'after-restart: %s\n' "$(systemctl is-active project-webtest.service)"
+      register: sudo_pa
+      changed_when: true
+
+    - name: Assert the project-admin drives exactly their own project's daemon
+      ansible.builtin.assert:
+        that:
+          - "'own-docker: ok' in sudo_pa.stdout"
+          - "'webtest-web-1' in sudo_pa.stdout"
+          - "'second-probe-1' not in sudo_pa.stdout"
+          - "'other-docker: refused' in sudo_pa.stdout"
+          - "'root-docker: refused' in sudo_pa.stdout"
+          - "'restart-own: ok' in sudo_pa.stdout"
+          - "'restart-other: refused' in sudo_pa.stdout"
+          - "'own-logs: ok' in sudo_pa.stdout"
+          - "'other-logs: refused' in sudo_pa.stdout"
+          - "'after-restart: active' in sudo_pa.stdout"
+          # root runs git in the checkout: its git data must stay out of reach
+          - "'writes-git-pointer: no' in sudo_pa.stdout"
+          - "'writes-checkout: yes' in sudo_pa.stdout"
+          - "'writes-git-config: no' in sudo_pa.stdout"
+          - "'writes-git-hook: no' in sudo_pa.stdout"
+        fail_msg: "{{ sudo_pa.stdout }}"
+
+- name: Verify — CVE scanning of the projects' images (sbom_scan role)
+  hosts: all
+  become: true
+  tasks:
+    - name: Run one scan (digest mode writes the SBOMs; alerts printed, not raised)
+      ansible.builtin.command: /usr/local/sbin/cve-scan.sh digest
+      environment:
+        HOST_ALERT_DRY_RUN: "1"
+      register: scan
+      changed_when: false
+      failed_when: false
+
+    - name: List the SBOMs and their projects
+      ansible.builtin.shell: |
+        ls /var/lib/sbom/images/ 2>/dev/null | sort | tr '\n' ' '; echo
+        cat /var/lib/sbom/images/projects.map 2>/dev/null
+      register: sboms
+      changed_when: false
+
+    - name: Assert every running project container was scanned through its account
+      ansible.builtin.assert:
+        that:
+          - "'webtest__webtest-web-1.cdx.json' in sboms.stdout"
+          - "'webtest__webtest-app-1.cdx.json' in sboms.stdout"
+          - "'second__second-probe-1.cdx.json' in sboms.stdout"
+        fail_msg: "SBOMs: {{ sboms.stdout }} / scan: {{ scan.stdout_lines[-15:] }}"

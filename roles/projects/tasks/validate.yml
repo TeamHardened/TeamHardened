@@ -1,16 +1,67 @@
 ---
 # §doc projects.validate — Settings checked
 # =============================================================================
-# podman role — configuration checks that need no host state
+# projects role — configuration checks that need no host state
 # =============================================================================
 
-- name: Require container_mode compose with the Podman runtime
+- name: Require container_mode compose
   ansible.builtin.assert:
     that: container_mode == 'compose'
     fail_msg: >-
-      container_runtime: podman runs Compose projects only (got container_mode:
-      {{ container_mode }}). Kubernetes nodes keep container_runtime: docker —
-      kubelet needs containerd, which Podman does not provide.
+      The projects role runs Compose projects only (got container_mode:
+      {{ container_mode }}). Kubernetes nodes run their workloads in the
+      cluster; container_mode: none runs no projects.
+    quiet: true
+
+- name: Require a known engine
+  ansible.builtin.assert:
+    that: container_runtime in ['podman', 'docker']
+    fail_msg: >-
+      container_runtime (group_vars/all/features.yml) must be podman or docker
+      (both rootless). Got: '{{ container_runtime }}'
+    quiet: true
+
+# Each engine keeps its images and named volumes in its own store in the
+# account's home (Podman: ~/.local/share/containers, Docker:
+# ~/.local/share/docker). Switching the engine under existing projects would
+# start them on empty volumes, with their data left behind in the other
+# store, so the switch is refused while projects exist.
+- name: Read the engine this host's projects run on
+  ansible.builtin.slurp:
+    src: "{{ projects_config_dir }}/projects.json"
+  register: _projects_current_config
+  failed_when: false
+
+- name: Refuse to change the engine under existing projects
+  ansible.builtin.assert:
+    that: >-
+      _current.settings.engine | default(container_runtime) == container_runtime
+      or _current.projects | default({}) | length == 0
+    fail_msg: >-
+      This host's projects run on {{ _current.settings.engine | default('') }},
+      but container_runtime is now {{ container_runtime }}. Their volumes
+      would stay behind in the old engine's store. Either set
+      container_runtime back, or move them: back up each project's data the
+      application's own way (a database dump), remove the projects from
+      projects and run the playbook (this deletes their accounts and
+      volumes), then switch the engine, add them back, run the playbook and
+      restore. See roles/projects/README.md#changing-a-hosts-engine .
+    quiet: true
+  vars:
+    _current: >-
+      {{ (_projects_current_config.content | b64decode | from_json)
+         if _projects_current_config.content is defined else {} }}
+
+# Phase 2 of docs/design/rootless-docker-plan.md: the WAF's own account on
+# rootless Docker, reaching the projects' loopback upstreams, is not built
+# and tested yet.
+- name: Refuse the WAF on the Docker engine (not yet supported)
+  ansible.builtin.assert:
+    that: container_runtime == 'podman' or not (bunkerweb_enabled | default(false) | bool)
+    fail_msg: >-
+      bunkerweb_enabled with container_runtime: docker is not supported yet
+      (docs/design/rootless-docker-plan.md, phase 2). Use container_runtime:
+      podman on hosts that serve the WAF.
     quiet: true
 
 # Account names are ct-<project> and ct-build-<project>. Linux account names
@@ -22,28 +73,13 @@
       - item.name is match('^[a-z][a-z0-9-]{0,22}$')
       - projects | selectattr('name', 'equalto', item.name) | list | length == 1
     fail_msg: >-
-      projects entry '{{ item.name }}': with container_runtime: podman a
-      project name must start with a lowercase letter, contain only a-z, 0-9
+      projects entry '{{ item.name }}': a project name must start with a lowercase letter, contain only a-z, 0-9
       and "-", be at most 23 characters (it becomes the account names
       ct-{{ item.name }} and ct-build-{{ item.name }}) and be unique.
     quiet: true
   loop: "{{ host_projects }}"
   loop_control:
     label: "{{ item.name }}"
-
-# Phase 3 of the plan moves the monitoring server onto Podman; until then
-# it needs Docker.
-- name: Refuse roles that still require Docker
-  ansible.builtin.assert:
-    that:
-      - not ((monitoring_enabled | default(false) | bool)
-             and inventory_hostname in (groups['monitoring_server'] | default([])))
-    fail_msg: >-
-      The monitoring server (a host in the [monitoring_server] group with
-      monitoring_enabled) still runs on Docker. Keep container_runtime: docker
-      on this host for now; its move to Podman is planned in
-      docs/design/podman-plan.md (phase 3).
-    quiet: true
 
 - name: Refuse waf sections without the WAF
   ansible.builtin.assert:
@@ -99,18 +135,25 @@
   loop_control:
     label: "{{ item.0.name }}: {{ item.1.port }}"
 
-- name: Check whether Docker is running on this host
+# A root dockerd belongs only where docker_rootful says (the monitoring
+# server's stack). Anywhere else it is a root-equivalent socket next to the
+# rootless projects. (The Docker engine's own packages start one; install.yml
+# stops and masks it.)
+- name: Check whether a root Docker daemon is running on this host
   ansible.builtin.systemd:
     name: docker.service
   register: _projects_docker_unit
   failed_when: false
 
-- name: Warn that Docker is still running next to Podman
+- name: Warn that a root Docker daemon runs next to the rootless projects
   ansible.builtin.debug:
     msg: >-
-      ⚠️  WARNING: docker.service is active on a host with container_runtime:
-      podman. This role does not migrate or remove Docker projects (see the
-      migration notes in roles/projects/README.md). The Docker daemon is still
-      root-equivalent: members of the docker group, and every container it
-      runs, keep their access until Docker is removed.
-  when: _projects_docker_unit.status.ActiveState | default('inactive') == 'active'
+      ⚠️  WARNING: the root docker.service is active on {{ inventory_hostname }},
+      a host whose projects run rootless. It is not needed here (only the
+      monitoring server keeps one), and it is root-equivalent: members of the
+      docker group, and every container it runs, have root on this host. Stop
+      and remove it: systemctl disable --now docker.service docker.socket .
+  when:
+    - _projects_docker_unit.status.ActiveState | default('inactive') == 'active'
+    - not (docker_rootful | default(false) | bool)
+    - container_runtime == 'podman'

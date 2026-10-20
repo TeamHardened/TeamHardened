@@ -1,6 +1,6 @@
 ---
 # =============================================================================
-# podman role — project units, failure notification, update and cleanup timers
+# projects role — project units, failure notification, update and cleanup timers
 # =============================================================================
 
 - name: Deploy the project-notify@ unit
@@ -39,7 +39,7 @@
   loop:
     - name: projects-update.service
       content: |
-        # Managed by Ansible (podman role).
+        # Managed by Ansible (projects role).
         [Unit]
         Description=Podman projects: update images, roll back on failed health checks
         After=network-online.target ufw.service
@@ -51,7 +51,7 @@
         SyslogIdentifier=projects-update
     - name: projects-update.timer
       content: |
-        # Managed by Ansible (podman role).
+        # Managed by Ansible (projects role).
         [Unit]
         Description=Podman projects update timer
 
@@ -64,7 +64,7 @@
         WantedBy=timers.target
     - name: projects-images-gc.service
       content: |
-        # Managed by Ansible (podman role).
+        # Managed by Ansible (projects role).
         # Removes images and archives no project runs or can roll back to.
         # Every update run does this too; the daily run also catches
         # projects removed from projects.
@@ -77,7 +77,7 @@
         SyslogIdentifier=projects-images-gc
     - name: projects-images-gc.timer
       content: |
-        # Managed by Ansible (podman role).
+        # Managed by Ansible (projects role).
         [Unit]
         Description=Podman unused-image cleanup timer
 
@@ -96,7 +96,7 @@
   ansible.builtin.copy:
     dest: /etc/logrotate.d/project-updates
     content: |
-      # Managed by Ansible (podman role).
+      # Managed by Ansible (projects role).
       {{ projects_log_file }} {
           weekly
           rotate 8
@@ -123,11 +123,14 @@
 - name: Enable and start each project
   ansible.builtin.systemd:
     name: "project-{{ item.name }}.service"
-    state: started
+    state: "{{ 'restarted' if item.name in projects_dockerd_restarted | default([]) else 'started' }}"
     enabled: true
   loop: "{{ projects_running }}"
   loop_control:
     label: "{{ item.name }}"
+  # Docker engine: a project whose daemon was restarted (its configuration
+  # changed, dockerd.yml) lost its containers with it; restarting the unit
+  # runs `projectctl start`, which brings them back.
 
 # `state: started` also accepts a unit that is "activating" — a start still
 # in progress, or a failed start waiting for its automatic retry

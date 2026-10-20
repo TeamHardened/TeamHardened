@@ -1,9 +1,11 @@
 #!/usr/bin/python3 -I
 # /usr/local/sbin/projectctl
-# Managed by Ansible (podman role) — do not edit manually.
+# Managed by Ansible (projects role) — do not edit manually.
 #
 # §doc projects.helper — projectctl: root switches accounts, runs nothing
-# Runs, updates, rolls back and cleans up rootless Podman Compose projects.
+# Runs, updates, rolls back and cleans up rootless Compose projects, on
+# either engine (settings.engine in projects.json): Podman, or Docker, where
+# each account runs its own rootless dockerd.
 # Runs as root, but never runs a container as root: root only switches
 # between unprivileged accounts (runuser), so no account needs any right over
 # another one.
@@ -34,6 +36,7 @@
 # Python standard library only, -I (isolated mode): no user site-packages or
 # environment variables can change which modules this root program loads.
 
+import atexit
 import contextlib
 import datetime
 import fcntl
@@ -44,6 +47,7 @@ import pwd
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 CONFIG_FILE = "/etc/projects/projects.json"
@@ -66,6 +70,9 @@ SHARED_DIR = os.path.join(IMAGES_DIR, "shared")
 PRIVATE_ROOT = os.path.join(IMAGES_DIR, "projects")
 BUILD_ROOT = os.path.join(IMAGES_DIR, "builds")
 LOG_FILE = S["log_file"]
+ENGINE = S.get("engine", "podman")             # podman | docker
+ENGINE_CLI = S.get("engine_cli", "/usr/bin/podman")
+ENGINE_SOCKET = S.get("engine_socket", "podman/podman.sock")  # under /run/user/<uid>
 
 
 class Failure(Exception):
@@ -94,7 +101,7 @@ def alert(project, subject, body, severity="warning"):
     """
     log("  alert raised: %s" % subject)
     with contextlib.suppress(OSError, subprocess.SubprocessError):
-        subprocess.run(["/usr/local/sbin/host-alert", "--tag", "podman-update",
+        subprocess.run(["/usr/local/sbin/host-alert", "--tag", "projects-update",
                         "--severity", severity, "--subject", subject],
                        input=body.encode(), timeout=60, check=False)
     with contextlib.suppress(OSError, subprocess.SubprocessError):
@@ -116,16 +123,18 @@ def account_env(account):
         "PATH": ENV_PATH,
         "XDG_RUNTIME_DIR": run,
         "DBUS_SESSION_BUS_ADDRESS": "unix:path=%s/bus" % run,
-        # docker-compose talks to the account's own rootless Podman API
-        # socket; only that account can open it (mode 0660, its own group).
-        "DOCKER_HOST": "unix://%s/podman/podman.sock" % run,
+        # docker-compose (and the docker CLI) talk to the account's own
+        # rootless engine: its Podman API socket, or its own dockerd's
+        # socket. Only that account can open it.
+        "DOCKER_HOST": "unix://%s/%s" % (run, ENGINE_SOCKET),
         "LANG": "C.UTF-8",
     }
 
 
-def as_account(account, argv, cwd=None, check=True, capture=True, timeout=1800):
+def as_account(account, argv, cwd=None, check=True, capture=True, timeout=1800, extra_env=None):
     """Run argv as `account` with a clean environment (no root env leaks)."""
     pw, env = account_env(account)
+    env.update(extra_env or {})
     cmd = ["runuser", "-u", account, "--", "env", "-i"]
     cmd += ["%s=%s" % kv for kv in sorted(env.items())]
     cmd += list(argv)
@@ -138,18 +147,87 @@ def as_account(account, argv, cwd=None, check=True, capture=True, timeout=1800):
     return res
 
 
-def podman(account, *args, check=True, timeout=1800):
-    return as_account(account, ["podman", *args], check=check, timeout=timeout)
+# §doc projects.engine — Podman or rootless Docker, the same steps
+# Docker engine: each account's dockerd must run before its CLI can do
+# anything. Project accounts run theirs always (their unit is enabled);
+# ct-pull and builders only while this program uses them, so their memory
+# (about 200 MB each) is not spent idle: started here on first use, stopped
+# when the program ends.
+_DAEMON_READY = set()
+_IN_USE = {}  # account -> open lock file, held shared while this process uses its daemon
+
+
+def user_systemctl(account, *args):
+    pw = pwd.getpwnam(account)
+    run = "/run/user/%d" % pw.pw_uid
+    return subprocess.run(["runuser", "-u", account, "--", "env", "-i", "XDG_RUNTIME_DIR=" + run,
+                           "DBUS_SESSION_BUS_ADDRESS=unix:path=%s/bus" % run, "systemctl", "--user", *args],
+                          capture_output=True, text=True, timeout=120, check=False, cwd="/")
+
+
+def ensure_daemon(account):
+    if ENGINE != "docker" or account in _DAEMON_READY:
+        return
+    # Several projectctl processes (two projects starting at boot, an update
+    # and a scan) can need ct-pull's daemon at once. Each holds a SHARED lock
+    # on the account while it uses the daemon; it is stopped only by a
+    # process that can then take the lock EXCLUSIVELY, i.e. the last user
+    # (stop_on_demand_daemons). Taken before the daemon is started, so a
+    # stop in progress finishes before this process starts it again.
+    lock = open("/run/projectctl-daemon-%s.lock" % account, "a")
+    fcntl.flock(lock, fcntl.LOCK_SH)
+    _IN_USE[account] = lock
+    if user_systemctl(account, "is-active", "--quiet", "docker.service").returncode != 0:
+        user_systemctl(account, "reset-failed", "docker.service")
+        res = user_systemctl(account, "start", "docker.service")
+        if res.returncode != 0:
+            raise Failure("could not start the rootless Docker daemon of %s: %s"
+                          % (account, (res.stderr or res.stdout).strip()[-200:]))
+    for _ in range(60):
+        if as_account(account, [ENGINE_CLI, "info", "--format", "{{.ID}}"], check=False, timeout=30).returncode == 0:
+            _DAEMON_READY.add(account)
+            return
+        time.sleep(1)
+    raise Failure("the rootless Docker daemon of %s does not answer" % account)
+
+
+@atexit.register
+def stop_on_demand_daemons():
+    """Stop the daemons of accounts that run no containers (ct-pull,
+    builders: their unit is not enabled) once no process uses them."""
+    for account, lock in sorted(_IN_USE.items()):
+        with contextlib.suppress(Exception):
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            if user_systemctl(account, "is-enabled", "--quiet", "docker.service").returncode != 0:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue  # another process still uses it; it stops it
+                user_systemctl(account, "stop", "docker.service")
+        lock.close()
+
+
+def engine(account, *args, check=True, timeout=1800, extra_env=None):
+    """The engine's CLI (podman or docker) as `account`."""
+    ensure_daemon(account)
+    return as_account(account, [ENGINE_CLI, *args], check=check, timeout=timeout, extra_env=extra_env)
+
+
+def id_ref(image):
+    """An image ID as the engine accepts it where an image is named: Docker
+    refuses a bare 64-hex string there ("cannot specify 64-byte hexadecimal
+    strings", taken for a repository name) and wants "sha256:<id>"."""
+    return "sha256:" + bare(image) if ENGINE == "docker" else image
 
 
 def bare(image):
-    """An image ID without its "sha256:" prefix (Podman prints both forms)."""
+    """An image ID without its "sha256:" prefix (the engines print both forms)."""
     return image[7:] if image.startswith("sha256:") else image
 
 
 def image_id(account, ref):
     """Full image ID of `ref` in the account's storage, or None."""
-    res = podman(account, "image", "inspect", "--format", "{{.Id}}", ref, check=False)
+    res = engine(account, "image", "inspect", "--format", "{{.Id}}", ref, check=False)
     out = bare(res.stdout.strip())
     return out if res.returncode == 0 and out else None
 
@@ -257,7 +335,7 @@ def write_override(name, images, services, cfg):
     for svc in services:
         entry = {}
         if svc in images:
-            entry["image"] = images[svc]
+            entry["image"] = id_ref(images[svc])
             entry["pull_policy"] = "never"
         own = cfg.get("services", {}).get(svc, {}).get("security_opt") or []
         if S["no_new_privileges"] and not any(str(o).startswith("no-new-privileges") for o in own):
@@ -297,7 +375,7 @@ def hand_over(name, producer, ref, image, out_dir):
     """Save `ref` (ID `image`) as `producer`, load it into the project
     account, and verify the loaded ID. Skipped when already present."""
     account = project(name)["account"]
-    if image_id(account, image) == image:
+    if image_id(account, id_ref(image)) == image:
         return
     final = os.path.join(out_dir, bare(image) + ".tar")
     # An archive left over from an earlier, interrupted run is used if it
@@ -307,8 +385,8 @@ def hand_over(name, producer, ref, image, out_dir):
     for fresh in ([False, True] if os.path.exists(final) else [True]):
         if fresh:
             save_archive(producer, ref, image, final)
-        res = podman(account, "load", "--quiet", "--input", final, check=False)
-        got = image_id(account, image)
+        res = engine(account, "load", "--quiet", "--input", final, check=False)
+        got = image_id(account, id_ref(image))
         if res.returncode == 0 and got == image:
             break
         if not fresh:
@@ -317,13 +395,13 @@ def hand_over(name, producer, ref, image, out_dir):
             os.unlink(final)
             continue
         if res.returncode != 0:
-            raise Failure("podman load of %s failed as %s: %s"
-                          % (ref, account, " | ".join(res.stderr.strip().splitlines()[-3:])))
+            raise Failure("%s load of %s failed as %s: %s" % (ENGINE, ref, account,
+                          " | ".join(res.stderr.strip().splitlines()[-3:])))
         raise Failure("image ID check FAILED for %s: expected %s, loaded %s — the archive "
                       "was altered or replaced; refusing to use it" % (ref, image, got))
     # A tag per kept image: an untagged ("dangling") image is what any
     # image-prune would delete, and a rollback target must survive one.
-    podman(account, "tag", image, keep_tag(name, image))
+    engine(account, "tag", id_ref(image), keep_tag(name, image))
 
 
 def save_archive(producer, ref, image, final):
@@ -336,20 +414,27 @@ def save_archive(producer, ref, image, final):
     # Docker Hub) and rewrites its configuration, so its ID changes and
     # the ID check would refuse a genuine image (found in testing:
     # busybox:1.34). A matching archive format converts nothing.
-    mtype = podman(producer, "image", "inspect", "--format", "{{.ManifestType}}", image).stdout
-    fmt = "docker-archive" if "docker" in mtype else "oci-archive"
+    if ENGINE == "podman":
+        mtype = engine(producer, "image", "inspect", "--format", "{{.ManifestType}}", image).stdout
+        fmt = "docker-archive" if "docker" in mtype else "oci-archive"
     # Saved by image ID, not by name: an archive of "name:tag@sha256:<registry
     # digest>" records that digest, and `podman load` refuses it because the
     # saved manifest (re-encoded) no longer matches it (found in testing with
     # the digest-pinned BunkerWeb images). The name is not needed: Compose
     # runs the ID, and hand_over() tags the loaded image.
-    podman(producer, "save", "--quiet", "--format", fmt, "-o", partial, image)
+    if ENGINE == "podman":
+        engine(producer, "save", "--quiet", "--format", fmt, "-o", partial, image)
+    else:
+        # Docker writes one archive format that keeps the image as it is
+        # (its ID is unchanged after `docker load`: phase 0 of
+        # docs/design/rootless-docker-plan.md).
+        engine(producer, "save", "-o", partial, id_ref(image))
     os.chmod(partial, 0o640)  # group: ct-images (shared) or the project's own group
     os.replace(partial, final)
 
 
 def keep_tag(name, image):
-    return "localhost/podman-host/%s:%s" % (name, bare(image)[:20])
+    return "localhost/projects/%s:%s" % (name, bare(image)[:20])
 
 
 def pull_image(name, ref):
@@ -368,18 +453,33 @@ def pull_image(name, ref):
         if cached:
             log("    %s: pinned by digest and already pulled — not fetched again" % ref)
             return cached, (private_dir(name) if private else SHARED_DIR)
+    extra_env, config_dir = None, None
     if private:
         # Credentials for this project's private registry: the image goes to
-        # the project's own directory, never the shared one.
-        args += ["--authfile", authfile]
-    for attempt in (1, 2, 3):
-        res = podman(acct, *args, ref, check=False, timeout=3600)
-        if res.returncode == 0:
-            break
-        log("    pull of %s failed (attempt %d): %s" % (ref, attempt, res.stderr.strip()[-200:]))
-        time.sleep(10 * attempt)
-    else:
-        raise Failure("could not pull %s" % ref)
+        # the project's own directory, never the shared one. Podman reads
+        # the file itself; Docker reads config.json in DOCKER_CONFIG (the
+        # same JSON format), so it gets a private copy for this pull only.
+        if ENGINE == "podman":
+            args += ["--authfile", authfile]
+        else:
+            config_dir = tempfile.mkdtemp(prefix="pull-", dir="/run")
+            shutil.copyfile(authfile, os.path.join(config_dir, "config.json"))
+            pw = pwd.getpwnam(acct)
+            for path in (config_dir, os.path.join(config_dir, "config.json")):
+                os.chown(path, pw.pw_uid, pw.pw_gid)
+            extra_env = {"DOCKER_CONFIG": config_dir}
+    try:
+        for attempt in (1, 2, 3):
+            res = engine(acct, *args, ref, check=False, timeout=3600, extra_env=extra_env)
+            if res.returncode == 0:
+                break
+            log("    pull of %s failed (attempt %d): %s" % (ref, attempt, res.stderr.strip()[-200:]))
+            time.sleep(10 * attempt)
+        else:
+            raise Failure("could not pull %s" % ref)
+    finally:
+        if config_dir:
+            shutil.rmtree(config_dir, ignore_errors=True)
     image = image_id(acct, ref)
     if not image:
         raise Failure("pulled %s but cannot read its image ID" % ref)
@@ -410,8 +510,15 @@ def build_image(name, svc, scfg, st):
     if not os.path.realpath(context).startswith(os.path.realpath(project_dir(name)) + os.sep) \
             and os.path.realpath(context) != os.path.realpath(project_dir(name)):
         raise Failure("service %s: build context %s is outside the project directory" % (svc, context))
-    args = ["build", "--quiet", "--pull=newer", "-t", tag,
+    # --pull: fetch a newer base image if there is one (Podman: =newer).
+    args = ["build", "--quiet", "--pull=newer" if ENGINE == "podman" else "--pull", "-t", tag,
             "-f", os.path.join(context, b.get("dockerfile", "Dockerfile"))]
+    if ENGINE == "docker":
+        # No provenance or SBOM attestations: they record the build's time,
+        # and Docker's image ID (the image index's digest) covers them, so
+        # every rebuild of an unchanged project would get a new ID and count
+        # as an update. The CVE scan makes its own SBOMs (sbom_scan role).
+        args += ["--provenance=false", "--sbom=false"]
     if not p["build_network"]:
         # RUN steps get no network at all (build_network: false).
         args.append("--network=none")
@@ -421,7 +528,8 @@ def build_image(name, svc, scfg, st):
     if b.get("target"):
         args += ["--target", b["target"]]
     log("    building %s as %s" % (svc, acct))
-    as_account(acct, ["podman", *args, context], cwd=context, timeout=3600)
+    ensure_daemon(acct)
+    as_account(acct, [ENGINE_CLI, *args, context], cwd=context, timeout=3600)
     image = image_id(acct, tag)
     if not image:
         raise Failure("built %s but cannot read its image ID" % svc)
@@ -624,17 +732,24 @@ def prune_account(account, keep):
     """Remove every image in `account` not in `keep` (never --force: an
     image a container still uses stays, and is logged)."""
     keep = {bare(i) for i in keep}
-    res = podman(account, "images", "--quiet", "--no-trunc", check=False)
+    res = engine(account, "images", "--quiet", "--no-trunc", check=False)
     for image in sorted({bare(i) for i in res.stdout.split()}):
         if image in keep:
             continue
-        r = podman(account, "rmi", image, check=False)
-        if r.returncode != 0 and "more than one tag" in r.stderr:
+        r = engine(account, "rmi", id_ref(image), check=False)
+        if r.returncode != 0 and ("more than one tag" in r.stderr
+                                  or "referenced in multiple repositories" in r.stderr):
             # Several names (its tag plus the keep tag): rmi by ID refuses
             # without --force, and --force would also remove containers.
             # Drop the names, then remove it — still refused if in use.
-            podman(account, "untag", image, check=False)
-            r = podman(account, "rmi", image, check=False)
+            if ENGINE == "podman":
+                engine(account, "untag", image, check=False)
+            else:
+                tags = engine(account, "image", "inspect", "--format",
+                              "{{range .RepoTags}}{{.}} {{end}}", id_ref(image), check=False).stdout.split()
+                for tag in tags:
+                    engine(account, "rmi", "--no-prune", tag, check=False)
+            r = engine(account, "rmi", id_ref(image), check=False)
         if r.returncode == 0:
             log("    removed image %s from %s" % (image[:19], account))
         else:
@@ -652,12 +767,12 @@ def update_project(name):
     gens = int(S["rollback_generations"])
     host = S["hostname"]
     log("=== Checking %s ===" % name)
-    if not os.path.isdir(os.path.join(project_dir(name), ".git")):
+    if not os.path.exists(os.path.join(project_dir(name), ".git")):
         pull = None  # rendered by Ansible (internal project): nothing to pull
     else:
         # umask 022 for git only: this program runs with 027, and files git
         # rewrites would then become unreadable to the project's own account
-        # (the checkout keeps o=rX on files; see the docker role's
+        # (the checkout keeps o=rX on files; see the projects role's
         # project_repos.yml). Found by the molecule side_effect test.
         pull = subprocess.run(["git", "-C", project_dir(name), "pull", "--ff-only", "--quiet"],
                               capture_output=True, text=True, check=False,
@@ -717,14 +832,14 @@ def update_project(name):
     save_state(name, st)
     prune_account(p["account"], keep_set(st, gens))
     if updated and len(updated) == len(changed):
-        alert(name, "Podman update: %s on %s" % (name, host),
+        alert(name, "Project update: %s on %s" % (name, host),
               "Project %s updated and healthy.\nServices: %s\nServer: %s\n"
               % (name, ", ".join(updated), host), "info")
 
 
 def cmd_update(names):
     names = names or [n for n, p in CFG["projects"].items() if p["update_enabled"]]
-    log("====== Podman project update started ======")
+    log("====== Project update started (%s) ======" % ENGINE)
     failed = []
     with locked():
         for name in names:
@@ -735,10 +850,10 @@ def cmd_update(names):
                 # timeout) must not stop the others from being updated.
                 failed.append(name)
                 log("  ERROR (%s): %s" % (name, exc))
-                alert(name, "Podman update FAILED: %s on %s" % (name, S["hostname"]),
+                alert(name, "Project update FAILED: %s on %s" % (name, S["hostname"]),
                       "%s\nThe running containers were not changed.\n" % exc, "err")
         sweep()
-    log("====== Podman project update complete ======")
+    log("====== Project update complete ======")
     if failed:
         # Non-zero, so projects-update.service shows as failed in
         # `systemctl --failed` and monitoring (failed-unit alert) sees it.

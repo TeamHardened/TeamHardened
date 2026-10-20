@@ -11,7 +11,7 @@
       env RESTIC_REPOSITORY=/srv/restic-repo RESTIC_PASSWORD_FILE=/etc/restic/password restic
     volume: >-
       {{ '/var/lib/project-accounts/ct-webtest/.local/share/containers/storage/volumes/db/_data'
-         if inventory_hostname == 'backup-debian13' else '/var/lib/docker/volumes/db/_data' }}
+         if inventory_hostname == 'backup-debian13' else '/var/lib/project-accounts/ct-webtest/.local/share/docker/volumes/db/_data' }}
   tasks:
     - name: Read the backup timers
       ansible.builtin.command: systemctl is-enabled restic-backup.timer restic-prune.timer restic-check.timer restic-stale-check.timer

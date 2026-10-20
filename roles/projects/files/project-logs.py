@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 # /usr/local/sbin/project-logs
-# Managed by Ansible (podman role) — do not edit manually.
+# Managed by Ansible (projects role) — do not edit manually.
 #
 # §doc projects.logs — Reading a project's logs safely
 # Shows a project's container logs to its project-admins (scoped sudo rule,

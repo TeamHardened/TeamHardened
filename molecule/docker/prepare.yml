@@ -3,8 +3,8 @@
 # molecule/docker/prepare.yml — make the containers look like an existing host
 #
 #   * refresh package caches and load the netfilter modules UFW needs
-#   * create a local git repository holding the test Compose project
-#     (projects[].repo is cloned by the docker role)
+#   * write the test Compose file, which verify.yml starts by hand, as an
+#     admin of a container_mode: none host would
 #   * upgrade path — install what earlier versions of the docker role used to
 #     persist DOCKER-USER, so converge proves it is removed safely:
 #       Debian: iptables-persistent (its "Breaks" with ufw removed UFW)
@@ -40,9 +40,9 @@
     # cron are deliberately NOT pre-installed: converge runs the logging role
     # after the firewall role, as the real play does, which proves that egress
     # alerting (egress_filtering_enabled) deploys in one pass on a fresh host.
-    - name: Install git and the test helpers
+    - name: Install the test helpers
       ansible.builtin.package:
-        name: [git, curl, python3, acl]
+        name: [curl, python3, acl]
         state: present
 
     - name: Create the test Compose project directory
@@ -51,7 +51,7 @@
         state: directory
         mode: "0755"
 
-    # web:     host 8081 → container 80  — public, gets a UFW route rule
+    # web:     host 8081 → container 80  — public once verify adds a route rule
     #          127.0.0.1:8090 → 80       — loopback only, never exposed
     # blocked: host 9100 → container 81  — listed in ufw_blocked_ports
     - name: Write the test Compose file
@@ -73,18 +73,6 @@
               restart: unless-stopped
               ports:
                 - "9100:81"
-
-    - name: Commit the test project to a local git repository
-      ansible.builtin.shell: |
-        set -e
-        cd /srv/webtest
-        [ -d .git ] && exit 0
-        git init -q -b main
-        git -c user.name=molecule -c user.email=molecule@test add docker-compose.yml
-        git -c user.name=molecule -c user.email=molecule@test commit -q -m "test project"
-        echo created
-      register: git_init
-      changed_when: "'created' in git_init.stdout"
 
     - name: Install iptables-persistent the way earlier versions did (Debian — upgrade path)
       ansible.builtin.apt:

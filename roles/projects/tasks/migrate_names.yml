@@ -29,7 +29,7 @@
     patterns:
       - "docker-project-*.service"
       - "podman-project-*.service"
-  register: _docker_old_units
+  register: _projects_old_units
 
 - name: Stop and disable the old project units
   ansible.builtin.systemd:
@@ -37,7 +37,7 @@
     state: stopped
     enabled: false
   loop: >-
-    {{ _docker_old_units.files | map(attribute='path') | map('basename')
+    {{ _projects_old_units.files | map(attribute='path') | map('basename')
        | reject('search', '@') | list }}
   failed_when: false
 
@@ -45,24 +45,24 @@
   ansible.builtin.file:
     path: "{{ item }}"
     state: absent
-  loop: "{{ _docker_old_units.files | map(attribute='path') | list }}"
-  register: _docker_old_units_removed
+  loop: "{{ _projects_old_units.files | map(attribute='path') | list }}"
+  register: _projects_old_units_removed
 
 - name: Reload systemd after removing the old units
   ansible.builtin.systemd:
     daemon_reload: true
-  when: _docker_old_units_removed is changed
+  when: _projects_old_units_removed is changed
 
 - name: Look for the old project directory
   ansible.builtin.stat:
     path: /opt/docker-projects
-  register: _docker_old_dir
+  register: _projects_old_dir
   when: projects_dir != '/opt/docker-projects'
 
 - name: Look for the new project directory
   ansible.builtin.stat:
     path: "{{ projects_dir }}"
-  register: _docker_new_dir
+  register: _projects_new_dir
   when: projects_dir != '/opt/docker-projects'
 
 - name: Create the parent of the new project directory
@@ -72,9 +72,9 @@
     mode: "0755"
   when:
     - projects_dir != '/opt/docker-projects'
-    - _docker_old_dir.stat.isdir | default(false)
-    - not (_docker_old_dir.stat.islnk | default(false))
-    - not _docker_new_dir.stat.exists
+    - _projects_old_dir.stat.isdir | default(false)
+    - not (_projects_old_dir.stat.islnk | default(false))
+    - not _projects_new_dir.stat.exists
 
 - name: Move /opt/docker-projects to {{ projects_dir }}
   ansible.builtin.command:
@@ -82,9 +82,9 @@
   changed_when: true
   when:
     - projects_dir != '/opt/docker-projects'
-    - _docker_old_dir.stat.isdir | default(false)
-    - not (_docker_old_dir.stat.islnk | default(false))
-    - not _docker_new_dir.stat.exists
+    - _projects_old_dir.stat.isdir | default(false)
+    - not (_projects_old_dir.stat.islnk | default(false))
+    - not _projects_new_dir.stat.exists
 
 - name: Warn that both the old and the new project directory exist
   ansible.builtin.debug:
@@ -94,5 +94,5 @@
       move anything still needed out of /opt/docker-projects, then remove it.
   when:
     - projects_dir != '/opt/docker-projects'
-    - _docker_old_dir.stat.isdir | default(false)
-    - _docker_new_dir.stat.exists
+    - _projects_old_dir.stat.isdir | default(false)
+    - _projects_new_dir.stat.exists

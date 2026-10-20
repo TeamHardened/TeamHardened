@@ -1,7 +1,10 @@
 ---
 # =============================================================================
-# molecule/docker/converge.yml — firewall + logging + docker roles, container
-# egress filtering on (Mode B) and a Compose project with published ports
+# molecule/docker/converge.yml — firewall + logging + docker roles: the ROOT
+# Docker daemon of a container_mode: none host, with container egress
+# filtering on (Mode B). Projects never run on a root daemon (they run
+# rootless: molecule/podman, molecule/projects_docker); here containers are
+# started by hand, as on a real `none` host (verify.yml).
 #
 # The real group_vars/all/*.yml files are loaded; only what the test needs is
 # overridden (as role parameters, which take precedence over vars_files):
@@ -9,7 +12,9 @@
 #       container allow-list (Mode B) with one allowed port, tcp/4443
 #   ufw_allowed_ports / firewall_egress_allow — the two hosts serve test
 #       ports to each other (each is the other's "internet")
-#   ufw_blocked_ports: 9100 — published by the test project, must stay shut
+#   ufw_blocked_ports: 9100 — published by the test containers, must stay shut
+#   firewall_egress_allow process: docker_user — the containers' egress
+#       allow-list: tcp/4443 only
 #
 # The logging role runs between them, in playbook order, on a host without
 # syslog-ng: it deploys the egress block alerting (syslog-ng drop-in + digest
@@ -32,10 +37,9 @@
       server_hostname: "{{ inventory_hostname }}.molecule.test"
       from_email: alerts@molecule.test
       alert_email: ops@molecule.test
-      container_mode: compose
+      container_mode: none
       # Compose hosts default to podman (features.yml); this scenario tests
       # the Docker runtime.
-      container_runtime: docker
       port_knocking_enabled: false
       tailscale_enabled: false
       cloudflared_enabled: false
@@ -56,35 +60,13 @@
         - { process: test_client, proto: tcp, port: "9100", dest: any, comment: "test: blocked port" }
         - { process: test_client, proto: tcp, port: "4443", dest: any, comment: "test: egress target" }
         - { process: test_client, proto: tcp, port: "4444", dest: any, comment: "test: egress target" }
-      projects:
-        - name: webtest
-          repo: "file:///srv/webtest"
-          branch: main
-          update_enabled: false
-          egress_ports:
-            - { port: 4443, proto: tcp, dest: any, comment: "test: the one allowed egress port" }
-          # Behind the WAF (bunkerweb role): its loopback port 8090.
-          waf:
-            server_names: [webtest.molecule.test]
-            upstream_port: 8090
-      # BunkerWeb on the host's network. HTTP only (the test names do not
-      # resolve publicly); no JavaScript challenge or rate limit, so plain
-      # curl requests pass. Debian: managed MariaDB + admin UI; Rocky: SQLite.
-      bunkerweb_enabled: true
-      bunkerweb_auto_lets_encrypt: false
-      bunkerweb_use_antibot: false
-      bunkerweb_use_limit_req: false
-      bunkerweb_database: "{{ 'mariadb' if inventory_hostname == 'docker-debian13' else 'sqlite' }}"
-      bunkerweb_ui_enabled: "{{ inventory_hostname == 'docker-debian13' }}"
-      vault_bunkerweb_db_password: "molecule-db-password-1234"
-      vault_bunkerweb_ui_user: molecule
-      vault_bunkerweb_ui_password: "Molecule-UI-pass-9!"
+        # The containers' allow-list (DOCKER-USER, docker role): only 4443.
+        - { process: docker_user, proto: tcp, port: "4443", dest: any, comment: "test: the containers' one egress port" }
 
   roles:
     # cloudflared_enabled for the firewall only: its egress rules for the
     # tunnel (verify connects to Cloudflare's edge). The cloudflared role is
-    # not run (it needs a real tunnel token), and the WAF keeps trusting no
-    # Cloudflare header.
+    # not run (it needs a real tunnel token).
     - role: firewall
       vars:
         <<: *test_vars
@@ -93,18 +75,9 @@
       vars: *test_vars
     - role: docker
       vars: *test_vars
-    # Before bunkerweb, as in playbook.yml: CrowdSec waits for the WAF's
-    # container and then reads its output from Docker (verify checks it bans
-    # from those lines).
-    - role: crowdsec
-      vars:
-        <<: *test_vars
-        crowdsec_enabled: true
-    - role: bunkerweb
-      vars: *test_vars
 
   # The firewall prune step, as playbook.yml post_tasks runs it. Every rule
-  # above (inbound, egress, compose route rules) is recorded as wanted, so it
+  # above (inbound, egress) is recorded as wanted, so it
   # must delete nothing — the idempotence step would catch a rule that is
   # pruned and re-added on every run.
   post_tasks:

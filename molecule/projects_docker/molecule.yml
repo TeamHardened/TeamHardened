@@ -1,0 +1,109 @@
+---
+# =============================================================================
+# molecule/projects_docker/molecule.yml — rootless Docker projects (projects
+# role, container_runtime: docker)
+#
+# The podman scenario's checks with Docker as the engine: inside the Debian 13
+# and Rocky Linux 10 test containers, each project account runs its own
+# rootless dockerd. Converges users, firewall and projects with two Compose
+# projects (one with an egress port, a public port 80 and a `build:` service;
+# one with no egress at all), then proves the isolation: each project runs as
+# its own account and daemon with its own UID range, no root daemon runs,
+# project accounts cannot pull or reach anything but their egress ports, the
+# image hand-off is ID-checked, public 80 reaches the project through the
+# redirect with the client's real address, and a project-admin drives exactly
+# their own project's daemon. side_effect.yml then runs a failing update
+# (rollback + hold), good ones (cleanup) and the removal of a project. The
+# BunkerWeb WAF on this engine is phase 2 of docs/design/rootless-docker-plan.md.
+#
+# Test-only adjustments (prepare.yml), none needed on a real host: / made a
+# shared mount; Rocky's newuidmap/newgidmap file capabilities restored;
+# /var/lib/project-accounts an anonymous volume (the daemons' overlay stores
+# cannot stack on the outer container's overlayfs); Docker Hub through
+# mirror.gcr.io (projects_docker_registry_mirrors).
+#
+# Each project account's daemon takes ~200 MB: about 2.5 GB of free RAM.
+# Run from the project root:
+#   molecule test -s projects_docker
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  - name: rldocker-debian13
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
+    # Anonymous volume (disk-backed): the accounts' image stores need a
+    # filesystem the daemons' overlay storage can use (not the container's own
+    # overlayfs).
+    volumes:
+      - /var/lib/project-accounts
+
+  - name: rldocker-rockylinux10
+    image: "geerlingguy/docker-rockylinux10-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /usr/lib/systemd/systemd'
+    # Anonymous volume (disk-backed): the accounts' image stores need a
+    # filesystem the daemons' overlay storage can use (not the container's own
+    # overlayfs).
+    volumes:
+      - /var/lib/project-accounts
+
+provisioner:
+  name: ansible
+  inventory:
+    group_vars:
+      all:
+        ansible_user: root
+    host_vars:
+      rldocker-debian13:
+        ansible_python_interpreter: /usr/bin/python3
+      rldocker-rockylinux10:
+        ansible_python_interpreter: /usr/bin/python3
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+    # See molecule/docker/molecule.yml: a stray top-level fact fails here.
+    ANSIBLE_INJECT_FACT_VARS: "False"
+
+verifier:
+  name: ansible
+
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - side_effect
+    - destroy

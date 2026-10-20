@@ -1,0 +1,44 @@
+# ~/.config/systemd/user/docker.service of {{ item.name }}
+# Managed by Ansible (projects role) — do not edit manually. Root-owned.
+#
+# The account's own rootless Docker daemon (Docker engine): dockerd runs as
+# {{ item.name }} inside a user namespace mapped to its subordinate ID range,
+# with RootlessKit giving it its own network namespace. Container root is
+# this account on the host.
+{# §doc projects.dockerd-unit — One rootless dockerd per account #}
+#
+# pasta networking (DOCKERD_ROOTLESS_ROOTLESSKIT_NET=pasta, port driver
+# implicit): the only setup that kept the client's real address on all four
+# distributions (docs/design/rootless-docker-plan.md, phase 0); the builtin
+# port driver showed a gateway address on openSUSE's RootlessKit 2.0. The
+# account cannot reach the host's loopback (RootlessKit's default).
+#
+# Project accounts run their daemon always (WantedBy default.target: their
+# containers live in it); ct-pull and builders have the unit but start it
+# only while projectctl pulls or builds, so their ~200 MB is not spent idle.
+
+[Unit]
+Description=Docker (rootless) for {{ item.name }}
+
+[Service]
+Environment=PATH=/usr/bin:/bin:/usr/sbin:/sbin
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=pasta
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=implicit
+ExecStart=/usr/bin/dockerd-rootless.sh
+ExecReload=/bin/kill -s HUP $MAINPID
+TimeoutSec=0
+RestartSec=2
+Restart=always
+StartLimitBurst=3
+StartLimitInterval=60s
+LimitNOFILE=infinity
+LimitNPROC=infinity
+LimitCORE=infinity
+TasksMax=infinity
+Delegate=yes
+Type=notify
+NotifyAccess=all
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

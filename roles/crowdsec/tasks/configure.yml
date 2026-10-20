@@ -5,27 +5,26 @@
 
 # §doc crowdsec.waf-account — The WAF's account looked up
 # On a Podman host the WAF's lines are read from the journal and trusted only
-# from the WAF's own account (acquis.yaml.j2), whose UID the podman role
+# from the WAF's own account (acquis.yaml.j2), whose UID the projects role
 # recorded with the project in projects.json.
-- name: Read the Podman projects' accounts (BunkerWeb on Podman)
+- name: Read the projects' accounts (BunkerWeb on a Compose host)
   ansible.builtin.slurp:
     src: /etc/projects/projects.json
   register: _crowdsec_podman_projects
-  when: &crowdsec_waf_on_podman
+  when: &crowdsec_waf_on_compose
     - bunkerweb_enabled | bool
-    - container_mode != 'kubernetes'
-    - container_runtime == 'podman'
+    - container_mode == 'compose'
 
-- name: Note the WAF's account (BunkerWeb on Podman)
+- name: Note the WAF's account (BunkerWeb on a Compose host)
   ansible.builtin.set_fact:
     crowdsec_waf_account: "{{ (_crowdsec_podman_projects.content | b64decode | from_json).projects.bunkerweb.account }}"
-  when: *crowdsec_waf_on_podman
+  when: *crowdsec_waf_on_compose
 
-- name: Look up the WAF account's UID (BunkerWeb on Podman)
+- name: Look up the WAF account's UID (BunkerWeb on a Compose host)
   ansible.builtin.getent:
     database: passwd
     key: "{{ crowdsec_waf_account }}"
-  when: *crowdsec_waf_on_podman
+  when: *crowdsec_waf_on_compose
 
 # Deploy the acquisition config that tells CrowdSec which logs to watch and
 # which parsers apply to each. Restart is triggered on change so new sources

@@ -1,8 +1,8 @@
 {#- Block in /etc/ufw/before.rules (firewall_owner_rules_family "4") and before6.rules
-    ("6"), written through tasks/owner_rules.yml by the podman role (Podman
-    hosts) or the bunkerweb role (the WAF on Docker hosts). Variables:
+    ("6"), written through tasks/owner_rules.yml by the projects role (Compose
+    hosts, either rootless engine). Variables:
       firewall_owner_rules_family     "4" or "6"
-      firewall_owner_rules_prefix     chain name prefix, e.g. ufw-podman
+      firewall_owner_rules_prefix     chain name prefix, e.g. ufw-projects
       firewall_owner_rules_title      what the block is for (comment)
       firewall_owner_rules_redirects  [{port, proto, target}]
       firewall_owner_rules_guards     [{port, allowed_uids, label}]

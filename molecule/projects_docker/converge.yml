@@ -1,0 +1,117 @@
+---
+# =============================================================================
+# molecule/projects_docker/converge.yml — users + firewall + projects roles,
+# container_runtime: docker (rootless), two projects
+#
+# The real group_vars/all/*.yml files are loaded; only what the test needs is
+# overridden (as role parameters, which take precedence over vars_files):
+#   admin_users — a superuser and a project-admin (padmin, assigned to
+#       webtest only), to test the scoped `sudo -u ct-webtest docker` rule
+#   egress_filtering_enabled: false — the HOST may send anywhere; the
+#       per-account restrictions must apply anyway
+#   webtest publishes 8080, the port the firewall redirects public 80 to
+#       (public_ports, projects_low_port_offset)
+#   ufw_allowed_ports — the hosts serve tcp/4443 and tcp/4444 to each other
+#       (the "internet" for the egress tests)
+#   projects_docker_registry_mirrors — Docker Hub through mirror.gcr.io, to
+#       stay under its anonymous pull limit
+# The base role's alert helper (host-alert) is installed first, as in the
+# playbook. The sbom_scan role runs last, to check it scans the projects'
+# images through their accounts' daemons.
+# =============================================================================
+
+- name: Converge — users, firewall and projects roles (rootless Docker)
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  vars:
+    test_vars: &test_vars
+      ssh_port: 22
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      server_timezone: UTC
+      from_email: alerts@molecule.test
+      alert_email: ops@molecule.test
+      alert_email_subject_prefix: "[MOLECULE]"
+      alert_email_ops: ""
+      container_mode: compose
+      container_runtime: docker
+      admin_group: admins
+      admin_users:
+        - name: opsadmin
+          uid: 1001
+          comment: "Molecule superuser"
+          email: opsadmin@molecule.test
+          ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINY9gjOlPyLG7RwPzaordBJz87EeL9dzwFC5XjTLZQB2 opsadmin@molecule"
+        - name: padmin
+          uid: 1002
+          role: project-admin
+          comment: "Molecule project-admin"
+          email: padmin@molecule.test
+          ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIeV80bdXP0YGnZUimzxMOeOvkPMYlRT+FuWxsxMf7b2 padmin@molecule"
+      port_knocking_enabled: false
+      tailscale_enabled: false
+      tailscale_ssh: false
+      cloudflared_enabled: false
+      wireguard_enabled: false
+      webhook_enabled: false
+      ids_enabled: false
+      gui_x11_forwarding: false
+      syslog_remote_host: ""
+      egress_filtering_enabled: false
+      bunkerweb_enabled: false
+      projects_docker_registry_mirrors: ["https://mirror.gcr.io"]
+      ufw_allowed_ports:
+        - { port: "22", proto: tcp, comment: "SSH" }
+        - { port: "4443", proto: tcp, comment: "test: egress target (allowed for webtest)" }
+        - { port: "4444", proto: tcp, comment: "test: egress target (not allowed)" }
+      # side_effect.yml re-runs this playbook with remove_second: true to
+      # test the removal of a project.
+      projects: >-
+        {{ [_webtest] + ([] if remove_second | default(false) | bool else [_second]) }}
+    _webtest:
+      name: webtest
+      repo: "file:///srv/webtest"
+      branch: main
+      update_enabled: true
+      rollback_wait_seconds: 40
+      project_admins: [padmin]
+      # Public 80, redirected to 8080 (80 + projects_low_port_offset), which
+      # webtest publishes.
+      public_ports:
+        - { port: 80, proto: tcp, comment: "test: webtest HTTP" }
+      egress_ports:
+        - { port: 4443, proto: tcp, dest: any, comment: "test: the one allowed egress port" }
+    _second:
+      name: second
+      repo: "file:///srv/second"
+      branch: main
+      update_enabled: true
+
+  # What playbook.yml's pre_tasks derive for cross-host firewall rules
+  # (projects[].peer_ports): each host's address for its peers.
+  pre_tasks:
+    - name: Resolve each host's address for its peers (as playbook.yml does)
+      ansible.builtin.set_fact:
+        _vpn_ip: "{{ ansible_facts.default_ipv4.address }}"
+
+    - name: Install the alert helper (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: alerts
+      vars: *test_vars
+
+  roles:
+    - role: users
+      vars: *test_vars
+    - role: firewall
+      vars: *test_vars
+    - role: projects
+      vars: *test_vars
+    - role: sbom_scan
+      vars:
+        <<: *test_vars
+        sbom_scan_enabled: true
+        sbom_scan_images_enabled: true

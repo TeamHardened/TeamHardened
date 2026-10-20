@@ -1,6 +1,6 @@
 ---
 # =============================================================================
-# molecule/podman/converge.yml — users + firewall + podman roles,
+# molecule/podman/converge.yml — users + firewall + projects roles,
 # container_runtime: podman, two projects
 #
 # The real group_vars/all/*.yml files are loaded; only what the test needs is
@@ -18,7 +18,7 @@
 # role runs last, to check it scans the projects' images.
 # =============================================================================
 
-- name: Converge — users, firewall and podman roles
+- name: Converge — users, firewall and projects roles
   hosts: all
   become: true
   vars_files:
@@ -135,7 +135,7 @@
     - role: projects
       vars: *test_vars
     # CVE scanning of the projects' images (sbom_scan role; it runs after
-    # the podman role in the playbook too). Verify checks one scan run.
+    # the projects role in the playbook too). Verify checks one scan run.
     - role: sbom_scan
       vars:
         <<: *test_vars

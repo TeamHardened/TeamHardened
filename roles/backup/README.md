@@ -57,7 +57,7 @@ The credentials on the server that write backups can also delete them (pruning o
 <details id="what-is-backed-up">
 <summary><strong>What is backed up</strong></summary>
 
-> **The project directory, `/etc`, `/var/log`, and the container volumes: Docker's named volumes, or each Podman project account's volumes.**
+> **The project directory, `/etc`, `/var/log`, and the container volumes: each project account's volumes, and on the monitoring server its root Docker daemon's named volumes.**
 >
 > Volumes are where projects keep their data; images are not backed up, they come back from the registry. Add paths with `backup_sources`, skip patterns with `backup_excludes` (the systemd journal is skipped).
 >
@@ -121,16 +121,16 @@ The credentials on the server that write backups can also delete them (pruning o
 ## On your runtime
 
 <details>
-<summary><strong>Podman</strong> (default) — each project account's volumes</summary>
+<summary><strong>Compose hosts</strong> (Podman or Docker, rootless) — each project account's volumes</summary>
 
-The volumes under `/var/lib/project-accounts/<account>/.local/share/containers/storage/volumes`, and the project directory; `backup_stop_compose` stops `project-<name>` units.
+The volumes in each project account's home, `/var/lib/project-accounts/<account>/.local/share/containers/storage/volumes` on Podman or `…/.local/share/docker/volumes` on Docker, and the project directory; `backup_stop_compose` stops `project-<name>` units. Files keep the numeric owners of the account's ID range, so restore them into the same account.
 
 </details>
 
 <details>
-<summary><strong>Docker</strong> — named volumes</summary>
+<summary><strong>A root Docker daemon</strong> (<code>container_mode: none</code>, the monitoring server) — named volumes</summary>
 
-`/var/lib/docker/volumes` and the project directory; `backup_stop_compose` stops `project-<name>` units.
+On the monitoring server, `/var/lib/docker/volumes` as well. With `container_mode: none` the containers are yours: add their data to `backup_sources`, and stop them around the backup yourself if they need it.
 
 </details>
 
@@ -169,7 +169,7 @@ Volumes live in the cluster (for example Longhorn); this role backs up the node'
 
 ### Enabling
 
-1. Choose a repository and set `backup_enabled: true` and `backup_restic_repo` ([features.yml](../../group_vars/all/features.yml#L297 "§doc backup.enable-setting")): `s3:s3.amazonaws.com/bucket`, `b2:bucket:/path`, `sftp:user@host:/path`, `rclone:remote:path` or a local path.
+1. Choose a repository and set `backup_enabled: true` and `backup_restic_repo` ([features.yml](../../group_vars/all/features.yml#L300 "§doc backup.enable-setting")): `s3:s3.amazonaws.com/bucket`, `b2:bucket:/path`, `sftp:user@host:/path`, `rclone:remote:path` or a local path.
 2. Add `vault_backup_restic_password` (`openssl rand -base64 30`) to `vault/secrets.yml`, and for S3 or B2 `vault_backup_aws_access_key_id` and `vault_backup_aws_secret_access_key`. For SFTP, put **root's** SSH key in the backup account's `authorized_keys` (restic runs as root).
 3. Run the playbook with `--tags backup`: the repository is created on the first run.
 
@@ -190,7 +190,7 @@ Restore a volume to `/tmp/restore` now and then and look at it: it is the only p
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off, repository, sources](../../group_vars/all/features.yml#L297 "§doc backup.enable-setting") (`features.yml`); [retention, schedules, alerts, volumes, consistency](../../group_vars/all/advanced.yml#L189 "§doc backup.settings") (`advanced.yml`); the password and cloud keys (`vault/secrets.yml`).
+- **Settings you change:** [on or off, repository, sources](../../group_vars/all/features.yml#L300 "§doc backup.enable-setting") (`features.yml`); [retention, schedules, alerts, volumes, consistency](../../group_vars/all/advanced.yml#L206 "§doc backup.settings") (`advanced.yml`); the password and cloud keys (`vault/secrets.yml`).
 - **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc backup.overview") · [the repository required](tasks/main.yml#L29 "§doc backup.validate") · [credentials](tasks/packages.yml#L46 "§doc backup.credentials") · [the repository created](tasks/repository.yml#L14 "§doc backup.init") · [timers](tasks/systemd.yml#L23 "§doc backup.timers") · [alerts](tasks/systemd.yml#L89 "§doc backup.alerts") · [turning it off](tasks/remove.yml#L2 "§doc backup.disable")
 - **Templates:** [the sources](templates/restic-backup.sh.j2#L65 "§doc backup.sources") · [stopping the projects](templates/restic-backup.sh.j2#L14 "§doc backup.stop") · [retention](templates/restic-prune.service.j2#L30 "§doc backup.retention")
 - **Tests:** the [backup scenario](../../molecule/README.md#moleculebackup--backups-that-restore-backup-role) backs up a Podman-style and a Docker-style volume, restores and compares it, checks, prunes, raises both alerts and turns backups off.

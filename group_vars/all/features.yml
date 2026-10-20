@@ -8,34 +8,37 @@
 # =============================================================================
 
 # -----------------------------------------------------------------------------
-# Container runtime for Compose projects (container_mode: compose)
+# §doc projects.engine-setting — The engine that runs Compose projects
+# The engine for Compose projects (container_mode: compose). Both are
+# rootless, and run the same way (roles/projects/README.md): each projects
+# entry is its own unprivileged account (ct-<name>) with its own UID range,
+# its own outbound rules and images pulled and checked by a separate
+# account, so a container escape lands in an account that owns only its
+# project.
 #
-#   docker — Docker CE; every project runs on one root-owned daemon. Anyone
-#            who can use the Docker socket is effectively root.
-#   podman — rootless Podman: each projects entry runs as its own
-#            unprivileged account (ct-<name>) with its own UID range and its
-#            own egress rules; images are pulled by one separate account.
-#            A container escape lands in an account that owns only its
-#            project. See roles/projects/README.md — compose files need small
-#            changes (ports below 1024, no host networking).
-#            With bunkerweb_enabled, the WAF's sites are the projects
-#            entries with a waf: section.
+#   podman — rootless Podman (default). No daemon: a few MB per container.
+#   docker — rootless Docker: one dockerd per project account, run by that
+#            account. For Compose files or tooling that need Docker's own
+#            engine. Costs about 200-230 MB of RAM per project, always.
 #
-# Default: podman wherever it can run, docker where it cannot yet —
-# Kubernetes nodes (kubelet needs containerd), container_mode: none (Docker
-# CE only), and the monitoring server (docs/design/podman-plan.md, phase 3).
-# Replace the expression with docker or podman to choose explicitly.
-#
-# A host that already runs Docker projects stops before anything changes
-# when this resolves to podman: set docker to keep them, or migrate them
-# first (roles/projects/README.md, "Moving a Docker host to Podman").
+# Either way, Compose files need small changes for rootless operation
+# (ports below 1024, no host networking or privileged containers): see
+# "Writing Compose files for a rootless host" in roles/projects/README.md .
+# With bunkerweb_enabled, the WAF's sites are the projects entries with a
+# waf: section.
+# Learn: roles/projects/README.md#why-rootless
 # -----------------------------------------------------------------------------
-container_runtime: >-
-  {{ 'docker'
-     if container_mode != 'compose'
-        or ((monitoring_enabled | default(false) | bool)
-            and inventory_hostname in (groups['monitoring_server'] | default([])))
-     else 'podman' }}
+container_runtime: podman
+
+# Where a ROOT Docker daemon is still needed (derived; do not set it):
+# Kubernetes nodes (the kubelet's containerd and Docker for builds),
+# container_mode: none (Docker CE for containers you manage yourself), and
+# the monitoring server, whose stack runs on it (docs/design/podman-plan.md,
+# phase 3). Projects never run on it.
+docker_rootful: >-
+  {{ container_mode in ['kubernetes', 'none']
+     or ((monitoring_enabled | default(false) | bool)
+         and inventory_hostname in (groups['monitoring_server'] | default([]))) }}
 
 # -----------------------------------------------------------------------------
 # §doc projects.projects-setting — Projects, on Podman, Docker and Kubernetes
@@ -103,7 +106,7 @@ container_runtime: >-
 # need no new firewall rules (e.g. services reached exclusively via SSH
 # tunnel). On Kubernetes nodes public_ports and peer_ports open the node's
 # own INPUT path (hostNetwork pods); egress_ports apply to Compose hosts only.
-# Learn: roles/projects/README.md#writing-compose-files-for-a-podman-host
+# Learn: roles/projects/README.md#writing-compose-files-for-a-rootless-host
 # -----------------------------------------------------------------------------
 # Where Compose projects are cloned (projects_dir/<name>).
 projects_dir: /srv/projects

@@ -19,5 +19,7 @@
   ansible.builtin.debug:
     msg: >-
       Docker is installed in 'none' mode — no orchestration is configured.
-      The daemon is running and hardened. To add orchestration,
-      set container_mode to 'compose' or 'kubernetes' and re-run with --tags docker.
+      The daemon is running and hardened; you run the containers, and open
+      their published ports with UFW route rules (roles/docker/README.md).
+      For rootless projects run by the playbook, set container_mode to
+      'compose' (no root daemon then) and re-run the playbook.

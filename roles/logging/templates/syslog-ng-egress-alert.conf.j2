@@ -11,7 +11,7 @@
 # grouping window).
 #
 # Deployed when anything on this host blocks outbound traffic: egress
-# filtering (egress_filtering_enabled), the podman role's per-project egress
+# filtering (egress_filtering_enabled), the projects role's per-project egress
 # rules, or the WAF's egress rules on Docker hosts. Without any of them no
 # egress block is ever logged.
 #
@@ -32,9 +32,9 @@ filter f_ufw_egress_block {
     # iptables LOG rule prefix. Outbound blocks have IN= empty and OUT= non-empty.
     # Every other egress rule set logs "[UFW <NAME> EGRESS BLOCK]":
     #   [UFW DOCKER EGRESS BLOCK] — the docker role's container allow-list
-    #     (DOCKER-USER, egress Mode B); those lines have IN=<docker bridge>.
-    #   [UFW PODMAN EGRESS BLOCK] — a Podman project account (podman role).
-    #   [UFW WAF EGRESS BLOCK] — BunkerWeb on a Docker host (bunkerweb role).
+    #     on a root daemon (DOCKER-USER, egress Mode B); those lines have
+    #     IN=<docker bridge>.
+    #   [UFW PROJECTS EGRESS BLOCK] — a project account (projects role).
     # Matching the pattern instead of each name keeps a new rule set from
     # being blocked in silence.
     facility(kern) and

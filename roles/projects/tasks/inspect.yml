@@ -1,7 +1,7 @@
 ---
 # §doc projects.inspect — Compose files checked
 # =============================================================================
-# podman role — read each project's Compose model and refuse what rootless
+# projects role — read each project's Compose model and refuse what rootless
 # Podman cannot (or must not) run
 #
 # `docker-compose config --format json` normalises the file: variables,

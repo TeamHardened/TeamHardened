@@ -2,8 +2,8 @@
 # =============================================================================
 # Shared: clone project repos and set ownership.
 #
-# Called from mode_compose.yml (Docker) and the podman role, for the
-# projects this host runs (host_projects: the projects entries with a repo).
+# Called from main.yml, for the projects this host runs (host_projects: the
+# projects entries with a repo), on both engines.
 #
 # Projects with project_admins get per-project group ownership so that only
 # assigned project-admins can access the project directory. Projects without
@@ -31,12 +31,32 @@
     name: git
     state: present
 
+# §doc projects.git-dir — Git data out of the project-admins' reach
+# Root runs git on each checkout (here, and projectctl's update pull), and git
+# runs what its repository directory says: hooks, and the filters and
+# commands in its config. In the checkout, which project-admins may write,
+# that directory would be a root shell for them at the next update, and the
+# checkout's default ACLs would make every file git rewrites there
+# group-writable again. So the repository directory lives here, root-only;
+# the checkout holds just a `.git` file pointing to it (root:root 0644, set
+# below). An admin who replaces that file with one pointing to a repository
+# of their own gets nothing: git refuses a repository root does not own
+# ("dubious ownership"), so never set safe.directory.
+- name: Create the directory for the projects' git data
+  ansible.builtin.file:
+    path: "{{ projects_git_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
 # Clone on first run; pull on subsequent runs. force: false ensures that
 # locally modified files (e.g. .env overrides) are not overwritten.
-- name: Clone or update each docker project repository
+- name: Clone or update each project repository
   ansible.builtin.git:
     repo: "{{ item.repo }}"
     dest: "{{ projects_dir }}/{{ item.name }}"
+    separate_git_dir: "{{ projects_git_dir }}/{{ item.name }}"
     version: "{{ item.branch | default('main') }}"
     force: false
     update: true
@@ -46,9 +66,10 @@
   when: host_projects | length > 0
 
 # Defensively compute users_projects_with_admins if not already set by the users
-# role (e.g. when running --tags docker without --tags users). The users_ prefix
-# is deliberate: this is the users role's shared fact, recomputed identically
-# here as a fallback — a docker_-prefixed duplicate would break the handoff.
+# role (e.g. when running --tags projects without --tags users). The users_
+# prefix is deliberate: this is the users role's shared fact, recomputed
+# identically here as a fallback — a projects_-prefixed duplicate would break
+# the handoff.
 - name: Compute projects with project_admins (if not already set) # noqa: var-naming[no-role-prefix]
   ansible.builtin.set_fact:
     users_projects_with_admins: >-
@@ -60,7 +81,7 @@
 
 - name: Build list of project names with project_admins
   ansible.builtin.set_fact:
-    docker_scoped_project_names: "{{ users_projects_with_admins | map(attribute='name') | list }}"
+    projects_scoped_names: "{{ users_projects_with_admins | map(attribute='name') | list }}"
 
 # §doc docker.project-perms — Who may change a project
 # =============================================================================
@@ -95,6 +116,8 @@
 # Compose file of a project with project_admins on a production host: left
 # out here, because the next task makes it root:root 0644 (see there). Fixing
 # it up here as well would flip its group and mode back and forth each run.
+#
+# The .git pointer file stays root:root 0644 (see "Git data" above).
 # =============================================================================
 
 - name: Set ownership and permissions on project directories
@@ -106,29 +129,34 @@
     # List entries (optionally only one type), leaving out the protected
     # compose file; -path "" never matches when there is none. find never
     # follows symbolic links, and chown -h changes a link, not its target.
-    walk() { find "$dir" -path "$skip" -prune -o "$@" -print0; }
+    git="$dir/.git"
+    walk() { find "$dir" \( -path "$skip" -o -path "$git" \) -prune -o "$@" -print0; }
     walk | xargs -0r chown -c -h root:"$grp" --
-    find "$dir" -mindepth 1 -path "$skip" -prune -o -type d -print0 | xargs -0r chmod -c 2775 --
+    find "$dir" -mindepth 1 \( -path "$skip" -o -path "$git" \) -prune -o -type d -print0 | xargs -0r chmod -c 2775 --
     chmod -c {{ _top_mode }} "$dir"
     walk -type f | xargs -0r chmod -c u=rwX,g=rwX,o=rX,g-s --
+    if [ -f "$git" ] && [ ! -L "$git" ]; then
+      chown -c root:root "$git"
+      chmod -c 0644 "$git"
+    fi
   args:
     executable: /bin/bash
   vars:
-    # Podman hosts (podman role): the project directory itself is closed to
+    # The project directory itself is closed to
     # "other", so no other project's account can enter it. The project's own
     # account gets in through an ACL; files keep o=rX because non-root users
     # inside a rootless container read bind-mounted files through those bits.
-    _top_mode: "{{ '2770' if container_runtime | default('docker') == 'podman' else '2775' }}"
+    _top_mode: "2770"
     _project_group: >-
-      {{ ('project-' ~ item.name) if item.name in docker_scoped_project_names
+      {{ ('project-' ~ item.name) if item.name in projects_scoped_names
          else projects_group }}
     _protected_compose: >-
       {{ (projects_dir ~ '/' ~ item.name ~ '/' ~ (item.compose_file | default('docker-compose.yml')))
-         if (item.name in docker_scoped_project_names
+         if (item.name in projects_scoped_names
              and not (unsafe_dev_server | default(false) | bool))
          else '' }}
-  register: _docker_project_perms
-  changed_when: _docker_project_perms.stdout | length > 0
+  register: _projects_project_perms
+  changed_when: _projects_project_perms.stdout | length > 0
   loop: "{{ host_projects }}"
   loop_control:
     label: "{{ item.name }}"
@@ -148,7 +176,7 @@
     recursive: true
     default: true
     state: present
-  loop: "{{ host_projects | rejectattr('name', 'in', docker_scoped_project_names) | list }}"
+  loop: "{{ host_projects | rejectattr('name', 'in', projects_scoped_names) | list }}"
   loop_control:
     label: "{{ item.name }}"
 

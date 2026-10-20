@@ -1,7 +1,7 @@
 ---
 # §doc projects.accounts — One account per project
 # =============================================================================
-# podman role — accounts, subordinate ID ranges, user managers
+# projects role — accounts, subordinate ID ranges, user managers, engines
 #
 # One system account per project (ct-<name>), per building project
 # (ct-build-<name>), and ct-pull for all image downloads. None can log in:
@@ -178,22 +178,17 @@
 # Proves the whole rootless chain for each account: the user manager runs,
 # newuidmap/newgidmap work (they need setuid or a file capability, which a
 # broken package install can lose), and the account's range is mapped.
-- name: Check that rootless Podman works for each account
+# Podman's `podman unshare`, or RootlessKit (Docker's), enters the account's
+# user namespace without starting any daemon.
+- name: Check that the rootless engine works for each account
   ansible.builtin.command:
-    argv:
-      - runuser
-      - -u
-      - "{{ item.name }}"
-      - --
-      - env
-      - -i
-      - "HOME={{ projects_accounts_home }}/{{ item.name }}"
-      - "XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[item.name][1] }}"
-      - "PATH=/usr/local/bin:/usr/bin:/bin"
-      - podman
-      - unshare
-      - cat
-      - /proc/self/uid_map
+    argv: >-
+      {{ ['runuser', '-u', item.name, '--', 'env', '-i',
+          'HOME=' ~ projects_accounts_home ~ '/' ~ item.name,
+          'XDG_RUNTIME_DIR=/run/user/' ~ ansible_facts.getent_passwd[item.name][1],
+          'PATH=/usr/local/bin:/usr/bin:/bin']
+         + (['podman', 'unshare'] if container_runtime == 'podman' else ['rootlesskit', '--net=host'])
+         + ['cat', '/proc/self/uid_map'] }}
     chdir: /
   register: _projects_uidmap
   changed_when: false
@@ -207,7 +202,7 @@
   # `getcap /usr/bin/newuidmap` (cap_setuid) and reinstall uidmap /
   # shadow-utils / shadow if neither is set.
 
-- name: Enable the Podman API socket for each project account
+- name: Enable the Podman API socket for each project account (Podman engine)
   ansible.builtin.command:
     argv:
       - runuser
@@ -228,10 +223,15 @@
   loop: "{{ projects_running }}"
   loop_control:
     label: "{{ item.account }}"
+  when: container_runtime == 'podman'
   # docker-compose drives the account's containers through this socket
   # (/run/user/<uid>/podman/podman.sock, mode 0660, the account's own group).
   # Falco's container plugin reads it for container metadata. ct-pull and
   # builders run no containers and get no socket.
+
+- name: Set up each account's rootless Docker daemon (Docker engine)
+  ansible.builtin.include_tasks: dockerd.yml
+  when: container_runtime == 'docker'
 
 # Internal projects (the WAF) are left out: their directory is rendered by
 # Ansible, root:<account> 0750, and needs no ACL.
