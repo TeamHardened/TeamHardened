@@ -126,8 +126,8 @@
   when:
     - ansible_facts.os_family == 'Debian'
     - _falco_gpg_primary_fprs is not skipped
-  # Copying (rather than `creates:`) replaces a keyring left by an older,
-  # unverified run if it differs from the verified key.
+  # Copying (rather than `creates:`) replaces a keyring that differs from
+  # the verified key.
 
 # Writes /etc/apt/sources.list.d/falco.sources (deb822), removes the
 # falco.list written by older runs, and refreshes the apt index when the
@@ -188,9 +188,7 @@
   when: ansible_facts.os_family == 'RedHat'
   # Written with yum_repository rather than downloading Falco's .repo file: a
   # downloaded .repo file is itself unverified and could point baseurl/gpgkey
-  # anywhere. The section/file names match the upstream falcosecurity-rpm.repo
-  # (installed as falcosecurity.repo by earlier versions of this role), so
-  # this replaces it in place. gpgcheck: true — dnf refuses packages not
+  # anywhere. gpgcheck: true — dnf refuses packages not
   # signed by the verified key. repo_gpgcheck: false matches upstream: Falco
   # signs individual packages, not the repository metadata.
 

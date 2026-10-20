@@ -22,10 +22,10 @@
 # All tools raise their alerts with host-alert (base role): recorded in
 # syslog, then emailed to alert_email, batched into digests to avoid alert
 # floods.
-# (Snort was replaced by Suricata: no supported release packages Snort.)
-# (PSAD was removed: behind UFW's rate-limited logging it never saw enough
-#  packets to alert. Port scans are detected by CrowdSec's iptables collection
-#  and Suricata — see psad_removal.yml.)
+# (Suricata, not Snort: no supported release packages Snort.)
+# (No PSAD: behind UFW's rate-limited logging it never sees enough packets
+#  to alert. Port scans are detected by CrowdSec's iptables collection and
+#  Suricata.)
 # =============================================================================
 
 # NOTE: enablement is gated at the play level (playbook.yml: `when:
@@ -69,11 +69,6 @@
   when:
     - suricata_enabled | bool
     - not (ids_suricata_available | bool)
-
-# Remove PSAD from hosts provisioned by an earlier version of this role
-# (no-op elsewhere). Runs regardless of the per-tool toggles.
-- name: Remove PSAD left by earlier versions of this role
-  ansible.builtin.include_tasks: psad_removal.yml
 
 # Samhain availability is distribution-dependent (see vars/*.yml).
 # ids_samhain_available is false on RHEL and SUSE where Samhain is not packaged.

@@ -32,7 +32,7 @@ Debian, Ubuntu and openSUSE get **XFCE with xrdp**: xrdp handles the connection,
 |---|---|
 | A password-only login exposed to the internet | the port closed by default; [opening it must be acknowledged](tasks/main.yml#L144 "§doc gui.public-port"), [limited to allowed sources and rate-limited](tasks/firewall.yml#L14 "§doc gui.firewall") |
 | Any local account logging in over RDP | [admins only](templates/xrdp-sesman.ini.j2#L24 "§doc gui.rdp-admins"), [never root](templates/xrdp-sesman.ini.j2#L21 "§doc gui.root") |
-| A bug in xrdp, which parses every connection, becoming root | [xrdp without root, in a systemd sandbox](tasks/xrdp.yml#L116 "§doc gui.xrdp-sandbox") |
+| A bug in xrdp, which parses every connection, becoming root | [xrdp without root, in a systemd sandbox](tasks/xrdp.yml#L94 "§doc gui.xrdp-sandbox") |
 | Logins read or altered on the way | [TLS only](templates/xrdp.ini.j2#L21 "§doc gui.xrdp-tls"), with [xrdp's own certificate](tasks/xrdp.yml#L22 "§doc gui.xrdp-cert"); NLA on GNOME |
 | The remote session reaching the admin's computer | [drives, printers and audio off](templates/xrdp.ini.j2#L65 "§doc gui.channels") |
 | A left-open session reused | [killed two minutes after a disconnect](templates/xrdp-sesman.ini.j2#L42 "§doc gui.sessions") (xrdp) |
@@ -60,7 +60,7 @@ Debian, Ubuntu and openSUSE get **XFCE with xrdp**: xrdp handles the connection,
 >
 > xrdp parses every connection from the network; the package runs it as root. It needs no root (its port is above 1024 and its key is readable by group `xrdp`), so the unit runs it as `xrdp` with no capabilities, no new privileges and a read-only system. Debian's and Ubuntu's packages ship no AppArmor profile for it, so this sandbox is its confinement. The session manager (`xrdp-sesman`) stays root to start sessions; it listens on a local socket only. The packages point xrdp at the system's shared "snakeoil" certificate; the role gives it its own (RSA 4096, two years) and leaves the shared one alone.
 >
-> **In the code:** [the sandbox](tasks/xrdp.yml#L116 "§doc gui.xrdp-sandbox"), [the certificate](tasks/xrdp.yml#L22 "§doc gui.xrdp-cert"), [TLS](templates/xrdp.ini.j2#L21 "§doc gui.xrdp-tls").
+> **In the code:** [the sandbox](tasks/xrdp.yml#L94 "§doc gui.xrdp-sandbox"), [the certificate](tasks/xrdp.yml#L22 "§doc gui.xrdp-cert"), [TLS](templates/xrdp.ini.j2#L21 "§doc gui.xrdp-tls").
 
 </details>
 
@@ -194,7 +194,7 @@ The certificates are valid two years. Delete them and run the playbook with `--t
 ## Where it lives in the code
 
 - **Settings you change:** [on or off, the method, the port](../../group_vars/all/features.yml#L550 "§doc gui.enable-setting") (`features.yml`); [port, sources, acknowledgement, channels, jail](../../group_vars/all/advanced.yml#L1076 "§doc gui.settings") (`advanced.yml`); the GNOME gateway credentials (`vault/secrets.yml`).
-- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc gui.overview") · [the acknowledgement](tasks/main.yml#L144 "§doc gui.public-port") · [packages](tasks/packages.yml#L12 "§doc gui.packages") · [services switched off](tasks/disable_services.yml#L19 "§doc gui.services") · [xrdp's certificate](tasks/xrdp.yml#L22 "§doc gui.xrdp-cert") · [xrdp's sandbox](tasks/xrdp.yml#L116 "§doc gui.xrdp-sandbox") · [the firewall](tasks/firewall.yml#L14 "§doc gui.firewall") · [fail2ban](tasks/fail2ban.yml#L11 "§doc gui.fail2ban") · [X11 forwarding](tasks/x11_forwarding.yml#L13 "§doc gui.x11") · [GNOME](tasks/gnome_rdp.yml#L35 "§doc gui.gnome") · [removal](tasks/remove.yml#L16 "§doc gui.disable") · [GNOME's removal](tasks/remove_gnome_rdp.yml#L12 "§doc gui.gnome-remove")
+- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc gui.overview") · [the acknowledgement](tasks/main.yml#L144 "§doc gui.public-port") · [packages](tasks/packages.yml#L12 "§doc gui.packages") · [services switched off](tasks/disable_services.yml#L19 "§doc gui.services") · [xrdp's certificate](tasks/xrdp.yml#L22 "§doc gui.xrdp-cert") · [xrdp's sandbox](tasks/xrdp.yml#L94 "§doc gui.xrdp-sandbox") · [the firewall](tasks/firewall.yml#L14 "§doc gui.firewall") · [fail2ban](tasks/fail2ban.yml#L11 "§doc gui.fail2ban") · [X11 forwarding](tasks/x11_forwarding.yml#L13 "§doc gui.x11") · [GNOME](tasks/gnome_rdp.yml#L35 "§doc gui.gnome") · [removal](tasks/remove.yml#L16 "§doc gui.disable") · [GNOME's removal](tasks/remove_gnome_rdp.yml#L12 "§doc gui.gnome-remove")
 - **Templates:** [TLS](templates/xrdp.ini.j2#L21 "§doc gui.xrdp-tls") · [channels](templates/xrdp.ini.j2#L65 "§doc gui.channels") · [admins only](templates/xrdp-sesman.ini.j2#L24 "§doc gui.rdp-admins") · [no root](templates/xrdp-sesman.ini.j2#L21 "§doc gui.root") · [sessions](templates/xrdp-sesman.ini.j2#L42 "§doc gui.sessions")
 - **Tests:** the [gui scenario](../../molecule/README.md#moleculegui--the-gui-role-xfce--xrdp-on-debian-13-gnome-on-rocky-linux-10) logs in with real RDP clients on both stacks (an admin, a non-admin, root, a wrong password), checks TLS, the sandbox and the certificate, the refusal of an unacknowledged open port, and removal. Not covered: a full graphical session after login, the fail2ban jail, Ubuntu and openSUSE.
 

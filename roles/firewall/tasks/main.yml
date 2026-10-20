@@ -128,19 +128,6 @@
   when: ansible_facts.os_family == 'Suse'
 
 # -----------------------------------------------------------------------------
-# Step 1b: Remove iptables persistence services that fight UFW
-#
-# Earlier versions of the docker role installed iptables-persistent
-# (Debian/Ubuntu — removes UFW), iptables-nft-services (RHEL — conflicts
-# with ufw.service and flushes all rules when stopped) or a custom
-# iptables-restore unit (openSUSE). UFW must be the only firewall manager.
-# -----------------------------------------------------------------------------
-
-# §doc firewall.legacy — Conflicting iptables services removed
-- name: Remove legacy iptables persistence that conflicts with UFW
-  ansible.builtin.include_tasks: legacy_iptables_persistence.yml
-
-# -----------------------------------------------------------------------------
 # Step 2: Reset to a clean state (first run only)
 #
 # On a freshly provisioned host, UFW may have stale rules from a previous

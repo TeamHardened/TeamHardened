@@ -18,11 +18,11 @@
 
 # =============================================================================
 # Remove old / conflicting packages
-# Legacy package names (docker.io, docker-compose standalone) conflict with
-# Docker CE. Podman ships pre-installed on RHEL and must be removed because
-# it provides a docker shim that shadows the real Docker binary. On openSUSE
-# the list is the reverse: Docker CE packages from download.docker.com are
-# removed in favour of the distribution's own docker package.
+# The distributions' own Docker packages (docker.io, the standalone
+# docker-compose, ...) conflict with Docker CE. podman-docker provides a
+# docker shim that would shadow the real Docker binary; Podman itself stays,
+# since this host's projects may run on it. On openSUSE, where the
+# distribution's docker package is the one used, only the shim is removed.
 # =============================================================================
 
 - name: Remove old Docker packages (Debian/Ubuntu)
@@ -69,28 +69,6 @@
 
 # openSUSE needs no prerequisites: its docker package comes from the
 # distribution repository, signed by a key the system already trusts.
-
-- name: Remove the Docker CE zypper repository added by older versions of this role (SUSE/openSUSE)
-  community.general.zypper_repository:
-    name: "{{ docker_legacy_zypper_repo }}"
-    state: absent
-  when: ansible_facts.os_family == 'Suse'
-  # download.docker.com only serves s390x packages for SLES, so the repository
-  # never worked on x86_64/aarch64. Removing it stops zypper refreshing (and
-  # trusting) a third-party source that no longer supplies anything.
-
-- name: Unregister Docker from vendor package updates (SUSE/openSUSE)
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - /etc/vendor-packages.d/docker.list
-    - /etc/vendor-packages.d/auto/docker.list
-    - /etc/vendor-packages.d/pinned-always/docker.list
-  when: ansible_facts.os_family == 'Suse'
-  # The distro docker package is patched by the base role's
-  # zypper-security-update timer; a stale list naming docker-ce would make
-  # the vendor updater chase packages that are no longer installed.
 
 # =============================================================================
 # Repository setup (Debian/Ubuntu and RHEL family)

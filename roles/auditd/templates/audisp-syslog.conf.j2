@@ -42,11 +42,10 @@ direction = out
 # up. /sbin is where every supported distribution's audit package installs it
 # (on usr-merged systems /sbin is a link to /usr/sbin).
 #
-# Earlier versions of this file used the audit 2.x form "path = syslog" with
-# "type = builtin". Since audit 3.0 the dispatcher has no built-in syslog
-# plugin: it rejects that path ("The directory name: . is too short") and
-# skips the plugin, so NO audit record reached syslog — the remote collector
-# and the webhook alerts silently received nothing from auditd.
+# Not the audit 2.x form "path = syslog" with "type = builtin": since audit
+# 3.0 the dispatcher has no built-in syslog plugin, rejects that path ("The
+# directory name: . is too short") and skips the plugin, so NO audit record
+# would reach syslog, the remote collector or the webhook alerts.
 path = /sbin/audisp-syslog
 
 # type = always — the dispatcher starts the plugin with auditd and restarts

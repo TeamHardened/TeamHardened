@@ -1,8 +1,6 @@
 ---
-# Deploy wg0.conf. It no longer contains the private key (wg-quick loads it
-# from wg0.key), but files written by older versions of this role did, and
-# replacing one would print the old key in --diff output: no_log: true
-# prevents that. The file stays root-only (mode 0600).
+# Deploy wg0.conf. It holds no private key (wg-quick loads it from wg0.key),
+# so --diff output shows nothing secret. The file stays root-only (mode 0600).
 - name: Deploy /etc/wireguard/wg0.conf
   ansible.builtin.template:
     src: wg0.conf.j2
@@ -10,7 +8,6 @@
     owner: root
     group: root
     mode: "0600"
-  no_log: true
   notify: Restart wg-quick@wg0
 
 - name: Enable and start wg-quick@wg0 service

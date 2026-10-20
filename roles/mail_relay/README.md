@@ -43,13 +43,13 @@ Alerts matter most when something is wrong, which is also when a provider outage
 | Threat | Mitigation in the code |
 |---|---|
 | Alerts read or deleted on the compromised host | [no local delivery](templates/main.cf.j2#L49 "§doc mail.no-local"): every message goes to [the provider](templates/main.cf.j2#L94 "§doc mail.relay") |
-| A mail port for attackers to connect to | [every listener disabled](tasks/main.yml#L206 "§doc mail.master-cf"), [loopback only](templates/main.cf.j2#L31 "§doc mail.no-listener") as a second line |
+| A mail port for attackers to connect to | [every listener disabled](tasks/main.yml#L183 "§doc mail.master-cf"), [loopback only](templates/main.cf.j2#L31 "§doc mail.no-listener") as a second line |
 | The SMTP password intercepted on the way to the provider | [TLS with a verified certificate](templates/main.cf.j2#L109 "§doc mail.tls") |
-| The SMTP password read from disk or from Ansible output | [root-only credential files](tasks/main.yml#L250 "§doc mail.credentials"), [kept in the vault](../../vault/secrets.yml.example#L20 "§doc mail.vault") |
+| The SMTP password read from disk or from Ansible output | [root-only credential files](tasks/main.yml#L227 "§doc mail.credentials"), [kept in the vault](../../vault/secrets.yml.example#L20 "§doc mail.vault") |
 | Alerts lost during a provider outage | [a week-long disk queue](templates/main.cf.j2#L179 "§doc mail.queue") |
 | Alerts rejected or filed as spam | [senders rewritten](templates/sender_rewrite.regexp.j2#L4 "§doc mail.sender-map") to your address |
 | Mail to root never read | [redirected to the alert addresses](templates/recipient_rewrite.regexp.j2#L4 "§doc mail.recipient-map") |
-| A broken configuration silently stopping all alerts | [checked on every run](tasks/main.yml#L288 "§doc mail.check"), [a test email](tasks/main.yml#L324 "§doc mail.test-email") |
+| A broken configuration silently stopping all alerts | [checked on every run](tasks/main.yml#L265 "§doc mail.check"), [a test email](tasks/main.yml#L301 "§doc mail.test-email") |
 | A tampered Proton Mail Bridge stealing the account | [signature checked](tasks/protonmail_bridge.yml#L236 "§doc mail.bridge-signature") against [a pinned key](tasks/protonmail_bridge.yml#L187 "§doc mail.bridge-key") |
 
 ### Security measures in detail
@@ -72,7 +72,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 >
 > A full mail server listening on port 25 is a classic target: open-relay abuse for spam, and bugs in the code that parses what strangers send. The role disables every network service in Postfix's `master.cf`, so mail enters only through `sendmail`. In case a listener is ever re-enabled, Postfix binds to loopback only, and it accepts final delivery for no domain at all.
 >
-> **In the code:** [every listener disabled](tasks/main.yml#L206 "§doc mail.master-cf"), [loopback only](templates/main.cf.j2#L31 "§doc mail.no-listener"), [no local delivery](templates/main.cf.j2#L49 "§doc mail.no-local").
+> **In the code:** [every listener disabled](tasks/main.yml#L183 "§doc mail.master-cf"), [loopback only](templates/main.cf.j2#L31 "§doc mail.no-listener"), [no local delivery](templates/main.cf.j2#L49 "§doc mail.no-local").
 
 </details>
 
@@ -94,7 +94,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 >
 > The App Password (or Proton Bridge password) comes from the vault and is written to `/etc/postfix/sasl_passwd` and its compiled map, both owned by root with mode `0600`, without being logged. Postfix reads the map as root before it drops privileges. Anonymous login is never offered. An App Password can only send mail: if one leaks, revoke it at the provider and put a new one in the vault; your account password is not exposed.
 >
-> **In the code:** [the credential files](tasks/main.yml#L250 "§doc mail.credentials"), [authentication](templates/main.cf.j2#L161 "§doc mail.sasl"), [the vault entries](../../vault/secrets.yml.example#L20 "§doc mail.vault").
+> **In the code:** [the credential files](tasks/main.yml#L227 "§doc mail.credentials"), [authentication](templates/main.cf.j2#L161 "§doc mail.sasl"), [the vault entries](../../vault/secrets.yml.example#L20 "§doc mail.vault").
 
 </details>
 
@@ -271,7 +271,7 @@ Put the version and the two hashes in [the pins](../../group_vars/all/advanced.y
 
 - **Settings you change:** [provider and sender](../../group_vars/all/quickstart.yml#L145 "§doc mail.provider-setting") (`quickstart.yml`), [the relay's tuning](../../group_vars/all/advanced.yml#L36 "§doc mail.settings") and [the Bridge pins](../../group_vars/all/advanced.yml#L825 "§doc mail.bridge-pins") (`advanced.yml`), [the credentials](../../vault/secrets.yml.example#L20 "§doc mail.vault") (`vault/secrets.yml`).
 - **Postfix**, `templates/main.cf.j2`: [identity](templates/main.cf.j2#L19 "§doc mail.identity") · [no listener](templates/main.cf.j2#L31 "§doc mail.no-listener") · [no local delivery](templates/main.cf.j2#L49 "§doc mail.no-local") · [address rewriting](templates/main.cf.j2#L74 "§doc mail.rewrite") · [the relay](templates/main.cf.j2#L94 "§doc mail.relay") · [TLS](templates/main.cf.j2#L109 "§doc mail.tls") · [authentication](templates/main.cf.j2#L161 "§doc mail.sasl") · [the queue](templates/main.cf.j2#L179 "§doc mail.queue"); the maps: [recipients](templates/recipient_rewrite.regexp.j2#L4 "§doc mail.recipient-map") · [senders](templates/sender_rewrite.regexp.j2#L4 "§doc mail.sender-map")
-- **The tasks**, `tasks/main.yml`: [settings checked](tasks/main.yml#L50 "§doc mail.validate") · [every listener disabled](tasks/main.yml#L206 "§doc mail.master-cf") · [credentials](tasks/main.yml#L250 "§doc mail.credentials") · [configuration checked](tasks/main.yml#L288 "§doc mail.check") · [test email](tasks/main.yml#L324 "§doc mail.test-email")
+- **The tasks**, `tasks/main.yml`: [settings checked](tasks/main.yml#L50 "§doc mail.validate") · [every listener disabled](tasks/main.yml#L183 "§doc mail.master-cf") · [credentials](tasks/main.yml#L227 "§doc mail.credentials") · [configuration checked](tasks/main.yml#L265 "§doc mail.check") · [test email](tasks/main.yml#L301 "§doc mail.test-email")
 - **The Bridge**, `tasks/protonmail_bridge.yml`: [overview](tasks/protonmail_bridge.yml#L2 "§doc mail.bridge") · [which version](tasks/protonmail_bridge.yml#L97 "§doc mail.bridge-version") · [the key](tasks/protonmail_bridge.yml#L187 "§doc mail.bridge-key") · [the signature](tasks/protonmail_bridge.yml#L236 "§doc mail.bridge-signature"); [the pinned fingerprint](vars/main.yml#L120 "§doc mail.bridge-fingerprint") in `vars/main.yml`.
 
 ## Trade-offs

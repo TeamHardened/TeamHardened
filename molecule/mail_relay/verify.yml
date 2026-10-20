@@ -19,7 +19,7 @@
 #      authenticated TLS, redirected to alert_email and with the sender
 #      rewritten to from_email
 #   6. The queue drains (nothing stuck)
-#   7. nullmailer is not installed
+#   7. No second MTA (exim4, nullmailer, sendmail) is installed
 #   8. host-alert records an alert in syslog (facility local3, the report
 #      cut at alert_report_max_lines), saves the full report root-only, and
 #      mails only the summary and the saved copy's path; a newline in the
@@ -234,20 +234,19 @@
       until: queue_json.stdout | trim | length == 0
 
     # -------------------------------------------------------------------------
-    # 7. nullmailer gone
+    # 7. Postfix is the only MTA
     # -------------------------------------------------------------------------
 
     - name: Gather installed packages
       ansible.builtin.package_facts:
         manager: auto
 
-    - name: Assert nullmailer is not installed and its config is gone
+    - name: Assert no second MTA is installed
       ansible.builtin.assert:
-        that:
-          - "'nullmailer' not in ansible_facts.packages"
+        that: ansible_facts.packages | select('in', ['exim4-base', 'exim4-daemon-light', 'nullmailer', 'sendmail']) | list | length == 0
         fail_msg: >-
-          nullmailer is still installed. Two MTAs fight over /usr/sbin/sendmail,
-          and /etc/nullmailer/remotes would keep a second copy of the SMTP password.
+          A second MTA is installed. Two MTAs fight over /usr/sbin/sendmail,
+          and its configuration may hold a second copy of the SMTP password.
 
     # -------------------------------------------------------------------------
     # 8. host-alert: logged, mailed, and not injectable

@@ -30,21 +30,9 @@ docker_packages:
   - docker-compose # Compose v2 CLI plugin (`docker compose`)
   - docker-buildx # BuildKit CLI plugin (`docker buildx`)
 
-# Packages from Docker's own repository, removed so only one Docker build is
-# installed. Earlier versions of this role added download.docker.com's SLES
-# repository (only usable on s390x); podman-docker provides a `docker` shim
-# that would shadow the real binary.
+# podman-docker provides a `docker` shim that would shadow the real binary.
 docker_old_packages:
-  - docker-ce
-  - docker-ce-cli
-  - containerd.io
-  - docker-buildx-plugin
-  - docker-compose-plugin
   - podman-docker
-
-# Alias of the Docker CE zypper repository older versions of this role added.
-# Removed on existing hosts so zypper no longer trusts or refreshes it.
-docker_legacy_zypper_repo: docker-ce-stable
 
 # Rootless mode (projects role, container_runtime: docker): RootlessKit and
 # dockerd-rootless.sh, which run one unprivileged daemon per project account.

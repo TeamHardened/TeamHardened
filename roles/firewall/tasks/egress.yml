@@ -499,8 +499,8 @@
 #   UDP from port 41641 to any address and port — direct WireGuard paths. A
 #             peer behind NAT is reached on whatever port its NAT gave it, so
 #             the rule matches this host's SOURCE port; a rule for
-#             destination port 41641, as earlier versions had, sent every
-#             such peer through a DERP relay instead.
+#             destination port 41641 would send every such peer through a
+#             DERP relay instead.
 #   UDP 3478  — STUN, which finds this host's public address for NAT traversal
 #   TCP 443   — the coordination server and the DERP relays
 #   the login server's port, when tailscale_login_server (Headscale) is on
@@ -531,8 +531,8 @@
 #   UDP 7844 — QUIC, the default transport
 #   TCP 7844 — HTTP/2, which cloudflared falls back to when UDP is blocked
 # Its 443 traffic (update checks against api.cloudflare.com) is optional, and
-# package_repos already allows 443. With only 443 open, as earlier versions
-# of this file did, the tunnel never connected under egress filtering.
+# package_repos already allows 443. With only 443 open, the tunnel would
+# never connect under egress filtering.
 # https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/configure-tunnels/tunnel-with-firewall/
 # The destination is any address: Cloudflare moves its edge addresses, and
 # nothing else uses 7844.

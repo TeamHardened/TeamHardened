@@ -266,7 +266,7 @@
   register: _bunkerweb_k8s_applied
   changed_when: _bunkerweb_k8s_applied.stdout_lines | reject('search', ' unchanged$') | list | length > 0
 
-# A NetworkPolicy of an earlier version (a removed site) is not in the file
+# A NetworkPolicy from an earlier run (a site since removed) is not in the file
 # any more: delete the role's policies that the file no longer has.
 - name: Remove the WAF's NetworkPolicies that are no longer rendered
   ansible.builtin.shell: |

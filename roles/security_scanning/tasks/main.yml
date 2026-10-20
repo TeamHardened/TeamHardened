@@ -68,33 +68,21 @@
   ansible.builtin.include_tasks: maldet.yml
   when: maldet_enabled | default(false) | bool
 
-# maldet_enabled: false does NOT uninstall a maldet that an earlier version of
-# this role installed (removing software an admin may rely on is their call;
-# see roles/security_scanning/README.md for removal steps). But that earlier
-# version enabled maldet's daily CODE self-update — unsigned code run as root
-# from its cron.daily job — so that switch is turned off here.
+# maldet_enabled: false does NOT uninstall a maldet that was installed while
+# it was true (removing software an admin may rely on is their call; see
+# roles/security_scanning/README.md for removal steps), but says so.
 - name: Check for a maldet left by an earlier run
   ansible.builtin.stat:
     path: /usr/local/maldetect/conf.maldet
   register: security_scanning_maldet_leftover
   when: not (maldet_enabled | default(false) | bool)
 
-- name: Disable code self-update of a leftover maldet
-  ansible.builtin.lineinfile:
-    path: /usr/local/maldetect/conf.maldet
-    regexp: "^autoupdate_version="
-    line: 'autoupdate_version="0"'
-  when:
-    - not (maldet_enabled | default(false) | bool)
-    - security_scanning_maldet_leftover.stat.exists | default(false)
-
 - name: Warn that maldet is still installed but no longer managed
   ansible.builtin.debug:
     msg: >-
       ⚠️  maldet_enabled is false, but maldet is installed under
       /usr/local/maldetect (from an earlier run). It is no longer configured
-      or used by the weekly malware scan; its code self-update has been
-      switched off. To remove it, see "Removing maldet" in
+      or used by the weekly malware scan. To remove it, see "Removing maldet" in
       roles/security_scanning/README.md .
   when:
     - not (maldet_enabled | default(false) | bool)
@@ -111,7 +99,6 @@
       command: "/usr/local/sbin/weekly-security-scan.sh malware"
       log: /var/log/security-scan.log
       on_calendar: "{{ security_scanning_weekdays[malware_scan_dow | int] }} *-*-* {{ scan_time }}"
-      cron_name: "Weekly malware scan (LMD + ClamAV)"
       enabled: "{{ clamav_enabled | bool or maldet_enabled | default(false) | bool }}"
 
 - name: Configure Logwatch log digest
@@ -143,14 +130,4 @@
       command: "/usr/local/sbin/weekly-security-scan.sh rootkit"
       log: /var/log/security-scan.log
       on_calendar: "{{ security_scanning_weekdays[rootkit_scan_dow | int] }} *-*-* {{ scan_time }}"
-      cron_name: "Weekly rootkit scan (rkhunter + chkrootkit)"
       enabled: "{{ rkhunter_enabled | bool or chkrootkit_enabled | bool }}"
-
-# /var/log/security-scan.log is rotated by the logging role's consolidated
-# /etc/logrotate.d/security drop-in (52 weeks). Earlier versions also wrote
-# a stub here; two stanzas for one file make logrotate skip a whole config
-# file ("duplicate log entry"), so remove it.
-- name: Remove the old security scan logrotate stub
-  ansible.builtin.file:
-    path: /etc/logrotate.d/security-scan
-    state: absent

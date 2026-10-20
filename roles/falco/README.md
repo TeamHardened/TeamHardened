@@ -30,7 +30,7 @@ Falco only reports, it never stops anything, so a false alarm costs attention, n
 
 | Threat | Mitigation in the code |
 |---|---|
-| An intruder acting inside a container or on the host | [Falco's runtime monitoring](tasks/install.yml#L227 "§doc falco.driver") with the default rules |
+| An intruder acting inside a container or on the host | [Falco's runtime monitoring](tasks/install.yml#L225 "§doc falco.driver") with the default rules |
 | A detection nobody reads | [the email digest](templates/falco-digest.sh.j2#L5 "§doc falco.digest"), and chat |
 | A forged detection, or real ones lost in Falco's own messages | [only Falco's own syslog lines count](templates/falco-digest.sh.j2#L5 "§doc falco.digest"); [its own messages go elsewhere](templates/falco-host.yaml.j2#L22 "§doc falco.output") |
 | Detections drowned in routine events | [warnings and above only](templates/falco-host.yaml.j2#L14 "§doc falco.priority") |
@@ -46,7 +46,7 @@ Falco only reports, it never stops anything, so a false alarm costs attention, n
 >
 > The modern eBPF probe needs kernel 5.8 or later, which every supported distribution has, and is loaded by Falco itself as root. The base role's `kernel.unprivileged_bpf_disabled = 1` blocks eBPF for other users only. The default rules (`falco_rules.yaml`, 25 rules) cover shells in containers and for system accounts, reads of sensitive files and searches for private keys, cleared logs and bulk deletions, new programs dropped into a container and run, reverse shells, kernel modules loaded, and container escapes.
 >
-> **In the code:** [the service](tasks/install.yml#L227 "§doc falco.driver"), [what the role sets up](tasks/main.yml#L2 "§doc falco.overview").
+> **In the code:** [the service](tasks/install.yml#L225 "§doc falco.driver"), [what the role sets up](tasks/main.yml#L2 "§doc falco.overview").
 
 </details>
 
@@ -66,7 +66,7 @@ Falco only reports, it never stops anything, so a false alarm costs attention, n
 
 > **This project's settings go in `/etc/falco/config.d/zz-host-hardening.yaml`; the package's `falco.yaml` stays as shipped.**
 >
-> Falco reads `config.d` after `falco.yaml`, so upgrades bring their new defaults while these settings still apply. Falco 0.41 and later cannot start without the container plugin that the package's own configuration loads: a role that replaced `falco.yaml` would leave Falco stopped, which is why a short file written by older versions of this role is replaced by the package's.
+> Falco reads `config.d` after `falco.yaml`, so upgrades bring their new defaults while these settings still apply. Falco 0.41 and later cannot start without the container plugin that the package's own configuration loads: a role that replaced `falco.yaml` would leave Falco stopped, which is why this one never does.
 >
 > **In the code:** [the configuration](tasks/configure.yml#L10 "§doc falco.config").
 
@@ -214,7 +214,7 @@ Falco comes from its project's own repository, which distribution updates never 
 ## Where it lives in the code
 
 - **Settings you change:** [on or off](../../group_vars/all/features.yml#L657 "§doc falco.enable-setting") (`features.yml`); [priority, digest and rule files](../../group_vars/all/advanced.yml#L530 "§doc falco.settings") (`advanced.yml`).
-- **Installation**, `tasks/install.yml`: [what the role sets up](tasks/main.yml#L2 "§doc falco.overview") · [the key check](tasks/install.yml#L86 "§doc falco.key") · [the pin](vars/Debian.yml#L26 "§doc falco.fingerprint") · [the service](tasks/install.yml#L227 "§doc falco.driver")
+- **Installation**, `tasks/install.yml`: [what the role sets up](tasks/main.yml#L2 "§doc falco.overview") · [the key check](tasks/install.yml#L86 "§doc falco.key") · [the pin](vars/Debian.yml#L26 "§doc falco.fingerprint") · [the service](tasks/install.yml#L225 "§doc falco.driver")
 - **Configuration:** [the package's file kept, the override](tasks/configure.yml#L10 "§doc falco.config") · [priority](templates/falco-host.yaml.j2#L14 "§doc falco.priority") · [output](templates/falco-host.yaml.j2#L22 "§doc falco.output") · [rule files](templates/falco-host.yaml.j2#L37 "§doc falco.rules")
 - **Reporting:** [the digest](templates/falco-digest.sh.j2#L5 "§doc falco.digest")
 - **Tests:** the [ids scenario](../../molecule/README.md#moleculeids--the-ids-role-suricata-samhain-fail2ban-and-the-falco-digest) installs the role with a stand-in for Falco's unit, checks the configuration with `falco --dry-run`, the restore of the package's file, and the digest.

@@ -161,29 +161,6 @@
       when: ansible_facts.os_family == 'Suse'
 
     # =========================================================================
-    # Remove nullmailer (the relay this role used before switching to
-    # Postfix). On Debian/Ubuntu apt already removed the package when Postfix
-    # replaced it above; purging also deletes /etc/nullmailer, whose "remotes"
-    # file held the SMTP password in a second place. Never installed on
-    # RHEL/openSUSE (not packaged there), so this is a no-op on those.
-    # =========================================================================
-
-    - name: Purge nullmailer and its configuration (Debian/Ubuntu)
-      ansible.builtin.apt:
-        name: nullmailer
-        state: absent
-        purge: true
-      when: ansible_facts.os_family == 'Debian'
-
-    - name: Remove leftover nullmailer configuration and queue
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: absent
-      loop:
-        - /etc/nullmailer
-        - /var/spool/nullmailer
-
-    # =========================================================================
     # Configure Postfix
     # =========================================================================
 

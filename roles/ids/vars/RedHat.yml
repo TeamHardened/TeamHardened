@@ -17,12 +17,6 @@
 ids_fail2ban_packages:
   - fail2ban-server
   - iptables-nft
-# Removed on hosts provisioned by earlier versions of this role (see
-# tasks/fail2ban.yml). Removing fail2ban-firewalld also removes the
-# meta-package, which requires it; fail2ban-server stays installed.
-ids_fail2ban_unwanted_packages:
-  - fail2ban
-  - fail2ban-firewalld
 ids_fail2ban_service: fail2ban
 # On RHEL-family systems, PAM/SSH events are written to /var/log/secure.
 ids_fail2ban_auth_log: /var/log/secure

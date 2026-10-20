@@ -3,10 +3,10 @@
 # Role: tailscale | Task: remove.yml
 # Takes Tailscale off a host when tailscale_enabled is false.
 #
-# WHY: the role used to be skipped entirely when disabled, so turning the
-# feature off left tailscaled running, the host still enrolled in the tailnet
-# (reachable by every tailnet member through the "allow all on tailscale0"
-# UFW rule) and the node's private key on disk. Turning a remote-access path
+# WHY: skipping the role when disabled would leave tailscaled running, the
+# host still enrolled in the tailnet (reachable by every tailnet member
+# through the "allow all on tailscale0" UFW rule) and the node's private key
+# on disk. Turning a remote-access path
 # off must actually close it.
 #
 # What is removed: the tailnet membership (`tailscale logout` expires this

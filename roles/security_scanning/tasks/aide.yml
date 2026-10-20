@@ -89,7 +89,6 @@
       command: "/usr/local/sbin/aide-check.sh"
       log: /var/log/aide/aide-check.log
       on_calendar: "*-*-* {{ scan_time }}"
-      cron_name: "AIDE daily integrity check"
       enabled: true
 
 - name: Create AIDE log directory
@@ -130,13 +129,6 @@
     owner: root
     group: root
     mode: "0644"
-
-# Earlier versions wrote the stanza to /etc/logrotate.d/aide-check, which on
-# Rocky/Alma duplicated the package's /etc/logrotate.d/aide glob.
-- name: Remove the old AIDE logrotate file
-  ansible.builtin.file:
-    path: /etc/logrotate.d/aide-check
-    state: absent
 
 # --- Automatic baseline refresh after package updates ------------------------
 # Package updates legitimately change monitored binaries. Without refreshing
@@ -212,44 +204,3 @@
     mode: "0644"
   loop: "{{ security_scanning_aide_updater_units }}"
   notify: Reload systemd
-
-# Hooks from earlier versions of this role:
-#   - the apt DPkg::Post-Invoke hook ran a full `aide --update` after EVERY
-#     dpkg call (each playbook apt task, each manual install), not just
-#     after unattended upgrades;
-#   - dnf-automatic.service is not what the base role's
-#     dnf-automatic-install.timer starts, so the RHEL hook never fired;
-#   - yast2-trans.service belongs to a translations package, not an
-#     updater, so the openSUSE hook never fired either.
-- name: Remove obsolete AIDE post-update hooks
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - /etc/apt/apt.conf.d/99-aide-post-update
-    - /etc/systemd/system/dnf-automatic.service.d/aide-post-update.conf
-    - /etc/systemd/system/yast2-trans.service.d/aide-post-update.conf
-  notify: Reload systemd
-
-# Remove the drop-in directory the old openSUSE hook created, but only if it
-# is now empty — an admin may have put their own override there.
-- name: Check for the old yast2-trans drop-in directory
-  ansible.builtin.stat:
-    path: /etc/systemd/system/yast2-trans.service.d
-  register: security_scanning_yast2_dir
-
-- name: Find leftover files in the old yast2-trans drop-in directory
-  ansible.builtin.find:
-    paths: /etc/systemd/system/yast2-trans.service.d
-    file_type: any
-    hidden: true
-  register: security_scanning_yast2_dropins
-  when: security_scanning_yast2_dir.stat.isdir | default(false)
-
-- name: Remove the empty yast2-trans drop-in directory
-  ansible.builtin.file:
-    path: /etc/systemd/system/yast2-trans.service.d
-    state: absent
-  when:
-    - security_scanning_yast2_dir.stat.isdir | default(false)
-    - security_scanning_yast2_dropins.matched == 0

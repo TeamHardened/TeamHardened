@@ -211,7 +211,7 @@
     #     upstream pattern: a wrong code stays a failure, a not-enrolled user
     #     (PAM_IGNORE under nullok) is let in by pam_permit. nullok applies
     #     only to admins in /etc/security/totp-pending (the pam_listfile jump).
-    #   - "sufficient" + "pam_deny" (an earlier version) refuses every
+    #   - "sufficient" + "pam_deny" would refuse every
     #     not-enrolled admin; "required" + "pam_deny" refuses everyone.
     #   - "user=root" makes the module accept only ROOT-owned secret files,
     #     but setup-totp.sh creates them owned by the admin.

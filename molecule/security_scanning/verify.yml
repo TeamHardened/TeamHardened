@@ -4,8 +4,7 @@
 #
 #   1. every enabled scan has a systemd timer at its configured time; the
 #      switched-off ones (malware, kube-bench) have none
-#   2. no scan is scheduled through cron: the old cron entry is gone
-#      (Debian), and root's crontab holds no scan
+#   2. no scan is scheduled through cron: root's crontab holds no scan
 #   3. AIDE reports a file planted after the baseline, as an alert raised
 #      with host-alert (syslog local3) whose saved report names the file
 #   4. the weekly rootkit scan runs to its end from its service

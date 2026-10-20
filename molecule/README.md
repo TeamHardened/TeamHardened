@@ -180,11 +180,11 @@ This scenario starts a **fourth container**, `mail-sink`, that plays the externa
 | `sendmail -t` to `root`, and a header-less `sendmail root`, arrive at the sink | Proves end-to-end delivery over authenticated, verified TLS |
 | …addressed to both `alert_email` recipients, from `from_email` | Proves root's mail is redirected and the sender rewritten (providers reject other senders) |
 | The queue drains | Nothing is stuck retrying |
-| nullmailer is not installed | Two MTAs would fight over `/usr/sbin/sendmail` |
+| No second MTA (exim4, nullmailer, sendmail) is installed | Two MTAs would fight over `/usr/sbin/sendmail` |
 
 ### `molecule/ids/` — the ids role (Suricata, Samhain, fail2ban) and the Falco digest
 
-Converges the role with the real `group_vars/all/*.yml` defaults, overriding only `suricata_enabled: true` (opt-in in production). On Debian/Ubuntu, prepare installs psad the way earlier versions of the role did, so converge exercises its removal. Suricata captures on the container's `eth0` with `AF_PACKET` (the privileged containers have `CAP_NET_RAW`/`CAP_NET_ADMIN`). The Emerging Threats Open rule set is downloaded for real, so this scenario **needs internet access**. Verify runs one host at a time (`serial: 1`) because every rule test or reload briefly loads a second ~500 MB copy of the rules. No mail is sent: `HOST_ALERT_DRY_RUN=1` makes `host-alert` print the email and report the scripts would raise.
+Converges the role with the real `group_vars/all/*.yml` defaults, overriding only `suricata_enabled: true` (opt-in in production). Suricata captures on the container's `eth0` with `AF_PACKET` (the privileged containers have `CAP_NET_RAW`/`CAP_NET_ADMIN`). The Emerging Threats Open rule set is downloaded for real, so this scenario **needs internet access**. Verify runs one host at a time (`serial: 1`) because every rule test or reload briefly loads a second ~500 MB copy of the rules. No mail is sent: `HOST_ALERT_DRY_RUN=1` makes `host-alert` print the email and report the scripts would raise.
 
 | Assertion | Why it matters |
 |---|---|
@@ -196,7 +196,6 @@ Converges the role with the real `group_vars/all/*.yml` defaults, overriding onl
 | A local test rule fires on a DNS query leaving `eth0` and appears in `eve.json`, `fast.log` and the journal with facility `local5` | Proves capture, detection and syslog routing end to end |
 | The alert digest mails the alert (From/To/Subject) once; a second run sends nothing | Digest state prevents resending |
 | Samhain (Debian/Ubuntu): daemon running, baseline present, built-in mailer off, no "Invalid input" config errors | The old config was silently rejected line by line |
-| PSAD removal (Debian/Ubuntu): psad purged, no `PSAD_BLOCK` chains left; UFW still installed, `iptables-persistent` not | psad was removed (blind behind UFW's rate-limited logging); `iptables-persistent` would remove UFW |
 | `logrotate -d /etc/logrotate.conf` reports no configuration error; `/etc/logrotate.d/fail2ban` keeps 52 rotations | A duplicate stanza makes logrotate skip a whole file |
 | A binary planted in `/usr/local/bin` is reported in Samhain's log and syslog (`local4`), mailed once by the digest | End-to-end integrity alerting through the relay |
 | Falco digest (falco role, Falco itself not installed: it needs its eBPF probe in the shared kernel): two events logged as root with the program name `falco` are raised as one alert, at the higher event's severity (`crit`); one logged by `nobody` under the same name is left out; a second run raises nothing | Falco's detections reach email, only Falco's own lines count, and each is reported once |
@@ -225,11 +224,10 @@ Not covered: an actual graphical session. FreeRDP's `/auth-only` stops after NLA
 
 ### `molecule/docker/` — the root Docker daemon and UFW (firewall + logging + docker roles)
 
-Runs Docker *inside* the Debian 13 and Rocky Linux 10 test containers ("Docker in Docker": privileged systemd containers, `/var/lib/docker` on an anonymous volume because overlay2 cannot stack on the outer overlay filesystem; `molecule destroy` leaves the volumes behind, `docker volume prune` removes them) as `container_mode: none` hosts. Converges the `firewall`, `logging` and `docker` roles with `egress_filtering_enabled: true` (host default-deny outbound **and** the container allow-list, Mode B, with one `process: docker_user` port, tcp/4443). Then, as an admin of such a host would, verify starts a Compose file by hand that publishes `8081:80`, `127.0.0.1:8090:80` and `9100:81` (9100 in `ufw_blocked_ports`), and adds one route rule. The two hosts are each other's "internet": each runs HTTP listeners on tcp/4443 and tcp/4444 and curls the other's published ports. `prepare.yml` first installs what earlier versions of the docker role used to persist DOCKER-USER (`iptables-persistent` on Debian; on Rocky `iptables-nft-services`, enabled and active), so converge exercises the safe removal. Needs internet access (Docker CE packages, the busybox image). Projects never run on this daemon: `molecule/podman/` and `molecule/projects_docker/` test them.
+Runs Docker *inside* the Debian 13 and Rocky Linux 10 test containers ("Docker in Docker": privileged systemd containers, `/var/lib/docker` on an anonymous volume because overlay2 cannot stack on the outer overlay filesystem; `molecule destroy` leaves the volumes behind, `docker volume prune` removes them) as `container_mode: none` hosts. Converges the `firewall`, `logging` and `docker` roles with `egress_filtering_enabled: true` (host default-deny outbound **and** the container allow-list, Mode B, with one `process: docker_user` port, tcp/4443). Then, as an admin of such a host would, verify starts a Compose file by hand that publishes `8081:80`, `127.0.0.1:8090:80` and `9100:81` (9100 in `ufw_blocked_ports`), and adds one route rule. The two hosts are each other's "internet": each runs HTTP listeners on tcp/4443 and tcp/4444 and curls the other's published ports. Needs internet access (Docker CE packages, the busybox image). Projects never run on this daemon: `molecule/podman/` and `molecule/projects_docker/` test them.
 
 | Assertion | Why it matters |
 |---|---|
-| UFW installed and active; `iptables-persistent` purged (Debian); `iptables-nft-services` removed while UFW's and Docker's live chains are still loaded (Rocky) | The old persistence removed UFW on Debian; on Rocky its stop action flushes every table |
 | No route rule after converge, and 8081 unreachable from the peer until the admin adds the rule for container port 80 | The route rule, not Docker, opens a port, and the playbook opens none by itself |
 | Docker's jump to `DOCKER-USER` is the first `FORWARD` rule; the chain holds the UFW block (IPv4 and IPv6) exactly once | UFW owns the chain, with no duplicates after reloads |
 | Peer reaches published port 8081; not 9100 (`ufw_blocked_ports`), not the loopback-only 8090 | Published ports follow UFW, a blocked port really is closed |
@@ -442,12 +440,12 @@ For these cases, the attack-surface scripts in `ci/attack-surface/` are designed
 
 ### `molecule/security_scanning/` — scheduled scans and their alerts (security_scanning role)
 
-Converges the role on Debian 13 and Rocky Linux 10 with AIDE, rkhunter, chkrootkit, Lynis and Logwatch; ClamAV, maldet and kube-bench are off, since their downloads and full scans would dominate the run. The base role's `host-alert` is installed first, as in the playbook. Prepare installs cron on Debian with the AIDE cron entry earlier versions created, and removes cron from the Rocky container, so the role is tested both upgrading from cron and starting without it (on Rocky, logwatch and rkhunter then pull cron in as a dependency).
+Converges the role on Debian 13 and Rocky Linux 10 with AIDE, rkhunter, chkrootkit, Lynis and Logwatch; ClamAV, maldet and kube-bench are off, since their downloads and full scans would dominate the run. The base role's `host-alert` is installed first, as in the playbook. Prepare removes cron from the Rocky container, so the role is tested starting without it (logwatch and rkhunter then pull cron in as a dependency).
 
 | Assertion | Why it matters |
 |---|---|
 | Each enabled scan has a `security-scan-<name>.timer` at its configured time; the malware and kube-bench timers do not exist | A scan that is never scheduled fails silently |
-| The old AIDE cron entry is gone (Debian), and root's crontab holds no scan | Scans run only from their timers, never twice |
+| Root's crontab holds no scan | Scans run only from their timers, never twice |
 | A file planted in `/usr/bin` after the baseline raises an `AIDE INTEGRITY VIOLATION` alert, whose saved report names the file | The daily check detects a change and reaches the alert path |
 | The weekly rootkit scan runs to its end from its service | The scan script works under systemd |
 | Logwatch's digest is raised with `host-alert` (logged on `local3` with its summary) | Logwatch's own mailer would bypass the logs |

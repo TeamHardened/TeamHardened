@@ -136,11 +136,10 @@
   # The key is served in binary (.gpg) format already, so the verified file
   # is copied as-is. Copying (rather than downloading straight to the keyring
   # path) means apt only ever sees a key that passed verification, and a
-  # keyring left by an older, unverified run is replaced if it differs.
+  # keyring that differs from it is replaced.
 
-# Writes /etc/apt/sources.list.d/cloudflared.sources (deb822), removes the
-# cloudflared.list written by older runs, and refreshes the apt index when
-# the entry changes. Its Signed-By: field binds this repository to the GPG
+# Writes /etc/apt/sources.list.d/cloudflared.sources (deb822) and refreshes
+# the apt index when the entry changes. Its Signed-By: field binds this repository to the GPG
 # key above.
 - name: Add Cloudflare apt repository (Debian/Ubuntu)
   ansible.builtin.import_role:
@@ -197,10 +196,8 @@
   when: ansible_facts.os_family == 'RedHat'
   # Written with yum_repository rather than downloading Cloudflare's .repo
   # file: a downloaded .repo file is itself unverified and could point
-  # baseurl/gpgkey anywhere. Section and file names match the upstream
-  # cloudflared-ascii.repo (installed as cloudflared.repo by earlier versions
-  # of this role), so this replaces it in place. gpgcheck: true — dnf refuses
-  # packages not signed by the verified key.
+  # baseurl/gpgkey anywhere. gpgcheck: true — dnf refuses packages not
+  # signed by the verified key.
 
 # -----------------------------------------------------------------------------
 # openSUSE Leap — binary installation (no native zypper repo)
@@ -209,10 +206,10 @@
 # a statically-linked Go executable with no shared library dependencies, so
 # it is installed straight from Cloudflare's GitHub releases.
 #
-# THREAT: earlier versions of this role downloaded .../releases/latest/...
-# with no checksum — whatever that URL served (a tampered release asset, a
-# compromised CDN, a TLS-intercepting proxy) became the daemon that carries
-# all of this host's public traffic (installed by root, so a tampered binary
+# THREAT: a binary downloaded from .../releases/latest/... with no checksum
+# would run whatever that URL served (a tampered release asset, a
+# compromised CDN, a TLS-intercepting proxy) as the daemon that carries all
+# of this host's public traffic (installed by root, so a tampered binary
 # also controls every byte of the tunnel, sandbox or not).
 #
 # DEFENCE: a SPECIFIC version is chosen under standalone_tools_update_policy
@@ -381,21 +378,3 @@
          | regex_search('version [0-9]+([.][0-9]+)+') | default('', true)
          | regex_replace('^version ', '') }}
   when: _cloudflared_version_out.rc == 0
-
-# Hosts registered by an earlier version of this role (via
-# `cloudflared service install`, sometimes without --no-update-service) may
-# have cloudflared's self-update timer installed. It runs `cloudflared update`
-# daily, which on the openSUSE binary install replaces the binary behind the
-# playbook's back — bypassing standalone_tools_update_policy: pinned and the
-# checksum verification above. Stop it so only the playbook (or the package
-# manager) replaces the binary. Harmless where the unit does not exist.
-# §doc cloudflared.no-self-update — cloudflared's own updater off
-- name: Disable cloudflared's built-in self-update timer
-  ansible.builtin.systemd:
-    name: cloudflared-update.timer
-    state: stopped
-    enabled: false
-  register: _cloudflared_update_timer
-  failed_when:
-    - _cloudflared_update_timer.failed | default(false)
-    - "'Could not find the requested service' not in (_cloudflared_update_timer.msg | default(''))"

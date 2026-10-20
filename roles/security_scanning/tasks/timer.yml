@@ -9,7 +9,6 @@
 #   command      the command line (its output goes to `log`)
 #   log          log file the output is appended to
 #   on_calendar  when it runs, in systemd's calendar syntax
-#   cron_name    the cron entry earlier versions created, removed here
 #   enabled      false removes the units
 #
 # Why timers and not cron: no role installs a cron daemon, and minimal
@@ -75,18 +74,3 @@
         path: "/etc/systemd/system/security-scan-{{ scan.name }}.{{ item }}"
         state: absent
       loop: [service, timer]
-
-# Earlier versions scheduled the scan with cron. Removing that entry needs
-# crontab, which a server without cron does not have (and then has no
-# entry to remove).
-- name: Check for crontab
-  ansible.builtin.stat:
-    path: /usr/bin/crontab
-  register: security_scanning_crontab
-
-- name: "Remove the old cron entry: {{ scan.name }}"
-  ansible.builtin.cron:
-    name: "{{ scan.cron_name }}"
-    user: root
-    state: absent
-  when: security_scanning_crontab.stat.exists

@@ -34,7 +34,7 @@
       changed_when: listen.rc == 0
       failed_when: listen.rc != 0 and 'already' not in listen.stderr
 
-- name: Verify — packages and legacy persistence
+- name: Verify — UFW and the managed block
   hosts: all
   become: true
   tasks:
@@ -52,44 +52,6 @@
           - ufw_status.stdout is search('deny \(routed\)')
           - ufw_status.stdout is not search('ALLOW FWD')
         fail_msg: "{{ ufw_status.stdout_lines }}"
-
-    - name: Read package state (Debian)
-      ansible.builtin.command:
-        argv: [dpkg-query, -W, "-f=${Package} ${db:Status-Abbrev}\n", ufw, iptables-persistent, netfilter-persistent]
-      register: deb_pkgs
-      changed_when: false
-      failed_when: deb_pkgs.rc > 1
-      when: ansible_facts.os_family == 'Debian'
-
-    - name: Assert UFW installed and iptables-persistent gone (Debian)
-      ansible.builtin.assert:
-        that:
-          - deb_pkgs.stdout_lines | select('match', 'ufw ii') | list | length == 1
-          - deb_pkgs.stdout_lines | select('match', '(iptables|netfilter)-persistent i') | list | length == 0
-        fail_msg: "{{ deb_pkgs.stdout_lines }}"
-      when: ansible_facts.os_family == 'Debian'
-
-    - name: Read package state and live chains (Rocky)
-      ansible.builtin.shell: |
-        rpm -q iptables-nft-services || true
-        echo ---
-        iptables -S INPUT
-        echo ---
-        iptables -t nat -S DOCKER | head -n 3
-      register: el_state
-      changed_when: false
-      when: ansible_facts.os_family == 'RedHat'
-
-    # Removing the package stopped iptables.service; had its stop action run,
-    # UFW's and Docker's live rules would be gone.
-    - name: Assert iptables-nft-services removed without flushing UFW or Docker (Rocky)
-      ansible.builtin.assert:
-        that:
-          - el_state.stdout is search('not installed')
-          - el_state.stdout is search('-A INPUT -j ufw-before-input')
-          - el_state.stdout is search('-N DOCKER')
-        fail_msg: "{{ el_state.stdout_lines }}"
-      when: ansible_facts.os_family == 'RedHat'
 
     - name: Assert the managed block is in after.rules and after6.rules
       ansible.builtin.command: grep -c "ANSIBLE MANAGED BLOCK — docker role" /etc/ufw/after.rules /etc/ufw/after6.rules

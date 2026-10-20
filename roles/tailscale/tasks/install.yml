@@ -132,7 +132,7 @@
   # The key is served in binary (.gpg) format already, so the verified file
   # is copied as-is. Copying (rather than downloading straight to the keyring
   # path) means apt only ever sees a key that passed verification, and a
-  # keyring left by an older, unverified run is replaced if it differs.
+  # keyring that differs from it is replaced.
 
 # Writes /etc/apt/sources.list.d/tailscale.sources (deb822), removes the
 # tailscale.list written by older runs, and refreshes the apt index when the
@@ -195,9 +195,7 @@
   when: ansible_facts.os_family == 'RedHat'
   # Written with yum_repository rather than downloading Tailscale's .repo
   # file: a downloaded .repo file is itself unverified and could point
-  # baseurl/gpgkey anywhere. Section and file names match the upstream
-  # tailscale.repo, so this replaces one placed by an earlier version of this
-  # role in place. gpgcheck: true — dnf refuses packages not signed by the
+  # baseurl/gpgkey anywhere. gpgcheck: true — dnf refuses packages not signed by the
   # verified key; repo_gpgcheck: true — the repository metadata (the package
   # list itself) must also be signed by it, as upstream configures.
 

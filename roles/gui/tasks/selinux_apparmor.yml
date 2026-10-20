@@ -71,8 +71,6 @@
 # AppArmor (Debian, Ubuntu)
 #
 # Debian's and Ubuntu's xrdp packages ship no AppArmor profile (checked for
-# xrdp 0.10.1 on Debian 13), so there is nothing to enforce: earlier versions
-# of this role ran aa-enforce on profiles that do not exist and warned on
-# every run. xrdp is confined with a systemd sandbox instead and drops root
+# xrdp 0.10.1 on Debian 13), so there is nothing to enforce. xrdp is confined with a systemd sandbox instead and drops root
 # after binding its port (tasks/xrdp.yml, templates/xrdp.ini.j2).
 # =============================================================================

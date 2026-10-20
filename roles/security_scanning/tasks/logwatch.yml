@@ -60,5 +60,4 @@
       command: "/usr/sbin/logwatch --output mail"
       log: /var/log/logwatch.log
       on_calendar: "*-*-* {{ scan_time }}"
-      cron_name: "Logwatch daily log digest"
       enabled: true

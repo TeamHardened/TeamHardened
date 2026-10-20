@@ -48,5 +48,4 @@
       command: "lynis audit system --cronjob --logfile /var/log/lynis.log"
       log: /var/log/lynis-cron.log
       on_calendar: "*-*-{{ '%02d' | format(lynis_scan_dom | int) }} {{ scan_time }}"
-      cron_name: "Lynis monthly security audit"
       enabled: true

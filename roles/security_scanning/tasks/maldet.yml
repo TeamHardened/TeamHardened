@@ -11,10 +11,10 @@
 # WHY IT IS OFF BY DEFAULT — supply-chain risk:
 #   rfxn (the vendor) publishes maldet only as a tarball at a MOVING URL
 #   (maldetect-current.tar.gz) with no signature, and installation means
-#   running its install.sh as root. Earlier versions of this role also turned
-#   on maldet's own code self-update (autoupdate_version), which downloads and
-#   runs new maldet code as root every day from the same unsigned source.
-#   Whoever controls that download controls the host.
+#   running its install.sh as root. maldet's own code self-update
+#   (autoupdate_version) would download and run new maldet code as root every
+#   day from the same unsigned source: whoever controls that download
+#   controls the host.
 #
 # WHEN ENABLED, this file limits that risk:
 #   - The tarball must match maldet_tarball_sha256 (advanced.yml). Whenever

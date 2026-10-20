@@ -33,7 +33,7 @@ Unlike Tailscale there is no coordination server, so nothing outside your server
 | Internal services exposed to the internet | services bound to [this host's tunnel address](templates/wg0.conf.j2#L5 "§doc wireguard.interface"); [the tunnel trusted, the rest default-deny](tasks/firewall.yml#L10 "§doc wireguard.firewall") |
 | Traffic between servers read or altered on the way | WireGuard's encryption, with [each peer pinned to its key and address](templates/wg0.conf.j2#L23 "§doc wireguard.peers") |
 | A stolen private key | [made on the host, root-only, never copied](tasks/keys.yml#L25 "§doc wireguard.keys") |
-| A host left in the mesh after WireGuard is turned off | [interface down, keys deleted](tasks/remove.yml#L34 "§doc wireguard.disable") |
+| A host left in the mesh after WireGuard is turned off | [interface down, keys deleted](tasks/remove.yml#L32 "§doc wireguard.disable") |
 | A mesh built with peers missing | [every host in the play, or the run stops](tasks/main.yml#L38 "§doc wireguard.all-hosts") |
 
 ### Security measures in detail
@@ -89,7 +89,7 @@ Unlike Tailscale there is no coordination server, so nothing outside your server
 >
 > It refuses to continue if Ansible itself connects through WireGuard. An unused private key is only something to steal: whoever holds it can pose as this host to every peer that still lists it, so it is deleted, and `wireguard-tools` is removed unless another tunnel remains. Run the playbook without `--limit` so the other servers drop this one from their peers; the firewall rules are deleted by [rule pruning](../firewall/README.md#rule-pruning). Delete the admin client configs on the controller yourself.
 >
-> **In the code:** [the removal](tasks/remove.yml#L34 "§doc wireguard.disable").
+> **In the code:** [the removal](tasks/remove.yml#L32 "§doc wireguard.disable").
 
 </details>
 
@@ -147,7 +147,7 @@ WireGuard works the same with Podman, Docker or Kubernetes. A container service 
 ## Where it lives in the code
 
 - **Settings you change:** [on or off, admin peers](../../group_vars/all/features.yml#L379 "§doc wireguard.enable-setting") (`features.yml`); [port, subnet, MTU, client configs](../../group_vars/all/advanced.yml#L953 "§doc wireguard.settings") (`advanced.yml`); `wireguard_ip` (`host_vars`).
-- **The role:** [what it sets up](tasks/main.yml#L2 "§doc wireguard.overview") · [all hosts in the play](tasks/main.yml#L38 "§doc wireguard.all-hosts") · [the keys](tasks/keys.yml#L25 "§doc wireguard.keys") · [the firewall rules](tasks/firewall.yml#L10 "§doc wireguard.firewall") · [client configs](tasks/client_configs.yml#L11 "§doc wireguard.clients") · [turning it off](tasks/remove.yml#L34 "§doc wireguard.disable")
+- **The role:** [what it sets up](tasks/main.yml#L2 "§doc wireguard.overview") · [all hosts in the play](tasks/main.yml#L38 "§doc wireguard.all-hosts") · [the keys](tasks/keys.yml#L25 "§doc wireguard.keys") · [the firewall rules](tasks/firewall.yml#L10 "§doc wireguard.firewall") · [client configs](tasks/client_configs.yml#L11 "§doc wireguard.clients") · [turning it off](tasks/remove.yml#L32 "§doc wireguard.disable")
 - **`templates/wg0.conf.j2`:** [this host's tunnel](templates/wg0.conf.j2#L5 "§doc wireguard.interface") · [the server peers](templates/wg0.conf.j2#L23 "§doc wireguard.peers") · [admin workstations](templates/wg0.conf.j2#L47 "§doc wireguard.admin-peers")
 - **Tests:** the [wireguard scenario](../../molecule/README.md#moleculewireguard--a-real-wireguard-mesh-firewall--wireguard-roles) builds a mesh through egress filtering, joins an admin workstation with its generated config, and removes WireGuard from one server.
 

@@ -16,20 +16,6 @@
 #     from where it is emailed
 # =============================================================================
 
-# RHEL family only: the "fail2ban" meta-package drags in fail2ban-firewalld
-# and firewalld, a second firewall manager that would start at boot next to
-# UFW (see vars/RedHat.yml). Remove them from hosts that got them from an
-# earlier version of this role; the firewall role also keeps firewalld masked.
-# This runs BEFORE the install below: dnf's clean_requirements_on_remove may
-# take fail2ban-server with the meta-package (it was only a dependency), and
-# the install then puts it back marked as explicitly wanted.
-- name: Remove the firewalld integration pulled in by the fail2ban meta-package
-  ansible.builtin.package:
-    name: "{{ ids_fail2ban_unwanted_packages }}"
-    state: absent
-  when: ids_fail2ban_unwanted_packages is defined
-  notify: Restart fail2ban
-
 - name: Install fail2ban and the iptables tools it bans with
   ansible.builtin.package:
     name: "{{ ids_fail2ban_packages }}"
@@ -55,14 +41,6 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Restart fail2ban
-
-# Earlier versions deployed the same action as mail-nullmailer.conf (named
-# after the previous mail relay). Remove it so only one copy exists.
-- name: Remove the old fail2ban mail action file
-  ansible.builtin.file:
-    path: /etc/fail2ban/action.d/mail-nullmailer.conf
-    state: absent
   notify: Restart fail2ban
 
 # jail.local overrides the defaults in jail.conf (which is managed by the

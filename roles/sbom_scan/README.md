@@ -38,7 +38,7 @@ Trivy runs as root and reads every package and container on the server, so a mal
 | Known vulnerabilities in running containers | [containers on a root Docker daemon](templates/cve-scan.sh.j2#L316 "§doc sbom.docker"), [projects](templates/cve-scan.sh.j2#L390 "§doc sbom.podman"), [the Kubernetes cluster](templates/cve-scan.sh.j2#L167 "§doc sbom.k8s") |
 | An urgent finding lost in routine noise | [alerts for CRITICAL/HIGH, a digest for the rest](templates/cve-scan.sh.j2#L36 "§doc sbom.alerts") |
 | A tampered Trivy package | [the repository key checked](tasks/install.yml#L62 "§doc sbom.key") against [a pinned fingerprint](vars/Debian.yml#L13 "§doc sbom.fingerprint") |
-| A malicious Trivy release | [auto or pinned](tasks/install.yml#L2 "§doc sbom.install"); [openSUSE's own package](tasks/install.yml#L257 "§doc sbom.opensuse") |
+| A malicious Trivy release | [auto or pinned](tasks/install.yml#L2 "§doc sbom.install"); [openSUSE's own package](tasks/install.yml#L237 "§doc sbom.opensuse") |
 
 ### Security measures in detail
 
@@ -82,7 +82,7 @@ Trivy runs as root and reads every package and container on the server, so a mal
 >
 > Whoever could swap the key during download could push packages that install as root. The role checks the downloaded key's fingerprint against the one pinned in `vars/`, then installs it and adds the repository; RHEL repositories point at the verified local file. If Aqua rotates its key, the play stops with `SECURITY CHECK FAILED`: confirm the new fingerprint in [Aqua's announcements 🡽](https://github.com/aquasecurity/trivy/discussions), never from the error, then update `sbom_scan_trivy_gpg_fingerprints`. openSUSE installs its own `trivy` package, signed with the key the system already trusts.
 >
-> **In the code:** [the check](tasks/install.yml#L62 "§doc sbom.key"), [the pin](vars/Debian.yml#L13 "§doc sbom.fingerprint"), [openSUSE](tasks/install.yml#L257 "§doc sbom.opensuse").
+> **In the code:** [the check](tasks/install.yml#L62 "§doc sbom.key"), [the pin](vars/Debian.yml#L13 "§doc sbom.fingerprint"), [openSUSE](tasks/install.yml#L237 "§doc sbom.opensuse").
 
 </details>
 
@@ -175,7 +175,7 @@ Aqua's repository keeps only its newest release: an older pin keeps working wher
 ## Where it lives in the code
 
 - **Settings you change:** [on or off](../../group_vars/all/features.yml#L502 "§doc sbom.enable-setting") (`features.yml`); [severities, schedule, Trivy pin](../../group_vars/all/advanced.yml#L412 "§doc sbom.settings") (`advanced.yml`).
-- **Installation:** [Trivy, auto or pinned](tasks/install.yml#L2 "§doc sbom.install") · [the key check](tasks/install.yml#L62 "§doc sbom.key") · [the pin](vars/Debian.yml#L13 "§doc sbom.fingerprint") · [openSUSE](tasks/install.yml#L257 "§doc sbom.opensuse") · [what the role sets up](tasks/main.yml#L3 "§doc sbom.overview")
+- **Installation:** [Trivy, auto or pinned](tasks/install.yml#L2 "§doc sbom.install") · [the key check](tasks/install.yml#L62 "§doc sbom.key") · [the pin](vars/Debian.yml#L13 "§doc sbom.fingerprint") · [openSUSE](tasks/install.yml#L237 "§doc sbom.opensuse") · [what the role sets up](tasks/main.yml#L3 "§doc sbom.overview")
 - **The scan**, `templates/cve-scan.sh.j2`: [alerts and digests](templates/cve-scan.sh.j2#L36 "§doc sbom.alerts") · [the host](templates/cve-scan.sh.j2#L58 "§doc sbom.host") · [the cluster](templates/cve-scan.sh.j2#L167 "§doc sbom.k8s") · [a root Docker daemon](templates/cve-scan.sh.j2#L316 "§doc sbom.docker") · [projects](templates/cve-scan.sh.j2#L390 "§doc sbom.podman")
 
 ## Trade-offs

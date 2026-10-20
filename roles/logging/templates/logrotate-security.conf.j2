@@ -44,8 +44,7 @@
 # Weekly security scan log
 # Aggregates output from the rkhunter and chkrootkit scans run by the
 # security_scanning role's weekly-security-scan.sh cron job. Findings indicate
-# rootkits, backdoors, or suspicious binaries. (Only this stanza rotates it —
-# the security_scanning role no longer ships its own stub.)
+# rootkits, backdoors, or suspicious binaries. Only this stanza rotates it.
 # -------------------------------------------------------------------------
 /var/log/security-scan.log {
     {{ log_rotate_frequency }}

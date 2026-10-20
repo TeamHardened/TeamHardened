@@ -77,8 +77,7 @@
 
 # syslog-ng's http() destination driver — the piece that POSTs to the
 # webhook URLs — is packaged separately from syslog-ng on every supported
-# distribution (see vars/). Earlier versions of this role never installed
-# it, so on Rocky/AlmaLinux and openSUSE the configuration check failed.
+# distribution (see vars/); without it the configuration check fails.
 - name: Install the syslog-ng HTTP destination module
   ansible.builtin.package:
     name: "{{ webhook_syslog_ng_http_package }}"
@@ -137,8 +136,8 @@
 # syslog-ng's http() destination makes outbound HTTPS connections from the
 # syslogd_t domain. Stock policy on Rocky/AlmaLinux 10 and openSUSE Leap 16
 # already allows syslogd_t to connect to http_port_t (80/443/8443/...), so
-# selinux.yml only removes a redundant module left by older role versions and
-# warns about webhook URLs on ports the policy does not cover.
+# selinux.yml only warns about webhook URLs on ports the policy does not
+# cover.
 #
 # AppArmor (Debian/Ubuntu): the logging role owns the syslog-ng AppArmor profile
 # as system daemon. The webhook role does not need to modify MAC policy.

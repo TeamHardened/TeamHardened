@@ -4,16 +4,14 @@
 # Takes this playbook's WireGuard mesh (wg0) off a host when
 # wireguard_enabled is false.
 #
-# WHY: the role used to be skipped entirely when disabled, so turning the
-# feature off left wg0 up (every peer still able to reach the host through
+# WHY: skipping the role when disabled would leave wg0 up (every peer still able to reach the host through
 # the "allow all on wg0" UFW rule) and the private key on disk. Turning a
 # remote-access path off must actually close it, and a private key that is
 # no longer used is only something to steal: anyone holding it can
 # impersonate this host to every peer that still lists its public key.
 #
-# What is removed: the wg0 interface and its service, /etc/wireguard/wg0.conf
-# (older versions of this role wrote the private key into it), wg0.key and
-# wg0.pub, and wireguard-tools when no other WireGuard configuration is left
+# What is removed: the wg0 interface and its service, /etc/wireguard/wg0.conf,
+# wg0.key and wg0.pub, and wireguard-tools when no other WireGuard configuration is left
 # in /etc/wireguard. The three UFW rules carry [managed] and are no longer recorded, so the prune step
 # (playbook.yml post_tasks) deletes them on the same full run.
 # Not touched: other tunnels (/etc/wireguard/<other>.conf) and the admin

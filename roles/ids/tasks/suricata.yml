@@ -265,7 +265,7 @@
 
 # The engine reads the rules as the suricata account (rule reloads happen
 # after it dropped root). The update script sets this after each download;
-# enforcing it here also repairs files written by hand or by older versions.
+# enforcing it here also repairs files written by hand.
 - name: Make the rule files readable by the suricata group only
   ansible.builtin.file:
     path: "{{ ids_suricata_rules_dir }}/{{ item }}"

@@ -22,9 +22,8 @@
 # §doc gui.xrdp-cert — xrdp's own certificate
 # Debian's and Ubuntu's xrdp packages make /etc/xrdp/cert.pem and key.pem
 # symlinks to the system's "snakeoil" certificate, shared with every other
-# service. Earlier versions of this role took the symlink for its own
-# certificate (`creates:` saw a file) and then re-grouped the snakeoil key to
-# xrdp. The symlinks are replaced by xrdp's own key and certificate.
+# service. The symlinks are replaced by xrdp's own key and certificate, so
+# the shared key never needs to be readable by xrdp.
 - name: Check whether xrdp's certificate is the package's symlink
   ansible.builtin.stat:
     path: /etc/xrdp/cert.pem
@@ -38,27 +37,6 @@
     - /etc/xrdp/cert.pem
     - /etc/xrdp/key.pem
   when: gui_xrdp_cert_stat.stat.islnk | default(false)
-
-# The snakeoil key belongs to group ssl-cert (Debian, Ubuntu); give it back
-# where an earlier run of this role re-grouped it.
-- name: Check the shared snakeoil key's group (Debian/Ubuntu)
-  ansible.builtin.stat:
-    path: /etc/ssl/private/ssl-cert-snakeoil.key
-  register: gui_snakeoil_key
-  when: ansible_facts.os_family == 'Debian'
-
-- name: Give the shared snakeoil certificate back its groups (Debian/Ubuntu)
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    group: "{{ item.group }}"
-    follow: false
-  loop:
-    - { path: /etc/ssl/private/ssl-cert-snakeoil.key, group: ssl-cert }
-    - { path: /etc/ssl/certs/ssl-cert-snakeoil.pem, group: root }
-  when:
-    - ansible_facts.os_family == 'Debian'
-    - gui_snakeoil_key.stat.exists | default(false)
-    - gui_snakeoil_key.stat.gr_name | default('') == 'xrdp'
 
 - name: Generate self-signed TLS certificate for xrdp
   ansible.builtin.command:

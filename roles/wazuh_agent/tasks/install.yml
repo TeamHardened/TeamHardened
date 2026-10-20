@@ -138,8 +138,8 @@
   when:
     - ansible_facts.os_family == 'Debian'
     - _wazuh_agent_wazuh_gpg_primary_fprs is not skipped
-  # Copying (rather than `creates:`) replaces a keyring left by an older,
-  # unverified run if it differs from the verified key.
+  # Copying (rather than `creates:`) replaces a keyring that differs from
+  # the verified key.
 
 # Writes /etc/apt/sources.list.d/wazuh.sources (deb822), removes the
 # wazuh.list written by older runs, and refreshes the apt index when the

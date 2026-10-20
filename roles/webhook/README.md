@@ -37,9 +37,9 @@ An alert in chat is believed, so a fake one is an attack in itself. Alerts raise
 | An alert noticed hours later | posted at once: [account and security-configuration changes](templates/syslog-ng-webhook-confd.conf.j2#L210 "§doc webhook.auditd"), [bans](templates/syslog-ng-webhook-confd.conf.j2#L242 "§doc webhook.fail2ban"), [host-alert alerts](templates/syslog-ng-webhook-confd.conf.j2#L252 "§doc webhook.host-alert"), [Suricata](templates/syslog-ng-webhook-confd.conf.j2#L299 "§doc webhook.suricata"), [Falco](templates/syslog-ng-webhook-confd.conf.j2#L330 "§doc webhook.falco"), [blocked egress](templates/syslog-ng-webhook-confd.conf.j2#L284 "§doc webhook.egress"), [monitoring](templates/syslog-ng-webhook-confd.conf.j2#L312 "§doc webhook.monitoring") |
 | A channel flooded until nobody reads it | [bursts grouped](templates/syslog-ng-webhook-confd.conf.j2#L65 "§doc webhook.grouping"), [root commands as one alert and a digest](templates/syslog-ng-webhook-confd.conf.j2#L136 "§doc webhook.privileged"), [a level per target](templates/syslog-ng-webhook-confd.conf.j2#L381 "§doc webhook.routing") |
 | A fake alert posted by a local user | [host-alert alerts only from root and trusted UIDs](templates/syslog-ng-webhook-confd.conf.j2#L252 "§doc webhook.host-alert") |
-| A webhook URL (a credential) read on the server | [the drop-in is root-only](tasks/main.yml#L113 "§doc webhook.dropin"); the URL lives in Vault |
+| A webhook URL (a credential) read on the server | [the drop-in is root-only](tasks/main.yml#L112 "§doc webhook.dropin"); the URL lives in Vault |
 | Posts that continue after webhooks are turned off | [the drop-in deleted](tasks/main.yml#L31 "§doc webhook.disable") |
-| A configuration error that silences all logging | [syslog-ng's whole configuration checked](tasks/main.yml#L129 "§doc webhook.check") before it is reloaded |
+| A configuration error that silences all logging | [syslog-ng's whole configuration checked](tasks/main.yml#L128 "§doc webhook.check") before it is reloaded |
 | A typo in `alert_level` sending everything or nothing | [the run stops](tasks/main.yml#L57 "§doc webhook.validate") |
 
 ### Security measures in detail
@@ -109,7 +109,7 @@ An alert in chat is believed, so a fake one is an attack in itself. Alerts raise
 >
 > `slack` and `mattermost` post `{"text": ...}`, `discord` `{"content": ...}`, `generic` a flat JSON object with host, program, facility, level, message and time. Every message starts with the server's name. The drop-in is root-only (0640) because the URLs are credentials; syslog-ng's whole configuration is checked before the reload, so a mistake cannot silence logging.
 >
-> **Configurable:** `webhook_targets`, `webhook_timeout_seconds`. **In the code:** [the destinations](templates/syslog-ng-webhook-confd.conf.j2#L340 "§doc webhook.destinations"), [the drop-in](tasks/main.yml#L113 "§doc webhook.dropin"), [the check](tasks/main.yml#L129 "§doc webhook.check").
+> **Configurable:** `webhook_targets`, `webhook_timeout_seconds`. **In the code:** [the destinations](templates/syslog-ng-webhook-confd.conf.j2#L340 "§doc webhook.destinations"), [the drop-in](tasks/main.yml#L112 "§doc webhook.dropin"), [the check](tasks/main.yml#L128 "§doc webhook.check").
 
 </details>
 
@@ -129,9 +129,9 @@ An alert in chat is believed, so a fake one is an attack in itself. Alerts raise
 
 > **syslog-ng may connect to the `http_port_t` ports (80, 81, 443, 488, 8008, 8009, 8443, 9000), so webhooks on 443 need no policy change.**
 >
-> The stock policy already allows it (`allow syslogd_t http_port_t:tcp_socket name_connect`), so the role loads no module (and removes the one older versions installed). A URL on another port (ntfy on 8080, say) would be denied; the role warns about it rather than relabel a port, which is a policy decision: `semanage port -a -t http_port_t -p tcp <port>`, or serve the endpoint on 443.
+> The stock policy already allows it (`allow syslogd_t http_port_t:tcp_socket name_connect`), so the role loads no module. A URL on another port (ntfy on 8080, say) would be denied; the role warns about it rather than relabel a port, which is a policy decision: `semanage port -a -t http_port_t -p tcp <port>`, or serve the endpoint on 443.
 >
-> **In the code:** [the check](tasks/selinux.yml#L73 "§doc webhook.selinux").
+> **In the code:** [the check](tasks/selinux.yml#L41 "§doc webhook.selinux").
 
 </details>
 
@@ -191,7 +191,7 @@ The same with Podman, Docker or Kubernetes: the alerts come from the host's own 
 ## Where it lives in the code
 
 - **Settings you change:** [on or off, and the targets](../../group_vars/all/features.yml#L456 "§doc webhook.enable-setting") (`features.yml`); [timeout and grouping window](../../group_vars/all/advanced.yml#L1059 "§doc webhook.settings") (`advanced.yml`); the URLs (`vault/secrets.yml`).
-- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc webhook.overview") · [turning it off](tasks/main.yml#L31 "§doc webhook.disable") · [alert_level checked](tasks/main.yml#L57 "§doc webhook.validate") · [the drop-in](tasks/main.yml#L113 "§doc webhook.dropin") · [the configuration check](tasks/main.yml#L129 "§doc webhook.check") · [SELinux](tasks/selinux.yml#L73 "§doc webhook.selinux")
+- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc webhook.overview") · [turning it off](tasks/main.yml#L31 "§doc webhook.disable") · [alert_level checked](tasks/main.yml#L57 "§doc webhook.validate") · [the drop-in](tasks/main.yml#L112 "§doc webhook.dropin") · [the configuration check](tasks/main.yml#L128 "§doc webhook.check") · [SELinux](tasks/selinux.yml#L41 "§doc webhook.selinux")
 - **`templates/syslog-ng-webhook-confd.conf.j2`:** [severities](templates/syslog-ng-webhook-confd.conf.j2#L52 "§doc webhook.severity") · [grouping](templates/syslog-ng-webhook-confd.conf.j2#L65 "§doc webhook.grouping") · [root commands](templates/syslog-ng-webhook-confd.conf.j2#L136 "§doc webhook.privileged") · [auditd](templates/syslog-ng-webhook-confd.conf.j2#L210 "§doc webhook.auditd") · [fail2ban](templates/syslog-ng-webhook-confd.conf.j2#L242 "§doc webhook.fail2ban") · [host-alert](templates/syslog-ng-webhook-confd.conf.j2#L252 "§doc webhook.host-alert") · [egress](templates/syslog-ng-webhook-confd.conf.j2#L284 "§doc webhook.egress") · [Suricata](templates/syslog-ng-webhook-confd.conf.j2#L299 "§doc webhook.suricata") · [monitoring](templates/syslog-ng-webhook-confd.conf.j2#L312 "§doc webhook.monitoring") · [Falco](templates/syslog-ng-webhook-confd.conf.j2#L330 "§doc webhook.falco") · [destinations](templates/syslog-ng-webhook-confd.conf.j2#L340 "§doc webhook.destinations") · [routing](templates/syslog-ng-webhook-confd.conf.j2#L381 "§doc webhook.routing")
 - **Tests:** the [webhook scenario](../../molecule/README.md#moleculewebhook--alerts-to-chat-webhooks-logging--ids--webhook-roles) raises real bans, audit records and alerts and checks what each of two targets receives, including that nothing is posted once webhooks are turned off.
 

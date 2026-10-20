@@ -8,50 +8,10 @@
 # =============================================================================
 
 # §doc falco.config — The package's configuration kept, with an override
-# Earlier versions of this role replaced falco.yaml with a short file of its
-# own. Falco 0.41 and later cannot start with it: the default rules need the
-# container plugin, which the package's falco.yaml and config.d set up, so
-# Falco stopped with "Plugin requirement not satisfied". Such a file is
-# removed and the package's own restored by reinstalling the same version.
-- name: Check whether falco.yaml is the short file older versions of this role wrote
-  ansible.builtin.command: "grep -q 'Template: falco.yaml.j2' /etc/falco/falco.yaml"
-  register: _falco_old_config
-  changed_when: false
-  # rc 1: the package's file; 0: the old short file; 2: no file at all,
-  # which is restored the same way.
-  failed_when: false
-  check_mode: false
-
-- name: Remove the old falco.yaml so the package can restore its own
-  ansible.builtin.file:
-    path: /etc/falco/falco.yaml
-    state: absent
-  when: _falco_old_config.rc != 1
-
-# --force-confmiss makes dpkg install a configuration file that is missing.
-# --allow-change-held-packages: a pinned Falco is held; this reinstalls the
-# same version. (The apt module cannot reinstall a package.)
-- name: Restore the package's falco.yaml (Debian/Ubuntu) # noqa: command-instead-of-module
-  ansible.builtin.command: >-
-    apt-get install --reinstall -y --allow-change-held-packages
-    -o Dpkg::Options::=--force-confmiss {{ falco_package }}
-  environment:
-    DEBIAN_FRONTEND: noninteractive
-  changed_when: true
-  notify: Restart falco
-  when:
-    - _falco_old_config.rc != 1
-    - ansible_facts.os_family == 'Debian'
-
-# rpm installs a missing configuration file on reinstall.
-- name: Restore the package's falco.yaml (RHEL/Rocky/AlmaLinux)
-  ansible.builtin.command: dnf reinstall -y {{ falco_package }}
-  changed_when: true
-  notify: Restart falco
-  when:
-    - _falco_old_config.rc != 1
-    - ansible_facts.os_family == 'RedHat'
-
+# The package's falco.yaml stays as shipped: Falco 0.41 and later need the
+# container plugin it and its config.d set up for the default rules, and a
+# replacement without it makes Falco stop with "Plugin requirement not
+# satisfied". This project's settings override it from config.d.
 - name: Deploy this project's Falco settings
   ansible.builtin.template:
     src: falco-host.yaml.j2

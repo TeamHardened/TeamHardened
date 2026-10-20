@@ -68,8 +68,8 @@
 # Build the file properties database: a snapshot of the current hashes,
 # owners and permissions of system binaries that every later scan compares
 # against. ONLY when no baseline exists yet. Re-running --propupd accepts
-# whatever is on disk as known-good, so running it on every playbook run (as
-# earlier versions did) would silently whitewash a binary an attacker had
+# whatever is on disk as known-good, so running it on every playbook run
+# would silently whitewash a binary an attacker had
 # replaced since the last scan. After that, the baseline is rebuilt only
 # after package updates (rkhunter-post-update.sh, hooked in below).
 # (Debian/Ubuntu's package already builds it at install; Rocky/Alma and

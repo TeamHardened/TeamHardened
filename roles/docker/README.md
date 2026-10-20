@@ -34,9 +34,9 @@ A few daemon settings close common escape routes for every container at once, wh
 
 | Threat | Mitigation in the code |
 |---|---|
-| A tampered Docker package | [the repository key checked](tasks/install.yml#L105 "§doc docker.key") against [a pinned fingerprint](vars/Debian.yml#L35 "§doc docker.fingerprint-debian") |
+| A tampered Docker package | [the repository key checked](tasks/install.yml#L83 "§doc docker.key") against [a pinned fingerprint](vars/Debian.yml#L35 "§doc docker.fingerprint-debian") |
 | Published ports open behind the firewall's back | [UFW owns DOCKER-USER](tasks/ufw_docker.yml#L2 "§doc docker.ufw"), [its rules](templates/ufw-docker-after.rules.j2#L25 "§doc docker.after-rules") |
-| A compromised container calling out | [the container allow-list](tasks/ufw_docker.yml#L88 "§doc docker.egress") |
+| A compromised container calling out | [the container allow-list](tasks/ufw_docker.yml#L85 "§doc docker.egress") |
 | Privilege escalation inside a container, lateral movement | [daemon defaults](templates/daemon.json.j2#L1 "§doc docker.daemon"), [warned when relaxed](tasks/main.yml#L39 "§doc docker.daemon-deploy") |
 | Docker access handed to the wrong person | [the docker group managed by the users role](tasks/main.yml#L125 "§doc docker.group") |
 
@@ -49,7 +49,7 @@ A few daemon settings close common escape routes for every container at once, wh
 >
 > Every package from Docker's repository is trusted because it is signed with Docker's key, so whoever could swap the key during download (a compromised mirror, a DNS hijack, an intercepting proxy) could push packages that install as root. The role downloads the key to a staging area, checks its primary fingerprint against the one pinned in `vars/`, and only then installs it and adds the repository; RHEL repositories point at the verified local file, never a URL. If Docker rotates its key, the play stops with `SECURITY CHECK FAILED`: confirm the new fingerprint against [Docker's install documentation 🡽](https://docs.docker.com/engine/install/), never from the error message, then update `docker_gpg_fingerprints`. openSUSE installs its own `docker` package, signed with the key the system already trusts.
 >
-> **In the code:** [the check](tasks/install.yml#L105 "§doc docker.key"), [Debian and Ubuntu's pin](vars/Debian.yml#L35 "§doc docker.fingerprint-debian"), [Rocky and AlmaLinux's](vars/RedHat.yml#L34 "§doc docker.fingerprint-redhat").
+> **In the code:** [the check](tasks/install.yml#L83 "§doc docker.key"), [Debian and Ubuntu's pin](vars/Debian.yml#L35 "§doc docker.fingerprint-debian"), [Rocky and AlmaLinux's](vars/RedHat.yml#L34 "§doc docker.fingerprint-redhat").
 
 </details>
 
@@ -82,7 +82,7 @@ A few daemon settings close common escape routes for every container at once, wh
 >
 > The list is every `firewall_egress_allow` entry with `process: docker_user`, shared by all containers. (A project's `egress_ports` belong to its own account, never to this list: [projects](../projects/README.md#firewall).) **Mode A** (egress filtering off, or any entry with `port: "any"`) restricts nothing. **Mode B** allows only the listed `proto`/`port`/`dest` and logs the rest as `[UFW DOCKER EGRESS BLOCK]`, which the [logging](../logging/README.md) role reports. Destinations must be addresses, never host names: UFW loads these rules at boot, before DNS works, and a name would stop UFW from starting. Containers' own DNS lookups pass through the filter too, so list `udp` and `tcp` port 53 when they resolve external names. On an active monitoring server one more rule lets Prometheus, and only Prometheus, reach the exporters.
 >
-> **Configurable:** `egress_filtering_enabled`, `firewall_egress_allow`. **In the code:** [the allow-list](tasks/ufw_docker.yml#L88 "§doc docker.egress").
+> **Configurable:** `egress_filtering_enabled`, `firewall_egress_allow`. **In the code:** [the allow-list](tasks/ufw_docker.yml#L85 "§doc docker.egress").
 
 </details>
 
@@ -151,8 +151,8 @@ Docker's packages come from Docker's repository, which the distribution's update
 ## Where it lives in the code
 
 - **Settings you change:** `container_mode` (`quickstart.yml`); [the Docker settings](../../group_vars/all/advanced.yml#L103 "§doc docker.settings") (`advanced.yml`).
-- **Installation**: [overview](tasks/main.yml#L2 "§doc docker.install") · [Docker CE from a verified repository](tasks/install.yml#L2 "§doc docker.install-tasks") · [the key check](tasks/install.yml#L105 "§doc docker.key") · [daemon.json](tasks/main.yml#L39 "§doc docker.daemon-deploy") · [the docker group](tasks/main.yml#L125 "§doc docker.group"); [the daemon settings](templates/daemon.json.j2#L1 "§doc docker.daemon"); the pins: [Debian, Ubuntu](vars/Debian.yml#L35 "§doc docker.fingerprint-debian") · [Rocky, AlmaLinux](vars/RedHat.yml#L34 "§doc docker.fingerprint-redhat")
-- **The firewall**: [UFW owns DOCKER-USER](tasks/ufw_docker.yml#L2 "§doc docker.ufw") · [the allow-list](tasks/ufw_docker.yml#L88 "§doc docker.egress") · [the rules](templates/ufw-docker-after.rules.j2#L25 "§doc docker.after-rules")
+- **Installation**: [overview](tasks/main.yml#L2 "§doc docker.install") · [Docker CE from a verified repository](tasks/install.yml#L2 "§doc docker.install-tasks") · [the key check](tasks/install.yml#L83 "§doc docker.key") · [daemon.json](tasks/main.yml#L39 "§doc docker.daemon-deploy") · [the docker group](tasks/main.yml#L125 "§doc docker.group"); [the daemon settings](templates/daemon.json.j2#L1 "§doc docker.daemon"); the pins: [Debian, Ubuntu](vars/Debian.yml#L35 "§doc docker.fingerprint-debian") · [Rocky, AlmaLinux](vars/RedHat.yml#L34 "§doc docker.fingerprint-redhat")
+- **The firewall**: [UFW owns DOCKER-USER](tasks/ufw_docker.yml#L2 "§doc docker.ufw") · [the allow-list](tasks/ufw_docker.yml#L85 "§doc docker.egress") · [the rules](templates/ufw-docker-after.rules.j2#L25 "§doc docker.after-rules")
 - **Modes**: [Kubernetes nodes](tasks/mode_kubernetes.yml#L2 "§doc docker.k8s")
 
 ## Trade-offs

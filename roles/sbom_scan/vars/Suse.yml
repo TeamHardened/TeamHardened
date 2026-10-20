@@ -27,7 +27,3 @@
 sbom_scan_trivy_from_vendor_repo: false
 
 sbom_scan_trivy_package: trivy
-
-# Alias of the (non-working) Aqua zypper repository older versions of this
-# role added. Removed on existing hosts so zypper stops refreshing it.
-sbom_scan_trivy_legacy_zypper_repo: trivy

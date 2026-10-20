@@ -37,15 +37,12 @@
 #     5. everything else → RETURN to Docker's chains / UFW's FORWARD rules.
 #
 # WHY UFW AND NOT A PERSISTENCE PACKAGE (iptables-persistent etc.)
-#   Earlier versions wrote DOCKER-USER with the iptables module and saved
-#   it with iptables-persistent (Debian/Ubuntu), iptables-services (RHEL) or
-#   a custom restore unit (openSUSE). On Debian/Ubuntu the ufw package
-#   declares "Breaks: iptables-persistent", so installing it REMOVED UFW —
-#   the host firewall vanished whenever egress filtering was on; on RHEL
-#   ufw.service and iptables.service conflict. UFW already restores
-#   after.rules at boot on every distribution, so it is the one owner (the
-#   firewall role removes the old packages:
-#   roles/firewall/tasks/legacy_iptables_persistence.yml).
+#   Rules written with the iptables module need a second tool to survive a
+#   reboot, and each one fights UFW: on Debian/Ubuntu the ufw package
+#   declares "Breaks: iptables-persistent", so installing it REMOVES UFW; on
+#   RHEL ufw.service and iptables.service conflict, and stopping the latter
+#   flushes every table. UFW already restores after.rules at boot on every
+#   distribution, so it is the one owner.
 #
 # BOOT / RESTART ORDERING (verified on Docker 29 with UFW 0.36):
 #   - Boot: ufw.service starts before the network (Before=network-pre.target),
@@ -68,7 +65,7 @@
 # there is no after.rules to own DOCKER-USER, and containers would be
 # published straight to the internet.
 # (after.rules alone is not proof: it survives as a leftover conffile when
-# apt removed UFW, as iptables-persistent used to make it do.)
+# apt removes UFW.)
 - name: Check that UFW is installed (firewall role)
   ansible.builtin.stat:
     path: "{{ item }}"

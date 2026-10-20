@@ -430,44 +430,6 @@
         cmd: fail2ban-client set sshd unbanip {{ test_ip }}
       changed_when: true
 
-- name: Verify — PSAD removed (Debian/Ubuntu upgrade path)
-  hosts: all
-  become: true
-  tasks:
-    # prepare.yml installed psad the way earlier versions of the role did;
-    # the role must purge it (it is blind behind UFW's rate-limited logging).
-    - name: Check psad removal on the families that used to get it
-      when: ansible_facts.os_family == 'Debian'
-      block:
-        - name: Read package state of psad, UFW and iptables-persistent
-          ansible.builtin.command:
-            argv: [dpkg-query, -W, "-f=${Package} ${db:Status-Abbrev}\n", ufw, psad, iptables-persistent]
-          register: ufw_pkgs
-          changed_when: false
-          # rc 1 when a package is unknown to dpkg — the good case for psad
-          # (after purge) and iptables-persistent.
-          failed_when: ufw_pkgs.rc > 1
-
-        # iptables-persistent cannot coexist with UFW: installing it removes
-        # the firewall. Guard against it coming back.
-        - name: Assert psad is purged, UFW installed and iptables-persistent absent
-          ansible.builtin.assert:
-            that:
-              - ufw_pkgs.stdout_lines | select('match', 'ufw ii') | list | length == 1
-              - ufw_pkgs.stdout_lines | select('match', 'psad i') | list | length == 0
-              - ufw_pkgs.stdout_lines | select('match', 'iptables-persistent ii') | list | length == 0
-            fail_msg: "dpkg status: {{ ufw_pkgs.stdout_lines }}"
-
-        - name: Check no psad chains are left in the firewall
-          ansible.builtin.command: iptables -S
-          register: ipt_rules
-          changed_when: false
-
-        - name: Assert no PSAD_BLOCK chains remain
-          ansible.builtin.assert:
-            that: ipt_rules.stdout is not search('PSAD_BLOCK')
-            fail_msg: "{{ ipt_rules.stdout_lines | select('search', 'PSAD') | list }}"
-
 - name: Verify — package logrotate files the role replaces
   hosts: all
   become: true
@@ -544,17 +506,11 @@
 # Falco's configuration, checked by Falco itself: --dry-run loads the
 # configuration and the rules and stops before opening the driver, so no
 # probe is loaded (it needs no privilege: it passes with every capability
-# dropped). Then the restore of the package's falco.yaml, from the short
-# file older versions of the role wrote.
+# dropped).
 - name: Verify — Falco's configuration (falco role)
   hosts: all
   become: true
-  gather_facts: true
-  # For the second run of the role, as in converge.yml.
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
+  gather_facts: false
   tasks:
     - name: Check Falco accepts the package's configuration with this project's override
       ansible.builtin.command: falco -c /etc/falco/falco.yaml --dry-run
@@ -583,42 +539,3 @@
         that:
           - "falco_files.stdout_lines == ['1', 'priority: warning', 'log_syslog: false', 'StandardError=journal']"
         fail_msg: "{{ falco_files.stdout_lines }}"
-
-    - name: Write falco.yaml as older versions of the role did
-      ansible.builtin.copy:
-        dest: /etc/falco/falco.yaml
-        mode: "0640"
-        content: |
-          # Managed by Ansible — do not edit manually.
-          # Role: falco | Template: falco.yaml.j2
-          priority: warning
-
-    - name: Run the falco role again
-      ansible.builtin.include_role:
-        name: falco
-      vars:
-        server_hostname: "{{ inventory_hostname }}.molecule.test"
-        falco_service: molecule-falco-standin
-
-    - name: Check Falco accepts the restored configuration
-      ansible.builtin.command: falco -c /etc/falco/falco.yaml --dry-run
-      register: falco_restored
-      changed_when: false
-      failed_when: false
-
-    - name: Assert the package's falco.yaml was restored
-      ansible.builtin.assert:
-        that:
-          - falco_restored.rc == 0
-        fail_msg: "rc={{ falco_restored.rc }}: {{ falco_restored.stderr_lines[-15:] }}"
-
-    - name: Read the restored falco.yaml
-      ansible.builtin.command: "grep -c -e '^config_files:' -e 'Template: falco.yaml.j2' /etc/falco/falco.yaml"
-      register: falco_restored_file
-      changed_when: false
-      failed_when: false
-
-    - name: Assert it is the package's file again
-      ansible.builtin.assert:
-        that: falco_restored_file.stdout == '1'
-        fail_msg: "{{ falco_restored_file.stdout }} matching lines; expected only config_files:"

@@ -5,10 +5,8 @@
 #
 #   * refresh package caches and enable EPEL (playbook.yml and the firewall
 #     role do this on a real host)
-#   * Debian only: install cron and add the AIDE cron entry earlier versions
-#     of the role created, so converge exercises its removal. Rocky starts
-#     without cron, so the role is tested on a server without it (logwatch
-#     and rkhunter then pull cron in as a package dependency).
+#   * Rocky starts without cron, so the role is tested on a server without
+#     it (logwatch and rkhunter then pull cron in as a package dependency).
 # =============================================================================
 
 - name: Prepare — package caches, EPEL and the old cron entry
@@ -38,18 +36,3 @@
         name: cronie
         state: absent
       when: ansible_facts.os_family == 'RedHat'
-
-    - name: Install cron (Debian — upgrade path)
-      ansible.builtin.apt:
-        name: cron
-        state: present
-      when: ansible_facts.os_family == 'Debian'
-
-    - name: Add the AIDE cron entry earlier versions created (Debian — upgrade path)
-      ansible.builtin.cron:
-        name: "AIDE daily integrity check"
-        minute: "0"
-        hour: "3"
-        user: root
-        job: "/usr/local/sbin/aide-check.sh >> /var/log/aide/aide-check.log 2>&1"
-      when: ansible_facts.os_family == 'Debian'

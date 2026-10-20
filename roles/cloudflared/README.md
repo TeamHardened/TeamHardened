@@ -31,12 +31,12 @@ The **tunnel token** is the connector's only credential: whoever has it can run 
 | Threat | Mitigation in the code |
 |---|---|
 | The server's address and web ports exposed to scanners | the tunnel, with no inbound port; visitors pass the WAF first ([Routing](#routing)) |
-| A stolen tunnel token | [a root-only file](tasks/configure.yml#L44 "§doc cloudflared.token"), [handed to the service by systemd](templates/cloudflared.service.j2#L70 "§doc cloudflared.credential"), never in the unit or `ps` |
+| A stolen tunnel token | [a root-only file](tasks/configure.yml#L43 "§doc cloudflared.token"), [handed to the service by systemd](templates/cloudflared.service.j2#L70 "§doc cloudflared.credential"), never in the unit or `ps` |
 | A compromised connector taking over the host | [no root: a throwaway user in a sandbox](templates/cloudflared.service.j2#L54 "§doc cloudflared.sandbox"), [only a service's system calls](templates/cloudflared.service.j2#L175 "§doc cloudflared.syscalls") |
 | Visitors' real addresses lost behind the tunnel | BunkerWeb [trusts Cloudflare's header from this host only](../bunkerweb/templates/waf-compose.yml.j2#L130 "§doc bw.compose-cloudflare") |
 | The tunnel cut off by egress filtering | [port 7844 opened outbound](../firewall/tasks/egress.yml#L528 "§doc firewall.egress-cloudflared") |
 | A connector left running after it is turned off | [service, units and token removed](tasks/main.yml#L76 "§doc cloudflared.disable") |
-| An update that bypasses review | [cloudflared's own updater off](tasks/install.yml#L392 "§doc cloudflared.no-self-update"); [a checksum-verified binary on openSUSE](tasks/install.yml#L275 "§doc cloudflared.suse") |
+| An update that bypasses review | cloudflared's own updater never installed; [a checksum-verified binary on openSUSE](tasks/install.yml#L272 "§doc cloudflared.suse") |
 | A tampered package | [the signing key checked](tasks/install.yml#L105 "§doc cloudflared.key") against [a pinned fingerprint](vars/Debian.yml#L27 "§doc cloudflared.fingerprint") |
 
 ### Security measures in detail
@@ -46,9 +46,9 @@ The **tunnel token** is the connector's only credential: whoever has it can run 
 
 > **The token is in `/etc/cloudflared/token` (root, 0600) and nowhere else on the host.**
 >
-> Cloudflare's own `cloudflared service install <token>` puts the token on the unit's `ExecStart` line, where `systemctl show` and `ps` reveal it to every local user. This role writes its own unit instead: systemd, as root, reads the token file at each start and hands the service a private read-only copy (`LoadCredential=`), passed as `--token-file`. A token-bearing unit from an earlier version is overwritten, and the token is deleted when the connector is turned off.
+> Cloudflare's own `cloudflared service install <token>` puts the token on the unit's `ExecStart` line, where `systemctl show` and `ps` reveal it to every local user. This role writes its own unit instead: systemd, as root, reads the token file at each start and hands the service a private read-only copy (`LoadCredential=`), passed as `--token-file`. A token-bearing unit written that way by hand is overwritten, and the token is deleted when the connector is turned off.
 >
-> **In the code:** [the token file](tasks/configure.yml#L44 "§doc cloudflared.token"), [the credential](templates/cloudflared.service.j2#L70 "§doc cloudflared.credential").
+> **In the code:** [the token file](tasks/configure.yml#L43 "§doc cloudflared.token"), [the credential](templates/cloudflared.service.j2#L70 "§doc cloudflared.credential").
 
 </details>
 
@@ -103,9 +103,9 @@ The **tunnel token** is the connector's only credential: whoever has it can run 
 
 > **On Debian/Ubuntu and RHEL, Cloudflare's package follows the vendor package policy; on openSUSE, a binary verified against its release checksum; cloudflared's own updater is off.**
 >
-> Cloudflare publishes no zypper repository, so openSUSE gets the release binary, checked against the SHA256 list in its release notes (`auto`, newest release) or against checksums you committed (`pinned`, `cloudflared_suse_version`). `cloudflared-update.timer`, which would replace the binary behind the playbook's back, is never installed.
+> Cloudflare publishes no zypper repository, so openSUSE gets the release binary, checked against the SHA256 list in its release notes (`auto`, newest release) or against checksums you committed (`pinned`, `cloudflared_suse_version`). `cloudflared-update.timer`, which would replace the binary behind the playbook's back, is never installed: the role writes its own unit instead of running `cloudflared service install`.
 >
-> **Configurable:** `standalone_tools_update_policy`, `cloudflared_suse_version`, `cloudflared_suse_checksum_amd64`/`_arm64`. **In the code:** [openSUSE](tasks/install.yml#L275 "§doc cloudflared.suse"), [the updater off](tasks/install.yml#L392 "§doc cloudflared.no-self-update"), [the settings](../../group_vars/all/advanced.yml#L837 "§doc cloudflared.settings").
+> **Configurable:** `standalone_tools_update_policy`, `cloudflared_suse_version`, `cloudflared_suse_checksum_amd64`/`_arm64`. **In the code:** [openSUSE](tasks/install.yml#L272 "§doc cloudflared.suse"), [the settings](../../group_vars/all/advanced.yml#L837 "§doc cloudflared.settings").
 
 </details>
 
@@ -212,8 +212,8 @@ After a suspected leak or when someone with dashboard access leaves: regenerate 
 ## Where it lives in the code
 
 - **Settings you change:** [on or off](../../group_vars/all/features.yml#L733 "§doc cloudflared.enable-setting") (`features.yml`); [openSUSE pin, ICMP proxy](../../group_vars/all/advanced.yml#L837 "§doc cloudflared.settings") (`advanced.yml`); `vault_cloudflared_tunnel_token` (`vault/secrets.yml`).
-- **Installation:** [what the role sets up](tasks/main.yml#L2 "§doc cloudflared.overview") · [the key check](tasks/install.yml#L105 "§doc cloudflared.key") · [the pin](vars/Debian.yml#L27 "§doc cloudflared.fingerprint") · [openSUSE](tasks/install.yml#L275 "§doc cloudflared.suse") · [the updater off](tasks/install.yml#L392 "§doc cloudflared.no-self-update")
-- **The connector:** [the token file](tasks/configure.yml#L44 "§doc cloudflared.token") · [the status check](tasks/configure.yml#L124 "§doc cloudflared.status") · `templates/cloudflared.service.j2`: [account and sandbox](templates/cloudflared.service.j2#L54 "§doc cloudflared.sandbox") · [the credential](templates/cloudflared.service.j2#L70 "§doc cloudflared.credential") · [system calls](templates/cloudflared.service.j2#L175 "§doc cloudflared.syscalls") · [turning it off](tasks/main.yml#L76 "§doc cloudflared.disable")
+- **Installation:** [what the role sets up](tasks/main.yml#L2 "§doc cloudflared.overview") · [the key check](tasks/install.yml#L105 "§doc cloudflared.key") · [the pin](vars/Debian.yml#L27 "§doc cloudflared.fingerprint") · [openSUSE](tasks/install.yml#L272 "§doc cloudflared.suse")
+- **The connector:** [the token file](tasks/configure.yml#L43 "§doc cloudflared.token") · [the status check](tasks/configure.yml#L125 "§doc cloudflared.status") · `templates/cloudflared.service.j2`: [account and sandbox](templates/cloudflared.service.j2#L54 "§doc cloudflared.sandbox") · [the credential](templates/cloudflared.service.j2#L70 "§doc cloudflared.credential") · [system calls](templates/cloudflared.service.j2#L175 "§doc cloudflared.syscalls") · [turning it off](tasks/main.yml#L76 "§doc cloudflared.disable")
 - **Elsewhere:** [the egress rules](../firewall/tasks/egress.yml#L528 "§doc firewall.egress-cloudflared") · [BunkerWeb's real-address setting](../bunkerweb/templates/waf-compose.yml.j2#L130 "§doc bw.compose-cloudflare")
 - **Tests:** the [docker scenario](../../molecule/README.md#moleculedocker--the-root-docker-daemon-and-ufw-firewall--logging--docker-roles) reaches Cloudflare's tunnel endpoint through egress filtering. The connector itself is not tested: a tunnel needs a Cloudflare account.
 

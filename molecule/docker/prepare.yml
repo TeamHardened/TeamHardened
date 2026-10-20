@@ -1,19 +1,13 @@
 ---
 # =============================================================================
-# molecule/docker/prepare.yml — make the containers look like an existing host
+# molecule/docker/prepare.yml — packages and the test Compose file
 #
 #   * refresh package caches and load the netfilter modules UFW needs
 #   * write the test Compose file, which verify.yml starts by hand, as an
 #     admin of a container_mode: none host would
-#   * upgrade path — install what earlier versions of the docker role used to
-#     persist DOCKER-USER, so converge proves it is removed safely:
-#       Debian: iptables-persistent (its "Breaks" with ufw removed UFW)
-#       Rocky:  iptables-nft-services, enabled and ACTIVE — removing the
-#               package stops iptables.service, whose stop action flushes
-#               every table unless the firewall role neutralises it first
 # =============================================================================
 
-- name: Prepare — packages, test project, legacy persistence
+- name: Prepare — packages and the test project
   hosts: all
   become: true
   tasks:
@@ -74,44 +68,9 @@
               ports:
                 - "9100:81"
 
-    - name: Install iptables-persistent the way earlier versions did (Debian — upgrade path)
-      ansible.builtin.apt:
-        name: iptables-persistent
-        state: present
-      environment:
-        DEBIAN_FRONTEND: noninteractive
-      when: ansible_facts.os_family == 'Debian'
-
     # The base role installs it (vendor package holds use dnf versionlock).
     - name: Install the dnf versionlock plugin (Rocky)
       ansible.builtin.dnf:
         name: python3-dnf-plugin-versionlock
         state: present
-      when: ansible_facts.os_family == 'RedHat'
-
-    - name: Install iptables-nft-services the way earlier versions did (Rocky — upgrade path)
-      ansible.builtin.dnf:
-        name: iptables-nft-services
-        state: present
-      when: ansible_facts.os_family == 'RedHat'
-
-    # What the old role's `service iptables save` left behind: a snapshot of
-    # the live ruleset (here: empty, ACCEPT) that iptables.service restores.
-    - name: Write a saved iptables snapshot (Rocky — upgrade path)
-      ansible.builtin.copy:
-        dest: /etc/sysconfig/iptables
-        mode: "0600"
-        content: |
-          *filter
-          :INPUT ACCEPT [0:0]
-          :FORWARD ACCEPT [0:0]
-          :OUTPUT ACCEPT [0:0]
-          COMMIT
-      when: ansible_facts.os_family == 'RedHat'
-
-    - name: Enable and start iptables.service (Rocky — so its stop action would flush)
-      ansible.builtin.systemd:
-        name: iptables
-        state: started
-        enabled: true
       when: ansible_facts.os_family == 'RedHat'

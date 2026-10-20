@@ -272,7 +272,6 @@
       command: "/usr/local/sbin/kube-bench-scan.sh"
       log: /var/log/kube-bench.log
       on_calendar: "*-*-{{ '%02d' | format(kube_bench_scan_dom | int) }} {{ scan_time }}"
-      cron_name: "Monthly CIS Kubernetes Benchmark (kube-bench)"
       enabled: true
 
 - name: Configure logrotate for kube-bench logs

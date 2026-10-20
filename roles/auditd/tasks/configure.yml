@@ -237,24 +237,3 @@
       you read this message, confirm that was intentional and time-boxed,
       then re-enable it.
   when: not (auditd_immutable_enabled | default(true) | bool)
-
-# -----------------------------------------------------------------------------
-# audit.log is rotated by auditd only (max_log_file_action = ROTATE).
-# Earlier versions of the playbook ALSO rotated it with logrotate (a stanza in
-# /etc/logrotate.d/security, written by the logging role). Two rotators on one
-# file race each other and can skip or overwrite rotated files, so remove that
-# stanza on existing hosts. The logging role's template no longer contains it,
-# so this is a no-op once the logging role has run; it is here so that
-# `--tags auditd` alone also fixes an existing host.
-# -----------------------------------------------------------------------------
-- name: Remove the old logrotate stanza for audit.log (auditd rotates it itself)
-  ansible.builtin.replace:
-    path: /etc/logrotate.d/security
-    # The stanza the logging role used to write, plus its comment header.
-    regexp: '(?ms)^# -+\n# auditd kernel audit log\n.*?^/var/log/audit/audit\.log \{.*?^\}\n\n?'
-    replace: ""
-  failed_when: false # the file does not exist when the logging role never ran
-
-# Old logrotate archives (audit.log.N.gz) are left in place on purpose: they
-# are audit evidence. auditd ignores .gz files, so they are no longer
-# rotated — delete them by hand once they are older than you need to keep.

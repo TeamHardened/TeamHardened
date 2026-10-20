@@ -66,22 +66,10 @@
     state: present
   register: _base_apt_repo_sources
 
-# Before this playbook moved to deb822, the same repository was written to a
-# one-line /etc/apt/sources.list.d/<name>.list file. Leaving it in place would
-# define the repository twice, and apt warns ("Target Packages ... is
-# configured multiple times") on every update — or refuses to run when the
-# two entries disagree on Signed-By. Removing the old file is a no-op on new
-# hosts.
-- name: Remove legacy one-line .list entry for {{ base_apt_repo_name }}
-  ansible.builtin.file:
-    path: "/etc/apt/sources.list.d/{{ base_apt_repo_name }}.list"
-    state: absent
-  register: _base_apt_repo_legacy
-
 # deb822_repository does not refresh the package index (apt_repository did,
 # via update_cache). Without this, the package install that follows would not
 # find the vendor's packages on the first run.
 - name: Refresh apt package index after repository change for {{ base_apt_repo_name }}
   ansible.builtin.apt:
     update_cache: true
-  when: _base_apt_repo_sources is changed or _base_apt_repo_legacy is changed
+  when: _base_apt_repo_sources is changed

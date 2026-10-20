@@ -72,11 +72,3 @@
     state: started
     enabled: true
     daemon_reload: true
-
-# Earlier versions deployed the digest as a cron.daily script (from the
-# firewall role). It is replaced by the timer above; leaving it would send
-# every digest twice on hosts that do run cron.
-- name: Remove the old cron.daily egress digest
-  ansible.builtin.file:
-    path: /etc/cron.daily/ufw-egress-alert
-    state: absent

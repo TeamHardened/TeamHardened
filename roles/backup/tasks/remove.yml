@@ -4,10 +4,9 @@
 # Role: backup | Task: remove.yml
 # Stops and removes the backups when backup_enabled is false.
 #
-# WHY: the role used to be skipped entirely when disabled, so turning
-# backups off left the timers backing up and the repository password and
-# cloud credentials in /etc/restic: a key to every snapshot, on a host that
-# no longer needs it. Removed: the timers and services, the scripts, the
+# WHY: skipping the role when disabled would leave the timers backing up,
+# and the repository password and cloud credentials in /etc/restic: a key to
+# every snapshot, on a host that no longer needs it. Removed: the timers and services, the scripts, the
 # state directory and /etc/restic. Never touched: the repository and its
 # snapshots (wherever they are), and the restic package. The password is
 # still in your vault, so the snapshots can be restored from anywhere.

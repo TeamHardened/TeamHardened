@@ -17,46 +17,14 @@
 #   $ semanage port -l | grep '^http_port_t *tcp'
 #   http_port_t   tcp   80, 81, 443, 488, 8008, 8009, 8443, 9000
 #
-# Earlier versions of this role tried a syslogd_can_network_connect boolean
-# (it does not exist in either policy), relabelled port 443 as syslogd_port_t
-# (`semanage port -a` aborts with "already defined" because 443 belongs to
-# http_port_t, and re-typing it would take 443 away from web servers), and
-# compiled a custom module granting the very rule the base policy already
-# contains. All three were removed; the tasks below only clean up the
-# leftover module and warn about webhook URLs on ports SELinux will block.
+# So none is added: a syslogd_can_network_connect boolean exists in neither
+# policy, relabelling 443 as syslogd_port_t would take it from web servers
+# (`semanage port -a` refuses: it belongs to http_port_t), and a custom
+# module would grant a rule the base policy already contains. The task
+# below only warns about webhook URLs on ports SELinux will block.
 #
 # This file is included by main.yml for the SELinux families (RedHat, Suse).
 # =============================================================================
-
-# -----------------------------------------------------------------------------
-# Remove the redundant syslog-ng-http module left by older versions of this
-# role. It granted `allow syslogd_t http_port_t:tcp_socket name_connect` — a
-# duplicate of the base policy rule — so removing it changes no permission.
-# Leftover custom modules are worth removing because each one is policy an
-# auditor has to read and justify; fewer local modules = a smaller review.
-# -----------------------------------------------------------------------------
-
-- name: Check for the legacy syslog-ng-http SELinux module
-  ansible.builtin.command:
-    cmd: semodule -l
-  register: webhook_selinux_modules
-  changed_when: false
-  check_mode: false
-  # semodule is missing only on hosts without SELinux userspace at all, where
-  # there is nothing to clean up — never abort the play over a cleanup probe.
-  failed_when: false
-
-- name: Remove the legacy syslog-ng-http SELinux module
-  ansible.builtin.command:
-    cmd: semodule -r syslog-ng-http
-  when: "'syslog-ng-http' in webhook_selinux_modules.stdout_lines | map('split') | map('first') | list"
-  # semodule -r always rebuilds and reloads the policy — if it ran, it changed.
-  changed_when: true
-
-- name: Remove the legacy syslog-ng-http policy source file
-  ansible.builtin.file:
-    path: /usr/share/selinux/targeted/syslog-ng-http.te
-    state: absent
 
 # -----------------------------------------------------------------------------
 # Warn about webhook URLs on a non-standard port.

@@ -169,8 +169,8 @@
   when:
     - ansible_facts.os_family == 'Debian'
     - _sbom_scan_trivy_gpg_primary_fprs is not skipped
-  # Copying (rather than `creates:`) replaces a keyring left by an older,
-  # unverified run if it differs from the verified key.
+  # Copying (rather than `creates:`) replaces a keyring that differs from
+  # the verified key.
 
 # Writes /etc/apt/sources.list.d/trivy.sources (deb822), removes the
 # trivy.list written by older runs, and refreshes the apt index when the
@@ -228,31 +228,11 @@
   when: ansible_facts.os_family == 'RedHat'
   # Written with yum_repository rather than downloading Aqua's .repo file: a
   # downloaded .repo file is itself unverified and could point baseurl/gpgkey
-  # anywhere. Section and file name ("trivy") match the upstream .repo file,
-  # so this cleanly replaces one placed by an earlier version of this role.
-  # gpgcheck: true — dnf refuses packages not signed by the verified key.
+  # anywhere. gpgcheck: true — dnf refuses packages not signed by the verified key.
 
 # -----------------------------------------------------------------------------
 # openSUSE Leap
 # -----------------------------------------------------------------------------
-
-- name: Remove the Aqua Trivy zypper repository added by older versions of this role (openSUSE Leap)
-  community.general.zypper_repository:
-    name: "{{ sbom_scan_trivy_legacy_zypper_repo }}"
-    state: absent
-  when: ansible_facts.os_family == 'Suse'
-  # That repository never worked with zypper (unsigned metadata, package URLs
-  # zypper cannot resolve — see vars/Suse.yml). Removing it stops zypper from
-  # refreshing a third-party source that supplies nothing.
-
-- name: Unregister Trivy from vendor package updates (openSUSE Leap)
-  ansible.builtin.file:
-    path: "/etc/vendor-packages.d/{{ item }}sbom_scan.list"
-    state: absent
-  loop: ["", "auto/", "pinned-always/"]
-  when: ansible_facts.os_family == 'Suse'
-  # openSUSE's trivy package is patched by the base role's
-  # zypper-security-update timer like any other distro package.
 
 # §doc sbom.opensuse — openSUSE's own Trivy
 - name: Install trivy from the distribution (openSUSE Leap)
@@ -307,6 +287,5 @@
   # Pre-seed the CVE database on first install so the weekly scan does not
   # incur a multi-hundred-megabyte download during its scheduled window.
   # Trivy auto-refreshes the database (12-hour TTL) on subsequent scan runs.
-  # (`trivy db update`, used by earlier versions of this role, is not a Trivy
-  # command and failed on every fresh host.) No changed_when: with creates:
+  # No changed_when: with creates:
   # the task reports "changed" only when it actually downloads.

@@ -6,9 +6,8 @@
 # ROUTING IS NOT CONFIGURED HERE. A tunnel created in the Cloudflare Zero
 # Trust dashboard and run with its token is "remotely managed": cloudflared
 # downloads its public hostnames → local service mappings from Cloudflare and
-# ignores any `ingress:` section in a local /etc/cloudflared/config.yml .
-# (Earlier versions of this role wrote such a file, including BunkerWeb
-# routing; it never had any effect.) Public hostnames are added in the
+# ignores any `ingress:` section in a local /etc/cloudflared/config.yml , so
+# the role writes none. Public hostnames are added in the
 # dashboard — see roles/cloudflared/README.md ("Routing is configured in the
 # Cloudflare dashboard").
 # =============================================================================
@@ -17,7 +16,7 @@
 # Token file
 #
 # THREAT: `cloudflared service install <token>` (the vendor's documented
-# method, used by earlier versions of this role) writes the token onto the
+# method) writes the token onto the
 # ExecStart line of the systemd unit. systemd exposes unit definitions to
 # every local user, and the running process shows it in `ps` output and
 # /proc/<pid>/cmdline. Any local account, including a compromised container
@@ -61,10 +60,12 @@
 # -----------------------------------------------------------------------------
 # systemd unit
 #
-# Written by the role instead of `cloudflared service install`. It is the same
-# path the vendor command uses, so a unit left by an earlier version of this
-# role (with the token embedded in ExecStart) is overwritten and the token
-# disappears from it.
+# Written by the role instead of `cloudflared service install`, which would
+# also install cloudflared-update.timer: a daily `cloudflared update` that
+# replaces the openSUSE binary behind the playbook's back, bypassing
+# standalone_tools_update_policy: pinned and the checksum check (install.yml).
+# It is the same path the vendor command uses, so a unit written by hand that
+# way (with the token embedded in ExecStart) is overwritten.
 #
 # THREAT: the vendor unit runs cloudflared as root with no confinement. It is
 # the internet-facing process of this host; a vulnerability in it would hand

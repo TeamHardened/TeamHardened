@@ -29,8 +29,7 @@
     fail_msg: >-
       samhain_email_severity is "{{ samhain_email_severity }}". Samhain only
       understands the names debug, info, notice, warn, mark, err, crit,
-      alert (earlier versions of this playbook used numbers, which Samhain
-      silently rejected). Use "crit" for changed system files only, "err" to
+      alert (numbers are silently rejected). Use "crit" for changed system files only, "err" to
       include errors as well.
     quiet: true
 
@@ -147,8 +146,8 @@
   # checks below make a failure impossible to miss.
   failed_when: false
 
-# Earlier versions swallowed both failures above silently, leaving a host
-# that looked protected but was not. Re-check the end state and warn loudly.
+# Swallowed silently, either failure above would leave a host that looks
+# protected but is not. Re-check the end state and warn loudly.
 - name: Re-check that the Samhain baseline database exists
   ansible.builtin.stat:
     path: "{{ ids_samhain_db_path }}"
