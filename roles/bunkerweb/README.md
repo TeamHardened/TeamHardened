@@ -86,7 +86,7 @@ BunkerWeb keeps its settings and the admin UI's accounts in a database. The defa
 
 ### The admin UI
 
-Off by default. On ([settings](../../group_vars/all/advanced.yml#L1189 "§doc bw.ui-settings")), it needs a database server, listens on `127.0.0.1` (or on the Tailscale interface alone) and asks for the vault credentials; turn on 2FA in the UI. Reach it through an SSH tunnel:
+Off by default. On ([settings](../../group_vars/all/advanced.yml#L1189 "§doc bw.ui-settings")), it needs a database server, listens on `127.0.0.1` (or on the Tailscale interface alone) and asks for the vault credentials; turn on 2FA in the UI. It runs one worker process (`bunkerweb_ui_workers`), ~130 MB; the UI's own default, one per CPU, took ~820 MB on a 20-CPU host. Reach it through an SSH tunnel:
 
 ```bash
 ssh -L 7000:localhost:7000 admin@your-server.example.com   # then open http://localhost:7000
@@ -219,7 +219,7 @@ The WAF's data volumes hold certificates and (with SQLite) its settings: `bunker
 
 Every setting and implementation detail is explained where it is set.
 
-- **Settings you change:** [turning the WAF on, and Kubernetes sites](../../group_vars/all/features.yml#L515 "§doc bw.feature") (`features.yml`); [WAF tuning](../../group_vars/all/advanced.yml#L1115 "§doc bw.settings"), [the database](../../group_vars/all/advanced.yml#L1169 "§doc bw.database-settings"), [the admin UI](../../group_vars/all/advanced.yml#L1189 "§doc bw.ui-settings") and [Kubernetes options](../../group_vars/all/advanced.yml#L1199 "§doc bw.k8s-settings") (`advanced.yml`); [the secrets](../../vault/secrets.yml.example#L160 "§doc bw.vault") (`vault/secrets.yml`); sites in each project's `waf:` section (above).
+- **Settings you change:** [turning the WAF on, and Kubernetes sites](../../group_vars/all/features.yml#L515 "§doc bw.feature") (`features.yml`); [WAF tuning](../../group_vars/all/advanced.yml#L1115 "§doc bw.settings"), [the database](../../group_vars/all/advanced.yml#L1169 "§doc bw.database-settings"), [the admin UI](../../group_vars/all/advanced.yml#L1189 "§doc bw.ui-settings") and [Kubernetes options](../../group_vars/all/advanced.yml#L1204 "§doc bw.k8s-settings") (`advanced.yml`); [the secrets](../../vault/secrets.yml.example#L160 "§doc bw.vault") (`vault/secrets.yml`); sites in each project's `waf:` section (above).
 - **What becomes a BunkerWeb setting:** [the global settings, one per bunkerweb_* variable](vars/main.yml#L88 "§doc bw.global-settings"), with the reason for each.
 - **The Compose project** (Compose hosts), `templates/waf-compose.yml.j2`: [the WAF](templates/waf-compose.yml.j2#L44 "§doc bw.compose-waf") · [the scheduler](templates/waf-compose.yml.j2#L83 "§doc bw.compose-scheduler") · [sites](templates/waf-compose.yml.j2#L97 "§doc bw.compose-sites") · [global settings](templates/waf-compose.yml.j2#L120 "§doc bw.compose-settings") · [Cloudflare real addresses](templates/waf-compose.yml.j2#L130 "§doc bw.compose-cloudflare") · [MariaDB](templates/waf-compose.yml.j2#L162 "§doc bw.compose-mariadb") · [the UI](templates/waf-compose.yml.j2#L189 "§doc bw.compose-ui")
 - **The tasks:** [site checks](tasks/sites.yml#L37 "§doc bw.site-checks") · [database, UI and secret checks](tasks/validate.yml#L7 "§doc bw.validate") · [secrets per container](tasks/settings.yml#L83 "§doc bw.secrets") · [Compose hosts: the WAF project](../projects/tasks/waf.yml#L17 "§doc bw.project")
@@ -229,7 +229,7 @@ Every setting and implementation detail is explained where it is set.
 
 ## Trade-offs
 
-- **The WAF needs memory**: ~300 MB with SQLite, about 1.6–1.9 GB with the managed MariaDB and the admin UI, and on rootless Docker one more daemon (~140 MB) ([REQUIREMENTS.md](../../REQUIREMENTS.md#options-that-significantly-increase-requirements)).
+- **The WAF needs memory**: ~300 MB with SQLite, about 1.1 GB with the managed MariaDB and the admin UI, and on rootless Docker one more daemon (~140 MB) ([REQUIREMENTS.md](../../REQUIREMENTS.md#options-that-significantly-increase-requirements)).
 - **Kubernetes hostPorts bypass UFW.** A node running a BunkerWeb pod has 80/443 open whatever UFW says; choose those nodes with `bunkerweb_k8s_node_selector`.
 - **The bot challenge breaks non-browser clients.** APIs, webhooks and monitoring probes cannot run JavaScript: turn `USE_ANTIBOT` off for those sites in `waf.settings`.
 - **Country blocking is coarse.** CDN edges and corporate VPNs can appear to come from a blocked country.

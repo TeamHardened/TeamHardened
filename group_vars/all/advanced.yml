@@ -1194,6 +1194,11 @@ bunkerweb_database_ca_file: ""   # CA certificate on the control machine that si
 bunkerweb_ui_enabled: false
 bunkerweb_ui_port: 7000
 bunkerweb_ui_open_on_tailscale: true # Reachable at http://100.x.x.x:7000 on tailnet
+# Worker processes of the UI (Compose hosts), each with two threads. The
+# UI's own default is one per CPU minus one, ~40 MB each: ~820 MB on a
+# 20-CPU host for a page a few admins open now and then. Raise it only if
+# many people use the UI at once.
+bunkerweb_ui_workers: 1
 # (On Kubernetes the UI is a ClusterIP Service only: kubectl port-forward.)
 
 # §doc bw.k8s-settings — Kubernetes options

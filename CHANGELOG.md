@@ -4,6 +4,11 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-10-22
+
+- **BunkerWeb's admin UI runs one worker process** (`bunkerweb_ui_workers`, advanced.yml, on Compose hosts). Its own default, one per CPU minus one, took ~820 MB on a 20-CPU host; one worker takes ~130 MB. Raise it only if many people use the UI at once.
+- **REQUIREMENTS.md has measured figures**, and the root README links to it. The minimum RAM is now 2 GB (1 GB with `clamav_enabled: false`): the weekly ClamAV scan holds about 1 GB, so the 512 MB it gave before would have it killed. Check your servers against it, especially for the WAF with MariaDB, Suricata and rootless Docker.
+
 ## 2026-10-20
 
 - **The WAF runs on rootless Docker too.** With `container_runtime: docker`, `bunkerweb_enabled` now works as on Podman: BunkerWeb is the internal project `bunkerweb` under its own account, `ct-bunkerweb`, with its own rootless daemon (about 200–230 MB more). That daemon, and no other, maps the host's loopback to its gateway address, 10.0.2.2, which is how the WAF reaches each protected project's upstream on 127.0.0.1.

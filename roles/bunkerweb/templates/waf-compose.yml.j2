@@ -201,6 +201,10 @@ services:
       # Inside the WAF's network namespace; published on {{ ui_addr }}:{{ bunkerweb_ui_port }} above.
       UI_LISTEN_ADDR: "0.0.0.0"
       UI_LISTEN_PORT: "7000"
+      # Worker processes (bunkerweb_ui_workers, advanced.yml), two threads
+      # each. The UI defaults to one per CPU minus one, which on a large
+      # host is hundreds of MB for an admin page.
+      MAX_WORKERS: "{{ bunkerweb_ui_workers | int }}"
     volumes:
       # Session secret and 2FA encryption keys: kept across recreation, or
       # every update would sign everyone out and break 2FA.
