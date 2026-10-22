@@ -1,12 +1,16 @@
 # System Requirements
 
+How much CPU, memory and disk a server needs: the base, what each project adds on each engine, and the optional features that cost the most. The figures marked *measured* come from the Molecule test hosts (Debian 13 and Rocky Linux 10, 2026-10-22) as proportional set size (PSS), which splits memory that processes share between them, so the figures add up. The others are estimates.
+
 ## Target server — at a glance
 
 | | Minimum | Recommended |
 |---|---|---|
 | **CPU** | 2 cores | 4 cores |
-| **RAM** | 512 MB | 2 GB |
-| **Disk** | 8 GB | 20 GB |
+| **RAM** | 2 GB (1 GB with `clamav_enabled: false`) | 4 GB, plus what your projects need |
+| **Disk** | 10 GB | 20 GB, plus your projects' images and data |
+
+These cover the defaults: rootless Podman, the security tools that are on out of the box (AIDE, rkhunter, chkrootkit, Lynis, Logwatch, ClamAV, fail2ban, Samhain, auditd, syslog-ng, Postfix) and a handful of small projects. Add [what each project costs](#what-each-project-costs) and the [optional features](#options-that-significantly-increase-requirements) you turn on.
 
 **Operating system:** one of the releases listed under
 [Target server distributions](README.md#target-server-distributions) (Debian 13,
@@ -18,58 +22,72 @@ requires an x86-64-v3 CPU (roughly Intel Haswell / AMD Excavator or newer, with
 AVX2). Older hardware, and some VPS plans that expose a generic CPU model,
 cannot boot it; AlmaLinux 10 also publishes an x86-64-v2 build for those cases.
 
-The minimum covers a base hardened system with its container runtime (rootless
-Podman by default) and all default security tools enabled. The recommended
-figures leave headroom for container workloads running alongside scheduled
-security scans, and enough disk for
-1-year log retention as required by PCI-DSS 10.7, SOC 2, and ISO 27001 A.12.4.
-
 ---
 
 ## What drives resource usage
 
-**RAM** is dominated by ClamAV's signature database (~100 MB resident when
-`clamd` is running) and the container engine. Rootless Podman has no daemon,
-only a small helper process per running container. Rootless Docker
-(`container_runtime: docker`) runs one daemon per project, **about 200–230 MB
-each**, always: ten projects need 2–2.3 GB before their containers use any (the
-image-pull and build accounts' daemons run only while they work). A root Docker
-daemon (`container_mode: none`, Kubernetes nodes) takes ~60–120 MB. Everything
-else — auditd, fail2ban, syslog-ng, scanning tools — is collectively under
-50 MB. The 2 GB recommendation leaves comfortable room for application
-containers on top of system daemons.
+**RAM, steady:** the operating system and the always-on services (sshd, auditd, syslog-ng, Postfix, fail2ban ~20–25 MB *measured*, Samhain ~11 MB *measured* on Debian/Ubuntu) take a few hundred MB before any project runs.
 
-**Disk** is dominated by three factors: the OS and playbook packages (~4–5 GB
-total after provisioning), 1-year security log archives (~2–3 GB at default
-weekly rotation with 52 weeks retained), and container images and logs. Each
-project keeps its own image store in its account's home
-(`projects_accounts_home`), plus the rollback images it holds, and its containers
-log to the systemd journal, which journald caps; on a root Docker daemon, budget
-~300 MB per container for logs at `max-size: 50m, max-file: 5`. The 20 GB
-recommendation accommodates all three with room for a few container images.
+**RAM, peaks:** the scheduled jobs set the minimum, not the steady state. A job that runs out of memory is killed, and its scan simply does not happen.
 
-**CPU** is not a steady-state concern. The 2-core minimum exists because AIDE
-and ClamAV scans can saturate a single core during their scheduled weekly
-windows; with 2 cores, scans complete in the background without impacting
-running containers.
+| Job | When | Peak (*measured*) |
+|---|---|---|
+| ClamAV scan (`clamscan`) | weekly | **~1 GB**: it loads the whole signature database |
+| ClamAV signature update (`freshclam`) | several times a day | ~650 MB, for a few seconds while it test-loads the new signatures |
+| AIDE check | daily | ~90–140 MB on the test hosts; more on a host with many files |
+| rkhunter + chkrootkit | weekly | ~20 MB |
+| Package updates (unattended-upgrades, dnf-automatic, zypper) | daily | ~100–200 MB (estimate) |
+
+ClamAV is why the minimum is 2 GB: with `clamav_enabled: false` (advanced.yml), 1 GB is enough for the base.
+
+**Disk** is dominated by the OS and the playbook's packages (~4–5 GB after provisioning), a year of security logs (~2–3 GB at 52 weekly rotations, for PCI-DSS 10.7, SOC 2 and ISO 27001 A.12.4), ClamAV's signatures (a few hundred MB), and container images: see [disk per project](#disk-per-project).
+
+**CPU** is not a steady-state concern. The 2-core minimum exists because AIDE and ClamAV can saturate a core during their windows; with 2 cores they finish in the background without slowing the projects.
+
+---
+
+## What each project costs
+
+Every project runs as its own account with its own user manager, on the engine `container_runtime` picks. What the engine adds per project, on top of the project's own containers (*measured*):
+
+| | Rootless Podman (default) | Rootless Docker |
+|---|---|---|
+| **Engine, per project** | **~20–35 MB**: the account's user manager (~5 MB), pasta networking (~12–15 MB), and ~1–3 MB per container (conmon, port and DNS helpers) | **~110–145 MB** while several projects run (their daemons share program code); about **200–230 MB** for the first one, which shares nothing: dockerd, containerd, RootlessKit and pasta, plus a containerd shim of ~4–15 MB per container |
+| **Pull and builder accounts** | ~5 MB each, idle; the engine only while they pull or build | ~4 MB each, idle; their own daemon (~200 MB) only while they pull or build |
+| **The WAF** (`bunkerweb_enabled`) | its containers (below) | its containers plus one more daemon |
+| **Ten projects, engine only** | ~0.2–0.35 GB | ~1.1–1.5 GB |
+
+The containers themselves cost what they cost on any engine: a database is a database. Their output goes to the systemd journal, which journald caps.
+
+### Disk per project
+
+Accounts share no image layers. An image is stored once in the pull account's download cache and once in each project that runs it, plus the previous generation of every updated image (`projects_rollback_generations`, kept for rollback); a builder keeps its project's current builds. An update briefly needs room for one hand-over archive of the image's size. So ten projects that use the same 200 MB base image store it eleven times, about 2.2 GB, and up to twice that across an update. Named volumes (your data) live in each account's home under `projects_accounts_home`.
+
+A root Docker daemon (`container_mode: none`, Kubernetes nodes) takes ~60–120 MB (estimate) and keeps container logs in its own files: budget ~300 MB per container at `max-size: 50m, max-file: 5`.
 
 ---
 
 ## Options that significantly increase requirements
 
-| Option | Additional RAM | Additional Disk | Notes |
-|---|---|---|---|
-| `bunkerweb_enabled: true` | +150–350 MB | +600 MB | Runs three containers (rootless, as their own account): `bunkerweb` (NGINX + ModSecurity), `bw-scheduler` (cert renewal, config reload), and optionally `bw-ui`. Budget **1 GB RAM** if BunkerWeb is enabled alongside application containers. |
-| `cloudflared_enabled: true` | +30–50 MB | +100 MB | Statically-linked Go binary; very lightweight. No steady-state CPU overhead — the tunnel is an idle persistent connection. |
-| `gui_enabled: true` | +100–300 MB per active RDP session | +300 MB | Negligible when no session is connected; budget **4 GB RAM** if GUI is enabled. |
-| `k8s_storage_enabled: true` | +50 MB | actual data × 2 (Longhorn replica count) | Requires `container_mode: kubernetes`. Longhorn replicates volume data across nodes. |
-| `monitoring_enabled: true` | +15–30 MB (node_exporter) | negligible | Every host. The S.M.A.R.T. timer runs briefly once an hour. |
-| monitoring server (`[monitoring_server]` host) | +0.7–1.5 GB (Prometheus, Alertmanager, Grafana; container limits 1 GB / 128 MB / 512 MB) | images ~1.5 GB + metrics: ~5–10 MB per host per day at the 30 s default (10 hosts × 30 days ≈ 2–3 GB, capped by `monitoring_prometheus_retention_size`) | See [roles/monitoring_server/README.md](roles/monitoring_server/README.md#retention-and-disk-sizing). |
-| `backup_enabled: true` | +30–50 MB (during backup window only) | 30–50% of source data size if using a local repository | CPU-intensive during the scheduled backup window; no steady-state overhead. |
-| `container_mode: kubernetes` | +50–100 MB per node (kubelet, kube-proxy) | negligible | Requires 3+ nodes for a fault-tolerant control-plane quorum. |
+Memory marked *measured* was measured as above; the disk figures are estimates.
 
-The monitoring server can be any host in the `[monitoring_server]` group, also one that runs other
-services; add its row above to that host's budget.
+| Option | Additional RAM | Additional disk | Notes |
+|---|---|---|---|
+| `bunkerweb_enabled: true` (SQLite) | **~280–310 MB** *measured*: BunkerWeb ~150–220 MB, its scheduler ~90–140 MB | ~1–2 GB of images, stored twice (pull account and WAF account) | On rootless Docker, add one daemon (~140 MB). |
+| `bunkerweb_database: mariadb` | **+~550–680 MB** *measured* | +~0.5 GB of images, the database | MariaDB with its default buffer sizes. |
+| `bunkerweb_ui_enabled: true` | **+~820 MB** *measured* on a 20-CPU test host | +~0.3 GB of images | The UI starts several worker processes; a smaller server may need less. |
+| `suricata_enabled: true` | **~500–540 MB** *measured*, with one worker thread | ~100 MB of rules | Mostly the loaded ET Open rule set, so it holds on small servers too. More threads (`suricata_af_packet_threads`) for busy links cost more. |
+| `crowdsec_enabled: true` | **~190 MB** *measured*: the agent ~170 MB, its firewall bouncer ~20 MB | ~100 MB | |
+| `falco_enabled: true` | **~220 MB** *measured*: Falco ~140 MB, its rules follower falcoctl ~80 MB | ~100 MB | |
+| `sbom_scan_enabled: true` | weekly: ~50 MB *measured* that cannot be reclaimed, plus 0.5–1.8 GB of cache for Trivy's database while it scans (the most on the first run, which downloads it) | ~1 GB (Trivy's database) | The cache is given back as soon as other processes need memory. |
+| `backup_enabled: true` | ~70 MB *measured* on a small host, during the backup window only; restic keeps its index in memory, so it grows with the amount of data | 30–50% of the source data with a local repository | CPU-intensive during the window; no steady-state overhead. |
+| `wazuh_agent_enabled: true` | ~35–60 MB (estimate) | ~200 MB | |
+| `cloudflared_enabled: true` | ~30–50 MB (estimate) | ~100 MB | An idle persistent connection; no steady CPU. |
+| `gui_enabled: true` | ~100–300 MB per active RDP session (estimate) | ~300 MB–1 GB | Negligible while no session is connected; budget **4 GB RAM** with a desktop. |
+| `monitoring_enabled: true` | ~15–30 MB per host (node_exporter, estimate) | negligible | The S.M.A.R.T. timer runs briefly once an hour. |
+| monitoring server (`[monitoring_server]` host) | ~0.7–1.5 GB (Prometheus, Alertmanager, Grafana; container limits 1 GB / 128 MB / 512 MB) | images ~1.5 GB, plus ~5–10 MB of metrics per host per day at the 30 s default (10 hosts × 30 days ≈ 2–3 GB, capped by `monitoring_prometheus_retention_size`) | See [roles/monitoring_server/README.md](roles/monitoring_server/README.md#retention-and-disk-sizing). Any host in the group, also one that runs projects: add this row to its budget. |
+| `k8s_storage_enabled: true` | ~50 MB (estimate) | your data × the Longhorn replica count | Requires `container_mode: kubernetes`. |
+| `container_mode: kubernetes` | ~50–100 MB per node for kubelet and kube-proxy (estimate) | negligible | Three or more nodes for a fault-tolerant control plane. |
 
 ---
 

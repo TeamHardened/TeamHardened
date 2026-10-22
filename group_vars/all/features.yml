@@ -16,10 +16,11 @@
 # account, so a container escape lands in an account that owns only its
 # project.
 #
-#   podman — rootless Podman (default). No daemon: a few MB per container.
+#   podman — rootless Podman (default). No daemon: ~20-35 MB per project.
 #   docker — rootless Docker: one dockerd per project account, run by that
 #            account. For Compose files or tooling that need Docker's own
-#            engine. Costs about 200-230 MB of RAM per project, always.
+#            engine. Costs about 110-230 MB of RAM per project, always
+#            (REQUIREMENTS.md, "What each project costs").
 #
 # Either way, Compose files need small changes for rootless operation
 # (ports below 1024, no host networking or privileged containers): see

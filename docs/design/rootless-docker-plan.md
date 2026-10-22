@@ -59,7 +59,7 @@ Egress was measured on Rocky only; the mechanism (the account's own network help
 
 ## 4. The cost
 
-**About 200–230 MB of RAM per project**, always (the daemon must run while its containers do), against a few MB per container for Podman. Ten projects: 2–2.3 GB. The pull and builder accounts need a daemon only while they work, so `podman-project` can start and stop theirs.
+**About 200–230 MB of RAM per project**, always (measured as RSS for one daemon; with several running they share program code, and their PSS is ~110–145 MB each: REQUIREMENTS.md) (the daemon must run while its containers do), against a few MB per container for Podman. Ten projects: 2–2.3 GB. The pull and builder accounts need a daemon only while they work, so `podman-project` can start and stop theirs.
 
 ## 5. Decisions needed
 

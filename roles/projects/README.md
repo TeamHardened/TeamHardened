@@ -20,7 +20,7 @@ A container is a process with a private view of the system. The question is what
 
 Both engines run the same `projects` the same way: the same accounts, ID ranges, image checks, firewall rules, updates and project-admin rights. They differ in one place. **Podman** has no daemon: each container is a child of the account's own systemd user manager. **Docker** always needs a daemon, so each project account runs its **own** `dockerd`, as that account, inside its user namespace. That daemon can only do what the account can, and it serves that one project.
 
-The price of Docker's daemons is memory: **about 200–230 MB per project**, always, against a few MB per container for Podman. Ten projects need 2–2.3 GB before their containers use anything. Choose Docker when an image or tool needs Docker's own behaviour; otherwise Podman is lighter.
+The price of Docker's daemons is memory: **about 110–145 MB per project** while several run (they share program code), 200–230 MB for a lone one, always, against ~20–35 MB per project for Podman ([REQUIREMENTS.md](../../REQUIREMENTS.md#what-each-project-costs)). Ten projects need about 1.1–1.5 GB on Docker before their containers use anything, against 0.2–0.35 GB on Podman. Choose Docker when an image or tool needs Docker's own behaviour; otherwise Podman is lighter.
 
 ### User namespaces
 
@@ -214,7 +214,7 @@ A fresh host with the other engine, with the data restored there, works the same
 
 ## Where it lives in the code
 
-- **Settings you change:** [`projects`, the same on every runtime](../../group_vars/all/features.yml#L44 "§doc projects.projects-setting") and [`container_runtime`](../../group_vars/all/features.yml#L11 "§doc projects.engine-setting") (`features.yml`); [the project settings](../../group_vars/all/advanced.yml#L135 "§doc projects.settings") (`advanced.yml`).
+- **Settings you change:** [`projects`, the same on every runtime](../../group_vars/all/features.yml#L45 "§doc projects.projects-setting") and [`container_runtime`](../../group_vars/all/features.yml#L11 "§doc projects.engine-setting") (`features.yml`); [the project settings](../../group_vars/all/advanced.yml#L135 "§doc projects.settings") (`advanced.yml`).
 - **The tasks:** [settings checked](tasks/validate.yml#L2 "§doc projects.validate") · [Compose files checked](tasks/inspect.yml#L2 "§doc projects.inspect") · [the accounts](tasks/accounts.yml#L2 "§doc projects.accounts") · [ID ranges](tasks/accounts.yml#L131 "§doc projects.subids") · [private homes](tasks/accounts.yml#L65 "§doc projects.homes") · [short names](tasks/install.yml#L164 "§doc projects.short-names") · [Docker CE, and no root daemon](tasks/install.yml#L11 "§doc projects.docker-engine") · [each account's dockerd](tasks/dockerd.yml#L2 "§doc projects.dockerd") · [firewall data](tasks/firewall.yml#L2 "§doc projects.firewall") · [the update timer](tasks/services.yml#L27 "§doc projects.update-timer") · [removing a project](tasks/remove.yml#L2 "§doc projects.remove")
 - **projectctl** (`files/projectctl.py`): [overview](files/projectctl.py#L5 "§doc projects.helper") · [the override](files/projectctl.py#L327 "§doc projects.override") · [image supply](files/projectctl.py#L360 "§doc projects.image-supply") · [the ID check](files/projectctl.py#L373 "§doc projects.hand-over") · [what cleanup keeps](files/projectctl.py#L723 "§doc projects.cleanup") · [updates and rollback](files/projectctl.py#L764 "§doc projects.update"); [the log helper](files/project-logs.py#L5 "§doc projects.logs"); [host-wide Podman settings](templates/containers-hardening.conf.j2#L3 "§doc projects.containers-conf"); [a rootless dockerd's unit](templates/dockerd-user.service.j2#L8 "§doc projects.dockerd-unit")
 - **Elsewhere:** [the firewall rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules") (firewall role), [project-admins' sudo](../users/templates/sudoers_admins.j2#L90 "§doc users.sudo-projects") (users role), [the projects' audit rules](../auditd/templates/audit.rules.j2#L531 "§doc auditd.rules-projects") (auditd role).
@@ -231,7 +231,7 @@ On Leap the role restores the CPU and memory controls SUSE withholds from user m
 ## Trade-offs
 
 - **On Podman, clients' addresses are hidden behind Compose networks**: a container sees Podman's gateway unless it uses `pasta` networking.
-- **Docker costs about 200–230 MB of memory per project**, for its daemon; Podman a few MB per container.
+- **Docker costs about 110–230 MB of memory per project**, for its daemon; Podman ~20–35 MB.
 - **`no-new-privileges` breaks images that need setuid tools** (ping, sudo, mount); `containers_no_new_privileges_enabled: false` turns it off for every project.
 - **Updates use `projectctl`, not Podman's own auto-update**, whose rollback on Podman 5.4 (Debian 13, Leap 16) leaves a failed service down.
 - **The monitoring server keeps a root Docker daemon** for its own stack ([monitoring_server](../monitoring_server/README.md)); its projects, if any, still run rootless.

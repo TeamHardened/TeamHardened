@@ -149,7 +149,7 @@ The exporter runs on the host itself, the same with Podman, Docker or Kubernetes
 ### Enabling
 
 1. Put a host in the `[monitoring_server]` inventory group (it runs the [monitoring_server](../monitoring_server/README.md) role).
-2. Set `monitoring_enabled: true` ([features.yml](../../group_vars/all/features.yml#L529 "§doc mon.enable-setting")).
+2. Set `monitoring_enabled: true` ([features.yml](../../group_vars/all/features.yml#L530 "§doc mon.enable-setting")).
 3. Without a VPN, add `vault_monitoring_scrape_password` (16+ characters, `openssl rand -base64 32`) to `vault/secrets.yml`.
 4. Run the full playbook against all hosts: each exporter records its scrape target on the controller for the monitoring server.
 
@@ -159,7 +159,7 @@ The default collectors, plus `systemd` (a "failed unit" alert for any failed ser
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off](../../group_vars/all/features.yml#L529 "§doc mon.enable-setting") (`features.yml`); [port, scrape user, S.M.A.R.T., exclusions, alert thresholds](../../group_vars/all/advanced.yml#L1225 "§doc mexp.settings") (`advanced.yml`); `vault_monitoring_scrape_password` (`vault/secrets.yml`); `monitoring_scrape_address` (`host_vars`, optional).
+- **Settings you change:** [on or off](../../group_vars/all/features.yml#L530 "§doc mon.enable-setting") (`features.yml`); [port, scrape user, S.M.A.R.T., exclusions, alert thresholds](../../group_vars/all/advanced.yml#L1225 "§doc mexp.settings") (`advanced.yml`); `vault_monitoring_scrape_password` (`vault/secrets.yml`); `monitoring_scrape_address` (`host_vars`, optional).
 - **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc mexp.overview") · [the transport](tasks/transport.yml#L22 "§doc mexp.transport") · [the CA](tasks/tls.yml#L44 "§doc mexp.ca") · [host certificates](tasks/tls.yml#L105 "§doc mexp.host-cert") · [the unit](tasks/install.yml#L110 "§doc mexp.unit") · [the textfile directory](tasks/install.yml#L51 "§doc mexp.textfile") · [S.M.A.R.T.](tasks/smart.yml#L18 "§doc mexp.smart") · [the firewall](tasks/firewall.yml#L22 "§doc mexp.firewall") · [the scrape target](tasks/firewall.yml#L68 "§doc mexp.targets") · [turning it off](tasks/remove.yml#L22 "§doc mexp.disable")
 - **Templates:** [the sandbox](templates/node_exporter.service.j2#L96 "§doc mexp.sandbox") · [the IP filter](templates/node_exporter.service.j2#L152 "§doc mexp.ipfilter") · [TLS and the password](templates/web-config.yml.j2#L10 "§doc mexp.web-config")
 - **Tests:** the [monitoring_exporter scenario](../../molecule/README.md#moleculemonitoring_exporter--node_exporter-on-managed-hosts) checks the sandbox, 401 without or with a wrong password, the IP filter and removal; the monitoring_server scenario scrapes a real exporter in TLS mode. A real WireGuard or Tailscale tunnel and real S.M.A.R.T. disks are not covered.

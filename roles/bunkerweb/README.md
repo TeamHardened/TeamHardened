@@ -108,7 +108,7 @@ The projects role [runs the WAF as an internal project](../projects/tasks/waf.ym
 
 The role installs BunkerWeb from its official [Helm chart 🡽](https://github.com/bunkerity/bunkerweb-helm) into an existing cluster, from [the first host of the `[kube_control_plane]` group](tasks/k8s_install.yml#L121 "§doc bw.k8s-kubeconfig"). The playbook does not create the cluster.
 
-**No Ingress controller.** The chart's controller reads Secrets in every namespace and cannot run with less, so a compromised controller could read every Secret in the cluster. Sites therefore come from the `projects` entries with a `kubernetes:` section ([features.yml](../../group_vars/all/features.yml#L44 "§doc projects.projects-setting")), the same `waf:` a Compose host serves, each naming the Service it protects ([the sites](tasks/k8s_install.yml#L9 "§doc bw.k8s-sites")).
+**No Ingress controller.** The chart's controller reads Secrets in every namespace and cannot run with less, so a compromised controller could read every Secret in the cluster. Sites therefore come from the `projects` entries with a `kubernetes:` section ([features.yml](../../group_vars/all/features.yml#L45 "§doc projects.projects-setting")), the same `waf:` a Compose host serves, each naming the Service it protects ([the sites](tasks/k8s_install.yml#L9 "§doc bw.k8s-sites")).
 
 **How it runs:** a StatefulSet of BunkerWeb pods, at most one per node, each on its node's ports 80/443 ([hostPort](templates/k8s-kustomization.yaml.j2#L11 "§doc bw.k8s-hostports")); point the sites' DNS at those nodes. The scheduler configures each pod by its stable name and keeps the settings in the database (MariaDB or external; SQLite is refused, because the chart gives the scheduler no persistent volume). Redis shares bans and counters between the pods. The admin UI is a ClusterIP Service only, reached with `kubectl port-forward` and an SSH tunnel.
 
@@ -219,7 +219,7 @@ The WAF's data volumes hold certificates and (with SQLite) its settings: `bunker
 
 Every setting and implementation detail is explained where it is set.
 
-- **Settings you change:** [turning the WAF on, and Kubernetes sites](../../group_vars/all/features.yml#L514 "§doc bw.feature") (`features.yml`); [WAF tuning](../../group_vars/all/advanced.yml#L1115 "§doc bw.settings"), [the database](../../group_vars/all/advanced.yml#L1169 "§doc bw.database-settings"), [the admin UI](../../group_vars/all/advanced.yml#L1189 "§doc bw.ui-settings") and [Kubernetes options](../../group_vars/all/advanced.yml#L1199 "§doc bw.k8s-settings") (`advanced.yml`); [the secrets](../../vault/secrets.yml.example#L160 "§doc bw.vault") (`vault/secrets.yml`); sites in each project's `waf:` section (above).
+- **Settings you change:** [turning the WAF on, and Kubernetes sites](../../group_vars/all/features.yml#L515 "§doc bw.feature") (`features.yml`); [WAF tuning](../../group_vars/all/advanced.yml#L1115 "§doc bw.settings"), [the database](../../group_vars/all/advanced.yml#L1169 "§doc bw.database-settings"), [the admin UI](../../group_vars/all/advanced.yml#L1189 "§doc bw.ui-settings") and [Kubernetes options](../../group_vars/all/advanced.yml#L1199 "§doc bw.k8s-settings") (`advanced.yml`); [the secrets](../../vault/secrets.yml.example#L160 "§doc bw.vault") (`vault/secrets.yml`); sites in each project's `waf:` section (above).
 - **What becomes a BunkerWeb setting:** [the global settings, one per bunkerweb_* variable](vars/main.yml#L88 "§doc bw.global-settings"), with the reason for each.
 - **The Compose project** (Compose hosts), `templates/waf-compose.yml.j2`: [the WAF](templates/waf-compose.yml.j2#L44 "§doc bw.compose-waf") · [the scheduler](templates/waf-compose.yml.j2#L83 "§doc bw.compose-scheduler") · [sites](templates/waf-compose.yml.j2#L97 "§doc bw.compose-sites") · [global settings](templates/waf-compose.yml.j2#L120 "§doc bw.compose-settings") · [Cloudflare real addresses](templates/waf-compose.yml.j2#L130 "§doc bw.compose-cloudflare") · [MariaDB](templates/waf-compose.yml.j2#L162 "§doc bw.compose-mariadb") · [the UI](templates/waf-compose.yml.j2#L189 "§doc bw.compose-ui")
 - **The tasks:** [site checks](tasks/sites.yml#L37 "§doc bw.site-checks") · [database, UI and secret checks](tasks/validate.yml#L7 "§doc bw.validate") · [secrets per container](tasks/settings.yml#L83 "§doc bw.secrets") · [Compose hosts: the WAF project](../projects/tasks/waf.yml#L17 "§doc bw.project")
@@ -229,7 +229,7 @@ Every setting and implementation detail is explained where it is set.
 
 ## Trade-offs
 
-- **On rootless Docker the WAF costs one more daemon** (about 200–230 MB), as every project there does.
+- **The WAF needs memory**: ~300 MB with SQLite, about 1.6–1.9 GB with the managed MariaDB and the admin UI, and on rootless Docker one more daemon (~140 MB) ([REQUIREMENTS.md](../../REQUIREMENTS.md#options-that-significantly-increase-requirements)).
 - **Kubernetes hostPorts bypass UFW.** A node running a BunkerWeb pod has 80/443 open whatever UFW says; choose those nodes with `bunkerweb_k8s_node_selector`.
 - **The bot challenge breaks non-browser clients.** APIs, webhooks and monitoring probes cannot run JavaScript: turn `USE_ANTIBOT` off for those sites in `waf.settings`.
 - **Country blocking is coarse.** CDN edges and corporate VPNs can appear to come from a blocked country.

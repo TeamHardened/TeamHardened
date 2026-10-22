@@ -54,6 +54,8 @@ The playbook refuses to run on any other release (including older releases of th
 
 **Ubuntu** is the easiest starting point — it has the largest community, and the most third-party documentation.
 
+**How big a server?** With the defaults, at least 2 cores, 2 GB of RAM and 10 GB of disk; 4 GB of RAM and 20 GB of disk leave room for a few projects. [REQUIREMENTS.md](REQUIREMENTS.md) has the details: what the scheduled scans need at their peak, what each project costs on rootless Podman (~20–35 MB) and on rootless Docker (~110–230 MB, for its own daemon), and the optional features that cost the most (the WAF, Suricata, CrowdSec, Falco, the monitoring server). It also lists what the machine you run Ansible from needs.
+
 ## Quick start
 
 <details>
@@ -185,7 +187,7 @@ Companion service guides (Docker Compose stacks for management services referenc
 > | **Projects** (`projects[]`) | entries with a `repo`: the Compose file, run as `project-<name>` with auto-update and health-check rollback | the same entries, files and services | entries with a `kubernetes:` section: a Service your cluster runs, served by the WAF, its CVE findings sent to its project-admins; cluster bootstrap (kubeadm, k3s, RKE2) is separate |
 > | **Isolation** | [one unprivileged account per project](roles/projects/README.md#separate-accounts), its own UID range and outbound rules; images pulled and verified by a separate account | the same accounts, ranges, rules and images, each account with [its own daemon](roles/projects/README.md#docker-engine) | containerd on each node; pods isolated by the cluster's policies |
 > | **Published ports** | ordinary sockets: open only when listed in `public_ports` or `peer_ports` | the same | hostPorts and NodePorts bypass the host firewall |
-> | **Memory** | a few MB per container | about 200–230 MB per project, for its daemon | the cluster's own components on each node |
+> | **Memory**, engine per project | ~20–35 MB | ~110–230 MB, for its daemon ([REQUIREMENTS.md](REQUIREMENTS.md#what-each-project-costs)) | the cluster's own components on each node |
 > | **WAF** | its own account | its own account and daemon | in the cluster |
 > | **Best for** | one server, or a few | images or tools that need Docker itself | many nodes, or workloads that need the cluster's scheduling |
 >
