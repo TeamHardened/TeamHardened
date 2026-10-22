@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-22
 
+- **Desktops and admin UIs are discouraged, and remote access to them is a separate choice.** `gui_enabled` now installs the desktop with a login screen on the machine's own monitor (`gui_local_login`, replacing `gui_display_manager`) and no remote access: `gui_remote_access` defaults to `none` (was `xrdp`). Set it to `xrdp` or `x11` to reach the desktop from elsewhere; setting it back to `none` removes xrdp (or GNOME's remote login) with its key, credentials and firewall rule, and keeps the desktop. BunkerWeb's UI listens on `127.0.0.1` only; `bunkerweb_ui_remote_access` (off, replacing `bunkerweb_ui_open_on_tailscale`, which was on) opens it to the tailnet, and its firewall rule now goes when the setting does. Both warn on every run while on.
 - **BunkerWeb's admin UI runs one worker process** (`bunkerweb_ui_workers`, advanced.yml, on Compose hosts). Its own default, one per CPU minus one, took ~820 MB on a 20-CPU host; one worker takes ~130 MB. Raise it only if many people use the UI at once.
 - **REQUIREMENTS.md has measured figures**, and the root README links to it. The minimum RAM is now 2 GB (1 GB with `clamav_enabled: false`): the weekly ClamAV scan holds about 1 GB, so the 512 MB it gave before would have it killed. Check your servers against it, especially for the WAF with MariaDB, Suricata and rootless Docker.
 

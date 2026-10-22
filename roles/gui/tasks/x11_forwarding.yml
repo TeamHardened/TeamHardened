@@ -6,16 +6,10 @@
 # the gui-role-specific concerns: confirming xauth is installed and informing
 # the operator how to connect.
 
-# The ssh role runs before the gui role and rendered sshd_config with
-# gui_x11_forwarding: true. We reload sshd here to pick up that config.
-# (On a first run, the ssh role already reloaded sshd — this is belt-and-
-# suspenders for subsequent gui-only runs with --tags gui.)
+# The ssh role, which runs before this one, renders and reloads sshd_config
+# with gui_x11_forwarding (run it too after changing that setting:
+# --tags ssh,gui).
 # §doc gui.x11 — SSH X11 forwarding
-- name: Reload sshd to apply X11Forwarding configuration
-  ansible.builtin.service:
-    name: sshd
-    state: reloaded
-
 # Confirm that xauth is present (installed in packages.yml). An xauth binary
 # missing means X11 forwarding requests will fail silently — the session
 # connects but no windows can open.
@@ -30,7 +24,7 @@
   ansible.builtin.debug:
     msg:
       - "X11 forwarding is active. Connect with:"
-      - "  ssh -X {{ admin_users[0].name }}@{{ server_hostname }} startxfce4"
+      - "  ssh -X <you>@{{ server_hostname }} startxfce4"
       - ""
       - "Use -X (untrusted) not -Y (trusted)."
       - "-X restricts what the server can do with your local display."

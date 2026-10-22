@@ -24,7 +24,9 @@ syslog_remote_host: ""
 gui_remote_access: xrdp # selects RDP via gnome-remote-desktop on EL10
 gui_rdp_port: 3389
 gui_x11_forwarding: false
-gui_display_manager: false
+# Remote-only hosts: no login screen on a (non-existent) monitor; LightDM
+# cannot start in a test container anyway.
+gui_local_login: false
 # Open the port so the UFW rule (rate-limited, source-restricted) is tested.
 gui_open_remote_port: true
 gui_rdp_allowed_sources: ["10.0.0.0/8"]

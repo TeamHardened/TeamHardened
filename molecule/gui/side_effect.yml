@@ -1,11 +1,75 @@
 ---
 # =============================================================================
-# molecule/gui/side_effect.yml — exercise and check the removal path
+# molecule/gui/side_effect.yml — turning remote access off, then the desktop
 #
-# Re-runs the gui role with gui_enabled: false (what an operator does to turn
-# the desktop off) and asserts that the RDP listener, secrets, packages, UFW
-# rule, PAM change and default target are all gone or restored.
+# 1. Remote access off with the desktop kept: Rocky to gui_remote_access:
+#    none (GDM is its local login), Debian to x11 (LightDM cannot start in a
+#    test container, so xrdp is swapped for X11 forwarding instead). The RDP
+#    service, its secrets and its firewall rule must go, the desktop stay.
+# 2. gui_enabled: false (what an operator does to turn the desktop off): the
+#    RDP listener, secrets, packages, UFW rule, PAM change and default target
+#    are all gone or restored.
 # =============================================================================
+
+- name: Side effect — turn remote access off, keep the desktop
+  hosts: all
+  become: true
+  vars_files:
+    - vars.yml
+  roles:
+    # As role parameters: a play's vars_files (vars.yml) outrank its vars.
+    - role: gui
+      vars:
+        gui_enabled: true
+        gui_open_remote_port: false
+        gui_remote_access: "{{ 'none' if inventory_hostname == 'gui-rockylinux10' else 'x11' }}"
+        gui_local_login: "{{ inventory_hostname == 'gui-rockylinux10' }}"
+        gui_x11_forwarding: "{{ inventory_hostname != 'gui-rockylinux10' }}"
+  post_tasks:
+    - name: Delete playbook-created firewall rules that are no longer configured
+      ansible.builtin.include_role:
+        name: firewall
+        tasks_from: prune
+
+- name: Side effect — assert only the remote access went (Rocky 10)
+  hosts: gui-rockylinux10
+  become: true
+  tasks:
+    - name: Read what is left
+      ansible.builtin.shell: |
+        rpm -q gnome-remote-desktop >/dev/null && echo "grd installed" || echo "grd removed"
+        rpm -q gnome-shell >/dev/null && echo "desktop kept" || echo "desktop removed"
+        systemctl is-active gdm
+        ss -ltnH | grep -c ':3389 ' || true
+        test -e /var/lib/gnome-remote-desktop/.local/share/gnome-remote-desktop && echo "secrets kept" || echo "secrets removed"
+        ufw show added | grep -c 'gnome-remote-desktop (RDP)' || true
+      register: rdp_off
+      changed_when: false
+
+    - name: Assert remote login, its secrets and its rule are gone, GNOME and GDM kept
+      ansible.builtin.assert:
+        that: rdp_off.stdout_lines == ['grd removed', 'desktop kept', 'active', '0', 'secrets removed', '0']
+        fail_msg: "{{ rdp_off.stdout_lines }}"
+
+- name: Side effect — assert only the remote access went (Debian 13)
+  hosts: gui-debian13
+  become: true
+  tasks:
+    - name: Read what is left
+      ansible.builtin.shell: |
+        command -v xrdp >/dev/null && echo "xrdp installed" || echo "xrdp removed"
+        dpkg-query -W -f='${Status}\n' xfce4-session 2>/dev/null | grep -q 'ok installed' && echo "desktop kept" || echo "desktop removed"
+        ss -ltnH | grep -c ':3389 ' || true
+        test -e /etc/xrdp/key.pem && echo "key kept" || echo "key removed"
+        ufw show added | grep -c 'xrdp (RDP)' || true
+      register: rdp_off
+      changed_when: false
+
+    - name: Assert xrdp, its key, listener and rule are gone, XFCE kept
+      ansible.builtin.assert:
+        that: rdp_off.stdout_lines == ['xrdp removed', 'desktop kept', '0', 'key removed', '0']
+        fail_msg: "{{ rdp_off.stdout_lines }}"
+
 
 - name: Side effect — run the gui role with gui_enabled false
   hosts: all

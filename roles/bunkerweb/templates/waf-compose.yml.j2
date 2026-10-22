@@ -1,7 +1,7 @@
 {#- The WAF project on Compose hosts, either rootless engine
     (bunkerweb_runtime: podman | docker). Rendered by tasks/settings.yml. -#}
 {% set podman = bunkerweb_runtime == 'podman' %}
-{% set ui_addr = '0.0.0.0' if (bunkerweb_ui_open_on_tailscale | bool and tailscale_enabled | default(false) | bool) else '127.0.0.1' %}
+{% set ui_addr = '0.0.0.0' if (bunkerweb_ui_enabled | bool and bunkerweb_ui_remote_access | bool) else '127.0.0.1' %}
 # Managed by Ansible — do not edit manually. Changes will be overwritten.
 # Role: bunkerweb | Template: waf-compose.yml.j2
 # Deployed to: {{ bunkerweb_dir }} (root:{{ bunkerweb_group }} 0640)

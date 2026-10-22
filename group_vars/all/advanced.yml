@@ -1188,12 +1188,21 @@ bunkerweb_database_ca_file: ""   # CA certificate on the control machine that si
 
 # §doc bw.ui-settings — The admin UI
 # Learn: roles/bunkerweb/README.md#the-admin-ui
-# Web UI (bound to 127.0.0.1 only — access via SSH tunnel or Tailscale).
+# Web UI — DISCOURAGED: a web application with full control of the WAF,
+# and attack surface the WAF itself does not need; every run warns while it
+# is on. For learning BunkerWeb, then turn it off and keep the settings in
+# the inventory (projects[].waf, bunkerweb_* settings), where they are
+# reviewed and versioned.
+#   bunkerweb_ui_enabled        listens on 127.0.0.1 only: a browser on this
+#                               machine, or an SSH tunnel
+#   bunkerweb_ui_remote_access  a SEPARATE choice, off by default: also open
+#                               it to the tailnet (needs tailscale_enabled);
+#                               UFW opens its port on tailscale0 alone
 # Needs bunkerweb_database: mariadb or external (the UI shares the
 # scheduler's database). Credentials go in vault/secrets.yml .
 bunkerweb_ui_enabled: false
+bunkerweb_ui_remote_access: false
 bunkerweb_ui_port: 7000
-bunkerweb_ui_open_on_tailscale: true # Reachable at http://100.x.x.x:7000 on tailnet
 # Worker processes of the UI (Compose hosts), each with two threads. The
 # UI's own default is one per CPU minus one, ~40 MB each: ~820 MB on a
 # 20-CPU host for a page a few admins open now and then. Raise it only if

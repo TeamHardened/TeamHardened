@@ -1,0 +1,13 @@
+---
+# Remove UFW rules for the RDP port. Attempt every variant this
+# role can create (allow for xrdp, limit for gnome-remote-desktop; any source
+# or each gui_rdp_allowed_sources entry) regardless of which was active —
+# deleting a rule that does not exist is a no-op.
+- name: Remove UFW rules for the RDP port
+  community.general.ufw:
+    rule: "{{ item.0 }}"
+    port: "{{ gui_rdp_port | string }}"
+    proto: tcp
+    from_ip: "{{ item.1 }}"
+    delete: true
+  loop: "{{ ['allow', 'limit'] | product(['any'] + (gui_rdp_allowed_sources | default([], true))) | list }}"

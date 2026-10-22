@@ -48,6 +48,12 @@ bunkerweb_project_account: ct-bunkerweb
 # RootlessKit's fixed default.
 bunkerweb_upstream_host: "{{ '10.0.2.2' if container_runtime | default('podman') == 'docker' else '127.0.0.1' }}"
 
+# The admin UI's tailnet rule (tasks/ui_firewall.yml): opened only with
+# bunkerweb_ui_remote_access; the comment is identical in the rule and its
+# record for the prune step, which matches them exactly.
+bunkerweb_ui_remote: "{{ bunkerweb_ui_enabled | bool and bunkerweb_ui_remote_access | bool and tailscale_enabled | default(false) | bool }}"
+bunkerweb_ui_rule_comment: "BunkerWeb UI {{ bunkerweb_ui_port }} - Tailscale only [managed]"
+
 # BunkerWeb's container user (nginx); in the user namespace of the WAF's
 # account, an unprivileged subordinate ID on the host.
 bunkerweb_container_uid: 101

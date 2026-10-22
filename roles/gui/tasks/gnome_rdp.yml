@@ -1,6 +1,7 @@
 ---
-# GNOME desktop + gnome-remote-desktop "remote login" over RDP
-# (Rocky Linux / AlmaLinux 10 — selected when gui_stack == 'gnome').
+# §doc gui.gnome-rdp — GNOME remote login over RDP
+# gnome-remote-desktop "remote login" over RDP (Rocky Linux / AlmaLinux 10,
+# gui_remote_access: xrdp), on top of the desktop gnome.yml installs.
 #
 # How a connection works (this is RHEL 10's documented headless multi-user
 # setup, see README.md for sources):
@@ -24,87 +25,19 @@
 # and the user's own password.
 
 # -----------------------------------------------------------------------------
-# Record what this role is about to change
-# -----------------------------------------------------------------------------
-# The removal path (remove.yml) must undo this role's changes without breaking
-# a host where someone installed GNOME by other means (e.g. the "Server with
-# GUI" installer option). So, before installing anything, record which of the
-# GNOME packages were NOT already installed and what the systemd default
-# target was. remove.yml removes only those packages and restores that target.
-
-# §doc gui.gnome — GNOME remote login (Rocky/AlmaLinux 10)
-- name: Gather installed package facts
-  ansible.builtin.package_facts:
-    manager: auto
-
-- name: Check for this role's GNOME RDP state file
-  ansible.builtin.stat:
-    path: "{{ gui_grd_state_file }}"
-  register: gui_grd_state_stat
-
-- name: Read this role's GNOME RDP state file
-  ansible.builtin.slurp:
-    src: "{{ gui_grd_state_file }}"
-  register: gui_grd_state_raw
-  when: gui_grd_state_stat.stat.exists
-
-- name: Read the current systemd default target
-  ansible.builtin.command: systemctl get-default
-  register: gui_grd_default_target
-  changed_when: false
-
-- name: Compute the GNOME RDP state to record
-  ansible.builtin.set_fact:
-    gui_grd_state: >-
-      {{ {
-           'installed_packages': (_old.installed_packages | default([])
-                                  + (gui_gnome_packages | reject('in', ansible_facts.packages) | list))
-                                 | unique | sort,
-           'previous_default_target': _old.previous_default_target
-                                      | default(gui_grd_default_target.stdout | trim),
-           'selinux_port_label': _old.selinux_port_label | default(none),
-         } }}
-  vars:
-    _old: "{{ (gui_grd_state_raw.content | b64decode | from_json) if gui_grd_state_stat.stat.exists else {} }}"
-
-- name: Create the state directory (root-only)
-  ansible.builtin.file:
-    path: "{{ gui_grd_state_file | dirname }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0700"
-
-- name: Write the GNOME RDP state file
-  ansible.builtin.copy:
-    dest: "{{ gui_grd_state_file }}"
-    content: "{{ gui_grd_state | to_nice_json }}\n"
-    owner: root
-    group: root
-    mode: "0600"
-
-# -----------------------------------------------------------------------------
 # Packages
 # -----------------------------------------------------------------------------
 
-# dnf installs "Recommends" (weak dependencies) by default on RHEL. Turning
-# them off here skips ~150 packages GNOME would otherwise drag in (Thunderbolt
-# daemon, Bluetooth, the welcome tour, input-method frameworks...), each of
-# them extra code to patch and, for daemons, extra attack surface.
-- name: Install GNOME, GDM and gnome-remote-desktop (without weak dependencies)
+- name: Install gnome-remote-desktop (without weak dependencies)
   ansible.builtin.dnf:
-    name: "{{ gui_gnome_packages }}"
+    name: "{{ gui_gnome_rdp_packages }}"
     state: present
     install_weak_deps: false
   register: gui_grd_install
 
-# The packages above add D-Bus policy files that allow the
-# gnome-remote-desktop account to own its bus name and ask GDM for a login
-# screen. The system bus does not pick up new policy files by itself, which is
-# why Red Hat's guide says to reboot after installing. Without this reload the
-# service hangs in "activating" and every connection fails with
-# "AccessDenied: Sender is not authorized" (observed on Rocky 10.2).
-# Reloading re-reads the policy without dropping existing bus connections.
+# Its D-Bus policy lets the gnome-remote-desktop account own its bus name and
+# ask GDM for a login screen; the bus does not pick it up by itself (see
+# gnome.yml).
 - name: Reload the D-Bus system bus so the new policy files take effect
   ansible.builtin.systemd_service:
     name: dbus
@@ -277,24 +210,8 @@
   changed_when: true
 
 # -----------------------------------------------------------------------------
-# Services
+# Service
 # -----------------------------------------------------------------------------
-
-# Both units are WantedBy=graphical.target; on a minimal server the default
-# is multi-user.target, so without this they would not start after a reboot.
-- name: Boot into graphical.target (needed for GDM and remote login)
-  ansible.builtin.command: systemctl set-default graphical.target
-  when: gui_grd_default_target.stdout | trim != 'graphical.target'
-  changed_when: true
-
-# GDM provides the login screen that remote users see. If the machine also has
-# a display device, GDM shows a local login screen on its console too — the
-# same exposure as gui_display_manager: true on the XFCE path.
-- name: Enable and start GDM
-  ansible.builtin.systemd_service:
-    name: gdm
-    state: started
-    enabled: true
 
 - name: Enable and start the gnome-remote-desktop system daemon
   ansible.builtin.systemd_service:
@@ -305,22 +222,6 @@
 # Apply any pending restart now so the checks below see the final state.
 - name: Apply pending gnome-remote-desktop restarts
   ansible.builtin.meta: flush_handlers
-
-# -----------------------------------------------------------------------------
-# Refuse root at the GDM login screen
-# -----------------------------------------------------------------------------
-# GDM 47 has no AllowRoot option any more. The users role locks root's
-# password, so root cannot authenticate anyway; this PAM rule makes the
-# refusal explicit (and survives users_lock_root_password: false), matching
-# xrdp's AllowRootLogin=false. Inserted at the top so it is evaluated before
-# any rule that could end the auth stack early.
-- name: Refuse root logins at the GDM login screen (PAM)
-  ansible.builtin.blockinfile:
-    path: /etc/pam.d/gdm-password
-    insertbefore: BOF
-    marker: "# {mark} ANSIBLE MANAGED BLOCK (gui role): refuse root"
-    block: |
-      auth        requisite     pam_succeed_if.so user != root quiet_success
 
 # -----------------------------------------------------------------------------
 # Verification — fail loudly rather than leave a half-working remote desktop

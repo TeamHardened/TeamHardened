@@ -61,6 +61,36 @@
     quiet: true
   when: bunkerweb_ui_enabled | bool
 
+# Remote access to the UI is the tailnet only: there is no other way this
+# role would make it reachable. Without Tailscale the setting would do
+# nothing while seeming to work; on Kubernetes the UI is a ClusterIP
+# Service (kubectl port-forward).
+- name: Require Tailscale for remote access to the admin UI
+  ansible.builtin.assert:
+    that: >-
+      not (bunkerweb_ui_remote_access | bool)
+      or (bunkerweb_ui_enabled | bool and tailscale_enabled | default(false) | bool
+          and container_mode != 'kubernetes')
+    fail_msg: >-
+      bunkerweb_ui_remote_access opens the admin UI to the tailnet, so it needs
+      bunkerweb_ui_enabled and tailscale_enabled, on a Compose host. Otherwise
+      reach the UI through an SSH tunnel:
+      ssh -L {{ bunkerweb_ui_port }}:localhost:{{ bunkerweb_ui_port }} admin@server
+    quiet: true
+
+# §doc bw.ui-discouraged — Warned on every run
+- name: Warn that the admin UI is discouraged
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: bunkerweb_ui_enabled is true on {{ inventory_hostname }}. The admin
+      UI is a web application with full control of the WAF: attack surface the
+      WAF does not need. Use it to learn, then set bunkerweb_ui_enabled: false
+      and keep the settings in the inventory, where they are reviewed.
+      {% if bunkerweb_ui_remote_access | bool %}IT IS OPEN TO THE TAILNET
+      (bunkerweb_ui_remote_access): every tailnet device can reach its login
+      page. Turn that off to keep it on 127.0.0.1 (SSH tunnel).{% endif %}
+  when: bunkerweb_ui_enabled | bool
+
 - name: "Assert Let's Encrypt email is set (required when auto_lets_encrypt: true)"
   ansible.builtin.assert:
     that:

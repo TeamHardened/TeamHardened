@@ -323,3 +323,36 @@
           - gui_stopped
           - gui_stop_msg is search('no second factor')
         fail_msg: "stopped={{ gui_stopped }}: {{ gui_stop_msg | default('') }}"
+
+- name: Verify — a desktop nothing can reach stops the role
+  hosts: gui-debian13
+  become: true
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Run the gui role with no local login and no remote access
+      block:
+        - name: Include the gui role
+          ansible.builtin.include_role:
+            name: gui
+          vars:
+            gui_enabled: true
+            gui_local_login: false
+            gui_remote_access: none
+            gui_open_remote_port: false
+
+        - name: The role should have stopped
+          ansible.builtin.set_fact:
+            gui_unreachable_stopped: false
+      rescue:
+        - name: Record why it stopped
+          ansible.builtin.set_fact:
+            gui_unreachable_stopped: true
+            gui_unreachable_msg: "{{ ansible_failed_result.msg | default('') }}"
+
+    - name: Assert it stopped with the explanation
+      ansible.builtin.assert:
+        that:
+          - gui_unreachable_stopped
+          - gui_unreachable_msg is search('nothing can')
+        fail_msg: "stopped={{ gui_unreachable_stopped }}: {{ gui_unreachable_msg | default('') }}"

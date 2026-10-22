@@ -18,7 +18,7 @@
 - name: Warn about display manager security implications
   ansible.builtin.debug:
     msg:
-      - "WARNING: LightDM display manager is enabled (gui_display_manager: true)."
+      - "WARNING: LightDM display manager is enabled (gui_local_login: true)."
       - "This starts a persistent X server and graphical login prompt at boot."
       - "Ensure unattended-upgrades is active to keep LightDM patched."
-      - "Disable with gui_display_manager: false if physical console access is not needed."
+      - "Disable with gui_local_login: false if physical console access is not needed."

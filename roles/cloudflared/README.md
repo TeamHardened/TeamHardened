@@ -189,7 +189,7 @@ The role runs the connector on the host. Point routes at a port the cluster's WA
 ### Enabling
 
 1. In the [Zero Trust dashboard 🡽](https://one.dash.cloudflare.com/): **Networks → Tunnels → Create a tunnel → Cloudflared**, and copy the token from the install command (the string after `--token`).
-2. Add it to `vault/secrets.yml` as `vault_cloudflared_tunnel_token`, and set `cloudflared_enabled: true` ([features.yml](../../group_vars/all/features.yml#L734 "§doc cloudflared.enable-setting")).
+2. Add it to `vault/secrets.yml` as `vault_cloudflared_tunnel_token`, and set `cloudflared_enabled: true` ([features.yml](../../group_vars/all/features.yml#L739 "§doc cloudflared.enable-setting")).
 3. Run the playbook with `--tags cloudflared`.
 4. In the dashboard, add a **published application** route per hostname, with Service URL `http://localhost:80` (the WAF; list the hostname in the project's `waf.server_names`). The dashboard creates the DNS record.
 
@@ -211,7 +211,7 @@ After a suspected leak or when someone with dashboard access leaves: regenerate 
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off](../../group_vars/all/features.yml#L734 "§doc cloudflared.enable-setting") (`features.yml`); [openSUSE pin, ICMP proxy](../../group_vars/all/advanced.yml#L837 "§doc cloudflared.settings") (`advanced.yml`); `vault_cloudflared_tunnel_token` (`vault/secrets.yml`).
+- **Settings you change:** [on or off](../../group_vars/all/features.yml#L739 "§doc cloudflared.enable-setting") (`features.yml`); [openSUSE pin, ICMP proxy](../../group_vars/all/advanced.yml#L837 "§doc cloudflared.settings") (`advanced.yml`); `vault_cloudflared_tunnel_token` (`vault/secrets.yml`).
 - **Installation:** [what the role sets up](tasks/main.yml#L2 "§doc cloudflared.overview") · [the key check](tasks/install.yml#L105 "§doc cloudflared.key") · [the pin](vars/Debian.yml#L27 "§doc cloudflared.fingerprint") · [openSUSE](tasks/install.yml#L272 "§doc cloudflared.suse")
 - **The connector:** [the token file](tasks/configure.yml#L43 "§doc cloudflared.token") · [the status check](tasks/configure.yml#L125 "§doc cloudflared.status") · `templates/cloudflared.service.j2`: [account and sandbox](templates/cloudflared.service.j2#L54 "§doc cloudflared.sandbox") · [the credential](templates/cloudflared.service.j2#L70 "§doc cloudflared.credential") · [system calls](templates/cloudflared.service.j2#L175 "§doc cloudflared.syscalls") · [turning it off](tasks/main.yml#L76 "§doc cloudflared.disable")
 - **Elsewhere:** [the egress rules](../firewall/tasks/egress.yml#L528 "§doc firewall.egress-cloudflared") · [BunkerWeb's real-address setting](../bunkerweb/templates/waf-compose.yml.j2#L130 "§doc bw.compose-cloudflare")

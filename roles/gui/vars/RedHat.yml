@@ -16,7 +16,8 @@ gui_available: true
 #   gnome — GNOME + gnome-remote-desktop + GDM remote login (this file)
 gui_stack: gnome
 
-# Smallest package set Red Hat documents for multi-user remote login
+# Smallest package set Red Hat documents for multi-user remote login, split
+# into the desktop and its remote login
 # ("gnome-remote-desktop, gdm ... the session, such as the kiosk session or the
 # workstation session, is installed"). Installed with install_weak_deps: false,
 # which skips ~150 packages that dnf would otherwise add as "Recommends"
@@ -25,11 +26,14 @@ gui_stack: gnome
 # role generates the certificate with openssl, so the RDP client stays off the
 # server.
 gui_gnome_packages:
-  - gnome-remote-desktop # RDP server; runs as the unprivileged gnome-remote-desktop user
-  - gdm # login screen; hands each RDP client a headless greeter
+  - gdm # login screen: on the local monitor, and the greeter RDP clients get
   - gnome-shell # the desktop shell (Wayland compositor via mutter)
   - gnome-session-wayland-session # the "GNOME" session users log in to
   - ptyxis # terminal — RHEL 10's default GNOME terminal
+
+# Remote login, only with gui_remote_access: xrdp (tasks/gnome_rdp.yml).
+gui_gnome_rdp_packages:
+  - gnome-remote-desktop # RDP server; runs as the unprivileged gnome-remote-desktop user
   - openssl # generates the RDP TLS certificate
 
 # The XFCE-path package lists are empty on this family: nothing in them

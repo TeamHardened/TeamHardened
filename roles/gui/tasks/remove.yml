@@ -6,27 +6,10 @@
 # stopping a non-existent service, removing an absent package, and deleting a
 # missing file all succeed without error.
 
-# Stop remote access services before removing their packages.
-# failed_when: false because xrdp may never have been installed (X11
-# forwarding needs no daemon).
-#
-# TigerVNC (a former, never-working gui_remote_access option) is NOT removed
-# here: no host was ever provisioned with it by this playbook. If you installed
-# a VNC server by hand, remove it yourself — see roles/gui/README.md .
 # §doc gui.disable — Turning it off
-- name: Stop and disable xrdp
-  ansible.builtin.systemd:
-    name: xrdp
-    state: stopped
-    enabled: false
-  failed_when: false
-
-- name: Stop and disable xrdp-sesman
-  ansible.builtin.systemd:
-    name: xrdp-sesman
-    state: stopped
-    enabled: false
-  failed_when: false
+- name: Turn off xrdp first
+  ansible.builtin.include_tasks: remove_xrdp.yml
+  when: gui_stack == 'xfce'
 
 # XFCE stack only (LightDM). On Rocky/AlmaLinux 10 the display manager is
 # GDM, which may belong to a desktop installed outside this role; the GNOME
@@ -53,9 +36,9 @@
     autoremove: true # remove dependencies no longer needed by any other package
   when: ansible_facts.os_family == 'Debian'
 
-# Rocky/AlmaLinux 10: GNOME + gnome-remote-desktop (see gnome_rdp.yml).
-- name: Remove GNOME remote login (Rocky/AlmaLinux 10)
-  ansible.builtin.include_tasks: remove_gnome_rdp.yml
+# Rocky/AlmaLinux 10: GNOME, and gnome-remote-desktop (gnome.yml, gnome_rdp.yml).
+- name: Remove the GNOME desktop (Rocky/AlmaLinux 10)
+  ansible.builtin.include_tasks: remove_gnome.yml
   when: gui_stack == 'gnome'
 
 - name: Remove GUI packages (openSUSE)
@@ -68,36 +51,8 @@
     clean_deps: true # remove dependencies no longer needed by any other package
   when: ansible_facts.os_family == 'Suse'
 
-# Remove configuration files deployed by this role's templates.
-- name: Remove xrdp configuration files
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - /etc/xrdp/xrdp.ini
-    - /etc/xrdp/sesman.ini
-    - /etc/xrdp/startwm.sh
-    - /etc/systemd/system/xrdp.service.d
-
-# Remove fail2ban jail for remote access brute-force protection.
-- name: Remove fail2ban GUI jail configuration
-  ansible.builtin.file:
-    path: /etc/fail2ban/jail.d/gui-remote.local
-    state: absent
-  notify: Reload fail2ban
-
-# Remove UFW rules for the RDP port. Attempt every variant this
-# role can create (allow for xrdp, limit for gnome-remote-desktop; any source
-# or each gui_rdp_allowed_sources entry) regardless of which was active —
-# deleting a rule that does not exist is a no-op.
-- name: Remove UFW rules for the RDP port
-  community.general.ufw:
-    rule: "{{ item.0 }}"
-    port: "{{ gui_rdp_port | string }}"
-    proto: tcp
-    from_ip: "{{ item.1 }}"
-    delete: true
-  loop: "{{ ['allow', 'limit'] | product(['any'] + (gui_rdp_allowed_sources | default([], true))) | list }}"
+- name: Remove the RDP port's firewall rules
+  ansible.builtin.include_tasks: remove_rdp_ufw.yml
 
 # Re-initialise the AIDE file integrity baseline. Removing XFCE and xrdp
 # packages changes hundreds of tracked files; without a new baseline the next

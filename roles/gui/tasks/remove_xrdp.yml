@@ -1,0 +1,58 @@
+---
+# Undo xrdp (XFCE stack): remote access off, the desktop kept. Included from
+# main.yml when gui_enabled is true but gui_remote_access is not xrdp, and
+# from remove.yml when the whole desktop goes. Every task is a no-op where
+# xrdp was never installed.
+
+# §doc gui.xrdp-remove — Turning xrdp off
+# Stop remote access services before removing their packages.
+# failed_when: false because xrdp may never have been installed (X11
+# forwarding needs no daemon).
+
+- name: Stop and disable xrdp
+  ansible.builtin.systemd:
+    name: xrdp
+    state: stopped
+    enabled: false
+  failed_when: false
+
+- name: Stop and disable xrdp-sesman
+  ansible.builtin.systemd:
+    name: xrdp-sesman
+    state: stopped
+    enabled: false
+  failed_when: false
+
+- name: Remove the xrdp packages (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: "{{ gui_xrdp_packages }}"
+    state: absent
+    purge: true # its configuration in /etc too
+  when: ansible_facts.os_family == 'Debian'
+
+- name: Remove the xrdp packages (openSUSE)
+  community.general.zypper:
+    name: "{{ gui_xrdp_packages }}"
+    state: absent
+  when: ansible_facts.os_family == 'Suse'
+
+# This role's configuration, and xrdp's own key and certificate (xrdp.yml):
+# no key outlives the feature.
+- name: Remove xrdp configuration, key and certificate
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/xrdp/xrdp.ini
+    - /etc/xrdp/sesman.ini
+    - /etc/xrdp/startwm.sh
+    - /etc/xrdp/key.pem
+    - /etc/xrdp/cert.pem
+    - /etc/systemd/system/xrdp.service.d
+
+# Remove fail2ban jail for remote access brute-force protection.
+- name: Remove fail2ban GUI jail configuration
+  ansible.builtin.file:
+    path: /etc/fail2ban/jail.d/gui-remote.local
+    state: absent
+  notify: Reload fail2ban
