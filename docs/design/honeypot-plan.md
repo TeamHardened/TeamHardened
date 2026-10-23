@@ -1,6 +1,6 @@
-# Plan: a honeypot as an included project
+# Plan: honeypots as included projects (Cowrie and OpenCanary)
 
-**Status:** draft (2026-10-23). Decisions needed are marked **H1–H8** (section 5); H6 and H7 are decided. Nothing is built yet.
+**Status:** decided for Cowrie (2026-10-23): H1–H8 in section 6. OpenCanary's decisions **O1–O4** are open. Nothing is built yet.
 
 ## 1. Why
 
@@ -16,62 +16,94 @@ It is also a risk: it invites attackers to a host on purpose. The design below i
 
 | Option | What it is | Fit |
 |---|---|---|
-| **[Cowrie 🡽](https://github.com/cowrie/cowrie)** | SSH and Telnet honeypot (medium interaction): accepts logins, emulates a shell and a file system, records every command and session. Actively maintained (3.1.3, October 2026); official image `cowrie/cowrie`; configured by `cowrie.cfg` or `COWRIE_*` environment variables. | **Recommended.** One small process, one protocol people attack all day, rich logs. Runs unprivileged on a high port, so it suits a rootless project. |
-| **[OpenCanary 🡽](https://github.com/thinkst/opencanary)** | Low-interaction, many protocols (SSH, HTTP, FTP, SMB, MySQL, Redis, RDP, ...), from Thinkst; meant for detecting intruders *inside* a network. 0.9.10, September 2026; BSD licence. | A later option for the tripwire use (H1): more protocols, but thinner logs, and its usual Docker setup uses host networking, which projects may not. |
+| **[Cowrie 🡽](https://github.com/cowrie/cowrie)** | SSH and Telnet honeypot (medium interaction): accepts logins, emulates a shell and a file system, records every command and session. Actively maintained (3.1.3, October 2026); official image `cowrie/cowrie`; configured by `cowrie.cfg` or `COWRIE_*` environment variables. | **The first one.** One small process, one protocol people attack all day, rich logs. Suits both exposures. |
+| **[OpenCanary 🡽](https://github.com/thinkst/opencanary)** | Low-interaction, many protocols (FTP, HTTP/HTTPS, MySQL, MSSQL, Redis, RDP, VNC, SIP, SNMP, TFTP, Git, SSH, Telnet, ...), from Thinkst; meant for detecting intruders *inside* a network. 0.9.10, September 2026; BSD licence; configured by one JSON file, `opencanary.conf`; logs to standard output and a file. | **The second one, a tripwire.** Each listening service is a trap an intruder's port scan finds; any touch is an alert. Thin logs, so little to learn from on the open internet. |
 | **[T-Pot 🡽](https://github.com/telekom-security/tpotce)** | A whole distribution of 20+ honeypots with Elasticsearch and dashboards. | **Out of scope.** 8–16 GB of RAM, its own installer that takes over the machine, and far more attack surface than this playbook would accept. |
 
-Version figures come from the projects' release pages; phase 0 confirms the image's user, ports and log format on the test hosts.
+Version figures come from the projects' release pages; phase 0 confirms each image's user, ports and log format on the test hosts.
 
-## 3. Proposed design
+## 3. How they are delivered (H2: the middle path)
 
-**A project like the WAF.** A `honeypot` role renders Cowrie's Compose file and settings; the projects role runs it as the internal project `honeypot`, under its own account `ct-honeypot` (section 2 of [rootless-docker-plan.md](rootless-docker-plan.md) and [podman-plan.md](podman-plan.md): own UID range, images pulled and ID-checked by `ct-pull`, updates with rollback, `no-new-privileges`). That gives it, for free, the strongest containment the playbook has, and it runs on either engine.
+**A companion guide, `docs/honeypot/`**, with two Compose projects, `cowrie/` and `opencanary/`: each a Compose file, its configuration, and the `projects` entry to copy into the inventory. Each runs through the projects role like any project: its own account (`ct-cowrie`, `ct-opencanary`), its own UID range, images pulled and ID-checked by `ct-pull`, updates with rollback, `no-new-privileges`, on either engine ([podman-plan.md](podman-plan.md), [rootless-docker-plan.md](rootless-docker-plan.md)). No role of its own: the guide teaches the pattern, and the user edits the files.
 
-**Two exposures** (H1), one setting:
+**General features of `projects`** that the honeypots need and every project can use:
 
-- `public`: on the internet, for research and ban lists. Expect thousands of attempts a day; the alert is a daily digest.
-- `private`: on the VPN interfaces only (Tailscale, WireGuard; and optionally a LAN interface), as a tripwire. Any login attempt is an immediate alert.
+| # | Feature | Why the honeypots need it |
+|---|---|---|
+| F1 | **No DNS** for a project's account (`egress_dns: false`); with no `egress_ports`, the account can then send nothing at all | Every account may resolve names today, and DNS can carry data out. A honeypot only answers. |
+| F2 | **Public ports limited to interfaces** (`public_ports[].interfaces: [tailscale0, wg0]`, or a LAN interface): the low-port redirect and the accept rule apply there only | The `private` exposure (H1): a tripwire on the VPN, invisible from the internet. |
+| F3 | **A CrowdSec log source per project** (`crowdsec:` with the parser or collection): its container's journal lines, matched on the account's UID as the WAF's are | Bans (H5). Only the account's own lines count, so another account cannot get an address banned by faking them. |
+| F4 | **Alerts from a project's log** (`log_alerts:` immediate per new source address, or a daily digest), through `host-alert` | The tripwire's whole point is the alert (immediate); a public honeypot's is the digest. |
+| F5 | **A placement warning** (`exposed_to_attackers: true` on the entry): every run warns while such a project shares a host with others | H3. A dedicated host is safer; small setups may still share one. |
+| F6 | **No public port claimed twice**: two projects, or a project and `ufw_allowed_ports`, listing the same port and protocol are refused | Both honeypots on one host must not collide (Cowrie and OpenCanary's SSH module on 22, say); today the first redirect silently wins. |
+
+Already in place (2026-10-23): the firewall role refuses any project whose public or peer port, or low-port redirect target, is `ssh_port`, which H4 needs.
+
+**Client addresses on Podman.** A container behind a Compose network on Podman sees the gateway's address, not the attacker's, which would make bans and alerts useless. On Podman the Compose files use `pasta` networking, as the WAF does; on rootless Docker, published ports keep the address already. The guide ships both variants and says which to use.
+
+## 4. Cowrie
+
+**Two exposures** (H1), set in its `projects` entry:
+
+- `public`: on the internet, for research and ban lists. Expect thousands of attempts a day; the alert is a daily digest (F4).
+- `private`: on the VPN interfaces only (F2), as a tripwire. Any login attempt is an immediate alert.
 
 **Containment, beyond a normal project:**
 
-- **No outbound traffic at all, not even DNS.** Every project account may resolve names today; a honeypot gets an empty egress list and a new per-account flag that drops DNS too, since DNS can carry data out. It needs nothing outside: it only answers.
+- **No outbound traffic at all, not even DNS** (F1). It needs nothing outside.
 - **No real downloads, no forwarding, by default.** Cowrie can fetch the files an attacker `wget`s, and relay `ssh -L` port forwards. Both turn it into a tool attackers use against others (or against this host's private networks), so the shipped Compose file has both off, with a comment at each setting saying so (H6). They stay the user's to change; turning one on also needs outbound rules in the project's `egress_ports` (and DNS), since the account may send nothing by default, and the comment says that too.
-- **Read-only container, no capabilities**, its writable state (session logs) in one named volume in the account's home.
-- **A changed disguise.** Cowrie's default host name, banner and fake users are on every fingerprinting list; the role sets its own (from settings), so a bot cannot tell it from a real server at a glance.
+- **Read-only container, no capabilities**, its writable state (session logs) in one named volume in the account's home, kept 30 days by default (H8).
+- **A changed disguise.** Cowrie's default host name, banner and fake users are on every fingerprinting list; the shipped configuration replaces them, and the guide says to pick your own.
 
-**Ports.** Cowrie listens on 2222 (and 2223 for Telnet, H7); the projects role's existing low-port redirect sends public 22 (and 23) there. The real `sshd` must then not be on 22 (H4): `ssh_port` moves first, with `change-ssh-port.yml`. The firewall role now refuses any project whose public or peer port, or low-port redirect target, is `ssh_port` (2026-10-23): before, a project listing 22 replaced SSH's rate-limit rule and redirected every SSH connection, the admins' too, to itself. On a `private` honeypot the redirect applies on the VPN interfaces only.
+**Ports.** Cowrie listens on 2222 (and 2223 for Telnet, off by default, H7); the projects role's low-port redirect sends public 22 (and 23) there. The real `sshd` must then not be on 22 (H4): the general SSH-port check refuses it, and the guide explains `change-ssh-port.yml`.
 
-**Where its findings go:**
+**Where its findings go:** its JSON log to the container's output, so the journal under the account's UID (`project-logs cowrie`) and the remote syslog collector; CrowdSec bans (F3, H5); the digest or immediate alert (F4).
 
-- **Logs:** Cowrie's JSON log to the container's output, so the journal under `ct-honeypot`'s UID (`project-logs honeypot`), and from there to the remote syslog collector like every other log.
-- **Bans** (H5): CrowdSec reads those lines, matched on the account's UID as it does for the WAF, and bans the address on this host's real services.
-- **Alerts:** a digest timer (`public`) or an immediate `host-alert` per new source (`private`), through the one alert path.
+## 5. OpenCanary
 
-**Placement** (H3): a host of its own is safest. On a host with real projects, an attacker who breaks out of Cowrie and then out of its account is next to them, and the host's address becomes better known to attackers.
+**A tripwire first.** On the open internet every port is scanned all day, so a many-service honeypot there mostly produces noise; on a private network or the VPN, any touch means an intruder. The shipped `projects` entry is `private` (F2); `public` is possible (O1).
 
-## 4. Risks and what is out of scope
+**Differences from upstream's Compose file:**
 
-- **A container escape** lands in `ct-honeypot`, which owns nothing else and can send nothing out. A kernel exploit is the remaining path, as for every project; a dedicated host limits what it reaches.
-- **Legal and provider terms.** Some hosting providers forbid honeypots, or treat the traffic they attract as abuse. Session logs hold what attackers type, which can include credentials stolen elsewhere: they are retained for a fixed time (H8) and readable by root only. The README says to check both before turning it on.
+- **No host networking.** Upstream runs it with `network_mode: host`, which the projects role refuses (a project on the host's network could reach every loopback service). It publishes its ports instead, with `pasta` on Podman for real addresses (section 3). The `portscan` module, which needs the host's iptables, stays off, as it already is under Docker.
+- **Unprivileged ports inside.** Each low service listens on its standard port plus `projects_low_port_offset` (FTP 21 on 8021, HTTP 80 on 8080), the port the redirect sends public 21 and 80 to, and is published on that same port. That works whatever the engine allows inside the container's namespace (Docker, and possibly Podman, let a container bind low ports without capabilities; phase 0 checks), and keeps the container's ports and the host's the same. Services above 1023 (MySQL 3306, Redis 6379, RDP 3389) keep their own.
+- **Logs to standard output only.** The file handler (`/var/tmp/opencanary.log`) is dropped: the root file system is read-only, and the journal already has every line.
+- **No outbound traffic, not even DNS** (F1); read-only, no capabilities, as Cowrie.
+
+**Which services** (O2): a handful an intruder's scan looks for, each with a comment on what it imitates, the others listed and off. SSH and Telnet stay off when Cowrie runs on the same host (F6 refuses the clash anyway).
+
+**Its findings:** every OpenCanary line is an event (a connection, a login attempt), so the alert is immediate per new source (F4); bans through CrowdSec (F3) when a parser exists (phase 0).
+
+## 6. Decisions
+
+Cowrie (decided 2026-10-23):
+
+- **H1. Purpose: both exposures**, `public` and `private`, one Compose project, chosen in its `projects` entry.
+- **H2. Delivery: the middle path**: the companion guide plus general project features (section 3).
+- **H3. Placement: allowed next to other projects, with a warning on every run** (F5).
+- **H4. The SSH port: refused while `ssh_port` is the honeypot's public port**, with directions to `change-ssh-port.yml` (in place for every project).
+- **H5. Bans: CrowdSec bans honeypot visitors** on this host, when `crowdsec_enabled` (F3).
+- **H6. Downloads and forwarding: configurable, off in the shipped Compose file.** Each setting carries a comment on the risk: with downloads on, Cowrie fetches whatever URL an attacker types (other people's servers, or this host's private networks); with forwarding on, it relays the attacker's connections, so their attacks leave from your address. The comment also says either needs outbound rules in the project's `egress_ports`, since the account may send nothing by default, so turning one on is two deliberate edits, not one.
+- **H7. Telnet: off by default**, with a comment in the Compose file saying why: Telnet traffic is mostly IoT botnets replaying default passwords, far noisier than SSH and less instructive, and it is one more public port (23) with its own redirect. Turning it on is one setting plus `23` in `public_ports`.
+- **H8. Session log retention: 30 days**, a setting.
+
+OpenCanary (open):
+
+- **O1. Exposure.** (a) `private` in the shipped entry, `public` possible with a comment on the noise. (b) `private` only. Recommended: (a); the same F2 setting decides, and a lab may want to watch the internet's scans.
+- **O2. Services on by default.** (a) A small set an intruder's scan looks for: HTTP (a login page), FTP, MySQL, Redis and RDP, the rest listed and off. (b) Only FTP, as upstream ships. (c) Everything that works without extra packages. Recommended: (a); a tripwire needs a few likely targets, and each service is one more parser of hostile input.
+- **O3. The image.** (a) Thinkst's published image, pinned by digest like every image here. (b) Built from its Dockerfile by the project's builder account. Recommended: (a) if phase 0 finds the published image current and maintained, otherwise (b).
+- **O4. Both honeypots on one host.** (a) Allowed, with distinct ports (F6). (b) One per host. Recommended: (a); together they cover SSH in depth and the rest wide.
+
+## 7. Risks and what is out of scope
+
+- **A container escape** lands in the honeypot's account, which owns nothing else and can send nothing out. A kernel exploit is the remaining path, as for every project; a dedicated host limits what it reaches.
+- **Legal and provider terms.** Some hosting providers forbid honeypots, or treat the traffic they attract as abuse. Session logs hold what attackers type, which can include credentials stolen elsewhere: they are retained for a fixed time (H8) and readable by root only. The guide says to check both before turning one on.
 - **Out of scope:** high-interaction honeypots (real systems for attackers to use), malware capture and analysis, and sharing data with outside feeds (DShield, CrowdSec's community blocklist beyond what `crowdsec_enabled` already does).
 
-## 5. Decisions needed
+## 8. Phases
 
-- **H1. Purpose.** (a) Both exposures, `public` and `private`, one role. (b) `public` only. (c) `private` (tripwire) only. Recommended: (a); the code is the same apart from the interfaces and the alert.
-- **H2. How it is delivered.** Both ways run it through the projects role, so the account, ID range, checked images, updates and outbound rules are the same; they differ in what lives outside the Compose file.
-  - (a) **A role** (`honeypot_enabled`) that runs it as an internal project, like the WAF. Adds: Cowrie's configuration rendered root-owned from the inventory, so downloads and forwarding stay off; the image pinned by digest in the role and bumped by review; and the host wiring (CrowdSec's log source, the alerts, the `private` redirect). Costs a role to maintain.
-  - (b) **A companion guide** (`docs/honeypot/`) with a Compose file and a `projects` entry to copy. Simple and editable, but no-DNS, the `private` redirect and the CrowdSec source have no way to be expressed, and downloads and forwarding are whatever the project's repository says.
-  - (c) **The middle path:** (b), plus general features of `projects` that every project can use: a per-project switch that drops DNS from its egress, public ports limited to the VPN interfaces (for `private`), and a per-project CrowdSec log source (by account UID, as the WAF's). The SSH-port check this needs is already in place. What stays Cowrie-specific: downloads and forwarding, off in the shipped Compose file with comments on the risk (H6), and the alert digest.
-  - Recommended: (c); the general features help every project, and the honeypot teaches the pattern rather than hiding it in a role.
-- **H3. Placement.** (a) Allowed next to other projects, with a warning on every run. (b) Refused on a host with other projects. (c) Allowed anywhere, no warning. Recommended: (a); a dedicated host is better, but small setups would otherwise not run one at all.
-- **H4. The SSH port.** (a) Refuse a `public` honeypot while `ssh_port` is 22, and explain `change-ssh-port.yml`. (b) Put the honeypot on a different public port (2222) instead. Recommended: (a); bots mostly try 22, so (b) catches little.
-- **H5. Bans.** (a) CrowdSec bans honeypot visitors on this host. (b) Logs only. Recommended: (a), when `crowdsec_enabled`; phase 0 checks whether CrowdSec's hub has a Cowrie parser or one must be written.
-- **H6. Downloads and forwarding. Decided (2026-10-23): configurable, off in the shipped Compose file.** Each setting carries a comment on the risk: with downloads on, Cowrie fetches whatever URL an attacker types (other people's servers, or this host's private networks); with forwarding on, it relays the attacker's connections, so their attacks leave from your address. The comment also says either needs outbound rules in the project's `egress_ports`, since the account may send nothing by default, so turning one on is two deliberate edits, not one.
-- **H7. Telnet. Decided (2026-10-23): off by default**, with a comment in the Compose file saying why: Telnet traffic is mostly IoT botnets replaying default passwords, far noisier than SSH and less instructive, and it is one more public port (23) with its own redirect. Turning it on is one setting plus `23` in `public_ports`.
-- **H8. Session log retention.** (a) 30 days, a setting. (b) Kept until removed by hand. Recommended: (a).
-
-## 6. Phases
-
-0. **Spike** on the test hosts: Cowrie's image as a rootless project on both engines (its user, ports, read-only root), the JSON log in the journal, memory use, the client's address through the redirect, and whether CrowdSec's hub can parse Cowrie.
-1. **The role and its tests**: `honeypot_enabled`, the `public` exposure, the containment (no egress, no DNS; downloads and forwarding off, with the warning comments), the SSH-port check; a Molecule scenario that logs in from the peer, runs commands, and proves the container can reach nothing, DNS included.
-2. **Findings**: the digest, CrowdSec bans, and the `private` exposure with its immediate alert.
-3. **OpenCanary** as a second tripwire engine, if wanted.
+0. **Spike** on the test hosts, for both images: as rootless projects on both engines (user, ports, read-only root, OpenCanary on unprivileged ports), their logs in the journal, memory use, the client's address through the redirect (`pasta` on Podman), and whether CrowdSec's hub parses either.
+1. **The general features** F1, F2, F5 and F6 in the projects and firewall roles, with tests (no DNS proven from inside a container; a VPN-only public port reachable over `wg0` and not over the public address; duplicate ports refused).
+2. **Cowrie's Compose project and guide**: both exposures, the warning comments, the disguise; a Molecule scenario that logs in from the peer, runs commands, and proves the container can reach nothing, DNS included.
+3. **Findings**: F3 (CrowdSec) and F4 (alerts), for Cowrie's digest and immediate alerts.
+4. **OpenCanary's Compose project**: the services chosen (O2), private by default (O1), its immediate alerts; added to the same scenario.
