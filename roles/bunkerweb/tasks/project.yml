@@ -28,9 +28,6 @@
     bunkerweb_dir: "{{ bunkerweb_project_dir }}"
     bunkerweb_group: "{{ bunkerweb_project_account }}"
 
-- name: Open the admin UI on the Tailscale interface (if enabled)
-  ansible.builtin.include_tasks: ui_firewall.yml
-
 - name: Remember the files for the projects role
   ansible.builtin.set_fact:
     # The projects role applies a changed configuration (projectctl start)

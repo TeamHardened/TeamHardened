@@ -95,7 +95,7 @@ Unlike Tailscale there is no coordination server, so nothing outside your server
 
 ## On your runtime
 
-WireGuard works the same with Podman, Docker or Kubernetes. A container service reaches the mesh only if it is published on the host's tunnel address.
+WireGuard works the same with Podman, Docker or Kubernetes. The firewall lets everything arriving on `wg0` through, so a service published on all addresses is reachable from every peer, as on Tailscale; publish it on `127.0.0.1` to keep it off the mesh. The WAF's admin UI listens there only with `bunkerweb_ui_remote_access`.
 
 ## Check it yourself
 

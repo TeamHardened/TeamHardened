@@ -107,7 +107,7 @@ Every packet arriving on `tailscale0` has been decrypted with the key of a membe
 
 ## On your runtime
 
-Tailscale works the same with Podman, Docker or Kubernetes. A service published on all addresses becomes reachable over the tailnet, and the WAF's admin UI listens on the tailnet only with `bunkerweb_ui_remote_access`.
+Tailscale works the same with Podman, Docker or Kubernetes. A service published on all addresses becomes reachable over the tailnet, and the WAF's admin UI listens there (and on WireGuard) only with `bunkerweb_ui_remote_access`.
 
 ## Check it yourself
 

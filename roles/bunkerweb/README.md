@@ -46,7 +46,7 @@ The project then receives the request in its own unprivileged account ([projects
 
 | Threat | Mitigation in the code |
 |---|---|
-| OWASP Top 10 (SQLi, XSS, RCE, path traversal, …) | ModSecurity + the OWASP Core Rule Set inspect every request ([global WAF settings](vars/main.yml#L94 "§doc bw.global-settings")) |
+| OWASP Top 10 (SQLi, XSS, RCE, path traversal, …) | ModSecurity + the OWASP Core Rule Set inspect every request ([global WAF settings](vars/main.yml#L88 "§doc bw.global-settings")) |
 | Application-layer floods, scanners, bots | rate limits, bad-behaviour bans and the JavaScript challenge (same settings) |
 | Known malicious IPs | the CrowdSec community feed (optional) |
 | Scanners probing by IP address | only [known host names](templates/waf-compose.yml.j2#L97 "§doc bw.compose-sites") are served |
@@ -57,8 +57,8 @@ The project then receives the request in its own unprivileged account ([projects
 | One container's leak exposing every secret | [one secrets file per container](tasks/settings.yml#L83 "§doc bw.secrets") |
 | A compromised WAF reading the cluster's Secrets (Kubernetes) | no Ingress controller, [the chart's ClusterRole deleted](templates/k8s-kustomization.yaml.j2#L39 "§doc bw.k8s-clusterrole"), [no API token in any pod](templates/k8s-kustomization.yaml.j2#L57 "§doc bw.k8s-tokens") |
 | A compromised WAF pod moving through the cluster (Kubernetes) | [NetworkPolicies](templates/k8s-network-policies.yaml.j2#L23 "§doc bw.k8s-netpol"): each component reaches only what it needs |
-| A tampered image or chart | [images pinned by digest](vars/main.yml#L21 "§doc bw.images"), [the chart by SHA-256](vars/main.yml#L76 "§doc bw.chart") |
-| Admin UI exposed | discouraged and [warned about on every run](tasks/validate.yml#L81 "§doc bw.ui-discouraged"); off by default; on, it listens on `127.0.0.1` and needs a password; the tailnet only as a separate choice |
+| A tampered image or chart | [images pinned by digest](vars/main.yml#L21 "§doc bw.images"), [the chart by SHA-256](vars/main.yml#L70 "§doc bw.chart") |
+| Admin UI exposed | discouraged and [warned about on every run](tasks/validate.yml#L83 "§doc bw.ui-discouraged"); off by default; on, it listens on `127.0.0.1` and needs a password; a VPN (Tailscale or WireGuard) only as a separate choice |
 
 ### Sites
 
@@ -75,7 +75,7 @@ projects:
         USE_ANTIBOT: "no"
 ```
 
-The same section works on Compose hosts and Kubernetes nodes. The role [checks every site](tasks/sites.yml#L37 "§doc bw.site-checks") before deploying: a host name belongs to one site only, upstream ports are unique, above 1023 and not the WAF's own, settings are real BunkerWeb setting names, and on Compose hosts the upstream is published on loopback only. Every site gets the [global WAF settings](vars/main.yml#L94 "§doc bw.global-settings") plus its own `settings`.
+The same section works on Compose hosts and Kubernetes nodes. The role [checks every site](tasks/sites.yml#L37 "§doc bw.site-checks") before deploying: a host name belongs to one site only, upstream ports are unique, above 1023 and not the WAF's own, settings are real BunkerWeb setting names, and on Compose hosts the upstream is published on loopback only. Every site gets the [global WAF settings](vars/main.yml#L88 "§doc bw.global-settings") plus its own `settings`.
 
 **Why no autodiscovery:** BunkerWeb can also find sites by watching container labels, but that needs the Docker API (root-equivalent) or a socket proxy, cannot see a rootless host's per-project APIs at all, and would let any project's repository claim any host name. Here only the inventory can, and only superusers edit it.
 
@@ -88,7 +88,7 @@ BunkerWeb keeps its settings and the admin UI's accounts in a database. The defa
 
 **Discouraged.** The UI is a web application with full control of the WAF: attack surface the WAF itself does not need, and a second place where its settings change, unreviewed. It is there for learning BunkerWeb; once you know which settings you want, put them in the inventory (`projects[].waf`, `bunkerweb_*`), where they are reviewed and versioned, and turn the UI off. Every run warns while it is on.
 
-Two separate settings ([both](../../group_vars/all/advanced.yml#L1189 "§doc bw.ui-settings")): `bunkerweb_ui_enabled` turns it on, listening on `127.0.0.1` only, for a browser on that machine or through an SSH tunnel; `bunkerweb_ui_remote_access`, off by default, also opens it to the tailnet (it needs Tailscale; UFW opens the port on `tailscale0` alone, and the rule goes when the setting does). It needs a database server, asks for the vault credentials (turn on 2FA in the UI), and runs one worker process (`bunkerweb_ui_workers`), ~130 MB; the UI's own default, one per CPU, took ~820 MB on a 20-CPU host. Reach it through an SSH tunnel:
+Two separate settings ([both](../../group_vars/all/advanced.yml#L1189 "§doc bw.ui-settings")): `bunkerweb_ui_enabled` turns it on, listening on `127.0.0.1` only, for a browser on that machine or through an SSH tunnel; `bunkerweb_ui_remote_access`, off by default, also opens it to your VPN, Tailscale or WireGuard (it needs one of them). The UI then listens on all addresses, and the firewall lets it through on `tailscale0` and `wg0` alone, the interfaces those roles trust; every other interface stays closed by UFW's default deny. Mind who that is: every device of your tailnet, or every peer of the WireGuard mesh, which includes your other servers, not only admin workstations. It needs a database server, asks for the vault credentials (turn on 2FA in the UI), and runs one worker process (`bunkerweb_ui_workers`), ~130 MB; the UI's own default, one per CPU, took ~820 MB on a 20-CPU host. Reach it through an SSH tunnel:
 
 ```bash
 ssh -L 7000:localhost:7000 admin@your-server.example.com   # then open http://localhost:7000
@@ -221,12 +221,12 @@ The WAF's data volumes hold certificates and (with SQLite) its settings: `bunker
 
 Every setting and implementation detail is explained where it is set.
 
-- **Settings you change:** [turning the WAF on, and Kubernetes sites](../../group_vars/all/features.yml#L515 "§doc bw.feature") (`features.yml`); [WAF tuning](../../group_vars/all/advanced.yml#L1115 "§doc bw.settings"), [the database](../../group_vars/all/advanced.yml#L1169 "§doc bw.database-settings"), [the admin UI](../../group_vars/all/advanced.yml#L1189 "§doc bw.ui-settings") and [Kubernetes options](../../group_vars/all/advanced.yml#L1213 "§doc bw.k8s-settings") (`advanced.yml`); [the secrets](../../vault/secrets.yml.example#L160 "§doc bw.vault") (`vault/secrets.yml`); sites in each project's `waf:` section (above).
-- **What becomes a BunkerWeb setting:** [the global settings, one per bunkerweb_* variable](vars/main.yml#L94 "§doc bw.global-settings"), with the reason for each.
+- **Settings you change:** [turning the WAF on, and Kubernetes sites](../../group_vars/all/features.yml#L515 "§doc bw.feature") (`features.yml`); [WAF tuning](../../group_vars/all/advanced.yml#L1115 "§doc bw.settings"), [the database](../../group_vars/all/advanced.yml#L1169 "§doc bw.database-settings"), [the admin UI](../../group_vars/all/advanced.yml#L1189 "§doc bw.ui-settings") and [Kubernetes options](../../group_vars/all/advanced.yml#L1217 "§doc bw.k8s-settings") (`advanced.yml`); [the secrets](../../vault/secrets.yml.example#L160 "§doc bw.vault") (`vault/secrets.yml`); sites in each project's `waf:` section (above).
+- **What becomes a BunkerWeb setting:** [the global settings, one per bunkerweb_* variable](vars/main.yml#L88 "§doc bw.global-settings"), with the reason for each.
 - **The Compose project** (Compose hosts), `templates/waf-compose.yml.j2`: [the WAF](templates/waf-compose.yml.j2#L44 "§doc bw.compose-waf") · [the scheduler](templates/waf-compose.yml.j2#L83 "§doc bw.compose-scheduler") · [sites](templates/waf-compose.yml.j2#L97 "§doc bw.compose-sites") · [global settings](templates/waf-compose.yml.j2#L120 "§doc bw.compose-settings") · [Cloudflare real addresses](templates/waf-compose.yml.j2#L130 "§doc bw.compose-cloudflare") · [MariaDB](templates/waf-compose.yml.j2#L162 "§doc bw.compose-mariadb") · [the UI](templates/waf-compose.yml.j2#L189 "§doc bw.compose-ui")
 - **The tasks:** [site checks](tasks/sites.yml#L37 "§doc bw.site-checks") · [database, UI and secret checks](tasks/validate.yml#L7 "§doc bw.validate") · [secrets per container](tasks/settings.yml#L83 "§doc bw.secrets") · [Compose hosts: the WAF project](../projects/tasks/waf.yml#L17 "§doc bw.project")
 - **Kubernetes:** [chart values](templates/k8s-values.yaml.j2#L27 "§doc bw.k8s-values") · [hostPorts](templates/k8s-kustomization.yaml.j2#L11 "§doc bw.k8s-hostports") · [ClusterRole](templates/k8s-kustomization.yaml.j2#L39 "§doc bw.k8s-clusterrole") · [API tokens](templates/k8s-kustomization.yaml.j2#L57 "§doc bw.k8s-tokens") · [unprivileged Redis and MariaDB](templates/k8s-kustomization.yaml.j2#L71 "§doc bw.k8s-unprivileged") · [NetworkPolicies](templates/k8s-network-policies.yaml.j2#L23 "§doc bw.k8s-netpol") · [Pod Security](templates/k8s-namespace.yaml.j2#L15 "§doc bw.k8s-podsecurity") · [which cluster](tasks/k8s_install.yml#L121 "§doc bw.k8s-kubeconfig") · [secrets](tasks/k8s_install.yml#L206 "§doc bw.k8s-secrets") · [install and upgrade](tasks/k8s_install.yml#L318 "§doc bw.k8s-upgrade")
-- **Versions:** [images, pinned by digest](vars/main.yml#L21 "§doc bw.images") · [the Helm chart, pinned by SHA-256](vars/main.yml#L76 "§doc bw.chart")
+- **Versions:** [images, pinned by digest](vars/main.yml#L21 "§doc bw.images") · [the Helm chart, pinned by SHA-256](vars/main.yml#L70 "§doc bw.chart")
 
 
 ## Trade-offs

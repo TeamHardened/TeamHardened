@@ -1196,8 +1196,12 @@ bunkerweb_database_ca_file: ""   # CA certificate on the control machine that si
 #   bunkerweb_ui_enabled        listens on 127.0.0.1 only: a browser on this
 #                               machine, or an SSH tunnel
 #   bunkerweb_ui_remote_access  a SEPARATE choice, off by default: also open
-#                               it to the tailnet (needs tailscale_enabled);
-#                               UFW opens its port on tailscale0 alone
+#                               it to the VPN, Tailscale or WireGuard (needs
+#                               tailscale_enabled or wireguard_enabled). It
+#                               then listens on all addresses; UFW lets it
+#                               through on tailscale0 and wg0 alone, so every
+#                               tailnet device, or every mesh peer (the other
+#                               servers too), can reach its login page
 # Needs bunkerweb_database: mariadb or external (the UI shares the
 # scheduler's database). Credentials go in vault/secrets.yml .
 bunkerweb_ui_enabled: false

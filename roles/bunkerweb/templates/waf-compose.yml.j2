@@ -183,7 +183,7 @@ services:
 
   # ===========================================================================
   # bw-ui — the admin UI (bunkerweb_ui_enabled). Shares the scheduler's
-  # database. Listens on {{ ui_addr }}:{{ bunkerweb_ui_port }} only{{ ' (Tailscale: the firewall opens it on tailscale0 alone)' if ui_addr == '0.0.0.0' else ' — reach it through an SSH tunnel' }}.
+  # database. Listens on {{ ui_addr }}:{{ bunkerweb_ui_port }} {{ ' (bunkerweb_ui_remote_access: UFW lets it through on the VPN interfaces alone, tailscale0 and wg0)' if ui_addr == '0.0.0.0' else ' only — reach it through an SSH tunnel' }}.
   # Login with vault_bunkerweb_ui_user / _password; enable 2FA in the UI.
   # ===========================================================================
 {# §doc bw.compose-ui — The admin UI container #}
