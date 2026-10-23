@@ -38,7 +38,7 @@ Version figures come from the projects' release pages; phase 0 confirms the imag
 - **Read-only container, no capabilities**, its writable state (session logs) in one named volume in the account's home.
 - **A changed disguise.** Cowrie's default host name, banner and fake users are on every fingerprinting list; the role sets its own (from settings), so a bot cannot tell it from a real server at a glance.
 
-**Ports.** Cowrie listens on 2222 (and 2223 for Telnet, H7); the projects role's existing low-port redirect sends public 22 (and 23) there. The real `sshd` must then not be on 22 (H4): `ssh_port` moves first, with `change-ssh-port.yml`. On a `private` honeypot the redirect applies on the VPN interfaces only.
+**Ports.** Cowrie listens on 2222 (and 2223 for Telnet, H7); the projects role's existing low-port redirect sends public 22 (and 23) there. The real `sshd` must then not be on 22 (H4): `ssh_port` moves first, with `change-ssh-port.yml`. The firewall role now refuses any project whose public or peer port, or low-port redirect target, is `ssh_port` (2026-10-23): before, a project listing 22 replaced SSH's rate-limit rule and redirected every SSH connection, the admins' too, to itself. On a `private` honeypot the redirect applies on the VPN interfaces only.
 
 **Where its findings go:**
 
@@ -57,7 +57,11 @@ Version figures come from the projects' release pages; phase 0 confirms the imag
 ## 5. Decisions needed
 
 - **H1. Purpose.** (a) Both exposures, `public` and `private`, one role. (b) `public` only. (c) `private` (tripwire) only. Recommended: (a); the code is the same apart from the interfaces and the alert.
-- **H2. How it is delivered.** (a) A role (`honeypot_enabled`) that runs it as an internal project, with the checks in H4 and the containment above built in. (b) A companion guide (`docs/honeypot/`) with a Compose file and a `projects` entry to copy. Recommended: (a); the safety checks (the SSH port, no DNS, no downloads) need code, and a copied Compose file loses them.
+- **H2. How it is delivered.** Both ways run it through the projects role, so the account, ID range, checked images, updates and outbound rules are the same; they differ in what lives outside the Compose file.
+  - (a) **A role** (`honeypot_enabled`) that runs it as an internal project, like the WAF. Adds: Cowrie's configuration rendered root-owned from the inventory, so downloads and forwarding stay off; the image pinned by digest in the role and bumped by review; and the host wiring (CrowdSec's log source, the alerts, the `private` redirect). Costs a role to maintain.
+  - (b) **A companion guide** (`docs/honeypot/`) with a Compose file and a `projects` entry to copy. Simple and editable, but no-DNS, the `private` redirect and the CrowdSec source have no way to be expressed, and downloads and forwarding are whatever the project's repository says.
+  - (c) **The middle path:** (b), plus general features of `projects` that every project can use: a per-project switch that drops DNS from its egress, public ports limited to the VPN interfaces (for `private`), and a per-project CrowdSec log source (by account UID, as the WAF's). The SSH-port check this needs is already in place. What stays Cowrie-specific: keeping downloads and forwarding off (trusted to the reviewed Compose file, or checked by a small test the guide ships) and the alert digest.
+  - Recommended: (c); the general features help every project, and the honeypot teaches the pattern rather than hiding it in a role.
 - **H3. Placement.** (a) Allowed next to other projects, with a warning on every run. (b) Refused on a host with other projects. (c) Allowed anywhere, no warning. Recommended: (a); a dedicated host is better, but small setups would otherwise not run one at all.
 - **H4. The SSH port.** (a) Refuse a `public` honeypot while `ssh_port` is 22, and explain `change-ssh-port.yml`. (b) Put the honeypot on a different public port (2222) instead. Recommended: (a); bots mostly try 22, so (b) catches little.
 - **H5. Bans.** (a) CrowdSec bans honeypot visitors on this host. (b) Logs only. Recommended: (a), when `crowdsec_enabled`; phase 0 checks whether CrowdSec's hub has a Cowrie parser or one must be written.

@@ -72,6 +72,42 @@
       {{ _entries | selectattr('comment', 'defined') | map(attribute='comment') | map('string')
          | select('search', "['\"]") | list }}
 
+# §doc firewall.ssh-port-projects — No project on the SSH port
+# A project's public or peer port equal to ssh_port would take SSH away
+# from sshd. UFW identifies a rule by port and protocol, so the project's
+# plain `allow` would REPLACE the SSH rate-limit rule (and open SSH for
+# good under port knocking); on a Compose host the projects role's low-port
+# redirect would send every SSH connection, the admins' included, to the
+# project: a lockout. The same goes for a low public port whose redirect
+# target (port + projects_low_port_offset) is the SSH port, which would
+# expose sshd on that public port. Move SSH first (change-ssh-port.yml).
+- name: Refuse project ports that take over the SSH port
+  ansible.builtin.assert:
+    that: _clashes | length == 0
+    fail_msg: >-
+      These projects ports would take over SSH (ssh_port {{ ssh_port }}):
+      {{ _clashes | join('; ') }}. Move SSH to another port first
+      (change-ssh-port.yml, then ssh_port), or use another port.
+    quiet: true
+  vars:
+    _ssh: "{{ ssh_port | int }}"
+    _clashes: >-
+      {%- set out = [] -%}
+      {%- for p in host_projects | default([]) -%}
+        {%- for kind in ['public_ports', 'peer_ports'] -%}
+          {%- for e in p[kind] | default([]) if e.proto | default('tcp') in ['tcp', 'any'] -%}
+            {%- if e.port | int == _ssh | int -%}
+              {%- set _ = out.append(p.name ~ ' ' ~ kind ~ ' ' ~ e.port) -%}
+            {%- elif kind == 'public_ports' and container_mode | default('compose') == 'compose'
+                  and e.port | int < 1024
+                  and e.port | int + projects_low_port_offset | default(8000) | int == _ssh | int -%}
+              {%- set _ = out.append(p.name ~ ' public_ports ' ~ e.port ~ ' (redirected to ' ~ _ssh ~ ')') -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
 # -----------------------------------------------------------------------------
 # Step 1: Install UFW
 #

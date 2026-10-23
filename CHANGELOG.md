@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-10-23
+
+- **A project can no longer take over the SSH port.** A project whose `public_ports` or `peer_ports` listed `ssh_port`, or whose low public port was redirected to it, replaced SSH's rate-limit rule (UFW identifies rules by port and protocol; under port knocking SSH stayed open for good) and, on Compose hosts, redirected every SSH connection to the project, locking the admins out. The firewall role now refuses such a configuration and explains how to move SSH (`change-ssh-port.yml`).
+
 ## 2026-10-22
 
 - **Desktops and admin UIs are discouraged, and remote access to them is a separate choice.** `gui_enabled` now installs the desktop with a login screen on the machine's own monitor (`gui_local_login`, replacing `gui_display_manager`) and no remote access: `gui_remote_access` defaults to `none` (was `xrdp`). Set it to `xrdp` or `x11` to reach the desktop from elsewhere; setting it back to `none` removes xrdp (or GNOME's remote login) with its key, credentials and firewall rule, and keeps the desktop. BunkerWeb's UI listens on `127.0.0.1` only; `bunkerweb_ui_remote_access` (off, replacing `bunkerweb_ui_open_on_tailscale`, which was on) opens it to Tailscale or WireGuard, through the firewall rules those roles already have for their interfaces, so no rule of the UI's own is left behind when it is turned off. Both warn on every run while on.

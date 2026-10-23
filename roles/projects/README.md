@@ -168,6 +168,7 @@ Most Compose files run unchanged. The role checks the rest and stops with an exp
 | Not allowed | Why | Instead |
 |---|---|---|
 | A published port below 1024 (`"443:443"`) | An unprivileged account cannot bind it | Publish `"8443:443"` and list 443 in `public_ports` |
+| `ssh_port` in `public_ports` or `peer_ports`, or as the target a low port is redirected to | SSH would go to the project: the admins' connections too, a lockout | Move SSH first (`change-ssh-port.yml`), or use another port |
 | `network_mode: host` | Rootless host networking shares the host's loopback, where other projects' services listen | Publish the ports it needs |
 | Mounting `docker.sock` / `podman.sock` | It would let a container start containers with any setting | Remove the mount |
 | `build:` with `dockerfile_inline`, or a context outside the project | The builder reads only the project's checkout | Commit a Dockerfile in the repository |
