@@ -21,6 +21,10 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStart={{ projects_helper }} start {{ item.name }}
 ExecStop={{ projects_helper }} stop {{ item.name }}
+# A reload applies a changed Compose file: `up` recreates only the services
+# whose configuration changed. The playbook reloads a project whose checkout
+# it updated; the updater applies the commits it pulls by itself.
+ExecReload={{ projects_helper }} start {{ item.name }}
 Restart=on-failure
 RestartSec=60s
 # First start pulls (or builds) every image.

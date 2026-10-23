@@ -688,31 +688,39 @@ def images_present(name, images):
 
 def cmd_start(name):
     with locked():
-        st = load_state(name)
-        cfg = compose_config(name)
-        if set(st["current"]) == set(cfg["services"]) and images_present(name, st["current"]):
-            images = st["current"]
-        else:
-            log("=== %s: first start — fetching images ===" % name)
-            cfg, images, sources = supply(name, st)
-            hand_over_all(name, images, sources, list(images))
-            st["current"] = images
-            save_state(name, st)
-        write_override(name, images, list(cfg["services"]), cfg)
-        # Services inside another service's network namespace (the WAF's
-        # scheduler) are removed BEFORE `up`: if their parent has to be
-        # recreated (a new WAF site changes its network), Podman refuses
-        # while they exist, and Compose then fails halfway. Retrying after
-        # the failure is not safe either: Compose 2.40 leaves a half-renamed
-        # copy of the parent behind and starts that (found in testing). The
-        # cost is a restart of those services, not of the parent.
-        parents = [s for s in cfg["services"] if netns_dependents(cfg, s)]
-        remove_netns_dependents(name, cfg, parents)
-        res = compose_up(name, "--remove-orphans")
-        if res.returncode != 0:
-            raise Failure("compose up failed for %s: %s"
-                          % (name, " | ".join(res.stderr.strip().splitlines()[-3:])))
-        log("%s started" % name)
+        apply_project(name)
+
+
+def apply_project(name):
+    """Bring the project to its Compose file: `up` recreates exactly the
+    services whose configuration changed (ports, environment, volumes) and
+    leaves the others running. Used at start, by `reload` (a playbook run
+    that changed the checkout) and by an update that pulled a new commit."""
+    st = load_state(name)
+    cfg = compose_config(name)
+    if set(st["current"]) == set(cfg["services"]) and images_present(name, st["current"]):
+        images = st["current"]
+    else:
+        log("=== %s: new services or missing images — fetching images ===" % name)
+        cfg, images, sources = supply(name, st)
+        hand_over_all(name, images, sources, list(images))
+        st["current"] = images
+        save_state(name, st)
+    write_override(name, images, list(cfg["services"]), cfg)
+    # Services inside another service's network namespace (the WAF's
+    # scheduler) are removed BEFORE `up`: if their parent has to be
+    # recreated (a new WAF site changes its network), Podman refuses
+    # while they exist, and Compose then fails halfway. Retrying after
+    # the failure is not safe either: Compose 2.40 leaves a half-renamed
+    # copy of the parent behind and starts that (found in testing). The
+    # cost is a restart of those services, not of the parent.
+    parents = [s for s in cfg["services"] if netns_dependents(cfg, s)]
+    remove_netns_dependents(name, cfg, parents)
+    res = compose_up(name, "--remove-orphans")
+    if res.returncode != 0:
+        raise Failure("compose up failed for %s: %s"
+                      % (name, " | ".join(res.stderr.strip().splitlines()[-3:])))
+    log("%s started" % name)
 
 
 def cmd_stop(name):
@@ -767,6 +775,7 @@ def update_project(name):
     gens = int(S["rollback_generations"])
     host = S["hostname"]
     log("=== Checking %s ===" % name)
+    head = git_head(name)
     if not os.path.exists(os.path.join(project_dir(name), ".git")):
         pull = None  # rendered by Ansible (internal project): nothing to pull
     else:
@@ -779,6 +788,9 @@ def update_project(name):
                               preexec_fn=lambda: os.umask(0o022))
     if pull is not None and pull.returncode != 0:
         log("  WARN: git pull failed for %s (continuing): %s" % (name, pull.stderr.strip()[-200:]))
+    # A new commit may change the Compose file without changing any image
+    # (a port, an environment variable): applied below, after the images.
+    moved = pull is not None and git_head(name) != head
     st = load_state(name)
     old = dict(st["current"])
     cfg, new, sources = supply(name, st)
@@ -792,6 +804,9 @@ def update_project(name):
     if not changed:
         log("  %s is up to date" % name)
         save_state(name, st)
+        if moved:
+            log("  new commit %s: applying its Compose file" % (git_head(name) or "?")[:12])
+            apply_project(name)
         return
     hand_over_all(name, new, sources, changed)
     applied = {s: old.get(s, new[s]) for s in services}
@@ -830,6 +845,9 @@ def update_project(name):
         st["previous"] = [g for g in st["previous"] if g][:gens]
         st["current"] = applied
     save_state(name, st)
+    if moved:
+        log("  new commit %s: applying its Compose file" % (git_head(name) or "?")[:12])
+        apply_project(name)
     prune_account(p["account"], keep_set(st, gens))
     if updated and len(updated) == len(changed):
         alert(name, "Project update: %s on %s" % (name, host),

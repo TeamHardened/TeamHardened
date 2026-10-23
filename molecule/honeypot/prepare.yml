@@ -1,0 +1,104 @@
+---
+# =============================================================================
+# molecule/honeypot/prepare.yml — test-only container adjustments, and the
+# guide's two honeypot projects, copied as shipped into local git
+# repositories (cloned by the projects role)
+# =============================================================================
+
+- name: Prepare — container adjustments and test projects
+  hosts: all
+  become: true
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Refresh dnf metadata (RHEL family)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_facts.os_family == 'RedHat'
+
+    - name: Load netfilter modules (required by ufw)
+      community.general.modprobe:
+        name: "{{ item }}"
+      loop: [iptable_filter, ip6table_filter, iptable_nat, ip6table_nat]
+      failed_when: false
+
+    - name: Install git, sudo and the test helpers
+      ansible.builtin.package:
+        name: [git, curl, python3, acl, sudo, "{{ 'openssh-client' if ansible_facts.os_family == 'Debian' else 'openssh-clients' }}"]
+        state: present
+
+    # Test-only: systemd makes / a shared mount at boot on a real host. A
+    # container's / is private, and rootless Podman then warns and cannot
+    # propagate its mounts.
+    # The base role installs it on a real host (vendor package holds use dnf
+    # versionlock; the sbom_scan role registers Trivy with them).
+    - name: Install the dnf versionlock plugin (Rocky)
+      ansible.builtin.dnf:
+        name: python3-dnf-plugin-versionlock
+        state: present
+      when: ansible_facts.os_family == 'RedHat'
+
+    - name: Make / a shared mount (test container only)
+      ansible.builtin.command: mount --make-rshared /
+      changed_when: false
+
+    # Test-only: rpm sets newuidmap/newgidmap's file capabilities, but not
+    # inside a container image build (rpm -V shadow-utils reports "P"). On a
+    # real Rocky host they are present; the role checks that they work.
+    - name: Restore newuidmap/newgidmap file capabilities (Rocky test image only)
+      ansible.builtin.shell: |
+        set -e
+        dnf -y -q install libcap >/dev/null
+        setcap cap_setuid=ep /usr/bin/newuidmap
+        setcap cap_setgid=ep /usr/bin/newgidmap
+      changed_when: false
+      when: ansible_facts.os_family == 'RedHat'
+
+    # Test-only: the scenario pulls the same few Docker Hub images many times
+    # (every update checks every image), and Docker Hub's anonymous limit
+    # (100 manifest requests per 6 hours per IP) is easily reached from a
+    # workstation or a shared CI runner. mirror.gcr.io is Google's public
+    # pull-through cache of Docker Hub: same content, so the same image IDs.
+    # Podman falls back to Docker Hub for anything the mirror lacks.
+    - name: Create the registries drop-in directory (before Podman is installed)
+      ansible.builtin.file:
+        path: /etc/containers/registries.conf.d
+        state: directory
+        mode: "0755"
+
+    - name: Pull Docker Hub images through mirror.gcr.io (test only)
+      ansible.builtin.copy:
+        dest: /etc/containers/registries.conf.d/90-molecule-mirror.conf
+        mode: "0644"
+        content: |
+          [[registry]]
+          prefix = "docker.io"
+          location = "registry-1.docker.io"
+
+          [[registry.mirror]]
+          location = "mirror.gcr.io"
+
+    - name: Copy the guide's honeypot projects, as shipped
+      ansible.builtin.copy:
+        src: "../../docs/honeypot/{{ item }}/"
+        dest: "/srv/{{ item }}/"
+        mode: "0644"
+        directory_mode: "0755"
+      loop: [cowrie, opencanary]
+
+    - name: Commit them to local git repositories
+      ansible.builtin.shell: |
+        set -e
+        cd "{{ item }}"
+        [ -d .git ] && exit 0
+        git init -q -b main
+        git -c user.name=molecule -c user.email=molecule@test add -A
+        git -c user.name=molecule -c user.email=molecule@test commit -q -m "honeypot"
+        echo created
+      register: _git_init
+      changed_when: "'created' in _git_init.stdout"
+      loop: [/srv/cowrie, /srv/opencanary]

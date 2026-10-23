@@ -52,3 +52,6 @@
 
 - name: Deploy the project services, update and cleanup timers
   ansible.builtin.include_tasks: services.yml
+
+- name: Deploy the log alerts of projects that ask for them
+  ansible.builtin.include_tasks: log_alerts.yml

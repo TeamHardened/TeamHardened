@@ -26,6 +26,51 @@
     key: "{{ crowdsec_waf_account }}"
   when: *crowdsec_waf_on_compose
 
+# §doc crowdsec.project-sources — Projects' own logs (honeypots)
+# A project entry with `crowdsec: cowrie` or `crowdsec: opencanary` (Compose
+# hosts) has its container output read from the journal, trusted only from
+# its own account's UID, and parsed by this role's honeypot parsers
+# (files/honeypot/): any event from an address bans it (honeypot-touch).
+- name: List the projects that are CrowdSec log sources
+  ansible.builtin.set_fact:
+    crowdsec_project_sources: >-
+      {{ host_projects | default([]) | selectattr('crowdsec', 'defined')
+         | selectattr('crowdsec', 'in', ['cowrie', 'opencanary'])
+         | map('dict2items') | map('selectattr', 'key', 'in', ['name', 'crowdsec']) | map('items2dict') | list
+         if container_mode == 'compose' else [] }}
+
+- name: Look up the source projects' accounts
+  ansible.builtin.getent:
+    database: passwd
+  when: crowdsec_project_sources | length > 0
+
+- name: Install the honeypot parsers and their scenario
+  ansible.builtin.copy:
+    src: "honeypot/{{ item.src }}"
+    dest: "/etc/crowdsec/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { src: cowrie.yaml, dest: parsers/s01-parse/host-honeypot-cowrie.yaml }
+    - { src: opencanary.yaml, dest: parsers/s01-parse/host-honeypot-opencanary.yaml }
+    - { src: honeypot-touch.yaml, dest: scenarios/host-honeypot-touch.yaml }
+  loop_control:
+    label: "{{ item.dest }}"
+  when: crowdsec_project_sources | length > 0
+  notify: Restart crowdsec
+
+- name: Remove the honeypot parsers when no project needs them
+  ansible.builtin.file:
+    path: "/etc/crowdsec/{{ item }}"
+    state: absent
+  loop:
+    - parsers/s01-parse/host-honeypot-cowrie.yaml
+    - parsers/s01-parse/host-honeypot-opencanary.yaml
+    - scenarios/host-honeypot-touch.yaml
+  when: crowdsec_project_sources | length == 0
+  notify: Restart crowdsec
+
 # Deploy the acquisition config that tells CrowdSec which logs to watch and
 # which parsers apply to each. Restart is triggered on change so new sources
 # are picked up immediately.

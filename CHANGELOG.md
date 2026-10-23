@@ -6,6 +6,14 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-23
 
+- **Honeypots, as projects.** [docs/honeypot/](docs/honeypot/README.md) holds Compose files for Cowrie (an SSH honeypot for the internet) and OpenCanary (a tripwire for a VPN or LAN), with a guide. Nothing runs unless you add them to `projects`. The features they need are available to every project:
+  - `egress_dns: false` takes DNS away from a project's account too (it can carry data out), so with no `egress_ports` it sends nothing at all;
+  - `public_ports[].interfaces` opens a public port, and its low-port redirect, on the listed interfaces only;
+  - `crowdsec: cowrie` or `opencanary` has CrowdSec read the project's events (matched on its account's UID) and ban an address on its first one;
+  - `log_alerts` raises alerts from a project's JSON events through `host-alert`: one per new address (`immediate`), or a daily summary (`digest`);
+  - `exposed_to_attackers: true` warns on every run while the project shares its host with other projects.
+- **A project's Compose changes are applied.** A commit that changed a Compose file without changing an image (a published port, an environment variable) was pulled but never applied: the running containers kept the old configuration until the next reboot. Now a playbook run that updates a checkout reloads the project (`systemctl reload project-<name>`), and the updater applies each commit it pulls; either way only the services the change touches are recreated.
+- **A public port can belong to one project only.** Two projects listing the same public port (counting the WAF's 80 and 443, `ufw_allowed_ports`, and a low port's redirect target) had one silently replace the other's firewall rule; the projects role now refuses it.
 - **A project can no longer take over the SSH port.** A project whose `public_ports` or `peer_ports` listed `ssh_port`, or whose low public port was redirected to it, replaced SSH's rate-limit rule (UFW identifies rules by port and protocol; under port knocking SSH stayed open for good) and, on Compose hosts, redirected every SSH connection to the project, locking the admins out. The firewall role now refuses such a configuration and explains how to move SSH (`change-ssh-port.yml`).
 
 ## 2026-10-22

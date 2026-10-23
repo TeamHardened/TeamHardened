@@ -123,14 +123,20 @@
 - name: Enable and start each project
   ansible.builtin.systemd:
     name: "project-{{ item.name }}.service"
-    state: "{{ 'restarted' if item.name in projects_dockerd_restarted | default([]) else 'started' }}"
+    state: >-
+      {{ 'restarted' if item.name in projects_dockerd_restarted | default([])
+         else 'reloaded' if item.name in projects_repos_moved | default([])
+         else 'started' }}
     enabled: true
   loop: "{{ projects_running }}"
   loop_control:
     label: "{{ item.name }}"
   # Docker engine: a project whose daemon was restarted (its configuration
   # changed, dockerd.yml) lost its containers with it; restarting the unit
-  # runs `projectctl start`, which brings them back.
+  # runs `projectctl start`, which brings them back. A project whose checkout
+  # this run moved is reloaded: its new Compose file is applied, recreating
+  # only the services it changed (a running unit would otherwise keep the
+  # old configuration until the next reboot).
 
 # `state: started` also accepts a unit that is "activating" — a start still
 # in progress, or a failed start waiting for its automatic retry

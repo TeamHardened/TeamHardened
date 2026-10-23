@@ -394,32 +394,45 @@
 # service APIs belong in peer_ports (Step 6) instead.
 # -----------------------------------------------------------------------------
 
+- name: List the projects' public port rules
+  ansible.builtin.set_fact:
+    _firewall_project_public_rules: >-
+      {%- set out = [] -%}
+      {%- for p in host_projects | default([]) -%}
+        {%- for pp in p.public_ports | default([]) -%}
+          {%- for i in (pp.interfaces | default([]) or ['']) -%}
+            {%- set _ = out.append({'port': pp.port | string, 'proto': pp.proto | default('tcp'), 'interface': i,
+                  'comment': p.name ~ ' — ' ~ (pp.comment | default(pp.port | string))
+                             ~ ((' on ' ~ i) if i else '') ~ ' [managed]'}) -%}
+          {%- endfor -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
 # §doc firewall.public-ports — Projects' public ports
+# A public port with `interfaces` (a VPN such as wg0 / tailscale0, or a LAN
+# interface) is opened on those interfaces alone: a tripwire on the VPN
+# stays invisible from the internet. Each interface gets its own rule, and
+# the comment names it, so the prune step tells them apart.
 - name: Open public ports declared in projects
   community.general.ufw:
     rule: allow
-    port: "{{ item.1.port | string }}"
-    proto: "{{ item.1.proto | default('tcp') }}"
-    comment: "{{ item.0.name }} — {{ item.1.comment | default(item.1.port | string) }} [managed]"
+    port: "{{ item.port | string }}"
+    proto: "{{ item.proto }}"
+    interface: "{{ item.interface or omit }}"
+    direction: "{{ 'in' if item.interface else omit }}"
+    comment: "{{ item.comment }}"
     state: enabled
-  loop: >-
-    {{ host_projects | default([])
-       | selectattr('public_ports', 'defined')
-       | subelements('public_ports') }}
+  loop: "{{ _firewall_project_public_rules }}"
   loop_control:
-    label: "{{ item.0.name }}: {{ item.1.port }}/{{ item.1.proto | default('tcp') }}"
+    label: "{{ item.comment }}"
 
 - name: Record the projects public port rules as managed
   ansible.builtin.set_fact:
     firewall_ufw_managed_rules: >-
-      {{ firewall_ufw_managed_rules + [{'port': item.1.port | string, 'proto': item.1.proto | default('tcp'),
-           'comment': item.0.name ~ ' — ' ~ item.1.comment | default(item.1.port | string) ~ ' [managed]'}] }}
-  loop: >-
-    {{ host_projects | default([])
-       | selectattr('public_ports', 'defined')
-       | subelements('public_ports') }}
-  loop_control:
-    label: "{{ item.0.name }}: {{ item.1.port }}/{{ item.1.proto | default('tcp') }}"
+      {{ firewall_ufw_managed_rules
+         + (_firewall_project_public_rules | map('dict2items')
+            | map('rejectattr', 'key', 'equalto', 'interface') | map('items2dict') | list) }}
 
 # -----------------------------------------------------------------------------
 # Step 6: Apply cross-host inbound rules (auto-generated + manual)

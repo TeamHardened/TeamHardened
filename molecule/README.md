@@ -345,6 +345,23 @@ The podman scenario's checks with Docker as the engine (`container_runtime: dock
 
 Not covered: BunkerWeb's external database (engine-neutral, covered by `molecule/podman/`), SELinux enforcing and AppArmor's user-namespace restriction, Ubuntu 26.04 and openSUSE Leap 16 in CI (Leap's pasta networking was checked by hand in the design's spike).
 
+### `molecule/honeypot/` — Cowrie and OpenCanary as projects (users + firewall + projects + crowdsec roles)
+
+The [honeypot guide](../docs/honeypot/README.md)'s two Compose projects, from local git copies of `docs/honeypot/`, on Debian 13 (Podman) and Rocky Linux 10 (rootless Docker). Each host sits on two networks: `hp-public` (172.30.10.0/24) stands for the internet, `hp-lan` (172.30.20.0/24) for a VPN or LAN, and each host attacks the other. Cowrie takes public port 22 (the real sshd moves to 2200) with a daily digest; OpenCanary is open on the lan interface only, with immediate alerts; both have no egress and no DNS, and CrowdSec reads both. `prepare.yml` is the `projects_docker` scenario's, plus an SSH client. Docker Hub is reached through `mirror.gcr.io`. Needs internet access (Docker CE packages, the Cowrie, OpenCanary and busybox images; OpenCanary's is about 1.2 GB).
+
+| Assertion | Why it matters |
+|---|---|
+| The peer logs in to public port 22 with a guessed password and gets Cowrie's disguised host name; Cowrie's login event carries the peer's own address | The redirect reaches the honeypot, and the attacker's address survives it (pasta on Podman), which bans and alerts need |
+| OpenCanary answers on the lan address (Redis, FTP) and not on the public one; its event carries the peer's address | `public_ports[].interfaces` keeps a tripwire off the internet |
+| `ct-cowrie` and `ct-opencanary` cannot connect to the peer nor resolve a name; root and `ct-pull` can | `egress_dns: false` with no `egress_ports`: a compromised honeypot sends nothing |
+| A Cowrie event written as its account gets its address banned (`host/honeypot-touch`); the same line written as `nobody` does not | CrowdSec reads the project by its UID, so another account cannot get addresses banned |
+| OpenCanary's touch raises an immediate alert; a due Cowrie digest raises its summary | `log_alerts` in both modes, through `host-alert` |
+| The retention service deletes a session log older than 30 days and keeps a new one | Attackers' input is not kept for good |
+| A second project on public port 22 is refused, with the explanation | No public port is claimed twice |
+| Idempotence | Re-runs change nothing |
+
+Not covered: a real VPN interface (the lan network stands for it; `molecule/wireguard/` tests WireGuard), the placement warning's text, Telnet and port forwarding (off in the Compose files).
+
 ### `molecule/bunkerweb_k8s/` — BunkerWeb on Kubernetes (firewall + bunkerweb roles)
 
 Two containers. `k8s-debian13` (group `kube_control_plane`) runs a single-node k3s cluster that `prepare.yml` installs as a test fixture (pinned release, checked against its SHA-256; Traefik, the service load balancer and the metrics server off, because the WAF owns ports 80/443), with a busybox web app behind the Service `app/web` and an idle `probe` pod in `default`. Converge runs `firewall` (UFW active, SSH only) and `bunkerweb` with `container_mode: kubernetes`, a `projects` entry whose `kubernetes:` section names `app/web` and whose `waf:` serves it, the chart's MariaDB and the admin UI, HTTP only, antibot and rate limit off. `k8s-client` is the "internet": the outside requests come from it, because the machine running molecule cannot reach container addresses everywhere (Docker Desktop on WSL). `/var/lib/rancher` and `/var/lib/kubelet` are anonymous volumes (containerd's overlay snapshotter cannot stack on the container's overlay filesystem); `molecule destroy` leaves them behind (`docker volume prune`). Needs internet access (k3s, Helm, the chart, Docker Hub images) and about 2.5 GB of free memory.

@@ -60,25 +60,19 @@ docker_rootful: >-
 # An entry can have both while it moves. name, project_admins, waf,
 # public_ports and peer_ports mean the same on every runtime.
 #
-# projects is the single source of truth for all firewall needs of a project:
+# projects is the single source of truth for all firewall needs of a project.
+# A published port is an ordinary socket of the project's account, never
+# reachable by itself: list it here.
 #
-#   (published ports) — every port the compose file publishes on a non-
-#                      loopback address ("8080:80") is allowed automatically
-#                      with a UFW ROUTE rule for its container port (80);
-#                      Docker rewrites the destination before UFW filters it.
-#                      Bind a port to 127.0.0.1 to keep it local, or list its
-#                      host port in ufw_blocked_ports to keep it closed.
-#                      Podman: NOT automatic — a published port is an
-#                      ordinary socket, reachable only if listed in
-#                      public_ports or peer_ports.
-#
-#   public_ports     — host-level INPUT rules, for services that listen on the
-#                      host itself (network_mode: host) and genuinely need
-#                      internet-facing access. Not needed for published ports.
-#                      Podman: this is how a published port is opened. Ports
-#                      below 1024 are redirected to port + 8000
-#                      (projects_low_port_offset): publish "8443:443" in the
-#                      compose file and list 443 here.
+#   public_ports     — opened to the internet. Ports below 1024 are redirected
+#                      to port + 8000 (projects_low_port_offset): publish
+#                      "8443:443" in the Compose file and list 443 here.
+#                      interfaces: [wg0, tailscale0] (or a LAN interface)
+#                      opens it there alone: invisible from the internet.
+#                      Never ssh_port, and never a port another project or
+#                      ufw_allowed_ports already claims (both refused).
+#                      Each entry: {port, proto (default: tcp), interfaces,
+#                      comment}
 #
 #   peer_ports       — opened only to peer hosts in this Ansible play, using
 #                      each peer's VPN IP (WireGuard → Tailscale → LAN IP).
@@ -88,20 +82,27 @@ docker_rootful: >-
 #                      specific inventory groups instead of all play hosts.
 #                      Each entry: {port, proto (default: tcp), comment}
 #
-#   egress_ports     — outbound connections this project's containers initiate
-#                      to external hosts (the docker role's UFW-owned
-#                      DOCKER-USER allow-list). Only takes effect when
-#                      egress_filtering_enabled: true in advanced.yml. The
-#                      list is shared by all containers (DOCKER-USER sees IP
-#                      addresses, not projects). Include udp+tcp/53 if the
-#                      containers resolve external names.
-#                      Podman: enforced per project (by the project account's
-#                      UID), always — whatever egress_filtering_enabled says.
-#                      DNS is always allowed; image pulls never need an entry
-#                      (a separate account pulls). port: any lifts the
+#   egress_ports     — the only outbound connections the project's account
+#                      may make, enforced by its UID, always (whatever
+#                      egress_filtering_enabled says). DNS is allowed on top,
+#                      unless egress_dns: false. Image pulls never need an
+#                      entry (a separate account pulls). port: any lifts the
 #                      restriction for that one project.
 #                      Each entry: {port, proto (tcp|udp|any), dest (default:
 #                      any; an IP or CIDR, never a host name), comment}
+#
+#   egress_dns       — false: the account may not resolve names either (DNS
+#                      can carry data out). With no egress_ports, it then
+#                      sends nothing at all: a honeypot.
+#
+# For honeypots (docs/honeypot/), and any project whose log should alert:
+#   exposed_to_attackers — true: every run warns while it shares this host
+#                      with other projects (a host of its own is safer)
+#   crowdsec         — cowrie | opencanary: CrowdSec reads its account's
+#                      journal lines and bans the addresses (crowdsec role)
+#   log_alerts       — {mode: immediate | digest, source_field: <JSON field
+#                      with the source address>}: alerts from its JSON events,
+#                      at once per new address, or a daily digest
 #
 # The firewall fields are optional. Omit or leave empty for services that
 # need no new firewall rules (e.g. services reached exclusively via SSH
@@ -134,6 +135,10 @@ projects: []
 #   public_ports: []                   # e.g. [{port: 443, proto: tcp, comment: "HTTPS"}]
 #   peer_ports: []                     # e.g. [{port: 9000, proto: tcp, comment: "Restic S3 API"}]
 #   egress_ports: []                   # e.g. [{port: 443, proto: tcp, dest: any, comment: "HTTPS"}]
+#   egress_dns: true                   # false: no DNS either (a honeypot)
+#   exposed_to_attackers: false        # true for a honeypot: warned when it shares a host
+#   crowdsec: cowrie                   # a honeypot's events feed CrowdSec bans
+#   log_alerts: {mode: immediate, source_field: src_host}   # alerts from its JSON events
 #   build_network: true                # container_runtime: podman only — false runs the RUN
 #                                      # steps of `build:` services with no network at all
 #   waf:                               # bunkerweb_enabled only: serve it through the WAF.

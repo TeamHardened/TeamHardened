@@ -61,6 +61,14 @@
   loop_control:
     label: "{{ item.name }}"
   when: host_projects | length > 0
+  register: _projects_repos
+
+# A checkout this run moved has its Compose file applied (services.yml).
+- name: List the projects whose checkout this run updated
+  ansible.builtin.set_fact:
+    projects_repos_moved: >-
+      {{ (_projects_repos.results | default([])) | selectattr('changed', 'defined')
+         | selectattr('changed') | map(attribute='item.name') | list }}
 
 # Defensively compute users_projects_with_admins if not already set by the users
 # role (e.g. when running --tags projects without --tags users). The users_

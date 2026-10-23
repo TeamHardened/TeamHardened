@@ -1,0 +1,23 @@
+---
+# Managed by Ansible (crowdsec role) — do not edit manually.
+# A honeypot has no legitimate users, so a single touch is enough: the first
+# event from an address bans it (type trigger). Its source cannot be spoofed
+# for the services shipped: SSH and the TCP services OpenCanary runs need a
+# completed handshake before they log anything. Addresses CrowdSec
+# whitelists (private ranges) are never banned; a private tripwire's
+# alerts come from the projects role's log alerts instead.
+type: trigger
+name: host/honeypot-touch
+description: "An address touched a honeypot"
+filter: "evt.Meta.log_type == 'honeypot_touch'"
+groupby: evt.Meta.source_ip
+blackhole: 1m
+labels:
+  service: honeypot
+  confidence: 3
+  spoofable: 0
+  classification:
+    - attack.T1595
+  label: "Honeypot touch"
+  behavior: "generic:scan"
+  remediation: true

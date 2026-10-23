@@ -52,6 +52,73 @@
       {{ (_projects_current_config.content | b64decode | from_json)
          if _projects_current_config.content is defined else {} }}
 
+# §doc projects.port-claims — No public port claimed twice
+# Each public port, and the host port a low one is redirected to, can belong
+# to one project only (the WAF counts too: it holds 80 and 443, and 8080 and
+# 8443): two projects claiming one would see only the first redirect rule
+# win, or fail to publish. ufw_allowed_ports count as claims of the host's
+# own services.
+- name: Refuse a public port claimed twice
+  ansible.builtin.assert:
+    that: _dupes | length == 0
+    fail_msg: >-
+      These host ports are claimed more than once: {{ _dupes | join('; ') }}.
+      Give each project its own public ports.
+    quiet: true
+  vars:
+    _claims: >-
+      {%- set out = [] -%}
+      {%- set waf = [{'name': 'bunkerweb (the WAF)', 'public_ports': [{'port': 80}, {'port': 443}, {'port': 443, 'proto': 'udp'}]}]
+                    if bunkerweb_enabled | default(false) | bool else [] -%}
+      {%- for p in host_projects + waf -%}
+        {%- for pp in p.public_ports | default([]) -%}
+          {%- set proto = pp.proto | default('tcp') -%}
+          {%- set _ = out.append({'key': pp.port | string ~ '/' ~ proto, 'who': p.name}) -%}
+          {%- if pp.port | int < 1024 -%}
+            {%- set _ = out.append({'key': (pp.port | int + projects_low_port_offset | int) | string ~ '/' ~ proto,
+                                    'who': p.name ~ ' (redirect target)'}) -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {%- for u in ufw_allowed_ports | default([]) if u.port | string != ssh_port | string -%}
+        {%- set _ = out.append({'key': u.port | string ~ '/' ~ (u.proto | default('tcp')), 'who': 'ufw_allowed_ports'}) -%}
+      {%- endfor -%}
+      {{ out }}
+    _dupes: >-
+      {%- set out = [] -%}
+      {%- for key, group in _claims | groupby('key') if group | length > 1 -%}
+        {%- set _ = out.append(key ~ ' (' ~ (group | map(attribute='who') | join(', ')) ~ ')') -%}
+      {%- endfor -%}
+      {{ out }}
+
+# log_alerts (log_alerts.yml): `mode` immediate or digest, and the JSON field
+# that holds an event's source address.
+- name: Validate log alert settings
+  ansible.builtin.assert:
+    that:
+      - item.log_alerts.mode | default('') in ['immediate', 'digest']
+      - item.log_alerts.source_field | default('') is match('^[A-Za-z0-9_]{1,64}$')
+    fail_msg: >-
+      projects '{{ item.name }}' log_alerts needs mode (immediate or digest) and
+      source_field (the JSON field with the source address, e.g. src_ip).
+      Got: {{ item.log_alerts }}
+    quiet: true
+  loop: "{{ host_projects | selectattr('log_alerts', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# crowdsec: a log source for the crowdsec role (honeypot parsers).
+- name: Validate CrowdSec log source settings
+  ansible.builtin.assert:
+    that: item.crowdsec in ['cowrie', 'opencanary']
+    fail_msg: >-
+      projects '{{ item.name }}' crowdsec must be cowrie or opencanary (the
+      parsers the crowdsec role ships). Got: {{ item.crowdsec }}
+    quiet: true
+  loop: "{{ host_projects | selectattr('crowdsec', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
 # Account names are ct-<project> and ct-build-<project>. Linux account names
 # are limited to 32 characters, and a name that is also a valid number or
 # starts with "-" confuses tools, so project names are kept simple.
@@ -91,9 +158,12 @@
       - item.1.port | int <= 65535
       - item.1.proto | default('tcp') in ['tcp', 'udp']
       - item.1.port | int >= 1024 or (item.1.port | int + projects_low_port_offset | int) <= 65535
+      - item.1.interfaces | default([]) is sequence and item.1.interfaces | default([]) is not string
+      - item.1.interfaces | default([]) | reject('match', '^[A-Za-z0-9_.-]{1,15}$') | list | length == 0
     fail_msg: >-
       projects '{{ item.0.name }}' public_ports entry {{ item.1 }}: port
-      must be 1–65535 and proto tcp or udp. Ports below 1024 are redirected to
+      must be 1–65535 and proto tcp or udp; interfaces, if given, a list of
+      interface names (wg0, tailscale0, eth1). Ports below 1024 are redirected to
       port + projects_low_port_offset ({{ projects_low_port_offset }}), which must
       stay at or below 65535.
     quiet: true

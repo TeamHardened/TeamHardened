@@ -44,13 +44,13 @@ Because each project's traffic leaves the server as that project's account, the 
 |---|---|
 | A container escape reaching root or other projects | [one account per project](tasks/accounts.yml#L2 "§doc projects.accounts"), [its own ID range](tasks/accounts.yml#L131 "§doc projects.subids"), [a private home](tasks/accounts.yml#L65 "§doc projects.homes"); [root runs no container](files/projectctl.py#L5 "§doc projects.helper") |
 | A root Docker daemon next to the projects | [stopped and masked](tasks/install.yml#L11 "§doc projects.docker-engine"); each account's [own daemon](tasks/dockerd.yml#L2 "§doc projects.dockerd") |
-| A container engine socket handed to a container | [refused in Compose files](tasks/inspect.yml#L139 "§doc projects.no-socket") |
-| A project reaching other projects' services on the host | [no host networking](tasks/inspect.yml#L121 "§doc projects.no-host-net"); [the WAF's upstreams guarded](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules") |
+| A container engine socket handed to a container | [refused in Compose files](tasks/inspect.yml#L143 "§doc projects.no-socket") |
+| A project reaching other projects' services on the host | [no host networking](tasks/inspect.yml#L125 "§doc projects.no-host-net"); [the WAF's upstreams guarded](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules") |
 | A swapped or tampered image | [the image ID check](files/projectctl.py#L373 "§doc projects.hand-over"); [the override](files/projectctl.py#L327 "§doc projects.override") runs only verified IDs |
 | A look-alike image on another registry | [short names resolve on Docker Hub only](tasks/install.yml#L164 "§doc projects.short-names") |
 | A compromised project calling out | [per-account egress rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"), from [the firewall data](tasks/firewall.yml#L2 "§doc projects.firewall") |
 | A setuid program inside a container gaining privileges | [no-new-privileges on every service](files/projectctl.py#L327 "§doc projects.override") |
-| A bad image update taking a project down | [health checks, rollback and holds](files/projectctl.py#L764 "§doc projects.update") |
+| A bad image update taking a project down | [health checks, rollback and holds](files/projectctl.py#L772 "§doc projects.update") |
 | A project-admin planting code that root runs (a git hook) | [git data outside the checkout, root-only](tasks/project_repos.yml#L31 "§doc projects.git-dir") |
 | A project-admin's log reader opening a root shell | [a log helper with fixed options and no pager](files/project-logs.py#L5 "§doc projects.logs") |
 
@@ -98,7 +98,9 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > The rules sit in a block in UFW's `before.rules`, ahead of UFW's own output chain, so a host-wide egress allowance can never open anything for a project; blocked attempts are logged as `[UFW PROJECTS EGRESS BLOCK]` and reported by the [logging](../logging/README.md) role. This applies whatever `egress_filtering_enabled` says; `egress_ports: [{port: any}]` lifts it for one project. An unprivileged account cannot bind a port below 1024, so each such `public_ports` entry is redirected to the port plus `projects_low_port_offset` (443 → 8443), and the target accepts only redirected traffic. A project behind the WAF publishes its upstream on `127.0.0.1`, which only `ct-bunkerweb`, the project's own account and root may reach; `ct-bunkerweb` in turn may reach nothing else on loopback but DNS. Published ports are not opened by themselves: list them in `public_ports` or `peer_ports`. The block is loaded into a throwaway network namespace before UFW sees it, since a block UFW cannot load would leave the server without a firewall at the next boot.
 >
-> **Configurable:** `projects[].egress_ports`, `public_ports`, `peer_ports`, `projects_low_port_offset`. **In the code:** [the firewall data](tasks/firewall.yml#L2 "§doc projects.firewall"), [the rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"), [no low ports in Compose files](tasks/inspect.yml#L103 "§doc projects.no-low-ports").
+> Two settings narrow it further. `egress_dns: false` takes DNS away too (it can carry data out), so with no `egress_ports` the account sends nothing at all. `public_ports[].interfaces` opens a port, and its redirect, on the listed interfaces alone (a VPN's `wg0` or `tailscale0`, or a LAN interface), so it is invisible from the internet. A public port may belong to one project only, counting the WAF's and `ufw_allowed_ports`, and never be the SSH port: both are refused.
+>
+> **Configurable:** `projects[].egress_ports`, `egress_dns`, `public_ports` (and their `interfaces`), `peer_ports`, `projects_low_port_offset`. **In the code:** [no port claimed twice](tasks/validate.yml#L55 "§doc projects.port-claims"), [the firewall data](tasks/firewall.yml#L2 "§doc projects.firewall"), [the rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"), [no low ports in Compose files](tasks/inspect.yml#L107 "§doc projects.no-low-ports").
 
 </details>
 
@@ -107,9 +109,20 @@ Because each project's traffic leaves the server as that project's account, the 
 
 > **A failed update rolls the service back and holds the bad image; cleanup never removes a rollback target.**
 >
-> Every `projects_update_interval_minutes`, the project's repository is fast-forwarded, new images are pulled and built, and changed services restart one at a time in dependency order. A service that fails its health check within `rollback_wait_seconds` goes back to its previous image, which is then **held**: not retried until a different image is published. The alert reaches the security list and the project's project-admins. Root-owned state files record the running image set and `projects_rollback_generations` previous sets; cleanup removes only images outside those, never with the engine's own `image prune`, and volumes are never touched.
+> Every `projects_update_interval_minutes`, the project's repository is fast-forwarded, new images are pulled and built, and changed services restart one at a time in dependency order. A new commit's other Compose changes (a port, an environment variable) are applied after the images, recreating only the services they touch, as a playbook run does when it updates a checkout; they get no health check or rollback, so review them before merging. A service that fails its health check within `rollback_wait_seconds` goes back to its previous image, which is then **held**: not retried until a different image is published. The alert reaches the security list and the project's project-admins. Root-owned state files record the running image set and `projects_rollback_generations` previous sets; cleanup removes only images outside those, never with the engine's own `image prune`, and volumes are never touched.
 >
-> **Configurable:** `projects_update_interval_minutes`, `projects[].update_enabled`, `projects_rollback_generations`. **In the code:** [the update and rollback](files/projectctl.py#L764 "§doc projects.update"), [what cleanup keeps](files/projectctl.py#L723 "§doc projects.cleanup"), [the timer](tasks/services.yml#L27 "§doc projects.update-timer").
+> **Configurable:** `projects_update_interval_minutes`, `projects[].update_enabled`, `projects_rollback_generations`. **In the code:** [the update and rollback](files/projectctl.py#L772 "§doc projects.update"), [what cleanup keeps](files/projectctl.py#L731 "§doc projects.cleanup"), [the timer](tasks/services.yml#L27 "§doc projects.update-timer").
+
+</details>
+
+<details id="honeypots-and-log-alerts">
+<summary><strong>Honeypots and alerts from a project's log</strong></summary>
+
+> **A project can be a honeypot: warned about when it shares a host, its events banned by CrowdSec and turned into alerts.**
+>
+> The [honeypot guide](../../docs/honeypot/README.md) runs Cowrie and OpenCanary this way. `exposed_to_attackers: true` makes every run warn while such a project shares the host with others. `crowdsec: cowrie` (or `opencanary`) has CrowdSec read the account's journal lines and ban on the first event ([crowdsec](../crowdsec/README.md)). `log_alerts: {mode, source_field}` has a small helper, run every minute, read the project's JSON events (by its account's UID, so no other account can fake them) and raise alerts through `host-alert`: `immediate`, one per new source address, at most once a day each; `digest`, one summary a day.
+>
+> **Configurable:** `projects[].exposed_to_attackers`, `crowdsec`, `log_alerts`. **In the code:** [the placement warning](tasks/inspect.yml#L191 "§doc projects.exposed"), [the alert helper](files/project-log-alerts.py#L3 "§doc projects.log-alerts").
 
 </details>
 
@@ -217,7 +230,7 @@ A fresh host with the other engine, with the data restored there, works the same
 
 - **Settings you change:** [`projects`, the same on every runtime](../../group_vars/all/features.yml#L45 "§doc projects.projects-setting") and [`container_runtime`](../../group_vars/all/features.yml#L11 "§doc projects.engine-setting") (`features.yml`); [the project settings](../../group_vars/all/advanced.yml#L135 "§doc projects.settings") (`advanced.yml`).
 - **The tasks:** [settings checked](tasks/validate.yml#L2 "§doc projects.validate") · [Compose files checked](tasks/inspect.yml#L2 "§doc projects.inspect") · [the accounts](tasks/accounts.yml#L2 "§doc projects.accounts") · [ID ranges](tasks/accounts.yml#L131 "§doc projects.subids") · [private homes](tasks/accounts.yml#L65 "§doc projects.homes") · [short names](tasks/install.yml#L164 "§doc projects.short-names") · [Docker CE, and no root daemon](tasks/install.yml#L11 "§doc projects.docker-engine") · [each account's dockerd](tasks/dockerd.yml#L2 "§doc projects.dockerd") · [firewall data](tasks/firewall.yml#L2 "§doc projects.firewall") · [the update timer](tasks/services.yml#L27 "§doc projects.update-timer") · [removing a project](tasks/remove.yml#L2 "§doc projects.remove")
-- **projectctl** (`files/projectctl.py`): [overview](files/projectctl.py#L5 "§doc projects.helper") · [the override](files/projectctl.py#L327 "§doc projects.override") · [image supply](files/projectctl.py#L360 "§doc projects.image-supply") · [the ID check](files/projectctl.py#L373 "§doc projects.hand-over") · [what cleanup keeps](files/projectctl.py#L723 "§doc projects.cleanup") · [updates and rollback](files/projectctl.py#L764 "§doc projects.update"); [the log helper](files/project-logs.py#L5 "§doc projects.logs"); [host-wide Podman settings](templates/containers-hardening.conf.j2#L3 "§doc projects.containers-conf"); [a rootless dockerd's unit](templates/dockerd-user.service.j2#L8 "§doc projects.dockerd-unit")
+- **projectctl** (`files/projectctl.py`): [overview](files/projectctl.py#L5 "§doc projects.helper") · [the override](files/projectctl.py#L327 "§doc projects.override") · [image supply](files/projectctl.py#L360 "§doc projects.image-supply") · [the ID check](files/projectctl.py#L373 "§doc projects.hand-over") · [what cleanup keeps](files/projectctl.py#L731 "§doc projects.cleanup") · [updates and rollback](files/projectctl.py#L772 "§doc projects.update"); [the log helper](files/project-logs.py#L5 "§doc projects.logs"); [host-wide Podman settings](templates/containers-hardening.conf.j2#L3 "§doc projects.containers-conf"); [a rootless dockerd's unit](templates/dockerd-user.service.j2#L8 "§doc projects.dockerd-unit")
 - **Elsewhere:** [the firewall rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules") (firewall role), [project-admins' sudo](../users/templates/sudoers_admins.j2#L90 "§doc users.sudo-projects") (users role), [the projects' audit rules](../auditd/templates/audit.rules.j2#L531 "§doc auditd.rules-projects") (auditd role).
 
 | Distribution | Podman | docker-compose (Podman) | Docker (with Compose) |

@@ -1,0 +1,128 @@
+---
+# =============================================================================
+# molecule/honeypot/molecule.yml — the honeypot companion projects
+# (docs/honeypot/) and the project features they need
+#
+# Debian 13 runs both honeypots on Podman, Rocky Linux 10 on rootless Docker,
+# each from the Compose files the guide ships (copied into local git
+# repositories by prepare.yml). Each host attacks the other:
+#   - Cowrie on public 22 (redirected to 8022, then 2222): a password login from the
+#     peer is recorded with the peer's own address
+#   - OpenCanary on the "lan" network only (interfaces): reached there, not
+#     over the public address
+#   - the honeypot accounts send nothing, DNS included (egress_dns: false)
+#   - CrowdSec bans an address from the honeypots' own lines only
+#   - log alerts: OpenCanary's at once, Cowrie's daily digest
+#   - session logs older than the retention are deleted
+#   - a public port claimed twice is refused
+#
+# The real sshd is on 2200 here (ssh_port), so the honeypot can take 22.
+# About 4 GB of free RAM and 6 GB of disk (OpenCanary's image is 1.2 GB,
+# stored twice per host).
+# Run from the project root:
+#   molecule test -s honeypot
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  - name: hp-debian13
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
+    # Anonymous volume (disk-backed): the accounts' image stores need a
+    # filesystem the daemons' overlay storage can use (not the container's own
+    # overlayfs).
+    volumes:
+      - /var/lib/project-accounts
+    # Two networks: "public" (the first, the default route) and "lan", where
+    # OpenCanary listens alone (public_ports[].interfaces).
+    docker_networks:
+      - name: hp-public
+        ipam_config:
+          - subnet: 172.30.10.0/24
+      - name: hp-lan
+        ipam_config:
+          - subnet: 172.30.20.0/24
+    networks:
+      - name: hp-public
+      - name: hp-lan
+
+  - name: hp-rockylinux10
+    image: "geerlingguy/docker-rockylinux10-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /usr/lib/systemd/systemd'
+    # Anonymous volume (disk-backed): the accounts' image stores need a
+    # filesystem the daemons' overlay storage can use (not the container's own
+    # overlayfs).
+    volumes:
+      - /var/lib/project-accounts
+    # Two networks: "public" (the first, the default route) and "lan", where
+    # OpenCanary listens alone (public_ports[].interfaces).
+    docker_networks:
+      - name: hp-public
+        ipam_config:
+          - subnet: 172.30.10.0/24
+      - name: hp-lan
+        ipam_config:
+          - subnet: 172.30.20.0/24
+    networks:
+      - name: hp-public
+      - name: hp-lan
+
+provisioner:
+  name: ansible
+  inventory:
+    group_vars:
+      all:
+        ansible_user: root
+    host_vars:
+      hp-debian13:
+        ansible_python_interpreter: /usr/bin/python3
+      hp-rockylinux10:
+        ansible_python_interpreter: /usr/bin/python3
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+    # See molecule/docker/molecule.yml: a stray top-level fact fails here.
+    ANSIBLE_INJECT_FACT_VARS: "False"
+
+verifier:
+  name: ansible
+
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - destroy

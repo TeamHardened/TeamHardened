@@ -1,0 +1,112 @@
+---
+# =============================================================================
+# molecule/honeypot/converge.yml — users, firewall, projects and crowdsec,
+# with the guide's two honeypots as projects
+#
+# The real group_vars/all/*.yml files are loaded; only what the test needs is
+# overridden (as role parameters, which take precedence over vars_files):
+#   container_runtime — podman on Debian, docker on Rocky
+#   ssh_port: 2200 — the real sshd is off 22, which Cowrie takes
+#   projects — the two entries as the guide shows them: Cowrie public with a
+#       daily digest, OpenCanary on the "lan" interface only with immediate
+#       alerts; both exposed_to_attackers, with no egress and no DNS
+#   projects_docker_registry_mirrors — Docker Hub through mirror.gcr.io
+# =============================================================================
+
+- name: Converge — the honeypots as projects
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  vars:
+    # The interface on the "lan" network (172.30.20.0/24): Docker does not
+    # promise interface names, so it is found by its address.
+    lan_if: >-
+      {{ ansible_facts | dict2items | selectattr('value.ipv4.address', 'defined')
+         | selectattr('value.ipv4.address', 'match', '172\.30\.20\.')
+         | map(attribute='value.device') | first }}
+    test_vars: &test_vars
+      ssh_port: 2200
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      server_timezone: UTC
+      from_email: alerts@molecule.test
+      alert_email: ops@molecule.test
+      alert_email_subject_prefix: "[MOLECULE]"
+      alert_email_ops: ""
+      container_mode: compose
+      container_runtime: "{{ 'podman' if ansible_facts.os_family == 'Debian' else 'docker' }}"
+      admin_group: admins
+      admin_users:
+        - name: opsadmin
+          uid: 1001
+          comment: "Molecule superuser"
+          email: opsadmin@molecule.test
+          ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINY9gjOlPyLG7RwPzaordBJz87EeL9dzwFC5XjTLZQB2 opsadmin@molecule"
+      port_knocking_enabled: false
+      tailscale_enabled: false
+      tailscale_ssh: false
+      cloudflared_enabled: false
+      wireguard_enabled: false
+      webhook_enabled: false
+      ids_enabled: false
+      gui_x11_forwarding: false
+      syslog_remote_host: ""
+      egress_filtering_enabled: false
+      bunkerweb_enabled: false
+      crowdsec_enabled: true
+      projects_docker_registry_mirrors: ["https://mirror.gcr.io"]
+      ufw_allowed_ports:
+        - { port: "2200", proto: tcp, comment: "SSH" }
+      projects:
+        # As docs/honeypot/README.md shows them.
+        - name: cowrie
+          repo: "file:///srv/cowrie"
+          branch: main
+          compose_file: "{{ 'docker-compose.podman.yml' if ansible_facts.os_family == 'Debian' else 'docker-compose.yml' }}"
+          update_enabled: true
+          exposed_to_attackers: true
+          egress_ports: []
+          egress_dns: false
+          public_ports:
+            - { port: 22, proto: tcp, comment: "Cowrie honeypot SSH" }
+          crowdsec: cowrie
+          log_alerts: { mode: digest, source_field: src_ip }
+        - name: opencanary
+          repo: "file:///srv/opencanary"
+          branch: main
+          compose_file: "{{ 'docker-compose.podman.yml' if ansible_facts.os_family == 'Debian' else 'docker-compose.yml' }}"
+          update_enabled: true
+          exposed_to_attackers: true
+          egress_ports: []
+          egress_dns: false
+          public_ports:
+            - { port: 21, proto: tcp, interfaces: ["{{ lan_if }}"], comment: "OpenCanary FTP" }
+            - { port: 80, proto: tcp, interfaces: ["{{ lan_if }}"], comment: "OpenCanary HTTP" }
+            - { port: 3306, proto: tcp, interfaces: ["{{ lan_if }}"], comment: "OpenCanary MySQL" }
+            - { port: 6379, proto: tcp, interfaces: ["{{ lan_if }}"], comment: "OpenCanary Redis" }
+            - { port: 3389, proto: tcp, interfaces: ["{{ lan_if }}"], comment: "OpenCanary RDP" }
+          crowdsec: opencanary
+          log_alerts: { mode: immediate, source_field: src_host }
+
+  pre_tasks:
+    - name: Resolve each host's address for its peers (as playbook.yml does)
+      ansible.builtin.set_fact:
+        _vpn_ip: "{{ ansible_facts.default_ipv4.address }}"
+
+    - name: Install the alert helper (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: alerts
+      vars: *test_vars
+
+  roles:
+    - role: users
+      vars: *test_vars
+    - role: firewall
+      vars: *test_vars
+    - role: projects
+      vars: *test_vars
+    - role: crowdsec
+      vars: *test_vars

@@ -60,3 +60,16 @@ journalctl_filter:
 labels:
   type: syslog
 {% endif %}
+{# §doc crowdsec.source-projects — Projects' own logs (honeypots) #}
+{% for p in crowdsec_project_sources | default([]) %}
+---
+# Project {{ p.name }} ({{ p.crowdsec }}): its containers' output, from its
+# account ct-{{ p.name }} only. journald sets _UID itself, so another account
+# cannot write lines here that get an address banned.
+source: journalctl
+journalctl_filter:
+  - _UID={{ ansible_facts.getent_passwd['ct-' ~ p.name][1] }}
+labels:
+  type: syslog
+  honeypot: {{ p.crowdsec }}
+{% endfor %}

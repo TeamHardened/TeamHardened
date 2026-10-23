@@ -159,6 +159,7 @@ Companion service guides (Docker Compose stacks for management services referenc
 - [wazuh-server](docs/wazuh-server/README.md) — Wazuh manager, indexer, and dashboard that receives telemetry from the `wazuh_agent` role for cross-host SIEM correlation
 - [mattermost](docs/mattermost/README.md) — self-hosted Slack alternative wired into the webhook alert pipeline, for teams that don't want alerts in a third-party chat service
 - [infisical](docs/infisical/README.md) — self-hosted secrets manager, an alternative to sharing the ansible-vault password directly among admins
+- [honeypot](docs/honeypot/README.md) — Cowrie (an SSH honeypot on the internet) and OpenCanary (a tripwire on the VPN) as projects of this playbook, that send nothing out, feed CrowdSec bans and raise alerts
 
 > [!IMPORTANT]
 > **Deployed service security is your responsibility**

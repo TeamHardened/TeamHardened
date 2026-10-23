@@ -1,6 +1,6 @@
 # Plan: honeypots as included projects (Cowrie and OpenCanary)
 
-**Status:** decided for Cowrie (2026-10-23): H1–H8 in section 6. OpenCanary's decisions **O1–O4** are open. Nothing is built yet.
+**Status:** built (2026-10-23): H1–H8 and O1–O4 in section 6, all as recommended. The guide is [docs/honeypot/](../honeypot/README.md); the general features are in the projects, firewall and crowdsec roles; `molecule/honeypot/` tests both honeypots on both engines.
 
 ## 1. Why
 
@@ -55,7 +55,7 @@ Already in place (2026-10-23): the firewall role refuses any project whose publi
 - **Read-only container, no capabilities**, its writable state (session logs) in one named volume in the account's home, kept 30 days by default (H8).
 - **A changed disguise.** Cowrie's default host name, banner and fake users are on every fingerprinting list; the shipped configuration replaces them, and the guide says to pick your own.
 
-**Ports.** Cowrie listens on 2222 (and 2223 for Telnet, off by default, H7); the projects role's low-port redirect sends public 22 (and 23) there. The real `sshd` must then not be on 22 (H4): the general SSH-port check refuses it, and the guide explains `change-ssh-port.yml`.
+**Ports.** Cowrie listens on 2222 (and 2223 for Telnet, off by default, H7); the projects role's low-port redirect sends public 22 (and 23) to 8022 (8023), which the Compose file publishes to them. The real `sshd` must then not be on 22 (H4): the general SSH-port check refuses it, and the guide explains `change-ssh-port.yml`.
 
 **Where its findings go:** its JSON log to the container's output, so the journal under the account's UID (`project-logs cowrie`) and the remote syslog collector; CrowdSec bans (F3, H5); the digest or immediate alert (F4).
 
@@ -87,20 +87,51 @@ Cowrie (decided 2026-10-23):
 - **H7. Telnet: off by default**, with a comment in the Compose file saying why: Telnet traffic is mostly IoT botnets replaying default passwords, far noisier than SSH and less instructive, and it is one more public port (23) with its own redirect. Turning it on is one setting plus `23` in `public_ports`.
 - **H8. Session log retention: 30 days**, a setting.
 
-OpenCanary (open):
+OpenCanary (decided 2026-10-23, as recommended):
 
 - **O1. Exposure.** (a) `private` in the shipped entry, `public` possible with a comment on the noise. (b) `private` only. Recommended: (a); the same F2 setting decides, and a lab may want to watch the internet's scans.
 - **O2. Services on by default.** (a) A small set an intruder's scan looks for: HTTP (a login page), FTP, MySQL, Redis and RDP, the rest listed and off. (b) Only FTP, as upstream ships. (c) Everything that works without extra packages. Recommended: (a); a tripwire needs a few likely targets, and each service is one more parser of hostile input.
 - **O3. The image.** (a) Thinkst's published image, pinned by digest like every image here. (b) Built from its Dockerfile by the project's builder account. Recommended: (a) if phase 0 finds the published image current and maintained, otherwise (b).
 - **O4. Both honeypots on one host.** (a) Allowed, with distinct ports (F6). (b) One per host. Recommended: (a); together they cover SSH in depth and the rest wide.
 
-## 7. Risks and what is out of scope
+## 7. Phase 0 results (2026-10-23)
+
+Both images run by hand as the project account `ct-second` on the Podman test host (Debian 13), attacked from the Rocky host: read-only, every capability dropped, `no-new-privileges`, `pasta` networking, the account's empty outbound rules.
+
+| Finding | Cowrie 3.1.2 | OpenCanary 0.9.10 |
+|---|---|---|
+| Image | `cowrie/cowrie`, signed; runs as UID 999; no shell in it (distroless) | `thinkst/opencanary`, about 1.2 GB; starts as root and drops to `nobody` itself |
+| Runs as configured | yes, with one named volume for `var/` (session logs) | yes, as `user: 65534:65534`, started with `twistd -noy .../opencanary.tac --pidfile=` directly: `opencanaryd --dev` writes `/var/run/opencanaryd.pid` (read-only here) and calls the real `sudo` when not root |
+| Events in the journal | JSON, with `COWRIE_HONEYPOT_LOGTYPE=plain` and `COWRIE_OUTPUT_JSONLOG_LOGFILE=/dev/stdout` (the image's rotating log type cannot seek on standard output) | JSON, the console handler alone; startup lines are `logtype` 1001, real events carry their own (Redis 17001) |
+| The attacker's address | `src_ip` the peer's own address through `pasta` | `src_host` the peer's own address through `pasta` |
+| Recorded | every login attempt with user name and password, the commands typed, a TTY log per session, the client's SSH fingerprint | the request or command per service; bare connects are not logged by most services |
+| Downloads | **no setting turns them off**: `wget`, `curl`, `tftp` and `nc` in its shell connect for real. With no outbound rules, they hang until the session times out | n/a |
+| Forwarding | **on by default** (`forwarding = true`); `COWRIE_SSH_FORWARDING=no` turned it off, and an `ssh -L` tunnel got nothing | n/a |
+| Memory | ~73 MB, plus ~17 MB for the account's `pasta` | ~61 MB |
+
+**CrowdSec's hub** has an official `crowdsecurity/cowrie-logs` parser, but it only reads Cowrie's text "new connection" lines for Telnet, and no official scenario bans on honeypot events; the rest are third-party community items. So the crowdsec role ships its own small parser per honeypot (their JSON) and one scenario: any touch bans the address at once. A touch cannot come from a spoofed address: SSH and the TCP services chosen for OpenCanary (O2) need a completed handshake. Addresses CrowdSec whitelists (private ranges, so a `private` tripwire's intruders on the VPN) are alerted on but not banned.
+
+**Settled by the spike:**
+
+- **Downloads (H6):** the shipped Compose file cannot switch them off; the account's empty outbound rules stop them. Its comment says so: giving the project `egress_ports` lets every `wget` an attacker types leave from your address.
+- **One Compose file per engine:** `network_mode: pasta` exists on Podman only, so each honeypot ships `docker-compose.yml` (rootless Docker, which keeps addresses already) and `docker-compose.podman.yml`, picked with the entry's `compose_file`.
+- **OpenCanary next to the WAF:** its HTTP service cannot take public 80 (the WAF holds it, and 8080, the redirect target). F6 must count the WAF's ports too.
+- **Retention (H8):** a second container in Cowrie's Compose project, on the same volume and with no network, deletes session logs older than `RETENTION_DAYS` (30) at start and once a day.
+
+**Found while building it** (the Molecule scenario):
+
+- **A Compose change without a new image was never applied.** The playbook and the updater fast-forwarded the checkout, but only image changes recreated containers, so a changed port or disguise waited for the next reboot. A playbook run that moves a checkout now reloads the project, and the updater applies the commits it pulls; Compose recreates only the services they touch.
+- **Public 22 lands on 8022**, the redirect target (port + `projects_low_port_offset`), so Cowrie's Compose file publishes `8022:2222`, not `2222:2222`. The projects role's warning for an unpublished redirect target named it.
+- **OpenCanary refuses to start when two services share a port**, enabled or not: `httpproxy` moved to 3128, off the HTTP service's 8080.
+- **DNS through a NAT rule** (Docker's embedded resolver on 127.0.0.11) reaches its listener on another port, so `egress_dns: false` matches the connection's original port 53, not the port it ends up at.
+
+## 8. Risks and what is out of scope
 
 - **A container escape** lands in the honeypot's account, which owns nothing else and can send nothing out. A kernel exploit is the remaining path, as for every project; a dedicated host limits what it reaches.
 - **Legal and provider terms.** Some hosting providers forbid honeypots, or treat the traffic they attract as abuse. Session logs hold what attackers type, which can include credentials stolen elsewhere: they are retained for a fixed time (H8) and readable by root only. The guide says to check both before turning one on.
 - **Out of scope:** high-interaction honeypots (real systems for attackers to use), malware capture and analysis, and sharing data with outside feeds (DShield, CrowdSec's community blocklist beyond what `crowdsec_enabled` already does).
 
-## 8. Phases
+## 9. Phases
 
 0. **Spike** on the test hosts, for both images: as rootless projects on both engines (user, ports, read-only root, OpenCanary on unprivileged ports), their logs in the journal, memory use, the client's address through the redirect (`pasta` on Podman), and whether CrowdSec's hub parses either.
 1. **The general features** F1, F2, F5 and F6 in the projects and firewall roles, with tests (no DNS proven from inside a container; a VPN-only public port reachable over `wg0` and not over the public address; duplicate ports refused).

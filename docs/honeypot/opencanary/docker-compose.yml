@@ -1,0 +1,44 @@
+---
+# OpenCanary, a tripwire honeypot, as a project of this playbook (rootless
+# Docker: container_runtime: docker). On Podman use docker-compose.podman.yml,
+# the same file with pasta networking. See ../README.md for the projects
+# entry that runs it, on the VPN interfaces only by default.
+#
+# Each service it runs is a trap an intruder's port scan finds: nothing
+# legitimate ever connects, so every event is an alert. It runs as its own
+# unprivileged account (ct-opencanary), as `nobody` inside, read-only, with
+# every capability dropped, and its account may send nothing at all.
+#
+# Differences from upstream's Compose file:
+#   - no host networking (the projects role refuses it: a project on the
+#     host's network could reach every service on the host's loopback); its
+#     ports are published instead
+#   - low services listen on port + 8000 (FTP 21 on 8021, HTTP 80 on 8080),
+#     where the firewall's redirect for public_ports 21 and 80 sends them
+#   - started with twistd directly: `opencanaryd --dev` writes a PID file to
+#     /var/run (read-only here) and calls sudo when it is not root
+#   - opencanary.conf logs to standard output only (the system journal)
+#   - every service in opencanary.conf has a port of its own (httpproxy
+#     moved to 3128): OpenCanary refuses to start when two share one,
+#     even a service that is off
+
+services:
+  opencanary:
+    image: docker.io/thinkst/opencanary:0.9.10@sha256:4e51338e3b6e349652b0604be656d9b8fc1cde2cd40409b2e956f1da3eb673a1
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    entrypoint: ["/opencanary/.venv/bin/twistd"]
+    command: ["-noy", "/opencanary/.venv/bin/opencanary.tac", "--pidfile="]
+    ports:
+      # One per service enabled in opencanary.conf, the same port inside and
+      # out. 8021 and 8080 are the redirect targets of public 21 and 80. On a
+      # host that also runs the WAF, leave HTTP off: the WAF holds 80 and 8080.
+      - "8021:8021"   # FTP
+      - "8080:8080"   # HTTP, a login page
+      - "3306:3306"   # MySQL
+      - "6379:6379"   # Redis
+      - "3389:3389"   # RDP
+    volumes:
+      - ./opencanary.conf:/etc/opencanaryd/opencanary.conf:ro
+    restart: unless-stopped

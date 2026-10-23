@@ -25,7 +25,8 @@
                                 'uid': ansible_facts.getent_passwd[a.name][1],
                                 'egress_any': eg | selectattr('port', 'equalto', 'any') | list | length > 0,
                                 'egress': eg,
-                                'loopback_only': a.host_loopback | default([])}) -%}
+                                'loopback_only': a.host_loopback | default([]),
+                                'dns': a.egress_dns | default(true)}) -%}
       {%- endfor -%}
       {{ out }}
     projects_fw_redirects: >-
@@ -33,7 +34,8 @@
       {%- for p in projects_running -%}
         {%- for pp in p.public_ports if pp.port | int < 1024 -%}
           {%- set _ = out.append({'port': pp.port | int, 'proto': pp.proto | default('tcp'),
-                                  'target': pp.port | int + projects_low_port_offset | int}) -%}
+                                  'target': pp.port | int + projects_low_port_offset | int,
+                                  'interfaces': pp.interfaces | default([])}) -%}
         {%- endfor -%}
       {%- endfor -%}
       {{ out | unique }}

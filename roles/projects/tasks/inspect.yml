@@ -95,7 +95,11 @@
           'loopback_published': ns.loopback,
           'waf': r.item.waf | default({}),
           'waf_upstreams': r.item.waf_upstreams | default([]),
-          'host_loopback': r.item.host_loopback | default([])
+          'host_loopback': r.item.host_loopback | default([]),
+          'egress_dns': r.item.egress_dns | default(true) | bool,
+          'exposed_to_attackers': r.item.exposed_to_attackers | default(false) | bool,
+          'crowdsec': r.item.crowdsec | default(''),
+          'log_alerts': r.item.log_alerts | default({})
         }) -%}
       {%- endfor -%}
       {{ out }}
@@ -183,3 +187,21 @@
     - item.1.port | int < 1024
     - ((item.1.port | int + projects_low_port_offset | int) | string ~ '/' ~ (item.1.proto | default('tcp')))
       not in item.0.published
+
+# §doc projects.exposed — A honeypot next to other projects
+# A project that invites attackers (exposed_to_attackers: true, a honeypot)
+# makes the host's address better known to them, and an attacker who breaks
+# out of it and then out of its account is next to the other projects. A
+# host of its own is safer; sharing one is allowed, and warned about.
+- name: Warn that a project exposed to attackers shares this host
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: {{ _exposed | join(', ') }} invites attackers
+      (exposed_to_attackers) and shares {{ inventory_hostname }} with
+      {{ _others | join(', ') }}. A host of its own is safer: an attacker who
+      escapes it is one account away from them, and attention it draws falls
+      on this host's address.
+  vars:
+    _exposed: "{{ projects_running | selectattr('exposed_to_attackers') | map(attribute='name') | list }}"
+    _others: "{{ projects_running | rejectattr('exposed_to_attackers') | map(attribute='name') | list }}"
+  when: _exposed | length > 0 and _others | length > 0

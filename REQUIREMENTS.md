@@ -76,6 +76,7 @@ Memory marked *measured* was measured as above; the disk figures are estimates.
 | `bunkerweb_enabled: true` (SQLite) | **~280–310 MB** *measured*: BunkerWeb ~150–220 MB, its scheduler ~90–140 MB | ~1–2 GB of images, stored twice (pull account and WAF account) | On rootless Docker, add one daemon (~140 MB). |
 | `bunkerweb_database: mariadb` | **+~550–680 MB** *measured* | +~0.5 GB of images, the database | MariaDB with its default buffer sizes. |
 | `bunkerweb_ui_enabled: true` | **+~130 MB** *measured*, with one worker process | +~0.3 GB of images | `bunkerweb_ui_workers` (advanced.yml, 1); the UI's own default, one worker per CPU, took ~820 MB on a 20-CPU host. |
+| Honeypots ([docs/honeypot/](docs/honeypot/README.md), as projects) | **~90 MB** *measured* for Cowrie (~73 MB, plus its pasta networking) and **~60 MB** for OpenCanary on Podman; on rootless Docker, one daemon each (~140 MB) | Cowrie ~0.3 GB of images plus its session logs (30 days); OpenCanary ~1.2 GB of images; both stored twice (pull account and project account) | A log alerts helper runs once a minute, briefly. |
 | `suricata_enabled: true` | **~500–540 MB** *measured*, with one worker thread | ~100 MB of rules | Mostly the loaded ET Open rule set, so it holds on small servers too. More threads (`suricata_af_packet_threads`) for busy links cost more. |
 | `crowdsec_enabled: true` | **~190 MB** *measured*: the agent ~170 MB, its firewall bouncer ~20 MB | ~100 MB | |
 | `falco_enabled: true` | **~220 MB** *measured*: Falco ~140 MB, its rules follower falcoctl ~80 MB | ~100 MB | |

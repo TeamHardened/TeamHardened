@@ -1,0 +1,300 @@
+---
+# =============================================================================
+# molecule/honeypot/verify.yml — the honeypots attacked by the peer, and the
+# project features they rely on
+#
+# Debian runs them on Podman, Rocky on rootless Docker. Every check runs on
+# both hosts, one at a time, with the peer as the attacker.
+# =============================================================================
+
+- name: Verify — the test helper
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    # Test-only: run a command as an account the way projectctl does.
+    - name: Install the molecule-as test helper
+      ansible.builtin.copy:
+        dest: /usr/local/bin/molecule-as
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          a="$1"; shift; u=$(id -u "$a"); h=$(getent passwd "$a" | cut -d: -f6)
+          cd / && exec runuser -u "$a" -- env -i HOME="$h" PATH=/usr/local/bin:/usr/bin:/bin \
+            XDG_RUNTIME_DIR=/run/user/$u DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus \
+            DOCKER_HOST=unix:///run/user/$u/docker.sock "$@"
+
+    - name: Write the attacker's askpass helper (a guessed password)
+      ansible.builtin.copy:
+        dest: /usr/local/bin/molecule-askpass
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          echo letmein
+
+- name: Verify — the honeypots, attacked by the peer (one host at a time)
+  hosts: all
+  become: true
+  serial: 1
+  vars:
+    peer: "{{ (groups['all'] | difference([inventory_hostname])) | first }}"
+    # Addresses by network: Docker does not promise which one the default
+    # route takes (it is the lan here), so default_ipv4 is not "public".
+    me_public: >-
+      {{ ansible_facts | dict2items | selectattr('value.ipv4.address', 'defined')
+         | map(attribute='value.ipv4.address') | select('match', '172\.30\.10\.') | first }}
+    me_lan: >-
+      {{ ansible_facts | dict2items | selectattr('value.ipv4.address', 'defined')
+         | map(attribute='value.ipv4.address') | select('match', '172\.30\.20\.') | first }}
+    peer_public: >-
+      {{ hostvars[peer].ansible_facts | dict2items | selectattr('value.ipv4.address', 'defined')
+         | map(attribute='value.ipv4.address') | select('match', '172\.30\.10\.') | first }}
+    peer_lan: >-
+      {{ hostvars[peer].ansible_facts | dict2items | selectattr('value.ipv4.address', 'defined')
+         | map(attribute='value.ipv4.address') | select('match', '172\.30\.20\.') | first }}
+  tasks:
+    - name: Wait until both honeypot units are running
+      ansible.builtin.command: systemctl is-active project-cowrie.service project-opencanary.service
+      register: units
+      until: units.rc == 0
+      retries: 30
+      delay: 5
+      changed_when: false
+
+    # ---- Cowrie on public 22 --------------------------------------------------
+    - name: Log in to this host's Cowrie from the peer, on public 22
+      ansible.builtin.shell: |
+        SSH_ASKPASS=/usr/local/bin/molecule-askpass SSH_ASKPASS_REQUIRE=force DISPLAY=x \
+          timeout 40 setsid ssh -tt -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+          -o PreferredAuthentications=password -p 22 root@{{ me_public }} 'hostname; exit' 2>/dev/null | tr -d '\r'
+      delegate_to: "{{ peer }}"
+      register: cowrie_login
+      changed_when: false
+      failed_when: false
+
+    - name: Read Cowrie's login events
+      ansible.builtin.shell: |
+        journalctl _UID=$(id -u ct-cowrie) -o cat --no-pager | grep '^{' | python3 -c '
+        import json, sys
+        for l in sys.stdin:
+            e = json.loads(l)
+            if e.get("eventid") == "cowrie.login.success":
+                print(e.get("src_ip"), e.get("username"), e.get("password"))'
+      register: cowrie_events
+      until: (peer_public ~ ' root letmein') in cowrie_events.stdout
+      retries: 10
+      delay: 2
+      changed_when: false
+
+    - name: Assert the login reached Cowrie, with the peer's own address
+      ansible.builtin.assert:
+        that:
+          - "'backup02' in cowrie_login.stdout"                 # the disguise, not the real host name
+          - (peer_public ~ ' root letmein') in cowrie_events.stdout
+        fail_msg: "login: {{ cowrie_login.stdout }} / events: {{ cowrie_events.stdout }}"
+
+    # ---- OpenCanary on the lan interface only ----------------------------------
+    - name: Send Redis a command from the peer, over the lan and over the public address
+      ansible.builtin.shell: |
+        r() { printf 'PING\r\n' | timeout 5 bash -c "exec 3<>/dev/tcp/$1/6379; cat >&3; timeout 3 head -c 6 <&3" 2>/dev/null || echo none; }
+        printf 'lan: %s\n' "$(r {{ me_lan }})"
+        printf 'public: %s\n' "$(r {{ me_public }})"
+        printf 'ftp-lan-21: %s\n' "$(timeout 5 bash -c 'exec 3<>/dev/tcp/{{ me_lan }}/21; timeout 3 head -c 3 <&3' 2>/dev/null || echo none)"
+        printf 'ftp-public-21: %s\n' "$(timeout 5 bash -c 'exec 3<>/dev/tcp/{{ me_public }}/21; timeout 3 head -c 3 <&3' 2>/dev/null || echo none)"
+      args:
+        executable: /bin/bash
+      delegate_to: "{{ peer }}"
+      register: canary
+      changed_when: false
+
+    - name: Read OpenCanary's events
+      ansible.builtin.shell: |
+        journalctl _UID=$(id -u ct-opencanary) -o cat --no-pager | grep '^{' | python3 -c '
+        import json, sys
+        for l in sys.stdin:
+            e = json.loads(l)
+            if e.get("src_host"):
+                print(e.get("logtype"), e.get("src_host"), e.get("dst_port"))'
+      register: canary_events
+      until: canary_events.stdout is search(peer_lan | regex_escape)
+      retries: 10
+      delay: 2
+      changed_when: false
+
+    - name: Assert OpenCanary answers on the lan only, and records the peer's address
+      ansible.builtin.assert:
+        that:
+          - "canary.stdout is search('lan: -NOAUT')"              # Redis answered (auth required)
+          - "'public: none' in canary.stdout"                    # not over the public address
+          - "canary.stdout is search('ftp-lan-21: 220')"         # 21 redirected to 8021, on the lan
+          - "'ftp-public-21: none' in canary.stdout"
+          - canary_events.stdout is search(peer_lan | regex_escape)
+        fail_msg: "{{ canary.stdout }} / events: {{ canary_events.stdout }}"
+
+    # ---- No egress, not even DNS --------------------------------------------------
+    - name: Try outbound connections and DNS from the honeypot accounts
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          t() {
+            if $2 timeout 5 bash -c "exec 3<>/dev/tcp/{{ peer_public }}/22" 2>/dev/null
+            then echo "$1-tcp=open"; else echo "$1-tcp=blocked"; fi
+          }
+          d() {
+            if molecule-as "$1" timeout 8 getent hosts mirror.gcr.io >/dev/null 2>&1
+            then echo "$1-dns=resolved"; else echo "$1-dns=blocked"; fi
+          }
+          # The peer's Cowrie listens on 22: root (the control) reaches it.
+          t ct-cowrie "molecule-as ct-cowrie"
+          t ct-opencanary "molecule-as ct-opencanary"
+          t root ""
+          d ct-cowrie
+          d ct-opencanary
+          d ct-pull
+      register: egress
+      changed_when: false
+
+    - name: Assert the honeypot accounts send nothing, DNS included
+      ansible.builtin.assert:
+        that:
+          - "'ct-cowrie-tcp=blocked' in egress.stdout"
+          - "'ct-opencanary-tcp=blocked' in egress.stdout"
+          - "'root-tcp=open' in egress.stdout"                   # the control: the port is open
+          - "'ct-cowrie-dns=blocked' in egress.stdout"
+          - "'ct-opencanary-dns=blocked' in egress.stdout"
+          - "'ct-pull-dns=resolved' in egress.stdout"            # the control: DNS works otherwise
+        fail_msg: "{{ egress.stdout }}"
+
+- name: Verify — findings, retention and refusals
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  tasks:
+    # ---- CrowdSec bans from the honeypots' own lines only -------------------------
+    - name: Pick this run's test addresses
+      ansible.builtin.set_fact:
+        hp_ip: "203.0.113.{{ 250 | random(start=1) }}"
+        forged_ip: "198.51.100.{{ 250 | random(start=1) }}"
+
+    # journald sets _UID itself: the same line, written as the honeypot's
+    # account, is an attack; written as nobody, it must be ignored.
+    - name: Write one Cowrie event as its account, and the same as nobody
+      ansible.builtin.shell: |
+        set -eu
+        w() {
+          printf '%s\n' SYSLOG_IDENTIFIER=cowrie-cowrie-1 \
+            "MESSAGE={\"eventid\": \"cowrie.login.failed\", \"src_ip\": \"$2\", \"username\": \"root\"}" |
+            setpriv --reuid="$1" --regid="$1" --clear-groups logger --journald
+        }
+        w "$(id -u ct-cowrie)" {{ hp_ip }}
+        w 65534 {{ forged_ip }}
+      changed_when: true
+
+    - name: Wait for the honeypot's address to be banned
+      ansible.builtin.command: cscli decisions list --ip {{ hp_ip }} -o json
+      register: hp_ban
+      until: hp_ban.stdout | from_json | default([], true) | length > 0
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Read the decisions for the forged line
+      ansible.builtin.command: cscli decisions list --ip {{ forged_ip }} -o json
+      register: forged_ban
+      changed_when: false
+
+    - name: Lift the test ban
+      ansible.builtin.command: cscli decisions delete --ip {{ hp_ip }}
+      changed_when: true
+
+    - name: Assert only the honeypot's own line led to a ban
+      ansible.builtin.assert:
+        that:
+          - (hp_ban.stdout | from_json)[0].decisions[0].scenario == 'host/honeypot-touch'
+          - forged_ban.stdout | from_json | default([], true) | length == 0
+        fail_msg: "honeypot: {{ hp_ban.stdout }} / forged: {{ forged_ban.stdout }}"
+
+    # ---- Log alerts ---------------------------------------------------------------
+    # OpenCanary: immediate, from the peer's touch above. Cowrie: a digest,
+    # due once a day; its window is moved back so the next run sends it.
+    - name: Wait for OpenCanary's immediate alert
+      ansible.builtin.shell: journalctl -t project-opencanary SYSLOG_FACILITY=19 --no-pager -o cat | grep -c 'opencanary touched by' || true
+      register: canary_alert
+      until: canary_alert.stdout | int > 0
+      retries: 20
+      delay: 6
+      changed_when: false
+
+    - name: Make Cowrie's digest due, and run the alert helper
+      ansible.builtin.shell: |
+        set -e
+        f=/var/lib/project-log-alerts/cowrie.json
+        python3 -c "import json; s=json.load(open('$f')); s['digest']['since'] -= 90000; json.dump(s, open('$f', 'w'))"
+        /usr/local/sbin/project-log-alerts
+        journalctl -t project-cowrie SYSLOG_FACILITY=19 --no-pager -o cat | grep -c 'cowrie: .* events from' || true
+      register: cowrie_digest
+      changed_when: true
+
+    - name: Assert both alerts were raised
+      ansible.builtin.assert:
+        that:
+          - canary_alert.stdout | int > 0
+          - cowrie_digest.stdout_lines[-1] | int > 0
+        fail_msg: "opencanary: {{ canary_alert.stdout }} / cowrie digest: {{ cowrie_digest.stdout }}"
+
+    # ---- Retention of Cowrie's session logs ---------------------------------------
+    - name: Plant an old and a new session log, and restart Cowrie's project
+      ansible.builtin.shell: |
+        set -e
+        e={{ 'podman' if ansible_facts.os_family == 'Debian' else 'docker' }}
+        c=$(molecule-as ct-cowrie $e ps --format '{% raw %}{{.Names}}{% endraw %}' | grep retention)
+        molecule-as ct-cowrie $e exec "$c" sh -c \
+          'mkdir -p /var/lib/cowrie/tty && touch -d @$(( $(date +%s) - 40*86400 )) /var/lib/cowrie/tty/old && touch /var/lib/cowrie/tty/new'
+        systemctl restart project-cowrie.service
+        sleep 5
+        c=$(molecule-as ct-cowrie $e ps --format '{% raw %}{{.Names}}{% endraw %}' | grep retention)
+        molecule-as ct-cowrie $e exec "$c" ls /var/lib/cowrie/tty
+      register: retention
+      changed_when: true
+
+    - name: Assert the old session log went and the new one stayed
+      ansible.builtin.assert:
+        that:
+          - "'new' in retention.stdout_lines"
+          - "'old' not in retention.stdout_lines"
+        fail_msg: "{{ retention.stdout_lines }}"
+
+    # ---- A public port claimed twice is refused ---------------------------------
+    - name: Run the projects role's checks with a duplicate public port
+      block:
+        - name: Include the checks
+          ansible.builtin.include_role:
+            name: projects
+            tasks_from: validate
+          vars:
+            container_mode: compose
+            container_runtime: "{{ 'podman' if ansible_facts.os_family == 'Debian' else 'docker' }}"
+            bunkerweb_enabled: false
+            ufw_allowed_ports: []
+            host_projects:
+              - { name: one, repo: "file:///srv/cowrie", public_ports: [{ port: 22 }] }
+              - { name: two, repo: "file:///srv/cowrie", public_ports: [{ port: 22 }] }
+
+        - name: The checks should have stopped
+          ansible.builtin.set_fact:
+            dup_stopped: false
+      rescue:
+        - name: Record why they stopped
+          ansible.builtin.set_fact:
+            dup_stopped: true
+            dup_msg: "{{ ansible_failed_result.msg | default('') }}"
+
+    - name: Assert the duplicate was refused with the explanation
+      ansible.builtin.assert:
+        that:
+          - dup_stopped
+          - dup_msg is search('claimed more than once')
+        fail_msg: "stopped={{ dup_stopped }}: {{ dup_msg | default('') }}"

@@ -4,10 +4,13 @@
       firewall_owner_rules_family     "4" or "6"
       firewall_owner_rules_prefix     chain name prefix, e.g. ufw-projects
       firewall_owner_rules_title      what the block is for (comment)
-      firewall_owner_rules_redirects  [{port, proto, target}]
+      firewall_owner_rules_redirects  [{port, proto, target, interfaces}]
+                                      interfaces: if set, the only ones redirected
       firewall_owner_rules_guards     [{port, allowed_uids, label}]
       firewall_owner_rules_accounts   [{name, uid, kind, egress_any, egress,
-                                       loopback_only}]
+                                       loopback_only, dns}]
+                                      dns: false drops DNS too, so with no
+                                      egress the account sends nothing
 -#}
 {% set p = firewall_owner_rules_prefix %}
 {% set lo = '::1' if firewall_owner_rules_family == '6' else '127.0.0.0/8' %}
@@ -27,7 +30,9 @@
 :{{ p }}-redirect - [0:0]
 :{{ p }}-redirect-local - [0:0]
 {% for r in firewall_owner_rules_redirects %}
--A {{ p }}-redirect -p {{ r.proto }} --dport {{ r.port }} -m addrtype --dst-type LOCAL -j REDIRECT --to-ports {{ r.target }}
+{%   for i in (r.interfaces | default([]) or ['']) %}
+-A {{ p }}-redirect{{ (' -i ' ~ i) if i else '' }} -p {{ r.proto }} --dport {{ r.port }} -m addrtype --dst-type LOCAL -j REDIRECT --to-ports {{ r.target }}
+{%   endfor %}
 -A {{ p }}-redirect-local -o lo -p {{ r.proto }} --dport {{ r.port }} -j REDIRECT --to-ports {{ r.target }}
 {% endfor %}
 COMMIT
@@ -48,8 +53,13 @@ COMMIT
 # and was redirected (conntrack remembers the original port). A connection
 # sent straight to the target port is not accepted here; it is dropped by
 # UFW's default policy unless something else allows it.
+# A port limited to some interfaces (public_ports[].interfaces: a VPN or a
+# LAN) is redirected and accepted there only: from anywhere else it is
+# neither, so UFW's default deny drops it.
 {% for r in firewall_owner_rules_redirects %}
--A {{ p }}-input -p {{ r.proto }} --dport {{ r.target }} -m conntrack --ctstate DNAT --ctorigdstport {{ r.port }} -j ACCEPT
+{%   for i in (r.interfaces | default([]) or ['']) %}
+-A {{ p }}-input{{ (' -i ' ~ i) if i else '' }} -p {{ r.proto }} --dport {{ r.target }} -m conntrack --ctstate DNAT --ctorigdstport {{ r.port }} -j ACCEPT
+{%   endfor %}
 {% endfor %}
 
 # Per-account egress. This runs BEFORE UFW's own output rules, so a host-wide
@@ -73,6 +83,14 @@ COMMIT
 {% endfor %}
 
 {% endif %}
+{% for a in firewall_owner_rules_accounts if not (a.dns | default(true)) %}
+# {{ a.name }} may not resolve names (egress_dns: false): DNS can carry data
+# out, and the local resolver on loopback would forward its queries. Matched
+# on the original port: a resolver reached through a NAT rule (Docker's
+# embedded 127.0.0.11 inside a container host) has another port by now.
+-A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -p udp -m conntrack --ctorigdstport 53 -j REJECT
+-A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -p tcp -m conntrack --ctorigdstport 53 -j REJECT
+{% endfor %}
 {% for a in firewall_owner_rules_accounts if a.loopback_only | default([]) | length > 0 %}
 # {{ a.name }} reaches the host's loopback for a few ports only: its
 # upstreams ({{ a.loopback_only | join(', ') }}, accepted by the guards above when guarded) and
@@ -82,8 +100,8 @@ COMMIT
 # trust their callers to be local: CrowdSec's API, projects' loopback-only
 # ports. Everything else on loopback, and on the host's own addresses
 # (also routed over lo), is logged and refused.
--A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -p udp --dport 53 -j RETURN
--A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -p tcp --dport 53 -j RETURN
+-A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -p udp -m conntrack --ctorigdstport 53 -j RETURN
+-A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -p tcp -m conntrack --ctorigdstport 53 -j RETURN
 {%   for port in a.loopback_only %}
 -A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -p tcp --dport {{ port }} -j RETURN
 {%   endfor %}
@@ -97,8 +115,10 @@ COMMIT
 {% for a in firewall_owner_rules_accounts %}
 
 # {{ a.name }} ({{ a.kind }})
+{%   if a.dns | default(true) %}
 -A {{ p }}-uid-{{ a.uid }} -p udp --dport 53 -j ACCEPT
 -A {{ p }}-uid-{{ a.uid }} -p tcp --dport 53 -j ACCEPT
+{%   endif %}
 {%   if a.kind == 'pull' %}
 # Image downloads: registries are HTTPS-only. Registries sit behind CDNs
 # whose addresses change, so this account — and only this one — gets

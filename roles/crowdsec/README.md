@@ -34,10 +34,11 @@ Enrolled in CrowdSec's Console, a server also receives addresses that other Crow
 
 | Threat | Mitigation in the code |
 |---|---|
-| SSH password guessing | [SSH logins](templates/acquis.yaml.j2#L11 "§doc crowdsec.source-ssh") read with the [sshd collection](tasks/configure.yml#L44 "§doc crowdsec.collections") |
+| SSH password guessing | [SSH logins](templates/acquis.yaml.j2#L11 "§doc crowdsec.source-ssh") read with the [sshd collection](tasks/configure.yml#L89 "§doc crowdsec.collections") |
 | Port scans | [the firewall's dropped packets](templates/acquis.yaml.j2#L23 "§doc crowdsec.source-ufw") |
 | Web attacks on the projects behind the WAF | [BunkerWeb's log](templates/acquis.yaml.j2#L38 "§doc crowdsec.source-waf"), with BunkerWeb's own parser and the HTTP and CVE scenarios |
-| Forged lines getting an address banned | [only the WAF's account counts](tasks/configure.yml#L6 "§doc crowdsec.waf-account") |
+| Attackers who touched a honeypot | [the honeypot projects' own logs](templates/acquis.yaml.j2#L63 "§doc crowdsec.source-projects"), with [this role's parsers and a ban on the first touch](tasks/configure.yml#L29 "§doc crowdsec.project-sources") |
+| Forged lines getting an address banned | [only the WAF's account counts](tasks/configure.yml#L6 "§doc crowdsec.waf-account"), and each honeypot's own |
 | Detections that are never enforced | [bans in the firewall](tasks/install.yml#L377 "§doc crowdsec.bouncer"), with [the bouncer registered](tasks/install.yml#L337 "§doc crowdsec.bouncer-key") |
 | CrowdSec unable to start next to the WAF | [the local API on its own port](tasks/install.yml#L306 "§doc crowdsec.lapi-port") |
 | Bans nobody hears about | [the ban digest](templates/crowdsec-digest.sh.j2#L5 "§doc crowdsec.digest") |
@@ -52,7 +53,7 @@ Enrolled in CrowdSec's Console, a server also receives addresses that other Crow
 >
 > SSH logins come from `auth.log` (`secure` on RHEL) and dropped packets from `kern.log`, both written by the logging role. BunkerWeb writes no log file on the host: its log is its container's output, read from the journal. BunkerWeb puts the site's name and a request ID in front of nginx's usual fields, so the `bunkerity/bunkerweb` collection from BunkerWeb's makers parses it, and brings the nginx and HTTP scenarios; `crowdsecurity/http-cve` adds exploit attempts for known CVEs.
 >
-> **Configurable:** `crowdsec_extra_collections`. **In the code:** [SSH](templates/acquis.yaml.j2#L11 "§doc crowdsec.source-ssh"), [the firewall](templates/acquis.yaml.j2#L23 "§doc crowdsec.source-ufw"), [the WAF](templates/acquis.yaml.j2#L38 "§doc crowdsec.source-waf"), [the collections](tasks/configure.yml#L44 "§doc crowdsec.collections").
+> **Configurable:** `crowdsec_extra_collections`. **In the code:** [SSH](templates/acquis.yaml.j2#L11 "§doc crowdsec.source-ssh"), [the firewall](templates/acquis.yaml.j2#L23 "§doc crowdsec.source-ufw"), [the WAF](templates/acquis.yaml.j2#L38 "§doc crowdsec.source-waf"), [the collections](tasks/configure.yml#L89 "§doc crowdsec.collections").
 
 </details>
 
@@ -107,7 +108,7 @@ Enrolled in CrowdSec's Console, a server also receives addresses that other Crow
 >
 > Enrollment happens once, with the key in `vault_crowdsec_enroll_key`. In exchange the engine shares the addresses it bans with CrowdSec. See [Enrolling](#enrolling-in-the-community-blocklist).
 >
-> **Configurable:** `crowdsec_enroll`. **In the code:** [the enrollment](tasks/configure.yml#L73 "§doc crowdsec.enroll").
+> **Configurable:** `crowdsec_enroll`. **In the code:** [the enrollment](tasks/configure.yml#L118 "§doc crowdsec.enroll").
 
 </details>
 
@@ -205,7 +206,7 @@ If your own address keeps getting banned, whitelist it in `/etc/crowdsec/parsers
 
 1. Register at [app.crowdsec.net 🡽](https://app.crowdsec.net/) and copy an enrollment key (Security Engines → Add).
 2. Add `vault_crowdsec_enroll_key` to `vault/secrets.yml` ([example](../../vault/secrets.yml.example)).
-3. Set `crowdsec_enroll: true` ([features.yml](../../group_vars/all/features.yml#L637 "§doc crowdsec.enable-setting")) and run the playbook with `--tags crowdsec`.
+3. Set `crowdsec_enroll: true` ([features.yml](../../group_vars/all/features.yml#L642 "§doc crowdsec.enable-setting")) and run the playbook with `--tags crowdsec`.
 
 ### Removing CrowdSec
 
@@ -224,9 +225,9 @@ CrowdSec's packages come from its own repository, which distribution updates nev
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off, and the community blocklist](../../group_vars/all/features.yml#L637 "§doc crowdsec.enable-setting") (`features.yml`); [the digest, the API port and extra collections](../../group_vars/all/advanced.yml#L502 "§doc crowdsec.settings") (`advanced.yml`).
+- **Settings you change:** [on or off, and the community blocklist](../../group_vars/all/features.yml#L642 "§doc crowdsec.enable-setting") (`features.yml`); [the digest, the API port and extra collections](../../group_vars/all/advanced.yml#L502 "§doc crowdsec.settings") (`advanced.yml`).
 - **Installation**, `tasks/install.yml`: [what the role sets up](tasks/main.yml#L2 "§doc crowdsec.overview") · [the key check](tasks/install.yml#L96 "§doc crowdsec.key") · [the pin](vars/Debian.yml#L29 "§doc crowdsec.fingerprint") · [the RHEL pins](vars/RedHat.yml#L31 "§doc crowdsec.fingerprint-rpm") · [the API port](tasks/install.yml#L306 "§doc crowdsec.lapi-port") · [the bouncer's key](tasks/install.yml#L337 "§doc crowdsec.bouncer-key") · [the bouncer](tasks/install.yml#L377 "§doc crowdsec.bouncer")
-- **What it reads**, `templates/acquis.yaml.j2` and `tasks/configure.yml`: [SSH](templates/acquis.yaml.j2#L11 "§doc crowdsec.source-ssh") · [the firewall](templates/acquis.yaml.j2#L23 "§doc crowdsec.source-ufw") · [the WAF](templates/acquis.yaml.j2#L38 "§doc crowdsec.source-waf") · [the WAF's account](tasks/configure.yml#L6 "§doc crowdsec.waf-account") · [the collections](tasks/configure.yml#L44 "§doc crowdsec.collections") · [enrollment](tasks/configure.yml#L73 "§doc crowdsec.enroll")
+- **What it reads**, `templates/acquis.yaml.j2` and `tasks/configure.yml`: [SSH](templates/acquis.yaml.j2#L11 "§doc crowdsec.source-ssh") · [the firewall](templates/acquis.yaml.j2#L23 "§doc crowdsec.source-ufw") · [the WAF](templates/acquis.yaml.j2#L38 "§doc crowdsec.source-waf") · [the WAF's account](tasks/configure.yml#L6 "§doc crowdsec.waf-account") · [the collections](tasks/configure.yml#L89 "§doc crowdsec.collections") · [enrollment](tasks/configure.yml#L118 "§doc crowdsec.enroll")
 - **Reporting:** [the ban digest](templates/crowdsec-digest.sh.j2#L5 "§doc crowdsec.digest")
 - **Tests:** the [podman](../../molecule/README.md#moleculepodman--rootless-podman-projects-and-the-bunkerweb-waf-users--firewall--projects--crowdsec-roles) scenario bans an address from WAF lines and checks the bouncer's set.
 

@@ -1,0 +1,21 @@
+---
+# Managed by Ansible (crowdsec role) — do not edit manually.
+# OpenCanary's JSON events, from a project with `crowdsec: opencanary` (its
+# account's journal lines only, by UID). Its startup lines (logtype 1001)
+# have no source address and are skipped; every other event is a touch.
+onsuccess: next_stage
+name: host/honeypot-opencanary
+description: "OpenCanary honeypot JSON events (projects role, crowdsec: opencanary)"
+filter: >-
+  evt.Line.Labels.honeypot == 'opencanary'
+  && evt.Parsed.message startsWith '{'
+  && JsonExtract(evt.Parsed.message, 'src_host') != ''
+statics:
+  - meta: log_type
+    value: honeypot_touch
+  - meta: service
+    value: opencanary
+  - meta: source_ip
+    expression: JsonExtract(evt.Parsed.message, 'src_host')
+  - meta: honeypot_event
+    expression: JsonExtract(evt.Parsed.message, 'logtype')

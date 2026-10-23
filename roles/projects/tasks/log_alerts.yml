@@ -1,0 +1,92 @@
+---
+# =============================================================================
+# projects role — alerts from a project's log (projects[].log_alerts)
+#
+# project-log-alerts (files/project-log-alerts.py) runs every minute and raises
+# host-alert alerts from the JSON events of the projects that ask for them: at
+# once for a new source address (mode: immediate, a tripwire), or a daily
+# digest (mode: digest, a public honeypot). Installed only while a project
+# asks; removed, with its state, when none does.
+# =============================================================================
+
+- name: Note whether any project asks for log alerts
+  ansible.builtin.set_fact:
+    _projects_log_alerts: "{{ projects_running | selectattr('log_alerts', 'truthy') | list | length > 0 }}"
+
+- name: Install the log alert helper and its timer
+  when: _projects_log_alerts | bool
+  block:
+    - name: Deploy the log alert helper
+      ansible.builtin.copy:
+        src: project-log-alerts.py
+        dest: /usr/local/sbin/project-log-alerts
+        owner: root
+        group: root
+        mode: "0750"
+
+    - name: Deploy the log alert service and timer
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        content: "{{ item.content }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - name: projects-log-alerts.service
+          content: |
+            # Managed by Ansible (projects role).
+            [Unit]
+            Description=Projects: alerts from the logs of projects that ask for them
+
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/sbin/project-log-alerts
+            SyslogIdentifier=project-log-alerts
+        - name: projects-log-alerts.timer
+          content: |
+            # Managed by Ansible (projects role).
+            # Every minute: a tripwire's alert should not wait.
+            [Unit]
+            Description=Projects log alert timer
+
+            [Timer]
+            OnBootSec=1min
+            OnUnitActiveSec=1min
+            AccuracySec=10s
+
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+      register: _projects_log_alert_units
+
+    - name: Reload systemd for the log alert units
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: _projects_log_alert_units is changed
+
+    - name: Enable the log alert timer
+      ansible.builtin.systemd:
+        name: projects-log-alerts.timer
+        state: started
+        enabled: true
+
+- name: Remove the log alert helper when no project asks for it
+  when: not (_projects_log_alerts | bool)
+  block:
+    - name: Stop and disable the log alert timer
+      ansible.builtin.systemd:
+        name: projects-log-alerts.timer
+        state: stopped
+        enabled: false
+      failed_when: false # never installed: nothing to stop
+
+    - name: Delete the log alert helper, its units and its state
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /usr/local/sbin/project-log-alerts
+        - /etc/systemd/system/projects-log-alerts.service
+        - /etc/systemd/system/projects-log-alerts.timer
+        - /var/lib/project-log-alerts

@@ -1,0 +1,23 @@
+---
+# Managed by Ansible (crowdsec role) — do not edit manually.
+# Cowrie's JSON events, from a project with `crowdsec: cowrie` (its account's
+# journal lines only: acquis.yaml.j2 matches the account's UID). Every event
+# with a source address is one touch of the honeypot: nobody legitimate logs
+# in to it. CrowdSec's own crowdsecurity/cowrie-logs reads only Cowrie's
+# text "new connection" lines for Telnet, hence this one.
+onsuccess: next_stage
+name: host/honeypot-cowrie
+description: "Cowrie honeypot JSON events (projects role, crowdsec: cowrie)"
+filter: >-
+  evt.Line.Labels.honeypot == 'cowrie'
+  && evt.Parsed.message startsWith '{'
+  && JsonExtract(evt.Parsed.message, 'src_ip') != ''
+statics:
+  - meta: log_type
+    value: honeypot_touch
+  - meta: service
+    value: cowrie
+  - meta: source_ip
+    expression: JsonExtract(evt.Parsed.message, 'src_ip')
+  - meta: honeypot_event
+    expression: JsonExtract(evt.Parsed.message, 'eventid')
