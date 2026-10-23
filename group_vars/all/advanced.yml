@@ -1086,7 +1086,7 @@ gui_rdp_port: 3389 # xrdp, or gnome-remote-desktop on Rocky/AlmaLinux 10
 # Empty = any source (the UFW rule is open to the internet). List addresses or
 # CIDR networks to allow only those, e.g.:
 #   gui_rdp_allowed_sources: ["203.0.113.0/24", "198.51.100.7"]
-# Has no effect while gui_open_remote_port: false (Tailscale / SSH tunnel).
+# Has no effect while gui_open_remote_port: false (VPN / SSH tunnel).
 gui_rdp_allowed_sources: []
 
 # Acknowledges that with gui_open_remote_port: true, RDP logins are guarded

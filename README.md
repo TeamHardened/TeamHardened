@@ -633,7 +633,7 @@ The [k8s_storage](roles/k8s_storage/README.md) role installs Longhorn node prere
 
 ### Remote graphical access
 
-The [gui](roles/gui/README.md) role installs an optional XFCE desktop (GNOME on Rocky/AlmaLinux 10), **discouraged on servers**: off by default, warned about on every run while on, and meant for learning or for a machine you sit in front of. Turning it on gives a login screen on the machine's own monitor only; remote access over RDP is a separate setting, off by default, reached through Tailscale or an SSH tunnel. The same holds for BunkerWeb's [admin UI](roles/bunkerweb/README.md#the-admin-ui): on `127.0.0.1` only, a VPN (Tailscale or WireGuard) a separate choice.
+The [gui](roles/gui/README.md) role installs an optional XFCE desktop (GNOME on Rocky/AlmaLinux 10), **discouraged on servers**: off by default, warned about on every run while on, and meant for learning or for a machine you sit in front of. Turning it on gives a login screen on the machine's own monitor only; remote access over RDP is a separate setting, off by default, reached through a VPN (Tailscale or WireGuard) or an SSH tunnel. The same holds for BunkerWeb's [admin UI](roles/bunkerweb/README.md#the-admin-ui): on `127.0.0.1` only, a VPN (Tailscale or WireGuard) a separate choice.
 
 ☐ [Security model — attack surface and compensating controls](roles/gui/README.md#security-model)<br>
 ☐ [RDP virtual channels — clipboard, drive, printer, and audio risk per channel](roles/gui/README.md#rdp-virtual-channels)<br>

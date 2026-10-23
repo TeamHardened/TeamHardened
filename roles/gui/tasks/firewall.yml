@@ -2,9 +2,10 @@
 # Open the remote access port in UFW.
 #
 # This task only runs when gui_open_remote_port: true — which exposes the
-# RDP port beyond the tailnet / SSH tunnel. The strongly preferred
-# alternative is Tailscale (tailscale_enabled: true) with
-# gui_open_remote_port: false.
+# RDP port beyond the VPN / SSH tunnel. The strongly preferred alternative
+# is a VPN, Tailscale or WireGuard (tailscale_enabled / wireguard_enabled),
+# with gui_open_remote_port: false: those roles already let everything on
+# tailscale0 / wg0 through, so RDP needs no rule of its own there.
 #
 # gui_rdp_allowed_sources (advanced.yml) narrows the RDP rule to listed
 # addresses/networks, e.g. an office range or a jump host. Empty (the
@@ -20,7 +21,7 @@
     from_ip: "{{ item }}"
     # The comment is intentionally alarming — it appears in `ufw status` and
     # serves as a reminder that this port is exposed.
-    comment: "xrdp (RDP) — PUBLIC: use Tailscale instead if possible [managed]"
+    comment: "xrdp (RDP) — PUBLIC: use a VPN instead if possible [managed]"
   loop: "{{ gui_rdp_allowed_sources | default([], true) or ['any'] }}"
   when:
     - gui_stack == 'xfce'
@@ -38,7 +39,7 @@
     port: "{{ gui_rdp_port | string }}"
     proto: tcp
     from_ip: "{{ item }}"
-    comment: "gnome-remote-desktop (RDP) — PUBLIC: use Tailscale instead if possible [managed]"
+    comment: "gnome-remote-desktop (RDP) — PUBLIC: use a VPN instead if possible [managed]"
   loop: "{{ gui_rdp_allowed_sources | default([], true) or ['any'] }}"
   when: gui_stack == 'gnome'
 
@@ -53,7 +54,7 @@
       {{ (gui_rdp_allowed_sources | default([], true) or ['any'])
          | map('community.general.dict_kv', 'from')
          | map('combine', {'port': gui_rdp_port | string, 'proto': 'tcp',
-                           'comment': _comment ~ ' — PUBLIC: use Tailscale instead if possible [managed]'})
+                           'comment': _comment ~ ' — PUBLIC: use a VPN instead if possible [managed]'})
          | list }}
   vars:
     _comment: "{{ 'gnome-remote-desktop (RDP)' if gui_stack == 'gnome' else 'xrdp (RDP)' }}"

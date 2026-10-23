@@ -9,9 +9,9 @@
 ini_version=1
 fork=true
 
-# Listen on all interfaces. UFW or Tailscale controls which interfaces are
-# actually reachable. Binding to 0.0.0.0 lets Tailscale connections (on
-# tailscale0) reach xrdp without additional configuration.
+# Listen on all interfaces. UFW decides which are actually reachable: the
+# VPN interfaces (tailscale0, wg0), which the tailscale and wireguard roles
+# trust, and the RDP port elsewhere only with gui_open_remote_port.
 address=0.0.0.0
 port={{ gui_rdp_port }}
 

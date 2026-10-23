@@ -18,8 +18,9 @@
 # Security model: attack surface is added by installing a GUI stack, but the
 # role compensates by re-disabling all services pulled in as recommends (Avahi,
 # PulseAudio, gvfs, Bluetooth, AccountsService) and enforcing TLS on xrdp with
-# virtual channels individually controlled. Tailscale is the strongly preferred
-# access path — keep gui_open_remote_port: false and connect via tailnet.
+# virtual channels individually controlled. A VPN (Tailscale or WireGuard) or
+# an SSH tunnel is the strongly preferred access path — keep
+# gui_open_remote_port: false.
 #
 # Ordering requirement: this role must run after ids (fail2ban must exist before
 # the gui fail2ban drop-in is deployed) and after base (which disables services
@@ -90,7 +91,7 @@
       machine you sit in front of, and set gui_enabled: false when you are done.
       {% if gui_remote_access != 'none' %}REMOTE ACCESS IS ON ({{ gui_remote_access }}){{
       ', AND OPEN TO THE NETWORK with a password as the only factor' if gui_open_remote_port | bool else
-      ': reach it only through Tailscale or an SSH tunnel' }}. Turn it off with
+      ': reach it only through a VPN (Tailscale, WireGuard) or an SSH tunnel' }}. Turn it off with
       gui_remote_access: none.{% endif %}
   when: gui_enabled | bool
 
@@ -123,7 +124,7 @@
 # §doc gui.public-port — A public RDP port must be acknowledged
 # RDP logins check a password only: xrdp a Linux password, gnome-remote-
 # desktop the shared gateway credentials and then a Linux password. There is
-# no second factor, unlike SSH (key + TOTP). Reached through Tailscale or an
+# no second factor, unlike SSH (key + TOTP). Reached through a VPN or an
 # SSH tunnel, the tunnel's own login supplies one; an open port puts the
 # password alone in front of the internet. So gui_open_remote_port needs
 # gui_rdp_public_password_only: true as well, a deliberate yes.
@@ -137,7 +138,7 @@
       (it also needs gui_remote_access: xrdp).
       RDP logins have no second factor: anyone who can reach the port can
       guess passwords (rate-limited by UFW{{ ' and fail2ban' if gui_stack == 'xfce' and gui_fail2ban_jail | bool else '' }}).
-      Prefer Tailscale (tailscale_enabled) or an SSH tunnel and keep
+      Prefer a VPN (tailscale_enabled or wireguard_enabled) or an SSH tunnel and keep
       gui_open_remote_port: false. To open the port anyway, also set
       gui_rdp_public_password_only: true (advanced.yml), and narrow it with
       gui_rdp_allowed_sources.
@@ -232,14 +233,17 @@
   ansible.builtin.debug:
     msg: "{{ post_install_msg }}"
   vars:
+    _gui_wg_ip: "{{ wireguard_ip | default('<wireguard_ip>') }}"
     post_install_msg: >-
       {%- if gui_remote_access == 'none' -%}
         Desktop installed, for the machine's own monitor only (gui_remote_access: none).
         REMINDER: Re-initialise the AIDE baseline after enabling the GUI role:
           sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db{%- elif gui_remote_access == 'xrdp' -%}
         GUI installed. Connect via RDP:
-        - Via Tailscale (recommended): rdp://{{ ansible_facts.default_ipv4.address }}:{{ gui_rdp_port }}
-          (use the Tailscale IP — run `tailscale ip` on the server)
+        {% if tailscale_enabled | default(false) | bool %}- Via Tailscale (recommended):
+          rdp://<tailnet address>:{{ gui_rdp_port }} (run `tailscale ip` on the server){% endif %}
+        {% if wireguard_enabled | default(false) | bool %}- Via WireGuard (recommended):
+          rdp://{{ _gui_wg_ip }}:{{ gui_rdp_port }}{% endif %}
         - Via SSH tunnel: ssh -L {{ gui_rdp_port }}:localhost:{{ gui_rdp_port }} <user>@<server>, then rdp://localhost:{{ gui_rdp_port }}
         REMINDER: Re-initialise the AIDE baseline after enabling the GUI role:
           sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db{%- else -%}
@@ -260,7 +264,8 @@
   ansible.builtin.debug:
     msg:
       - "GNOME remote login installed. Connect with any RDP client:"
-      - "  Via Tailscale (recommended): <tailscale-ip>:{{ gui_rdp_port }}  (run `tailscale ip` on the server)"
+      - "  Via Tailscale (recommended): <tailnet address>:{{ gui_rdp_port }} (run `tailscale ip`)"
+      - "  Via WireGuard (recommended): {{ _gui_wg_ip }}:{{ gui_rdp_port }}"
       - "  Via SSH tunnel: ssh -L {{ gui_rdp_port }}:localhost:{{ gui_rdp_port }} <user>@<server>, then localhost:{{ gui_rdp_port }}"
       - "Step 1: the client asks for the RDP gateway credentials (vault_gui_rdp_username / vault_gui_rdp_password)."
       - "Step 2: the GDM login screen appears; log in with your own Linux account and password."
@@ -270,6 +275,7 @@
       - "{{ _port_note[gui_open_remote_port | bool] }}"
       - "REMINDER: Re-initialise the AIDE baseline: sudo aide --init && sudo mv /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz"
   vars:
+    _gui_wg_ip: "{{ wireguard_ip | default('<wireguard_ip>') }}"
     _port_note:
       true: "UFW rate-limits new RDP connections per source address (gui_open_remote_port: true)."
       false: "The RDP port is closed in UFW (gui_open_remote_port: false)."

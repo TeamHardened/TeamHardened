@@ -6,7 +6,7 @@
 # + password), which applies the password policy configured by the base role.
 
 # Generate a self-signed TLS certificate for xrdp if one does not exist.
-# Self-signed is acceptable for internal/Tailscale use; replace with a CA-
+# Self-signed is acceptable for VPN / SSH-tunnel use; replace with a CA-
 # signed certificate if your organisation requires it.
 # `creates:` makes this idempotent — runs only when the cert does not exist.
 #

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 330" width="960" role="img" aria-labelledby="title desc">
   <title id="title">Two ways in, two desktops</title>
-  <desc id="desc">Remote desktop is reached through Tailscale or an SSH tunnel, whose own login is the second factor and the preferred way, or through a public RDP port, which is password-only and so needs gui_rdp_public_password_only, with UFW rate limiting and optional allowed sources. On Debian, Ubuntu and openSUSE, xrdp accepts TLS only, drops root to its own account and runs in a systemd sandbox; xrdp-sesman, which stays root, checks the password through PAM, admits only admin_group and never root, and starts an XFCE session as the admin that is killed two minutes after a disconnect. On Rocky and AlmaLinux 10, gnome-remote-desktop accepts NLA only with the shared gateway credentials, then the GDM login screen asks for the user’s own password and refuses root, and starts a GNOME session. The clipboard is on; drives, printers and audio are off. Services the desktop pulls in, such as Avahi and Bluetooth, are switched off again.</desc>
+  <desc id="desc">Remote desktop is reached through a VPN (Tailscale or WireGuard) or an SSH tunnel, whose own login is the second factor and the preferred way, or through a public RDP port, which is password-only and so needs gui_rdp_public_password_only, with UFW rate limiting and optional allowed sources. On Debian, Ubuntu and openSUSE, xrdp accepts TLS only, drops root to its own account and runs in a systemd sandbox; xrdp-sesman, which stays root, checks the password through PAM, admits only admin_group and never root, and starts an XFCE session as the admin that is killed two minutes after a disconnect. On Rocky and AlmaLinux 10, gnome-remote-desktop accepts NLA only with the shared gateway credentials, then the GDM login screen asks for the user’s own password and refuses root, and starts a GNOME session. The clipboard is on; drives, printers and audio are off. Services the desktop pulls in, such as Avahi and Bluetooth, are switched off again.</desc>
   <style>
     /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
     .panel { fill: #f8fafc; stroke: #d0d7de; }
@@ -64,7 +64,7 @@
   <rect class="panel" x="0.5" y="0.5" width="959" height="329" rx="12"/>
   <!-- ways in -->
   <rect class="protected" x="20" y="30" width="220" height="80" rx="8"/>
-  <text class="t-protected title" x="30" y="51">Tailscale or SSH tunnel</text>
+  <text class="t-protected title" x="30" y="51">VPN or SSH tunnel</text>
   <text class="muted small" x="30" y="69">the tunnel's login is the</text>
   <text class="muted small" x="30" y="84">second factor (preferred)</text>
   <rect class="untrusted" x="20" y="150" width="220" height="96" rx="8"/>

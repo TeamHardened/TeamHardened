@@ -70,7 +70,7 @@
     - "{{ gui_grd_home }}/.local/share/gnome-remote-desktop"
     - "{{ gui_grd_cert_dir }}"
 
-# Self-signed is acceptable for Tailscale / SSH-tunnel use: clients pin the
+# Self-signed is acceptable for VPN / SSH-tunnel use: clients pin the
 # fingerprint on first connect (shown in the post-install message). To use a
 # CA-signed certificate instead, see "Replacing the certificate" in README.md .
 # `creates:` makes this idempotent — the certificate is generated only once.

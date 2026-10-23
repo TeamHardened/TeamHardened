@@ -561,7 +561,8 @@ monitoring_enabled: false
 #   gui_local_login    a login screen on the machine's own monitor
 #   gui_remote_access  a SEPARATE choice, off by default: none, xrdp (RDP),
 #                      or x11 (SSH X11 forwarding; not on Rocky/AlmaLinux 10).
-#                      Reachable only through Tailscale or an SSH tunnel,
+#                      Reachable only through a VPN (Tailscale, WireGuard)
+#                      or an SSH tunnel,
 #                      unless gui_open_remote_port also opens it to the
 #                      network: RDP logins check a password only (no TOTP),
 #                      so that needs gui_rdp_public_password_only too
@@ -575,7 +576,7 @@ monitoring_enabled: false
 gui_enabled: false
 gui_local_login: true # login screen on the machine's own monitor (a display manager)
 gui_remote_access: none # none | xrdp | x11 — remote access, a separate and further risk
-gui_open_remote_port: false # Keep false — reach xrdp through Tailscale or an SSH tunnel
+gui_open_remote_port: false # Keep false — reach xrdp through a VPN (Tailscale, WireGuard) or an SSH tunnel
 
 # §doc knockd.enable-setting — Port knocking on or off, and the sequence
 # -----------------------------------------------------------------------------
