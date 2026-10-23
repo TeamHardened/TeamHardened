@@ -1,6 +1,6 @@
 # Plan: a honeypot as an included project
 
-**Status:** draft (2026-10-23). Decisions needed are marked **H1–H8** (section 5). Nothing is built yet.
+**Status:** draft (2026-10-23). Decisions needed are marked **H1–H8** (section 5); H6 and H7 are decided. Nothing is built yet.
 
 ## 1. Why
 
@@ -34,7 +34,7 @@ Version figures come from the projects' release pages; phase 0 confirms the imag
 **Containment, beyond a normal project:**
 
 - **No outbound traffic at all, not even DNS.** Every project account may resolve names today; a honeypot gets an empty egress list and a new per-account flag that drops DNS too, since DNS can carry data out. It needs nothing outside: it only answers.
-- **No real downloads, no forwarding.** Cowrie can fetch the files an attacker `wget`s, and relay `ssh -L` port forwards. Both would turn it into a tool attackers use against others (or against this host's private networks), so both are off (H6).
+- **No real downloads, no forwarding, by default.** Cowrie can fetch the files an attacker `wget`s, and relay `ssh -L` port forwards. Both turn it into a tool attackers use against others (or against this host's private networks), so the shipped Compose file has both off, with a comment at each setting saying so (H6). They stay the user's to change; turning one on also needs outbound rules in the project's `egress_ports` (and DNS), since the account may send nothing by default, and the comment says that too.
 - **Read-only container, no capabilities**, its writable state (session logs) in one named volume in the account's home.
 - **A changed disguise.** Cowrie's default host name, banner and fake users are on every fingerprinting list; the role sets its own (from settings), so a bot cannot tell it from a real server at a glance.
 
@@ -60,18 +60,18 @@ Version figures come from the projects' release pages; phase 0 confirms the imag
 - **H2. How it is delivered.** Both ways run it through the projects role, so the account, ID range, checked images, updates and outbound rules are the same; they differ in what lives outside the Compose file.
   - (a) **A role** (`honeypot_enabled`) that runs it as an internal project, like the WAF. Adds: Cowrie's configuration rendered root-owned from the inventory, so downloads and forwarding stay off; the image pinned by digest in the role and bumped by review; and the host wiring (CrowdSec's log source, the alerts, the `private` redirect). Costs a role to maintain.
   - (b) **A companion guide** (`docs/honeypot/`) with a Compose file and a `projects` entry to copy. Simple and editable, but no-DNS, the `private` redirect and the CrowdSec source have no way to be expressed, and downloads and forwarding are whatever the project's repository says.
-  - (c) **The middle path:** (b), plus general features of `projects` that every project can use: a per-project switch that drops DNS from its egress, public ports limited to the VPN interfaces (for `private`), and a per-project CrowdSec log source (by account UID, as the WAF's). The SSH-port check this needs is already in place. What stays Cowrie-specific: keeping downloads and forwarding off (trusted to the reviewed Compose file, or checked by a small test the guide ships) and the alert digest.
+  - (c) **The middle path:** (b), plus general features of `projects` that every project can use: a per-project switch that drops DNS from its egress, public ports limited to the VPN interfaces (for `private`), and a per-project CrowdSec log source (by account UID, as the WAF's). The SSH-port check this needs is already in place. What stays Cowrie-specific: downloads and forwarding, off in the shipped Compose file with comments on the risk (H6), and the alert digest.
   - Recommended: (c); the general features help every project, and the honeypot teaches the pattern rather than hiding it in a role.
 - **H3. Placement.** (a) Allowed next to other projects, with a warning on every run. (b) Refused on a host with other projects. (c) Allowed anywhere, no warning. Recommended: (a); a dedicated host is better, but small setups would otherwise not run one at all.
 - **H4. The SSH port.** (a) Refuse a `public` honeypot while `ssh_port` is 22, and explain `change-ssh-port.yml`. (b) Put the honeypot on a different public port (2222) instead. Recommended: (a); bots mostly try 22, so (b) catches little.
 - **H5. Bans.** (a) CrowdSec bans honeypot visitors on this host. (b) Logs only. Recommended: (a), when `crowdsec_enabled`; phase 0 checks whether CrowdSec's hub has a Cowrie parser or one must be written.
-- **H6. Downloads and forwarding.** (a) Off, enforced. (b) Configurable. Recommended: (a); with them on, the honeypot attacks on the attacker's behalf.
-- **H7. Telnet.** (a) Off by default, a setting to turn it on. (b) On with SSH. Recommended: (a); Telnet traffic is mostly IoT botnets, noisier and less instructive.
+- **H6. Downloads and forwarding. Decided (2026-10-23): configurable, off in the shipped Compose file.** Each setting carries a comment on the risk: with downloads on, Cowrie fetches whatever URL an attacker types (other people's servers, or this host's private networks); with forwarding on, it relays the attacker's connections, so their attacks leave from your address. The comment also says either needs outbound rules in the project's `egress_ports`, since the account may send nothing by default, so turning one on is two deliberate edits, not one.
+- **H7. Telnet. Decided (2026-10-23): off by default**, with a comment in the Compose file saying why: Telnet traffic is mostly IoT botnets replaying default passwords, far noisier than SSH and less instructive, and it is one more public port (23) with its own redirect. Turning it on is one setting plus `23` in `public_ports`.
 - **H8. Session log retention.** (a) 30 days, a setting. (b) Kept until removed by hand. Recommended: (a).
 
 ## 6. Phases
 
 0. **Spike** on the test hosts: Cowrie's image as a rootless project on both engines (its user, ports, read-only root), the JSON log in the journal, memory use, the client's address through the redirect, and whether CrowdSec's hub can parse Cowrie.
-1. **The role and its tests**: `honeypot_enabled`, the `public` exposure, the containment (no egress, no DNS, no downloads or forwarding), the SSH-port check; a Molecule scenario that logs in from the peer, runs commands, and proves the container can reach nothing, DNS included.
+1. **The role and its tests**: `honeypot_enabled`, the `public` exposure, the containment (no egress, no DNS; downloads and forwarding off, with the warning comments), the SSH-port check; a Molecule scenario that logs in from the peer, runs commands, and proves the container can reach nothing, DNS included.
 2. **Findings**: the digest, CrowdSec bans, and the `private` exposure with its immediate alert.
 3. **OpenCanary** as a second tripwire engine, if wanted.
