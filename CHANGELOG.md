@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-10-24
+
+- **Project-admins can apply their project's update at once:** `sudo projectctl update <project>`, for their assigned projects with `update_enabled` on. It is the timer's update for that one project (the same checks, backup, health checks and rollback), so a merged commit no longer has to wait up to `projects_update_interval_minutes`.
+
 ## 2026-10-23
 
 - **Honeypots, as projects.** [docs/honeypot/](docs/honeypot/README.md) holds Compose files for Cowrie (an SSH honeypot for the internet) and OpenCanary (a tripwire for a VPN or LAN), with a guide. Nothing runs unless you add them to `projects`. The features they need are available to every project:

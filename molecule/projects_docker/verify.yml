@@ -354,6 +354,9 @@
         printf 'restart-other: %s\n' "$(s /usr/bin/systemctl restart project-second.service)"
         printf 'own-logs: %s\n' "$(s /usr/local/sbin/project-logs webtest -n 5)"
         printf 'other-logs: %s\n' "$(s /usr/local/sbin/project-logs second)"
+        printf 'update-own: %s\n' "$(s /usr/local/sbin/projectctl update webtest)"
+        printf 'update-other: %s\n' "$(s /usr/local/sbin/projectctl update second)"
+        printf 'update-all: %s\n' "$(s /usr/local/sbin/projectctl update)"
         w() { if runuser -u padmin -- sh -c "$1" >/dev/null 2>&1; then echo yes; else echo no; fi; }
         printf 'writes-checkout: %s\n' "$(w 'touch /srv/projects/webtest/padmin-probe && rm /srv/projects/webtest/padmin-probe')"
         printf 'writes-git-pointer: %s\n' "$(w 'echo >> /srv/projects/webtest/.git')"
@@ -375,6 +378,9 @@
           - "'restart-other: refused' in sudo_pa.stdout"
           - "'own-logs: ok' in sudo_pa.stdout"
           - "'other-logs: refused' in sudo_pa.stdout"
+          - "'update-own: ok' in sudo_pa.stdout"
+          - "'update-other: refused' in sudo_pa.stdout"
+          - "'update-all: refused' in sudo_pa.stdout"
           - "'after-restart: active' in sudo_pa.stdout"
           # root runs git in the checkout: its git data must stay out of reach
           - "'writes-git-pointer: no' in sudo_pa.stdout"

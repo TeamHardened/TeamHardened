@@ -401,6 +401,11 @@
         printf 'own-logs: %s\n' "$(s /usr/local/sbin/project-logs webtest -n 5)"
         printf 'own-logs-bad-arg: %s\n' "$(s /usr/local/sbin/project-logs webtest --file /etc/shadow)"
         printf 'other-logs: %s\n' "$(s /usr/local/sbin/project-logs second)"
+        printf 'update-own: %s\n' "$(s /usr/local/sbin/projectctl update webtest)"
+        printf 'update-other: %s\n' "$(s /usr/local/sbin/projectctl update second)"
+        printf 'update-all: %s\n' "$(s /usr/local/sbin/projectctl update)"
+        printf 'update-two: %s\n' "$(s /usr/local/sbin/projectctl update webtest second)"
+        printf 'start-own: %s\n' "$(s /usr/local/sbin/projectctl start webtest)"
         w() { if runuser -u padmin -- sh -c "$1" >/dev/null 2>&1; then echo yes; else echo no; fi; }
         printf 'writes-checkout: %s\n' "$(w 'touch /srv/projects/webtest/padmin-probe && rm /srv/projects/webtest/padmin-probe')"
         printf 'writes-git-pointer: %s\n' "$(w 'echo >> /srv/projects/webtest/.git')"
@@ -423,6 +428,11 @@
           - "'own-logs: allowed' in sudo_out.stdout"
           - "'own-logs-bad-arg: denied' in sudo_out.stdout"   # only whitelisted options
           - "'other-logs: denied' in sudo_out.stdout"
+          - "'update-own: allowed' in sudo_out.stdout"     # their project's update, now
+          - "'update-other: denied' in sudo_out.stdout"
+          - "'update-all: denied' in sudo_out.stdout"
+          - "'update-two: denied' in sudo_out.stdout"
+          - "'start-own: denied' in sudo_out.stdout"       # no other projectctl command
           - "'after-restart: active' in sudo_out.stdout"
           # root runs git in the checkout: its git data must stay out of reach
           - "'writes-git-pointer: no' in sudo_out.stdout"

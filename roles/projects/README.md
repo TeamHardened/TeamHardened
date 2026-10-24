@@ -50,7 +50,7 @@ Because each project's traffic leaves the server as that project's account, the 
 | A look-alike image on another registry | [short names resolve on Docker Hub only](tasks/install.yml#L164 "§doc projects.short-names") |
 | A compromised project calling out | [per-account egress rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"), from [the firewall data](tasks/firewall.yml#L2 "§doc projects.firewall") |
 | A setuid program inside a container gaining privileges | [no-new-privileges on every service](files/projectctl.py#L329 "§doc projects.override") |
-| A bad image update taking a project down | [health checks, rollback and holds](files/projectctl.py#L915 "§doc projects.update") |
+| A bad image update taking a project down | [health checks, rollback and holds](files/projectctl.py#L919 "§doc projects.update") |
 | A project-admin planting code that root runs (a git hook) | [git data outside the checkout, root-only](tasks/project_repos.yml#L31 "§doc projects.git-dir") |
 | A project-admin's log reader opening a root shell | [a log helper with fixed options and no pager](files/project-logs.py#L5 "§doc projects.logs") |
 
@@ -118,7 +118,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > Every refusal, rollback and deferral alerts the security list and the project's project-admins. A project-admin's `systemctl restart` runs the last commit applied, and the same checks refuse to start anything else. Root-owned state files record the running image set, `projects_rollback_generations` previous sets, the applied commit and any held one; cleanup removes only images outside those sets, never with the engine's own `image prune`, and volumes are never touched. A data change a new version makes (a database migration) is not undone by a rollback: restore it from the `pre-update` snapshot ([backup role](../backup/README.md#restoring)).
 >
-> **Configurable:** `projects_update_interval_minutes`, `projects[].update_enabled`, `projects[].rollback_wait_seconds`, `projects_rollback_generations`; `backup_enabled` turns on the backup before updates. **In the code:** [the update and rollback](files/projectctl.py#L915 "§doc projects.update"), [new commits](files/projectctl.py#L510 "§doc projects.commits"), [the Compose checks](files/projectctl.py#L541 "§doc projects.compose-checks"), [the backup before an update](files/projectctl.py#L580 "§doc projects.pre-update-backup"), [what cleanup keeps](files/projectctl.py#L874 "§doc projects.cleanup"), [the timer](tasks/services.yml#L27 "§doc projects.update-timer").
+> **Configurable:** `projects_update_interval_minutes`, `projects[].update_enabled`, `projects[].rollback_wait_seconds`, `projects_rollback_generations`; `backup_enabled` turns on the backup before updates. **In the code:** [the update and rollback](files/projectctl.py#L919 "§doc projects.update"), [new commits](files/projectctl.py#L510 "§doc projects.commits"), [the Compose checks](files/projectctl.py#L545 "§doc projects.compose-checks"), [the backup before an update](files/projectctl.py#L584 "§doc projects.pre-update-backup"), [what cleanup keeps](files/projectctl.py#L878 "§doc projects.cleanup"), [the timer](tasks/services.yml#L27 "§doc projects.update-timer").
 
 </details>
 
@@ -211,9 +211,10 @@ sudo -u ct-<project> podman …                     # the engine (podman or dock
 sudo -u ct-<project> docker …                     #   as that project's account only
 sudo systemctl start|stop|restart project-<project>.service
 sudo project-logs <project> [-n LINES] [-f] [-c CONTAINER] [-s SINCE]
+sudo projectctl update <project>                  # apply the newest commit and images now
 ```
 
-They reach that project's containers, images, volumes and secrets, and nothing else (on Docker, the account's own daemon, which serves no other project); they cannot run other programs as the account or gain root ([users](../users/README.md) role). Compose changes still go through git, reviewed by a superuser.
+They reach that project's containers, images, volumes and secrets, and nothing else (on Docker, the account's own daemon, which serves no other project); they cannot run other programs as the account or gain root ([users](../users/README.md) role). Compose changes still go through the project's git branch. `projectctl update` takes the same steps as the timer's update ([Updates, rollback and cleanup](#updates-and-rollback)), checks, backup and rollback included, for that project only, and only where `update_enabled` is on; it waits while another update or start runs.
 
 ### Private registries
 
@@ -237,7 +238,7 @@ A fresh host with the other engine, with the data restored there, works the same
 
 - **Settings you change:** [`projects`, the same on every runtime](../../group_vars/all/features.yml#L45 "§doc projects.projects-setting") and [`container_runtime`](../../group_vars/all/features.yml#L11 "§doc projects.engine-setting") (`features.yml`); [the project settings](../../group_vars/all/advanced.yml#L135 "§doc projects.settings") (`advanced.yml`).
 - **The tasks:** [settings checked](tasks/validate.yml#L2 "§doc projects.validate") · [Compose files checked](tasks/inspect.yml#L2 "§doc projects.inspect") · [the accounts](tasks/accounts.yml#L2 "§doc projects.accounts") · [ID ranges](tasks/accounts.yml#L131 "§doc projects.subids") · [private homes](tasks/accounts.yml#L65 "§doc projects.homes") · [short names](tasks/install.yml#L164 "§doc projects.short-names") · [Docker CE, and no root daemon](tasks/install.yml#L11 "§doc projects.docker-engine") · [each account's dockerd](tasks/dockerd.yml#L2 "§doc projects.dockerd") · [firewall data](tasks/firewall.yml#L2 "§doc projects.firewall") · [the update timer](tasks/services.yml#L27 "§doc projects.update-timer") · [removing a project](tasks/remove.yml#L2 "§doc projects.remove")
-- **projectctl** (`files/projectctl.py`): [overview](files/projectctl.py#L5 "§doc projects.helper") · [the override](files/projectctl.py#L329 "§doc projects.override") · [image supply](files/projectctl.py#L362 "§doc projects.image-supply") · [the ID check](files/projectctl.py#L375 "§doc projects.hand-over") · [what cleanup keeps](files/projectctl.py#L874 "§doc projects.cleanup") · [updates and rollback](files/projectctl.py#L915 "§doc projects.update"); [the log helper](files/project-logs.py#L5 "§doc projects.logs"); [host-wide Podman settings](templates/containers-hardening.conf.j2#L3 "§doc projects.containers-conf"); [a rootless dockerd's unit](templates/dockerd-user.service.j2#L8 "§doc projects.dockerd-unit")
+- **projectctl** (`files/projectctl.py`): [overview](files/projectctl.py#L5 "§doc projects.helper") · [the override](files/projectctl.py#L329 "§doc projects.override") · [image supply](files/projectctl.py#L362 "§doc projects.image-supply") · [the ID check](files/projectctl.py#L375 "§doc projects.hand-over") · [what cleanup keeps](files/projectctl.py#L878 "§doc projects.cleanup") · [updates and rollback](files/projectctl.py#L919 "§doc projects.update"); [the log helper](files/project-logs.py#L5 "§doc projects.logs"); [host-wide Podman settings](templates/containers-hardening.conf.j2#L3 "§doc projects.containers-conf"); [a rootless dockerd's unit](templates/dockerd-user.service.j2#L8 "§doc projects.dockerd-unit")
 - **Elsewhere:** [the firewall rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules") (firewall role), [project-admins' sudo](../users/templates/sudoers_admins.j2#L90 "§doc users.sudo-projects") (users role), [the projects' audit rules](../auditd/templates/audit.rules.j2#L531 "§doc auditd.rules-projects") (auditd role).
 
 | Distribution | Podman | docker-compose (Podman) | Docker (with Compose) |

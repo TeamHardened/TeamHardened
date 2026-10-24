@@ -141,7 +141,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > - SSH login (key + TOTP, same as superusers)
 > - Membership in per-project Unix groups (`project-<name>`) — not the blanket `projects` group
-> - Scoped sudo limited to starting, stopping and restarting their assigned project services (`project-<name>`) and reading their logs (`project-logs <name>`), the same commands on Podman and Docker hosts
+> - Scoped sudo limited to starting, stopping and restarting their assigned project services (`project-<name>`), reading their logs (`project-logs <name>`) and applying their project's newest commit now (`projectctl update <name>`), the same commands on Podman and Docker hosts
 > - Write access to `.env` and config files in their project directories
 > - Read-only access to `docker-compose.yml` (root-owned `0644` — editable only via git by superusers)
 > - Per-project email alerts for service failures, CVE findings, and auto-update rollbacks (on Kubernetes, CVE findings in the namespace their project names)
@@ -176,7 +176,7 @@ A superuser controls everything on every runtime. What a project-admin may do wi
 <details>
 <summary><strong>Compose hosts</strong> (Podman or Docker) — full control of their project's own engine, nothing else</summary>
 
-Each project runs as its own unprivileged account, `ct-<project>`, on rootless Podman or its own rootless Docker daemon, so giving a project-admin that account's engine reaches that project and nothing else: no root, no other project. [Their sudo rules](templates/sudoers_admins.j2#L90 "§doc users.sudo-projects") allow `sudo -u ct-<project> podman …` (or `docker …`, as the host's engine is: ps, exec, inspect, volumes, and on Podman secrets), starting, stopping and restarting the project's unit, and `sudo project-logs <project>` for its logs. `systemctl status` works without sudo; it is deliberately not granted with it, because as root its pager can open a root shell. Only superusers are in the `docker` group, which matters only where a root Docker daemon runs.
+Each project runs as its own unprivileged account, `ct-<project>`, on rootless Podman or its own rootless Docker daemon, so giving a project-admin that account's engine reaches that project and nothing else: no root, no other project. [Their sudo rules](templates/sudoers_admins.j2#L90 "§doc users.sudo-projects") allow `sudo -u ct-<project> podman …` (or `docker …`, as the host's engine is: ps, exec, inspect, volumes, and on Podman secrets), starting, stopping and restarting the project's unit, `sudo project-logs <project>` for its logs, and `sudo projectctl update <project>` to apply the project's newest commit and images at once instead of at the next timer run (with the same checks, backup and rollback; only where `update_enabled` is on). `systemctl status` works without sudo; it is deliberately not granted with it, because as root its pager can open a root shell. Only superusers are in the `docker` group, which matters only where a root Docker daemon runs.
 
 </details>
 
@@ -213,7 +213,7 @@ These commands only read; they are safe on a production server. Replace `alice` 
    sudo -l -U bob
    ```
 
-   On a Podman host, for a project called `webtest`, expect exactly two rules: `(ct-webtest) NOPASSWD: /usr/bin/podman`, and `(root) NOPASSWD:` the unit's start, stop and restart plus `project-logs webtest`. Anything else they try with `sudo` stops at a password prompt and is refused.
+   On a Podman host, for a project called `webtest`, expect exactly three rules: `(ct-webtest) NOPASSWD: /usr/bin/podman`, `(root) NOPASSWD:` the unit's start, stop and restart plus `project-logs webtest`, and `(root) NOPASSWD: /usr/local/sbin/projectctl update webtest` (without it when `update_enabled` is off). Anything else they try with `sudo` stops at a password prompt and is refused.
 
 4. **Root's password is locked:**
 
