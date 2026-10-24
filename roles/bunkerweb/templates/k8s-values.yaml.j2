@@ -109,6 +109,12 @@ scheduler:
       value: "http://{{ s.service }}.{{ s.namespace }}.svc.{{ bunkerweb_k8s_cluster_domain }}:{{ s.port }}"
     - name: {{ id }}_REVERSE_PROXY_URL
       value: "/"
+{%   if s.paranoia_level > 1 %}
+    # The Core Rule Set's paranoia level for this site (waf.paranoia_level,
+    # else bunkerweb_paranoia_level).
+    - name: {{ id }}_CUSTOM_CONF_MODSEC_CRS_PARANOIA
+      value: {{ ('SecAction "id:' ~ (99000000 + loop.index) ~ ',phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=' ~ s.paranoia_level ~ '"') | to_json }}
+{%   endif %}
 {%   for k, v in (s.settings | default({})).items() %}
     - name: {{ id }}_{{ k }}
       value: {{ v | string | to_json }}

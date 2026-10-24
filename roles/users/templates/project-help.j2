@@ -107,21 +107,36 @@ for name in sys.argv[1:]:
     names = (p.get(name) or {}).get("waf_server_names") or []
     if names:
         print(name, " ".join(names))' "${MINE[@]}" 2>/dev/null)
-# Each site's own settings, from its projects entry (waf.settings).
+# Each site's own settings from its projects entry (waf.settings), and its
+# paranoia level minimum (waf.paranoia_level, else bunkerweb_paranoia_level).
 site_settings() {
     case "$1" in
-{% for p in projects | default([]) if p.waf is defined and (p.waf.settings | default({})) | length > 0 %}
-        {{ p.name | quote }}) echo {{ (p.waf.settings | dictsort | map('join', '=') | join(' ')) | quote }} ;;
+{% for p in projects | default([]) if p.waf is defined %}
+        {{ p.name | quote }}) echo {{ (((p.waf.settings | default({}) | dictsort | map('join', '=') | list)
+                                       + ['paranoia level at least ' ~ (p.waf.paranoia_level | default(bunkerweb_paranoia_level | default(1)))])
+                                      | join(' ')) | quote }} ;;
 {% endfor %}
         *) echo "none" ;;
     esac
+}
+# Each site's settings from its own Compose labels, as projectctl last
+# applied them (world-readable, nothing in them is secret).
+label_settings() {
+    python3 -I -c '
+import json, sys
+try:
+    s = json.load(open("/var/lib/projects-waf/%s.json" % sys.argv[1])).get("settings", {})
+except (OSError, ValueError):
+    s = {}
+print(" ".join("%s=%s" % kv for kv in sorted(s.items())) or "none")' "$1" 2>/dev/null || echo none
 }
 if [ -n "${WAF[*]}" ]; then
     W=${WAF[0]%% *}
     h "The WAF in front of your sites (BunkerWeb)"
     for w in "${WAF[@]}"; do
         printf '  %-24s %s\n' "${w%% *}" "${w#* }"
-        printf '  %-24s %sits own settings: %s%s\n' "" "$D" "$(site_settings "${w%% *}")" "$N"
+        printf '  %-24s %sset by the superuser: %s%s\n' "" "$D" "$(site_settings "${w%% *}")" "$N"
+        printf '  %-24s %sset by its labels: %s%s\n' "" "$D" "$(label_settings "${w%% *}")" "$N"
     done
     printf '  %sEvery request to these sites passes BunkerWeb first: ModSecurity with the\n' "$D"
     printf '  OWASP Core Rule Set (paranoia level 1) looks for SQL injection, XSS and\n'
@@ -143,10 +158,18 @@ if [ -n "${WAF[*]}" ]; then
     c "sudo waf-log $W -f" "follow your sites' requests live"
     c "sudo waf-log $W -s -2h -n 200" "the last 2 hours, up to 200 lines"
     printf '  %sA real request blocked (a false positive)? waf-log shows the rule ID, the\n' "$D"
-    printf '  path and the field (ARGS:q) it matched. Ask a superuser to exclude that\n'
-    printf '  rule for that path or field in your project'"'"'s waf: settings: excluding\n'
-    printf '  one rule keeps every other protection, turning one off does not.\n'
-    printf '  Every setting: https://docs.bunkerweb.io/latest/%s\n' "$N"
+    printf '  path and the field (ARGS:q) it matched. Exclude that rule for that path or\n'
+    printf '  field with a label on the service that publishes your site (127.0.0.1),\n'
+    printf '  in BunkerWeb'"'"'s own label format, then push and update:\n'
+    printf '    bunkerweb.CUSTOM_CONF_MODSEC_search: >-\n'
+    printf '      SecRule REQUEST_FILENAME "@beginsWith /search"\n'
+    printf '      "id:1000001,phase:1,pass,nolog,ctl:ruleRemoveById=942100"\n'
+    printf '  Excluding one rule keeps every other protection; turning one off does\n'
+    printf '  not. Other labels: bunkerweb.USE_ANTIBOT: "no", bunkerweb.MAX_CLIENT_SIZE,\n'
+    printf '  rate limits, headers, CORS: the list and what is refused, with why, in\n'
+    printf '  roles/projects/README.md ("WAF settings from the project'"'"'s labels").\n'
+    printf '  The superuser'"'"'s settings win over labels; the paranoia level can only\n'
+    printf '  be raised. Every BunkerWeb setting: https://docs.bunkerweb.io/latest/%s\n' "$N"
 fi
 {% endif %}
 

@@ -15,18 +15,20 @@
   ansible.builtin.set_fact:
     _projects_sources: "{{ host_projects + (projects_internal_projects | default([])) }}"
 
-- name: Normalise each project's Compose file
+# A project may list several Compose files (compose_file: [a.yml, b.yml]),
+# merged by Compose in that order.
+- name: Normalise each project's Compose files
   ansible.builtin.command:
-    argv:
-      - "{{ projects_compose_bin }}"
-      - -p
-      - "{{ item.name }}"
-      - -f
-      - "{{ item.dir | default(projects_dir ~ '/' ~ item.name) }}/{{ item.compose_file | default('docker-compose.yml') }}"
-      - config
-      - --format
-      - json
-    chdir: "{{ item.dir | default(projects_dir ~ '/' ~ item.name) }}"
+    argv: >-
+      {{ [projects_compose_bin, '-p', item.name]
+         + (['-f'] | product(_files | map('regex_replace', '^', _dir ~ '/')) | flatten)
+         + ['config', '--format', 'json'] }}
+    chdir: "{{ _dir }}"
+  vars:
+    _dir: "{{ item.dir | default(projects_dir ~ '/' ~ item.name) }}"
+    _files: >-
+      {{ [item.compose_file | default('docker-compose.yml')] if (item.compose_file | default('docker-compose.yml')) is string
+         else item.compose_file }}
   register: _projects_compose_models
   changed_when: false
   failed_when: false
@@ -55,7 +57,13 @@
       {%- for r in _projects_compose_models.results -%}
         {%- set m = r.stdout | from_json -%}
         {%- set ns = namespace(build=false, low=[], host=[], sock=[], published=[], loopback=[]) -%}
-        {%- for svc, s in (m.services | default({})).items() -%}
+        {#- BunkerWeb's own services (its documentation's examples include
+            them) are ignored on this host, which runs its own WAF (the
+            internal project bunkerweb, which runs those images): never
+            started, never checked (projectctl.py "BunkerWeb's own services"). -#}
+        {%- for svc, s in (m.services | default({})).items()
+              if r.item.name == 'bunkerweb'
+              or not (s.image | default('') | string) is search('(^|/)bunkerity/bunkerweb(-[a-z-]+)?([:@]|$)') -%}
           {%- if s.build is defined -%}{%- set ns.build = true -%}{%- endif -%}
           {%- if s.network_mode | default('') == 'host' -%}{%- set ns.host = ns.host + [svc] -%}{%- endif -%}
           {%- for v in s.volumes | default([]) -%}
@@ -82,7 +90,8 @@
           'account': 'ct-' ~ r.item.name,
           'build_account': ('ct-build-' ~ r.item.name) if ns.build else '',
           'build_network': r.item.build_network | default(true) | bool,
-          'compose_file': r.item.compose_file | default('docker-compose.yml'),
+          'compose_file': ([r.item.compose_file | default('docker-compose.yml')]
+                           if (r.item.compose_file | default('docker-compose.yml')) is string else r.item.compose_file),
           'repo': r.item.repo | default(''),
           'branch': r.item.branch | default('main'),
           'update_enabled': r.item.update_enabled | default(true) | bool,

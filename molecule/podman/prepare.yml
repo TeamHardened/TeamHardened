@@ -105,10 +105,6 @@
               web:
                 image: docker.io/library/busybox:1.37
                 command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
-                ports:
-                  # The WAF's upstream: loopback only (the role refuses
-                  # anything else for a project with a waf: section).
-                  - "127.0.0.1:20001:8080"
                 volumes:
                   - ./www:/www:ro
                 read_only: true
@@ -125,6 +121,28 @@
               probe:
                 image: docker.io/library/busybox:1.37
                 command: ["sleep", "infinity"]
+                depends_on: [bunkerweb]
+              # BunkerWeb's own services, as its documentation's examples
+              # have them: this host ignores them (its own WAF serves
+              # webtest), so the same file could run elsewhere unchanged.
+              # bw-autoconf's engine socket would be refused if they were
+              # checked; probe's dependency on bunkerweb is dropped.
+              bunkerweb:
+                image: docker.io/bunkerity/bunkerweb:1.6.15
+                ports: ["80:8080", "443:8443"]
+              bw-autoconf:
+                image: docker.io/bunkerity/bunkerweb-autoconf:1.6.15
+                volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+                depends_on: [bunkerweb]
+        # This host's addition (compose_file lists both): the WAF's upstream,
+        # on loopback only (the role refuses anything else for a project
+        # with a waf: section).
+        - dest: /srv/webtest/docker-compose.host.yml
+          content: |
+            services:
+              web:
+                ports:
+                  - "127.0.0.1:20001:8080"
         - dest: /srv/webtest/www/index.html
           content: "webtest-ok\n"
         - dest: /srv/webtest/app/Dockerfile

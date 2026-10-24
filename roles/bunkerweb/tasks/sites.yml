@@ -17,6 +17,7 @@
         {%- set _ = out.append({'project': p.name,
                                 'server_names': p.waf.server_names | default([]),
                                 'upstream_port': p.waf.upstream_port | default(0) | int,
+                                'paranoia_level': p.waf.paranoia_level | default(bunkerweb_paranoia_level) | int,
                                 'settings': p.waf.settings | default({})}) -%}
       {%- endfor -%}
       {{ out }}
@@ -46,12 +47,14 @@
       - bunkerweb_sites | selectattr('upstream_port', 'equalto', item.upstream_port) | list | length == 1
       - item.settings.keys() | reject('match', '^[A-Z][A-Z0-9_]*$') | list | length == 0
       - item.settings.values() | map('string') | select('search', '[\n\r]') | list | length == 0
+      - item.paranoia_level in [1, 2, 3, 4]
     fail_msg: >-
       projects '{{ item.project }}' waf: server_names must be a non-empty
       list of lowercase host names; upstream_port a port from 1024 to 65535,
       unique across projects and not {{ bunkerweb_http_port }} or
       {{ bunkerweb_https_port }}; settings keys BunkerWeb setting names
-      (A-Z, 0-9, _) with single-line values. Got: {{ item | to_json }}
+      (A-Z, 0-9, _) with single-line values; paranoia_level (and
+      bunkerweb_paranoia_level) 1 to 4. Got: {{ item | to_json }}
     quiet: true
   loop: "{{ bunkerweb_sites }}"
   loop_control:

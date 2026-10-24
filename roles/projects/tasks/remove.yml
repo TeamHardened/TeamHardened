@@ -50,6 +50,28 @@
        + (_projects_stale_units | map('regex_replace', '^project-(.*)\.service$', projects_config_dir ~ '/overrides/\1.json') | list) }}
   notify: Reload systemd
 
+# A project removed, or no longer behind the WAF, takes its site's WAF
+# settings (from its Compose labels, projectctl.py "WAF settings from a
+# project's labels") with it. The WAF is applied again afterwards
+# (services.yml), since its Compose file changed with the site.
+- name: Find the projects' WAF site settings
+  ansible.builtin.find:
+    paths: [/etc/projects/bunkerweb/sites, /var/lib/projects-waf]
+    patterns: ["*.json"]
+  register: _projects_waf_sites
+
+- name: Remove the WAF settings of projects no longer behind the WAF
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ _projects_waf_sites.files | map(attribute='path')
+       | reject('search', '/(' ~ (_waf_projects | join('|') if _waf_projects else '$^') ~ ')\.json$') | list }}
+  vars:
+    _waf_projects: >-
+      {{ (projects_running | selectattr('waf', 'defined') | rejectattr('waf', 'equalto', {})
+          | map(attribute='name') | list) if bunkerweb_enabled | default(false) | bool else [] }}
+
 - name: Disable lingering for removed accounts
   ansible.builtin.command:
     argv: [loginctl, disable-linger, "{{ item }}"]

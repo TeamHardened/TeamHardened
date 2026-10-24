@@ -126,14 +126,15 @@
     set -euo pipefail
     dir={{ (projects_dir ~ '/' ~ item.name) | quote }}
     grp={{ _project_group | quote }}
-    skip={{ _protected_compose | quote }}
     # List entries (optionally only one type), leaving out the protected
-    # compose file; -path "" never matches when there is none. find never
-    # follows symbolic links, and chown -h changes a link, not its target.
+    # Compose files and the .git pointer. find never follows symbolic links,
+    # and chown -h changes a link, not its target.
     git="$dir/.git"
-    walk() { find "$dir" \( -path "$skip" -o -path "$git" \) -prune -o "$@" -print0; }
+    keep=(-path "$git")
+    for f in {{ _protected_compose | map('quote') | join(' ') }}; do keep+=(-o -path "$f"); done
+    walk() { find "$dir" \( "${keep[@]}" \) -prune -o "$@" -print0; }
     walk | xargs -0r chown -c -h root:"$grp" --
-    find "$dir" -mindepth 1 \( -path "$skip" -o -path "$git" \) -prune -o -type d -print0 | xargs -0r chmod -c 2775 --
+    find "$dir" -mindepth 1 \( "${keep[@]}" \) -prune -o -type d -print0 | xargs -0r chmod -c 2775 --
     chmod -c {{ _top_mode }} "$dir"
     walk -type f | xargs -0r chmod -c u=rwX,g=rwX,o=rX,g-s --
     if [ -f "$git" ] && [ ! -L "$git" ]; then
@@ -152,10 +153,13 @@
       {{ ('project-' ~ item.name) if item.name in projects_scoped_names
          else projects_group }}
     _protected_compose: >-
-      {{ (projects_dir ~ '/' ~ item.name ~ '/' ~ (item.compose_file | default('docker-compose.yml')))
+      {{ (_compose_files | map('regex_replace', '^', projects_dir ~ '/' ~ item.name ~ '/') | list)
          if (item.name in projects_scoped_names
              and not (unsafe_dev_server | default(false) | bool))
-         else '' }}
+         else [] }}
+    _compose_files: >-
+      {{ [item.compose_file | default('docker-compose.yml')] if (item.compose_file | default('docker-compose.yml')) is string
+         else item.compose_file }}
   register: _projects_project_perms
   changed_when: _projects_project_perms.stdout | length > 0
   loop: "{{ host_projects }}"
@@ -241,13 +245,17 @@
 # server login banner and Ansible warning make this trade-off explicit.
 - name: Protect compose files as root-owned read-only in scoped projects
   ansible.builtin.file:
-    path: "{{ projects_dir }}/{{ item.name }}/{{ item.compose_file | default('docker-compose.yml') }}"
+    path: "{{ item }}"
     owner: root
     group: root
     mode: "0644"
-  loop: "{{ users_projects_with_admins }}"
-  loop_control:
-    label: "{{ item.name }}"
+  loop: >-
+    {%- set out = [] -%}
+    {%- for p in users_projects_with_admins -%}
+      {%- set files = [p.compose_file | default('docker-compose.yml')] if (p.compose_file | default('docker-compose.yml')) is string else p.compose_file -%}
+      {%- for f in files -%}{%- set _ = out.append(projects_dir ~ '/' ~ p.name ~ '/' ~ f) -%}{%- endfor -%}
+    {%- endfor -%}
+    {{ out }}
   when:
     - users_projects_with_admins | length > 0
     - not (unsafe_dev_server | default(false) | bool)

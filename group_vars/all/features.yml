@@ -118,7 +118,12 @@ projects: []
 #   # --- Compose hosts (container_mode: compose) ---
 #   repo: "https://github.com/your-org/my-app.git"
 #   branch: main
-#   compose_file: docker-compose.yml   # relative to project dir; default: docker-compose.yml
+#   compose_file: docker-compose.yml   # relative to project dir; default: docker-compose.yml.
+#                                      # A list is merged by Compose in order, e.g.
+#                                      # [docker-compose.yml, docker-compose.host.yml]:
+#                                      # a file shared with other hosts, then this host's
+#                                      # additions. BunkerWeb's own services in them are
+#                                      # ignored (this host's WAF serves the project).
 #   update_enabled: true               # include in periodic auto-update cycle
 #   rollback_wait_seconds: 30          # seconds to wait before health check
 #   # --- Kubernetes nodes (container_mode: kubernetes) ---
@@ -146,8 +151,12 @@ projects: []
 #     upstream_port: 20001             # Compose: publish it as "127.0.0.1:20001:<port>"
 #                                      # (loopback only). Kubernetes: the WAF reaches the
 #                                      # kubernetes: Service instead.
-#     settings: {}                     # extra BunkerWeb settings for this site.
+#     settings: {}                     # extra BunkerWeb settings for this site; they win
+#                                      # over the project's own bunkerweb.* Compose labels.
 #                                      # See roles/bunkerweb/README.md ("Sites").
+#     paranoia_level: 2                # optional: the Core Rule Set's minimum paranoia level
+#                                      # for this site (default bunkerweb_paranoia_level, 1);
+#                                      # the project's labels may raise it, never lower it.
 #
 # The entries this host runs (derived; do not set it): on Compose hosts those
 # with a repo, on Kubernetes nodes those with a kubernetes: section.

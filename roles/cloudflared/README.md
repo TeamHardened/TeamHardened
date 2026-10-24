@@ -33,7 +33,7 @@ The **tunnel token** is the connector's only credential: whoever has it can run 
 | The server's address and web ports exposed to scanners | the tunnel, with no inbound port; visitors pass the WAF first ([Routing](#routing)) |
 | A stolen tunnel token | [a root-only file](tasks/configure.yml#L43 "§doc cloudflared.token"), [handed to the service by systemd](templates/cloudflared.service.j2#L70 "§doc cloudflared.credential"), never in the unit or `ps` |
 | A compromised connector taking over the host | [no root: a throwaway user in a sandbox](templates/cloudflared.service.j2#L54 "§doc cloudflared.sandbox"), [only a service's system calls](templates/cloudflared.service.j2#L175 "§doc cloudflared.syscalls") |
-| Visitors' real addresses lost behind the tunnel | BunkerWeb [trusts Cloudflare's header from this host only](../bunkerweb/templates/waf-compose.yml.j2#L130 "§doc bw.compose-cloudflare") |
+| Visitors' real addresses lost behind the tunnel | BunkerWeb [trusts Cloudflare's header from this host only](../bunkerweb/templates/waf-compose.yml.j2#L136 "§doc bw.compose-cloudflare") |
 | The tunnel cut off by egress filtering | [port 7844 opened outbound](../firewall/tasks/egress.yml#L528 "§doc firewall.egress-cloudflared") |
 | A connector left running after it is turned off | [service, units and token removed](tasks/main.yml#L76 "§doc cloudflared.disable") |
 | An update that bypasses review | cloudflared's own updater never installed; [a checksum-verified binary on openSUSE](tasks/install.yml#L272 "§doc cloudflared.suse") |
@@ -83,7 +83,7 @@ The **tunnel token** is the connector's only credential: whoever has it can run 
 >
 > A route straight to a project's port (`http://localhost:8090`) skips the WAF, and nothing on the host can prevent it, so review the routes whenever you add one. With `cloudflared_enabled`, BunkerWeb takes the visitor's address from Cloudflare's `CF-Connecting-IP` header, but only on connections from this host itself, so rate limits and bans hit the real visitor and nobody else can fake the header.
 >
-> **In the code:** [BunkerWeb's real-address setting](../bunkerweb/templates/waf-compose.yml.j2#L130 "§doc bw.compose-cloudflare").
+> **In the code:** [BunkerWeb's real-address setting](../bunkerweb/templates/waf-compose.yml.j2#L136 "§doc bw.compose-cloudflare").
 
 </details>
 
@@ -189,7 +189,7 @@ The role runs the connector on the host. Point routes at a port the cluster's WA
 ### Enabling
 
 1. In the [Zero Trust dashboard 🡽](https://one.dash.cloudflare.com/): **Networks → Tunnels → Create a tunnel → Cloudflared**, and copy the token from the install command (the string after `--token`).
-2. Add it to `vault/secrets.yml` as `vault_cloudflared_tunnel_token`, and set `cloudflared_enabled: true` ([features.yml](../../group_vars/all/features.yml#L745 "§doc cloudflared.enable-setting")).
+2. Add it to `vault/secrets.yml` as `vault_cloudflared_tunnel_token`, and set `cloudflared_enabled: true` ([features.yml](../../group_vars/all/features.yml#L754 "§doc cloudflared.enable-setting")).
 3. Run the playbook with `--tags cloudflared`.
 4. In the dashboard, add a **published application** route per hostname, with Service URL `http://localhost:80` (the WAF; list the hostname in the project's `waf.server_names`). The dashboard creates the DNS record.
 
@@ -211,10 +211,10 @@ After a suspected leak or when someone with dashboard access leaves: regenerate 
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off](../../group_vars/all/features.yml#L745 "§doc cloudflared.enable-setting") (`features.yml`); [openSUSE pin, ICMP proxy](../../group_vars/all/advanced.yml#L837 "§doc cloudflared.settings") (`advanced.yml`); `vault_cloudflared_tunnel_token` (`vault/secrets.yml`).
+- **Settings you change:** [on or off](../../group_vars/all/features.yml#L754 "§doc cloudflared.enable-setting") (`features.yml`); [openSUSE pin, ICMP proxy](../../group_vars/all/advanced.yml#L837 "§doc cloudflared.settings") (`advanced.yml`); `vault_cloudflared_tunnel_token` (`vault/secrets.yml`).
 - **Installation:** [what the role sets up](tasks/main.yml#L2 "§doc cloudflared.overview") · [the key check](tasks/install.yml#L105 "§doc cloudflared.key") · [the pin](vars/Debian.yml#L27 "§doc cloudflared.fingerprint") · [openSUSE](tasks/install.yml#L272 "§doc cloudflared.suse")
 - **The connector:** [the token file](tasks/configure.yml#L43 "§doc cloudflared.token") · [the status check](tasks/configure.yml#L125 "§doc cloudflared.status") · `templates/cloudflared.service.j2`: [account and sandbox](templates/cloudflared.service.j2#L54 "§doc cloudflared.sandbox") · [the credential](templates/cloudflared.service.j2#L70 "§doc cloudflared.credential") · [system calls](templates/cloudflared.service.j2#L175 "§doc cloudflared.syscalls") · [turning it off](tasks/main.yml#L76 "§doc cloudflared.disable")
-- **Elsewhere:** [the egress rules](../firewall/tasks/egress.yml#L528 "§doc firewall.egress-cloudflared") · [BunkerWeb's real-address setting](../bunkerweb/templates/waf-compose.yml.j2#L130 "§doc bw.compose-cloudflare")
+- **Elsewhere:** [the egress rules](../firewall/tasks/egress.yml#L528 "§doc firewall.egress-cloudflared") · [BunkerWeb's real-address setting](../bunkerweb/templates/waf-compose.yml.j2#L136 "§doc bw.compose-cloudflare")
 - **Tests:** the [docker scenario](../../molecule/README.md#moleculedocker--the-root-docker-daemon-and-ufw-firewall--logging--docker-roles) reaches Cloudflare's tunnel endpoint through egress filtering. The connector itself is not tested: a tunnel needs a Cloudflare account.
 
 ## Trade-offs

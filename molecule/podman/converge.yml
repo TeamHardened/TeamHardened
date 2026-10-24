@@ -89,6 +89,9 @@
       name: webtest
       repo: "file:///srv/webtest"
       branch: main
+      # A file shared with other hosts, then this host's addition (its
+      # upstream port); BunkerWeb's own services in the first are ignored.
+      compose_file: [docker-compose.yml, docker-compose.host.yml]
       update_enabled: true
       rollback_wait_seconds: 40
       project_admins: [padmin]
@@ -98,6 +101,9 @@
         server_names: [webtest.molecule.test]
         upstream_port: 20001
         settings:
+          # The superuser's setting wins over the project's label of the
+          # same name (commits.yml sets bunkerweb.MAX_CLIENT_SIZE: 50m).
+          MAX_CLIENT_SIZE: "1m"
           # A rule exclusion, as the bunkerweb README shows: rule 942100
           # (SQL injection, libinjection) off under /search only.
           CUSTOM_CONF_MODSEC_SEARCH: >-

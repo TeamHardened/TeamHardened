@@ -499,7 +499,8 @@
           - "'https://github.com/your-org/host-playbook' in _g[0]"
           - "'The WAF in front of your sites (BunkerWeb)' in _g[0]"
           - "'sudo waf-log webtest --blocked' in _g[0]"
-          - "'its own settings: CUSTOM_CONF_MODSEC_SEARCH=' in _g[0]"
+          - "'set by the superuser: CUSTOM_CONF_MODSEC_SEARCH=' in _g[0]"
+          - "'set by its labels: none' in _g[0]"            # before commits.yml adds some
           - "'https://docs.bunkerweb.io/latest/' in _g[0]"
           - "_g[1] | trim == 'Projects you manage here: webtest (active). Commands: project-help'"
           - "'Projects you manage here: webtest' in _g[2]"

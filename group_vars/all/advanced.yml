@@ -1128,10 +1128,17 @@ bunkerweb_auto_lets_encrypt: true
 
 # ModSecurity WAF engine + OWASP Core Rule Set (SQLi, XSS, OWASP Top 10).
 # Disable CRS only if your application generates too many false positives —
-# prefer adding CRS exclusion rules first. The rules run at paranoia level 1
-# (broad coverage, few false positives); BunkerWeb 1.6 has no setting for it.
+# prefer excluding the one rule that misfires (roles/bunkerweb/README.md,
+# "Sites").
 bunkerweb_use_modsecurity: true
 bunkerweb_use_modsecurity_crs: true
+
+# The Core Rule Set's paranoia level for every site: 1 (broad coverage, few
+# false positives) to 4 (the strictest, many false positives to exclude).
+# It is a minimum: a site's waf.paranoia_level replaces it for that site, and
+# a project's own Compose labels may raise its site's level, never lower it
+# (roles/projects/README.md, "WAF settings from the project's labels").
+bunkerweb_paranoia_level: 1
 
 # Per-IP bad behaviour auto-ban. Tracks 4xx/5xx error rates and scan patterns.
 bunkerweb_use_bad_behavior: true

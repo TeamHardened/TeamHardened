@@ -88,6 +88,9 @@
       name: webtest
       repo: "file:///srv/webtest"
       branch: main
+      # A file shared with other hosts, then this host's addition (its
+      # upstream port); BunkerWeb's own services in the first are ignored.
+      compose_file: [docker-compose.yml, docker-compose.host.yml]
       update_enabled: true
       rollback_wait_seconds: 40
       project_admins: [padmin]
@@ -96,6 +99,10 @@
       waf:
         server_names: [webtest.molecule.test]
         upstream_port: 20001
+        settings:
+          # The superuser's setting wins over the project's label of the
+          # same name (commits.yml sets bunkerweb.MAX_CLIENT_SIZE: 50m).
+          MAX_CLIENT_SIZE: "1m"
       egress_ports:
         - { port: 4443, proto: tcp, dest: any, comment: "test: the one allowed egress port" }
     _second:

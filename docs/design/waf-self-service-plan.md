@@ -1,6 +1,6 @@
 # Plan: project-admins manage their own sites' WAF settings
 
-**Status:** decided (2026-10-24): W1–W11 in section 6, as recommended except W1, W2, W9 and W10, which section 6 records as decided. Phase 1 (`waf-log`, the WAF section in `project-help`) is built; phase 0's findings are in section 9.
+**Status:** built (2026-10-24), phases 0–3: W1–W11 in section 6, as recommended except W1, W2, W9 and W10, which section 6 records as decided. Kubernetes (phase 4) is still to do. Findings are in section 9. Where it lives: [the projects README](../../roles/projects/README.md#waf-labels).
 
 ## 1. Why
 
@@ -13,7 +13,7 @@ This plan lets a project-admin tune their own sites in their own Compose file, w
 | Step | Where | What happens |
 |---|---|---|
 | A site is declared | `projects[].waf` in `group_vars` ([features.yml](../../group_vars/all/features.yml)) | `server_names`, `upstream_port` and an optional `settings` map of BunkerWeb setting names to values |
-| It is checked | [the site checks](../../roles/bunkerweb/tasks/sites.yml#L37 "§doc bw.site-checks") | host names well-formed and unique, upstream ports unique and unprivileged, setting names `A-Z0-9_`, values on one line |
+| It is checked | [the site checks](../../roles/bunkerweb/tasks/sites.yml#L38 "§doc bw.site-checks") | host names well-formed and unique, upstream ports unique and unprivileged, setting names `A-Z0-9_`, values on one line |
 | It becomes BunkerWeb settings | the WAF's [Compose file](../../roles/bunkerweb/templates/waf-compose.yml.j2#L97 "§doc bw.compose-sites") (Compose hosts), the Helm values (Kubernetes) | multisite: `<first host name>_SERVER_NAME`, `_REVERSE_PROXY_HOST`, and each `settings` entry as `<first host name>_<NAME>`, in the scheduler's environment |
 | Every site shares the global settings | [the global settings](../../roles/bunkerweb/vars/main.yml#L88 "§doc bw.global-settings"), from the `bunkerweb_*` variables in advanced.yml | ModSecurity with the OWASP Core Rule Set at paranoia level 1, bad-behaviour bans, the JavaScript antibot challenge, `2r/s` rate limit, `GET POST HEAD`, 10 MB bodies, country blocks, CrowdSec |
 | It is applied | the playbook (projects role, "Apply changed WAF settings") | `compose up` recreates the scheduler with its new environment; the scheduler regenerates the NGINX configuration and pushes it to BunkerWeb |
@@ -31,7 +31,7 @@ Most false positives, and most per-site needs, fall into a few groups. BunkerWeb
 | Need | BunkerWeb mechanism | Proposed for project-admins |
 |---|---|---|
 | One CRS rule misfires on one page or one field | a custom configuration of type `modsec`, loaded after the CRS: `SecRule REQUEST_FILENAME "@beginsWith /path" "…,ctl:ruleRemoveById=942100"`, or `ctl:ruleRemoveTargetById=942100;ARGS:comment` | **yes**, in that documented form, accepted only within a strict grammar (5.2) |
-| An application the CRS knows (WordPress, Nextcloud, Drupal…) | a `modsec-crs` configuration: `SecAction "…,setvar:tx.crs_exclusions_<app>=1"` | **yes**, the CRS's own application profiles only |
+| An application the CRS knows (WordPress, Nextcloud, Drupal…) | CRS 3: a `modsec-crs` configuration setting `tx.crs_exclusions_<app>=1`; CRS 4 (BunkerWeb's default): a plugin, which BunkerWeb downloads (`MODSECURITY_CRS_PLUGINS`) | **no**, superusers only: a plugin is code fetched at run time (section 9) |
 | Stricter inspection | paranoia level 2–4, a `modsec-crs` configuration: `SecAction "…,setvar:tx.blocking_paranoia_level=2"` | **yes**, raising it only: never below the level the superuser set (W9) |
 | Watch before blocking | `MODSECURITY_SEC_RULE_ENGINE=DetectionOnly` | W4 |
 | ModSecurity or the CRS off | `USE_MODSECURITY`, `USE_MODSECURITY_CRS` | **no**, superusers only |
@@ -116,7 +116,7 @@ When a commit changes them, projectctl checks the labels with the rest of the Co
 - **ModSecurity text** (W6) is accepted only as `CUSTOM_CONF_MODSEC_<name>` (after the CRS) or `CUSTOM_CONF_MODSEC_CRS_<name>` (before it), one directive per label, in these forms:
   - `SecRuleRemoveById <ids>` and `SecRuleUpdateTargetById <id> "!<FIELD>:<name>"`;
   - one `SecRule` on `REQUEST_FILENAME` or `REQUEST_URI` with `@beginsWith`, `@streq` or `@endsWith` and a plain path, whose actions are only `id` (1000000 and up), `phase:1` or `2`, `pass`, `nolog` and `ctl:ruleRemoveById`, `ctl:ruleRemoveTargetById` or `ctl:ruleRemoveByTag`;
-  - one `SecAction` setting `tx.crs_exclusions_<app>=1` for an application profile the CRS ships, or `tx.blocking_paranoia_level=2`–`4`, never below the site's minimum (W9).
+  - one `SecAction` setting `tx.blocking_paranoia_level=1`–`4`, never below the site's minimum (W9).
 
   Anything else (other operators or actions, `exec`, `chain`, a second directive, other `CUSTOM_CONF_*` types) refuses the commit. Fields are `ARGS`, `ARGS_NAMES`, `REQUEST_HEADERS` or `REQUEST_COOKIES`, with a plain name.
 
@@ -180,5 +180,8 @@ From the podman test hosts (BunkerWeb 1.6.15, CRS 4.29):
 - **A per-site exclusion from the scheduler's environment works.** `<site>_CUSTOM_CONF_MODSEC_SEARCH: 'SecRule REQUEST_FILENAME "@beginsWith /search" "id:1000001,phase:1,pass,nolog,ctl:ruleRemoveById=942100"'` let an SQL-injection probe through under `/search` and nowhere else, and other rules (XSS) still blocked there. It fits the existing `settings` checks (an upper-case name, a one-line value), so superusers can write exclusions today; `molecule/podman` tests it.
 - **Applying it** recreated the scheduler (and the containers in its network namespace) through `projectctl start bunkerweb`; the site answered again within seconds. Whether the other sites keep serving throughout (section 7) is still to be measured with a load during the change.
 - **The log carries what an exclusion needs.** Each matched rule is an nginx error line with `[id]`, `[msg]`, `[data]` (the field, `ARGS:id`), `[uri]`, `[unique_id]` and nginx's `client:` and `server: <site>`; the block is a separate line for rule 949110 (the anomaly score), with the same `unique_id`; the access line starts with the site's host name. ModSecurity's audit log goes to the same output, with the raw request and response headers (cookies included), so `waf-log` shows only the lines tagged with the site and never those sections.
-- **Not measured yet:** what an invalid setting value does to the other sites (phase 2's checks depend on it).
-
+- **A per-project Compose override for the scheduler works** (`-f /etc/projects/bunkerweb/sites/<project>.json` after the WAF's own files): its `environment` entries merge with the rendered ones, and values arrive exactly as written, single quotes and semicolons included (`CONTENT_SECURITY_POLICY: "default-src 'self'; img-src 'self' data:"`), which an env file's quoting rules would not promise.
+- **The paranoia level per site works** as a `CUSTOM_CONF_MODSEC_CRS_<NAME>` holding `SecAction "id:…,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=2"`: rule 920320 (a missing User-Agent header, paranoia level 2) matched on that site afterwards and not before.
+- **An invalid value is dropped silently** (`MAX_CLIENT_SIZE: lots`): the site keeps serving with BunkerWeb's default for that setting, and other sites are unaffected. So projectctl's grammars must refuse such a value themselves, or a project-admin would never learn why their label did nothing.
+- **The CRS's application profiles are plugins in CRS 4.** BunkerWeb 1.6 runs CRS 4 by default, which has no `tx.crs_exclusions_*` variables any more: WordPress, Nextcloud and the others are plugins BunkerWeb downloads (`MODSECURITY_CRS_PLUGINS`). That is code fetched at run time, so it stays a superuser's setting, and labels offer no application profiles.
+- **The setting names and value formats** of the allowlist were checked against BunkerWeb 1.6.15's own plugin definitions (`/usr/share/bunkerweb/core/*/plugin.json` in its images): every name exists and is a per-site setting, and every grammar is at least as strict as BunkerWeb's own.

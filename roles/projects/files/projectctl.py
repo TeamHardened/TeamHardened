@@ -44,14 +44,19 @@ import grp
 import json
 import os
 import pwd
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 
 CONFIG_FILE = "/etc/projects/projects.json"
 OVERRIDE_DIR = "/etc/projects/overrides"
+WAF_PROJECT = "bunkerweb"                       # the WAF, an internal project
+WAF_SITES_DIR = "/etc/projects/bunkerweb/sites"  # its per-project settings (waf_apply)
+WAF_SUMMARY_DIR = "/var/lib/projects-waf"        # what each site's labels set, for project-help
 SUBID_HIGH_WATER = "/var/lib/projects/subid-next"
 LOCK_FILE = "/run/projectctl.lock"
 ENV_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -249,8 +254,12 @@ def project_dir(name):
     return project(name).get("dir") or os.path.join(S["projects_dir"], name)
 
 
-def compose_file(name):
-    return os.path.join(project_dir(name), project(name)["compose_file"])
+def compose_files(name):
+    """The project's Compose files, merged by Compose in this order (a
+    projects entry may list several: a shared file and this host's
+    additions)."""
+    files = project(name)["compose_file"]
+    return [os.path.join(project_dir(name), f) for f in ([files] if isinstance(files, str) else files)]
 
 
 def override_file(name):
@@ -259,21 +268,54 @@ def override_file(name):
 
 def compose(name, *args, with_override=True, check=True, timeout=1800):
     p = project(name)
-    argv = [S["compose_bin"], "-p", name, "-f", compose_file(name)]
+    argv = [S["compose_bin"], "-p", name]
+    for f in compose_files(name):
+        argv += ["-f", f]
     if with_override and os.path.exists(override_file(name)):
         argv += ["-f", override_file(name)]
+    if name == WAF_PROJECT and with_override:
+        # Each protected project's WAF settings, from its labels (waf_apply).
+        for f in sorted(os.listdir(WAF_SITES_DIR)) if os.path.isdir(WAF_SITES_DIR) else []:
+            if f.endswith(".json"):
+                argv += ["-f", os.path.join(WAF_SITES_DIR, f)]
     argv += list(args)
     return as_account(p["account"], argv, cwd=project_dir(name), check=check, timeout=timeout)
 
 
+# §doc projects.ignored-services — BunkerWeb's own services: ignored here
+# A project's Compose file may include BunkerWeb itself (its documentation's
+# examples do), so the same file runs elsewhere with a WAF of its own. On
+# this host the host's WAF serves the project: those services are left out
+# of the model everything here works from (checks, images, health, labels),
+# and the override gives them a profile nothing activates, so they never
+# start. A dependency of another service on one of them is dropped.
+BUNKERWEB_IMAGE = re.compile(r"(^|/)bunkerity/bunkerweb(-[a-z-]+)?([:@]|$)")
+IGNORED_PROFILE = "not-on-this-host"
+
+
 def compose_config(name):
-    """The normalised Compose model, from the project's own file only.
+    """The normalised Compose model, from the project's own files only,
+    without the services this host ignores (listed in x-ignored, with the
+    dependencies dropped in x-dropped-deps).
 
     `config` needs no network and no running daemon; it resolves variables,
     extends and every short/long syntax into one JSON structure.
     """
     res = compose(name, "config", "--format", "json", with_override=False)
-    return json.loads(res.stdout)
+    cfg = json.loads(res.stdout)
+    services = cfg.get("services", {})
+    ignored = [] if name == WAF_PROJECT else sorted(  # the host's own WAF runs these images
+        s for s, c in services.items() if BUNKERWEB_IMAGE.search(str(c.get("image") or "")))
+    cfg["x-ignored"] = ignored
+    cfg["x-dropped-deps"] = {}
+    for svc in ignored:
+        del services[svc]
+    for svc, scfg in services.items():
+        deps = scfg.get("depends_on")
+        if isinstance(deps, dict) and any(d in ignored for d in deps):
+            scfg["depends_on"] = {d: v for d, v in deps.items() if d not in ignored}
+            cfg["x-dropped-deps"][svc] = scfg["depends_on"]
+    return cfg
 
 
 def service_order(cfg):
@@ -334,6 +376,8 @@ def write_override(name, images, services, cfg):
     and readable by the project account only (root:ct-<project> 0640).
     """
     out = {"services": {}}
+    for svc in cfg.get("x-ignored", []):
+        out["services"][svc] = {"profiles": [IGNORED_PROFILE]}
     for svc in services:
         entry = {}
         if svc in images:
@@ -349,10 +393,22 @@ def write_override(name, images, services, cfg):
             # and rejects a duplicate entry (found in testing).
             entry["security_opt"] = ["no-new-privileges:true"]
         out["services"][svc] = entry
+    dropped = cfg.get("x-dropped-deps", {})
+
+    def service_text(svc):
+        text = json.dumps(out["services"][svc], sort_keys=True)
+        if svc not in dropped:
+            return text
+        # The model's depends_on without the ignored services. Compose merges
+        # an override's depends_on with the file's, so the YAML tag !override
+        # replaces it instead (Compose reads every file as YAML, JSON included).
+        return text[:-1] + (", " if text != "{}" else "") + '"depends_on": !override ' + json.dumps(dropped[svc]) + "}"
+    text = '{"services": {\n' + ",\n".join("  %s: %s" % (json.dumps(svc), service_text(svc))
+                                            for svc in sorted(out["services"])) + "\n}}\n"
     path = override_file(name)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(out, f, indent=2, sort_keys=True)
+        f.write(text)
     gid = grp.getgrnam(project(name)["account"]).gr_gid
     os.chown(tmp, 0, gid)
     os.chmod(tmp, 0o640)
@@ -578,7 +634,341 @@ def checked_config(name):
     except (subprocess.SubprocessError, ValueError) as exc:
         return None, ["the Compose file cannot be read: %s"
                       % (getattr(exc, "stderr", "") or str(exc)).strip()[-300:]]
-    return cfg, compose_problems(name, cfg)
+    return cfg, compose_problems(name, cfg) + waf_settings(name, cfg)[1]
+
+
+# §doc projects.waf-labels — A site's WAF settings from its Compose labels
+# =============================================================================
+# WAF settings from a project's labels
+# =============================================================================
+#
+# A project behind the WAF sets its site's BunkerWeb settings with the
+# labels BunkerWeb's own documentation uses (bunkerweb.<SETTING>), on the
+# service that publishes the site's upstream (waf.upstream_port on
+# 127.0.0.1). One WAF serves every site, holds every site's keys and reaches
+# every upstream, and BunkerWeb renders values verbatim into NGINX and Lua,
+# so only the settings below are accepted, each value against a grammar of
+# its own; ModSecurity text only as rule removals and a paranoia level
+# (waf_modsec). A setting the superuser gave the site in the inventory wins
+# (projects.json waf_locked); the paranoia level can only be raised above
+# the site's minimum (waf_paranoia_min).
+
+YESNO = r"yes|no"
+URI_RX = r"\^?/[A-Za-z0-9/_.*+?()|~-]*\$?"   # a path regex: no quotes, backslashes, braces, spaces
+HEADER = r"[A-Za-z0-9 !#%&'()*+,./:;<=>?@\[\]^_|~-]{1,1024}"  # no " \ $ { } ` or line breaks
+METHODS = r"(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)"
+
+
+def _range(lo, hi):
+    return lambda v: lo <= int(re.match(r"[0-9]+", v).group()) <= hi
+
+
+def _size(v):
+    n = int(v[:-1]) if v[-1:].isalpha() else int(v)
+    return n * {"k": 1, "m": 1024, "g": 1048576}.get(v[-1:].lower(), 1 / 1024) <= 10 * 1048576
+
+
+# (setting name, value grammar, an extra check or None); BunkerWeb 1.6
+# names, every one a per-site (multisite) setting.
+WAF_SETTINGS = [
+    (r"USE_ANTIBOT", r"no|cookie|javascript|captcha", None),
+    (r"ANTIBOT_IGNORE_URI", URI_RX + r"( " + URI_RX + r"){0,19}", None),
+    (r"USE_BAD_BEHAVIOR", YESNO, None),
+    (r"BAD_BEHAVIOR_STATUS_CODES", r"[1-5][0-9]{2}( [1-5][0-9]{2}){0,19}", None),
+    (r"BAD_BEHAVIOR_THRESHOLD", r"[0-9]{1,4}", _range(1, 1000)),
+    (r"BAD_BEHAVIOR_COUNT_TIME", r"[0-9]{1,5}", _range(1, 86400)),
+    (r"BAD_BEHAVIOR_BAN_TIME", r"[0-9]{1,7}", _range(60, 2592000)),
+    (r"USE_LIMIT_REQ", YESNO, None),
+    (r"LIMIT_REQ_URL(_[1-9][0-9]?)?", URI_RX, None),
+    (r"LIMIT_REQ_RATE(_[1-9][0-9]?)?", r"[0-9]{1,5}r/[smhd]", None),
+    (r"LIMIT_CONN_MAX_HTTP[123]", r"[0-9]{1,5}", _range(1, 10000)),
+    (r"MAX_CLIENT_SIZE", r"[0-9]{1,8}[kKmMgG]?", _size),               # up to 10g
+    (r"ALLOWED_METHODS", METHODS + r"(\|" + METHODS + r"){0,6}", None),
+    (r"REVERSE_PROXY_WS|REVERSE_PROXY_BUFFERING", YESNO, None),
+    (r"REVERSE_PROXY_(CONNECT|READ|SEND)_TIMEOUT", r"[0-9]{1,4}s", _range(1, 3600)),
+    (r"CONTENT_SECURITY_POLICY|PERMISSIONS_POLICY", HEADER, None),
+    (r"REFERRER_POLICY", r"no-referrer|no-referrer-when-downgrade|origin|origin-when-cross-origin"
+                         r"|same-origin|strict-origin|strict-origin-when-cross-origin|unsafe-url", None),
+    (r"X_FRAME_OPTIONS", r"DENY|SAMEORIGIN", None),
+    (r"STRICT_TRANSPORT_SECURITY", r"max-age=[0-9]{1,9}(; includeSubDomains(; preload)?)?", None),
+    (r"USE_CORS|CORS_ALLOW_CREDENTIALS", YESNO, None),
+    (r"CORS_ALLOW_ORIGIN", r"\*|self|\^?https?://([A-Za-z0-9*:()|?-]|\\\.)+\$?", None),
+    (r"CORS_ALLOW_METHODS", r"\*|[A-Z]{3,7}(, ?[A-Z]{3,7}){0,9}", None),
+    (r"CORS_ALLOW_HEADERS|CORS_EXPOSE_HEADERS", r"\*|[A-Za-z0-9-]{1,64}(, ?[A-Za-z0-9-]{1,64}){0,29}", None),
+    (r"CORS_MAX_AGE", r"[0-9]{1,6}", _range(0, 604800)),
+    (r"WHITELIST_COUNTRY|BLACKLIST_COUNTRY", r"[A-Z]{2}( [A-Z]{2}){0,249}", None),
+    (r"MODSECURITY_SEC_RULE_ENGINE", r"On|DetectionOnly", None),          # never Off
+    (r"USE_GZIP|USE_BROTLI", YESNO, None),
+]
+
+# Why the settings people reach for first are not theirs to set.
+WAF_REFUSED = [
+    (r"SERVER_NAME|USE_REVERSE_PROXY|REVERSE_PROXY_.*|AUTO_LETS_ENCRYPT|USE_CUSTOM_SSL|CUSTOM_SSL_.*"
+     r"|USE_LETS_ENCRYPT.*|LETS_ENCRYPT_.*",
+     "the site's names, upstream and certificates come from the inventory's waf: section only"),
+    (r"USE_WHITELIST|WHITELIST_(IP|RDNS|ASN|URI|USER_AGENT)",
+     "a whitelist entry skips every check of the WAF, not one rule: exclude the rule instead"),
+    (r"USE_MODSECURITY|USE_MODSECURITY_CRS|MODSECURITY_CRS_PLUGINS|USE_MODSECURITY_CRS_PLUGINS",
+     "ModSecurity and its rule sets are a superuser's setting (waf.settings)"),
+    (r"CUSTOM_CONF_.*", "only CUSTOM_CONF_MODSEC_<name> (rule removals) and CUSTOM_CONF_MODSEC_CRS_<name> "
+     "(the paranoia level) are accepted"),
+]
+
+# Settings that lower the site's protection: their changes alert as warnings.
+WAF_WEAKER = {
+    "USE_ANTIBOT": lambda v: v in ("no", "cookie"),
+    "USE_BAD_BEHAVIOR": lambda v: v == "no",
+    "USE_LIMIT_REQ": lambda v: v == "no",
+    "MODSECURITY_SEC_RULE_ENGINE": lambda v: v == "DetectionOnly",
+    "ANTIBOT_IGNORE_URI": lambda v: True,
+}
+
+# CRS rules that set the CRS up or sum the scores up and block: removing
+# one of them would switch the rule set off rather than one false positive.
+CRS_KEEP = [(900000, 901999), (949000, 949999), (959000, 959999), (980000, 980999)]
+MODSEC_FIELD = r"(ARGS|ARGS_NAMES|REQUEST_HEADERS|REQUEST_COOKIES|REQUEST_COOKIES_NAMES):[A-Za-z0-9_.-]{1,64}"
+MODSEC_TAG = r"(attack|language|platform)-[a-z0-9-]{2,32}"
+
+
+def modsec_id_ok(rid):
+    n = int(rid)
+    return 900000 <= n <= 999999 and not any(lo <= n <= hi for lo, hi in CRS_KEEP)
+
+
+def waf_modsec(name, label, value, minimum):
+    """(directive, problem) for one ModSecurity label. The directive is
+    rebuilt from what the grammar allows, with an ID of its own (the label's
+    is not kept: two sites' rules must never share one)."""
+    own = 100000000 + zlib.crc32(("%s/%s" % (name, label)).encode()) % 800000000
+    v = " ".join(value.split())
+    if label.startswith("CUSTOM_CONF_MODSEC_CRS_"):
+        m = re.fullmatch(r'SecAction "id:[0-9]+,phase:1,(?:pass,nolog|nolog,pass)(?:,t:none)?,'
+                         r'setvar:tx\.blocking_paranoia_level=([1-4])"', v)
+        if not m:
+            return None, "%s: only a SecAction setting tx.blocking_paranoia_level (1-4) is accepted" % label
+        level = int(m.group(1))
+        if level < minimum:
+            return None, ("%s: paranoia level %d is below this site's minimum, %d (a superuser's "
+                          "setting)" % (label, level, minimum))
+        return ("PARANOIA", 'SecAction "id:%d,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=%d"'
+                % (own, level)), None
+    m = re.fullmatch(r"SecRuleRemoveById((?: [0-9]{6}){1,20})", v)
+    if m:
+        ids = m.group(1).split()
+        if not all(modsec_id_ok(i) for i in ids):
+            return None, "%s: only Core Rule Set rules (900000-999999, not its setup or blocking rules) may be removed" % label
+        return (label, "SecRuleRemoveById " + " ".join(ids)), None
+    m = re.fullmatch(r'SecRuleUpdateTargetById ([0-9]{6}) "!(%s)"' % MODSEC_FIELD, v)
+    if m:
+        if not modsec_id_ok(m.group(1)):
+            return None, "%s: rule %s is the Core Rule Set's setup or blocking rule" % (label, m.group(1))
+        return (label, 'SecRuleUpdateTargetById %s "!%s"' % (m.group(1), m.group(2))), None
+    m = re.fullmatch(r'SecRule (REQUEST_FILENAME|REQUEST_URI) "@(beginsWith|streq|endsWith) (/[A-Za-z0-9/_.~%-]{0,200})" '
+                     r'"id:[0-9]+,phase:([12]),((?:[a-zA-Z:=;_./0-9-]+,?)+)"', v)
+    if not m:
+        return None, ("%s: not one of the accepted forms: SecRuleRemoveById <ids>, SecRuleUpdateTargetById <id> "
+                      '"!ARGS:<name>", or SecRule REQUEST_FILENAME "@beginsWith /path" '
+                      '"id:…,phase:1,pass,nolog,ctl:ruleRemoveById=<id>"' % label)
+    var, op, path, phase, actions = m.groups()
+    ctls = []
+    for a in actions.rstrip(",").split(","):
+        if a in ("pass", "nolog", "t:none"):
+            continue
+        c = re.fullmatch(r"ctl:ruleRemoveById=([0-9]{6})", a) or \
+            re.fullmatch(r"ctl:ruleRemoveTargetById=([0-9]{6});(%s)" % MODSEC_FIELD, a) or \
+            re.fullmatch(r"ctl:ruleRemoveByTag=(%s)" % MODSEC_TAG, a)
+        if not c:
+            return None, "%s: action %s is not accepted (only pass, nolog and ctl:ruleRemove…)" % (label, a)
+        if not c.group(0).startswith("ctl:ruleRemoveByTag") and not modsec_id_ok(c.group(1)):
+            return None, "%s: rule %s is the Core Rule Set's setup or blocking rule" % (label, c.group(1))
+        ctls.append(a)
+    if not ctls:
+        return None, "%s: the rule removes nothing (no ctl:ruleRemove… action)" % label
+    return (label, 'SecRule %s "@%s %s" "id:%d,phase:%s,pass,nolog,%s"'
+            % (var, op, path, own, phase, ",".join(ctls))), None
+
+
+def waf_settings(name, cfg):
+    """(settings, problems, notes) from the site service's bunkerweb.* labels:
+    the BunkerWeb settings for this project's site, unprefixed."""
+    p = project(name)
+    if not p.get("waf_server_names") or not cfg:
+        return {}, [], []
+    port = str(p.get("waf_upstream_port") or "")
+    locked = set(p.get("waf_locked") or [])
+    minimum = int(p.get("waf_paranoia_min") or 1)
+    settings, problems, notes = {}, [], []
+    for svc, scfg in sorted(cfg.get("services", {}).items()):
+        labels = {k[10:]: str(v) for k, v in (scfg.get("labels") or {}).items() if k.startswith("bunkerweb.")}
+        if not labels:
+            continue
+        site = any(str(pt.get("published")) == port and pt.get("host_ip") in ("127.0.0.1", "::1")
+                   for pt in scfg.get("ports") or [] if isinstance(pt, dict))
+        if not site:
+            notes.append("labels of service %s ignored: only the service publishing the site's "
+                         "upstream (127.0.0.1:%s) sets its WAF settings" % (svc, port))
+            continue
+        for key, value in sorted(labels.items()):
+            if "\n" in value or "\r" in value:
+                problems.append("bunkerweb.%s: a label value must be one line" % key)
+            elif key in locked:
+                notes.append("bunkerweb.%s ignored: the superuser set it for this site" % key)
+            elif key.startswith("CUSTOM_CONF_MODSEC_") and re.fullmatch(r"CUSTOM_CONF_MODSEC_[A-Za-z0-9_-]{1,40}", key):
+                got, problem = waf_modsec(name, key, value, minimum)
+                if problem:
+                    problems.append("bunkerweb." + problem)
+                elif got:
+                    out = "CUSTOM_CONF_MODSEC_CRS_PARANOIA" if got[0] == "PARANOIA" else got[0]
+                    if out in locked:
+                        notes.append("bunkerweb.%s ignored: the superuser set it for this site" % key)
+                    else:
+                        settings[out] = got[1]
+            else:
+                rule = next((r for r in WAF_SETTINGS if re.fullmatch(r[0], key)), None)
+                if rule is None:
+                    why = next((w for n, w in WAF_REFUSED if re.fullmatch(n, key)),
+                               "not a setting projects may set (see roles/projects/README.md)")
+                    problems.append("bunkerweb.%s: %s" % (key, why))
+                elif not re.fullmatch(rule[1], value) or (rule[2] and not rule[2](value)):
+                    problems.append("bunkerweb.%s: %r is not an accepted value" % (key, value))
+                else:
+                    settings[key] = value
+    return settings, problems, notes
+
+
+def waf_site_file(name):
+    return os.path.join(WAF_SITES_DIR, name + ".json")
+
+
+def waf_summary(name):
+    try:
+        with open(os.path.join(WAF_SUMMARY_DIR, name + ".json"), encoding="utf-8") as f:
+            return json.load(f).get("settings", {})
+    except (OSError, ValueError):
+        return {}
+
+
+def waf_running():
+    res = subprocess.run(["systemctl", "is-active", "--quiet", "project-%s.service" % WAF_PROJECT], check=False)
+    return WAF_PROJECT in CFG["projects"] and res.returncode == 0
+
+
+def waf_serves(name, timeout):
+    """True once the WAF answers the site's first host name with anything
+    but a gateway error (the upstream's own 404 or 403 is an answer)."""
+    host = project(name)["waf_server_names"][0]
+    deadline = time.monotonic() + timeout
+    while True:
+        res = subprocess.run(["curl", "-s", "-m", "5", "-o", "/dev/null", "-w", "%{http_code}",
+                              "-H", "Host: " + host, "http://127.0.0.1:80/"],
+                             capture_output=True, text=True, check=False)
+        if res.stdout.strip() not in ("", "000", "502", "503", "504"):
+            return True
+        if time.monotonic() >= deadline:
+            log("    TIMEOUT: the WAF does not serve %s (last answer %s)" % (host, res.stdout.strip() or "none"))
+            return False
+        time.sleep(3)
+
+
+def waf_write(name, settings):
+    """Write the project's site file and summary; the previous site file's
+    text (None if there was none) is returned for a rollback."""
+    path = waf_site_file(name)
+    try:
+        with open(path, encoding="utf-8") as f:
+            before = f.read()
+    except OSError:
+        before = None
+    site = project(name)["waf_server_names"][0]
+    # Compose interpolates $ in its files: $$ is a literal one.
+    env = {"%s_%s" % (site, k): v.replace("$", "$$") for k, v in sorted(settings.items())}
+    text = json.dumps({"services": {"bw-scheduler": {"environment": env}}}, indent=2, sort_keys=True) + "\n"
+    if settings and text != before:
+        os.makedirs(WAF_SITES_DIR, mode=0o750, exist_ok=True)
+        gid = grp.getgrnam(project(WAF_PROJECT)["account"]).gr_gid
+        os.chown(WAF_SITES_DIR, 0, gid)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chown(tmp, 0, gid)
+        os.chmod(tmp, 0o640)
+        os.replace(tmp, path)
+    elif not settings and before is not None:
+        os.unlink(path)
+    waf_write_summary(name, settings)
+    return before, (text if settings else None)
+
+
+def waf_restore(name, before):
+    path = waf_site_file(name)
+    if before is None:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path)
+    else:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(before)
+
+
+# §doc projects.waf-apply — A site's labels applied, rolled back if the WAF breaks
+def waf_apply(name, cfg):
+    """Apply the project's site settings to the WAF; False (and the previous
+    settings back) if the WAF stops serving the site. Every change alerts
+    the security list and the project's admins, as a warning when it lowers
+    the site's protection."""
+    if not project(name).get("waf_server_names") or name == WAF_PROJECT:
+        return True
+    settings, problems, notes = waf_settings(name, cfg)
+    if problems:
+        raise Failure("WAF labels refused: %s" % "; ".join(problems))
+    for n in notes:
+        log("    %s" % n)
+    old = waf_summary(name)
+    before, after = waf_write(name, settings)
+    if before == after:
+        return True
+    changes = ["  %s: %s -> %s" % (k, old.get(k, "(default)"), settings.get(k, "(default)"))
+               for k in sorted(set(old) | set(settings)) if old.get(k) != settings.get(k)]
+    log("  WAF settings of %s changed:\n%s" % (name, "\n".join("  " + c for c in changes)))
+    if not waf_running():
+        return True  # applied when the WAF starts (its Compose files include the site file)
+    ok = False
+    try:
+        apply_project(WAF_PROJECT)
+        ok = waf_serves(name, int(project(WAF_PROJECT)["rollback_wait_seconds"]))
+    except (Failure, subprocess.SubprocessError, OSError, ValueError) as exc:
+        log("    %s" % exc)
+    if not ok:
+        log("  WAF settings of %s rolled back: the WAF stopped serving the site" % name)
+        waf_restore(name, before)
+        waf_write_summary(name, old)
+        with contextlib.suppress(Failure, subprocess.SubprocessError, OSError, ValueError):
+            apply_project(WAF_PROJECT)
+        return False
+    weaker = [k for k in settings if old.get(k) != settings[k] and waf_weakens(k, settings[k])]
+    alert(name, "WAF settings changed: %s on %s" % (name, S["hostname"]),
+          "Project %s changed its site's WAF settings (its Compose labels):\n\n%s\n\n%s"
+          "Server: %s\nEvery request: sudo waf-log %s\n"
+          % (name, "\n".join(changes),
+             ("These lower the site's protection: %s\n\n" % ", ".join(weaker)) if weaker else "",
+             S["hostname"], name), "warning" if weaker else "notice")
+    return True
+
+
+def waf_weakens(key, value):
+    """A rule removal, or a setting in WAF_WEAKER at a weaker value."""
+    if key.startswith("CUSTOM_CONF_MODSEC_"):
+        return key != "CUSTOM_CONF_MODSEC_CRS_PARANOIA"
+    return key in WAF_WEAKER and WAF_WEAKER[key](value)
+
+
+def waf_write_summary(name, settings):
+    os.makedirs(WAF_SUMMARY_DIR, exist_ok=True)
+    os.chmod(WAF_SUMMARY_DIR, 0o755)  # this program's umask (027) would close it to project-help
+    tmp = os.path.join(WAF_SUMMARY_DIR, name + ".json.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"settings": settings}, f, indent=2, sort_keys=True)
+    os.chmod(tmp, 0o644)  # project-help reads it, unprivileged; nothing in it is secret
+    os.replace(tmp, os.path.join(WAF_SUMMARY_DIR, name + ".json"))
 
 
 # §doc projects.pre-update-backup — A fresh backup before every update
@@ -868,6 +1258,8 @@ def apply_project(name):
         raise Failure("compose up failed for %s: %s"
                       % (name, " | ".join(res.stderr.strip().splitlines()[-3:])))
     log("%s started" % name)
+    if not waf_apply(name, cfg):
+        raise Failure("the WAF stopped serving %s with its labels' settings; they were rolled back" % name)
 
 
 def cmd_stop(name):
@@ -971,8 +1363,13 @@ def update_project(name):
     removed = sorted(set(old_cfg.get("services", {})) - set(services)) if moved else []
     if not to_update and not removed:
         if moved:
-            st["commit"] = target
             log("  commit %s changes no service" % target[:12])
+            # ... but maybe its site's WAF labels.
+            if waf_apply(name, cfg):
+                st["commit"] = target
+            else:
+                rollback_commit(name, st, "WAF settings", prev, target)
+                return
         log("  %s is up to date" % name)
         save_state(name, st)
         return
@@ -1027,7 +1424,11 @@ def update_project(name):
             if removed:
                 log("  removing services the commit dropped: %s" % ", ".join(removed))
                 compose_up(name, "--remove-orphans")
-            st["commit"] = target
+            if waf_apply(name, cfg):
+                st["commit"] = target
+            else:
+                rollback_commit(name, st, "WAF settings", prev, target)
+                applied = old
     if applied != old:
         st["previous"].insert(0, old)
         st["previous"] = [g for g in st["previous"] if g][:gens]
@@ -1046,10 +1447,15 @@ def changed_services(old_cfg, cfg):
     counts for every service. Files a service reads through a bind mount are
     not part of the model: Compose does not recreate a service for them, and
     neither does this."""
-    old_s, new_s = old_cfg.get("services", {}), cfg.get("services", {})
+    def plain(scfg):
+        # The site's WAF labels change the WAF, not the service (waf_apply).
+        labels = {k: v for k, v in (scfg.get("labels") or {}).items() if not k.startswith("bunkerweb.")}
+        return dict(scfg, labels=labels)
+    old_s = {s: plain(c) for s, c in old_cfg.get("services", {}).items()}
+    new_s = {s: plain(c) for s, c in cfg.get("services", {}).items()}
 
     def rest(c):
-        return {k: v for k, v in c.items() if k not in ("services", "name")}
+        return {k: v for k, v in c.items() if k not in ("services", "name") and not k.startswith("x-")}
     if rest(old_cfg) != rest(cfg):
         return set(new_s)
     return {s for s in new_s if new_s[s] != old_s.get(s)}
@@ -1077,7 +1483,7 @@ def rollback_commit(name, st, svc, prev, target):
     host = S["hostname"]
     log("  ROLLBACK of %s: commit %s goes back to %s; holding it" % (svc, target[:12], (prev or "?")[:12]))
     alert(name, "ROLLBACK triggered: %s/%s on %s" % (name, svc, host),
-          "Health check FAILED for service %s in project %s after commit %s.\n"
+          "Health check FAILED (%s) in project %s after commit %s.\n"
           "Rolling the project back to commit %s.\n"
           "Nothing more is tried until the branch gets a newer commit.\nServer: %s\nLog: %s\n"
           % (svc, name, target, prev, host, LOG_FILE), "warning")

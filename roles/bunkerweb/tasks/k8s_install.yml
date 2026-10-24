@@ -22,6 +22,7 @@
                                 'service': p.kubernetes.service | default(''),
                                 'namespace': p.kubernetes.namespace | default(''),
                                 'port': p.kubernetes.port | default(0),
+                                'paranoia_level': p.waf.paranoia_level | default(bunkerweb_paranoia_level) | int,
                                 'settings': p.waf.settings | default({})}) -%}
       {%- endfor -%}
       {{ out }}
@@ -50,13 +51,15 @@
       - item.port | default(0) | int <= 65535
       - (item.settings | default({})).keys() | reject('match', '^[A-Z][A-Z0-9_]*$') | list | length == 0
       - (item.settings | default({})).values() | map('string') | select('search', '[\n\r]') | list | length == 0
+      - item.paranoia_level in [1, 2, 3, 4]
     fail_msg: >-
       projects '{{ item.project }}' (waf: and kubernetes:):
       server_names must be a non-empty list of lowercase host names; service
       and namespace Kubernetes names (lowercase letters, digits, -), the
       namespace not the WAF's own ({{ bunkerweb_k8s_namespace }}); port the
       Service's port (1-65535); settings keys BunkerWeb setting names with
-      single-line values. Got: {{ item | to_json }}
+      single-line values; paranoia_level (and bunkerweb_paranoia_level) 1 to
+      4. Got: {{ item | to_json }}
     quiet: true
   loop: "{{ bunkerweb_k8s_site_list }}"
   loop_control:

@@ -12,6 +12,8 @@
         'branch': p.branch,
         'waf_upstream_port': p.waf.upstream_port | default(''),
         'waf_server_names': p.waf.server_names | default([]),
+        'waf_locked': (p.waf.settings | default({})).keys() | list,
+        'waf_paranoia_min': p.waf.paranoia_level | default(bunkerweb_paranoia_level | default(1)) | int,
         'update_enabled': p.update_enabled,
         'rollback_wait_seconds': p.rollback_wait_seconds,
         'log_alerts': p.log_alerts

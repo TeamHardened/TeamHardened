@@ -147,6 +147,27 @@
       remove the waf: sections.
     quiet: true
 
+# compose_file: one file, or a list merged by Compose in order (a file shared
+# with other hosts, then this host's additions). Paths stay inside the
+# checkout: no absolute paths, no "..".
+- name: Validate each project's Compose files
+  ansible.builtin.assert:
+    that:
+      - _files | length > 0
+      - _files | reject('match', '^(?!/)(?!.*(^|/)\.\.(/|$))[A-Za-z0-9_./-]{1,200}$') | list | length == 0
+    fail_msg: >-
+      projects entry '{{ item.name }}': compose_file must be a file name, or a
+      list of them, relative to the repository (no absolute paths, no "..").
+      Got: {{ item.compose_file | default('docker-compose.yml') | to_json }}
+    quiet: true
+  loop: "{{ host_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+  vars:
+    _files: >-
+      {{ [item.compose_file | default('docker-compose.yml')] if (item.compose_file | default('docker-compose.yml')) is string
+         else item.compose_file }}
+
 # Public ports below 1024 cannot be bound by an unprivileged account. They
 # are redirected by the firewall to port + projects_low_port_offset, which the
 # project publishes instead (firewall.yml).

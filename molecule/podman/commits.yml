@@ -17,6 +17,13 @@
 #      backup_enabled): with no repository settings the update is deferred
 #      and nothing changes; with a repository, a snapshot tagged pre-update
 #      is taken first, then the update is applied
+#   9. BunkerWeb's own services in the Compose file are ignored; WAF labels
+#      on web (the service publishing the site's upstream) are applied: a
+#      rule exclusion under /find only, a body size the inventory's own
+#      setting overrides; a label on probe is ignored
+#  10. a routing label (REVERSE_PROXY_HOST) is refused, and held
+#  11. a paranoia level below the site's minimum is refused; above it, it is
+#      applied
 # =============================================================================
 
 - name: Define the commit helpers
@@ -279,3 +286,169 @@
   vars:
     _c: "{{ c8b.stdout_lines[0] | from_json }}"
     _snaps: "{{ c8b.stdout_lines[1] | from_json }}"
+
+# ---- 9. BunkerWeb's own services ignored, WAF labels applied -----------------
+- name: Look for BunkerWeb's own services of the Compose file
+  ansible.builtin.shell: |
+    echo "== containers"; molecule-as ct-webtest {{ engine }} ps -a --format '{% raw %}{{.Names}}{% endraw %}'
+    echo "== images"; molecule-as ct-webtest {{ engine }} images --format '{% raw %}{{.Repository}}{% endraw %}'
+  register: c9_ignored
+  changed_when: false
+
+- name: Assert they never ran here, and probe runs without its dependency on them
+  ansible.builtin.assert:
+    that:
+      - "'webtest-bunkerweb-1' not in c9_ignored.stdout"
+      - "'webtest-bw-autoconf-1' not in c9_ignored.stdout"
+      - "'bunkerity' not in c9_ignored.stdout"
+      - "'webtest-probe-1' in c9_ignored.stdout"
+    fail_msg: "{{ c9_ignored.stdout }}"
+
+- name: Add WAF labels to web and to probe, and update
+  ansible.builtin.shell: |
+    python3 - <<'EOF'
+    p = "/srv/webtest/docker-compose.yml"
+    s = open(p).read()
+    s = s.replace("    cap_drop: [ALL]\n", "    cap_drop: [ALL]\n    labels:\n"
+        "      bunkerweb.MAX_CLIENT_SIZE: \"50m\"\n"
+        "      bunkerweb.CUSTOM_CONF_MODSEC_find: 'SecRule REQUEST_FILENAME \"@beginsWith /find\" "
+        "\"id:1000002,phase:1,pass,nolog,ctl:ruleRemoveById=942100\"'\n", 1)
+    s = s.replace("    depends_on: [bunkerweb]\n", "    depends_on: [bunkerweb]\n    labels:\n"
+        "      bunkerweb.USE_ANTIBOT: captcha\n", 1)
+    open(p, "w").write(s)
+    EOF
+    set -- "waf labels"
+    {{ _commit }}
+    /usr/local/sbin/projectctl update webtest
+  register: c9_out
+  changed_when: true
+
+- name: Probe the site and read what its labels set
+  ansible.builtin.shell: |
+    r() { curl -s -m 10 -o /dev/null -w '%{http_code}' -H 'Host: webtest.molecule.test' "$@" || true; }
+    printf 'sqli-find: %s\n' "$(r "http://127.0.0.1:80/find?id=1%27%20OR%20%271%27=%271")"
+    printf 'sqli-other: %s\n' "$(r "http://127.0.0.1:80/other?id=1%27%20OR%20%271%27=%271")"
+    printf 'body-2m: %s\n' "$(head -c 2097152 /dev/zero | r -X POST --data-binary @- http://127.0.0.1:80/)"
+    printf 'summary: %s\n' "$(cat /var/lib/projects-waf/webtest.json | tr -d '\n')"
+    printf 'guide: %s\n' "$(runuser -u padmin -- /usr/local/bin/project-help | grep 'set by its labels')"
+  register: c9
+  until: "c9.stdout is search('sqli-find: 404')"
+  retries: 20
+  delay: 5
+  changed_when: false
+
+- name: Assert the labels' settings apply, the inventory's win, probe's are ignored
+  ansible.builtin.assert:
+    that:
+      - "'WAF settings of webtest changed' in c9_out.stdout"
+      - "'bunkerweb.MAX_CLIENT_SIZE ignored: the superuser set it' in c9_out.stdout"
+      - "'labels of service probe ignored' in c9_out.stdout"
+      - "'alert raised: WAF settings changed' in c9_out.stdout"
+      - "'updating' not in c9_out.stdout"                      # labels change the WAF, not the services
+      - "'sqli-find: 404' in c9.stdout"                         # rule 942100 excluded under /find
+      - "'sqli-other: 403' in c9.stdout"
+      - "'body-2m: 413' in c9.stdout"                           # the inventory's 1m, not the label's 50m
+      - "'CUSTOM_CONF_MODSEC_find' in c9.stdout"
+      - "'id:1000002' not in c9.stdout"                         # its own ID, not the label's
+      - "'MAX_CLIENT_SIZE' not in c9.stdout.split('summary:')[1].split('guide:')[0]"
+      - "'USE_ANTIBOT' not in c9.stdout"
+      - "c9.stdout is search('guide: .*set by its labels: CUSTOM_CONF_MODSEC_find=SecRule')"
+    fail_msg: "{{ c9_out.stdout }} || {{ c9.stdout }}"
+
+# ---- 10. a routing label refused -------------------------------------------------
+- name: Point the site at another upstream with a label, and update
+  ansible.builtin.shell: |
+    sed -i 's|^    labels:$|    labels:\n      bunkerweb.REVERSE_PROXY_HOST: "http://127.0.0.1:20002"|' /srv/webtest/docker-compose.yml
+    set -- "waf: another upstream"
+    {{ _commit }}
+    /usr/local/sbin/projectctl update webtest
+  register: c10_out
+  changed_when: true
+
+- name: Look at the project after the refused label
+  ansible.builtin.shell: "{{ _look }}"
+  register: c10
+  changed_when: false
+
+- name: Assert the routing label was refused and held
+  ansible.builtin.assert:
+    that:
+      - "'REFUSED commit' in c10_out.stdout"
+      - "'bunkerweb.REVERSE_PROXY_HOST' in c10_out.stdout"
+      - "'come from the inventory' in c10_out.stdout"
+      - (c10.stdout | from_json).state.held_commit == (c10.stdout | from_json).origin
+    fail_msg: "{{ c10_out.stdout }}"
+
+- name: Revert the refused label, and update
+  ansible.builtin.shell: |
+    {{ _revert }}
+    /usr/local/sbin/projectctl update webtest
+  changed_when: true
+
+# ---- 11. the paranoia level: never below the minimum ----------------------------
+# A superuser's minimum of 2, as the playbook writes it into projects.json
+# for waf.paranoia_level: 2 (the next converge writes it back).
+- name: Give the site a paranoia minimum of 2
+  ansible.builtin.shell: |
+    python3 - <<'EOF'
+    import json
+    p = "/etc/projects/projects.json"
+    c = json.load(open(p))
+    c["projects"]["webtest"]["waf_paranoia_min"] = 2
+    json.dump(c, open(p, "w"), indent=2)
+    EOF
+  changed_when: true
+
+- name: Lower the paranoia level to 1 with a label, then raise it to 3
+  ansible.builtin.shell: |
+    label() {
+      python3 - "$1" <<'EOF'
+    import re, sys
+    p = "/srv/webtest/docker-compose.yml"
+    s = re.sub(r"\n      bunkerweb\.CUSTOM_CONF_MODSEC_CRS_level: .*", "", open(p).read())
+    s = s.replace("    labels:\n", "    labels:\n      bunkerweb.CUSTOM_CONF_MODSEC_CRS_level: 'SecAction "
+                  "\"id:1000003,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=%s\"'\n" % sys.argv[1], 1)
+    open(p, "w").write(s)
+    EOF
+    }
+    echo "== level 1"
+    label 1; set -- "waf: paranoia 1"; {{ _commit }}
+    /usr/local/sbin/projectctl update webtest
+    {{ _revert }}
+    /usr/local/sbin/projectctl update webtest >/dev/null
+    echo "== level 3"
+    label 3; set -- "waf: paranoia 3"; {{ _commit }}
+    /usr/local/sbin/projectctl update webtest
+    echo "== summary"; cat /var/lib/projects-waf/webtest.json
+  register: c11_out
+  changed_when: true
+
+- name: Send a request without a User-Agent, and read the WAF log
+  ansible.builtin.shell: |
+    curl -s -m 10 -o /dev/null -A '' -H 'Host: webtest.molecule.test' http://127.0.0.1:80/no-agent || true
+    sleep 1
+    /usr/local/sbin/waf-log webtest -s -5m
+  register: c11_log
+  until: c11_log.stdout is search('rule 920320  /no-agent')
+  retries: 20
+  delay: 5
+  changed_when: false
+
+- name: Assert the level below the minimum was refused and the higher one applies
+  ansible.builtin.assert:
+    that:
+      - _level1 is search('REFUSED commit')
+      - _level1 is search('paranoia level 1 is below this site.s minimum, 2')
+      - _level3 is search('WAF settings of webtest changed')
+      - _level3 is search('blocking_paranoia_level=3')
+      - c11_log.stdout is search('rule 920320  /no-agent')     # a paranoia level 2 rule
+    fail_msg: "{{ c11_out.stdout }} || {{ c11_log.stdout }}"
+  vars:
+    _level1: "{{ c11_out.stdout.split('== level 3')[0] }}"
+    _level3: "{{ c11_out.stdout.split('== level 3')[1] }}"
+
+- name: Revert the paranoia label, and update
+  ansible.builtin.shell: |
+    {{ _revert }}
+    /usr/local/sbin/projectctl update webtest
+  changed_when: true

@@ -44,13 +44,14 @@ Because each project's traffic leaves the server as that project's account, the 
 |---|---|
 | A container escape reaching root or other projects | [one account per project](tasks/accounts.yml#L2 "§doc projects.accounts"), [its own ID range](tasks/accounts.yml#L131 "§doc projects.subids"), [a private home](tasks/accounts.yml#L65 "§doc projects.homes"); [root runs no container](files/projectctl.py#L5 "§doc projects.helper") |
 | A root Docker daemon next to the projects | [stopped and masked](tasks/install.yml#L11 "§doc projects.docker-engine"); each account's [own daemon](tasks/dockerd.yml#L2 "§doc projects.dockerd") |
-| A container engine socket handed to a container | [refused in Compose files](tasks/inspect.yml#L145 "§doc projects.no-socket") |
-| A project reaching other projects' services on the host | [no host networking](tasks/inspect.yml#L127 "§doc projects.no-host-net"); [the WAF's upstreams guarded](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules") |
-| A swapped or tampered image | [the image ID check](files/projectctl.py#L375 "§doc projects.hand-over"); [the override](files/projectctl.py#L329 "§doc projects.override") runs only verified IDs |
+| A container engine socket handed to a container | [refused in Compose files](tasks/inspect.yml#L154 "§doc projects.no-socket") |
+| A project reaching other projects' services on the host | [no host networking](tasks/inspect.yml#L136 "§doc projects.no-host-net"); [the WAF's upstreams guarded](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules") |
+| A swapped or tampered image | [the image ID check](files/projectctl.py#L431 "§doc projects.hand-over"); [the override](files/projectctl.py#L371 "§doc projects.override") runs only verified IDs |
 | A look-alike image on another registry | [short names resolve on Docker Hub only](tasks/install.yml#L164 "§doc projects.short-names") |
+| A project's WAF labels reaching other sites (their upstreams, names, keys) | [an allowlist with a grammar per value](files/projectctl.py#L640 "§doc projects.waf-labels"), ModSecurity text only as rule removals; [applied and rolled back](files/projectctl.py#L912 "§doc projects.waf-apply") like a commit |
 | A compromised project calling out | [per-account egress rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"), from [the firewall data](tasks/firewall.yml#L2 "§doc projects.firewall") |
-| A setuid program inside a container gaining privileges | [no-new-privileges on every service](files/projectctl.py#L329 "§doc projects.override") |
-| A bad image update taking a project down | [health checks, rollback and holds](files/projectctl.py#L919 "§doc projects.update") |
+| A setuid program inside a container gaining privileges | [no-new-privileges on every service](files/projectctl.py#L371 "§doc projects.override") |
+| A bad image update taking a project down | [health checks, rollback and holds](files/projectctl.py#L1311 "§doc projects.update") |
 | A project-admin planting code that root runs (a git hook) | [git data outside the checkout, root-only](tasks/project_repos.yml#L31 "§doc projects.git-dir") |
 | A project-admin's log reader opening a root shell | [a log helper with fixed options and no pager](files/project-logs.py#L5 "§doc projects.logs") |
 
@@ -87,7 +88,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > Docker shows image IDs with a `sha256:` prefix and Podman without; the check compares the same hash either way.
 >
-> **Configurable:** `containers_no_new_privileges_enabled`. **In the code:** [the supply steps](files/projectctl.py#L362 "§doc projects.image-supply"), [the ID check](files/projectctl.py#L375 "§doc projects.hand-over"), [the override](files/projectctl.py#L329 "§doc projects.override"), [short names](tasks/install.yml#L164 "§doc projects.short-names").
+> **Configurable:** `containers_no_new_privileges_enabled`. **In the code:** [the supply steps](files/projectctl.py#L418 "§doc projects.image-supply"), [the ID check](files/projectctl.py#L431 "§doc projects.hand-over"), [the override](files/projectctl.py#L371 "§doc projects.override"), [short names](tasks/install.yml#L164 "§doc projects.short-names").
 
 </details>
 
@@ -100,7 +101,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > Two settings narrow it further. `egress_dns: false` takes DNS away too (it can carry data out), so with no `egress_ports` the account sends nothing at all. `public_ports[].interfaces` opens a port, and its redirect, on the listed interfaces alone (a VPN's `wg0` or `tailscale0`, or a LAN interface), so it is invisible from the internet. A public port may belong to one project only, counting the WAF's and `ufw_allowed_ports`, and never be the SSH port: both are refused.
 >
-> **Configurable:** `projects[].egress_ports`, `egress_dns`, `public_ports` (and their `interfaces`), `peer_ports`, `projects_low_port_offset`. **In the code:** [no port claimed twice](tasks/validate.yml#L55 "§doc projects.port-claims"), [the firewall data](tasks/firewall.yml#L2 "§doc projects.firewall"), [the rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"), [no low ports in Compose files](tasks/inspect.yml#L109 "§doc projects.no-low-ports").
+> **Configurable:** `projects[].egress_ports`, `egress_dns`, `public_ports` (and their `interfaces`), `peer_ports`, `projects_low_port_offset`. **In the code:** [no port claimed twice](tasks/validate.yml#L55 "§doc projects.port-claims"), [the firewall data](tasks/firewall.yml#L2 "§doc projects.firewall"), [the rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"), [no low ports in Compose files](tasks/inspect.yml#L118 "§doc projects.no-low-ports").
 
 </details>
 
@@ -118,7 +119,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > Every refusal, rollback and deferral alerts the security list and the project's project-admins. A project-admin's `systemctl restart` runs the last commit applied, and the same checks refuse to start anything else. Root-owned state files record the running image set, `projects_rollback_generations` previous sets, the applied commit and any held one; cleanup removes only images outside those sets, never with the engine's own `image prune`, and volumes are never touched. A data change a new version makes (a database migration) is not undone by a rollback: restore it from the `pre-update` snapshot ([backup role](../backup/README.md#restoring)).
 >
-> **Configurable:** `projects_update_interval_minutes`, `projects[].update_enabled`, `projects[].rollback_wait_seconds`, `projects_rollback_generations`; `backup_enabled` turns on the backup before updates. **In the code:** [the update and rollback](files/projectctl.py#L919 "§doc projects.update"), [new commits](files/projectctl.py#L510 "§doc projects.commits"), [the Compose checks](files/projectctl.py#L545 "§doc projects.compose-checks"), [the backup before an update](files/projectctl.py#L584 "§doc projects.pre-update-backup"), [what cleanup keeps](files/projectctl.py#L878 "§doc projects.cleanup"), [the timer](tasks/services.yml#L27 "§doc projects.update-timer").
+> **Configurable:** `projects_update_interval_minutes`, `projects[].update_enabled`, `projects[].rollback_wait_seconds`, `projects_rollback_generations`; `backup_enabled` turns on the backup before updates. **In the code:** [the update and rollback](files/projectctl.py#L1311 "§doc projects.update"), [new commits](files/projectctl.py#L566 "§doc projects.commits"), [the Compose checks](files/projectctl.py#L601 "§doc projects.compose-checks"), [the backup before an update](files/projectctl.py#L974 "§doc projects.pre-update-backup"), [what cleanup keeps](files/projectctl.py#L1270 "§doc projects.cleanup"), [the timer](tasks/services.yml#L27 "§doc projects.update-timer").
 
 </details>
 
@@ -129,7 +130,51 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > The [honeypot guide](../../docs/honeypot/README.md) runs Cowrie and OpenCanary this way. `exposed_to_attackers: true` makes every run warn while such a project shares the host with others. `crowdsec: cowrie` (or `opencanary`) has CrowdSec read the account's journal lines and ban on the first event ([crowdsec](../crowdsec/README.md)). `log_alerts: {mode, source_field}` has a small helper, run every minute, read the project's JSON events (by its account's UID, so no other account can fake them) and raise alerts through `host-alert`: `immediate`, one per new source address, at most once a day each; `digest`, one summary a day.
 >
-> **Configurable:** `projects[].exposed_to_attackers`, `crowdsec`, `log_alerts`. **In the code:** [the placement warning](tasks/inspect.yml#L193 "§doc projects.exposed"), [the alert helper](files/project-log-alerts.py#L3 "§doc projects.log-alerts").
+> **Configurable:** `projects[].exposed_to_attackers`, `crowdsec`, `log_alerts`. **In the code:** [the placement warning](tasks/inspect.yml#L202 "§doc projects.exposed"), [the alert helper](files/project-log-alerts.py#L3 "§doc projects.log-alerts").
+
+</details>
+
+<details id="waf-labels">
+<summary><strong>WAF settings from the project's labels</strong></summary>
+
+> **A project behind the WAF tunes its own site with BunkerWeb's documented labels; anything that could reach other sites is refused.**
+>
+> BunkerWeb's documentation configures a site with `bunkerweb.<SETTING>` labels on the application's service ("autoconf"). The same labels work here, on the service that publishes the site's upstream (`waf.upstream_port`, on 127.0.0.1), and reach the WAF the way the rest of a commit reaches the host: checked, then applied by the updater, and rolled back and held if the WAF stops serving the site. Nothing watches a container engine for them: projectctl reads them from the checked Compose model. A label on any other service is ignored, with a note in the update log.
+>
+> ```yaml
+> services:
+>   app:
+>     labels:
+>       bunkerweb.USE_ANTIBOT: "no"                       # an API: clients cannot run JavaScript
+>       bunkerweb.MAX_CLIENT_SIZE: "50m"
+>       # rule 942100 (SQL injection) misfires on the search form, under /search only:
+>       bunkerweb.CUSTOM_CONF_MODSEC_search: >-
+>         SecRule REQUEST_FILENAME "@beginsWith /search"
+>         "id:1000001,phase:1,pass,nolog,ctl:ruleRemoveById=942100"
+>       # a stricter Core Rule Set for this site:
+>       bunkerweb.CUSTOM_CONF_MODSEC_CRS_strict: >-
+>         SecAction "id:1000002,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=2"
+> ```
+>
+> One WAF serves every site on the host, holds every site's certificates and reaches every protected upstream, and BunkerWeb puts setting values into its NGINX and Lua configuration as they are. So only these settings are accepted, each value checked against a pattern of its own (numbers within bounds, fixed choices, no quotes, `$`, braces or line breaks where they do not belong):
+>
+> | Need | Labels |
+> |---|---|
+> | Bots, bans, rate limits | `USE_ANTIBOT` (`no`, `cookie`, `javascript`, `captcha`), `ANTIBOT_IGNORE_URI`, `USE_BAD_BEHAVIOR`, `BAD_BEHAVIOR_STATUS_CODES`, `_THRESHOLD`, `_COUNT_TIME`, `_BAN_TIME`, `USE_LIMIT_REQ`, `LIMIT_REQ_URL[_n]`, `LIMIT_REQ_RATE[_n]`, `LIMIT_CONN_MAX_HTTP1`/`2`/`3` |
+> | Requests | `MAX_CLIENT_SIZE` (up to 10g), `ALLOWED_METHODS`, `REVERSE_PROXY_WS`, `REVERSE_PROXY_BUFFERING`, `REVERSE_PROXY_CONNECT`/`READ`/`SEND_TIMEOUT` |
+> | Headers | `CONTENT_SECURITY_POLICY`, `PERMISSIONS_POLICY`, `REFERRER_POLICY`, `X_FRAME_OPTIONS`, `STRICT_TRANSPORT_SECURITY`, CORS (`USE_CORS`, `CORS_ALLOW_ORIGIN`, `_METHODS`, `_HEADERS`, `_CREDENTIALS`, `CORS_EXPOSE_HEADERS`, `CORS_MAX_AGE`) |
+> | Countries, compression | `WHITELIST_COUNTRY`, `BLACKLIST_COUNTRY`, `USE_GZIP`, `USE_BROTLI` |
+> | ModSecurity | `MODSECURITY_SEC_RULE_ENGINE` (`On`, or `DetectionOnly`: logs without blocking, warned about on every playbook run); `CUSTOM_CONF_MODSEC_<name>`: `SecRuleRemoveById <ids>`, `SecRuleUpdateTargetById <id> "!ARGS:<name>"`, or one `SecRule` on `REQUEST_FILENAME`/`REQUEST_URI` with `@beginsWith`, `@streq` or `@endsWith` whose only actions are `id`, `phase`, `pass`, `nolog` and `ctl:ruleRemoveById`, `ctl:ruleRemoveTargetById` or `ctl:ruleRemoveByTag`; `CUSTOM_CONF_MODSEC_CRS_<name>`: a `SecAction` raising `tx.blocking_paranoia_level` |
+>
+> Refused, with the reason in the alert: the site's names, upstream and certificates (`SERVER_NAME`, `REVERSE_PROXY_HOST`, `AUTO_LETS_ENCRYPT`, …: they come from the inventory's `waf:` section only), whitelists (`WHITELIST_*`: they skip every check, not one rule), ModSecurity or its rule sets off (`USE_MODSECURITY`, `USE_MODSECURITY_CRS`, plugins: a superuser's `waf.settings`), removing the Core Rule Set's setup or blocking rules, and every other custom configuration. A refused label refuses the whole commit.
+>
+> **The superuser's settings win.** A setting the site's `waf.settings` names is not taken from a label. The paranoia level can only be raised: a label below the site's minimum (`waf.paranoia_level`, else `bunkerweb_paranoia_level`, 1) refuses the commit. Each rule a label adds gets an ID of its own, so two sites' rules never clash.
+>
+> **BunkerWeb's own services are ignored.** A Compose file copied from BunkerWeb's examples includes the WAF, its scheduler and autoconf; here [they never start](files/projectctl.py#L285 "§doc projects.ignored-services") (their images are not pulled, they are not checked, and another service's dependency on them is dropped), so the same file still runs elsewhere with a WAF of its own. A host's additions, such as the upstream port on 127.0.0.1, go in a second file: `compose_file` may list several, merged by Compose in order.
+>
+> Every applied change alerts the security list and the project's admins with the settings before and after, as a warning when it lowers the site's protection (a rule removal, `DetectionOnly`, the antibot challenge, bans or rate limits off). `project-help` shows each site's settings by source; `sudo waf-log <project>` shows what the WAF blocked, by which rule.
+>
+> **Configurable:** the labels in the project's Compose files; `projects[].waf.settings` and `waf.paranoia_level` (inventory), `bunkerweb_paranoia_level` (advanced.yml). **In the code:** [the labels and their checks](files/projectctl.py#L640 "§doc projects.waf-labels"), [applying them](files/projectctl.py#L912 "§doc projects.waf-apply"), [BunkerWeb's own services ignored](files/projectctl.py#L285 "§doc projects.ignored-services"), [the DetectionOnly warning](tasks/services.yml#L175 "§doc projects.waf-detection-only").
 
 </details>
 
@@ -239,7 +284,7 @@ A fresh host with the other engine, with the data restored there, works the same
 
 - **Settings you change:** [`projects`, the same on every runtime](../../group_vars/all/features.yml#L45 "§doc projects.projects-setting") and [`container_runtime`](../../group_vars/all/features.yml#L11 "§doc projects.engine-setting") (`features.yml`); [the project settings](../../group_vars/all/advanced.yml#L135 "§doc projects.settings") (`advanced.yml`).
 - **The tasks:** [settings checked](tasks/validate.yml#L2 "§doc projects.validate") · [Compose files checked](tasks/inspect.yml#L2 "§doc projects.inspect") · [the accounts](tasks/accounts.yml#L2 "§doc projects.accounts") · [ID ranges](tasks/accounts.yml#L131 "§doc projects.subids") · [private homes](tasks/accounts.yml#L65 "§doc projects.homes") · [short names](tasks/install.yml#L164 "§doc projects.short-names") · [Docker CE, and no root daemon](tasks/install.yml#L11 "§doc projects.docker-engine") · [each account's dockerd](tasks/dockerd.yml#L2 "§doc projects.dockerd") · [firewall data](tasks/firewall.yml#L2 "§doc projects.firewall") · [the update timer](tasks/services.yml#L27 "§doc projects.update-timer") · [removing a project](tasks/remove.yml#L2 "§doc projects.remove")
-- **projectctl** (`files/projectctl.py`): [overview](files/projectctl.py#L5 "§doc projects.helper") · [the override](files/projectctl.py#L329 "§doc projects.override") · [image supply](files/projectctl.py#L362 "§doc projects.image-supply") · [the ID check](files/projectctl.py#L375 "§doc projects.hand-over") · [what cleanup keeps](files/projectctl.py#L878 "§doc projects.cleanup") · [updates and rollback](files/projectctl.py#L919 "§doc projects.update"); [the log helper](files/project-logs.py#L5 "§doc projects.logs"); [host-wide Podman settings](templates/containers-hardening.conf.j2#L3 "§doc projects.containers-conf"); [a rootless dockerd's unit](templates/dockerd-user.service.j2#L8 "§doc projects.dockerd-unit")
+- **projectctl** (`files/projectctl.py`): [overview](files/projectctl.py#L5 "§doc projects.helper") · [the override](files/projectctl.py#L371 "§doc projects.override") · [image supply](files/projectctl.py#L418 "§doc projects.image-supply") · [the ID check](files/projectctl.py#L431 "§doc projects.hand-over") · [what cleanup keeps](files/projectctl.py#L1270 "§doc projects.cleanup") · [updates and rollback](files/projectctl.py#L1311 "§doc projects.update"); [the log helper](files/project-logs.py#L5 "§doc projects.logs"); [host-wide Podman settings](templates/containers-hardening.conf.j2#L3 "§doc projects.containers-conf"); [a rootless dockerd's unit](templates/dockerd-user.service.j2#L8 "§doc projects.dockerd-unit")
 - **Elsewhere:** [the firewall rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules") (firewall role), [project-admins' sudo](../users/templates/sudoers_admins.j2#L90 "§doc users.sudo-projects") (users role), [the projects' audit rules](../auditd/templates/audit.rules.j2#L531 "§doc auditd.rules-projects") (auditd role).
 
 | Distribution | Podman | docker-compose (Podman) | Docker (with Compose) |
