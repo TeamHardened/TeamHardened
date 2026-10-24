@@ -154,7 +154,7 @@ Volumes live in the cluster (for example Longhorn); this role backs up the node'
 2. **The snapshots, and what the latest holds:**
 
    ```bash
-   sudo bash -c 'set -a; . /etc/restic/env; restic snapshots; restic ls latest | head'
+   sudo bash -c 'set -a; . /etc/restic/env; restic snapshots; restic ls latest --tag nightly | head'
    ```
 
 3. **The last runs:**
@@ -178,9 +178,11 @@ Volumes live in the cluster (for example Longhorn); this role backs up the node'
 ```bash
 sudo bash -c 'set -a; . /etc/restic/env
   restic snapshots                                         # what is there
-  restic restore latest --target /tmp/restore --include /srv/projects/myapp
+  restic restore latest --tag nightly --target /tmp/restore --include /srv/projects/myapp
   restic mount /mnt/restore'                               # browse (FUSE), Ctrl-C to leave
 ```
+
+The nightly snapshots are tagged `nightly`. Before every update a project gets (a new image or commit), the projects role's updater also takes a snapshot of that project alone, tagged `pre-update` and `project-<name>`: its checkout, git data and volumes as they were just before the update. Use it when an update changed data a rollback cannot change back (a database migration): `restic snapshots --tag project-myapp`, then `restic restore <id> --target /tmp/restore`. Retention keeps them apart from the nightly ones (restic groups snapshots by their paths), under the same policy.
 
 From another machine, set `RESTIC_REPOSITORY` and `RESTIC_PASSWORD` (from your vault) and use the same commands. Restore a project's volume with its project stopped.
 

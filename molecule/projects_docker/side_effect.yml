@@ -50,7 +50,10 @@
                                  capture_output=True, text=True)
               return r.returncode == 0
           ids = json.loads('{{ ref_ids | to_json }}')
+          git = lambda d: subprocess.run(["git", "-C", d, "rev-parse", "HEAD"],
+                                         capture_output=True, text=True).stdout.strip()
           print(json.dumps({"state": st, "running_web": run,
+                            "checkout": git("/srv/projects/webtest"), "origin": git("/srv/webtest"),
                             "has": {r: has("ct-webtest", i) for r, i in ids.items()},
                             "archives": subprocess.run("find /var/lib/container-images -name '*.tar*' | wc -l",
                                                        shell=True, capture_output=True, text=True).stdout.strip()}))
@@ -83,7 +86,11 @@
           - (after1.stdout | from_json).running_web == (before.stdout | from_json).running_web
           - (after1.stdout | from_json).running_web == ref_ids['docker.io/library/busybox:1.37']
           - (after1.stdout | from_json).state.current.web == (before.stdout | from_json).state.current.web
-          - (after1.stdout | from_json).state.held.web == ref_ids['docker.io/library/alpine:3.22']
+          # The image came with a commit: the commit as a whole is rolled
+          # back and held, and the checkout is back where it was.
+          - (after1.stdout | from_json).state.held == {}
+          - (after1.stdout | from_json).state.held_commit == (after1.stdout | from_json).origin
+          - (after1.stdout | from_json).checkout == (before.stdout | from_json).checkout
           - (after1.stdout | from_json).archives == '0'
         fail_msg: "{{ upd1.stdout }} {{ after1.stdout }}"
 
@@ -104,6 +111,7 @@
       ansible.builtin.assert:
         that:
           - "'up to date' in upd2.stdout"
+          - "'is held' in upd2.stdout"
           - "'updating web' not in upd2.stdout"
         fail_msg: "{{ upd2.stdout }}"
 
@@ -143,6 +151,11 @@
         fail_msg: "{{ after3.stdout }} || {{ good.results | map(attribute='stdout') | join(' || ') }}"
       vars:
         _a: "{{ after3.stdout | from_json }}"
+
+    - name: New commits — refused, rolled back, applied, backed up first
+      ansible.builtin.include_tasks: ../podman/commits.yml
+      vars:
+        engine: docker
 
 - name: Side effect — remove the second project
   ansible.builtin.import_playbook: converge.yml

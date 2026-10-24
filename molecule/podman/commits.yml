@@ -1,0 +1,281 @@
+---
+# =============================================================================
+# molecule/podman/commits.yml — new commits: refused, rolled back, applied,
+# and backed up first (included by the podman and projects_docker side
+# effects, with `engine` set to podman or docker)
+#
+# Each case commits to /srv/webtest (the project's repository) and runs
+# `projectctl update webtest` as the timer would:
+#   4. web's httpd moved to another port: a change to the Compose file only,
+#      no new image. The health check fails, so the commit is rolled back
+#      and held; web serves again from the commit before
+#   5. that commit reverted: applied, and it changes no service
+#   6. probe on the host's network: refused before anything runs, held; a
+#      project-admin's restart still runs the commit applied before
+#   7. probe's command changed: probe alone is recreated, web keeps running
+#   8. backups on (projects.json as the playbook writes it with
+#      backup_enabled): with no repository settings the update is deferred
+#      and nothing changes; with a repository, a snapshot tagged pre-update
+#      is taken first, then the update is applied
+# =============================================================================
+
+- name: Define the commit helpers
+  ansible.builtin.set_fact:
+    _commit: |
+      set -e
+      cd /srv/webtest
+      git -c user.name=molecule -c user.email=molecule@test commit -q -am "$1"
+    _revert: |
+      set -e
+      cd /srv/webtest
+      git -c user.name=molecule -c user.email=molecule@test revert --no-edit HEAD >/dev/null
+    _look: |
+      python3 - <<'EOF'
+      import json, subprocess
+      def out(*argv):
+          return subprocess.run(list(argv), capture_output=True, text=True).stdout.strip()
+      def ctr(name, fmt):
+          return out("molecule-as", "ct-webtest", "{{ engine }}", "inspect", "-f", fmt, name)
+      st = json.load(open("/var/lib/container-images/state/webtest.json"))
+      print(json.dumps({
+          "state": st,
+          "checkout": out("git", "-C", "/srv/projects/webtest", "rev-parse", "HEAD"),
+          "origin": out("git", "-C", "/srv/webtest", "rev-parse", "HEAD"),
+          "web_id": ctr("webtest-web-1", "{% raw %}{{.Id}}{% endraw %}"),
+          "web_cmd": ctr("webtest-web-1", "{% raw %}{{.Config.Cmd}}{% endraw %}"),
+          "probe_id": ctr("webtest-probe-1", "{% raw %}{{.Id}}{% endraw %}"),
+          "probe_cmd": ctr("webtest-probe-1", "{% raw %}{{.Config.Cmd}}{% endraw %}"),
+          "probe_net": ctr("webtest-probe-1", "{% raw %}{{.HostConfig.NetworkMode}}{% endraw %}"),
+          "served": out("curl", "-s", "-m", "5", "http://127.0.0.1:20001/"),
+      }))
+      EOF
+
+- name: Look at the project before the commits
+  ansible.builtin.shell: "{{ _look }}"
+  register: c0
+  changed_when: false
+
+# ---- 4. a Compose-only change that breaks the service ------------------------
+- name: Move web's httpd off the port its health check reads, and update
+  ansible.builtin.shell: |
+    sed -i 's|"httpd", "-f", "-p", "8080"|"httpd", "-f", "-p", "8099"|' /srv/webtest/docker-compose.yml
+    set -- "web: httpd on 8099"
+    {{ _commit }}
+    /usr/local/sbin/projectctl update webtest
+  register: c4_out
+  changed_when: true
+
+- name: Look at the project after the broken commit
+  ansible.builtin.shell: "{{ _look }}"
+  register: c4
+  changed_when: false
+
+- name: Assert the commit was rolled back as a whole and held
+  ansible.builtin.assert:
+    that:
+      - "'(its Compose definition changed)' in c4_out.stdout"
+      - "'ROLLBACK of web' in c4_out.stdout"
+      - "'rollback of web succeeded' in c4_out.stdout"
+      - _c.state.held_commit == _c.origin
+      - _c.checkout == (c0.stdout | from_json).checkout
+      - _c.state.commit == (c0.stdout | from_json).checkout
+      - "'8080' in _c.web_cmd"
+      - _c.served == 'webtest-ok'
+    fail_msg: "{{ c4_out.stdout }} || {{ c4.stdout }}"
+  vars:
+    _c: "{{ c4.stdout | from_json }}"
+
+# ---- 5. reverted: a commit that changes no service ----------------------------
+- name: Revert the broken commit, and update
+  ansible.builtin.shell: |
+    {{ _revert }}
+    /usr/local/sbin/projectctl update webtest
+  register: c5_out
+  changed_when: true
+
+- name: Look at the project after the revert
+  ansible.builtin.shell: "{{ _look }}"
+  register: c5
+  changed_when: false
+
+- name: Assert the revert was applied without recreating anything
+  ansible.builtin.assert:
+    that:
+      - "'HOLD cleared for commit' in c5_out.stdout"
+      - "'changes no service' in c5_out.stdout"
+      - _c.checkout == _c.origin
+      - _c.state.commit == _c.origin
+      - _c.state.held_commit is none
+      - _c.web_id == (c4.stdout | from_json).web_id
+    fail_msg: "{{ c5_out.stdout }} || {{ c5.stdout }}"
+  vars:
+    _c: "{{ c5.stdout | from_json }}"
+
+# ---- 6. a commit no project may run -----------------------------------------
+- name: Put probe on the host's network, and update
+  ansible.builtin.shell: |
+    sed -i '/^  probe:$/a\    network_mode: host' /srv/webtest/docker-compose.yml
+    set -- "probe: host networking"
+    {{ _commit }}
+    /usr/local/sbin/projectctl update webtest
+  register: c6_out
+  changed_when: true
+
+- name: Restart the project as a project-admin would
+  ansible.builtin.command: systemctl restart project-webtest.service
+  changed_when: true
+
+- name: Look at the project after the refused commit and the restart
+  ansible.builtin.shell: "{{ _look }}"
+  register: c6
+  changed_when: false
+
+- name: Assert the commit was refused before it ran, and the restart ran the commit before
+  ansible.builtin.assert:
+    that:
+      - "'REFUSED commit' in c6_out.stdout"
+      - "'network_mode: host' in c6_out.stdout"
+      - "'alert raised: Project update REFUSED' in c6_out.stdout"
+      - "'updating' not in c6_out.stdout"
+      - _c.state.held_commit == _c.origin
+      - _c.checkout == (c5.stdout | from_json).checkout
+      - _c.probe_net != 'host'
+      - _c.served == 'webtest-ok'
+    fail_msg: "{{ c6_out.stdout }} || {{ c6.stdout }}"
+  vars:
+    _c: "{{ c6.stdout | from_json }}"
+
+- name: Revert the refused commit, and update
+  ansible.builtin.shell: |
+    {{ _revert }}
+    /usr/local/sbin/projectctl update webtest
+  changed_when: true
+
+# ---- 7. a good Compose-only change --------------------------------------------
+- name: Change probe's command, and update
+  ansible.builtin.shell: |
+    python3 - <<'EOF'
+    p = "/srv/webtest/docker-compose.yml"
+    s = open(p).read()
+    head, tail = s.split("  probe:", 1)
+    open(p, "w").write(head + "  probe:" + tail.replace('["sleep", "infinity"]', '["sleep", "86400"]', 1))
+    EOF
+    set -- "probe: sleep 86400"
+    {{ _commit }}
+    /usr/local/sbin/projectctl update webtest
+  register: c7_out
+  changed_when: true
+
+- name: Look at the project after the good commit
+  ansible.builtin.shell: "{{ _look }}"
+  register: c7
+  changed_when: false
+
+- name: Assert only probe was recreated, with its new command
+  ansible.builtin.assert:
+    that:
+      - "'updating probe (its Compose definition changed)' in c7_out.stdout"
+      - "'updating web' not in c7_out.stdout"
+      - "'86400' in _c.probe_cmd"
+      - _c.probe_id != (c6.stdout | from_json).probe_id
+      - _c.web_id == (c6.stdout | from_json).web_id
+      - _c.state.commit == _c.origin
+      - _c.checkout == _c.origin
+    fail_msg: "{{ c7_out.stdout }} || {{ c7.stdout }}"
+  vars:
+    _c: "{{ c7.stdout | from_json }}"
+
+# ---- 8. no backup, no update --------------------------------------------------
+- name: Install restic (EPEL on Rocky)
+  ansible.builtin.shell: |
+    if command -v dnf >/dev/null; then
+      dnf -q -y install epel-release >/dev/null && dnf -q -y install restic >/dev/null
+    else
+      DEBIAN_FRONTEND=noninteractive apt-get -q -y install restic >/dev/null
+    fi
+    restic version
+  register: restic_version
+  changed_when: false
+
+# What the playbook writes into projects.json with backup_enabled: true,
+# pointed at a test repository's settings file (absent for now). The next
+# converge writes it back as it was.
+- name: Turn backups on in projects.json, without repository settings yet
+  ansible.builtin.shell: |
+    python3 - <<'EOF'
+    import json
+    p = "/etc/projects/projects.json"
+    c = json.load(open(p))
+    c["settings"]["backup"] = {
+        "enabled": True, "env_file": "/root/restic-test.env", "cache_dir": "/var/cache/restic-test",
+        "compression": "auto", "excludes": [], "stop": False,
+        "volumes_dir": "{{ '.local/share/containers/storage/volumes' if engine == 'podman' else '.local/share/docker/volumes' }}"}
+    json.dump(c, open(p, "w"), indent=2)
+    EOF
+  changed_when: true
+
+- name: Change probe's command again, and update with no backup possible
+  ansible.builtin.shell: |
+    sed -i 's|\["sleep", "86400"\]|["sleep", "86401"]|' /srv/webtest/docker-compose.yml
+    set -- "probe: sleep 86401"
+    {{ _commit }}
+    /usr/local/sbin/projectctl update webtest
+  register: c8a_out
+  changed_when: true
+
+- name: Look at the project after the deferred update
+  ansible.builtin.shell: "{{ _look }}"
+  register: c8a
+  changed_when: false
+
+- name: Assert the update was deferred and nothing changed
+  ansible.builtin.assert:
+    that:
+      - "'update deferred' in c8a_out.stdout"
+      - "'alert raised: Project update DEFERRED' in c8a_out.stdout"
+      - "'updating' not in c8a_out.stdout"
+      - _c.checkout == (c7.stdout | from_json).checkout
+      - _c.probe_id == (c7.stdout | from_json).probe_id
+      - _c.state.held_commit is none
+    fail_msg: "{{ c8a_out.stdout }} || {{ c8a.stdout }}"
+  vars:
+    _c: "{{ c8a.stdout | from_json }}"
+
+- name: Create the test repository and its settings file
+  ansible.builtin.shell: |
+    set -e
+    printf 'molecule-test-only\n' > /root/restic-test.pw
+    chmod 600 /root/restic-test.pw
+    printf 'RESTIC_REPOSITORY=/var/backups/restic-test\nRESTIC_PASSWORD_FILE=/root/restic-test.pw\n' > /root/restic-test.env
+    set -a; . /root/restic-test.env; set +a
+    restic init -q
+  changed_when: true
+
+- name: Update again, now with a repository
+  ansible.builtin.command: /usr/local/sbin/projectctl update webtest
+  register: c8b_out
+  changed_when: true
+
+- name: Look at the project and the repository after the backed-up update
+  ansible.builtin.shell: |
+    {{ _look }}
+    set -a; . /root/restic-test.env; set +a
+    restic snapshots --json --tag pre-update
+  register: c8b
+  changed_when: false
+
+- name: Assert a pre-update snapshot of the project came first, then the update
+  ansible.builtin.assert:
+    that:
+      - c8b_out.stdout.find('backed up (restic') >= 0
+      - c8b_out.stdout.find('backed up (restic') < c8b_out.stdout.find('updating probe')
+      - "'86401' in _c.probe_cmd"
+      - _c.state.commit == _c.origin
+      - _snaps | length == 1
+      - "'project-webtest' in _snaps[0].tags"
+      - "'/srv/projects/webtest' in _snaps[0].paths"
+      - "'/var/lib/projects-git/webtest' in _snaps[0].paths"
+    fail_msg: "{{ c8b_out.stdout }} || {{ c8b.stdout }}"
+  vars:
+    _c: "{{ c8b.stdout_lines[0] | from_json }}"
+    _snaps: "{{ c8b.stdout_lines[1] | from_json }}"

@@ -100,8 +100,12 @@ log "Starting restic backup to: ${RESTIC_REPOSITORY}"
 log "Sources: ${SOURCES[*]}"
 {% endraw %}
 
+# Tagged nightly: the projects role's updater also writes snapshots to this
+# repository (tagged pre-update, one project each), and `latest --tag
+# nightly` picks the newest full one.
 restic backup \
     --verbose \
+    --tag nightly \
     --compression {{ backup_compression }} \
 {% for excl in backup_excludes %}
     --exclude={{ excl | quote }} \

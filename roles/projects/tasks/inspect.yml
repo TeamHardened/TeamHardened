@@ -83,6 +83,8 @@
           'build_account': ('ct-build-' ~ r.item.name) if ns.build else '',
           'build_network': r.item.build_network | default(true) | bool,
           'compose_file': r.item.compose_file | default('docker-compose.yml'),
+          'repo': r.item.repo | default(''),
+          'branch': r.item.branch | default('main'),
           'update_enabled': r.item.update_enabled | default(true) | bool,
           'rollback_wait_seconds': r.item.rollback_wait_seconds | default(30) | int,
           'project_admins': r.item.project_admins | default([]),

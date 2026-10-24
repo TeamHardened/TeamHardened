@@ -40,15 +40,15 @@
     - name: List the snapshots and what the latest holds
       ansible.builtin.shell: |
         set -eu
-        {{ restic }} snapshots --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'
-        {{ restic }} ls latest --json | python3 -c 'import json,sys
+        {{ restic }} snapshots --json --tag nightly | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'
+        {{ restic }} ls latest --tag nightly --json | python3 -c 'import json,sys
         paths=[json.loads(l).get("path","") for l in sys.stdin if l.strip()]
         for want in ("{{ volume }}/table.dat", "/srv/projects/webtest/compose.yml", "/etc/hostname"):
             print(want in paths)'
       register: snaps
       changed_when: false
 
-    - name: Assert three snapshots holding the volume, the project and /etc
+    - name: Assert three nightly snapshots holding the volume, the project and /etc
       ansible.builtin.assert:
         that: snaps.stdout_lines == ['3', 'True', 'True', 'True']
         fail_msg: "{{ backups.stdout_lines }} / {{ snaps.stdout_lines }}"
@@ -71,7 +71,7 @@
         set -eu
         systemctl start restic-check.service
         systemctl start restic-prune.service
-        {{ restic }} snapshots --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'
+        {{ restic }} snapshots --json --tag nightly | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'
       register: pruned
       changed_when: true
 

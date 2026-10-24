@@ -8,6 +8,9 @@
         'build_account': p.build_account,
         'build_network': p.build_network,
         'compose_file': p.compose_file,
+        'repo': p.repo,
+        'branch': p.branch,
+        'waf_upstream_port': p.waf.upstream_port | default(''),
         'update_enabled': p.update_enabled,
         'rollback_wait_seconds': p.rollback_wait_seconds,
         'log_alerts': p.log_alerts
@@ -28,7 +31,18 @@
     'subid_count': projects_subid_count | int,
     'rollback_generations': projects_rollback_generations | int,
     'no_new_privileges': containers_no_new_privileges_enabled | bool,
-    'hostname': server_hostname
+    'hostname': server_hostname,
+    'git_dir': projects_git_dir,
+    'backup': {
+      'enabled': backup_enabled | default(false) | bool,
+      'env_file': '/etc/restic/env',
+      'cache_dir': '/var/cache/restic',
+      'compression': backup_compression | default('auto'),
+      'excludes': backup_excludes | default([]),
+      'stop': backup_stop_compose | default(false) | bool,
+      'volumes_dir': (projects_volumes_subdir[container_runtime]
+                      if backup_include_container_volumes | default(true) | bool else '')
+    }
   },
   'projects': _projects
 } | to_nice_json(indent=2) }}

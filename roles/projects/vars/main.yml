@@ -38,6 +38,13 @@ projects_engine_socket:
   podman: podman/podman.sock
   docker: docker.sock
 
+# Where an account's named volumes (its data) live, under its home: what
+# projectctl backs up before an update (the backup role's nightly backup
+# names the same directories).
+projects_volumes_subdir:
+  podman: .local/share/containers/storage/volumes
+  docker: .local/share/docker/volumes
+
 # Podman engine: docker-compose (the Compose v2 CLI) talks to each
 # account's own Podman API socket. Where it comes from (Phase 0 of docs/design/podman-plan.md):
 #   Debian 13    — package docker-compose; pulls in only the Docker *client*.

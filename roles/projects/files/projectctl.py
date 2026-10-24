@@ -313,6 +313,8 @@ def load_state(name):
     st.setdefault("previous", [])
     st.setdefault("held", {})
     st.setdefault("build_head", None)
+    st.setdefault("commit", None)          # the last commit applied and healthy
+    st.setdefault("held_commit", None)     # a commit refused or rolled back
     return st
 
 
@@ -486,10 +488,150 @@ def pull_image(name, ref):
     return image, (private_dir(name) if private else SHARED_DIR)
 
 
+def git(name, *args):
+    # umask 022 for git only: this program runs with 027, and files git
+    # rewrites would then become unreadable to the project's own account
+    # (the checkout keeps o=rX on files; see the projects role's
+    # project_repos.yml). Found by the molecule side_effect test.
+    return subprocess.run(["git", "-C", project_dir(name), *args],
+                          capture_output=True, text=True, check=False, timeout=600,
+                          preexec_fn=lambda: os.umask(0o022))
+
+
+def is_checkout(name):
+    """False for an internal project (the WAF), which Ansible renders."""
+    return os.path.exists(os.path.join(project_dir(name), ".git"))
+
+
 def git_head(name):
-    res = subprocess.run(["git", "-C", project_dir(name), "rev-parse", "HEAD"],
-                         capture_output=True, text=True, check=False)
-    return res.stdout.strip() or None
+    return git(name, "rev-parse", "HEAD").stdout.strip() or None
+
+
+# §doc projects.commits — New commits: fetched, checked, then applied
+def fetch(name):
+    """The newest commit of the project's branch, or None.
+
+    Only this program moves a checkout after its first clone (the playbook
+    clones, and leaves it), so every commit takes the same path: checked,
+    backed up, applied, rolled back. The repository and branch come from
+    projects.json, so changing them in `projects` takes effect here."""
+    p = project(name)
+    if p.get("repo"):
+        git(name, "remote", "set-url", "origin", p["repo"])
+    res = git(name, "fetch", "--quiet", "origin", p.get("branch") or "main")
+    if res.returncode != 0:
+        log("  WARN: git fetch failed for %s (continuing with the commit it has): %s"
+            % (name, res.stderr.strip()[-200:]))
+        return None
+    return git(name, "rev-parse", "FETCH_HEAD").stdout.strip() or None
+
+
+def move_checkout(name, commit):
+    """Point the checkout at `commit`, forward or back. --keep keeps
+    uncommitted edits (a dev server's) and refuses, instead of overwriting
+    one, when the commit changes the same file. The index is refreshed
+    first: the playbook re-owns files (the Compose file root:root), and
+    reset would otherwise take the changed metadata for an edit (found in
+    testing)."""
+    git(name, "update-index", "-q", "--refresh")
+    res = git(name, "reset", "--quiet", "--keep", commit)
+    if res.returncode != 0:
+        log("  WARN: cannot move the checkout of %s to %s: %s"
+            % (name, commit[:12], res.stderr.strip()[-200:]))
+        return False
+    return True
+
+
+# §doc projects.compose-checks — What no Compose file may do
+def compose_problems(name, cfg):
+    """The playbook's refusals (the projects role's inspect.yml), checked
+    again whenever this program starts or applies a Compose file. A commit
+    reaches the host without a playbook run, so these are the checks that
+    hold whoever owns the project's repository."""
+    waf_port = str(project(name).get("waf_upstream_port") or "")
+    problems = []
+    for svc, scfg in sorted(cfg.get("services", {}).items()):
+        if scfg.get("network_mode") == "host":
+            # The host's network namespace: every service on its loopback.
+            problems.append("%s: network_mode: host (it would reach every service on the "
+                            "host's loopback, other projects' included)" % svc)
+        for vol in scfg.get("volumes") or []:
+            src = str(vol.get("source") or "") if isinstance(vol, dict) else ""
+            if src.endswith(("docker.sock", "podman.sock")):
+                problems.append("%s: mounts a container-engine socket (%s)" % (svc, src))
+        for port in scfg.get("ports") or []:
+            pub = str(port.get("published") or "") if isinstance(port, dict) else ""
+            low = pub.split("-")[0]
+            if low.isdigit() and int(low) < 1024:
+                problems.append("%s: publishes port %s (below 1024: list it in the project's "
+                                "public_ports and publish the redirect target instead)" % (svc, pub))
+            if waf_port and pub == waf_port and port.get("host_ip") not in ("127.0.0.1", "::1"):
+                problems.append("%s: publishes the WAF's upstream port %s beyond loopback "
+                                "(it would be reachable around the WAF)" % (svc, pub))
+    return problems
+
+
+def checked_config(name):
+    """(Compose model, problems): a file that cannot be read is a problem too."""
+    try:
+        cfg = compose_config(name)
+    except (subprocess.SubprocessError, ValueError) as exc:
+        return None, ["the Compose file cannot be read: %s"
+                      % (getattr(exc, "stderr", "") or str(exc)).strip()[-300:]]
+    return cfg, compose_problems(name, cfg)
+
+
+# §doc projects.pre-update-backup — A fresh backup before every update
+def backup_project(name):
+    """Snapshot the project's data with restic before an update changes
+    anything (backup_enabled): its checkout, its git data and, with
+    backup_include_container_volumes, its account's volumes. Tagged
+    `pre-update` and `project-<name>`, so it is easy to find and restic's
+    retention keeps it apart from the nightly snapshots (they differ in
+    paths). With backup_stop_compose the project is stopped during the copy,
+    as for the nightly backup. Raises Failure: no backup, no update."""
+    b = S.get("backup") or {}
+    if not b.get("enabled"):
+        return
+    p = project(name)
+    paths = [project_dir(name)]
+    if is_checkout(name) and os.path.isdir(os.path.join(S["git_dir"], name)):
+        paths.append(os.path.join(S["git_dir"], name))
+    if b.get("volumes_dir"):
+        vols = os.path.join(pwd.getpwnam(p["account"]).pw_dir, b["volumes_dir"])
+        if os.path.isdir(vols):
+            paths.append(vols)
+    env = {"PATH": ENV_PATH, "HOME": "/root", "RESTIC_CACHE_DIR": b["cache_dir"]}
+    try:
+        with open(b["env_file"], encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    env[k.strip()] = v.strip().strip('"').strip("'")
+    except OSError as exc:
+        raise Failure("backups are on (backup_enabled) but the repository settings cannot "
+                      "be read (%s): run the playbook (backup role)" % exc) from exc
+    argv = ["restic", "backup", "--quiet", "--retry-lock", "10m",
+            "--tag", "pre-update", "--tag", "project-" + name,
+            "--compression", b.get("compression") or "auto"]
+    argv += ["--exclude=" + e for e in b.get("excludes") or []]
+    log("  backing up %s before the update: %s" % (name, " ".join(paths)))
+    if b.get("stop"):
+        log("    stopping %s for a consistent copy (backup_stop_compose)" % name)
+        compose(name, "stop", check=False)
+    try:
+        res = subprocess.run(argv + paths, env=env, capture_output=True, text=True,
+                             timeout=14400, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Failure("the backup before the update could not run: %s" % exc) from exc
+    finally:
+        if b.get("stop"):
+            compose(name, "start", check=False)
+    if res.returncode != 0:
+        raise Failure("the backup before the update failed (restic exit %d): %s"
+                      % (res.returncode, " | ".join(res.stderr.strip().splitlines()[-3:])))
+    log("    backed up (restic snapshot tagged pre-update, project-%s)" % name)
 
 
 def build_image(name, svc, scfg, st):
@@ -692,12 +834,17 @@ def cmd_start(name):
 
 
 def apply_project(name):
-    """Bring the project to its Compose file: `up` recreates exactly the
-    services whose configuration changed (ports, environment, volumes) and
-    leaves the others running. Used at start, by `reload` (a playbook run
-    that changed the checkout) and by an update that pulled a new commit."""
+    """Bring the project to its Compose file as checked out: `up` recreates
+    exactly the services whose definition changed and leaves the others
+    running. Used at start (boot, or a project-admin's restart) and by a
+    rollback. A Compose file the checks refuse is not started."""
     st = load_state(name)
-    cfg = compose_config(name)
+    cfg, problems = checked_config(name)
+    if problems:
+        raise Failure("refusing to start %s: %s" % (name, "; ".join(problems)))
+    if is_checkout(name) and not st["commit"]:
+        st["commit"] = git_head(name)
+        save_state(name, st)
     if set(st["current"]) == set(cfg["services"]) and images_present(name, st["current"]):
         images = st["current"]
     else:
@@ -771,53 +918,88 @@ def prune_account(account, keep):
 
 # §doc projects.update — Updates, health checks, rollback and holds
 def update_project(name):
+    """Bring the project to its branch's newest commit and newest images.
+
+    A new commit is fetched and checked (compose_problems) before anything
+    runs it; the project's data is backed up (backup_project); then each
+    service whose image or definition changed is recreated, one at a time in
+    dependency order, and must pass its health check. A failure rolls back:
+    a commit as a whole (the checkout goes back to the last commit applied,
+    and the failing commit is held until the branch moves on), an image
+    alone (the service goes back to its previous image, which is held until
+    a different one is published)."""
     p = project(name)
     gens = int(S["rollback_generations"])
     host = S["hostname"]
+    wait = int(p["rollback_wait_seconds"])
     log("=== Checking %s ===" % name)
-    head = git_head(name)
-    if not os.path.exists(os.path.join(project_dir(name), ".git")):
-        pull = None  # rendered by Ansible (internal project): nothing to pull
-    else:
-        # umask 022 for git only: this program runs with 027, and files git
-        # rewrites would then become unreadable to the project's own account
-        # (the checkout keeps o=rX on files; see the projects role's
-        # project_repos.yml). Found by the molecule side_effect test.
-        pull = subprocess.run(["git", "-C", project_dir(name), "pull", "--ff-only", "--quiet"],
-                              capture_output=True, text=True, check=False,
-                              preexec_fn=lambda: os.umask(0o022))
-    if pull is not None and pull.returncode != 0:
-        log("  WARN: git pull failed for %s (continuing): %s" % (name, pull.stderr.strip()[-200:]))
-    # A new commit may change the Compose file without changing any image
-    # (a port, an environment variable): applied below, after the images.
-    moved = pull is not None and git_head(name) != head
     st = load_state(name)
     old = dict(st["current"])
-    cfg, new, sources = supply(name, st)
+    old_cfg = compose_config(name)
+    prev = git_head(name) if is_checkout(name) else None
+    target = fetch(name) if prev else None
+    moved = False
+    if target and target != prev:
+        if target == st["held_commit"]:
+            log("  commit %s is held (it failed before): waiting for a newer one" % target[:12])
+        else:
+            if st["held_commit"]:
+                log("  HOLD cleared for commit %s: the branch moved on" % st["held_commit"][:12])
+                st["held_commit"] = None
+            moved = move_checkout(name, target)
+            if moved:
+                log("  new commit %s" % target[:12])
+                cfg, problems = checked_config(name)
+                if problems:
+                    refuse_commit(name, st, prev, target, problems)
+                    moved = False
+    try:
+        cfg, new, sources = supply(name, st)
+    except Exception:
+        if moved:
+            move_checkout(name, prev)  # not held: a registry may be down
+        raise
     services = list(cfg["services"])
     for svc, held in list(st["held"].items()):
         if new.get(svc) != held:
             log("  HOLD cleared for %s: a new image is available" % svc)
             del st["held"][svc]
-    changed = [s for s in service_order(cfg)
-               if new[s] != old.get(s) and st["held"].get(s) != new[s]]
-    if not changed:
+    image_changed = [s for s in service_order(cfg)
+                     if new[s] != old.get(s) and st["held"].get(s) != new[s]]
+    config_changed = changed_services(old_cfg, cfg) if moved else set()
+    to_update = [s for s in service_order(cfg) if s in image_changed or s in config_changed]
+    removed = sorted(set(old_cfg.get("services", {})) - set(services)) if moved else []
+    if not to_update and not removed:
+        if moved:
+            st["commit"] = target
+            log("  commit %s changes no service" % target[:12])
         log("  %s is up to date" % name)
         save_state(name, st)
-        if moved:
-            log("  new commit %s: applying its Compose file" % (git_head(name) or "?")[:12])
-            apply_project(name)
         return
-    hand_over_all(name, new, sources, changed)
+    try:
+        backup_project(name)
+    except Failure as exc:
+        if moved:
+            move_checkout(name, prev)  # restarts and reboots keep running the applied commit
+        backup_failed(name, st, exc)
+        return
+    st.pop("backup_alerted", None)
+    hand_over_all(name, new, sources, image_changed)
     applied = {s: old.get(s, new[s]) for s in services}
     updated = []
-    for svc in changed:
-        applied[svc] = new[svc]
+    for svc in to_update:
+        if svc in image_changed:
+            applied[svc] = new[svc]
         write_override(name, applied, services, cfg)
-        log("  updating %s -> %s" % (svc, new[svc][:19]))
-        if start_service(name, svc, int(p["rollback_wait_seconds"]), cfg):
+        log("  updating %s%s" % (svc, (" -> " + new[svc][:19]) if svc in image_changed
+                                   else " (its Compose definition changed)"))
+        if start_service(name, svc, wait, cfg):
             updated.append(svc)
             continue
+        if moved:
+            rollback_commit(name, st, svc, prev, target)
+            applied = old
+            break
         # Roll back this service only, hold the failing image, stop here so
         # no dependant is updated on top of a broken service.
         body = ("Health check FAILED for service %s in project %s after an image update.\n"
@@ -830,7 +1012,7 @@ def update_project(name):
         if svc in old:
             applied[svc] = old[svc]
             write_override(name, applied, services, cfg)
-            ok = start_service(name, svc, int(p["rollback_wait_seconds"]), cfg)
+            ok = start_service(name, svc, wait, cfg)
         else:
             ok = False
         log("  rollback of %s %s" % (svc, "succeeded" if ok else "FAILED — manual intervention required"))
@@ -840,19 +1022,98 @@ def update_project(name):
                  else "did NOT bring the service back — manual intervention required", host),
               "notice" if ok else "crit")
         break
+    else:
+        if moved:
+            if removed:
+                log("  removing services the commit dropped: %s" % ", ".join(removed))
+                compose_up(name, "--remove-orphans")
+            st["commit"] = target
     if applied != old:
         st["previous"].insert(0, old)
         st["previous"] = [g for g in st["previous"] if g][:gens]
         st["current"] = applied
     save_state(name, st)
-    if moved:
-        log("  new commit %s: applying its Compose file" % (git_head(name) or "?")[:12])
-        apply_project(name)
     prune_account(p["account"], keep_set(st, gens))
-    if updated and len(updated) == len(changed):
+    if updated and len(updated) == len(to_update):
         alert(name, "Project update: %s on %s" % (name, host),
               "Project %s updated and healthy.\nServices: %s\nServer: %s\n"
               % (name, ", ".join(updated), host), "info")
+
+
+def changed_services(old_cfg, cfg):
+    """Services whose Compose definition differs between two models, added
+    ones included. A change outside `services` (a network, a named volume)
+    counts for every service. Files a service reads through a bind mount are
+    not part of the model: Compose does not recreate a service for them, and
+    neither does this."""
+    old_s, new_s = old_cfg.get("services", {}), cfg.get("services", {})
+
+    def rest(c):
+        return {k: v for k, v in c.items() if k not in ("services", "name")}
+    if rest(old_cfg) != rest(cfg):
+        return set(new_s)
+    return {s for s in new_s if new_s[s] != old_s.get(s)}
+
+
+def refuse_commit(name, st, prev, target, problems):
+    """A commit the checks refuse: never run, the checkout goes back to the
+    commit applied before, and the commit is held until the branch moves on."""
+    move_checkout(name, prev)
+    st["held_commit"] = target
+    save_state(name, st)
+    log("  REFUSED commit %s; holding it: %s" % (target[:12], "; ".join(problems)))
+    alert(name, "Project update REFUSED: %s on %s" % (name, S["hostname"]),
+          "A new commit of project %s was not applied: its Compose file does what\n"
+          "no project on this host may do.\n\n  %s\n\n"
+          "Commit: %s\nThe running containers were not changed, and the checkout is back at %s.\n"
+          "Nothing more is tried until the branch gets a newer commit.\nServer: %s\n"
+          % (name, "\n  ".join(problems), target, (prev or "?")[:12], S["hostname"]), "err")
+
+
+def rollback_commit(name, st, svc, prev, target):
+    """A commit whose service failed its health check: the checkout goes
+    back to the commit applied before and the whole project is brought back
+    to it (with its images), and the commit is held."""
+    host = S["hostname"]
+    log("  ROLLBACK of %s: commit %s goes back to %s; holding it" % (svc, target[:12], (prev or "?")[:12]))
+    alert(name, "ROLLBACK triggered: %s/%s on %s" % (name, svc, host),
+          "Health check FAILED for service %s in project %s after commit %s.\n"
+          "Rolling the project back to commit %s.\n"
+          "Nothing more is tried until the branch gets a newer commit.\nServer: %s\nLog: %s\n"
+          % (svc, name, target, prev, host, LOG_FILE), "warning")
+    st["held_commit"] = target
+    save_state(name, st)  # "current" is still the image set from before
+    ok = move_checkout(name, prev)
+    if ok:
+        try:
+            apply_project(name)
+            cfg = compose_config(name)
+            ok = all(wait_healthy(name, s, int(project(name)["rollback_wait_seconds"]))
+                     for s in service_order(cfg))
+        except (Failure, subprocess.SubprocessError, OSError, ValueError) as exc:
+            log("    %s" % exc)
+            ok = False
+    log("  rollback of %s %s" % (svc, "succeeded" if ok else "FAILED — manual intervention required"))
+    alert(name, "Rollback %s: %s/%s on %s" % ("SUCCESS" if ok else "FAILED", name, svc, host),
+          "Rollback of %s to commit %s %s.\nServer: %s\n"
+          % (name, (prev or "?")[:12], "restored the project" if ok
+             else "did NOT bring the project back — manual intervention required", host),
+          "notice" if ok else "crit")
+
+
+def backup_failed(name, st, exc):
+    """The pre-update backup failed: nothing was changed, the update is
+    tried again at the next run. One alert a day while it keeps failing."""
+    log("  ERROR: %s — update deferred, the running containers were not changed" % exc)
+    now = int(time.time())
+    if now - int(st.get("backup_alerted", 0)) >= 86400:
+        alert(name, "Project update DEFERRED: %s on %s (no backup)" % (name, S["hostname"]),
+              "Project %s has an update to apply, but the backup taken before every\n"
+              "update failed, so nothing was changed. The update is tried again at\n"
+              "each run; this alert repeats once a day while the backup fails.\n\n%s\n"
+              "Server: %s\nLog: %s\n" % (name, exc, S["hostname"], LOG_FILE), "err")
+        st["backup_alerted"] = now
+    save_state(name, st)
 
 
 def cmd_update(names):
