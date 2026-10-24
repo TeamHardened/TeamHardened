@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-24
 
+- **Project-admins can see what the WAF did with their sites' requests:** `sudo waf-log <project> [--blocked] [-f] [-s SINCE] [-n LINES]` shows the WAF's lines for the project's own host names: each request, every ModSecurity rule it matched (ID, path, field, message) and each block, which is what a rule exclusion needs; never the raw headers and bodies of ModSecurity's audit log. `project-help` describes the WAF for projects behind it, with each site's own settings. The bunkerweb README now shows how a superuser excludes one rule for one path or field (`CUSTOM_CONF_MODSEC_<NAME>` in `waf.settings`), which it recommended without saying how.
 - **A command guide for project-admins:** each interactive login names the projects the admin manages and points to `project-help`, which lists the commands they would use for them (state, logs, restarts, updates, their project's engine, files, the host) on this host's engine.
 - **Project-admins can apply their project's update at once:** `sudo projectctl update <project>`, for their assigned projects with `update_enabled` on. It is the timer's update for that one project (the same checks, backup, health checks and rollback), so a merged commit no longer has to wait up to `projects_update_interval_minutes`.
 

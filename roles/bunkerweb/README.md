@@ -77,6 +77,21 @@ projects:
 
 The same section works on Compose hosts and Kubernetes nodes. The role [checks every site](tasks/sites.yml#L37 "§doc bw.site-checks") before deploying: a host name belongs to one site only, upstream ports are unique, above 1023 and not the WAF's own, settings are real BunkerWeb setting names, and on Compose hosts the upstream is published on loopback only. Every site gets the [global WAF settings](vars/main.yml#L88 "§doc bw.global-settings") plus its own `settings`.
 
+**A false positive** (a real request blocked) is fixed by excluding the one rule that misfires, for one path or one field, never by turning ModSecurity or the Core Rule Set off for the site. `sudo waf-log <project> --blocked` (the projects role, also for the project's project-admins) shows each matched rule with its ID, the path and the field it matched (`ARGS:id`), and each block. A custom ModSecurity configuration in the site's `settings` (BunkerWeb applies a `CUSTOM_CONF_MODSEC_<NAME>` after loading the Core Rule Set, for that site only) then removes the rule:
+
+```yaml
+      settings:
+        # rule 942100 (SQL injection) under /search only:
+        CUSTOM_CONF_MODSEC_SEARCH: >-
+          SecRule REQUEST_FILENAME "@beginsWith /search"
+          "id:1000001,phase:1,pass,nolog,ctl:ruleRemoveById=942100"
+        # ... or only for one field, everywhere on the site:
+        CUSTOM_CONF_MODSEC_COMMENT: >-
+          SecRule REQUEST_FILENAME "@rx ^/" "id:1000002,phase:1,pass,nolog,ctl:ruleRemoveTargetById=941100;ARGS:comment"
+```
+
+Each rule needs an `id` of its own (1000000 and up are free), and the whole value fits on one line. Applications the Core Rule Set has exclusion profiles for (WordPress, Nextcloud, Drupal and others) are listed in [its documentation 🡽](https://coreruleset.org/docs/).
+
 **Why no autodiscovery:** BunkerWeb can also find sites by watching container labels, but that needs the Docker API (root-equivalent) or a socket proxy, cannot see a rootless host's per-project APIs at all, and would let any project's repository claim any host name. Here only the inventory can, and only superusers edit it.
 
 ### The database

@@ -97,6 +97,12 @@
       waf:
         server_names: [webtest.molecule.test]
         upstream_port: 20001
+        settings:
+          # A rule exclusion, as the bunkerweb README shows: rule 942100
+          # (SQL injection, libinjection) off under /search only.
+          CUSTOM_CONF_MODSEC_SEARCH: >-
+            SecRule REQUEST_FILENAME "@beginsWith /search"
+            "id:1000001,phase:1,pass,nolog,ctl:ruleRemoveById=942100"
       egress_ports:
         - { port: 4443, proto: tcp, dest: any, comment: "test: the one allowed egress port" }
     # Rocky only: the external database Debian's WAF uses, reachable from

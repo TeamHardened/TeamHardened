@@ -1,12 +1,12 @@
 # Plan: project-admins manage their own sites' WAF settings
 
-**Status:** draft (2026-10-24), for decision: W1–W9 in section 6.
+**Status:** decided (2026-10-24): W1–W11 in section 6, as recommended except W1, W2, W9 and W10, which section 6 records as decided. Phase 1 (`waf-log`, the WAF section in `project-help`) is built; phase 0's findings are in section 9.
 
 ## 1. Why
 
 A WAF that blocks a real user's request is a false positive, and the people who notice first are the project's own admins: their users report it, and they know which page and which form. Today they can neither see why a request was blocked nor change anything about it. Every change waits for a superuser and a playbook run, so the pressure is to turn protection off for the whole site rather than exclude the one rule that misfired.
 
-This plan lets a project-admin tune their own sites from their own repository, the way their Compose file already reaches the host: checked, applied by the updater, rolled back if it breaks, with every change visible to the superusers. It also gives them a way to see what the WAF blocked, and a WAF section in `project-help`.
+This plan lets a project-admin tune their own sites in their own Compose file, with the labels BunkerWeb's own documentation uses (`bunkerweb.USE_ANTIBOT: "no"`), so its examples work as they are. The labels reach the host the way the Compose file already does: checked, applied by the updater, rolled back if it breaks, with every change visible to the superusers. It also gives them a way to see what the WAF blocked, and a WAF section in `project-help`.
 
 ## 2. How a site's WAF settings work today
 
@@ -22,7 +22,7 @@ Who can change what:
 
 - **Superusers**, through the inventory and a playbook run, anything. The admin UI (discouraged, off by default) can change anything for every site, unreviewed.
 - **Project-admins: nothing.** They cannot read the WAF's log either: `sudo project-logs` shows their own project's containers only, and the WAF is the internal project `bunkerweb`.
-- **Rule exclusions have no mechanism.** The bunkerweb README says to fix a false positive by excluding the one rule that misfires, but `settings` takes single-line `NAME=value` pairs, and nothing turns them into the ModSecurity directive an exclusion needs.
+- **Rule exclusions were undocumented.** The bunkerweb README said to fix a false positive by excluding the one rule that misfires, without saying how. Phase 0 found that `settings` already can: a single-line `CUSTOM_CONF_MODSEC_<NAME>` holding the `SecRule` is applied to that site only (section 9); the README now shows it.
 
 ## 3. What a project-admin needs to tune
 
@@ -30,9 +30,9 @@ Most false positives, and most per-site needs, fall into a few groups. BunkerWeb
 
 | Need | BunkerWeb mechanism | Proposed for project-admins |
 |---|---|---|
-| One CRS rule misfires on one page or one field | a custom configuration of type `modsec`, loaded after the CRS: `SecRule REQUEST_FILENAME "@beginsWith /path" "…,ctl:ruleRemoveById=942100"`, or `ctl:ruleRemoveTargetById=942100;ARGS:comment` | **yes**, as structured exclusions (rule ID, optional path prefix, optional field) that projectctl turns into the directive; never free text |
-| An application the CRS knows (WordPress, Nextcloud, Drupal…) | a `modsec-crs` configuration setting `tx.crs_exclusions_<app>=1` | **yes**, from the CRS's own list of application profiles |
-| Stricter inspection | paranoia level 2–4, a `modsec-crs` configuration | **yes**, 1–4 |
+| One CRS rule misfires on one page or one field | a custom configuration of type `modsec`, loaded after the CRS: `SecRule REQUEST_FILENAME "@beginsWith /path" "…,ctl:ruleRemoveById=942100"`, or `ctl:ruleRemoveTargetById=942100;ARGS:comment` | **yes**, in that documented form, accepted only within a strict grammar (5.2) |
+| An application the CRS knows (WordPress, Nextcloud, Drupal…) | a `modsec-crs` configuration: `SecAction "…,setvar:tx.crs_exclusions_<app>=1"` | **yes**, the CRS's own application profiles only |
+| Stricter inspection | paranoia level 2–4, a `modsec-crs` configuration: `SecAction "…,setvar:tx.blocking_paranoia_level=2"` | **yes**, raising it only: never below the level the superuser set (W9) |
 | Watch before blocking | `MODSECURITY_SEC_RULE_ENGINE=DetectionOnly` | W4 |
 | ModSecurity or the CRS off | `USE_MODSECURITY`, `USE_MODSECURITY_CRS` | **no**, superusers only |
 | An API, a webhook, a health probe the antibot challenge blocks | `USE_ANTIBOT` (`no`, `javascript`, `captcha`, …), `ANTIBOT_IGNORE_URI` | **yes** |
@@ -53,43 +53,78 @@ One WAF serves every site on the host. Its account reaches every protected proje
 - **claim another site's host name** (`SERVER_NAME`), or get a certificate for it;
 - **run code in the WAF** with a custom NGINX or Lua configuration: read other sites' keys, log their visitors' requests, or turn their protection off.
 
-Each of these turns "admin of one project" into "admin of every site behind the WAF". The allowlist keeps a project-admin's reach to their own sites' protection: the worst they can do is weaken it, and only for their own users. Every value is checked against a grammar of its own (numbers within bounds, fixed choices, ISO codes, paths, header values with no quotes, backslashes, `$`, braces or line breaks), and the settings are written with the site's own prefix by projectctl, never by the project.
+Each of these turns "admin of one project" into "admin of every site behind the WAF". The allowlist keeps a project-admin's reach to their own sites' protection: the worst they can do is weaken it, and only for their own users. Every value is checked against a grammar of its own (numbers within bounds, fixed choices, ISO codes, paths, header values with no quotes, backslashes, `$`, braces or line breaks; ModSecurity text only in the forms of 5.2), and the settings are written with the site's own prefix by projectctl, never by the project.
 
 ## 5. Design
 
-### 5.1 `waf.yml` in the project's repository
+### 5.1 Labels in the project's Compose file
 
-A superuser turns it on per project (W2): `waf: {self_service: true}` in the `projects` entry. The project's repository then carries `waf.yml` beside its Compose file:
+Every project behind the WAF (W2) can carry BunkerWeb's documented labels on the service its site points to, the one that publishes `waf.upstream_port` on 127.0.0.1. The settings a superuser gives the site in the inventory (`waf.settings`, `waf.paranoia_level`) override the labels (W1):
 
 ```yaml
-# waf.yml — this project's WAF settings, applied by the updater like the
-# Compose file. Every site of the project (waf.server_names) gets them.
-exclusions:
-  - rule: 942100                  # SQL injection (libinjection) on the search form
-    path: /search                 # optional: only under this path
-    field: ARGS:q                 # optional: only for this field
-  - rule: 920420                  # content type not allowed, whole site
-crs_exclusions: [wordpress]       # the CRS's own application profile
-paranoia_level: 1                 # 1–4
-settings:
-  USE_ANTIBOT: "no"               # an API: clients cannot run JavaScript
-  BAD_BEHAVIOR_STATUS_CODES: "400 401 403 405 444"   # 404 left out: an API answers it
-  MAX_CLIENT_SIZE: 50m
+# docker-compose.yml: the same file runs elsewhere, BunkerWeb's own
+# services included; here they are ignored (W10) and this host's WAF
+# serves the site.
+services:
+  app:
+    image: ghcr.io/example/app:1.4
+    labels:
+      bunkerweb.USE_ANTIBOT: "no"                                # an API: clients cannot run JavaScript
+      bunkerweb.BAD_BEHAVIOR_STATUS_CODES: "400 401 403 405 444" # 404 left out: an API answers it
+      bunkerweb.MAX_CLIENT_SIZE: "50m"
+      # rule 942100 (SQL injection) misfires on the search form, under /search only:
+      bunkerweb.CUSTOM_CONF_MODSEC_search: >-
+        SecRule REQUEST_FILENAME "@beginsWith /search"
+        "id:1000001,phase:1,pass,nolog,ctl:ruleRemoveById=942100"
+      # the CRS's WordPress profile:
+      bunkerweb.CUSTOM_CONF_MODSEC_CRS_wordpress: >-
+        SecAction "id:1000002,phase:1,pass,nolog,setvar:tx.crs_exclusions_wordpress=1"
+  bunkerweb:
+    image: bunkerity/bunkerweb:1.6.15
+    # ...
 ```
+
+```yaml
+# docker-compose.host.yml: this host's additions (W11), here the site's
+# upstream on loopback, where only the WAF may reach it.
+services:
+  app:
+    ports:
+      - "127.0.0.1:20001:8080"
+```
+
+```yaml
+# the projects entry
+  - name: app
+    repo: "https://git.example.com/team/app.git"
+    compose_file: [docker-compose.yml, docker-compose.host.yml]
+    waf:
+      server_names: [app.example.com]
+      upstream_port: 20001
+```
+
+These are the labels of BunkerWeb's "autoconf" integration, which watches a container engine for them. Nothing watches here: projectctl reads them from the project's normalised Compose model, the one it already checks for every commit (`compose config`, which merges the project's Compose files, W11), so no container needs an engine socket and no label is believed before it is checked.
 
 ### 5.2 Checked by projectctl
 
-When a commit changes `waf.yml`, projectctl checks it like the Compose file (refused and held if it fails):
+When a commit changes them, projectctl checks the labels with the rest of the Compose file (refused and held if one fails, with an alert naming it):
 
-- every key is in the allowlist (section 3), every value matches its grammar;
-- a setting the superuser set in the inventory (`waf.settings`) cannot be overridden: those keys are locked;
-- exclusions name numeric CRS rule IDs, paths start with `/` and hold no spaces or quotes, fields are `ARGS:`, `ARGS_NAMES:`, `REQUEST_HEADERS:` or `REQUEST_COOKIES:` with a plain name.
+- **Only the site's service:** labels on any other service are ignored, with a warning, so a sidecar cannot change the site.
+- **No WAF of the project's own** (W10): services running BunkerWeb's images (`bunkerity/bunkerweb`, `-scheduler`, `-autoconf`, `-ui`, `-api`, `-all-in-one`), as the examples in BunkerWeb's documentation include, are ignored without a warning: their images are not pulled, they never start (projectctl's override gives them a Compose profile nothing activates), their labels are not read, and the checks skip them (the autoconf service's engine socket mount among them). A dependency of another service on one of them is dropped. The same file still runs elsewhere with its own WAF.
+- **No routing:** `bunkerweb.SERVER_NAME`, `USE_REVERSE_PROXY`, `REVERSE_PROXY_HOST`, `REVERSE_PROXY_URL` and the rest of section 3's "never" rows refuse the commit. Host names and upstreams come from the inventory's `waf:` section only.
+- **Everything else** must be in the allowlist (section 3), with a value that matches its grammar. A setting the superuser gave the site in the inventory (`waf.settings`) wins over the label of the same name (W1).
+- **ModSecurity text** (W6) is accepted only as `CUSTOM_CONF_MODSEC_<name>` (after the CRS) or `CUSTOM_CONF_MODSEC_CRS_<name>` (before it), one directive per label, in these forms:
+  - `SecRuleRemoveById <ids>` and `SecRuleUpdateTargetById <id> "!<FIELD>:<name>"`;
+  - one `SecRule` on `REQUEST_FILENAME` or `REQUEST_URI` with `@beginsWith`, `@streq` or `@endsWith` and a plain path, whose actions are only `id` (1000000 and up), `phase:1` or `2`, `pass`, `nolog` and `ctl:ruleRemoveById`, `ctl:ruleRemoveTargetById` or `ctl:ruleRemoveByTag`;
+  - one `SecAction` setting `tx.crs_exclusions_<app>=1` for an application profile the CRS ships, or `tx.blocking_paranoia_level=2`–`4`, never below the site's minimum (W9).
 
-The allowlist and its grammars live in the projects role, version-controlled with the playbook; changing them is a reviewed commit, not a setting.
+  Anything else (other operators or actions, `exec`, `chain`, a second directive, other `CUSTOM_CONF_*` types) refuses the commit. Fields are `ARGS`, `ARGS_NAMES`, `REQUEST_HEADERS` or `REQUEST_COOKIES`, with a plain name.
+
+The allowlist and its grammars live in the projects role, version-controlled with the playbook; changing them is a reviewed commit, not a setting. The labels also end up on the running containers, harmlessly: nothing on the host reads them there.
 
 ### 5.3 Applied by the updater, rolled back if the WAF breaks
 
-projectctl writes the checked settings, prefixed with the site's first host name, into a root-owned environment file for the scheduler, one per project (`/etc/projects/bunkerweb/sites/<project>.env`), with the exclusions turned into `<site>_CUSTOM_CONF_MODSEC_project-<name>` directives it generates itself. Then it applies the WAF (`compose up`, which recreates the scheduler only, as a playbook run does today), waits for the WAF to be healthy and the project's site to answer, and on failure restores the previous file and holds the commit, as for a failing Compose change. The other sites keep their settings throughout.
+projectctl writes the checked settings, prefixed with the site's first host name, into a root-owned environment file for the scheduler, one per project (`/etc/projects/bunkerweb/sites/<project>.env`), the ModSecurity labels as `<site>_CUSTOM_CONF_MODSEC_<name>` (and `_MODSEC_CRS_`). Then it applies the WAF (`compose up`, which recreates the scheduler only, as a playbook run does today), waits for the WAF to be healthy and the project's site to answer, and on failure restores the previous file and rolls back and holds the commit, as for any failing commit. The other sites keep their settings throughout.
 
 ### 5.4 Seeing what the WAF blocked
 
@@ -97,27 +132,31 @@ projectctl writes the checked settings, prefixed with the site's first host name
 
 ### 5.5 Every change is visible
 
-Each applied `waf.yml` change raises an alert to the security list and the project's admins, with the settings before and after: `notice` for most, `warning` for one that weakens protection (DetectionOnly, antibot off, a lower paranoia level, raised limits). `project-help` shows each site's current WAF settings and their source (inventory or `waf.yml`).
+Each applied change to a site's labels raises an alert to the security list and the project's admins, with the settings before and after: `notice` for most, `warning` for one that weakens protection (DetectionOnly, antibot off, a lower paranoia level, raised limits). `project-help` shows each site's current WAF settings and their source (inventory or label).
 
 ### 5.6 Kubernetes
 
-On Kubernetes nodes the sites are rendered into the Helm values by a playbook run, and no updater fetches the project's repository. Phase 1 covers Compose hosts (W7).
+On Kubernetes nodes the sites are rendered into the Helm values by a playbook run, and no updater fetches the project's repository. BunkerWeb's Kubernetes integration reads the same settings as Ingress annotations (`bunkerweb.io/<SETTING>`), the analogue to follow there later. Phase 2 covers Compose hosts (W7).
 
 ### 5.7 `project-help`
 
-A WAF section for projects behind the WAF: what it does (ModSecurity and the CRS, bad-behaviour bans, the antibot challenge, rate limits), how it is hardened here (its own unprivileged account, sites from the inventory only, upstreams on loopback that only the WAF may reach, the database with no network), the commands (`sudo waf-log`, `waf.yml` and `sudo projectctl update`, or "ask a superuser" when self-service is off), and BunkerWeb's documentation.
+A WAF section for projects behind the WAF: what it does (ModSecurity and the CRS, bad-behaviour bans, the antibot challenge, rate limits), how it is hardened here (its own unprivileged account, sites from the inventory only, upstreams on loopback that only the WAF may reach, the database with no network), the commands (`sudo waf-log`, the labels and `sudo projectctl update`), each site's settings with their source (inventory or label), and BunkerWeb's documentation.
 
 ## 6. Decisions
 
-- **W1. Where project-admins write their settings.** (a) `waf.yml` in their repository, applied by the updater. (b) Still the inventory, through a superuser, with `waf-log` to find what to ask for. (c) BunkerWeb's API, with a token per service. Recommended: (a); it reuses the commit path (checks, rollback, holds, alerts). (c) adds a service, and its tokens scope which site, not what is written (section 4).
-- **W2. Opt-in.** (a) Per project, by a superuser (`waf.self_service: true`). (b) On for every project with project-admins. Recommended: (a); a superuser decides whose admins may weaken a public site.
-- **W3. What they may set.** (a) The allowlist in section 3. (b) Any setting except a denylist. Recommended: (a); BunkerWeb adds settings with each release, and a denylist would let every new one through unreviewed.
-- **W4. DetectionOnly (log, do not block).** (a) Allowed, with a `warning` alert when it is turned on and on every playbook run while it stays on. (b) Superusers only. Recommended: (a); it is the safe way to find every false positive of a new application before blocking, and turning the CRS off entirely stays superuser-only.
-- **W5. Inventory settings and `waf.yml`.** (a) The inventory's keys are locked; `waf.yml` sets the rest. (b) `waf.yml` overrides the inventory. Recommended: (a); a superuser can fix a floor (`USE_ANTIBOT: javascript`) that no commit removes.
-- **W6. Exclusion forms.** (a) Rule ID for the whole site, under a path, or for one field, all generated by projectctl. (b) Also raw `SecRule` lines. Recommended: (a); a raw directive can do anything ModSecurity can, for every site (section 4).
-- **W7. Kubernetes.** (a) Compose hosts first, Kubernetes later. (b) Both at once. Recommended: (a); Kubernetes has no per-project updater yet.
-- **W8. Who reads the WAF's log.** (a) Project-admins, for their own sites' host names only (`waf-log`). (b) Superusers only. Recommended: (a); without the rule ID nobody can write an exclusion.
-- **W9. Paranoia level per site.** (a) 1–4. (b) Raising only above the global level. Recommended: (a); the global level is 1, the lowest, so in practice only raising is possible.
+Decided 2026-10-24:
+
+- **W1. Where project-admins write their settings: BunkerWeb's documented `bunkerweb.<SETTING>` labels in their Compose files,** read by projectctl. A setting a superuser gives the site in the inventory overrides the label of the same name (this settles W5). Rejected: a `waf.yml` of this playbook's own, the inventory only, BunkerWeb's API (a new service whose tokens scope which site, not what is written, section 4).
+- **W2. On for every project** behind the WAF; no opt-in.
+- **W3. What they may set: the allowlist** of section 3, not a denylist (BunkerWeb adds settings with each release, and a denylist would let every new one through unreviewed).
+- **W4. DetectionOnly (log, do not block): allowed,** with a `warning` alert when it is turned on and on every playbook run while it stays on. Turning ModSecurity or the CRS off stays superuser-only.
+- **W5. Inventory and labels:** settled by W1, the inventory wins.
+- **W6. Exclusions: BunkerWeb's documented `CUSTOM_CONF_MODSEC` labels, within the grammar of 5.2,** which allows nothing but removing rules, targets or tags, an application profile and the paranoia level. Any other ModSecurity text could do anything ModSecurity can, for every site (section 4).
+- **W7. Compose hosts first,** Kubernetes later (no per-project updater there yet; BunkerWeb's Ingress annotations are the analogue).
+- **W8. Project-admins read the WAF's log for their own sites' host names** (`waf-log`), since nobody can write an exclusion without the rule ID.
+- **W9. The paranoia level can only be raised.** A label may set a site's level above the minimum: the site's `waf.paranoia_level` in the inventory if a superuser set one, else the host's `bunkerweb_paranoia_level` (advanced.yml, 1). A superuser can thus set a floor no commit lowers.
+- **W10. BunkerWeb's own services in a project's Compose files are ignored, without a warning** (5.2), so the same repository and Compose file can be deployed elsewhere, without this playbook, with its own WAF.
+- **W11. Several Compose files per project** (`compose_file: [docker-compose.yml, docker-compose.host.yml]`), merged by Compose as usual, labels included: the familiar way to add this host's upstream port (and the WAF labels) to a file shared with development or other hosts.
 
 ## 7. Risks and what is out of scope
 
@@ -130,6 +169,16 @@ A WAF section for projects behind the WAF: what it does (ModSecurity and the CRS
 
 0. **Spike** on the test hosts: a per-site `CUSTOM_CONF_MODSEC` from the scheduler's environment removes one rule for one site only; an environment-file change recreates the scheduler and BunkerWeb serves every site throughout; the log lines carry the host name, rule ID and message `waf-log` needs; what an invalid value does.
 1. **Seeing and asking:** `sudo waf-log <project>`, and the WAF section in `project-help` (asking a superuser to change the inventory). Useful on its own, whatever W1 decides.
-2. **`waf.yml`:** the allowlist and grammars, the checks, the per-project environment file, apply and rollback, holds; tested in the podman and projects_docker scenarios (an exclusion that unblocks one path and not another, a refused setting, a rollback).
+2. **Labels:** several Compose files per project (W11); BunkerWeb's own services ignored (W10); the paranoia minimum (`bunkerweb_paranoia_level`, `waf.paranoia_level`, W9); the allowlist and grammars, the label checks, the per-project environment file, inventory precedence, apply and rollback, holds; tested in the podman and projects_docker scenarios (an exclusion label that unblocks one path and not another, a refused label, an ignored BunkerWeb service, a paranoia level below the minimum refused, an inventory setting winning over a label, a rollback).
 3. **Visibility:** the change alerts, `project-help` showing each site's settings and their source, the READMEs and the CHANGELOG.
 4. **Kubernetes**, if W7 (b) or later.
+
+## 9. Findings (2026-10-24)
+
+From the podman test hosts (BunkerWeb 1.6.15, CRS 4.29):
+
+- **A per-site exclusion from the scheduler's environment works.** `<site>_CUSTOM_CONF_MODSEC_SEARCH: 'SecRule REQUEST_FILENAME "@beginsWith /search" "id:1000001,phase:1,pass,nolog,ctl:ruleRemoveById=942100"'` let an SQL-injection probe through under `/search` and nowhere else, and other rules (XSS) still blocked there. It fits the existing `settings` checks (an upper-case name, a one-line value), so superusers can write exclusions today; `molecule/podman` tests it.
+- **Applying it** recreated the scheduler (and the containers in its network namespace) through `projectctl start bunkerweb`; the site answered again within seconds. Whether the other sites keep serving throughout (section 7) is still to be measured with a load during the change.
+- **The log carries what an exclusion needs.** Each matched rule is an nginx error line with `[id]`, `[msg]`, `[data]` (the field, `ARGS:id`), `[uri]`, `[unique_id]` and nginx's `client:` and `server: <site>`; the block is a separate line for rule 949110 (the anomaly score), with the same `unique_id`; the access line starts with the site's host name. ModSecurity's audit log goes to the same output, with the raw request and response headers (cookies included), so `waf-log` shows only the lines tagged with the site and never those sections.
+- **Not measured yet:** what an invalid setting value does to the other sites (phase 2's checks depend on it).
+

@@ -212,9 +212,10 @@ sudo -u ct-<project> docker …                     #   as that project's accoun
 sudo systemctl start|stop|restart project-<project>.service
 sudo project-logs <project> [-n LINES] [-f] [-c CONTAINER] [-s SINCE]
 sudo projectctl update <project>                  # apply the newest commit and images now
+sudo waf-log <project> [-n LINES] [-f] [-s SINCE] [--blocked]   # behind the WAF: what it blocked, by which rule
 ```
 
-They reach that project's containers, images, volumes and secrets, and nothing else (on Docker, the account's own daemon, which serves no other project); they cannot run other programs as the account or gain root ([users](../users/README.md) role). Compose changes still go through the project's git branch. `projectctl update` takes the same steps as the timer's update ([Updates, rollback and cleanup](#updates-and-rollback)), checks, backup and rollback included, for that project only, and only where `update_enabled` is on; it waits while another update or start runs.
+They reach that project's containers, images, volumes and secrets, and nothing else (on Docker, the account's own daemon, which serves no other project); they cannot run other programs as the account or gain root ([users](../users/README.md) role). Compose changes still go through the project's git branch. `projectctl update` takes the same steps as the timer's update ([Updates, rollback and cleanup](#updates-and-rollback)), checks, backup and rollback included, for that project only, and only where `update_enabled` is on; it waits while another update or start runs. [`waf-log`](files/waf-log.py#L5 "§doc projects.waf-log") shows the WAF's lines for the project's own host names only (requests, the rules they matched with the field, blocks), never the raw request headers and bodies ModSecurity's audit log keeps.
 
 ### Private registries
 

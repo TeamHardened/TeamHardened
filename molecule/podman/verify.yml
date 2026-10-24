@@ -185,6 +185,8 @@
         c() { curl -s -m 5 -o /dev/null -w '%{http_code}' "$@" || true; }
         printf 'via-80: %s\n' "$(curl -s -m 5 -H 'Host: webtest.molecule.test' http://{{ peer_ip }}:80/ || echo FAIL)"
         printf 'xss: %s\n' "$(c -H 'Host: webtest.molecule.test' 'http://{{ peer_ip }}:80/?q=<script>alert(1)</script>')"
+        printf 'sqli-search: %s\n' "$(c -H 'Host: webtest.molecule.test' "http://{{ peer_ip }}:80/search?id=1%27%20OR%20%271%27=%271")"
+        printf 'sqli-other: %s\n' "$(c -H 'Host: webtest.molecule.test' "http://{{ peer_ip }}:80/other?id=1%27%20OR%20%271%27=%271")"
         printf 'query-method: %s\n' "$(c -X QUERY -H 'Host: webtest.molecule.test' http://{{ peer_ip }}:80/)"
         printf 'unknown-host: %s\n' "$(c -H 'Host: elsewhere.example' http://{{ peer_ip }}:80/)"
         printf 'direct-8080: %s\n' "$(c -H 'Host: webtest.molecule.test' http://{{ peer_ip }}:8080/)"
@@ -197,6 +199,8 @@
         that:
           - "'via-80: webtest-ok' in inbound.stdout"
           - "'xss: 403' in inbound.stdout"                  # ModSecurity CRS
+          - "'sqli-search: 404' in inbound.stdout"          # rule 942100 excluded under /search (the app has no such page)
+          - "'sqli-other: 403' in inbound.stdout"           # ... and nowhere else
           - "'query-method: 405' in inbound.stdout"         # bunkerweb_allowed_methods applied
           - "'unknown-host: 200' not in inbound.stdout"     # DISABLE_DEFAULT_SERVER
           - "'direct-8080: 000' in inbound.stdout"          # only redirected traffic
@@ -233,6 +237,36 @@
         - name: Fail with the WAF's logs
           ansible.builtin.fail:
             msg: "{{ waf_logs.stdout_lines }}"
+
+    # Probes to this host's own WAF (serial: 1, so the peer's may not have
+    # come yet), then its log as the project-admin reads it.
+    - name: Probe this host's WAF, and read its log as the project-admin
+      ansible.builtin.shell: |
+        c() { curl -s -m 5 -o /dev/null "$@" || true; }
+        c -H 'Host: webtest.molecule.test' 'http://127.0.0.1:80/?q=<script>alert(1)</script>'
+        c -H 'Host: webtest.molecule.test' "http://127.0.0.1:80/search?id=1%27%20OR%20%271%27=%271"
+        c -H 'Host: webtest.molecule.test' "http://127.0.0.1:80/other?id=1%27%20OR%20%271%27=%271"
+        c -H 'Host: elsewhere.example' "http://127.0.0.1:80/other?id=1%27%20OR%20%271%27=%271"
+        sleep 1
+        echo "== blocked"; runuser -u padmin -- sudo -n /usr/local/sbin/waf-log webtest --blocked -n 100
+        echo "== other"; runuser -u padmin -- sudo -n /usr/local/sbin/waf-log second 2>&1 || echo denied
+      register: waflog
+      until: waflog.stdout is search('rule 942100  /other  ARGS:id')
+      retries: 10
+      delay: 3
+      changed_when: false
+
+    - name: Assert waf-log shows the blocks and their rules, for webtest's host names only
+      ansible.builtin.assert:
+        that:
+          - waflog.stdout is search('rule 942100  /other  ARGS:id  "SQL Injection')
+          - waflog.stdout is search('BLOCKED 403 /other  by the rules above together')
+          - waflog.stdout is search('rule 941100  /  ARGS:q')
+          - "'rule 942100  /search' not in waflog.stdout"    # excluded there
+          - "'elsewhere.example' not in waflog.stdout"      # another host name's request
+          - "'Host:' not in waflog.stdout"                   # no audit-log sections (headers, cookies)
+          - waflog.stdout.split('== other')[1] is search('denied')
+        fail_msg: "{{ waflog.stdout }}"
 
     - name: Check what the WAF saw and what reaches the upstream locally
       ansible.builtin.shell: |
@@ -463,6 +497,10 @@
           - "'sudo -u ct-webtest podman ps' in _g[0]"
           - "'sudo project-logs webtest -n 50' in _g[0]"
           - "'https://github.com/your-org/host-playbook' in _g[0]"
+          - "'The WAF in front of your sites (BunkerWeb)' in _g[0]"
+          - "'sudo waf-log webtest --blocked' in _g[0]"
+          - "'its own settings: CUSTOM_CONF_MODSEC_SEARCH=' in _g[0]"
+          - "'https://docs.bunkerweb.io/latest/' in _g[0]"
           - "_g[1] | trim == 'Projects you manage here: webtest (active). Commands: project-help'"
           - "'Projects you manage here: webtest' in _g[2]"
           - _g[3] | trim == ''

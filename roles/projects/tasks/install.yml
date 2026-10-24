@@ -196,6 +196,9 @@
     # accounts' container output is in the system journal, which they
     # cannot read — this shows one project's entries only.
     - { src: project-logs.py, dest: /usr/local/sbin/project-logs }
+    # The WAF's lines for one project's sites (scoped sudo, users role):
+    # what it blocked and which rule, for writing an exclusion.
+    - { src: waf-log.py, dest: /usr/local/sbin/waf-log }
   loop_control:
     label: "{{ item.dest }}"
 

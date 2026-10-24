@@ -104,7 +104,9 @@ Defaults:{{ username }}    log_host
 # never starts a pager), and `sudo projectctl update <project>` to apply
 # the project's newest commit and images now instead of at the next timer
 # run: the same checks, backup, health checks and rollback as the timer's
-# update, for that one project (and only where update_enabled is on).
+# update, for that one project (and only where update_enabled is on); and
+# where the project is behind the WAF, `sudo waf-log <project>` for the
+# WAF's lines about its own sites (what was blocked, by which rule).
 {% for project in users_projects_with_admins | default([]) -%}
 {%   if project.project_admins | default([]) | select('in', _pa_names) | list | length > 0 %}
 Defaults>ct-{{ project.name }}    runcwd=~, always_set_home
@@ -115,6 +117,9 @@ Defaults>ct-{{ project.name }}    runcwd=~, always_set_home
 {{ username }}    ALL=(root) NOPASSWD: /usr/bin/systemctl start project-{{ project.name }}.service, /usr/bin/systemctl stop project-{{ project.name }}.service, /usr/bin/systemctl restart project-{{ project.name }}.service, /usr/local/sbin/project-logs {{ project.name }}, /usr/local/sbin/project-logs {{ project.name }} *
 {%       if project.update_enabled | default(true) | bool %}
 {{ username }}    ALL=(root) NOPASSWD: /usr/local/sbin/projectctl update {{ project.name }}
+{%       endif %}
+{%       if project.waf is defined and bunkerweb_enabled | default(false) | bool and container_mode | default('none') == 'compose' %}
+{{ username }}    ALL=(root) NOPASSWD: /usr/local/sbin/waf-log {{ project.name }}, /usr/local/sbin/waf-log {{ project.name }} *
 {%       endif %}
 {%     endif -%}
 {%   endfor -%}

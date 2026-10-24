@@ -176,7 +176,7 @@ A superuser controls everything on every runtime. What a project-admin may do wi
 <details>
 <summary><strong>Compose hosts</strong> (Podman or Docker) — full control of their project's own engine, nothing else</summary>
 
-Each project runs as its own unprivileged account, `ct-<project>`, on rootless Podman or its own rootless Docker daemon, so giving a project-admin that account's engine reaches that project and nothing else: no root, no other project. [Their sudo rules](templates/sudoers_admins.j2#L90 "§doc users.sudo-projects") allow `sudo -u ct-<project> podman …` (or `docker …`, as the host's engine is: ps, exec, inspect, volumes, and on Podman secrets), starting, stopping and restarting the project's unit, `sudo project-logs <project>` for its logs, and `sudo projectctl update <project>` to apply the project's newest commit and images at once instead of at the next timer run (with the same checks, backup and rollback; only where `update_enabled` is on). `systemctl status` works without sudo; it is deliberately not granted with it, because as root its pager can open a root shell. Only superusers are in the `docker` group, which matters only where a root Docker daemon runs.
+Each project runs as its own unprivileged account, `ct-<project>`, on rootless Podman or its own rootless Docker daemon, so giving a project-admin that account's engine reaches that project and nothing else: no root, no other project. [Their sudo rules](templates/sudoers_admins.j2#L90 "§doc users.sudo-projects") allow `sudo -u ct-<project> podman …` (or `docker …`, as the host's engine is: ps, exec, inspect, volumes, and on Podman secrets), starting, stopping and restarting the project's unit, `sudo project-logs <project>` for its logs, `sudo projectctl update <project>` to apply the project's newest commit and images at once instead of at the next timer run (with the same checks, backup and rollback; only where `update_enabled` is on), and, for a project behind the WAF, `sudo waf-log <project>` for what the WAF blocked on its sites and by which rule. `systemctl status` works without sudo; it is deliberately not granted with it, because as root its pager can open a root shell. Only superusers are in the `docker` group, which matters only where a root Docker daemon runs.
 
 </details>
 
@@ -213,7 +213,7 @@ These commands only read; they are safe on a production server. Replace `alice` 
    sudo -l -U bob
    ```
 
-   On a Podman host, for a project called `webtest`, expect exactly three rules: `(ct-webtest) NOPASSWD: /usr/bin/podman`, `(root) NOPASSWD:` the unit's start, stop and restart plus `project-logs webtest`, and `(root) NOPASSWD: /usr/local/sbin/projectctl update webtest` (without it when `update_enabled` is off). Anything else they try with `sudo` stops at a password prompt and is refused.
+   On a Podman host, for a project called `webtest`, expect exactly these rules: `(ct-webtest) NOPASSWD: /usr/bin/podman`, `(root) NOPASSWD:` the unit's start, stop and restart plus `project-logs webtest`, `(root) NOPASSWD: /usr/local/sbin/projectctl update webtest` (without it when `update_enabled` is off), and for a project behind the WAF `(root) NOPASSWD: /usr/local/sbin/waf-log webtest`. Anything else they try with `sudo` stops at a password prompt and is refused.
 
 4. **Root's password is locked:**
 
@@ -259,7 +259,7 @@ The new admin is emailed how to finish: within the ssh role's [enrollment window
 
 ### A command guide at login
 
-Every interactive login of an admin who manages projects prints one line: `Projects you manage here: webtest (active). Commands: project-help`. [`project-help`](templates/project-help.j2#L4 "§doc users.project-help") prints a short guide for that person's own projects (a superuser's: every project), with the host's engine: each project's state and whether they may apply its updates on demand, then the commands for logs, restarts, updates, the project's engine and its files, a few for the host itself (`sudo -l`, `systemctl --failed`, disk and memory), and where this playbook's documentation is. It runs unprivileged and asks sudo only with `-l`, which runs nothing. Logins without a terminal (scp, sftp, a command over ssh) print nothing, so their output stays clean.
+Every interactive login of an admin who manages projects prints one line: `Projects you manage here: webtest (active). Commands: project-help`. [`project-help`](templates/project-help.j2#L4 "§doc users.project-help") prints a short guide for that person's own projects (a superuser's: every project), with the host's engine: each project's state and whether they may apply its updates on demand, then the commands for logs, restarts, updates, the project's engine and its files, for projects behind the WAF what it does, how it is hardened here, each site's own WAF settings, `waf-log` and how a false positive is fixed (with BunkerWeb's documentation), a few for the host itself (`sudo -l`, `systemctl --failed`, disk and memory), and where this playbook's documentation is. It runs unprivileged and asks sudo only with `-l`, which runs nothing. Logins without a terminal (scp, sftp, a command over ssh) print nothing, so their output stays clean.
 
 ### A forgotten sudo password
 

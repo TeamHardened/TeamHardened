@@ -74,7 +74,7 @@ h "State and logs"
 c "systemctl status project-$P" "is it running? (no sudo needed)"
 c "sudo project-logs $P -n 50" "its containers' last 50 log lines"
 c "sudo project-logs $P -f" "follow them live (Ctrl-C to stop)"
-c "sudo project-logs $P -c CONTAINER -s '1 hour ago'" "one container, the last hour"
+c "sudo project-logs $P -c CONTAINER -s -1h" "one container, the last hour"
 
 h "Start, stop, restart"
 c "sudo systemctl restart project-$P.service" "restart (start, stop work the same)"
@@ -96,6 +96,59 @@ c "sudo -u ct-$P podman secret create NAME FILE" "a secret, kept out of the repo
 {% endif %}
 printf '  %sCONTAINER: a name from ps above, <project>-<service>-1. Logs are in the\n' "$D"
 printf '  system journal: use project-logs, not %s logs.%s\n' "$ENGINE" "$N"
+{% if bunkerweb_enabled | default(false) | bool and container_mode | default('none') == 'compose' %}
+
+# Your projects behind the WAF, with their host names (projects.json, which
+# everyone may read).
+mapfile -t WAF < <(python3 -I -c '
+import json, sys
+p = json.load(open("/etc/projects/projects.json"))["projects"]
+for name in sys.argv[1:]:
+    names = (p.get(name) or {}).get("waf_server_names") or []
+    if names:
+        print(name, " ".join(names))' "${MINE[@]}" 2>/dev/null)
+# Each site's own settings, from its projects entry (waf.settings).
+site_settings() {
+    case "$1" in
+{% for p in projects | default([]) if p.waf is defined and (p.waf.settings | default({})) | length > 0 %}
+        {{ p.name | quote }}) echo {{ (p.waf.settings | dictsort | map('join', '=') | join(' ')) | quote }} ;;
+{% endfor %}
+        *) echo "none" ;;
+    esac
+}
+if [ -n "${WAF[*]}" ]; then
+    W=${WAF[0]%% *}
+    h "The WAF in front of your sites (BunkerWeb)"
+    for w in "${WAF[@]}"; do
+        printf '  %-24s %s\n' "${w%% *}" "${w#* }"
+        printf '  %-24s %sits own settings: %s%s\n' "" "$D" "$(site_settings "${w%% *}")" "$N"
+    done
+    printf '  %sEvery request to these sites passes BunkerWeb first: ModSecurity with the\n' "$D"
+    printf '  OWASP Core Rule Set (paranoia level 1) looks for SQL injection, XSS and\n'
+    printf '  the rest of the OWASP Top 10; clients causing many errors are banned for\n'
+    printf '  a while; on this host, for every site unless its own settings differ:\n'
+    printf '  bot challenge %s, rate limit %s, methods %s, bodies up to %s.\n' \
+        {{ (bunkerweb_use_antibot | default(true) | bool) | ternary('JavaScript', 'off') | quote }} \
+        {{ (bunkerweb_use_limit_req | default(true) | bool) | ternary(bunkerweb_limit_req_rate | default('2r/s'), 'off') | quote }} \
+        {{ bunkerweb_allowed_methods | default('GET POST HEAD') | quote }} {{ bunkerweb_max_client_size | default('10m') | quote }}
+    printf '  Hardened here: it runs as its own unprivileged account; its sites come\n'
+    printf '  only from the playbook settings (no container can claim a host name);\n'
+    printf '  your service listens on 127.0.0.1, where only the WAF may reach it;\n'
+{% if bunkerweb_database | default('mariadb') == 'external' %}
+    printf '  its settings database is reached over verified TLS only.%s\n' "$N"
+{% else %}
+    printf '  its settings database has no network at all.%s\n' "$N"
+{% endif %}
+    c "sudo waf-log $W --blocked" "what it blocked or matched, by which rule"
+    c "sudo waf-log $W -f" "follow your sites' requests live"
+    c "sudo waf-log $W -s -2h -n 200" "the last 2 hours, up to 200 lines"
+    printf '  %sA real request blocked (a false positive)? waf-log shows the rule ID, the\n' "$D"
+    printf '  path and the field (ARGS:q) it matched. Ask a superuser to exclude that\n'
+    printf '  rule for that path or field in your project'"'"'s waf: settings: excluding\n'
+    printf '  one rule keeps every other protection, turning one off does not.\n'
+    printf '  Every setting: https://docs.bunkerweb.io/latest/%s\n' "$N"
+fi
+{% endif %}
 
 h "Files"
 c "ls $PROJECTS_DIR/$P" "the checkout of your repository"
