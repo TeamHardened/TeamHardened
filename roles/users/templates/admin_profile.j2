@@ -27,6 +27,13 @@ if id -Gn 2>/dev/null | grep -qw "{{ admin_group }}"; then
     export HISTSIZE=10000
     export HISTFILESIZE=20000
 
+    # Interactive logins only (never scp, sftp or a command run over ssh,
+    # whose output must stay clean): the projects you manage, and where to
+    # find their commands (project-help, the users role).
+    case $- in
+        *i*) [ -t 1 ] && [ -x /usr/local/bin/project-help ] && /usr/local/bin/project-help --login ;;
+    esac
+
 fi
 {# §doc users.dev-banner — The dev-server login banner #}
 {% if unsafe_dev_server | default(false) | bool %}

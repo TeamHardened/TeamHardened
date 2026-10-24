@@ -1,0 +1,115 @@
+#!/bin/bash
+# /usr/local/bin/project-help
+# Managed by Ansible (users role) — do not edit manually.
+{# §doc users.project-help — The project-admin's command guide #}
+#
+# A short guide to the commands that manage your projects on this host,
+# for the projects you may manage: a project-admin's own (their
+# project-<name> groups), or every project for a superuser. It needs no
+# privileges: it reads unit states with systemctl (no sudo) and asks sudo
+# only what you may run (sudo -n -l, which runs nothing).
+#
+#   project-help            the guide
+#   project-help --login    one line naming your projects (the login hint)
+
+ENGINE={{ container_runtime | default('podman') }}
+PROJECTS_DIR={{ projects_dir | default('/srv/projects') | quote }}
+DOCS={{ playbook_repo_url | quote }}
+UPDATE_MINUTES={{ projects_update_interval_minutes | default(60) }}
+
+# The projects this person manages: project-<name> groups, or all of the
+# host's project units for a superuser (projects_group).
+projects() {
+    local groups g
+    groups=" $(id -Gn 2>/dev/null) "
+    if [[ "$groups" == *" {{ projects_group | default('projects') }} "* ]]; then
+        for u in /etc/systemd/system/project-*.service; do
+            [ -e "$u" ] || continue
+            u=${u##*/project-}; u=${u%.service}
+            [[ "$u" == *@* ]] || echo "$u"   # not the project-notify@ template
+        done
+    else
+        for g in $groups; do
+            [[ "$g" == project-* ]] && [ -e "/etc/systemd/system/$g.service" ] && echo "${g#project-}"
+        done
+    fi
+}
+
+mapfile -t MINE < <(projects | sort -u)
+SUPERUSER=no
+[[ " $(id -Gn 2>/dev/null) " == *" {{ projects_group | default('projects') }} "* ]] && SUPERUSER=yes
+
+if [ "${1:-}" = "--login" ]; then
+    [ -n "${MINE[*]}" ] || exit 0
+    list=""
+    for p in "${MINE[@]}"; do
+        list+="${list:+, }$p ($(systemctl is-active "project-$p.service" 2>/dev/null))"
+    done
+    printf 'Projects you manage here: %s. Commands: project-help\n' "$list"
+    exit 0
+fi
+
+if [ -t 1 ]; then B=$'\033[1m'; D=$'\033[2m'; N=$'\033[0m'; else B=; D=; N=; fi
+h() { printf '\n%s%s%s\n' "$B" "$1" "$N"; }
+c() { printf '  %-50s %s%s%s\n' "$1" "$D" "$2" "$N"; }
+
+if [ -z "${MINE[*]}" ]; then
+    printf 'You manage no projects on %s.\n' "$(hostname)"
+    exit 0
+fi
+
+P=${MINE[0]}  # the examples use your first project
+h "Your projects on $(hostname)"
+for p in "${MINE[@]}"; do
+    upd="updates on demand: no (ask a superuser)"
+    if [ "$SUPERUSER" = yes ] || sudo -n -l /usr/local/sbin/projectctl update "$p" >/dev/null 2>&1; then
+        upd="updates on demand: yes"
+    fi
+    printf '  %-24s %-10s %s\n' "$p" "$(systemctl is-active "project-$p.service" 2>/dev/null)" "$upd"
+done
+printf '  %sExamples below use %s: put your project name in its place.%s\n' "$D" "$P" "$N"
+
+h "State and logs"
+c "systemctl status project-$P" "is it running? (no sudo needed)"
+c "sudo project-logs $P -n 50" "its containers' last 50 log lines"
+c "sudo project-logs $P -f" "follow them live (Ctrl-C to stop)"
+c "sudo project-logs $P -c CONTAINER -s '1 hour ago'" "one container, the last hour"
+
+h "Start, stop, restart"
+c "sudo systemctl restart project-$P.service" "restart (start, stop work the same)"
+
+h "Changes and updates"
+c "git push   (to your project's repository)" "how every change reaches this host"
+c "sudo projectctl update $P" "apply the newest commit and images now"
+printf '  %sWithout it, the host checks every %s minutes. A new commit is checked,\n' "$D" "$UPDATE_MINUTES"
+printf '  backed up, applied and health-checked; one that fails is rolled back and\n'
+printf '  held, and you get an email saying why.%s\n' "$N"
+
+h "Inside the project ($ENGINE, as the project's own account)"
+c "sudo -u ct-$P $ENGINE ps" "its containers"
+c "sudo -u ct-$P $ENGINE exec -it CONTAINER sh" "a shell in one container"
+c "sudo -u ct-$P $ENGINE volume ls" "its volumes (its data)"
+c "sudo -u ct-$P $ENGINE stats --no-stream" "CPU and memory per container"
+{% if container_runtime | default('podman') == 'podman' %}
+c "sudo -u ct-$P podman secret create NAME FILE" "a secret, kept out of the repository"
+{% endif %}
+printf '  %sCONTAINER: a name from ps above, <project>-<service>-1. Logs are in the\n' "$D"
+printf '  system journal: use project-logs, not %s logs.%s\n' "$ENGINE" "$N"
+
+h "Files"
+c "ls $PROJECTS_DIR/$P" "the checkout of your repository"
+{% if unsafe_dev_server | default(false) | bool %}
+printf '  %sDev server: you can edit the Compose file here; a restart applies it.%s\n' "$D" "$N"
+{% else %}
+printf '  %sThe Compose file is read-only here: change it in the repository.%s\n' "$D" "$N"
+{% endif %}
+
+h "The host"
+c "sudo -l" "everything sudo lets you run"
+c "systemctl --failed" "units that have failed"
+c "df -h $PROJECTS_DIR; free -h; uptime" "disk, memory, load"
+
+h "More"
+printf '  %s\n' "$DOCS"
+printf '  %sroles/projects/README.md, section "Project-admins"%s\n' "$D" "$N"
+printf '  %sShow this guide again: project-help%s\n\n' "$D" "$N"

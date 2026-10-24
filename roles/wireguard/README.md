@@ -45,7 +45,7 @@ Unlike Tailscale there is no coordination server, so nothing outside your server
 >
 > `AllowedIPs` is a `/32` per peer: a peer can neither send from another address nor receive traffic meant for one. Each peer's endpoint is its `ansible_host` on `wireguard_port` (UDP 51820). The interface's MTU is 1420 (Ethernet's 1500 minus WireGuard's overhead).
 >
-> **Configurable:** `wireguard_ip` (per host), `wireguard_subnet`, `wireguard_port`, `wireguard_mtu`. **In the code:** [this host's tunnel](templates/wg0.conf.j2#L5 "§doc wireguard.interface"), [the peers](templates/wg0.conf.j2#L23 "§doc wireguard.peers"), [the settings](../../group_vars/all/advanced.yml#L953 "§doc wireguard.settings").
+> **Configurable:** `wireguard_ip` (per host), `wireguard_subnet`, `wireguard_port`, `wireguard_mtu`. **In the code:** [this host's tunnel](templates/wg0.conf.j2#L5 "§doc wireguard.interface"), [the peers](templates/wg0.conf.j2#L23 "§doc wireguard.peers"), [the settings](../../group_vars/all/advanced.yml#L958 "§doc wireguard.settings").
 
 </details>
 
@@ -146,7 +146,7 @@ WireGuard works the same with Podman, Docker or Kubernetes. The firewall lets ev
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off, admin peers](../../group_vars/all/features.yml#L385 "§doc wireguard.enable-setting") (`features.yml`); [port, subnet, MTU, client configs](../../group_vars/all/advanced.yml#L953 "§doc wireguard.settings") (`advanced.yml`); `wireguard_ip` (`host_vars`).
+- **Settings you change:** [on or off, admin peers](../../group_vars/all/features.yml#L385 "§doc wireguard.enable-setting") (`features.yml`); [port, subnet, MTU, client configs](../../group_vars/all/advanced.yml#L958 "§doc wireguard.settings") (`advanced.yml`); `wireguard_ip` (`host_vars`).
 - **The role:** [what it sets up](tasks/main.yml#L2 "§doc wireguard.overview") · [all hosts in the play](tasks/main.yml#L38 "§doc wireguard.all-hosts") · [the keys](tasks/keys.yml#L25 "§doc wireguard.keys") · [the firewall rules](tasks/firewall.yml#L10 "§doc wireguard.firewall") · [client configs](tasks/client_configs.yml#L11 "§doc wireguard.clients") · [turning it off](tasks/remove.yml#L32 "§doc wireguard.disable")
 - **`templates/wg0.conf.j2`:** [this host's tunnel](templates/wg0.conf.j2#L5 "§doc wireguard.interface") · [the server peers](templates/wg0.conf.j2#L23 "§doc wireguard.peers") · [admin workstations](templates/wg0.conf.j2#L47 "§doc wireguard.admin-peers")
 - **Tests:** the [wireguard scenario](../../molecule/README.md#moleculewireguard--a-real-wireguard-mesh-firewall--wireguard-roles) builds a mesh through egress filtering, joins an admin workstation with its generated config, and removes WireGuard from one server.

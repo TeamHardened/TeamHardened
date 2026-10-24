@@ -257,6 +257,10 @@ admin_users:
 
 The new admin is emailed how to finish: within the ssh role's [enrollment window](../ssh/README.md#totp-enrollment) they log in once with `ssh -t` and set up TOTP, which their key alone can do and nothing more; a superuser then also chooses their sudo password. Without an `email`, pass the instructions on yourself.
 
+### A command guide at login
+
+Every interactive login of an admin who manages projects prints one line: `Projects you manage here: webtest (active). Commands: project-help`. [`project-help`](templates/project-help.j2#L4 "§doc users.project-help") prints a short guide for that person's own projects (a superuser's: every project), with the host's engine: each project's state and whether they may apply its updates on demand, then the commands for logs, restarts, updates, the project's engine and its files, a few for the host itself (`sudo -l`, `systemctl --failed`, disk and memory), and where this playbook's documentation is (`playbook_repo_url`, a placeholder until the repository is published). It runs unprivileged and asks sudo only with `-l`, which runs nothing. Logins without a terminal (scp, sftp, a command over ssh) print nothing, so their output stays clean.
+
 ### A forgotten sudo password
 
 Another superuser clears it, and the admin sets a new one with `set-sudo-password`:
@@ -292,7 +296,7 @@ This role is tagged `bootstrap` and runs second, after `base` and before `ssh`: 
 - **Settings you change:** [admin_users and its fields](../../group_vars/all/quickstart.yml#L45 "§doc users.admin-users") (`quickstart.yml`), [the escape hatches and preserved groups](../../group_vars/all/advanced.yml#L903 "§doc users.settings") (`advanced.yml`), `project_admins` on each `projects` entry, and `unsafe_dev_server` in the inventory.
 - **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L51 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L123 "§doc users.roles") · [dev servers](tasks/main.yml#L164 "§doc users.dev-server") · [one group per project](tasks/main.yml#L184 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L339 "§doc users.keys") · [suspension](tasks/main.yml#L395 "§doc users.suspension") · [root password locked](tasks/main.yml#L441 "§doc users.root-lock") · [sudoers, validated](tasks/main.yml#L485 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L559 "§doc users.notifications") · [shell profile](tasks/main.yml#L588 "§doc users.profile")
 - **sudo**, `templates/sudoers_admins.j2`: [superusers and the session record](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers") · [project-admins](templates/sudoers_admins.j2#L90 "§doc users.sudo-projects")
-- **The dev-server banner**, [templates/admin_profile.j2](templates/admin_profile.j2#L31 "§doc users.dev-banner")
+- **The dev-server banner**, [templates/admin_profile.j2](templates/admin_profile.j2#L38 "§doc users.dev-banner")
 
 ## Trade-offs
 

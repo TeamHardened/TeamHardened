@@ -441,6 +441,38 @@
           - "'writes-git-hook: no' in sudo_out.stdout"
         fail_msg: "{{ sudo_out.stdout }}"
 
+    # ---- the project-admin's command guide ---------------------------------------
+    - name: Show the guide, the login line, and a non-interactive login as padmin
+      ansible.builtin.shell: |
+        echo "== guide"; runuser -u padmin -- /usr/local/bin/project-help
+        echo "== login-line"; runuser -u padmin -- /usr/local/bin/project-help --login
+        # An interactive login on a terminal (script(1) gives it one), and a
+        # command over a login shell with no terminal, as scp or ssh host cmd.
+        echo "== interactive"; printf 'exit\n' | script -qec "su - padmin" /dev/null | tr -d '\r'
+        echo "== non-interactive"; su - padmin -c true
+        echo "== end"
+      register: guide
+      changed_when: false
+
+    - name: Assert the guide lists padmin's own project and their commands, and only logins on a terminal show the line
+      ansible.builtin.assert:
+        that:
+          - _g[0] is search('webtest +active +updates on demand. yes')
+          - "'second' not in _g[0]"                          # not padmin's project
+          - "'sudo projectctl update webtest' in _g[0]"
+          - "'sudo -u ct-webtest podman ps' in _g[0]"
+          - "'sudo project-logs webtest -n 50' in _g[0]"
+          - "'https://github.com/your-org/host-playbook' in _g[0]"
+          - "_g[1] | trim == 'Projects you manage here: webtest (active). Commands: project-help'"
+          - "'Projects you manage here: webtest' in _g[2]"
+          - _g[3] | trim == ''
+        fail_msg: "{{ guide.stdout }}"
+      vars:
+        _g: "{{ guide.stdout.split('== guide')[1].split('== login-line')[0:1]
+                + guide.stdout.split('== login-line')[1].split('== interactive')[0:1]
+                + guide.stdout.split('== interactive')[1].split('== non-interactive')[0:1]
+                + guide.stdout.split('== non-interactive')[1].split('== end')[0:1] }}"
+
     # ---- digest-pinned images are not fetched again ---------------------------
     - name: Update the project whose only image is pinned by digest
       ansible.builtin.command: /usr/local/sbin/projectctl update second

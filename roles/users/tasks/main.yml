@@ -593,3 +593,14 @@
     owner: root
     group: root
     mode: "0644" # world-readable is correct for profile.d scripts
+
+# The project-admins' command guide: the commands their sudo rules allow,
+# the host's engine, their projects' states. Runs unprivileged (it asks sudo
+# only with -l, which runs nothing). The profile above names it at login.
+- name: Install the project command guide (project-help)
+  ansible.builtin.template:
+    src: project-help.j2
+    dest: /usr/local/bin/project-help
+    owner: root
+    group: root
+    mode: "0755"

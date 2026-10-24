@@ -204,7 +204,7 @@ Also:
 
 ### Project-admins
 
-A project-admin assigned to a project (`projects[].project_admins`) may run:
+A project-admin assigned to a project (`projects[].project_admins`) sees their projects when they log in, and `project-help` lists the commands below for their own projects, on this host's engine ([users](../users/README.md#a-command-guide-at-login) role). They may run:
 
 ```text
 sudo -u ct-<project> podman …                     # the engine (podman or docker),
