@@ -6,7 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-24
 
-- **A command guide for project-admins:** each interactive login names the projects the admin manages and points to `project-help`, which lists the commands they would use for them (state, logs, restarts, updates, their project's engine, files, the host) on this host's engine. `playbook_repo_url` (advanced.yml) is the documentation link it shows, a placeholder for now.
+- **A command guide for project-admins:** each interactive login names the projects the admin manages and points to `project-help`, which lists the commands they would use for them (state, logs, restarts, updates, their project's engine, files, the host) on this host's engine.
 - **Project-admins can apply their project's update at once:** `sudo projectctl update <project>`, for their assigned projects with `update_enabled` on. It is the timer's update for that one project (the same checks, backup, health checks and rollback), so a merged commit no longer has to wait up to `projects_update_interval_minutes`.
 
 ## 2026-10-23

@@ -926,11 +926,6 @@ users_sudo_session_logging_enabled: true # sudo I/O session recording for forens
 users_preserved_groups: []
 # - systemd-journal   # e.g. read the full journal without sudo
 
-# Where this playbook's documentation lives, shown by `project-help` (the
-# project-admins' command guide). A placeholder until the repository is
-# published; point it at your own fork if you keep one.
-playbook_repo_url: "https://github.com/your-org/host-playbook"
-
 # §doc knockd.settings — Port knocking timing and interface
 # =============================================================================
 # Port knocking — advanced options

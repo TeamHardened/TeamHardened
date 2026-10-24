@@ -259,7 +259,7 @@ The new admin is emailed how to finish: within the ssh role's [enrollment window
 
 ### A command guide at login
 
-Every interactive login of an admin who manages projects prints one line: `Projects you manage here: webtest (active). Commands: project-help`. [`project-help`](templates/project-help.j2#L4 "§doc users.project-help") prints a short guide for that person's own projects (a superuser's: every project), with the host's engine: each project's state and whether they may apply its updates on demand, then the commands for logs, restarts, updates, the project's engine and its files, a few for the host itself (`sudo -l`, `systemctl --failed`, disk and memory), and where this playbook's documentation is (`playbook_repo_url`, a placeholder until the repository is published). It runs unprivileged and asks sudo only with `-l`, which runs nothing. Logins without a terminal (scp, sftp, a command over ssh) print nothing, so their output stays clean.
+Every interactive login of an admin who manages projects prints one line: `Projects you manage here: webtest (active). Commands: project-help`. [`project-help`](templates/project-help.j2#L4 "§doc users.project-help") prints a short guide for that person's own projects (a superuser's: every project), with the host's engine: each project's state and whether they may apply its updates on demand, then the commands for logs, restarts, updates, the project's engine and its files, a few for the host itself (`sudo -l`, `systemctl --failed`, disk and memory), and where this playbook's documentation is. It runs unprivileged and asks sudo only with `-l`, which runs nothing. Logins without a terminal (scp, sftp, a command over ssh) print nothing, so their output stays clean.
 
 ### A forgotten sudo password
 

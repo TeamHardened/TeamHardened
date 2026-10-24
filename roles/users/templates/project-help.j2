@@ -14,7 +14,8 @@
 
 ENGINE={{ container_runtime | default('podman') }}
 PROJECTS_DIR={{ projects_dir | default('/srv/projects') | quote }}
-DOCS={{ playbook_repo_url | quote }}
+# Placeholder: this playbook's public repository, once it is published.
+DOCS=https://github.com/your-org/host-playbook
 UPDATE_MINUTES={{ projects_update_interval_minutes | default(60) }}
 
 # The projects this person manages: project-<name> groups, or all of the
