@@ -175,15 +175,18 @@
     # that left the WAF container removed and the WAF down (found in
     # testing). projectctl removes the scheduler first.
     - name: Change the WAF's network the way a new site would, and apply it
-      ansible.builtin.shell: |
-        set -e
-        f=/etc/projects/bunkerweb/compose.yml
-        cp "$f" /root/waf-compose.bak
-        sed -i 's|network_mode: "pasta:-T,20001"|network_mode: "pasta:-T,20001,-T,20005"|' "$f"
-        /usr/local/sbin/projectctl start bunkerweb
-        ns() { pid=$(molecule-as ct-bunkerweb podman inspect -f '{% raw %}{{.State.Pid}}{% endraw %}' "$1"); readlink /proc/$pid/ns/net; }
-        [ "$(ns bunkerweb-bunkerweb-1)" = "$(ns bunkerweb-bw-scheduler-1)" ] && echo same-netns
-        molecule-as ct-bunkerweb podman inspect -f 'netmode={% raw %}{{.HostConfig.NetworkMode}}{% endraw %}' bunkerweb-bunkerweb-1
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          f=/etc/projects/bunkerweb/compose.yml
+          cp "$f" /root/waf-compose.bak
+          # One more -T forward, after those of the sites (webtest and plain).
+          sed -i 's|network_mode: "pasta:\(-T,[0-9,T-]*\)"|network_mode: "pasta:\1,-T,20005"|' "$f"
+          grep -q -- '-T,20005"' "$f"
+          /usr/local/sbin/projectctl start bunkerweb
+          ns() { pid=$(molecule-as ct-bunkerweb podman inspect -f '{% raw %}{{.State.Pid}}{% endraw %}' "$1"); readlink /proc/$pid/ns/net; }
+          [ "$(ns bunkerweb-bunkerweb-1)" = "$(ns bunkerweb-bw-scheduler-1)" ] && echo same-netns
+          molecule-as ct-bunkerweb podman inspect -f 'netmode={% raw %}{{.HostConfig.NetworkMode}}{% endraw %}' bunkerweb-bunkerweb-1
       register: waf_change
       changed_when: true
 

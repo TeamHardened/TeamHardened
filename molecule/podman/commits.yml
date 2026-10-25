@@ -25,6 +25,9 @@
 #      notice; the commit is applied
 #  11. a paranoia level below the site's minimum is ignored (the site keeps
 #      it); above it, it is applied
+#  12. (Podman scenario) plain, a second site whose Compose file never
+#      mentions BunkerWeb: webtest's labels do not reach it, and its own
+#      commits leave the WAF as it is
 # =============================================================================
 
 - name: Define the commit helpers
@@ -465,3 +468,60 @@
     {{ _revert }}
     /usr/local/sbin/projectctl update webtest
   changed_when: true
+
+# ---- 12. plain, a site without labels -------------------------------------------
+- name: A site without labels, beside one with them
+  when: engine == 'podman'          # plain is a project of the podman scenario only
+  block:
+    - name: Commit to plain, update it, and probe it with webtest's labels in force
+      ansible.builtin.shell: |
+        set -e
+        cd /srv/plain
+        echo plain-v2 > www/index.html
+        git -c user.name=molecule -c user.email=molecule@test commit -q -am "plain: new page"
+        /usr/local/sbin/projectctl update plain
+        r() { curl -s -m 10 -o /dev/null -w '%{http_code}' -H 'Host: plain.molecule.test' "$@" || true; }
+        printf 'served: %s\n' "$(curl -s -m 10 -H 'Host: plain.molecule.test' http://127.0.0.1:80/ || echo FAIL)"
+        printf 'sqli-find: %s\n' "$(r "http://127.0.0.1:80/find?id=1%27%20OR%20%271%27=%271")"
+        printf 'site-file: %s\n' "$(test -e /etc/projects/bunkerweb/sites/plain.json && echo present || echo none)"
+      register: c12
+      changed_when: true
+
+    - name: Assert plain updated without touching the WAF, and webtest's exclusion is not plain's
+      ansible.builtin.assert:
+        that:
+          - "'changes no service' in c12.stdout"
+          - "'WAF settings' not in c12.stdout"
+          - "'bunkerweb started' not in c12.stdout"         # the WAF was not applied again
+          - "'alert raised: WAF' not in c12.stdout"
+          - "'served: plain-v2' in c12.stdout"
+          - "'sqli-find: 403' in c12.stdout"                # webtest's label removes 942100 there, not here
+          - "'site-file: none' in c12.stdout"
+        fail_msg: "{{ c12.stdout }}"
+
+# ---- the probes' ban lifted ------------------------------------------------------
+# The probes above send many blocked and not-found requests from this host
+# in a short time, so BunkerWeb's bad-behaviour protection bans it from
+# webtest (10 errors in 60 seconds, for a day), a few seconds after the
+# last one, as it should. The WAF sees local requests as coming from one of
+# the host's own addresses (pasta), not 127.0.0.1, so each is unbanned,
+# with BunkerWeb's own command, and the tests after this one reach the site.
+- name: Lift the bad-behaviour ban the probes earned
+  ansible.builtin.shell: |
+    sleep 10
+    for ip in 127.0.0.1 {{ ansible_facts.all_ipv4_addresses | join(' ') }}; do
+      molecule-as ct-bunkerweb {{ engine }} exec bunkerweb-bw-scheduler-1 bwcli unban "$ip" 2>&1 | tail -1
+    done
+  register: unban
+  changed_when: true
+
+- name: Wait until webtest is served again
+  ansible.builtin.uri:
+    url: http://127.0.0.1:80/
+    headers:
+      Host: webtest.molecule.test
+    return_content: true
+  register: served_again
+  until: "'webtest-ok' in (served_again.content | default(''))"
+  retries: 24
+  delay: 5

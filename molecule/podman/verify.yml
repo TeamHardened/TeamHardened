@@ -268,6 +268,38 @@
           - waflog.stdout.split('== other')[1] is search('denied')
         fail_msg: "{{ waflog.stdout }}"
 
+    # plain: a site whose Compose file never mentions BunkerWeb.
+    - name: Probe plain, the site without labels, through this host's WAF
+      ansible.builtin.shell: |
+        r() { curl -s -m 10 -o /dev/null -w '%{http_code}' -H 'Host: plain.molecule.test' "$@" || true; }
+        printf 'served: %s\n' "$(curl -s -m 10 -H 'Host: plain.molecule.test' http://127.0.0.1:80/ || echo FAIL)"
+        printf 'xss: %s\n' "$(r 'http://127.0.0.1:80/?q=<script>alert(1)</script>')"
+        printf 'sqli-search: %s\n' "$(r "http://127.0.0.1:80/search?id=1%27%20OR%20%271%27=%271")"
+        printf 'body-1k: %s\n' "$(head -c 1000 /dev/zero | r -X POST --data-binary @- http://127.0.0.1:80/)"
+        printf 'body-4k: %s\n' "$(head -c 4000 /dev/zero | r -X POST --data-binary @- http://127.0.0.1:80/)"
+        printf 'site-file: %s\n' "$(test -e /etc/projects/bunkerweb/sites/plain.json && echo present || echo none)"
+        printf 'summary: %s\n' "$(tr -d ' \n' < /var/lib/projects-waf/plain.json)"
+        printf 'waf-env: %s\n' "$(grep -o 'plain\.molecule\.test_[A-Z_]*' /etc/projects/bunkerweb/compose.yml | sort | tr '\n' ' ')"
+      register: plain
+      until: "plain.stdout is search('served: plain-ok')"
+      retries: 30
+      delay: 5
+      changed_when: false
+
+    - name: Assert plain gets the inventory's setting and the host's defaults, nothing else
+      ansible.builtin.assert:
+        that:
+          - "'served: plain-ok' in plain.stdout"
+          - "'xss: 403' in plain.stdout"                    # the host's Core Rule Set
+          - "'sqli-search: 403' in plain.stdout"            # webtest's own exclusion is not plain's
+          - "'body-1k: 413' not in plain.stdout"
+          - "'body-4k: 413' in plain.stdout"                # its waf.settings MAX_CLIENT_SIZE: 2k
+          - "'site-file: none' in plain.stdout"             # no labels, nothing from projectctl
+          - "'summary: {\"ignored\":[],\"settings\":{}}' in plain.stdout"
+          # In the WAF's own settings: its site and the inventory's one setting.
+          - "plain.stdout is search('waf-env: plain.molecule.test_MAX_CLIENT_SIZE plain.molecule.test_REVERSE_PROXY_HOST plain.molecule.test_REVERSE_PROXY_URL plain.molecule.test_SERVER_NAME plain.molecule.test_USE_REVERSE_PROXY $')"
+        fail_msg: "{{ plain.stdout }}"
+
     - name: Check what the WAF saw and what reaches the upstream locally
       ansible.builtin.shell: |
         printf 'local-80: %s\n' "$(curl -s -m 5 -H 'Host: webtest.molecule.test' http://127.0.0.1:80/ || echo FAIL)"
@@ -319,6 +351,11 @@
         printf 'ui: %s\n' "$(curl -s -m 5 -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:7000/)"
         printf 'ui-listen: %s\n' "$(ss -ltnH 'sport = :7000' | awk '{print $4}' | sort -u | tr '\n' ' ')"
       register: waf_db
+      # The UI may still be starting (it shares the WAF's network namespace,
+      # and the WAF serves several sites here): wait for its answer.
+      until: "waf_db.stdout is search('ui: 303 ')"
+      retries: 24
+      delay: 5
       changed_when: false
       when: inventory_hostname == 'podman-rockylinux10'
 

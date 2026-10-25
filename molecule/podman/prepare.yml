@@ -86,12 +86,15 @@
     #          app    — built from ./app (a `build:` service → builder account)
     #          probe  — idle container used to test egress from the project
     # second:  probe  — a second project with no egress at all
+    # plain:   web    — a second site behind the WAF, whose Compose file
+    #                   never mentions BunkerWeb: it gets the inventory's
+    #                   settings and the host's defaults, nothing else
     - name: Create the test project directories
       ansible.builtin.file:
         path: "{{ item }}"
         state: directory
         mode: "0755"
-      loop: [/srv/webtest/www, /srv/webtest/app, /srv/second, /srv/extdb/tls]
+      loop: [/srv/webtest/www, /srv/webtest/app, /srv/second, /srv/plain/www, /srv/extdb/tls]
 
     - name: Write the test projects
       ansible.builtin.copy:
@@ -157,6 +160,20 @@
               probe:
                 image: docker.io/library/busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
                 command: ["sleep", "infinity"]
+        - dest: /srv/plain/docker-compose.yml
+          content: |
+            services:
+              web:
+                image: docker.io/library/busybox:1.37
+                command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+                ports:
+                  - "127.0.0.1:20002:8080"
+                volumes:
+                  - ./www:/www:ro
+                read_only: true
+                cap_drop: [ALL]
+        - dest: /srv/plain/www/index.html
+          content: "plain-ok\n"
       loop_control:
         label: "{{ item.dest }}"
 
@@ -226,4 +243,4 @@
         echo created
       register: _git_init
       changed_when: "'created' in _git_init.stdout"
-      loop: "{{ ['/srv/webtest', '/srv/second'] + (['/srv/extdb'] if inventory_hostname == 'podman-rockylinux10' else []) }}"
+      loop: "{{ ['/srv/webtest', '/srv/second', '/srv/plain'] + (['/srv/extdb'] if inventory_hostname == 'podman-rockylinux10' else []) }}"

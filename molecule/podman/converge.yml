@@ -83,7 +83,7 @@
       # side_effect.yml re-runs this playbook with remove_second: true to
       # test the removal of a project.
       projects: >-
-        {{ [_webtest] + ([] if remove_second | default(false) | bool else [_second])
+        {{ [_webtest, _plain] + ([] if remove_second | default(false) | bool else [_second])
            + ([_extdb] if inventory_hostname == 'podman-rockylinux10' else []) }}
     _webtest:
       name: webtest
@@ -125,6 +125,19 @@
       repo: "file:///srv/second"
       branch: main
       update_enabled: true
+    # A second site behind the WAF whose Compose file never mentions
+    # BunkerWeb: only the inventory's setting below and the host's defaults
+    # apply to it, and webtest's labels never reach it.
+    _plain:
+      name: plain
+      repo: "file:///srv/plain"
+      branch: main
+      update_enabled: true
+      waf:
+        server_names: [plain.molecule.test]
+        upstream_port: 20002
+        settings:
+          MAX_CLIENT_SIZE: "2k"
 
   # What playbook.yml's pre_tasks derive for cross-host firewall rules
   # (projects[].peer_ports): each host's address for its peers.
