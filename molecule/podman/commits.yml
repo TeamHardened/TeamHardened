@@ -21,9 +21,10 @@
 #      on web (the service publishing the site's upstream) are applied: a
 #      rule exclusion under /find only, a body size the inventory's own
 #      setting overrides; a label on probe is ignored
-#  10. a routing label (REVERSE_PROXY_HOST) is refused, and held
-#  11. a paranoia level below the site's minimum is refused; above it, it is
-#      applied
+#  10. superuser-only labels (routing, a whitelist) are ignored with one
+#      notice; the commit is applied
+#  11. a paranoia level below the site's minimum is ignored (the site keeps
+#      it); above it, it is applied
 # =============================================================================
 
 - name: Define the commit helpers
@@ -350,36 +351,48 @@
       - "'body-2m: 413' in c9.stdout"                           # the inventory's 1m, not the label's 50m
       - "'CUSTOM_CONF_MODSEC_find' in c9.stdout"
       - "'id:1000002' not in c9.stdout"                         # its own ID, not the label's
-      - "'MAX_CLIENT_SIZE' not in c9.stdout.split('summary:')[1].split('guide:')[0]"
+      - "'\"MAX_CLIENT_SIZE\":' not in c9.stdout.split('summary:')[1].split('guide:')[0]"   # not a setting
+      - "'bunkerweb.MAX_CLIENT_SIZE ignored' in c9.stdout"      # but a note in the summary
       - "'USE_ANTIBOT' not in c9.stdout"
       - "c9.stdout is search('guide: .*set by its labels: CUSTOM_CONF_MODSEC_find=SecRule')"
     fail_msg: "{{ c9_out.stdout }} || {{ c9.stdout }}"
 
-# ---- 10. a routing label refused -------------------------------------------------
-- name: Point the site at another upstream with a label, and update
+# ---- 10. superuser-only labels ignored, the commit applied -------------------------
+# Labels the same file may need behind another WAF elsewhere: here only the
+# superuser sets routing and whitelists, so they are ignored, with one notice.
+- name: Add a routing and a whitelist label, and update
   ansible.builtin.shell: |
-    sed -i 's|^    labels:$|    labels:\n      bunkerweb.REVERSE_PROXY_HOST: "http://127.0.0.1:20002"|' /srv/webtest/docker-compose.yml
-    set -- "waf: another upstream"
+    sed -i '0,/^    labels:$/s||    labels:\n      bunkerweb.REVERSE_PROXY_HOST: "http://127.0.0.1:20002"\n      bunkerweb.WHITELIST_IP: "203.0.113.7"|' /srv/webtest/docker-compose.yml
+    set -- "waf: another WAF's labels"
     {{ _commit }}
     /usr/local/sbin/projectctl update webtest
   register: c10_out
   changed_when: true
 
-- name: Look at the project after the refused label
-  ansible.builtin.shell: "{{ _look }}"
+- name: Look at the project and its guide after the ignored labels
+  ansible.builtin.shell: |
+    {{ _look }}
+    runuser -u padmin -- /usr/local/bin/project-help | grep 'ignored labels' || echo 'no ignored labels line'
   register: c10
   changed_when: false
 
-- name: Assert the routing label was refused and held
+- name: Assert the labels were ignored with one notice, and the commit applied
   ansible.builtin.assert:
     that:
-      - "'REFUSED commit' in c10_out.stdout"
-      - "'bunkerweb.REVERSE_PROXY_HOST' in c10_out.stdout"
-      - "'come from the inventory' in c10_out.stdout"
-      - (c10.stdout | from_json).state.held_commit == (c10.stdout | from_json).origin
-    fail_msg: "{{ c10_out.stdout }}"
+      - "'REFUSED' not in c10_out.stdout"
+      - c10_out.stdout is search('bunkerweb.REVERSE_PROXY_HOST, bunkerweb.WHITELIST_IP ignored. on this host only the superuser sets')
+      - "'alert raised: WAF labels ignored' in c10_out.stdout"   # the site's settings did not change
+      - _c.state.held_commit is none
+      - _c.checkout == _c.origin
+      - _c.state.commit == _c.origin
+      - _c.served == 'webtest-ok'                                  # still the inventory's upstream
+      - "c10.stdout_lines[1] is search('ignored labels: .*bunkerweb.REVERSE_PROXY_HOST')"
+      - "c10.stdout_lines[1] is search('ignored labels: .*bunkerweb.WHITELIST_IP')"
+    fail_msg: "{{ c10_out.stdout }} || {{ c10.stdout }}"
+  vars:
+    _c: "{{ c10.stdout_lines[0] | from_json }}"
 
-- name: Revert the refused label, and update
+- name: Revert the ignored labels, and update
   ansible.builtin.shell: |
     {{ _revert }}
     /usr/local/sbin/projectctl update webtest
@@ -437,8 +450,8 @@
 - name: Assert the level below the minimum was refused and the higher one applies
   ansible.builtin.assert:
     that:
-      - _level1 is search('REFUSED commit')
-      - _level1 is search('paranoia level 1 is below this site.s minimum, 2')
+      - _level1 is not search('REFUSED')
+      - _level1 is search('paranoia level 1 is below this site.s minimum, 2 .a superuser.s setting., which the site keeps; ignored')
       - _level3 is search('WAF settings of webtest changed')
       - _level3 is search('blocking_paranoia_level=3')
       - c11_log.stdout is search('rule 920320  /no-agent')     # a paranoia level 2 rule

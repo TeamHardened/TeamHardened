@@ -123,12 +123,16 @@ site_settings() {
 # applied them (world-readable, nothing in them is secret).
 label_settings() {
     python3 -I -c '
-import json, sys
+import json, re, sys
 try:
-    s = json.load(open("/var/lib/projects-waf/%s.json" % sys.argv[1])).get("settings", {})
+    d = json.load(open("/var/lib/projects-waf/%s.json" % sys.argv[1]))
 except (OSError, ValueError):
-    s = {}
-print(" ".join("%s=%s" % kv for kv in sorted(s.items())) or "none")' "$1" 2>/dev/null || echo none
+    d = {}
+if sys.argv[2:] == ["ignored"]:
+    labels = sorted({m for n in d.get("ignored", []) for m in re.findall(r"bunkerweb\.[A-Za-z0-9_-]+", n)})
+    print(" ".join(labels) or "none")
+else:
+    print(" ".join("%s=%s" % kv for kv in sorted(d.get("settings", {}).items())) or "none")' "$@" 2>/dev/null || echo none
 }
 if [ -n "${WAF[*]}" ]; then
     W=${WAF[0]%% *}
@@ -137,6 +141,8 @@ if [ -n "${WAF[*]}" ]; then
         printf '  %-24s %s\n' "${w%% *}" "${w#* }"
         printf '  %-24s %sset by the superuser: %s%s\n' "" "$D" "$(site_settings "${w%% *}")" "$N"
         printf '  %-24s %sset by its labels: %s%s\n' "" "$D" "$(label_settings "${w%% *}")" "$N"
+        ign=$(label_settings "${w%% *}" ignored)
+        [ "$ign" = none ] || printf '  %-24s %signored labels: %s%s\n' "" "$D" "$ign" "$N"
     done
     printf '  %sEvery request to these sites passes BunkerWeb first: ModSecurity with the\n' "$D"
     printf '  OWASP Core Rule Set (paranoia level 1) looks for SQL injection, XSS and\n'
@@ -166,10 +172,13 @@ if [ -n "${WAF[*]}" ]; then
     printf '      "id:1000001,phase:1,pass,nolog,ctl:ruleRemoveById=942100"\n'
     printf '  Excluding one rule keeps every other protection; turning one off does\n'
     printf '  not. Other labels: bunkerweb.USE_ANTIBOT: "no", bunkerweb.MAX_CLIENT_SIZE,\n'
-    printf '  rate limits, headers, CORS: the list and what is refused, with why, in\n'
+    printf '  rate limits, headers, CORS: the list, and what this host ignores, in\n'
     printf '  roles/projects/README.md ("WAF settings from the project'"'"'s labels").\n'
     printf '  The superuser'"'"'s settings win over labels; the paranoia level can only\n'
-    printf '  be raised. Every BunkerWeb setting: https://docs.bunkerweb.io/latest/%s\n' "$N"
+    printf '  be raised; routing and host names, certificates and whitelists are the\n'
+    printf '  superuser'"'"'s alone. A label this host does not take is ignored (it may\n'
+    printf '  be meant for another WAF), with a notice in the update alert.\n'
+    printf '  Every BunkerWeb setting: https://docs.bunkerweb.io/latest/%s\n' "$N"
 fi
 {% endif %}
 

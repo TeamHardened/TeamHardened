@@ -634,7 +634,7 @@ def checked_config(name):
     except (subprocess.SubprocessError, ValueError) as exc:
         return None, ["the Compose file cannot be read: %s"
                       % (getattr(exc, "stderr", "") or str(exc)).strip()[-300:]]
-    return cfg, compose_problems(name, cfg) + waf_settings(name, cfg)[1]
+    return cfg, compose_problems(name, cfg)
 
 
 # §doc projects.waf-labels — A site's WAF settings from its Compose labels
@@ -701,17 +701,16 @@ WAF_SETTINGS = [
     (r"USE_GZIP|USE_BROTLI", YESNO, None),
 ]
 
-# Why the settings people reach for first are not theirs to set.
-WAF_REFUSED = [
-    (r"SERVER_NAME|USE_REVERSE_PROXY|REVERSE_PROXY_.*|AUTO_LETS_ENCRYPT|USE_CUSTOM_SSL|CUSTOM_SSL_.*"
-     r"|USE_LETS_ENCRYPT.*|LETS_ENCRYPT_.*",
-     "the site's names, upstream and certificates come from the inventory's waf: section only"),
-    (r"USE_WHITELIST|WHITELIST_(IP|RDNS|ASN|URI|USER_AGENT)",
-     "a whitelist entry skips every check of the WAF, not one rule: exclude the rule instead"),
-    (r"USE_MODSECURITY|USE_MODSECURITY_CRS|MODSECURITY_CRS_PLUGINS|USE_MODSECURITY_CRS_PLUGINS",
-     "ModSecurity and its rule sets are a superuser's setting (waf.settings)"),
-    (r"CUSTOM_CONF_.*", "only CUSTOM_CONF_MODSEC_<name> (rule removals) and CUSTOM_CONF_MODSEC_CRS_<name> "
-     "(the paranoia level) are accepted"),
+# Settings only a superuser gives a site (the inventory's waf: section):
+# its names, upstream and certificates, whitelists (they skip every check,
+# not one rule), ModSecurity and its rule sets, other custom configurations.
+# A label for one of them is ignored, with one notice naming them all.
+WAF_SUPERUSER_ONLY = [
+    r"SERVER_NAME|USE_REVERSE_PROXY|REVERSE_PROXY_HOST|REVERSE_PROXY_URL.*|AUTO_LETS_ENCRYPT"
+    r"|USE_CUSTOM_SSL|CUSTOM_SSL_.*|USE_LETS_ENCRYPT.*|LETS_ENCRYPT_.*",
+    r"USE_WHITELIST|WHITELIST_.*",
+    r"USE_MODSECURITY|USE_MODSECURITY_CRS|USE_MODSECURITY_CRS_PLUGINS|MODSECURITY_CRS_PLUGINS",
+    r"CUSTOM_CONF_.*",
 ]
 
 # Settings that lower the site's protection: their changes alert as warnings.
@@ -749,7 +748,7 @@ def waf_modsec(name, label, value, minimum):
         level = int(m.group(1))
         if level < minimum:
             return None, ("%s: paranoia level %d is below this site's minimum, %d (a superuser's "
-                          "setting)" % (label, level, minimum))
+                          "setting), which the site keeps" % (label, level, minimum))
         return ("PARANOIA", 'SecAction "id:%d,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=%d"'
                 % (own, level)), None
     m = re.fullmatch(r"SecRuleRemoveById((?: [0-9]{6}){1,20})", v)
@@ -789,15 +788,17 @@ def waf_modsec(name, label, value, minimum):
 
 
 def waf_settings(name, cfg):
-    """(settings, problems, notes) from the site service's bunkerweb.* labels:
-    the BunkerWeb settings for this project's site, unprefixed."""
+    """(settings, notes) from the site service's bunkerweb.* labels: the
+    BunkerWeb settings for this project's site, unprefixed, and a note for
+    every label ignored. A label this host does not take is never an error:
+    the same Compose file may run elsewhere, behind another WAF that does."""
     p = project(name)
     if not p.get("waf_server_names") or not cfg:
-        return {}, [], []
+        return {}, []
     port = str(p.get("waf_upstream_port") or "")
     locked = set(p.get("waf_locked") or [])
     minimum = int(p.get("waf_paranoia_min") or 1)
-    settings, problems, notes = {}, [], []
+    settings, notes, superuser_only = {}, [], []
     for svc, scfg in sorted(cfg.get("services", {}).items()):
         labels = {k[10:]: str(v) for k, v in (scfg.get("labels") or {}).items() if k.startswith("bunkerweb.")}
         if not labels:
@@ -810,30 +811,34 @@ def waf_settings(name, cfg):
             continue
         for key, value in sorted(labels.items()):
             if "\n" in value or "\r" in value:
-                problems.append("bunkerweb.%s: a label value must be one line" % key)
+                notes.append("bunkerweb.%s ignored: its value is more than one line" % key)
             elif key in locked:
                 notes.append("bunkerweb.%s ignored: the superuser set it for this site" % key)
             elif key.startswith("CUSTOM_CONF_MODSEC_") and re.fullmatch(r"CUSTOM_CONF_MODSEC_[A-Za-z0-9_-]{1,40}", key):
                 got, problem = waf_modsec(name, key, value, minimum)
+                out = None if problem else ("CUSTOM_CONF_MODSEC_CRS_PARANOIA" if got[0] == "PARANOIA" else got[0])
                 if problem:
-                    problems.append("bunkerweb." + problem)
-                elif got:
-                    out = "CUSTOM_CONF_MODSEC_CRS_PARANOIA" if got[0] == "PARANOIA" else got[0]
-                    if out in locked:
-                        notes.append("bunkerweb.%s ignored: the superuser set it for this site" % key)
-                    else:
-                        settings[out] = got[1]
+                    notes.append("bunkerweb.%s; ignored" % problem)
+                elif out in locked:
+                    notes.append("bunkerweb.%s ignored: the superuser set it for this site" % key)
+                else:
+                    settings[out] = got[1]
+            elif any(re.fullmatch(n, key) for n in WAF_SUPERUSER_ONLY):
+                superuser_only.append("bunkerweb." + key)
             else:
                 rule = next((r for r in WAF_SETTINGS if re.fullmatch(r[0], key)), None)
                 if rule is None:
-                    why = next((w for n, w in WAF_REFUSED if re.fullmatch(n, key)),
-                               "not a setting projects may set (see roles/projects/README.md)")
-                    problems.append("bunkerweb.%s: %s" % (key, why))
+                    notes.append("bunkerweb.%s ignored: not a setting projects set on this host "
+                                 "(see roles/projects/README.md)" % key)
                 elif not re.fullmatch(rule[1], value) or (rule[2] and not rule[2](value)):
-                    problems.append("bunkerweb.%s: %r is not an accepted value" % (key, value))
+                    notes.append("bunkerweb.%s ignored: %r is not a value this host accepts" % (key, value))
                 else:
                     settings[key] = value
-    return settings, problems, notes
+    if superuser_only:
+        notes.insert(0, "%s ignored: on this host only the superuser sets a site's routing and host names, "
+                        "certificates, whitelists and ModSecurity itself (the inventory's waf: section)"
+                     % ", ".join(superuser_only))
+    return settings, notes
 
 
 def waf_site_file(name):
@@ -841,11 +846,13 @@ def waf_site_file(name):
 
 
 def waf_summary(name):
+    """(settings, notes) as last applied."""
     try:
         with open(os.path.join(WAF_SUMMARY_DIR, name + ".json"), encoding="utf-8") as f:
-            return json.load(f).get("settings", {})
+            data = json.load(f)
+        return data.get("settings", {}), data.get("ignored", [])
     except (OSError, ValueError):
-        return {}
+        return {}, []
 
 
 def waf_running():
@@ -870,7 +877,7 @@ def waf_serves(name, timeout):
         time.sleep(3)
 
 
-def waf_write(name, settings):
+def waf_write(name, settings, notes):
     """Write the project's site file and summary; the previous site file's
     text (None if there was none) is returned for a rollback."""
     path = waf_site_file(name)
@@ -895,7 +902,7 @@ def waf_write(name, settings):
         os.replace(tmp, path)
     elif not settings and before is not None:
         os.unlink(path)
-    waf_write_summary(name, settings)
+    waf_write_summary(name, settings, notes)
     return before, (text if settings else None)
 
 
@@ -917,14 +924,17 @@ def waf_apply(name, cfg):
     the site's protection."""
     if not project(name).get("waf_server_names") or name == WAF_PROJECT:
         return True
-    settings, problems, notes = waf_settings(name, cfg)
-    if problems:
-        raise Failure("WAF labels refused: %s" % "; ".join(problems))
+    settings, notes = waf_settings(name, cfg)
     for n in notes:
         log("    %s" % n)
-    old = waf_summary(name)
-    before, after = waf_write(name, settings)
+    old, old_notes = waf_summary(name)
+    before, after = waf_write(name, settings, notes)
     if before == after:
+        if notes != old_notes:
+            alert(name, "WAF labels ignored: %s on %s" % (name, S["hostname"]),
+                  "Project %s has labels this host's WAF does not take (they may be meant for another\n"
+                  "host's WAF); its site's settings did not change:\n\n%s\n\nServer: %s\n"
+                  % (name, "\n".join("  " + n for n in notes), S["hostname"]), "notice")
         return True
     changes = ["  %s: %s -> %s" % (k, old.get(k, "(default)"), settings.get(k, "(default)"))
                for k in sorted(set(old) | set(settings)) if old.get(k) != settings.get(k)]
@@ -940,16 +950,17 @@ def waf_apply(name, cfg):
     if not ok:
         log("  WAF settings of %s rolled back: the WAF stopped serving the site" % name)
         waf_restore(name, before)
-        waf_write_summary(name, old)
+        waf_write_summary(name, old, old_notes)
         with contextlib.suppress(Failure, subprocess.SubprocessError, OSError, ValueError):
             apply_project(WAF_PROJECT)
         return False
     weaker = [k for k in settings if old.get(k) != settings[k] and waf_weakens(k, settings[k])]
     alert(name, "WAF settings changed: %s on %s" % (name, S["hostname"]),
-          "Project %s changed its site's WAF settings (its Compose labels):\n\n%s\n\n%s"
+          "Project %s changed its site's WAF settings (its Compose labels):\n\n%s\n\n%s%s"
           "Server: %s\nEvery request: sudo waf-log %s\n"
           % (name, "\n".join(changes),
              ("These lower the site's protection: %s\n\n" % ", ".join(weaker)) if weaker else "",
+             ("Ignored labels:\n%s\n\n" % "\n".join("  " + n for n in notes)) if notes else "",
              S["hostname"], name), "warning" if weaker else "notice")
     return True
 
@@ -961,12 +972,12 @@ def waf_weakens(key, value):
     return key in WAF_WEAKER and WAF_WEAKER[key](value)
 
 
-def waf_write_summary(name, settings):
+def waf_write_summary(name, settings, notes):
     os.makedirs(WAF_SUMMARY_DIR, exist_ok=True)
     os.chmod(WAF_SUMMARY_DIR, 0o755)  # this program's umask (027) would close it to project-help
     tmp = os.path.join(WAF_SUMMARY_DIR, name + ".json.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"settings": settings}, f, indent=2, sort_keys=True)
+        json.dump({"settings": settings, "ignored": notes}, f, indent=2, sort_keys=True)
     os.chmod(tmp, 0o644)  # project-help reads it, unprivileged; nothing in it is secret
     os.replace(tmp, os.path.join(WAF_SUMMARY_DIR, name + ".json"))
 

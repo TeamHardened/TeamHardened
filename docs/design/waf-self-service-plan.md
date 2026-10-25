@@ -1,6 +1,6 @@
 # Plan: project-admins manage their own sites' WAF settings
 
-**Status:** built (2026-10-24), phases 0–3: W1–W11 in section 6, as recommended except W1, W2, W9 and W10, which section 6 records as decided. Kubernetes (phase 4) is still to do. Findings are in section 9. Where it lives: [the projects README](../../roles/projects/README.md#waf-labels).
+**Status:** built (2026-10-24), phases 0–3: W1–W12 in section 6, as recommended except W1, W2, W9, W10 and W12, which section 6 records as decided. Kubernetes (phase 4) is still to do. Findings are in section 9. Where it lives: [the projects README](../../roles/projects/README.md#waf-labels).
 
 ## 1. Why
 
@@ -107,18 +107,18 @@ These are the labels of BunkerWeb's "autoconf" integration, which watches a cont
 
 ### 5.2 Checked by projectctl
 
-When a commit changes them, projectctl checks the labels with the rest of the Compose file (refused and held if one fails, with an alert naming it):
+When a commit changes them, projectctl checks the labels with the rest of the Compose file. A label it does not take is ignored, with a notice, and never refuses the commit (W12):
 
 - **Only the site's service:** labels on any other service are ignored, with a warning, so a sidecar cannot change the site.
 - **No WAF of the project's own** (W10): services running BunkerWeb's images (`bunkerity/bunkerweb`, `-scheduler`, `-autoconf`, `-ui`, `-api`, `-all-in-one`), as the examples in BunkerWeb's documentation include, are ignored without a warning: their images are not pulled, they never start (projectctl's override gives them a Compose profile nothing activates), their labels are not read, and the checks skip them (the autoconf service's engine socket mount among them). A dependency of another service on one of them is dropped. The same file still runs elsewhere with its own WAF.
-- **No routing:** `bunkerweb.SERVER_NAME`, `USE_REVERSE_PROXY`, `REVERSE_PROXY_HOST`, `REVERSE_PROXY_URL` and the rest of section 3's "never" rows refuse the commit. Host names and upstreams come from the inventory's `waf:` section only.
+- **No routing:** `bunkerweb.SERVER_NAME`, `USE_REVERSE_PROXY`, `REVERSE_PROXY_HOST`, `REVERSE_PROXY_URL` and the rest of section 3's "no" and "never" rows are ignored, with one notice naming them all: on this host only the superuser sets them, in the inventory's `waf:` section.
 - **Everything else** must be in the allowlist (section 3), with a value that matches its grammar. A setting the superuser gave the site in the inventory (`waf.settings`) wins over the label of the same name (W1).
 - **ModSecurity text** (W6) is accepted only as `CUSTOM_CONF_MODSEC_<name>` (after the CRS) or `CUSTOM_CONF_MODSEC_CRS_<name>` (before it), one directive per label, in these forms:
   - `SecRuleRemoveById <ids>` and `SecRuleUpdateTargetById <id> "!<FIELD>:<name>"`;
   - one `SecRule` on `REQUEST_FILENAME` or `REQUEST_URI` with `@beginsWith`, `@streq` or `@endsWith` and a plain path, whose actions are only `id` (1000000 and up), `phase:1` or `2`, `pass`, `nolog` and `ctl:ruleRemoveById`, `ctl:ruleRemoveTargetById` or `ctl:ruleRemoveByTag`;
   - one `SecAction` setting `tx.blocking_paranoia_level=1`–`4`, never below the site's minimum (W9).
 
-  Anything else (other operators or actions, `exec`, `chain`, a second directive, other `CUSTOM_CONF_*` types) refuses the commit. Fields are `ARGS`, `ARGS_NAMES`, `REQUEST_HEADERS` or `REQUEST_COOKIES`, with a plain name.
+  Anything else (other operators or actions, `exec`, `chain`, a second directive, other `CUSTOM_CONF_*` types) is ignored, with a note. Fields are `ARGS`, `ARGS_NAMES`, `REQUEST_HEADERS` or `REQUEST_COOKIES`, with a plain name.
 
 The allowlist and its grammars live in the projects role, version-controlled with the playbook; changing them is a reviewed commit, not a setting. The labels also end up on the running containers, harmlessly: nothing on the host reads them there.
 
@@ -156,6 +156,7 @@ Decided 2026-10-24:
 - **W8. Project-admins read the WAF's log for their own sites' host names** (`waf-log`), since nobody can write an exclusion without the rule ID.
 - **W9. The paranoia level can only be raised.** A label may set a site's level above the minimum: the site's `waf.paranoia_level` in the inventory if a superuser set one, else the host's `bunkerweb_paranoia_level` (advanced.yml, 1). A superuser can thus set a floor no commit lowers.
 - **W10. BunkerWeb's own services in a project's Compose files are ignored, without a warning** (5.2), so the same repository and Compose file can be deployed elsewhere, without this playbook, with its own WAF.
+- **W12. A label this host does not take is ignored, never refusing the commit** (decided later the same day): it may be meant for another WAF where the same Compose file runs. One notice names every superuser-only label (routing and host names, certificates, whitelists, ModSecurity itself); every other ignored label (a value out of bounds, ModSecurity text outside the grammar, a paranoia level below the minimum) gets a note of its own. The notices reach the update log, the alerts and `project-help`.
 - **W11. Several Compose files per project** (`compose_file: [docker-compose.yml, docker-compose.host.yml]`), merged by Compose as usual, labels included: the familiar way to add this host's upstream port (and the WAF labels) to a file shared with development or other hosts.
 
 ## 7. Risks and what is out of scope
