@@ -41,9 +41,21 @@
           kubernetes: {namespace: app, service: web, port: 80}
           waf:
             server_names: [web.k8s.molecule.test]
-      bunkerweb_auto_lets_encrypt: false
-      bunkerweb_use_antibot: false
-      bunkerweb_use_limit_req: false
+      # The defaults (advanced.yml), with no Let's Encrypt (the test names do
+      # not resolve publicly), and no antibot challenge or rate limit, so
+      # plain curl requests pass.
+      bunkerweb_settings:
+        AUTO_LETS_ENCRYPT: "no"
+        USE_MODSECURITY: "yes"
+        USE_MODSECURITY_CRS: "yes"
+        USE_BAD_BEHAVIOR: "yes"
+        BAD_BEHAVIOR_THRESHOLD: "10"
+        USE_ANTIBOT: "no"
+        USE_LIMIT_REQ: "no"
+        ALLOWED_METHODS: "GET|POST|HEAD"
+        MAX_CLIENT_SIZE: "10m"
+        USE_GZIP: "yes"
+        USE_CROWDSEC: "no"
       bunkerweb_database: mariadb
       bunkerweb_ui_enabled: true
       vault_bunkerweb_db_password: "molecule-db-password-1234"

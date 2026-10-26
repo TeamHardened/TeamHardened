@@ -78,12 +78,12 @@ scheduler:
     # The BunkerWeb pods the scheduler configures, by their stable names.
     - name: BUNKERWEB_INSTANCES
       value: "{% for i in range(bunkerweb_k8s_replicas | int) %}{{ bunkerweb_k8s_release }}-{{ i }}.{{ bunkerweb_k8s_release }}-internal.{{ fqdn }}{{ ' ' if not loop.last else '' }}{% endfor %}"
-{% if bunkerweb_auto_lets_encrypt | bool %}
+{% if bunkerweb_uses_lets_encrypt | bool %}
     - name: EMAIL_LETS_ENCRYPT
       valueFrom:
         secretKeyRef: {name: {{ secret }}, key: lets-encrypt-email}
 {% endif %}
-{% if bunkerweb_use_crowdsec | bool %}
+{% if bunkerweb_uses_crowdsec | bool %}
     - name: CROWDSEC_API_KEY
       valueFrom:
         secretKeyRef: {name: {{ secret }}, key: crowdsec-api-key}
@@ -121,13 +121,11 @@ scheduler:
 {%   endfor %}
 {% endfor %}
 
-    # --- WAF settings (vars/main.yml: bunkerweb_waf_global_settings) ----------
-{% for g in bunkerweb_waf_global_settings if g.when | default(true) | bool %}
-{%   if g.why is defined %}
-    # {{ g.why | wordwrap(72) | replace('\n', '\n    # ') }}
-{%   endif %}
-    - name: {{ g.name }}
-      value: {{ g.value | string | to_json }}
+    # --- WAF settings for every site (bunkerweb_settings, advanced.yml, where
+    # each is explained) -------------------------------------------------------
+{% for k, v in bunkerweb_global_settings | dictsort %}
+    - name: {{ k }}
+      value: {{ v | to_json }}
 {% endfor %}
 {% if bunkerweb_database == 'external' %}
   volumes:

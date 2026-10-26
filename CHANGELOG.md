@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-10-25
+
+- **The WAF's settings for every site are one map in BunkerWeb's own format.** `bunkerweb_settings` (advanced.yml) replaces `bunkerweb_auto_lets_encrypt`, `bunkerweb_use_modsecurity`, `bunkerweb_use_modsecurity_crs`, `bunkerweb_use_bad_behavior`, `bunkerweb_bad_behavior_threshold`, `bunkerweb_use_antibot`, `bunkerweb_use_limit_req`, `bunkerweb_limit_req_rate`, `bunkerweb_allowed_methods`, `bunkerweb_max_client_size`, `bunkerweb_use_gzip`, `bunkerweb_blacklist_countries` and `bunkerweb_use_crowdsec`, with the same defaults written as BunkerWeb writes them (`USE_ANTIBOT: "javascript"`, `ALLOWED_METHODS: "GET|POST|HEAD"`). Any BunkerWeb setting can now be set for every site, copied from its documentation. The settings the playbook sets itself and secrets are refused there.
+
 ## 2026-10-24
 
 - **A project tunes its own site's WAF with BunkerWeb's labels.** On Compose hosts, the `bunkerweb.<SETTING>` labels of BunkerWeb's documentation, on the service that publishes the site's upstream, now reach the WAF with each commit: checked, applied by the updater, rolled back and held if the WAF stops serving the site, with an alert for every change (a warning when it lowers the site's protection). Only an allowlist is accepted: bots, bans and rate limits, body size, methods, timeouts, headers and CORS, countries, `DetectionOnly`, rule removals (`CUSTOM_CONF_MODSEC_<name>`, in a strict form) and a higher paranoia level. Every other label is ignored, never refusing the commit (the same Compose file may run behind another WAF elsewhere), with a notice: the site's names, upstream, certificates, whitelists and ModSecurity itself are the superuser's settings here. The inventory's `waf.settings` win over labels. Details: [roles/projects/README.md](roles/projects/README.md#waf-labels).

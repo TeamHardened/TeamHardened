@@ -145,13 +145,19 @@ if [ -n "${WAF[*]}" ]; then
         [ "$ign" = none ] || printf '  %-24s %signored labels: %s%s\n' "" "$D" "$ign" "$N"
     done
     printf '  %sEvery request to these sites passes BunkerWeb first: ModSecurity with the\n' "$D"
-    printf '  OWASP Core Rule Set (paranoia level 1) looks for SQL injection, XSS and\n'
+{#   The host's bunkerweb_settings (advanced.yml), or BunkerWeb's own
+     default for a setting left out; YAML's true/false is yes/no. #}
+{%   set g = bunkerweb_settings | default({}) %}
+{%   set yn = {True: 'yes', False: 'no'} %}
+{%   set antibot = yn.get(g.USE_ANTIBOT, g.USE_ANTIBOT) if g.USE_ANTIBOT is defined else 'no' %}
+{%   set limit = yn.get(g.USE_LIMIT_REQ, g.USE_LIMIT_REQ) if g.USE_LIMIT_REQ is defined else 'yes' %}
+    printf '  OWASP Core Rule Set (paranoia level %s) looks for SQL injection, XSS and\n' {{ bunkerweb_paranoia_level | default(1) }}
     printf '  the rest of the OWASP Top 10; clients causing many errors are banned for\n'
     printf '  a while; on this host, for every site unless its own settings differ:\n'
     printf '  bot challenge %s, rate limit %s, methods %s, bodies up to %s.\n' \
-        {{ (bunkerweb_use_antibot | default(true) | bool) | ternary('JavaScript', 'off') | quote }} \
-        {{ (bunkerweb_use_limit_req | default(true) | bool) | ternary(bunkerweb_limit_req_rate | default('2r/s'), 'off') | quote }} \
-        {{ bunkerweb_allowed_methods | default('GET POST HEAD') | quote }} {{ bunkerweb_max_client_size | default('10m') | quote }}
+        {{ ('off' if antibot == 'no' else antibot) | quote }} \
+        {{ ((g.LIMIT_REQ_RATE | default('2r/s')) if limit == 'yes' else 'off') | quote }} \
+        {{ (g.ALLOWED_METHODS | default('GET|POST|HEAD|QUERY') | string | replace('|', ' ')) | quote }} {{ g.MAX_CLIENT_SIZE | default('10m') | string | quote }}
     printf '  Hardened here: it runs as its own unprivileged account; its sites come\n'
     printf '  only from the playbook settings (no container can claim a host name);\n'
     printf '  your service listens on 127.0.0.1, where only the WAF may reach it;\n'

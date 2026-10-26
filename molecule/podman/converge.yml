@@ -63,9 +63,23 @@
       # publicly, so Let's Encrypt cannot issue; no JavaScript challenge,
       # so plain curl requests reach the project.
       bunkerweb_enabled: true
-      bunkerweb_auto_lets_encrypt: false
-      bunkerweb_use_antibot: false
-      bunkerweb_use_limit_req: false
+      # The defaults (advanced.yml), with no Let's Encrypt (the test names do
+      # not resolve publicly), and no antibot challenge or rate limit, so
+      # plain curl requests pass. No bad-behaviour bans either: the tests
+      # send many attack probes from the hosts themselves, which would get
+      # them banned from the sites at a moment that depends on timing.
+      bunkerweb_settings:
+        AUTO_LETS_ENCRYPT: "no"
+        USE_MODSECURITY: "yes"
+        USE_MODSECURITY_CRS: "yes"
+        USE_BAD_BEHAVIOR: "no"
+        BAD_BEHAVIOR_THRESHOLD: "10"
+        USE_ANTIBOT: "no"
+        USE_LIMIT_REQ: "no"
+        ALLOWED_METHODS: "GET|POST|HEAD"
+        MAX_CLIENT_SIZE: "10m"
+        USE_GZIP: "yes"
+        USE_CROWDSEC: "no"
       # Rocky: the managed MariaDB and the admin UI. Debian: the external
       # database Rocky serves (extdb project, TLS required).
       bunkerweb_database: "{{ 'mariadb' if inventory_hostname == 'podman-rockylinux10' else 'external' }}"

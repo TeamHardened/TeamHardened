@@ -201,7 +201,7 @@
           - "'xss: 403' in inbound.stdout"                  # ModSecurity CRS
           - "'sqli-search: 404' in inbound.stdout"          # rule 942100 excluded under /search (the app has no such page)
           - "'sqli-other: 403' in inbound.stdout"           # ... and nowhere else
-          - "'query-method: 405' in inbound.stdout"         # bunkerweb_allowed_methods applied
+          - "'query-method: 405' in inbound.stdout"         # bunkerweb_settings ALLOWED_METHODS applied
           - "'unknown-host: 200' not in inbound.stdout"     # DISABLE_DEFAULT_SERVER
           - "'direct-8080: 000' in inbound.stdout"          # only redirected traffic
           - "'upstream-20001-remote: 000' in inbound.stdout"

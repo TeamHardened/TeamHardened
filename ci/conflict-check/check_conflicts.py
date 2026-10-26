@@ -287,17 +287,18 @@ RULES = [
         "check": lambda v: (
             v.get("cloudflared_enabled")
             and v.get("bunkerweb_enabled")
-            and v.get("bunkerweb_auto_lets_encrypt", True)
+            and str((v.get("bunkerweb_settings") or {}).get("AUTO_LETS_ENCRYPT", "yes")).lower()
+            in ("yes", "true")
         ),
         "message": (
-            "cloudflared_enabled + bunkerweb_auto_lets_encrypt: true — "
+            "cloudflared_enabled + bunkerweb_settings AUTO_LETS_ENCRYPT: yes — "
             "Let's Encrypt HTTP-01 challenges may fail"
         ),
         "remediation": (
             "When cloudflared is the only entry point and port 80 is not publicly "
             "reachable, Let's Encrypt HTTP-01 challenges will fail. Options:\n"
             "  1. Keep ports 80/443 publicly open (BunkerWeb firewall task does this by default)\n"
-            "  2. Set bunkerweb_auto_lets_encrypt: false in advanced.yml and manage\n"
+            "  2. Set AUTO_LETS_ENCRYPT: \"no\" in bunkerweb_settings (advanced.yml) and manage\n"
             "     TLS at the Cloudflare edge instead (set SSL/TLS mode to Full in\n"
             "     the Cloudflare dashboard)."
         ),

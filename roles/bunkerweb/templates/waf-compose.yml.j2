@@ -124,12 +124,10 @@ services:
 {% endfor %}
 
 {# §doc bw.compose-settings — Global WAF settings #}
-      # --- WAF settings (vars/main.yml: bunkerweb_waf_global_settings) ---------
-{% for g in bunkerweb_waf_global_settings if g.when | default(true) | bool %}
-{%   if g.why is defined %}
-      # {{ g.why | wordwrap(72) | replace('\n', '\n      # ') }}
-{%   endif %}
-      {{ g.name }}: {{ g.value | string | to_json }}
+      # --- WAF settings for every site (bunkerweb_settings, advanced.yml, where
+      # each is explained) ------------------------------------------------------
+{% for k, v in bunkerweb_global_settings | dictsort %}
+      {{ k }}: {{ v | to_json }}
 {% endfor %}
 {% if cloudflared_enabled | default(false) | bool %}
 

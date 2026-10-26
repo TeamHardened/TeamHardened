@@ -1121,17 +1121,57 @@ gui_rdp_channel_audio: false # Play server audio through local speakers
 # BunkerWeb's version is pinned (with image digests) in
 # roles/bunkerweb/vars/main.yml and changes with a reviewed commit.
 
-# Automatically obtain and renew Let's Encrypt certificates for every
-# projects[].waf.server_names entry. Public port 80 must reach the
-# host (the firewall redirects it to the WAF).
-bunkerweb_auto_lets_encrypt: true
-
-# ModSecurity WAF engine + OWASP Core Rule Set (SQLi, XSS, OWASP Top 10).
-# Disable CRS only if your application generates too many false positives —
-# prefer excluding the one rule that misfires (roles/bunkerweb/README.md,
-# "Sites").
-bunkerweb_use_modsecurity: true
-bunkerweb_use_modsecurity_crs: true
+# The WAF's settings for every site, in BunkerWeb's own names and values:
+# any setting of BunkerWeb's settings reference
+# (https://docs.bunkerweb.io/latest/features/) can be added, written as its
+# documentation writes it. A site's waf.settings (features.yml) override
+# these for that site; a project's own Compose labels tune what is left
+# (roles/projects/README.md, "WAF settings from the project's labels").
+#
+# Values are strings: quote "yes" and "no" (YAML reads them unquoted as
+# true and false, which are written as yes and no anyway). A setting left
+# out takes BunkerWeb's own default. Not here: what ties sites to their
+# projects and the WAF together (MULTISITE, SERVER_NAME, REVERSE_PROXY_*,
+# API_*, DATABASE_URI ...), set by the playbook, and secrets (the Let's
+# Encrypt address, the CrowdSec key), which come from vault/secrets.yml.
+# Naming one of them here stops the run, saying which.
+bunkerweb_settings:
+  # Certificates from Let's Encrypt (ACME HTTP-01) for every
+  # projects[].waf.server_names entry: public port 80 must reach the host
+  # (the firewall redirects it to the WAF). Needs vault_bunkerweb_le_email.
+  AUTO_LETS_ENCRYPT: "yes"
+  # ModSecurity and the OWASP Core Rule Set: SQL injection, XSS, command
+  # injection, path traversal and the rest of the OWASP Top 10. Rather than
+  # turning either off, exclude the one rule that misfires
+  # (roles/bunkerweb/README.md, "Sites"). The paranoia level is
+  # bunkerweb_paranoia_level, below.
+  USE_MODSECURITY: "yes"
+  USE_MODSECURITY_CRS: "yes"
+  # Bans a client for a while once it causes BAD_BEHAVIOR_THRESHOLD errors
+  # (4xx and 5xx answers) within a minute: scanners, brute-force tools.
+  USE_BAD_BEHAVIOR: "yes"
+  BAD_BEHAVIOR_THRESHOLD: "10"
+  # A JavaScript challenge for bot-like clients. Non-browser clients (APIs,
+  # webhooks, monitoring probes) cannot pass it: set USE_ANTIBOT: "no" for
+  # their site (its waf.settings, or the project's label).
+  USE_ANTIBOT: "javascript"
+  # A request rate limit per client. Raise LIMIT_REQ_RATE for busy APIs.
+  USE_LIMIT_REQ: "yes"
+  LIMIT_REQ_RATE: "2r/s"
+  # Every other HTTP method gets 405, so rarely used verbs (TRACE, PUT,
+  # DELETE, PROPFIND) never reach an application; add one only if an API
+  # needs it. Separated by "|": BunkerWeb ignores the setting otherwise (its
+  # own default also allows QUERY).
+  ALLOWED_METHODS: "GET|POST|HEAD"
+  # The request body size cap: raise it for uploads, lower it for JSON APIs.
+  MAX_CLIENT_SIZE: "10m"
+  USE_GZIP: "yes"
+  # Whole countries blocked (ISO 3166-1 alpha-2 codes, separated by spaces).
+  # Careful: CDN edges and corporate VPNs can appear to come from one.
+  # BLACKLIST_COUNTRY: "CN RU"
+  # CrowdSec's community threat feed: needs a free CrowdSec account
+  # (https://app.crowdsec.net/) and vault_bunkerweb_crowdsec_api_key.
+  USE_CROWDSEC: "no"
 
 # The Core Rule Set's paranoia level for every site: 1 (broad coverage, few
 # false positives) to 4 (the strictest, many false positives to exclude).
@@ -1139,39 +1179,6 @@ bunkerweb_use_modsecurity_crs: true
 # a project's own Compose labels may raise its site's level, never lower it
 # (roles/projects/README.md, "WAF settings from the project's labels").
 bunkerweb_paranoia_level: 1
-
-# Per-IP bad behaviour auto-ban. Tracks 4xx/5xx error rates and scan patterns.
-bunkerweb_use_bad_behavior: true
-bunkerweb_bad_behavior_threshold: 10
-
-# JavaScript challenge for bot user-agents. Disable for pure API services
-# (non-browser clients cannot complete JS challenges).
-bunkerweb_use_antibot: true
-
-# Per-IP rate limiting.
-bunkerweb_use_limit_req: true
-bunkerweb_limit_req_rate: "2r/s" # Raise for high-traffic APIs
-
-# HTTP verb allowlist, separated by spaces. Every other method gets 405, so
-# rarely used verbs (TRACE, PUT, DELETE, PROPFIND) cannot reach the
-# application. Add verbs only if your API genuinely requires them.
-bunkerweb_allowed_methods: "GET POST HEAD"
-
-# Request body size cap. Increase for file upload services; decrease for
-# JSON-only APIs.
-bunkerweb_max_client_size: "10m"
-
-bunkerweb_use_gzip: true
-
-# Country blocklist (ISO 3166-1 alpha-2 codes). Use with caution — CDN edges
-# and corporate proxies may appear to come from blocked countries.
-bunkerweb_blacklist_countries: []
-# - "CN"
-# - "RU"
-
-# CrowdSec community threat feed integration. Requires a free CrowdSec account
-# and API key in vault/secrets.yml . Register at: https://app.crowdsec.net/
-bunkerweb_use_crowdsec: false
 
 # §doc bw.database-settings — The database choice
 # Learn: roles/bunkerweb/README.md#the-database

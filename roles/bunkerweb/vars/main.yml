@@ -82,56 +82,18 @@ bunkerweb_k8s_dir: /opt/bunkerweb-k8s
 
 # --- WAF settings shared by every runtime ----------------------------------------
 #
-# Global BunkerWeb settings from the bunkerweb_* variables, written to the
-# scheduler by the Compose template (Docker, Podman) and the Helm values
-# (Kubernetes). `why` becomes the comment above each one.
-# §doc bw.global-settings — Global WAF settings from the bunkerweb_* variables
-bunkerweb_waf_global_settings:
-  - name: AUTO_LETS_ENCRYPT
-    value: "{{ bunkerweb_auto_lets_encrypt | ternary('yes', 'no') }}"
-    why: "Certificates via ACME HTTP-01: public port 80 must reach the WAF."
-  - name: USE_MODSECURITY
-    value: "{{ bunkerweb_use_modsecurity | ternary('yes', 'no') }}"
-    why: >-
-      ModSecurity + OWASP Core Rule Set: inspects every request for SQL
-      injection, XSS, command injection, path traversal and the rest of the
-      OWASP Top 10.
-  - name: USE_MODSECURITY_CRS
-    value: "{{ bunkerweb_use_modsecurity_crs | ternary('yes', 'no') }}"
-  - name: USE_BAD_BEHAVIOR
-    value: "{{ bunkerweb_use_bad_behavior | ternary('yes', 'no') }}"
-    why: >-
-      Temporarily bans IPs that produce too many errors (scanners,
-      brute-force tools).
-  - name: BAD_BEHAVIOR_THRESHOLD
-    value: "{{ bunkerweb_bad_behavior_threshold }}"
-  - name: USE_ANTIBOT
-    value: "{{ bunkerweb_use_antibot | ternary('javascript', 'no') }}"
-    why: >-
-      JavaScript challenge for bot-like clients (disable per site with
-      settings: {USE_ANTIBOT: "no"} for APIs).
-  - name: USE_LIMIT_REQ
-    value: "{{ bunkerweb_use_limit_req | ternary('yes', 'no') }}"
-    why: "Per-client request rate limit."
-  - name: LIMIT_REQ_RATE
-    value: "{{ bunkerweb_limit_req_rate }}"
-  - name: ALLOWED_METHODS
-    value: "{{ bunkerweb_allowed_methods | split | join('|') }}"
-    why: >-
-      Every other HTTP method gets 405. BunkerWeb wants the methods
-      separated by "|" and ignores the setting otherwise (its own default
-      also allows QUERY).
-  - name: MAX_CLIENT_SIZE
-    value: "{{ bunkerweb_max_client_size }}"
-  - name: USE_GZIP
-    value: "{{ bunkerweb_use_gzip | ternary('yes', 'no') }}"
-  - name: BLACKLIST_COUNTRY
-    value: "{{ bunkerweb_blacklist_countries | join(' ') }}"
-    why: >-
-      Block whole countries (ISO 3166-1 alpha-2). CDN edges and corporate
-      VPNs can appear to come from a blocked country.
-    when: "{{ bunkerweb_blacklist_countries | length > 0 }}"
-  - name: USE_CROWDSEC
-    value: "yes"
-    why: "CrowdSec community threat feed (its API key is a secret)."
-    when: "{{ bunkerweb_use_crowdsec | bool }}"
+# bunkerweb_settings (advanced.yml), as the scheduler gets them, by the
+# Compose template (Docker, Podman) and the Helm values (Kubernetes): every
+# value a string, YAML's true and false (an unquoted yes or no) as yes and
+# no. Why each default is what it is: the comments in advanced.yml.
+# §doc bw.global-settings — Global WAF settings, from bunkerweb_settings
+bunkerweb_global_settings: >-
+  {%- set out = {} -%}
+  {%- for k, v in (bunkerweb_settings | default({})).items() -%}
+    {%- set _ = out.update({k: ('yes' if v is sameas true else 'no' if v is sameas false else v | string)}) -%}
+  {%- endfor -%}
+  {{ out }}
+
+# The two settings that need a secret from the vault.
+bunkerweb_uses_lets_encrypt: "{{ bunkerweb_global_settings.AUTO_LETS_ENCRYPT | default('no') == 'yes' }}"
+bunkerweb_uses_crowdsec: "{{ bunkerweb_global_settings.USE_CROWDSEC | default('no') == 'yes' }}"
