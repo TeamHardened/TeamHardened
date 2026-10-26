@@ -107,13 +107,24 @@ for name in sys.argv[1:]:
     names = (p.get(name) or {}).get("waf_server_names") or []
     if names:
         print(name, " ".join(names))' "${MINE[@]}" 2>/dev/null)
-# Each site's own settings from its projects entry (waf.settings), and its
-# paranoia level minimum (waf.paranoia_level, else bunkerweb_paranoia_level).
+{# The paranoia level a settings map sets: its CUSTOM_CONF_MODSEC_CRS_*
+    directive (the bunkerweb role's filter_plugins/waf_paranoia.py reads
+    it the same way, and checks it). #}
+{% macro paranoia(settings) -%}
+{%-   set found = (settings | default({})) | dict2items | selectattr('key', 'match', '^CUSTOM_CONF_MODSEC_CRS_')
+                  | map(attribute='value') | map('string') | select('search', 'blocking_paranoia_level=[1-4]') | list -%}
+{{-   found | first | regex_search('blocking_paranoia_level=([1-4])', '\\1') | first if found else '' -}}
+{%- endmacro %}
+{% set host_paranoia = paranoia(bunkerweb_settings) or '1' %}
+# Each site's own settings from its projects entry (waf.settings), with its
+# paranoia level minimum (its directive there, else the host's).
 site_settings() {
     case "$1" in
 {% for p in projects | default([]) if p.waf is defined %}
-        {{ p.name | quote }}) echo {{ (((p.waf.settings | default({}) | dictsort | map('join', '=') | list)
-                                       + ['paranoia level at least ' ~ (p.waf.paranoia_level | default(bunkerweb_paranoia_level | default(1)))])
+{%   set plain_settings = p.waf.settings | default({}) | dict2items
+                          | rejectattr('value', 'search', 'blocking_paranoia_level') | items2dict %}
+        {{ p.name | quote }}) echo {{ (((plain_settings | dictsort | map('join', '=') | list)
+                                       + ['paranoia level at least ' ~ (paranoia(p.waf.settings) or host_paranoia)])
                                       | join(' ')) | quote }} ;;
 {% endfor %}
         *) echo "none" ;;
@@ -151,7 +162,7 @@ if [ -n "${WAF[*]}" ]; then
 {%   set yn = {True: 'yes', False: 'no'} %}
 {%   set antibot = yn.get(g.USE_ANTIBOT, g.USE_ANTIBOT) if g.USE_ANTIBOT is defined else 'no' %}
 {%   set limit = yn.get(g.USE_LIMIT_REQ, g.USE_LIMIT_REQ) if g.USE_LIMIT_REQ is defined else 'yes' %}
-    printf '  OWASP Core Rule Set (paranoia level %s) looks for SQL injection, XSS and\n' {{ bunkerweb_paranoia_level | default(1) }}
+    printf '  OWASP Core Rule Set (paranoia level %s) looks for SQL injection, XSS and\n' {{ host_paranoia }}
     printf '  the rest of the OWASP Top 10; clients causing many errors are banned for\n'
     printf '  a while; on this host, for every site unless its own settings differ:\n'
     printf '  bot challenge %s, rate limit %s, methods %s, bodies up to %s.\n' \

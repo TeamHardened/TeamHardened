@@ -13,7 +13,7 @@ This plan lets a project-admin tune their own sites in their own Compose file, w
 | Step | Where | What happens |
 |---|---|---|
 | A site is declared | `projects[].waf` in `group_vars` ([features.yml](../../group_vars/all/features.yml)) | `server_names`, `upstream_port` and an optional `settings` map of BunkerWeb setting names to values |
-| It is checked | [the site checks](../../roles/bunkerweb/tasks/sites.yml#L38 "§doc bw.site-checks") | host names well-formed and unique, upstream ports unique and unprivileged, setting names `A-Z0-9_`, values on one line |
+| It is checked | [the site checks](../../roles/bunkerweb/tasks/sites.yml#L42 "§doc bw.site-checks") | host names well-formed and unique, upstream ports unique and unprivileged, setting names `A-Z0-9_`, values on one line |
 | It becomes BunkerWeb settings | the WAF's [Compose file](../../roles/bunkerweb/templates/waf-compose.yml.j2#L97 "§doc bw.compose-sites") (Compose hosts), the Helm values (Kubernetes) | multisite: `<first host name>_SERVER_NAME`, `_REVERSE_PROXY_HOST`, and each `settings` entry as `<first host name>_<NAME>`, in the scheduler's environment |
 | Every site shares the global settings | [the global settings](../../roles/bunkerweb/vars/main.yml#L89 "§doc bw.global-settings"), from `bunkerweb_settings` in advanced.yml (BunkerWeb's own names and values) | ModSecurity with the OWASP Core Rule Set at paranoia level 1, bad-behaviour bans, the JavaScript antibot challenge, `2r/s` rate limit, `GET POST HEAD`, 10 MB bodies, country blocks, CrowdSec |
 | It is applied | the playbook (projects role, "Apply changed WAF settings") | `compose up` recreates the scheduler with its new environment; the scheduler regenerates the NGINX configuration and pushes it to BunkerWeb |
@@ -59,7 +59,7 @@ Each of these turns "admin of one project" into "admin of every site behind the 
 
 ### 5.1 Labels in the project's Compose file
 
-Every project behind the WAF (W2) can carry BunkerWeb's documented labels on the service its site points to, the one that publishes `waf.upstream_port` on 127.0.0.1. The settings a superuser gives the site in the inventory (`waf.settings`, `waf.paranoia_level`) override the labels (W1):
+Every project behind the WAF (W2) can carry BunkerWeb's documented labels on the service its site points to, the one that publishes `waf.upstream_port` on 127.0.0.1. The settings a superuser gives the site in the inventory (`waf.settings`, a paranoia directive among them) override the labels (W1):
 
 ```yaml
 # docker-compose.yml: the same file runs elsewhere, BunkerWeb's own
@@ -154,7 +154,7 @@ Decided 2026-10-24:
 - **W6. Exclusions: BunkerWeb's documented `CUSTOM_CONF_MODSEC` labels, within the grammar of 5.2,** which allows nothing but removing rules, targets or tags, an application profile and the paranoia level. Any other ModSecurity text could do anything ModSecurity can, for every site (section 4).
 - **W7. Compose hosts first,** Kubernetes later (no per-project updater there yet; BunkerWeb's Ingress annotations are the analogue).
 - **W8. Project-admins read the WAF's log for their own sites' host names** (`waf-log`), since nobody can write an exclusion without the rule ID.
-- **W9. The paranoia level can only be raised.** A label may set a site's level above the minimum: the site's `waf.paranoia_level` in the inventory if a superuser set one, else the host's `bunkerweb_paranoia_level` (advanced.yml, 1). A superuser can thus set a floor no commit lowers.
+- **W9. The paranoia level can only be raised.** A label may set a site's level above the minimum: the level of the paranoia directive in the site's `waf.settings` if a superuser set one, else the one in `bunkerweb_settings` (advanced.yml, 1). (First built as two variables of the playbook's own, `bunkerweb_paranoia_level` and `waf.paranoia_level`; replaced the next day by BunkerWeb's and the Core Rule Set's own directive, `CUSTOM_CONF_MODSEC_CRS_PARANOIA`, which the role reads the level from.) A superuser can thus set a floor no commit lowers.
 - **W10. BunkerWeb's own services in a project's Compose files are ignored, without a warning** (5.2), so the same repository and Compose file can be deployed elsewhere, without this playbook, with its own WAF.
 - **W12. A label this host does not take is ignored, never refusing the commit** (decided later the same day): it may be meant for another WAF where the same Compose file runs. One notice names every superuser-only label (routing and host names, certificates, whitelists, ModSecurity itself); every other ignored label (a value out of bounds, ModSecurity text outside the grammar, a paranoia level below the minimum) gets a note of its own. The notices reach the update log, the alerts and `project-help`.
 - **W11. Several Compose files per project** (`compose_file: [docker-compose.yml, docker-compose.host.yml]`), merged by Compose as usual, labels included: the familiar way to add this host's upstream port (and the WAF labels) to a file shared with development or other hosts.
@@ -170,7 +170,7 @@ Decided 2026-10-24:
 
 0. **Spike** on the test hosts: a per-site `CUSTOM_CONF_MODSEC` from the scheduler's environment removes one rule for one site only; an environment-file change recreates the scheduler and BunkerWeb serves every site throughout; the log lines carry the host name, rule ID and message `waf-log` needs; what an invalid value does.
 1. **Seeing and asking:** `sudo waf-log <project>`, and the WAF section in `project-help` (asking a superuser to change the inventory). Useful on its own, whatever W1 decides.
-2. **Labels:** several Compose files per project (W11); BunkerWeb's own services ignored (W10); the paranoia minimum (`bunkerweb_paranoia_level`, `waf.paranoia_level`, W9); the allowlist and grammars, the label checks, the per-project environment file, inventory precedence, apply and rollback, holds; tested in the podman and projects_docker scenarios (an exclusion label that unblocks one path and not another, a refused label, an ignored BunkerWeb service, a paranoia level below the minimum refused, an inventory setting winning over a label, a rollback).
+2. **Labels:** several Compose files per project (W11); BunkerWeb's own services ignored (W10); the paranoia minimum (W9); the allowlist and grammars, the label checks, the per-project environment file, inventory precedence, apply and rollback, holds; tested in the podman and projects_docker scenarios (an exclusion label that unblocks one path and not another, a refused label, an ignored BunkerWeb service, a paranoia level below the minimum refused, an inventory setting winning over a label, a rollback).
 3. **Visibility:** the change alerts, `project-help` showing each site's settings and their source, the READMEs and the CHANGELOG.
 4. **Kubernetes**, if W7 (b) or later.
 

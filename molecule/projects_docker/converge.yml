@@ -76,6 +76,7 @@
         AUTO_LETS_ENCRYPT: "no"
         USE_MODSECURITY: "yes"
         USE_MODSECURITY_CRS: "yes"
+        CUSTOM_CONF_MODSEC_CRS_PARANOIA: 'SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=1"'
         USE_BAD_BEHAVIOR: "no"
         BAD_BEHAVIOR_THRESHOLD: "10"
         USE_ANTIBOT: "no"

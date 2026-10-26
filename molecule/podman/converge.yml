@@ -72,6 +72,7 @@
         AUTO_LETS_ENCRYPT: "no"
         USE_MODSECURITY: "yes"
         USE_MODSECURITY_CRS: "yes"
+        CUSTOM_CONF_MODSEC_CRS_PARANOIA: 'SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=1"'
         USE_BAD_BEHAVIOR: "no"
         BAD_BEHAVIOR_THRESHOLD: "10"
         USE_ANTIBOT: "no"
@@ -140,8 +141,9 @@
       branch: main
       update_enabled: true
     # A second site behind the WAF whose Compose file never mentions
-    # BunkerWeb: only the inventory's setting below and the host's defaults
-    # apply to it, and webtest's labels never reach it.
+    # BunkerWeb: only the inventory's settings below and the host's defaults
+    # apply to it, and webtest's labels never reach it. Its paranoia level,
+    # 2, is its minimum (the host's is 1).
     _plain:
       name: plain
       repo: "file:///srv/plain"
@@ -152,6 +154,7 @@
         upstream_port: 20002
         settings:
           MAX_CLIENT_SIZE: "2k"
+          CUSTOM_CONF_MODSEC_CRS_PARANOIA: 'SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=2"'
 
   # What playbook.yml's pre_tasks derive for cross-host firewall rules
   # (projects[].peer_ports): each host's address for its peers.

@@ -151,12 +151,13 @@ projects: []
 #     upstream_port: 20001             # Compose: publish it as "127.0.0.1:20001:<port>"
 #                                      # (loopback only). Kubernetes: the WAF reaches the
 #                                      # kubernetes: Service instead.
-#     settings: {}                     # extra BunkerWeb settings for this site; they win
-#                                      # over the project's own bunkerweb.* Compose labels.
+#     settings: {}                     # extra BunkerWeb settings for this site, in BunkerWeb's
+#                                      # own names and values, as in bunkerweb_settings
+#                                      # (advanced.yml); they win over the project's own
+#                                      # bunkerweb.* Compose labels. A stricter paranoia level
+#                                      # for this site, its minimum (the labels may raise it):
+#       CUSTOM_CONF_MODSEC_CRS_PARANOIA: 'SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=2"'
 #                                      # See roles/bunkerweb/README.md ("Sites").
-#     paranoia_level: 2                # optional: the Core Rule Set's minimum paranoia level
-#                                      # for this site (default bunkerweb_paranoia_level, 1);
-#                                      # the project's labels may raise it, never lower it.
 #
 # The entries this host runs (derived; do not set it): on Compose hosts those
 # with a repo, on Kubernetes nodes those with a kubernetes: section.

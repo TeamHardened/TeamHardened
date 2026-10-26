@@ -108,21 +108,22 @@
       - bunkerweb_global_settings.keys() | reject('match', '^[A-Z][A-Z0-9_]*$') | list | length == 0
       - bunkerweb_global_settings.values() | select('search', '[\n\r]') | list | length == 0
       - _reserved | length == 0
+      - bunkerweb_paranoia[2] == ''
     fail_msg: >-
       bunkerweb_settings (advanced.yml) takes BunkerWeb setting names (A-Z,
       0-9, _) with one-line values.
       {% if _reserved %}The playbook sets {{ _reserved | join(', ') }} itself:
       a site's names and upstream come from its projects[].waf section, the
       Let's Encrypt address and the CrowdSec key from vault/secrets.yml
-      (vault_bunkerweb_le_email, vault_bunkerweb_crowdsec_api_key), the
-      paranoia level from bunkerweb_paranoia_level. Remove them.{% endif %}
+      (vault_bunkerweb_le_email, vault_bunkerweb_crowdsec_api_key). Remove
+      them.{% endif %} {{ bunkerweb_paranoia[2] }}
     quiet: true
   vars:
     _reserved: >-
       {{ bunkerweb_global_settings.keys()
          | select('match', '^(MULTISITE|SERVER_NAME|DISABLE_DEFAULT_SERVER|BUNKERWEB_INSTANCES|API_.*'
                            '|DATABASE_.*|USE_REVERSE_PROXY|REVERSE_PROXY_.*|USE_REAL_IP|REAL_IP_.*'
-                           '|EMAIL_LETS_ENCRYPT|CROWDSEC_API_KEY|CUSTOM_CONF_MODSEC_CRS_PARANOIA'
+                           '|EMAIL_LETS_ENCRYPT|CROWDSEC_API_KEY'
                            '|UI_HOST|ADMIN_USERNAME|ADMIN_PASSWORD|FLASK_SECRET|TOTP_.*|REDIS_.*)$')
          | list }}
 

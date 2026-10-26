@@ -280,6 +280,12 @@
         printf 'site-file: %s\n' "$(test -e /etc/projects/bunkerweb/sites/plain.json && echo present || echo none)"
         printf 'summary: %s\n' "$(tr -d ' \n' < /var/lib/projects-waf/plain.json)"
         printf 'waf-env: %s\n' "$(grep -o 'plain\.molecule\.test_[A-Z_]*' /etc/projects/bunkerweb/compose.yml | sort | tr '\n' ' ')"
+        printf 'waf-paranoia: %s\n' "$(grep -o 'plain\.molecule\.test_CUSTOM_CONF_MODSEC_CRS_PARANOIA: .*' /etc/projects/bunkerweb/compose.yml)"
+        printf 'host-wide-paranoia: %s\n' "$(grep -c '^      CUSTOM_CONF_MODSEC_CRS_PARANOIA:' /etc/projects/bunkerweb/compose.yml)"
+        printf 'projects-json: %s\n' "$(python3 -c 'import json; p = json.load(open("/etc/projects/projects.json"))["projects"]["plain"]; print(p["waf_paranoia_min"], p["waf_locked"])')"
+        curl -s -m 10 -o /dev/null -A '' -H 'Host: plain.molecule.test' http://127.0.0.1:80/no-agent || true
+        sleep 1
+        printf 'pl2-rule: %s\n' "$(/usr/local/sbin/waf-log plain -s -5m | grep -c 'rule 920320  /no-agent')"
       register: plain
       until: "plain.stdout is search('served: plain-ok')"
       retries: 30
@@ -296,8 +302,14 @@
           - "'body-4k: 413' in plain.stdout"                # its waf.settings MAX_CLIENT_SIZE: 2k
           - "'site-file: none' in plain.stdout"             # no labels, nothing from projectctl
           - "'summary: {\"ignored\":[],\"settings\":{}}' in plain.stdout"
-          # In the WAF's own settings: its site and the inventory's one setting.
-          - "plain.stdout is search('waf-env: plain.molecule.test_MAX_CLIENT_SIZE plain.molecule.test_REVERSE_PROXY_HOST plain.molecule.test_REVERSE_PROXY_URL plain.molecule.test_SERVER_NAME plain.molecule.test_USE_REVERSE_PROXY $')"
+          # In the WAF's own settings: its site, the inventory's setting, and
+          # its paranoia level, written per site with an ID of the role's.
+          - "plain.stdout is search('(?m)^waf-env: plain.molecule.test_CUSTOM_CONF_MODSEC_CRS_PARANOIA plain.molecule.test_MAX_CLIENT_SIZE plain.molecule.test_REVERSE_PROXY_HOST plain.molecule.test_REVERSE_PROXY_URL plain.molecule.test_SERVER_NAME plain.molecule.test_USE_REVERSE_PROXY $')"
+          - "plain.stdout is search('waf-paranoia: .*blocking_paranoia_level=2')"
+          - "'id:900000' not in plain.stdout"
+          - "'host-wide-paranoia: 0' in plain.stdout"            # the host's level 1 is no setting of its own
+          - "\"projects-json: 2 ['MAX_CLIENT_SIZE']\" in plain.stdout"   # its minimum, not a locked setting
+          - "'pl2-rule: 0' not in plain.stdout"                   # a paranoia level 2 rule fires for plain
         fail_msg: "{{ plain.stdout }}"
 
     - name: Check what the WAF saw and what reaches the upstream locally

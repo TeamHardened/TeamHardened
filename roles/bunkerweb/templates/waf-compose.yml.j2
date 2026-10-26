@@ -113,9 +113,9 @@ services:
       {{ id }}_REVERSE_PROXY_HOST: "http://{{ bunkerweb_upstream_host }}:{{ s.upstream_port }}"
       {{ id }}_REVERSE_PROXY_URL: "/"
 {%   if s.paranoia_level > 1 %}
-      # The Core Rule Set's paranoia level for this site (waf.paranoia_level,
-      # else bunkerweb_paranoia_level): its minimum, which the project's own
-      # labels may raise but never lower.
+      # The Core Rule Set's paranoia level for this site, from its waf.settings
+      # or else bunkerweb_settings (filter_plugins/waf_paranoia.py): its
+      # minimum, which the project's own labels may raise but never lower.
       {{ id }}_CUSTOM_CONF_MODSEC_CRS_PARANOIA: {{ ('SecAction "id:' ~ (99000000 + loop.index) ~ ',phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=' ~ s.paranoia_level ~ '"') | to_json }}
 {%   endif %}
 {%   for k, v in (s.settings | default({})).items() %}

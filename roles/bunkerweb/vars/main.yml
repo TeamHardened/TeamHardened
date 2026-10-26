@@ -89,10 +89,17 @@ bunkerweb_k8s_dir: /opt/bunkerweb-k8s
 # §doc bw.global-settings — Global WAF settings, from bunkerweb_settings
 bunkerweb_global_settings: >-
   {%- set out = {} -%}
-  {%- for k, v in (bunkerweb_settings | default({})).items() -%}
+  {%- for k, v in (bunkerweb_settings | default({})).items() if k not in bunkerweb_paranoia[1] -%}
     {%- set _ = out.update({k: ('yes' if v is sameas true else 'no' if v is sameas false else v | string)}) -%}
   {%- endfor -%}
   {{ out }}
+
+# The paranoia level every site starts from, read from its directive in
+# bunkerweb_settings (filter_plugins/waf_paranoia.py), 1 without one. Taken
+# out of the settings above: the templates write it per site, as each
+# site's minimum.
+bunkerweb_paranoia: "{{ bunkerweb_settings | default({}) | waf_paranoia }}"
+bunkerweb_paranoia_minimum: "{{ bunkerweb_paranoia[0] | default(1, true) | int }}"
 
 # The two settings that need a secret from the vault.
 bunkerweb_uses_lets_encrypt: "{{ bunkerweb_global_settings.AUTO_LETS_ENCRYPT | default('no') == 'yes' }}"

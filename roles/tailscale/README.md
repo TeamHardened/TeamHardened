@@ -148,7 +148,7 @@ Tailscale works the same with Podman, Docker or Kubernetes. A service published 
 
 ### Enabling
 
-1. Set `tailscale_enabled: true` ([features.yml](../../group_vars/all/features.yml#L366 "§doc tailscale.enable-setting")), and `tailscale_login_server` if you use Headscale.
+1. Set `tailscale_enabled: true` ([features.yml](../../group_vars/all/features.yml#L367 "§doc tailscale.enable-setting")), and `tailscale_login_server` if you use Headscale.
 2. Create an auth key (Tailscale: [admin console → Keys 🡽](https://login.tailscale.com/admin/settings/keys); Headscale: `headscale preauthkeys create --user <user> --reusable`) and add it to `vault/secrets.yml` as `vault_tailscale_authkey`. A **reusable** key suits servers you may rebuild; a one-time key cannot enroll a second device if it leaks.
 3. Run the playbook with `--tags tailscale`.
 
@@ -189,7 +189,7 @@ Tailscale's packages come from its own repository, kept current by the base role
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off, tags, login server](../../group_vars/all/features.yml#L366 "§doc tailscale.enable-setting") (`features.yml`); [exit node, routes, DNS, Tailscale SSH](../../group_vars/all/advanced.yml#L987 "§doc tailscale.settings") (`advanced.yml`); `vault_tailscale_authkey` (`vault/secrets.yml`).
+- **Settings you change:** [on or off, tags, login server](../../group_vars/all/features.yml#L367 "§doc tailscale.enable-setting") (`features.yml`); [exit node, routes, DNS, Tailscale SSH](../../group_vars/all/advanced.yml#L987 "§doc tailscale.settings") (`advanced.yml`); `vault_tailscale_authkey` (`vault/secrets.yml`).
 - **The role:** [what it sets up](tasks/main.yml#L2 "§doc tailscale.overview") · [the key check](tasks/install.yml#L101 "§doc tailscale.key") · [the pin](vars/Debian.yml#L30 "§doc tailscale.fingerprint") · [enrollment](tasks/configure.yml#L73 "§doc tailscale.enroll") · [settings kept in step](tasks/configure.yml#L102 "§doc tailscale.converge") · [the firewall rules](tasks/main.yml#L80 "§doc tailscale.firewall") · [the Tailscale SSH warning](tasks/main.yml#L161 "§doc tailscale.ssh-warning") · [turning it off](tasks/main.yml#L53 "§doc tailscale.disable") · [the logout](tasks/remove.yml#L46 "§doc tailscale.logout")
 - **Firewall:** [the egress rules](../firewall/tasks/egress.yml#L497 "§doc firewall.egress-tailscale")
 - **Tests:** the [tailscale scenario](../../molecule/README.md#moleculetailscale--a-headscale-tailnet-firewall--tailscale-roles) enrolls two nodes with a Headscale server through egress filtering and checks direct paths, DNS, tunnel-only reachability and removal.

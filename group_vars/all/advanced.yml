@@ -1143,10 +1143,19 @@ bunkerweb_settings:
   # ModSecurity and the OWASP Core Rule Set: SQL injection, XSS, command
   # injection, path traversal and the rest of the OWASP Top 10. Rather than
   # turning either off, exclude the one rule that misfires
-  # (roles/bunkerweb/README.md, "Sites"). The paranoia level is
-  # bunkerweb_paranoia_level, below.
+  # (roles/bunkerweb/README.md, "Sites").
   USE_MODSECURITY: "yes"
   USE_MODSECURITY_CRS: "yes"
+  # The Core Rule Set's paranoia level, written as the rule set's own setup
+  # directive (BunkerWeb has no setting for it; it runs this before the
+  # rules load): 1 catches the common attacks with few false positives; 2
+  # adds rules for more evasive ones (expect some exclusions); 3 and 4 are
+  # for sites that need it most and can afford many exclusions. Only the
+  # level is yours to change: the role reads it, takes it as every site's
+  # minimum, and gives the directive an ID of its own. A site's waf.settings
+  # may hold the same line with another level; a project's labels may raise
+  # their site's level, never lower it.
+  CUSTOM_CONF_MODSEC_CRS_PARANOIA: 'SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=1"'
   # Bans a client for a while once it causes BAD_BEHAVIOR_THRESHOLD errors
   # (4xx and 5xx answers) within a minute: scanners, brute-force tools.
   USE_BAD_BEHAVIOR: "yes"
@@ -1173,12 +1182,41 @@ bunkerweb_settings:
   # (https://app.crowdsec.net/) and vault_bunkerweb_crowdsec_api_key.
   USE_CROWDSEC: "no"
 
-# The Core Rule Set's paranoia level for every site: 1 (broad coverage, few
-# false positives) to 4 (the strictest, many false positives to exclude).
-# It is a minimum: a site's waf.paranoia_level replaces it for that site, and
-# a project's own Compose labels may raise its site's level, never lower it
-# (roles/projects/README.md, "WAF settings from the project's labels").
-bunkerweb_paranoia_level: 1
+  # --- Often adjusted first: BunkerWeb's own defaults, shown commented. ----
+  # Uncomment one to change it; each also works for one site in its
+  # waf.settings.
+  #
+  # Bans (USE_BAD_BEHAVIOR): how long, which answers count, over what time.
+  # An API that answers 404 on purpose should leave 404 out.
+  # BAD_BEHAVIOR_BAN_TIME: "86400"                          # seconds; 0 = for good
+  # BAD_BEHAVIOR_STATUS_CODES: "400 401 403 404 405 429 444"
+  # BAD_BEHAVIOR_COUNT_TIME: "60"                           # seconds
+  #
+  # Connections at once per client. Raise for clients behind one address
+  # (an office, a mobile carrier).
+  # LIMIT_CONN_MAX_HTTP1: "10"
+  # LIMIT_CONN_MAX_HTTP2: "100"
+  #
+  # Log what ModSecurity would block, without blocking: for a new site,
+  # to find its false positives (sudo waf-log) before they reach users.
+  # Every playbook run warns while a site is in it.
+  # MODSECURITY_SEC_RULE_ENGINE: "DetectionOnly"
+  #
+  # HSTS: browsers use HTTPS only, for two years. "preload" asks to be built
+  # into browsers, which is hard to undo: drop it unless you mean it.
+  # STRICT_TRANSPORT_SECURITY: "max-age=63072000; includeSubDomains; preload"
+  #
+  # Countries (ISO codes, separated by spaces): only these, or all but these.
+  # WHITELIST_COUNTRY: "DE FR"
+  #
+  # Data that leaves this host, on by BunkerWeb's default:
+  # BunkerNet shares the attacks seen with BunkerWeb's makers, in exchange
+  # for their list of attacking addresses; the anonymous report sends usage
+  # figures to them; the DNS blocklists look each visitor's address up in
+  # public lists (Spamhaus and others).
+  # USE_BUNKERNET: "no"
+  # SEND_ANONYMOUS_REPORT: "no"
+  # USE_DNSBL: "no"
 
 # §doc bw.database-settings — The database choice
 # Learn: roles/bunkerweb/README.md#the-database

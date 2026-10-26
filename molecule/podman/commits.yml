@@ -403,7 +403,8 @@
 
 # ---- 11. the paranoia level: never below the minimum ----------------------------
 # A superuser's minimum of 2, as the playbook writes it into projects.json
-# for waf.paranoia_level: 2 (the next converge writes it back).
+# for a paranoia directive at level 2 in the site's waf.settings (the next
+# converge writes it back).
 - name: Give the site a paranoia minimum of 2
   ansible.builtin.shell: |
     python3 - <<'EOF'

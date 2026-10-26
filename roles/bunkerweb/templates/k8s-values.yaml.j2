@@ -110,8 +110,8 @@ scheduler:
     - name: {{ id }}_REVERSE_PROXY_URL
       value: "/"
 {%   if s.paranoia_level > 1 %}
-    # The Core Rule Set's paranoia level for this site (waf.paranoia_level,
-    # else bunkerweb_paranoia_level).
+    # The Core Rule Set's paranoia level for this site, from its waf.settings
+    # or else bunkerweb_settings (filter_plugins/waf_paranoia.py).
     - name: {{ id }}_CUSTOM_CONF_MODSEC_CRS_PARANOIA
       value: {{ ('SecAction "id:' ~ (99000000 + loop.index) ~ ',phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=' ~ s.paranoia_level ~ '"') | to_json }}
 {%   endif %}
