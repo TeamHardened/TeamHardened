@@ -57,6 +57,8 @@
         MAX_CLIENT_SIZE: "10m"
         USE_GZIP: "yes"
         USE_CROWDSEC: "no"
+        USE_BUNKERNET: "yes"
+        SEND_ANONYMOUS_REPORT: "yes"
       bunkerweb_database: mariadb
       bunkerweb_ui_enabled: true
       vault_bunkerweb_db_password: "molecule-db-password-1234"

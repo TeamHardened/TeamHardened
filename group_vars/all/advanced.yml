@@ -1181,6 +1181,15 @@ bunkerweb_settings:
   # CrowdSec's community threat feed: needs a free CrowdSec account
   # (https://app.crowdsec.net/) and vault_bunkerweb_crowdsec_api_key.
   USE_CROWDSEC: "no"
+  # Data this host sends out, on purpose. BunkerNet shares the attacks the
+  # WAF sees with BunkerWeb's makers' community threat network, which in
+  # return sends every member its list of attacking addresses to block. The
+  # anonymous report sends them usage statistics, which guide BunkerWeb's
+  # development. This project encourages both: every host that takes part
+  # helps protect the others, and helps the open-source WAF it relies on.
+  # "no" turns either off.
+  USE_BUNKERNET: "yes"
+  SEND_ANONYMOUS_REPORT: "yes"
 
   # --- Often adjusted first: BunkerWeb's own defaults, shown commented. ----
   # Uncomment one to change it; each also works for one site in its
@@ -1209,13 +1218,9 @@ bunkerweb_settings:
   # Countries (ISO codes, separated by spaces): only these, or all but these.
   # WHITELIST_COUNTRY: "DE FR"
   #
-  # Data that leaves this host, on by BunkerWeb's default:
-  # BunkerNet shares the attacks seen with BunkerWeb's makers, in exchange
-  # for their list of attacking addresses; the anonymous report sends usage
-  # figures to them; the DNS blocklists look each visitor's address up in
-  # public lists (Spamhaus and others).
-  # USE_BUNKERNET: "no"
-  # SEND_ANONYMOUS_REPORT: "no"
+  # DNS blocklists, on by BunkerWeb's default: each visitor's address is
+  # looked up in public lists of spam and attack sources (Spamhaus and
+  # others), whose DNS servers therefore see the addresses looked up.
   # USE_DNSBL: "no"
 
 # §doc bw.database-settings — The database choice

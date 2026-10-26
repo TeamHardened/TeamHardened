@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-10-26
+
+- **BunkerNet and BunkerWeb's anonymous report are set explicitly** in `bunkerweb_settings` (`USE_BUNKERNET: "yes"`, `SEND_ANONYMOUS_REPORT: "yes"`, BunkerWeb's own defaults), with a comment saying the WAF sends data out through them: attack data to BunkerWeb's community threat network, which sends back its list of attacking addresses, and usage statistics to BunkerWeb's makers. This project encourages both; `"no"` turns either off. Nothing changes on a host.
+
 ## 2026-10-25
 
 - **The paranoia level is written as BunkerWeb and the Core Rule Set write it:** `CUSTOM_CONF_MODSEC_CRS_PARANOIA: 'SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=1"'` in `bunkerweb_settings` for every site, or in a site's `waf.settings` for that site, replacing `bunkerweb_paranoia_level` and `waf.paranoia_level`. The role reads the level from it as the site's minimum, which a project's labels may raise but not lower; any other text in a directive that sets the level is refused. `bunkerweb_settings` also lists, commented with BunkerWeb's defaults, the settings most often adjusted first: bans, connection limits, `DetectionOnly`, HSTS (its default asks for browser preloading), countries, and the three that send data off the host (BunkerNet, anonymous reports, DNS blocklists).
