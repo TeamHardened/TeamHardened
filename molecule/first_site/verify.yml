@@ -1,0 +1,195 @@
+---
+# =============================================================================
+# molecule/first_site/verify.yml — what the answers made: the saved settings,
+# the encrypted vault, the generated secret, and WordPress through the WAF
+# =============================================================================
+
+- name: Verify — the files the prompts wrote
+  hosts: localhost
+  gather_facts: false
+  vars:
+    _copy: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/repo"
+  tasks:
+    - name: Read the saved answers
+      ansible.builtin.set_fact:
+        _saved: "{{ lookup('ansible.builtin.file', _copy ~ '/group_vars/all/z_saved.yml') | from_yaml }}"
+
+    - name: Check the saved website
+      ansible.builtin.assert:
+        that:
+          - _saved.bunkerweb_enabled | bool
+          - _saved.projects | length == 1
+          - _saved.projects[0].name == 'blog'
+          - _saved.projects[0].repo == 'file:///srv/wordpress'
+          - _saved.projects[0].secrets == ['db_password']
+          - _saved.projects[0].waf.server_names == ['blog.molecule.test']
+          - _saved.projects[0].waf.upstream_port == 20001
+          - _saved.projects[0].egress_ports[0].port == 443
+          - _saved.admin_users[0].name == 'opsadmin'
+          - _saved.server_hostname == 'site.molecule.test'
+        fail_msg: "{{ _saved | to_nice_yaml }}"
+
+    - name: Read the vault file as written
+      ansible.builtin.slurp:
+        src: "{{ _copy }}/vault/secrets.yml"
+      register: _vault_raw
+
+    - name: Decrypt it with the vault password the prompts chose
+      ansible.builtin.command:
+        argv: [ansible-vault, view, --vault-password-file, "{{ playbook_dir }}/vault-pass", "{{ _copy }}/vault/secrets.yml"]
+      register: _vault_plain
+      changed_when: false
+      no_log: true
+
+    - name: Check the vault is encrypted and holds the SMTP login
+      ansible.builtin.assert:
+        that:
+          - (_vault_raw.content | b64decode) is match('^\$ANSIBLE_VAULT;')
+          - "'molecule-smtp-password' not in (_vault_raw.content | b64decode)"
+          - (_vault_plain.stdout | from_yaml).vault_alert_smtp_user == 'alerts@molecule.test'
+          - (_vault_plain.stdout | from_yaml).vault_alert_smtp_password == 'molecule-smtp-password'
+        quiet: true
+
+- name: Verify — WordPress through the WAF
+  hosts: all
+  become: true
+  tasks:
+    # The vault's SMTP login reached the mail relay: the file the prompts
+    # wrote is one the real roles can use.
+    - name: Read the mail relay's SMTP login
+      ansible.builtin.slurp:
+        src: /etc/postfix/sasl_passwd
+      register: _sasl
+      no_log: true
+
+    - name: Check it is the one the prompts saved
+      ansible.builtin.assert:
+        that:
+          - "'alerts@molecule.test:molecule-smtp-password' in (_sasl.content | b64decode)"
+        quiet: true
+      no_log: true
+
+    - name: Read the generated database password's file and directory
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /var/lib/project-accounts/ct-blog/project-secrets
+        - /var/lib/project-accounts/ct-blog/project-secrets/db_password
+      register: _secret_stat
+
+    - name: Read the generated database password
+      ansible.builtin.slurp:
+        src: /var/lib/project-accounts/ct-blog/project-secrets/db_password
+      register: _secret
+      no_log: true
+
+    - name: Check it is private to the project's account
+      ansible.builtin.assert:
+        that:
+          - _secret_stat.results[0].stat.pw_name == 'ct-blog'
+          - _secret_stat.results[0].stat.mode == '0700'
+          - _secret_stat.results[1].stat.pw_name == 'ct-blog'
+          - _secret_stat.results[1].stat.mode == '0644'
+          - (_secret.content | b64decode) is match('^[A-Za-z0-9]{40}$')
+        quiet: true
+
+    - name: Read the WAF's generated database password
+      ansible.builtin.stat:
+        path: /etc/projects/bunkerweb/db-password
+      register: _waf_db_password
+
+    - name: Check the WAF's database password was generated root-only
+      ansible.builtin.assert:
+        that:
+          - _waf_db_password.stat.exists
+          - _waf_db_password.stat.pw_name == 'root'
+          - _waf_db_password.stat.mode == '0600'
+        fail_msg: "{{ _waf_db_password.stat | to_json }}"
+
+    - name: Check the project's containers see the secret, not the repository's file
+      ansible.builtin.shell: |
+        set -e
+        cd /tmp
+        sudo -u ct-blog XDG_RUNTIME_DIR=/run/user/$(id -u ct-blog) \
+          podman exec blog-wordpress-1 sh -c 'cat /run/secrets/db_password'
+      register: _seen_secret
+      changed_when: false
+      no_log: true
+
+    - name: Compare it with the host's file
+      ansible.builtin.assert:
+        that: _seen_secret.stdout == (_secret.content | b64decode)
+        quiet: true
+
+    # BunkerWeb generates its configuration after it starts, and WordPress
+    # waits for MariaDB's first initialisation: wait until the WAF serves
+    # WordPress's installer (which it shows only once it reached its database).
+    - name: Wait until the WAF serves WordPress's installer
+      ansible.builtin.uri:
+        url: "http://{{ ansible_facts.default_ipv4.address }}/wp-admin/install.php"
+        headers:
+          Host: blog.molecule.test
+        return_content: true
+        status_code: [200, 403, 404, 500, 502, 503]
+      register: _installer
+      # BunkerWeb answers "Generating..." until its configuration is ready.
+      until: _installer.status == 200 and 'WordPress &rsaquo; Installation' in (_installer.content | default(''))
+      retries: 60
+      delay: 5
+
+    - name: Check WordPress reached its database
+      ansible.builtin.assert:
+        that: "'Error establishing a database connection' not in _installer.content"
+        quiet: true
+
+    # Installing writes to the database and the volume, through the WAF:
+    # the site a new admin would have after the browser's installer.
+    - name: Install WordPress through the WAF
+      ansible.builtin.uri:
+        url: "http://{{ ansible_facts.default_ipv4.address }}/wp-admin/install.php?step=2"
+        method: POST
+        headers:
+          Host: blog.molecule.test
+        body_format: form-urlencoded
+        body:
+          weblog_title: Molecule first site
+          user_name: siteadmin
+          admin_password: Molecule-Site-Pass-81
+          admin_password2: Molecule-Site-Pass-81
+          pw_weak: "1"
+          admin_email: opsadmin@molecule.test
+          blog_public: "0"
+          language: ""
+        return_content: true
+        # The installer calls the site's own address (to test pretty
+        # permalinks), which does not resolve in the test: it waits for that.
+        timeout: 180
+      register: _install
+      changed_when: "'Success' in _install.content"
+
+    - name: Read the installed site's front page
+      ansible.builtin.uri:
+        url: "http://{{ ansible_facts.default_ipv4.address }}/"
+        headers:
+          Host: blog.molecule.test
+        return_content: true
+      register: _front
+
+    - name: Check the site is installed and served through the WAF
+      ansible.builtin.assert:
+        that:
+          - "'Molecule first site' in _front.content"
+        fail_msg: "{{ _front.content[:600] }}"
+
+    - name: Check the WAF still refuses an attack on the site
+      ansible.builtin.uri:
+        url: "http://{{ ansible_facts.default_ipv4.address }}/?s=<script>alert(1)</script>"
+        headers:
+          Host: blog.molecule.test
+        status_code: 403
+
+    - name: Check nothing but the WAF reaches WordPress's upstream
+      ansible.builtin.command: sudo -u nobody curl -s -m 5 -o /dev/null http://127.0.0.1:20001/
+      register: _bypass
+      changed_when: false
+      failed_when: _bypass.rc == 0

@@ -1,0 +1,60 @@
+---
+# =============================================================================
+# molecule/first_site/converge.yml — the real playbook, from the prompts'
+# answers
+#
+# Runs playbook.yml in the copy prepare.yml answered the prompts in, with the
+# z_saved.yml and the encrypted vault those answers wrote, and the vault
+# password chosen there. Its pre_tasks run as on every run (no prompt is
+# left to ask); the roles are those a site needs (molecule.yml), and the
+# mail relay, which uses the SMTP login from the vault the prompts made. The base
+# role's alert helper is installed first, as the full playbook would.
+# =============================================================================
+
+- name: Converge — the alert helper (base role)
+  hosts: all
+  become: true
+  vars_files:
+    - ../../group_vars/all/quickstart.yml
+    - ../../group_vars/all/features.yml
+    - ../../group_vars/all/advanced.yml
+  tasks:
+    - name: Install the alert helper (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: alerts
+      vars:
+        alert_email: opsadmin@molecule.test
+        alert_email_ops: ""
+        server_hostname: site.molecule.test
+
+- name: Converge — playbook.yml with the saved answers
+  hosts: localhost
+  gather_facts: false
+  vars:
+    _copy: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/repo"
+  tasks:
+    - name: Run playbook.yml (users, firewall, projects, mail_relay)
+      ansible.builtin.command:
+        argv:
+          - ansible-playbook
+          - playbook.yml
+          - -i
+          - "{{ lookup('env', 'MOLECULE_INVENTORY_FILE') }}"
+          - --tags
+          - users,firewall,projects,mail_relay
+          - -e
+          - "@{{ playbook_dir }}/tests/overrides.yml"
+        chdir: "{{ _copy }}"
+      environment:
+        ANSIBLE_VAULT_PASSWORD_FILE: "{{ playbook_dir }}/vault-pass"
+        ANSIBLE_FORCE_COLOR: "0"
+        ANSIBLE_NOCOLOR: "1"
+      register: _site_run
+      # Changed when the inner run changed something: the idempotence step
+      # then checks that a second run of the real playbook changes nothing.
+      changed_when: _site_run.stdout is search('changed=[1-9]')
+
+    - name: Show the inner run's recap
+      ansible.builtin.debug:
+        msg: "{{ _site_run.stdout_lines[-6:] }}"

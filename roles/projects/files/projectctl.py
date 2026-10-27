@@ -404,7 +404,16 @@ def write_override(name, images, services, cfg):
         # replaces it instead (Compose reads every file as YAML, JSON included).
         return text[:-1] + (", " if text != "{}" else "") + '"depends_on": !override ' + json.dumps(dropped[svc]) + "}"
     text = '{"services": {\n' + ",\n".join("  %s: %s" % (json.dumps(svc), service_text(svc))
-                                            for svc in sorted(out["services"])) + "\n}}\n"
+                                            for svc in sorted(out["services"])) + "\n}"
+    # The project's generated secrets (accounts.yml, "Generated secrets"):
+    # each Compose secret of a listed name comes from this host's file,
+    # whatever source the project's own files give it.
+    secrets = project(name).get("secrets") or []
+    if secrets:
+        home = pwd.getpwnam(project(name)["account"]).pw_dir
+        text += ',\n"secrets": ' + json.dumps({s: {"file": os.path.join(home, S["secrets_subdir"], s)}
+                                                 for s in secrets}, sort_keys=True)
+    text += "}\n"
     path = override_file(name)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -986,7 +995,8 @@ def waf_write_summary(name, settings, notes):
 def backup_project(name):
     """Snapshot the project's data with restic before an update changes
     anything (backup_enabled): its checkout, its git data and, with
-    backup_include_container_volumes, its account's volumes. Tagged
+    backup_include_container_volumes, its account's volumes and generated
+    secrets. Tagged
     `pre-update` and `project-<name>`, so it is easy to find and restic's
     retention keeps it apart from the nightly snapshots (they differ in
     paths). With backup_stop_compose the project is stopped during the copy,
@@ -1002,6 +1012,11 @@ def backup_project(name):
         vols = os.path.join(pwd.getpwnam(p["account"]).pw_dir, b["volumes_dir"])
         if os.path.isdir(vols):
             paths.append(vols)
+        # Its generated secrets: a database restored without its password
+        # would be locked out.
+        secrets = os.path.join(pwd.getpwnam(p["account"]).pw_dir, S["secrets_subdir"])
+        if os.path.isdir(secrets):
+            paths.append(secrets)
     env = {"PATH": ENV_PATH, "HOME": "/root", "RESTIC_CACHE_DIR": b["cache_dir"]}
     try:
         with open(b["env_file"], encoding="utf-8") as f:

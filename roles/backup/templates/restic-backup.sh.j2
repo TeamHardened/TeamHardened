@@ -68,7 +68,9 @@ fi
 # and with backup_include_container_volumes
 # the projects' volumes, where they keep their data (databases above all):
 # each project account's volumes, in its Podman store or its rootless
-# dockerd's (not its images, which come back from the registry), and on the
+# dockerd's (not its images, which come back from the registry), with the
+# secrets the projects role generated for it (without them a restored
+# database would be locked out), and on the
 # monitoring server the root daemon's named volumes too. nullglob: a
 # pattern that matches nothing (no project yet) is dropped instead of being
 # passed to restic as a path that does not exist.
@@ -78,6 +80,7 @@ SOURCES=(
     {{ src | quote }}
 {% endfor %}
 {% if backup_include_container_volumes | default(true) | bool and container_mode | default('none') == 'compose' %}
+    {{ projects_accounts_home | quote }}/*/{{ projects_secrets_subdir | default('project-secrets') }}
 {%   if container_runtime | default('podman') == 'podman' %}
     {{ projects_accounts_home | quote }}/*/.local/share/containers/storage/volumes
 {%   else %}

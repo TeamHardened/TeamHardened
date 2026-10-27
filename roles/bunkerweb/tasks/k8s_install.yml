@@ -220,6 +220,11 @@
     creates: "{{ bunkerweb_k8s_dir }}/{{ item }}"
   loop: [api-token, redis-password, flask-secret, totp-secret]
 
+- name: Set the managed database's password
+  ansible.builtin.include_tasks: db_password.yml
+  vars:
+    _bunkerweb_secrets_dir: "{{ bunkerweb_k8s_dir }}"
+
 - name: Read the WAF's cluster secrets
   ansible.builtin.slurp:
     src: "{{ bunkerweb_k8s_dir }}/{{ item }}"
@@ -233,7 +238,7 @@
     # UI only, NetworkPolicy below); an external server over TLS with
     # certificate and host-name verification.
     bunkerweb_database_uri: >-
-      {%- set pw = vault_bunkerweb_db_password -%}
+      {%- set pw = bunkerweb_db_password -%}
       {%- if bunkerweb_database == 'mariadb' -%}
       {%- set server = 'mariadb-' ~ bunkerweb_k8s_release ~ '.' ~ bunkerweb_k8s_namespace ~ '.svc.' ~ bunkerweb_k8s_cluster_domain -%}
       mariadb+pymysql://{{ bunkerweb_database_user }}:{{ pw }}@{{ server }}:3306/{{ bunkerweb_database_name }}

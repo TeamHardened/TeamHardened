@@ -102,5 +102,16 @@ bunkerweb_paranoia: "{{ bunkerweb_settings | default({}) | waf_paranoia }}"
 bunkerweb_paranoia_minimum: "{{ bunkerweb_paranoia[0] | default(1, true) | int }}"
 
 # The two settings that need a secret from the vault.
+# Let's Encrypt's contact address (certificate expiry warnings): the vault's
+# vault_bunkerweb_le_email, else the first active superuser's email.
+bunkerweb_le_email: >-
+  {{ vault_bunkerweb_le_email | default('', true)
+     or (admin_users | default([]) | rejectattr('suspended', 'string')
+         | rejectattr('role', 'equalto', 'project-admin') | selectattr('email', 'string')
+         | map(attribute='email') | first | default('')) }}
+# The managed MariaDB's password is generated on the host when the vault
+# has none (tasks/db_password.yml); an external server's comes from the vault.
+_bunkerweb_db_generated: >-
+  {{ bunkerweb_database == 'mariadb' and vault_bunkerweb_db_password | default('') | length == 0 }}
 bunkerweb_uses_lets_encrypt: "{{ bunkerweb_global_settings.AUTO_LETS_ENCRYPT | default('no') == 'yes' }}"
 bunkerweb_uses_crowdsec: "{{ bunkerweb_global_settings.USE_CROWDSEC | default('no') == 'yes' }}"

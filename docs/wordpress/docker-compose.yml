@@ -1,0 +1,83 @@
+---
+# WordPress behind this playbook's WAF — a ready Compose project
+#
+# Copy this file into a new Git repository of your own (docs/wordpress/README.md)
+# and give the first-run prompts its URL, or add the projects entry yourself:
+#
+#   projects:
+#     - name: blog
+#       repo: "https://github.com/your-org/blog.git"
+#       secrets: [db_password]          # generated on the host, never typed
+#       egress_ports:                   # WordPress updates, plugins, themes
+#         - { port: 443, proto: tcp, dest: any, comment: "HTTPS" }
+#       waf:
+#         server_names: [blog.example.com]
+#         upstream_port: 20001          # as published below
+#
+# Ready for a rootless host: no host networking, no engine socket, no port
+# below 1024 on the host, and the site published on 127.0.0.1 only, where
+# only the WAF reaches it. The WAF ends HTTPS and adds X-Forwarded-Proto,
+# which the official image's wp-config.php reads, so WordPress knows its
+# visitors use HTTPS.
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # MariaDB — WordPress's database. No published port: only WordPress, on
+  # the project's own network, reaches it.
+  # ---------------------------------------------------------------------------
+  db:
+    image: mariadb:11.8          # the LTS series, supported until 2028
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD_FILE: /run/secrets/db_password
+      # Nothing needs the root password: a random one, never stored.
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+      # The local "healthcheck" account the health check below uses.
+      MARIADB_MYSQL_LOCALHOST_USER: "1"
+    secrets: [db_password]
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ---------------------------------------------------------------------------
+  # WordPress (Apache and PHP)
+  # ---------------------------------------------------------------------------
+  wordpress:
+    image: wordpress:7-apache    # every 7.x release, as the host's updates pull it
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    ports:
+      # Loopback only: the WAF is the way in (the projects entry's
+      # waf.upstream_port). Never "20001:80", which would publish it to
+      # every interface.
+      - "127.0.0.1:20001:80"
+    volumes:
+      - wp_data:/var/www/html
+
+# The database password. On this playbook's hosts the projects entry's
+# secrets: [db_password] generates it, and the host's file replaces the one
+# named here. Elsewhere, put a random password in db_password.txt (and never
+# commit it: .gitignore).
+secrets:
+  db_password:
+    file: ./db_password.txt
+
+volumes:
+  db_data:
+  wp_data:

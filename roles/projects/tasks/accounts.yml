@@ -76,6 +76,45 @@
   # The home holds the account's image store, volumes and podman secrets.
   # 0700: no other account (and no other project) can read any of it.
 
+# §doc projects.secrets — Generated secrets
+# A project's secrets (its entry's secrets: list, e.g. a database password)
+# are made here once, at random, before the project first starts, so none
+# is ever typed, committed to its repository or kept in the vault. Each is a
+# file in the account's private home; projectctl's override hands it to the
+# containers as the Compose secret of the same name, mounted read-only at
+# /run/secrets/<name>, whatever source the project's own Compose file gives
+# it (so the same file still runs elsewhere with a file of its own).
+# 0644 inside a 0700 directory: no other account can reach it, and a
+# container's unprivileged user (WordPress's www-data, a subordinate UID)
+# can read its mounted copy. force: false keeps an existing value: a
+# database initialised with it would otherwise be locked out. It is backed
+# up with the project's volumes, and removed with its account.
+- name: Create the secrets directory of each project that has secrets
+  ansible.builtin.file:
+    path: "{{ projects_accounts_home }}/{{ item.account }}/{{ projects_secrets_subdir }}"
+    state: directory
+    owner: "{{ item.account }}"
+    group: "{{ item.account }}"
+    mode: "0700"
+  loop: "{{ projects_running | selectattr('secrets') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Generate each project's secrets once
+  ansible.builtin.copy:
+    dest: "{{ projects_accounts_home }}/{{ item.0.account }}/{{ projects_secrets_subdir }}/{{ item.1 }}"
+    content: "{{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}"
+    owner: "{{ item.0.account }}"
+    group: "{{ item.0.account }}"
+    mode: "0644"
+    force: false
+  loop: "{{ projects_running | subelements('secrets') }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1 }}"
+  no_log: true
+  # Letters and digits only: any image's entrypoint, config file or
+  # connection string takes them without quoting.
+
 - name: Create configuration and image directories
   ansible.builtin.file:
     path: "{{ item.path }}"

@@ -2,8 +2,9 @@
 # =============================================================================
 # Linux Host Server — Master Playbook
 #
-# FIRST RUN (fresh server on port 22 — use -k for password auth):
-#   ansible-playbook playbook.yml -i inventory/hosts.ini -k --ask-vault-pass
+# FIRST RUN (fresh server on port 22 — use -k for password auth; no
+# --ask-vault-pass while vault/secrets.yml does not exist: the prompts create it):
+#   ansible-playbook playbook.yml -i inventory/hosts.ini -u root -k
 #
 # SUBSEQUENT RUNS:
 #   ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
@@ -19,15 +20,14 @@
 # DRY RUN:
 #   ansible-playbook playbook.yml -i inventory/hosts.ini --check --diff --ask-vault-pass
 #
-# SECRETS: create vault/secrets.yml from vault/secrets.yml.example and encrypt:
-#   ansible-vault encrypt vault/secrets.yml
+# SECRETS: on the first run without vault/secrets.yml, the playbook asks for
+# the SMTP login and a new vault password and creates the file, encrypted.
+# Add other secrets later with: ansible-vault edit vault/secrets.yml
 # =============================================================================
 
 - name: Provision Linux host server with Docker
   hosts: all
   become: true
-  vars_files:
-    - vault/secrets.yml # ansible-vault encrypted — run with --ask-vault-pass
 
   pre_tasks:
     # -------------------------------------------------------------------------
@@ -51,6 +51,24 @@
     - name: Verify target, refresh package cache, and derive configuration facts
       tags: [always]
       block:
+        # §doc playbook.vault-load — The vault, loaded when it exists
+        # vault/secrets.yml (ansible-vault encrypted: run with --ask-vault-pass)
+        # is loaded here rather than with vars_files, which refuses to start
+        # without it: on a first run the file does not exist yet, and the
+        # prompts below create it ("Create the vault").
+        - name: Check whether the vault file exists
+          ansible.builtin.stat:
+            path: "{{ playbook_dir }}/vault/secrets.yml"
+          register: _vault_file
+          delegate_to: localhost
+          run_once: true
+          become: false
+
+        - name: Load the vault secrets
+          ansible.builtin.include_vars:
+            file: "{{ playbook_dir }}/vault/secrets.yml"
+          when: _vault_file.stat.exists
+
         # Verify the target runs a supported distribution RELEASE before doing
         # anything. Checking the release (not just the distribution name)
         # matters: package names, vendor repository paths, and security
@@ -1005,6 +1023,286 @@
           when:
             - _controller_ip_missing | bool
             - (_ignoreip_input.user_input | default('') | trim | lower) == 'skip'
+
+        # §doc playbook.website-prompts — A first website, from the prompts
+        # A first website: while this Compose host has no projects (and the
+        # question was not declined), ask for one site served through the
+        # BunkerWeb WAF. The answers become one projects entry and
+        # bunkerweb_enabled: true, saved to z_saved.yml like the others; the
+        # entry's secrets are generated on the host (projects role), the
+        # WAF's database password too, and Let's Encrypt's contact is the
+        # first superuser's email, so nothing else needs setting.
+        # docs/wordpress/ is a ready Compose project for it.
+        - name: Decide whether to offer a first website
+          ansible.builtin.set_fact:
+            _website_offer: >-
+              {{ container_mode == 'compose' and projects | length == 0
+                 and not (website_prompt_declined | default(false) | bool) }}
+
+        - name: Prompt for a first website's host name
+          ansible.builtin.pause:
+            prompt: |2
+
+              This host runs no projects yet. It can serve a website now, through
+              the BunkerWeb web application firewall (WAF), with a free Let's
+              Encrypt certificate: a WordPress site from docs/wordpress/, or any
+              Compose project in a Git repository of yours.
+
+              Before you answer, point the site's DNS name (an A record) at this
+              server's public address: Let's Encrypt checks it.
+
+              To suppress this prompt, add a project to projects in
+              group_vars/all/features.yml , or press Enter: you will not be asked again.
+
+              The site's host name (e.g. www.example.com), or Enter to skip
+          register: _website_host_input
+          when: _website_offer | bool
+
+        - name: Set the first website's host name
+          ansible.builtin.set_fact:
+            _website_host: "{{ _website_host_input.user_input | default('') | trim | lower }}"
+            website_prompt_declined: "{{ _website_host_input.user_input | default('') | trim | length == 0 }}"
+          when: _website_offer | bool
+
+        - name: Validate the first website's host name
+          ansible.builtin.assert:
+            that: _website_host is match('^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$')
+            fail_msg: >-
+              '{{ _website_host }}' is not a host name (e.g. www.example.com).
+              Run the playbook again to answer the question again.
+            quiet: true
+          when: _website_offer | bool and _website_host | length > 0
+
+        - name: Prompt for the first website's repository
+          ansible.builtin.pause:
+            prompt: |2
+
+              The Git repository with the site's Compose file (docker-compose.yml at
+              its top), as an https:// URL this host can clone. For WordPress: copy
+              docs/wordpress/ into a new repository of yours (docs/wordpress/README.md).
+
+              Repository URL
+          register: _website_repo_input
+          when: _website_offer | bool and _website_host | length > 0
+
+        - name: Prompt for the first website's project name, port and secrets
+          ansible.builtin.pause:
+            prompt: |2
+
+              {{ item.text }}
+
+              {{ item.ask }} [{{ item.default }}]
+          register: _website_more_input
+          loop:
+            - text: >-
+                The project's name: its service is project-<name>, its account
+                ct-<name> (a-z, 0-9 and -, starting with a letter).
+              ask: Project name
+              default: "{{ _website_name_default }}"
+            - text: >-
+                The port its Compose file publishes on 127.0.0.1, where only the
+                WAF reaches it (docs/wordpress publishes "127.0.0.1:20001:80").
+              ask: Upstream port
+              default: "20001"
+            - text: >-
+                Secrets its Compose file expects, generated at random on the host
+                (names separated by spaces; docs/wordpress needs db_password).
+                "none" for none.
+              ask: Secrets
+              default: db_password
+            - text: >-
+                May it connect out to HTTPS sites (WordPress updates, plugins
+                and themes)? Without it, only the WAF and DNS reach it.
+              ask: Allow outbound HTTPS (yes/no)
+              default: "yes"
+          loop_control:
+            label: "{{ item.ask }}"
+          vars:
+            _website_name_default: >-
+              {{ (_website_host | regex_replace('^www\.', '')).split('.') | first
+                 | regex_replace('[^a-z0-9-]', '-') | regex_replace('^[^a-z]+', '') | truncate(23, true, '')
+                 | default('site', true) }}
+          when: _website_offer | bool and _website_host | length > 0
+
+        - name: Build the first website's projects entry
+          ansible.builtin.set_fact:
+            _website_project: >-
+              {%- set a = _website_more_input.results | map(attribute='user_input') | map('trim') | list -%}
+              {%- set d = _website_more_input.results | map(attribute='item.default') | list -%}
+              {%- set v = [] -%}
+              {%- for i in range(4) -%}{%- set _ = v.append(a[i] if a[i] | length > 0 else d[i]) -%}{%- endfor -%}
+              {%- set secrets = [] if v[2] | lower == 'none' else v[2].split() -%}
+              {{ {'name': v[0], 'repo': _website_repo_input.user_input | trim, 'branch': 'main',
+                  'secrets': secrets,
+                  'egress_ports': ([{'port': 443, 'proto': 'tcp', 'dest': 'any', 'comment': 'HTTPS: updates, plugins, themes'}]
+                                   if v[3] | lower in ['y', 'yes'] else []),
+                  'waf': {'server_names': [_website_host], 'upstream_port': v[1] | int}} }}
+          when: _website_offer | bool and _website_host | length > 0
+
+        - name: Validate the first website's answers
+          ansible.builtin.assert:
+            that:
+              - _website_project.repo is match('^(https://|ssh://|git@|file:///)\S+$')
+              - _website_project.name is match('^[a-z][a-z0-9-]{0,22}$')
+              - _website_project.waf.upstream_port | int > 1023 and _website_project.waf.upstream_port | int < 65536
+              - _website_project.secrets | reject('match', '^[a-z][a-z0-9_]{0,62}$') | list | length == 0
+            fail_msg: >-
+              The website's answers do not fit: the repository must be an
+              https:// URL, the name 1-23 of a-z, 0-9 and - starting with a
+              letter, the port 1024-65535, each secret a-z, 0-9 and _ starting
+              with a letter. Got {{ _website_project | to_json }}. Run the
+              playbook again to answer again.
+            quiet: true
+          when: _website_offer | bool and _website_host | length > 0
+
+        - name: Use the first website's answers
+          ansible.builtin.set_fact:
+            projects: "{{ [_website_project] }}"
+            bunkerweb_enabled: true
+            _website_prompted: true
+          when: _website_offer | bool and _website_host | length > 0
+
+        # Settings the prompts save to z_saved.yml win over features.yml, so a
+        # projects list (or bunkerweb_enabled) written in features.yml later
+        # would be silently ignored. Refuse that instead: the entry belongs in
+        # one file.
+        - name: Read the features file's own projects and WAF setting
+          ansible.builtin.set_fact:
+            _features_raw: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/group_vars/all/features.yml') | from_yaml }}"
+            _saved_raw: >-
+              {{ (lookup('ansible.builtin.file', playbook_dir ~ '/group_vars/all/z_saved.yml', errors='ignore')
+                  | default('', true) | from_yaml) or {} }}
+          delegate_to: localhost
+          run_once: true
+          become: false
+
+        - name: Refuse a website saved by the prompts and set in features.yml too
+          ansible.builtin.assert:
+            that: >-
+              'projects' not in _saved_raw
+              or ((_features_raw.projects | default([]) | length == 0)
+                  and not (_features_raw.bunkerweb_enabled | default(false) | bool))
+            fail_msg: >-
+              group_vars/all/z_saved.yml holds the website the first-run
+              prompts set up (projects, bunkerweb_enabled), and
+              group_vars/all/features.yml now sets projects or
+              bunkerweb_enabled too; z_saved.yml would win and your change
+              would be ignored. Move the projects entry from z_saved.yml into
+              features.yml, set bunkerweb_enabled there, and delete both from
+              z_saved.yml .
+            quiet: true
+          run_once: true
+
+        # §doc playbook.vault-create — Create the vault
+        # No vault/secrets.yml yet: ask for the one secret every host needs,
+        # the SMTP login its alerts are sent with, and a new vault password,
+        # then write the file already encrypted (Ansible's vault filter, on
+        # this control node: the secrets never touch the disk in the clear).
+        # Every later run needs --ask-vault-pass; other secrets are added with
+        # ansible-vault edit vault/secrets.yml (vault/secrets.yml.example).
+        - name: Prompt for the SMTP login and a vault password
+          ansible.builtin.pause:
+            prompt: |2
+
+              {{ item.text }}
+
+              {{ item.ask }}
+            echo: "{{ item.echo }}"
+          register: _vault_inputs
+          loop:
+            - text: >-
+                vault/secrets.yml does not exist yet. The playbook will create it,
+                encrypted, with the login your alert emails are sent with
+                ({{ alert_smtp_provider }}). {{ _hint_proton if alert_smtp_provider == 'protonmail' else _hint_app }}
+              ask: "SMTP login [{{ from_email }}]"
+              echo: true
+            - text: The SMTP password (not shown as you type).
+              ask: SMTP password
+              echo: false
+            - text: >-
+                A new vault password, which encrypts vault/secrets.yml: at least
+                12 characters. Keep it in a password manager; every later run
+                asks for it (--ask-vault-pass).
+              ask: Vault password
+              echo: false
+            - text: The vault password again.
+              ask: Vault password (again)
+              echo: false
+          loop_control:
+            label: "{{ item.ask }}"
+          vars:
+            _hint_proton: "Proton Mail: your Proton address, then the password Proton Mail Bridge generated."
+            _hint_app: >-
+              Gmail, Outlook and Fastmail need an app password, not your account
+              password (vault/secrets.yml.example says where to get one).
+          no_log: true
+          when: not _vault_file.stat.exists
+
+        - name: Collect the SMTP login and the vault password
+          ansible.builtin.set_fact:
+            _vault_secrets: >-
+              {%- set a = _vault_inputs.results | map(attribute='user_input') | list -%}
+              {{ [a[0] | trim | default(from_email, true), a[1], a[2], a[3]] }}
+          no_log: true
+          when: not _vault_file.stat.exists
+
+        - name: Validate the SMTP login and the vault password
+          ansible.builtin.assert:
+            that:
+              - _vault_secrets[1] | length > 0
+              - _vault_secrets[2] | length >= 12
+              - _vault_secrets[2] == _vault_secrets[3]
+            fail_msg: >-
+              The SMTP password is empty, or the vault password is shorter than
+              12 characters, or the two vault passwords differ. Nothing was
+              written: run the playbook again.
+            quiet: true
+          no_log: true
+          when: not _vault_file.stat.exists
+
+        - name: Write the encrypted vault file
+          ansible.builtin.copy:
+            dest: "{{ playbook_dir }}/vault/secrets.yml"
+            content: "{{ _vault_text | ansible.builtin.vault(_vault_secrets[2]) }}"
+            mode: "0600"
+            decrypt: false
+            force: false
+          vars:
+            _vault_names: >-
+              {{ ['vault_protonmail_email', 'vault_protonmail_bridge_password'] if alert_smtp_provider == 'protonmail'
+                 else ['vault_alert_smtp_user', 'vault_alert_smtp_password'] }}
+            # Each value as a JSON string, which YAML reads back unchanged.
+            _vault_text: |
+              # vault/secrets.yml: created by the first-run prompts. Edit with
+              #   ansible-vault edit vault/secrets.yml
+              # Other secrets: vault/secrets.yml.example .
+              {{ _vault_names[0] }}: {{ _vault_secrets[0] | to_json }}
+              {{ _vault_names[1] }}: {{ _vault_secrets[1] | to_json }}
+          delegate_to: localhost
+          run_once: true
+          become: false
+          no_log: true
+          when: not _vault_file.stat.exists
+          # decrypt: false — copy would otherwise try to decrypt the vaulted
+          # content it is given. force: false — never overwrite a vault file.
+
+        - name: Use the new vault's secrets for this run
+          ansible.builtin.set_fact:
+            vault_alert_smtp_user: "{{ _vault_secrets[0] if alert_smtp_provider != 'protonmail' else omit }}"
+            vault_alert_smtp_password: "{{ _vault_secrets[1] if alert_smtp_provider != 'protonmail' else omit }}"
+            vault_protonmail_email: "{{ _vault_secrets[0] if alert_smtp_provider == 'protonmail' else omit }}"
+            vault_protonmail_bridge_password: "{{ _vault_secrets[1] if alert_smtp_provider == 'protonmail' else omit }}"
+          no_log: true
+          when: not _vault_file.stat.exists
+
+        - name: Say how later runs reach the vault
+          ansible.builtin.debug:
+            msg: >-
+              Created vault/secrets.yml, encrypted with the vault password you
+              chose. Every later run needs it: add --ask-vault-pass. Add other
+              secrets with: ansible-vault edit vault/secrets.yml
+          run_once: true
+          when: not _vault_file.stat.exists
 
         # Write all collected values back to the controller so re-runs skip the
         # prompts. z_saved.yml is loaded last (alphabetically after quickstart.yml)

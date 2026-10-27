@@ -108,6 +108,7 @@
           'waf_upstreams': r.item.waf_upstreams | default([]),
           'host_loopback': r.item.host_loopback | default([]),
           'egress_dns': r.item.egress_dns | default(true) | bool,
+          'secrets': r.item.secrets | default([]),
           'exposed_to_attackers': r.item.exposed_to_attackers | default(false) | bool,
           'crowdsec': r.item.crowdsec | default(''),
           'log_alerts': r.item.log_alerts | default({})

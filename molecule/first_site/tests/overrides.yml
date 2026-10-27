@@ -1,0 +1,17 @@
+---
+# Test-only (molecule/first_site/molecule.yml): what a container cannot do.
+# The defaults (advanced.yml) without Let's Encrypt, the JavaScript
+# challenge, rate limits or bad-behaviour bans.
+bunkerweb_settings:
+  AUTO_LETS_ENCRYPT: "no"
+  USE_MODSECURITY: "yes"
+  USE_MODSECURITY_CRS: "yes"
+  CUSTOM_CONF_MODSEC_CRS_PARANOIA: 'SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=1"'
+  USE_BAD_BEHAVIOR: "no"
+  USE_ANTIBOT: "no"
+  USE_LIMIT_REQ: "no"
+  ALLOWED_METHODS: "GET|POST|HEAD"
+  MAX_CLIENT_SIZE: "10m"
+  USE_CROWDSEC: "no"
+  USE_BUNKERNET: "no"
+  SEND_ANONYMOUS_REPORT: "no"

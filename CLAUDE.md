@@ -40,8 +40,9 @@ ansible-galaxy collection install -r requirements.yml     # installs into ./coll
 # Activate the toolchain in each new shell before any command below
 . .venv/bin/activate
 
-# First run (fresh server on port 22), as the provider's account
-ansible-playbook playbook.yml -i inventory/hosts.ini -u root -k --ask-vault-pass
+# First run (fresh server on port 22), as the provider's account; without
+# vault/secrets.yml the prompts create it (add --ask-vault-pass once it exists)
+ansible-playbook playbook.yml -i inventory/hosts.ini -u root -k
 
 # Full provisioning run, as your own admin account (after it enrolled TOTP and set
 # a sudo password: open one TOTP-authenticated connection per host first, which
@@ -110,7 +111,7 @@ host/
 
 **Task naming:** Task `name` fields should be clear, concise plain English descriptions of what is being done (e.g., `"Disable core dumps"`). Use inline comments in the task body to explain why and how.
 
-**Bootstrap safety:** The first 4 roles (base, users, ssh, firewall) are tagged `bootstrap` and are safe to run on a fresh server with default SSH on port 22. The full playbook run (`-u root -k --ask-vault-pass`) is the recommended first-run path — the bootstrap tag remains for targeted re-runs of just those roles.
+**Bootstrap safety:** The first 4 roles (base, users, ssh, firewall) are tagged `bootstrap` and are safe to run on a fresh server with default SSH on port 22. The full playbook run (`-u root -k`, which creates the vault on a first run) is the recommended first-run path — the bootstrap tag remains for targeted re-runs of just those roles.
 
 **User roles:** `admin_users[]` entries have an optional `role` field: `superuser` (default, full sudo, which needs the password they set at first login) or `project-admin` (scoped sudo for assigned projects only: full control of each assigned project's own engine, `sudo -u ct-<project> podman|docker`, never the root-equivalent docker group). The `project_admins` field on `projects[]` entries assigns project-admins to specific projects. On production hosts, compose files are root-owned read-only to prevent privilege escalation. On dev hosts (`unsafe_dev_server=true` in inventory), project-admins get writable compose files — an intentional security relaxation that is flagged by Ansible warnings and a login banner.
 

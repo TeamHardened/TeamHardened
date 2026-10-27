@@ -34,6 +34,18 @@ fail2ban_ignoreip: {{ fail2ban_ignoreip | to_json }}
    "skip"; the prompt is not repeated for them. #}
 fail2ban_ignoreip_declined: {{ fail2ban_ignoreip_declined | unique | to_json }}
 {% endif %}
+{% if website_prompt_declined | default(false) | bool %}
+{# The first-website question was answered with Enter: not asked again. #}
+website_prompt_declined: true
+{% endif %}
+{% if _website_prompted | default(false) | bool or 'projects' in _saved_raw | default({}) %}
+{# The first website the prompts set up (playbook.yml, "A first website").
+   To manage it in features.yml instead, move it there and delete these
+   lines; the playbook refuses both at once. #}
+bunkerweb_enabled: true
+projects:
+{{ projects | to_nice_yaml(indent=2, width=4096) | indent(2, first=True) -}}
+{% endif %}
 {% if container_mode is defined %}
 container_mode: "{{ container_mode }}"
 {% endif %}

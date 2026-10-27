@@ -41,6 +41,10 @@ projects_engine_socket:
 # Where an account's named volumes (its data) live, under its home: what
 # projectctl backs up before an update (the backup role's nightly backup
 # names the same directories).
+# Where each project's generated secrets live, in its account's private
+# home (accounts.yml, "Generated secrets"); backed up with its volumes.
+projects_secrets_subdir: project-secrets
+
 projects_volumes_subdir:
   podman: .local/share/containers/storage/volumes
   docker: .local/share/docker/volumes

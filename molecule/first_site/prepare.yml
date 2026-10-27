@@ -1,0 +1,108 @@
+---
+# =============================================================================
+# molecule/first_site/prepare.yml — the container, the WordPress repository,
+# and the first-run prompts answered as a person would
+# =============================================================================
+
+- name: Prepare — container adjustments and the WordPress repository
+  hosts: all
+  become: true
+  tasks:
+    - name: Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Load netfilter modules (required by ufw)
+      community.general.modprobe:
+        name: "{{ item }}"
+      loop: [iptable_filter, ip6table_filter, iptable_nat, ip6table_nat]
+      failed_when: false
+
+    - name: Install git, sudo and the test helpers
+      ansible.builtin.package:
+        name: [git, curl, python3, acl, sudo]
+        state: present
+
+    # Test-only: systemd makes / shared at boot on a real host
+    # (molecule/podman/prepare.yml).
+    - name: Make / a shared mount (test container only)
+      ansible.builtin.command: mount --make-rshared /
+      changed_when: false
+
+    # Test-only: Docker Hub's anonymous pull limit (molecule/podman/prepare.yml).
+    - name: Create the registries drop-in directory (before Podman is installed)
+      ansible.builtin.file:
+        path: /etc/containers/registries.conf.d
+        state: directory
+        mode: "0755"
+
+    - name: Pull Docker Hub images through mirror.gcr.io (test only)
+      ansible.builtin.copy:
+        dest: /etc/containers/registries.conf.d/90-molecule-mirror.conf
+        mode: "0644"
+        content: |
+          [[registry]]
+          prefix = "docker.io"
+          location = "registry-1.docker.io"
+
+          [[registry.mirror]]
+          location = "mirror.gcr.io"
+
+    # The repository an admin would make from docs/wordpress/, unchanged:
+    # its files, committed on main.
+    - name: Create the WordPress repository directory
+      ansible.builtin.file:
+        path: /srv/wordpress
+        state: directory
+        mode: "0755"
+
+    - name: Copy docs/wordpress into it
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: /srv/wordpress/
+        mode: "0644"
+      loop:
+        - ../../docs/wordpress/docker-compose.yml
+        - ../../docs/wordpress/.gitignore
+
+    - name: Commit it on main
+      ansible.builtin.shell: |
+        set -e
+        cd /srv/wordpress
+        [ -d .git ] && exit 0
+        git init -q -b main
+        git add -A
+        git -c user.name=molecule -c user.email=molecule@molecule.test commit -q -m "WordPress from docs/wordpress"
+        echo committed
+      register: _wp_repo
+      changed_when: "'committed' in _wp_repo.stdout"
+
+# The prompts, on a copy of this repository: the files the answers write
+# (group_vars/all/z_saved.yml, vault/secrets.yml) land in the copy, never in
+# the working tree, and the copy starts without either, as a fresh checkout.
+- name: Prepare — answer the first-run prompts
+  hosts: localhost
+  gather_facts: false
+  vars:
+    _copy: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/repo"
+  tasks:
+    - name: Copy this repository's files (tracked and new, nothing ignored)
+      ansible.builtin.shell: |
+        set -e
+        rm -rf {{ _copy | quote }}
+        mkdir -p {{ _copy | quote }}
+        cd {{ playbook_dir | quote }}/../..
+        git ls-files -co --exclude-standard -z | tar --null -cf - -T - | tar -xf - -C {{ _copy | quote }}
+        ln -s "$PWD/collections" {{ _copy | quote }}/collections
+      changed_when: true
+
+    - name: Answer playbook.yml's prompts in a terminal
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/files/answer-prompts.py"
+          - "{{ _copy }}"
+          - "{{ lookup('env', 'MOLECULE_INVENTORY_FILE') }}"
+          - "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/prompts.log"
+      changed_when: true

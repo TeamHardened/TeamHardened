@@ -19,7 +19,8 @@
         'waf_paranoia_min': _site.paranoia_level | default(1) | int,
         'update_enabled': p.update_enabled,
         'rollback_wait_seconds': p.rollback_wait_seconds,
-        'log_alerts': p.log_alerts
+        'log_alerts': p.log_alerts,
+        'secrets': p.secrets
       }}) -%}
 {%- endfor -%}
 {{ {
@@ -39,6 +40,7 @@
     'no_new_privileges': containers_no_new_privileges_enabled | bool,
     'hostname': server_hostname,
     'git_dir': projects_git_dir,
+    'secrets_subdir': projects_secrets_subdir,
     'backup': {
       'enabled': backup_enabled | default(false) | bool,
       'env_file': '/etc/restic/env',

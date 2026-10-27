@@ -141,6 +141,11 @@ projects: []
 #   peer_ports: []                     # e.g. [{port: 9000, proto: tcp, comment: "Restic S3 API"}]
 #   egress_ports: []                   # e.g. [{port: 443, proto: tcp, dest: any, comment: "HTTPS"}]
 #   egress_dns: true                   # false: no DNS either (a honeypot)
+#   secrets: []                        # e.g. [db_password]: each made once at random on the
+#                                      # host and given to the containers as the Compose
+#                                      # secret of that name (/run/secrets/db_password),
+#                                      # never typed or committed. See roles/projects/README.md
+#                                      # ("Generated secrets").
 #   exposed_to_attackers: false        # true for a honeypot: warned when it shares a host
 #   crowdsec: cowrie                   # a honeypot's events feed CrowdSec bans
 #   log_alerts: {mode: immediate, source_field: src_host}   # alerts from its JSON events

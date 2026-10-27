@@ -1,0 +1,75 @@
+---
+# =============================================================================
+# molecule/first_site/molecule.yml — a first website from the prompts alone
+#
+# Proves that answering playbook.yml's first-run prompts is all a new host
+# needs to serve a WordPress site through the WAF: prepare.yml runs the real
+# playbook's prompts in a terminal (files/answer-prompts.py), as a person
+# would, on a copy of this repository with no z_saved.yml and no vault
+# file; converge.yml then runs the real playbook from that copy with the
+# files the answers wrote (z_saved.yml, the encrypted vault), and verify.yml
+# checks WordPress, its generated database password and the WAF.
+#
+# Test-only, and nothing about the site: the roles a site needs (users,
+# firewall, projects; the projects role runs the WAF) rather than every
+# role, which a container cannot run all of; no Let's Encrypt (the test
+# name does not resolve publicly); no JavaScript challenge, rate limit or
+# bad-behaviour bans, so plain curl requests pass (tests/overrides.yml).
+#
+# Needs internet access (packages, the WordPress, MariaDB and BunkerWeb
+# images) and ~3 GB of free disk. Run from the project root:
+#   molecule test -s first_site
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  - name: site-debian13
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    privileged: true
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling (molecule/podman/molecule.yml).
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
+    # Disk-backed, for the accounts' image stores (molecule/podman/molecule.yml).
+    volumes:
+      - /var/lib/project-accounts
+
+provisioner:
+  name: ansible
+  inventory:
+    group_vars:
+      all:
+        ansible_user: root
+    host_vars:
+      site-debian13:
+        ansible_python_interpreter: /usr/bin/python3
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+    ANSIBLE_INJECT_FACT_VARS: "False"
+
+verifier:
+  name: ansible
+
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - destroy

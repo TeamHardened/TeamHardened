@@ -366,6 +366,22 @@ The [honeypot guide](../docs/honeypot/README.md)'s two Compose projects, from lo
 
 Not covered: a real VPN interface (the lan network stands for it; `molecule/wireguard/` tests WireGuard), the placement warning's text, Telnet and port forwarding (off in the Compose files).
 
+### `molecule/first_site/` — a first website from the prompts alone (playbook.yml: users + firewall + projects roles)
+
+The real `playbook.yml`, on Debian 13, as a new admin would run it. `prepare.yml` copies this repository's files (no `z_saved.yml`, no vault file) and answers the playbook's first-run prompts in a terminal, as a person would: `files/answer-prompts.py` runs `ansible-playbook playbook.yml --tags always` under a pseudo-terminal, answers each prompt by its wording, and stops on any prompt it does not know. The WordPress repository is a local git copy of [docs/wordpress](../docs/wordpress/README.md). `converge.yml` then runs `playbook.yml` itself from that copy, with the files the answers wrote and the vault password chosen there (`vault-pass`), for the roles a site needs: a container cannot run every role. Test-only, in `tests/overrides.yml`: no Let's Encrypt (the name does not resolve publicly), and no JavaScript challenge, rate limits or bad-behaviour bans, so plain requests pass. Needs internet access (packages, the WordPress, MariaDB and BunkerWeb images).
+
+| Assertion | Why it matters |
+|---|---|
+| `z_saved.yml` holds the website (one `projects` entry: the host name, repository, upstream port, `secrets: [db_password]`, outbound HTTPS) and `bunkerweb_enabled: true`, with the admin account | The prompts' answers are a complete configuration |
+| `vault/secrets.yml` starts with `$ANSIBLE_VAULT;`, does not contain the SMTP password, and decrypts with the chosen password to the SMTP login | The vault is created encrypted, and later runs can open it |
+| `db_password` is 40 letters and digits, 0644 in a 0700 directory owned by `ct-blog`, and the containers read the same value at `/run/secrets/db_password` | A generated secret reaches the containers in place of the repository's file, and no other account can read it |
+| The WAF's database password was generated root-only (`/etc/projects/bunkerweb/db-password`, 0600) | The WAF needs no vault value |
+| WordPress's installer is served through the WAF, reaches its database, installs, and the front page shows the site's title | The site works end to end, from the answers alone |
+| An XSS probe gets `403`; `nobody` cannot connect to `127.0.0.1:20001` | The site is protected, and the WAF is the only way in |
+| Idempotence (of the real playbook's run) | Re-runs change nothing, and no prompt is asked again |
+
+Not covered: Let's Encrypt, the roles a container cannot run (base, ssh, auditd and the rest; their own scenarios test them), Proton Mail's prompt variant.
+
 ### `molecule/bunkerweb_k8s/` — BunkerWeb on Kubernetes (firewall + bunkerweb roles)
 
 Two containers. `k8s-debian13` (group `kube_control_plane`) runs a single-node k3s cluster that `prepare.yml` installs as a test fixture (pinned release, checked against its SHA-256; Traefik, the service load balancer and the metrics server off, because the WAF owns ports 80/443), with a busybox web app behind the Service `app/web` and an idle `probe` pod in `default`. Converge runs `firewall` (UFW active, SSH only) and `bunkerweb` with `container_mode: kubernetes`, a `projects` entry whose `kubernetes:` section names `app/web` and whose `waf:` serves it, the chart's MariaDB and the admin UI, HTTP only, antibot and rate limit off. `k8s-client` is the "internet": the outside requests come from it, because the machine running molecule cannot reach container addresses everywhere (Docker Desktop on WSL). `/var/lib/rancher` and `/var/lib/kubelet` are anonymous volumes (containerd's overlay snapshotter cannot stack on the container's overlay filesystem); `molecule destroy` leaves them behind (`docker volume prune`). Needs internet access (k3s, Helm, the chart, Docker Hub images) and about 2.5 GB of free memory.

@@ -136,6 +136,25 @@
   loop_control:
     label: "{{ item.name }}"
 
+# §doc projects.secrets-check — Secret names
+# A secret's name is its file name on the host and its name in the Compose
+# file, so it is kept simple; listing one twice would hide a typo.
+- name: Validate each project's secret names
+  ansible.builtin.assert:
+    that:
+      - item.secrets | default([]) is sequence and item.secrets | default([]) is not string
+      - item.secrets | default([]) | reject('match', '^[a-z][a-z0-9_]{0,62}$') | list | length == 0
+      - item.secrets | default([]) | unique | length == item.secrets | default([]) | length
+    fail_msg: >-
+      projects entry '{{ item.name }}': secrets is a list of names, each
+      starting with a lowercase letter and made of a-z, 0-9 and "_" (at most
+      63 characters), each listed once, e.g. [db_password]. Got:
+      {{ item.secrets | default([]) | to_json }}
+    quiet: true
+  loop: "{{ host_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+
 - name: Refuse waf sections without the WAF
   ansible.builtin.assert:
     that: >-

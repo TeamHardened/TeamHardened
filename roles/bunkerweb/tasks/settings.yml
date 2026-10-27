@@ -39,6 +39,11 @@
     chdir: "{{ bunkerweb_dir }}"
     creates: "{{ bunkerweb_dir }}/api-token"
 
+- name: Set the managed database's password
+  ansible.builtin.include_tasks: db_password.yml
+  vars:
+    _bunkerweb_secrets_dir: "{{ bunkerweb_dir }}"
+
 - name: Read the WAF API token
   ansible.builtin.slurp:
     src: "{{ bunkerweb_dir }}/api-token"
@@ -61,7 +66,7 @@
     # A Unix socket for the managed MariaDB (it has no network at all); TLS
     # with certificate and host-name verification for an external server.
     bunkerweb_database_uri: >-
-      {%- set pw = vault_bunkerweb_db_password | default('') -%}
+      {%- set pw = bunkerweb_db_password -%}
       {%- if bunkerweb_database == 'mariadb' -%}
       mariadb+pymysql://{{ bunkerweb_database_user }}:{{ pw }}@localhost/{{ bunkerweb_database_name }}?unix_socket=/run/mysqld/mysqld.sock
       {%- elif bunkerweb_database == 'external' -%}

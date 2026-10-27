@@ -96,24 +96,24 @@ The playbook refuses to run on any other release (including older releases of th
 | File | What it controls |
 |---|---|
 | `inventory/hosts.ini` | Target server IP address(es) and SSH port |
-| `vault/secrets.yml` | Encrypted secrets: SMTP password, API tokens, VPN keys |
+| `vault/secrets.yml` | Encrypted secrets: SMTP password, API tokens, VPN keys (the first run creates it) |
 | `group_vars/all/quickstart.yml` | Server hostname, admin accounts, SSH keys, SMTP alerts |
 | `group_vars/all/features.yml` | Optional features: VPN, backups, WAF, monitoring, webhooks |
 | `group_vars/all/advanced.yml` | Tuning parameters with safe defaults — rarely needs editing |
 
 
-```bash
-# Create `vault/secrets.yml` from the included example before your first run
-cp vault/secrets.yml.example vault/secrets.yml 
-ansible-vault encrypt vault/secrets.yml
+**A first website, from the prompts alone:** on a host with no projects, the first run also offers a website served through the WAF with a free certificate. Give it the site's host name (its DNS already pointing at the server) and a Git repository with its Compose file. [docs/wordpress](docs/wordpress/README.md) is a ready WordPress project to copy into one.
 
+```bash
 # Activate the Ansible virtual environment (once per terminal — see prerequisites above)
 . .venv/bin/activate
 
 # First run (fresh server, default SSH port 22), as the provider's account and its
 # password, since no admin account exists yet. At "BECOME password" press Enter
-# for root, or give that account's sudo password
-ansible-playbook playbook.yml -i inventory/hosts.ini -u root -k --ask-vault-pass
+# for root, or give that account's sudo password. No --ask-vault-pass yet:
+# without vault/secrets.yml the prompts ask for the SMTP login and a new vault
+# password, and create the file, encrypted
+ansible-playbook playbook.yml -i inventory/hosts.ini -u root -k
 
 # Then each admin logs in once, to set up TOTP and (superusers) a sudo password
 ssh -t <your-admin-name>@<server>

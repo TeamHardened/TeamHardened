@@ -25,7 +25,7 @@
 
 - **No network at all.** MariaDB runs with `--skip-networking` and `network_mode: none`. It serves BunkerWeb only through a Unix socket in a volume mounted by the scheduler and the UI and nothing else. No port is open on the host, in a pod, or anywhere; the database cannot make or accept a connection.
 - **Unprivileged.** Runs directly as the image's `mysql` user (UID 999; `user:`), so it needs no capabilities (the image's entrypoint would otherwise start as root and drop privileges with `gosu`). `cap_drop: ALL`, `no-new-privileges`, pinned by digest.
-- **Secrets.** `vault_bunkerweb_db_password` (the BunkerWeb user); the root password is random and never stored (`MARIADB_RANDOM_ROOT_PASSWORD`), because nothing needs it.
+- **Secrets.** `vault_bunkerweb_db_password` (the BunkerWeb user; since 2026-10-27 generated on the host when the vault has none); the root password is random and never stored (`MARIADB_RANDOM_ROOT_PASSWORD`), because nothing needs it.
 - **Data** in a named volume in the WAF account's private home (Podman) or Docker's volume store.
 
 ### 3.2 An external database (`bunkerweb_database: external`)
