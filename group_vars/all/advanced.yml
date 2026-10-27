@@ -1181,28 +1181,13 @@ bunkerweb_settings:
   # CrowdSec's community threat feed: needs a free CrowdSec account
   # (https://app.crowdsec.net/) and vault_bunkerweb_crowdsec_api_key.
   USE_CROWDSEC: "no"
-  # Data this host sends out, on purpose, to BunkerWeb's makers
-  # (api.bunkerweb.io). Both help the open-source WAF this host relies on,
-  # and this project encourages them; "no" turns either off.
-  #
-  # The anonymous report, once a day, guides BunkerWeb's development: its
-  # version, the OS, how many sites, which settings differ from the
-  # defaults (names only, never values), plugin names. Nothing about the
-  # sites' visitors or content.
+  # §doc bw.data-out — Data the WAF sends out
+  # Data sent to BunkerWeb's makers; what each sends, and why BunkerNet
+  # starts off: roles/bunkerweb/README.md, "Data the WAF sends out".
+  # Usage statistics, once a day; nothing about visitors or content.
   SEND_ANONYMOUS_REPORT: "yes"
-  # BunkerNet, BunkerWeb's community threat network, is off at first. Each
-  # time the WAF blocks a public address it reports the request: the
-  # address, the rule, the full URL with its query string, and every request
-  # header, Cookie and Authorization included; in return the host gets the
-  # network's daily list of attacking addresses to block. For an attacker
-  # that costs nothing, but a real visitor blocked by mistake (a false
-  # positive) is reported too, and on some sites that request carries what
-  # must stay private: a webmail or forum session cookie, an API token in a
-  # header, a password-reset or download link with its secret in the URL, a
-  # patient's or customer's search terms. Turn it on once waf-log shows
-  # the false positives are tuned out, for every site here, or only for
-  # sites with no logins or personal data (USE_BUNKERNET: "yes" in a site's
-  # waf.settings). Every member helps protect the others.
+  # The community threat network: turn it on once false positives are
+  # tuned out, for every site or one site's waf.settings.
   USE_BUNKERNET: "no"
 
   # --- Often adjusted first: BunkerWeb's own defaults, shown commented. ----
