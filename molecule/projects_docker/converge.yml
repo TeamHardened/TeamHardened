@@ -85,7 +85,7 @@
         MAX_CLIENT_SIZE: "10m"
         USE_GZIP: "yes"
         USE_CROWDSEC: "no"
-        USE_BUNKERNET: "yes"
+        USE_BUNKERNET: "no"
         SEND_ANONYMOUS_REPORT: "yes"
       bunkerweb_database: "{{ 'mariadb' if inventory_hostname == 'rldocker-rockylinux10' else 'sqlite' }}"
       bunkerweb_ui_enabled: "{{ inventory_hostname == 'rldocker-rockylinux10' }}"

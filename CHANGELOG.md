@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-10-27
+
+- **BunkerNet is off by default** (`USE_BUNKERNET: "no"` in `bunkerweb_settings`, where BunkerWeb's own default is on). BunkerWeb 1.6.15's source shows that each report of a blocked request carries its full URL and every request header, so a real visitor blocked by mistake can send a session cookie, a token or a secret link to BunkerWeb's makers. The comment says what is sent, gives examples of sites where that matters, and suggests turning it on once the false positives are tuned out, for every site or one site at a time. The anonymous report stays on, now with a comment listing what it sends. On a host, the WAF stops reporting to BunkerNet and stops downloading its list of attacking addresses.
+
 ## 2026-10-26
 
 - **BunkerNet and BunkerWeb's anonymous report are set explicitly** in `bunkerweb_settings` (`USE_BUNKERNET: "yes"`, `SEND_ANONYMOUS_REPORT: "yes"`, BunkerWeb's own defaults), with a comment saying the WAF sends data out through them: attack data to BunkerWeb's community threat network, which sends back its list of attacking addresses, and usage statistics to BunkerWeb's makers. This project encourages both; `"no"` turns either off. Nothing changes on a host.

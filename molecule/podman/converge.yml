@@ -81,7 +81,7 @@
         MAX_CLIENT_SIZE: "10m"
         USE_GZIP: "yes"
         USE_CROWDSEC: "no"
-        USE_BUNKERNET: "yes"
+        USE_BUNKERNET: "no"
         SEND_ANONYMOUS_REPORT: "yes"
       # Rocky: the managed MariaDB and the admin UI. Debian: the external
       # database Rocky serves (extdb project, TLS required).
