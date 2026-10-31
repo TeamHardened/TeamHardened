@@ -16,7 +16,7 @@
 # The UFW rule for the bridge is no longer recorded, so the prune step
 # (playbook.yml post_tasks) deletes it on the same full run.
 #
-# KEPT unless monitoring_server_purge_data is true: the Docker volumes with
+# KEPT unless monitoring_server_data_purge_enabled is true: the Docker volumes with
 # the metrics history, Grafana's database (users, saved dashboards) and
 # Alertmanager's silences — so re-enabling continues where it left off.
 # Kept always: the pulled images (`docker image prune -a` frees the space).
@@ -106,17 +106,17 @@
       ({{ _monitoring_server_volumes_left.stdout_lines | join(', ') }}): metrics
       history, Grafana's database and Alertmanager's silences. Re-enabling
       monitoring on this host reuses them. To delete them, set
-      monitoring_server_purge_data: true and run the playbook again.
+      monitoring_server_data_purge_enabled: true and run the playbook again.
   when:
     - _monitoring_server_docker_bin.stat.exists
-    - not (monitoring_server_purge_data | bool)
+    - not (monitoring_server_data_purge_enabled | bool)
     - _monitoring_server_volumes_left.stdout_lines | default([]) | length > 0
 
-- name: Delete the monitoring data volumes (monitoring_server_purge_data)
+- name: Delete the monitoring data volumes (monitoring_server_data_purge_enabled)
   ansible.builtin.command:
     argv: [docker, volume, rm, "{{ item }}"]
   loop: "{{ _monitoring_server_volumes_left.stdout_lines | default([]) }}"
   changed_when: true
   when:
     - _monitoring_server_docker_bin.stat.exists
-    - monitoring_server_purge_data | bool
+    - monitoring_server_data_purge_enabled | bool

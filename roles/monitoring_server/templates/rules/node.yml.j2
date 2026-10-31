@@ -44,46 +44,46 @@ groups:
       - alert: HostCpuHigh
         expr: >-
           100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job="node",mode="idle"}[10m])))
-          > [[ monitoring_alert_cpu_warn_pct ]]
+          > [[ monitoring_alert_cpu_warn_percent ]]
         for: 10m
         labels:
           severity: warning
         annotations:
           summary: "{{ $labels.instance }}: CPU {{ $value | printf \"%.0f\" }}% busy"
-          description: "CPU usage averaged over 10 minutes is above [[ monitoring_alert_cpu_warn_pct ]]%."
+          description: "CPU usage averaged over 10 minutes is above [[ monitoring_alert_cpu_warn_percent ]]%."
       - alert: HostCpuHigh
         expr: >-
           100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job="node",mode="idle"}[10m])))
-          > [[ monitoring_alert_cpu_crit_pct ]]
+          > [[ monitoring_alert_cpu_crit_percent ]]
         for: 10m
         labels:
           severity: critical
         annotations:
           summary: "{{ $labels.instance }}: CPU {{ $value | printf \"%.0f\" }}% busy"
-          description: "CPU usage averaged over 10 minutes is above [[ monitoring_alert_cpu_crit_pct ]]%."
+          description: "CPU usage averaged over 10 minutes is above [[ monitoring_alert_cpu_crit_percent ]]%."
 
       # Memory in use = what the kernel cannot hand out without swapping
       # (MemAvailable already counts reclaimable caches as free).
       - alert: HostMemoryHigh
         expr: >-
           100 * (1 - node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"})
-          > [[ monitoring_alert_mem_warn_pct ]]
+          > [[ monitoring_alert_mem_warn_percent ]]
         for: 10m
         labels:
           severity: warning
         annotations:
           summary: "{{ $labels.instance }}: memory {{ $value | printf \"%.0f\" }}% used"
-          description: "Less than [[ 100 - (monitoring_alert_mem_warn_pct | int) ]]% of memory has been available for 10 minutes."
+          description: "Less than [[ 100 - (monitoring_alert_mem_warn_percent | int) ]]% of memory has been available for 10 minutes."
       - alert: HostMemoryHigh
         expr: >-
           100 * (1 - node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"})
-          > [[ monitoring_alert_mem_crit_pct ]]
+          > [[ monitoring_alert_mem_crit_percent ]]
         for: 5m
         labels:
           severity: critical
         annotations:
           summary: "{{ $labels.instance }}: memory {{ $value | printf \"%.0f\" }}% used"
-          description: "Less than [[ 100 - (monitoring_alert_mem_crit_pct | int) ]]% of memory is available; the kernel may soon kill processes (OOM)."
+          description: "Less than [[ 100 - (monitoring_alert_mem_crit_percent | int) ]]% of memory is available; the kernel may soon kill processes (OOM)."
 
       # Per mount point. Pseudo and read-only file systems are left out: they
       # are always "full" by design (squashfs snaps, ISO images, tmpfs, ...).
@@ -91,19 +91,19 @@ groups:
         expr: >-
           100 * (1 - node_filesystem_avail_bytes{job="node",fstype!~"tmpfs|ramfs|squashfs|overlay|nsfs|fuse.*|iso9660"}
                    / node_filesystem_size_bytes{job="node",fstype!~"tmpfs|ramfs|squashfs|overlay|nsfs|fuse.*|iso9660"})
-          > [[ monitoring_alert_disk_warn_pct ]]
+          > [[ monitoring_alert_disk_warn_percent ]]
           unless on (instance, device, mountpoint) node_filesystem_readonly{job="node"} == 1
         for: 10m
         labels:
           severity: warning
         annotations:
           summary: "{{ $labels.instance }}: {{ $labels.mountpoint }} is {{ $value | printf \"%.0f\" }}% full"
-          description: "File system {{ $labels.device }} on {{ $labels.mountpoint }} is above [[ monitoring_alert_disk_warn_pct ]]%."
+          description: "File system {{ $labels.device }} on {{ $labels.mountpoint }} is above [[ monitoring_alert_disk_warn_percent ]]%."
       - alert: HostDiskSpaceLow
         expr: >-
           100 * (1 - node_filesystem_avail_bytes{job="node",fstype!~"tmpfs|ramfs|squashfs|overlay|nsfs|fuse.*|iso9660"}
                    / node_filesystem_size_bytes{job="node",fstype!~"tmpfs|ramfs|squashfs|overlay|nsfs|fuse.*|iso9660"})
-          > [[ monitoring_alert_disk_crit_pct ]]
+          > [[ monitoring_alert_disk_crit_percent ]]
           unless on (instance, device, mountpoint) node_filesystem_readonly{job="node"} == 1
         for: 5m
         labels:
@@ -112,7 +112,7 @@ groups:
           summary: "{{ $labels.instance }}: {{ $labels.mountpoint }} is {{ $value | printf \"%.0f\" }}% full"
           description: >-
             File system {{ $labels.device }} on {{ $labels.mountpoint }} is
-            above [[ monitoring_alert_disk_crit_pct ]]%. A full disk stops
+            above [[ monitoring_alert_disk_crit_percent ]]%. A full disk stops
             logging, databases and updates.
 
       # 15-minute load average per CPU. Above 1.0 work is queueing.

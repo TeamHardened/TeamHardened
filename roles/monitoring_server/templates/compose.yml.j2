@@ -214,7 +214,7 @@ services:
 
 volumes:
   # Created by the playbook (external), so `docker compose down` never
-  # deletes the data. See monitoring_server_purge_data.
+  # deletes the data. See monitoring_server_data_purge_enabled.
   prometheus-data:
     external: true
     name: {{ monitoring_server_volumes.prometheus }}

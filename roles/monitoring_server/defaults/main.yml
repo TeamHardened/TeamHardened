@@ -1,0 +1,100 @@
+---
+# =============================================================================
+# monitoring_server role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml .
+# The on/off switch and what both monitoring roles read are in
+# roles/common/defaults/main/monitoring.yml .
+# =============================================================================
+
+# §doc mon.settings — The stack's retention, limits, ports, timing and alert thresholds
+# =============================================================================
+# Monitoring server — Prometheus, Alertmanager and Grafana
+# (roles/monitoring_server/README.md). Only on hosts in the
+# [monitoring_server] inventory group, and only when monitoring_enabled: true.
+# That host needs container_mode: compose. The Grafana admin password is
+# vault_monitoring_grafana_admin_password (secrets.yml).
+# Learn: roles/monitoring_server/README.md#a-target-worth-protecting
+# =============================================================================
+
+# How often Prometheus collects metrics from every host (and evaluates the
+# alert rules). Shorter = finer graphs and faster alerts, but more storage.
+monitoring_prometheus_scrape_interval: "30s"
+
+# Retention (design decision M5): Prometheus deletes the oldest data once
+# EITHER limit is reached. Rough sizing: ~1,000-1,500 series per host at a
+# 30 s interval is ~5-10 MB per host per day, so 30 days of 10 hosts is about
+# 2-3 GB. Keep retention_size well below the free space of the disk holding
+# /var/lib/docker (the "disk full" alert fires at monitoring_alert_disk_*).
+monitoring_prometheus_retention_time: "30d"
+monitoring_prometheus_retention_size: "10GB"
+
+# Web interfaces, bound to 127.0.0.1 on the monitoring host ONLY (never
+# published to the network). Open them through an SSH tunnel, e.g.
+#   ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 admin@monitor01
+# Grafana logs in as monitoring_grafana_admin_user with the vault password;
+# Prometheus asks for the stack's internal password (see the role README).
+monitoring_grafana_port: 3000
+monitoring_prometheus_port: 9090
+monitoring_grafana_admin_user: "admin"
+
+# Alertmanager notification timing (all alerts go to the alert email and
+# the webhook targets through the alert bridge):
+#   group_wait      — wait this long after the first alert of a group, so
+#                     alerts that fire together arrive in ONE message
+#   group_interval  — wait at least this long before announcing new alerts
+#                     that joined an already-notified group
+#   repeat_interval — remind about a still-firing alert this often
+#                     (critical alerts use the shorter critical interval)
+monitoring_alertmanager_group_wait: "30s"
+monitoring_alertmanager_group_interval: "5m"
+monitoring_alertmanager_repeat_interval: "12h"
+monitoring_alertmanager_critical_repeat_interval: "4h"
+
+# Container resource limits. A runaway query or a memory leak then kills
+# only that container (Docker restarts it) instead of starving the host —
+# which may also run projects. Prometheus needs roughly 3-5 KB of
+# memory per active series: ~1,500 series per host → 1 GB is plenty for
+# 50+ hosts.
+monitoring_prometheus_memory_limit: "1g"
+monitoring_prometheus_cpu_limit: 1.0
+monitoring_alertmanager_memory_limit: "128m"
+monitoring_alertmanager_cpu_limit: 0.25
+monitoring_grafana_memory_limit: "512m"
+monitoring_grafana_cpu_limit: 0.5
+
+# Fixed private subnets for the stack's Docker networks (a.b.c.0/16 to /28,
+# last octet 0). Change them only if they clash with a network this host
+# already uses (LAN, VPN, another Docker network):
+#   internal — Prometheus, Alertmanager and Grafana talk to each other; no
+#              route to anywhere else. The alert bridge listens on its
+#              gateway (.1); Prometheus is .2, Alertmanager .3, Grafana .4
+#   scrape   — Prometheus only (.2): its way out to the exporters
+#              (monitoring_server_scrape_subnet, in
+#              roles/common/defaults/main/monitoring.yml)
+monitoring_server_internal_subnet: "172.31.250.0/24"
+
+# TCP port of the alert bridge (a host service that turns Alertmanager
+# notifications into email + syslog). It listens only on the internal
+# network's gateway address and accepts only the Alertmanager container.
+monitoring_alert_bridge_port: 9095
+
+# Removal (monitoring_enabled: false, or the host left [monitoring_server]):
+# the stack is stopped and its configuration removed, but the Docker volumes
+# with the metrics history, Grafana's database and Alertmanager's silences
+# are KEPT, so re-enabling picks up where it left off. true also deletes
+# those volumes — irreversible.
+monitoring_server_data_purge_enabled: false
+
+# Alert thresholds of the Prometheus alert rules
+# (roles/monitoring_server/README.md#alert-rules).
+# A *_warn value raises a warning, *_crit a critical alert (which replaces
+# the warning for the same host and mount point).
+monitoring_alert_cpu_warn_percent: 75 # 10-min average
+monitoring_alert_cpu_crit_percent: 90
+monitoring_alert_mem_warn_percent: 80
+monitoring_alert_mem_crit_percent: 95
+monitoring_alert_disk_warn_percent: 80 # per mount point
+monitoring_alert_disk_crit_percent: 90
+monitoring_alert_load_warn_ratio: 0.7 # load avg ÷ CPU count
+monitoring_alert_load_crit_ratio: 1.0

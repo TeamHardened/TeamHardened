@@ -10,7 +10,7 @@
 #   - this host is NOT an active monitoring server (monitoring_enabled is
 #     false, or the host is not in [monitoring_server]): stop and remove the
 #     stack if it was ever deployed (tasks/remove.yml); data volumes are kept
-#     unless monitoring_server_purge_data is true. A no-op elsewhere.
+#     unless monitoring_server_data_purge_enabled is true. A no-op elsewhere.
 #   - this host IS an active monitoring server:
 #     1. Checks prerequisites: container_mode compose, Docker present,
 #        passwords, network settings (tasks/validate.yml)

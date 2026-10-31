@@ -1,0 +1,33 @@
+---
+# =============================================================================
+# monitoring_exporter role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml .
+# The on/off switch and what both monitoring roles read are in
+# roles/common/defaults/main/monitoring.yml .
+# =============================================================================
+
+# §doc mexp.settings — Who may scrape, S.M.A.R.T.
+# =============================================================================
+# Monitoring — node_exporter on every host (roles/monitoring_exporter/README.md)
+# (only active when monitoring_enabled: true)
+# Learn: roles/monitoring_exporter/README.md#inside-a-tunnel-or-behind-a-password
+# =============================================================================
+
+# Escape hatch — leave empty. The addresses allowed to scrape are derived
+# from the inventory: each [monitoring_server] host's VPN address when a VPN
+# is enabled, otherwise its ansible_host (or monitoring_scrape_address in its
+# host_vars). Set this only when the monitoring server connects from an
+# address the inventory does not show (e.g. behind NAT, or outside the
+# inventory). IP addresses or CIDR ranges; replaces the derived list.
+monitoring_allowed_sources: []
+# - "203.0.113.5"
+
+# Per-host (host_vars), optional: monitoring_scrape_address — the address
+# the monitoring server uses to reach this host in TLS mode (default:
+# ansible_host). It is also written into the host's TLS certificate.
+
+# S.M.A.R.T. disk health (smartmontools + an hourly root timer writing
+# metrics for node_exporter). Harmless on VMs and containers: no
+# S.M.A.R.T.-capable disks are found and nothing is reported.
+monitoring_smart_enabled: true

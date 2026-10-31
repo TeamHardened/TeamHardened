@@ -295,7 +295,7 @@
       "id": 6,
       "type": "timeseries",
       "title": "CPU busy",
-      "description": "Share of CPU time not idle. Alert thresholds: monitoring_alert_cpu_warn_pct / _crit_pct (10-minute average).",
+      "description": "Share of CPU time not idle. Alert thresholds: monitoring_alert_cpu_warn_percent / _crit_percent (10-minute average).",
       "datasource": {
         "type": "prometheus",
         "uid": "monitoring-prometheus"

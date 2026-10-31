@@ -22,24 +22,3 @@
 # Learn: roles/bunkerweb/README.md#what-a-waf-does-that-a-firewall-cannot
 # -----------------------------------------------------------------------------
 bunkerweb_enabled: false
-
-# §doc mon.enable-setting — Monitoring on or off
-# -----------------------------------------------------------------------------
-# Monitoring (Prometheus) — see roles/monitoring_exporter/README.md and
-# roles/monitoring_server/README.md
-#
-# Installs node_exporter on every host: CPU, memory, disk, network, failed
-# systemd units and S.M.A.R.T. disk health. The host(s) in the
-# [monitoring_server] inventory group (required when this is true) run
-# Prometheus, Alertmanager and Grafana as hardened containers (that host
-# needs container_mode: compose) and send alerts by email and to your
-# webhook targets. Only that server may scrape the exporters: over
-# WireGuard/Tailscale when one is enabled, otherwise with TLS + a password
-# (vault_monitoring_scrape_password). Grafana's admin password is
-# vault_monitoring_grafana_admin_password (secrets.yml).
-# false removes the exporter from every host and stops the monitoring stack
-# (its data volumes are kept). Tuning (ports, retention, thresholds, excluded
-# units, S.M.A.R.T.) is in advanced.yml .
-# Learn: roles/monitoring_server/README.md#collect-decide-tell
-# -----------------------------------------------------------------------------
-monitoring_enabled: false

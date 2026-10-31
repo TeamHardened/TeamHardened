@@ -1,0 +1,57 @@
+---
+# Monitoring settings both monitoring roles (and the docker role) read. Each
+# role's own settings are in roles/monitoring_exporter/defaults/main.yml and
+# roles/monitoring_server/defaults/main.yml .
+
+# §doc mon.enable-setting — Monitoring on or off
+# -----------------------------------------------------------------------------
+# Monitoring (Prometheus) — see roles/monitoring_exporter/README.md and
+# roles/monitoring_server/README.md
+#
+# Installs node_exporter on every host: CPU, memory, disk, network, failed
+# systemd units and S.M.A.R.T. disk health. The host(s) in the
+# [monitoring_server] inventory group (required when this is true) run
+# Prometheus, Alertmanager and Grafana as hardened containers (that host
+# needs container_mode: compose) and send alerts by email and to your
+# webhook targets. Only that server may scrape the exporters: over
+# WireGuard/Tailscale when one is enabled, otherwise with TLS + a password
+# (vault_monitoring_scrape_password). Grafana's admin password is
+# vault_monitoring_grafana_admin_password (secrets.yml).
+# false removes the exporter from every host and stops the monitoring stack
+# (its data volumes are kept). Tuning is in roles/monitoring_exporter/ and
+# roles/monitoring_server/defaults/main.yml .
+# Learn: roles/monitoring_server/README.md#collect-decide-tell
+# -----------------------------------------------------------------------------
+monitoring_enabled: false
+
+# -----------------------------------------------------------------------------
+# What the exporter and the server agree on
+# -----------------------------------------------------------------------------
+
+# TCP port node_exporter listens on (9100 is the registered Prometheus
+# node_exporter port). UFW opens it to the monitoring server only.
+monitoring_exporter_port: 9100
+
+# User name the monitoring server sends with every scrape in TLS mode (no
+# VPN). The password is vault_monitoring_scrape_password (secrets.yml).
+monitoring_scrape_username: "prometheus"
+
+# Where the monitoring CA lives on the Ansible CONTROLLER (relative paths are
+# relative to the repository root): ca.key (private — never commit it, the
+# directory is git-ignored; back it up with your vault password), ca.crt,
+# issued host certificates (hosts/) and scrape-target records (targets/)
+# that the monitoring server role reads.
+monitoring_pki_dir: "monitoring-pki"
+
+# systemd units the exporter does not report (so they can never raise a
+# "failed unit" alert). Shell-style globs: * and ? only. Every other unit is
+# reported automatically — no watchlist needed. Mount, device, scope, slice
+# and automount units are always skipped (node_exporter's own default).
+monitoring_excluded_services:
+  - "session-*.scope" # PAM login sessions — created and destroyed per login
+  - "user@*.service" # Per-user systemd manager — starts/stops per session
+
+# The monitoring server's scrape network (Prometheus only, at .2): its way out
+# to the exporters, and the address the exporter on that host allows. Change
+# it only if it clashes with a network the host uses (LAN, VPN, Docker).
+monitoring_server_scrape_subnet: "172.31.251.0/24"

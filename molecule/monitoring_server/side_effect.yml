@@ -6,7 +6,7 @@
 # same roles as converge.yml, then the prune step), and checks that the
 # stack, its units, configuration, secrets, the alert bridge, the accounts
 # and the bridge's UFW rule are gone — while the three data volumes are
-# kept (monitoring_server_purge_data is false).
+# kept (monitoring_server_data_purge_enabled is false).
 # =============================================================================
 
 - name: Side effect — switch monitoring off on the monitoring server
