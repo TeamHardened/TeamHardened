@@ -1,0 +1,75 @@
+---
+# Logging and webhook settings several roles read: the remote collector
+# (auditd and the firewall forward to it), log rotation (each role's own
+# logs follow it) and the webhook switch and targets (the firewall opens
+# them, the mail relay stays the fallback).
+
+# §doc logging.remote-setting — Remote syslog collector
+# -----------------------------------------------------------------------------
+# Remote syslog forwarding (TLS)
+#
+# Forwards security-relevant logs to a remote collector or SIEM over TLS.
+# Forwarding logs off-host means an attacker who compromises this server
+# cannot destroy evidence by deleting local logs.
+#
+# CA certificate (and optionally client cert/key for mTLS) go in
+# secrets.yml . See advanced.yml for mTLS and queue options.
+# Learn: roles/logging/README.md#a-copy-the-intruder-cannot-reach
+# -----------------------------------------------------------------------------
+syslog_remote_host: "" # e.g. "syslog.example.com" — leave blank to disable
+syslog_remote_port: 6514 # RFC 5425 syslog-over-TLS port
+
+# §doc logging.alert-source — Who emails the alerts
+# Learn: roles/logging/README.md#turning-alerts-into-email
+
+# §doc webhook.enable-setting — Webhooks on or off, and the targets
+# -----------------------------------------------------------------------------
+# Webhook alerts (Slack / Discord / generic HTTPS)
+#
+# Security alerts are posted to webhook URLs in addition to email. Both fire
+# simultaneously — enabling webhooks does not replace email.
+# Webhook URLs go in secrets.yml as vault_webhook_url_*.
+#
+# Each entry: name, url, type (slack | discord | mattermost | generic), and
+# optionally alert_level — the lowest syslog severity this target receives:
+#   critical — scan findings (rootkit/malware, CVE), Falco critical+
+#   error    — ... plus failed Suricata rule updates
+#   warning  — ... plus account/security-config changes (auditd),
+#              pam-generic bans, UFW egress blocks, Suricata, CrowdSec
+#   notice   — ... plus admins' commands as root (first one at once, then
+#              one digest per burst) and sshd ban summaries
+#   info | all (default) — everything
+# Other values stop the run. Sources: auditd keys, scan findings, fail2ban,
+# CrowdSec, Falco, Suricata, UFW egress blocks (roles/webhook/README.md).
+# Operational notices (upgrade reports, digests) go to email only.
+# Learn: roles/webhook/README.md#chosen-alerts-not-the-log
+# -----------------------------------------------------------------------------
+webhook_enabled: false
+
+webhook_targets: []
+# Proprietary SaaS options:
+# - name: "Slack #security-alerts"
+#   url: "{{ vault_webhook_url_slack }}"
+#   type: slack                            # alert_level omitted: everything
+# - name: "Discord #security"
+#   url: "{{ vault_webhook_url_discord }}"
+#   type: discord
+#   alert_level: warning                   # no routine notices (admin sudo digests, sshd bans)
+#
+# FOSS self-hosted alternatives:
+# - name: "Mattermost #security-alerts"   # Mattermost (AGPL) — self-hosted Slack alternative
+#   url: "{{ vault_webhook_url_mattermost }}"
+#   type: mattermost                       # uses Slack-compatible incoming webhook format
+#   alert_level: all
+#
+# Generic HTTP endpoint (any self-hosted receiver):
+# - name: "Internal SIEM"
+#   url: "{{ vault_webhook_url_siem }}"
+#   type: generic
+#   alert_level: all
+
+logging_enabled: true
+
+log_rotate_frequency: weekly
+
+log_rotate_keep: 52 # 52 weekly rotations = 1 year (satisfies PCI-DSS 10.7)

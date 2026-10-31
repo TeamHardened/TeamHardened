@@ -19,9 +19,9 @@ ssh_sshd_owned_keys:
   PubkeyAuthentication: keys are the first factor, always
   AuthorizedKeysFile: the users role manages each admin's authorized_keys
   AllowGroups: ssh_allowgroups_enabled and admin_group
-  X11Forwarding: gui_x11_forwarding (gui role)
-  X11DisplayOffset: gui_x11_forwarding (gui role)
-  X11UseLocalhost: gui_x11_forwarding (gui role)
+  X11Forwarding: gui_x11_forwarding_enabled (gui role)
+  X11DisplayOffset: gui_x11_forwarding_enabled (gui role)
+  X11UseLocalhost: gui_x11_forwarding_enabled (gui role)
   PrintLastLog: detected from this sshd (openSUSE builds it without lastlog)
   Include: the enrollment block (ssh_totp_enabled) is the only include
   Match: a Match block runs to the end of the file; this file has one already

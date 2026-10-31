@@ -23,22 +23,22 @@ syslog_remote_host: ""
 # --- gui role ---
 gui_remote_access: xrdp # selects RDP via gnome-remote-desktop on EL10
 gui_rdp_port: 3389
-gui_x11_forwarding: false
+gui_x11_forwarding_enabled: false
 # Remote-only hosts: no login screen on a (non-existent) monitor; LightDM
 # cannot start in a test container anyway.
-gui_local_login: false
+gui_local_login_enabled: false
 # Open the port so the UFW rule (rate-limited, source-restricted) is tested.
-gui_open_remote_port: true
+gui_rdp_public_enabled: true
 gui_rdp_allowed_sources: ["10.0.0.0/8"]
 # The acknowledgement an open RDP port requires (no second factor).
-gui_rdp_public_password_only: true
+gui_rdp_password_only_accepted: true
 # fail2ban comes from the ids role, which this scenario does not run (the
 # Rocky path has no jail at all).
-gui_fail2ban_jail: false
-gui_rdp_channel_clipboard: true
-gui_rdp_channel_drives: false
-gui_rdp_channel_printer: false
-gui_rdp_channel_audio: false
+gui_rdp_fail2ban_enabled: false
+gui_rdp_clipboard_enabled: true
+gui_rdp_drives_enabled: false
+gui_rdp_printer_enabled: false
+gui_rdp_audio_enabled: false
 
 # ids is not installed in this scenario (fail2ban is not used by the EL10
 # path anyway); security_scanning (AIDE) neither.

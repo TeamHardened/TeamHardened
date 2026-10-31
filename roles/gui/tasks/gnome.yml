@@ -108,7 +108,7 @@
 
 # GDM is the login screen on the machine's monitor, and the one RDP clients
 # see with remote login. It runs whenever the desktop is on: on this stack
-# remote login needs it too, so gui_local_login: false does not stop it.
+# remote login needs it too, so gui_local_login_enabled: false does not stop it.
 - name: Enable and start GDM
   ansible.builtin.systemd_service:
     name: gdm

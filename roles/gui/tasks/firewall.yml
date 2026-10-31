@@ -1,10 +1,10 @@
 ---
 # Open the remote access port in UFW.
 #
-# This task only runs when gui_open_remote_port: true — which exposes the
+# This task only runs when gui_rdp_public_enabled: true — which exposes the
 # RDP port beyond the VPN / SSH tunnel. The strongly preferred alternative
 # is a VPN, Tailscale or WireGuard (tailscale_enabled / wireguard_enabled),
-# with gui_open_remote_port: false: those roles already let everything on
+# with gui_rdp_public_enabled: false: those roles already let everything on
 # tailscale0 / wg0 through, so RDP needs no rule of its own there.
 #
 # gui_rdp_allowed_sources (advanced.yml) narrows the RDP rule to listed

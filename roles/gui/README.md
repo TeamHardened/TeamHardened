@@ -16,7 +16,7 @@ No. Configuration, logs, services and containers are faster to manage over SSH, 
 
 ### The desktop and the way in: two choices
 
-Turning the desktop on (`gui_enabled`) gives it a login screen on the machine's own monitor (`gui_local_login`) and nothing more: no port, no remote login. Remote access is a separate setting (`gui_remote_access`, `none` by default) because it is a separate risk: it puts a login prompt in reach of the network. Turning it back to `none` removes the remote access and keeps the desktop.
+Turning the desktop on (`gui_enabled`) gives it a login screen on the machine's own monitor (`gui_local_login_enabled`) and nothing more: no port, no remote login. Remote access is a separate setting (`gui_remote_access`, `none` by default) because it is a separate risk: it puts a login prompt in reach of the network. Turning it back to `none` removes the remote access and keeps the desktop.
 
 ### Two ways in
 
@@ -53,9 +53,9 @@ Debian, Ubuntu and openSUSE get **XFCE with xrdp**: xrdp handles the connection,
 
 > **Only members of `admin_group` may log in over RDP, root never, and the RDP port stays closed unless you open it deliberately.**
 >
-> With `gui_open_remote_port: true` the role also wants `gui_rdp_public_password_only: true`, since anyone who reaches the port can guess passwords; narrow it with `gui_rdp_allowed_sources`. UFW rate-limits new connections per source, and on xrdp a fail2ban jail bans repeated failures. Over a VPN the port needs no rule at all: the tailscale and wireguard roles trust everything on `tailscale0` and `wg0`, so every tailnet device, or every peer of the WireGuard mesh (your other servers too), reaches the login screen; over SSH, tunnel `3389` to `localhost`.
+> With `gui_rdp_public_enabled: true` the role also wants `gui_rdp_password_only_accepted: true`, since anyone who reaches the port can guess passwords; narrow it with `gui_rdp_allowed_sources`. UFW rate-limits new connections per source, and on xrdp a fail2ban jail bans repeated failures. Over a VPN the port needs no rule at all: the tailscale and wireguard roles trust everything on `tailscale0` and `wg0`, so every tailnet device, or every peer of the WireGuard mesh (your other servers too), reaches the login screen; over SSH, tunnel `3389` to `localhost`.
 >
-> **Configurable:** `gui_open_remote_port`, `gui_rdp_public_password_only`, `gui_rdp_allowed_sources`, `gui_fail2ban_jail`. **In the code:** [the acknowledgement](tasks/main.yml#L124 "§doc gui.public-port"), [admins only](templates/xrdp-sesman.ini.j2#L24 "§doc gui.rdp-admins"), [the firewall rule](tasks/firewall.yml#L15 "§doc gui.firewall"), [the jail](tasks/fail2ban.yml#L11 "§doc gui.fail2ban").
+> **Configurable:** `gui_rdp_public_enabled`, `gui_rdp_password_only_accepted`, `gui_rdp_allowed_sources`, `gui_rdp_fail2ban_enabled`. **In the code:** [the acknowledgement](tasks/main.yml#L124 "§doc gui.public-port"), [admins only](templates/xrdp-sesman.ini.j2#L24 "§doc gui.rdp-admins"), [the firewall rule](tasks/firewall.yml#L15 "§doc gui.firewall"), [the jail](tasks/fail2ban.yml#L11 "§doc gui.fail2ban").
 
 </details>
 
@@ -77,10 +77,10 @@ Debian, Ubuntu and openSUSE get **XFCE with xrdp**: xrdp handles the connection,
 >
 > | Channel | Setting | Default | Risk |
 > |---|---|---|---|
-> | Clipboard | `gui_rdp_channel_clipboard` | on | the server reads what you copy; you may paste secrets |
-> | Drives | `gui_rdp_channel_drives` | off | the server reads and writes your local files |
-> | Printer | `gui_rdp_channel_printer` | off | printer drivers, a historical exploit path |
-> | Audio | `gui_rdp_channel_audio` | off | more code, little benefit |
+> | Clipboard | `gui_rdp_clipboard_enabled` | on | the server reads what you copy; you may paste secrets |
+> | Drives | `gui_rdp_drives_enabled` | off | the server reads and writes your local files |
+> | Printer | `gui_rdp_printer_enabled` | off | printer drivers, a historical exploit path |
+> | Audio | `gui_rdp_audio_enabled` | off | more code, little benefit |
 >
 > Drives and printers share one channel, so either turns both on. On GNOME the server cannot switch channels off: it offers what the client asks for, so turn them off in the client.
 >
@@ -126,7 +126,7 @@ Debian, Ubuntu and openSUSE get **XFCE with xrdp**: xrdp handles the connection,
 >
 > X11 trusts every program on a display: they can read each other's windows and type into them. `-X` (untrusted) limits what the server can do to your display; `-Y` lets it read everything you type in other windows. `X11UseLocalhost yes` keeps the forwarding port on loopback. Not on Rocky/AlmaLinux 10, which have no X server.
 >
-> **Configurable:** `gui_remote_access`, `gui_x11_forwarding`. **In the code:** [X11 forwarding](tasks/x11_forwarding.yml#L12 "§doc gui.x11").
+> **Configurable:** `gui_remote_access`, `gui_x11_forwarding_enabled`. **In the code:** [X11 forwarding](tasks/x11_forwarding.yml#L12 "§doc gui.x11").
 
 </details>
 
@@ -178,8 +178,8 @@ On Rocky/AlmaLinux 10 with remote login: `sudo grdctl --system status` shows RDP
 
 ### Enabling
 
-1. Set `gui_enabled: true` ([features.yml](../common/defaults/main/features.yml#L428 "§doc gui.enable-setting")). That alone gives a desktop on the machine's own monitor.
-2. Only if you need it from elsewhere, set `gui_remote_access: xrdp` (and `gui_local_login: false` on a machine without a monitor). On Rocky/AlmaLinux 10, add `vault_gui_rdp_username` and `vault_gui_rdp_password` (`openssl rand -base64 24`) to `secrets.yml`.
+1. Set `gui_enabled: true` ([the setting](../common/defaults/main/the deployment's settings.yml#L428 "§doc gui.enable-setting")). That alone gives a desktop on the machine's own monitor.
+2. Only if you need it from elsewhere, set `gui_remote_access: xrdp` (and `gui_local_login_enabled: false` on a machine without a monitor). On Rocky/AlmaLinux 10, add `vault_gui_rdp_username` and `vault_gui_rdp_password` (`openssl rand -base64 24`) to `secrets.yml`.
 3. Give each admin who will log in a Linux password (`sudo passwd <user>`); both login screens check it.
 4. Run the playbook. With GNOME's remote login it prints the certificate's fingerprint: note it to check the first connection.
 5. Re-initialise the AIDE baseline, which now sees new packages: `sudo aide --init` and move the new database into place.
@@ -198,7 +198,7 @@ The certificates are valid two years. Delete them and run the playbook with `--t
 
 ## Where it lives in the code
 
-- **Settings you change:** [the desktop, its local login, remote access, the open port](../common/defaults/main/features.yml#L428 "§doc gui.enable-setting") (`features.yml`); [port, sources, acknowledgement, channels, jail](../common/defaults/main/advanced.yml#L183 "§doc gui.settings") (`advanced.yml`); the GNOME gateway credentials (`secrets.yml`).
+- **Settings you change:** [the desktop, its local login, remote access, the open port](../common/defaults/main/the deployment's settings.yml#L428 "§doc gui.enable-setting"); [port, sources, acknowledgement, channels, jail](../common/defaults/main/the deployment's settings.yml#L183 "§doc gui.settings"); the GNOME gateway credentials (`secrets.yml`).
 - **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc gui.overview") · [the acknowledgement](tasks/main.yml#L124 "§doc gui.public-port") · [packages](tasks/packages.yml#L12 "§doc gui.packages") · [services switched off](tasks/disable_services.yml#L19 "§doc gui.services") · [xrdp's certificate](tasks/xrdp.yml#L22 "§doc gui.xrdp-cert") · [xrdp's sandbox](tasks/xrdp.yml#L94 "§doc gui.xrdp-sandbox") · [the firewall](tasks/firewall.yml#L15 "§doc gui.firewall") · [fail2ban](tasks/fail2ban.yml#L11 "§doc gui.fail2ban") · [X11 forwarding](tasks/x11_forwarding.yml#L12 "§doc gui.x11") · [the warning](tasks/main.yml#L84 "§doc gui.discouraged") · [GNOME](tasks/gnome.yml#L15 "§doc gui.gnome") · [GNOME's remote login](tasks/gnome_rdp.yml#L2 "§doc gui.gnome-rdp") · [xrdp off](tasks/remove_xrdp.yml#L7 "§doc gui.xrdp-remove") · [GNOME's remote login off](tasks/remove_gnome_rdp.yml#L10 "§doc gui.gnome-rdp-remove") · [removal](tasks/remove.yml#L9 "§doc gui.disable") · [GNOME's removal](tasks/remove_gnome.yml#L12 "§doc gui.gnome-remove")
 - **Templates:** [TLS](templates/xrdp.ini.j2#L21 "§doc gui.xrdp-tls") · [channels](templates/xrdp.ini.j2#L65 "§doc gui.channels") · [admins only](templates/xrdp-sesman.ini.j2#L24 "§doc gui.rdp-admins") · [no root](templates/xrdp-sesman.ini.j2#L21 "§doc gui.root") · [sessions](templates/xrdp-sesman.ini.j2#L42 "§doc gui.sessions")
 - **Tests:** the [gui scenario](../../molecule/README.md#moleculegui--the-gui-role-xfce--xrdp-on-debian-13-gnome-on-rocky-linux-10) logs in with real RDP clients on both stacks (an admin, a non-admin, root, a wrong password), checks TLS, the sandbox and the certificate, the refusals of an unacknowledged open port and of a desktop nothing can reach, turning remote access off with the desktop kept, and removal. Not covered: a full graphical session after login, the fail2ban jail, Ubuntu and openSUSE.
@@ -207,7 +207,7 @@ The certificates are valid two years. Delete them and run the playbook with `--t
 
 - **No second factor for RDP**: keep it behind a VPN or SSH.
 - **Hundreds of megabytes more software** to patch (GNOME about three times XFCE), and AIDE has to track it.
-- **On GNOME**, GDM always runs, also with `gui_local_login: false` when remote login needs it (and shows a login screen on a VM console), sessions persist after disconnect, everyone shares the gateway credentials, and channels can only be switched off in the client.
+- **On GNOME**, GDM always runs, also with `gui_local_login_enabled: false` when remote login needs it (and shows a login screen on a VM console), sessions persist after disconnect, everyone shares the gateway credentials, and channels can only be switched off in the client.
 - **The clipboard is on** by default.
 - **RSA certificates** are not quantum-safe; they are valid two years, and the RDP port is closed by default.
 

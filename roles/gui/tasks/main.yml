@@ -4,7 +4,7 @@
 # Role: gui
 # Installs an optional XFCE desktop environment, discouraged on servers and
 # off by default (gui_enabled: false), with a login screen on the machine's
-# own monitor (gui_local_login) and, as a separate further choice, remote
+# own monitor (gui_local_login_enabled) and, as a separate further choice, remote
 # access via xrdp (RDP) or SSH X11 forwarding (gui_remote_access, none by
 # default). Switching remote access off removes it and keeps the desktop.
 #
@@ -20,7 +20,7 @@
 # PulseAudio, gvfs, Bluetooth, AccountsService) and enforcing TLS on xrdp with
 # virtual channels individually controlled. A VPN (Tailscale or WireGuard) or
 # an SSH tunnel is the strongly preferred access path — keep
-# gui_open_remote_port: false.
+# gui_rdp_public_enabled: false.
 #
 # Ordering requirement: this role must run after ids (fail2ban must exist before
 # the gui fail2ban drop-in is deployed) and after base (which disables services
@@ -66,18 +66,18 @@
   ansible.builtin.assert:
     that:
       - gui_remote_access in (['none', 'xrdp', 'x11'] if gui_stack == 'xfce' else ['none', 'xrdp'])
-      - gui_local_login | bool or gui_remote_access != 'none'
-      - not (gui_remote_access == 'x11' and not gui_x11_forwarding | bool)
-      - not (gui_fail2ban_jail | bool and gui_remote_access == 'xrdp' and gui_stack == 'xfce'
+      - gui_local_login_enabled | bool or gui_remote_access != 'none'
+      - not (gui_remote_access == 'x11' and not gui_x11_forwarding_enabled | bool)
+      - not (gui_rdp_fail2ban_enabled | bool and gui_remote_access == 'xrdp' and gui_stack == 'xfce'
              and not ids_enabled | default(true) | bool)
     fail_msg: >-
       gui role configuration error. Check:
         gui_remote_access must be none, xrdp or x11{{ '' if gui_stack == 'xfce' else
         ' (on ' ~ ansible_facts.distribution ~ ' none or xrdp: RHEL 10 has no X.Org server to forward)' }}.
-        With gui_local_login: false and gui_remote_access: none nothing can
+        With gui_local_login_enabled: false and gui_remote_access: none nothing can
         reach the desktop: turn one of them on, or gui_enabled off.
-        If gui_remote_access is x11, gui_x11_forwarding must also be true.
-        If gui_fail2ban_jail is true, ids_enabled must also be true.
+        If gui_remote_access is x11, gui_x11_forwarding_enabled must also be true.
+        If gui_rdp_fail2ban_enabled is true, ids_enabled must also be true.
     quiet: true
   when: gui_enabled | bool
 
@@ -90,7 +90,7 @@
       a server administered over SSH never needs. Keep it for learning, or for a
       machine you sit in front of, and set gui_enabled: false when you are done.
       {% if gui_remote_access != 'none' %}REMOTE ACCESS IS ON ({{ gui_remote_access }}){{
-      ', AND OPEN TO THE NETWORK with a password as the only factor' if gui_open_remote_port | bool else
+      ', AND OPEN TO THE NETWORK with a password as the only factor' if gui_rdp_public_enabled | bool else
       ': reach it only through a VPN (Tailscale, WireGuard) or an SSH tunnel' }}. Turn it off with
       gui_remote_access: none.{% endif %}
   when: gui_enabled | bool
@@ -126,21 +126,21 @@
 # desktop the shared gateway credentials and then a Linux password. There is
 # no second factor, unlike SSH (key + TOTP). Reached through a VPN or an
 # SSH tunnel, the tunnel's own login supplies one; an open port puts the
-# password alone in front of the internet. So gui_open_remote_port needs
-# gui_rdp_public_password_only: true as well, a deliberate yes.
+# password alone in front of the internet. So gui_rdp_public_enabled needs
+# gui_rdp_password_only_accepted: true as well, a deliberate yes.
 - name: Require acknowledgement before opening RDP to the network
   ansible.builtin.assert:
     that:
-      - not (gui_open_remote_port | bool) or gui_remote_access == 'xrdp'
-      - not (gui_open_remote_port | bool) or (gui_rdp_public_password_only | default(false) | bool)
+      - not (gui_rdp_public_enabled | bool) or gui_remote_access == 'xrdp'
+      - not (gui_rdp_public_enabled | bool) or (gui_rdp_password_only_accepted | default(false) | bool)
     fail_msg: >-
-      gui_open_remote_port is true, which opens the RDP port in the firewall
+      gui_rdp_public_enabled is true, which opens the RDP port in the firewall
       (it also needs gui_remote_access: xrdp).
       RDP logins have no second factor: anyone who can reach the port can
-      guess passwords (rate-limited by UFW{{ ' and fail2ban' if gui_stack == 'xfce' and gui_fail2ban_jail | bool else '' }}).
+      guess passwords (rate-limited by UFW{{ ' and fail2ban' if gui_stack == 'xfce' and gui_rdp_fail2ban_enabled | bool else '' }}).
       Prefer a VPN (tailscale_enabled or wireguard_enabled) or an SSH tunnel and keep
-      gui_open_remote_port: false. To open the port anyway, also set
-      gui_rdp_public_password_only: true (advanced.yml), and narrow it with
+      gui_rdp_public_enabled: false. To open the port anyway, also set
+      gui_rdp_password_only_accepted: true (advanced.yml), and narrow it with
       gui_rdp_allowed_sources.
     quiet: true
   when: gui_enabled | bool
@@ -165,10 +165,10 @@
 
 - name: Turn on the local login screen (LightDM)
   ansible.builtin.include_tasks: display_manager.yml
-  when: gui_enabled | bool and gui_stack == 'xfce' and gui_local_login | bool
+  when: gui_enabled | bool and gui_stack == 'xfce' and gui_local_login_enabled | bool
 
 - name: Turn off the local login screen (LightDM)
-  when: gui_enabled | bool and gui_stack == 'xfce' and not (gui_local_login | bool)
+  when: gui_enabled | bool and gui_stack == 'xfce' and not (gui_local_login_enabled | bool)
   block:
     - name: Stop and disable LightDM
       ansible.builtin.systemd:
@@ -212,7 +212,7 @@
 
 - name: Open the RDP port in UFW
   ansible.builtin.include_tasks: firewall.yml
-  when: gui_enabled | bool and gui_remote_access == 'xrdp' and gui_open_remote_port | bool
+  when: gui_enabled | bool and gui_remote_access == 'xrdp' and gui_rdp_public_enabled | bool
 
 - name: Deploy fail2ban jail for remote access failures
   ansible.builtin.include_tasks: fail2ban.yml
@@ -220,7 +220,7 @@
     - gui_enabled | bool
     - gui_stack == 'xfce'
     - gui_remote_access == 'xrdp'
-    - gui_fail2ban_jail | bool
+    - gui_rdp_fail2ban_enabled | bool
     - ids_enabled | default(true) | bool
 
 - name: Apply MAC policy (SELinux / AppArmor) for GUI components
@@ -272,10 +272,10 @@
       - "Verify the certificate on first connect. SHA-256 fingerprint:"
       - "  {{ (gui_grd_status_final.stdout_lines | select('search', 'TLS fingerprint') | first).split(':', 1)[1] | trim }}"
       - "No fail2ban jail on this stack: gnome-remote-desktop does not log the client address of failed logins."
-      - "{{ _port_note[gui_open_remote_port | bool] }}"
+      - "{{ _port_note[gui_rdp_public_enabled | bool] }}"
       - "REMINDER: Re-initialise the AIDE baseline: sudo aide --init && sudo mv /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz"
   vars:
     _gui_wg_ip: "{{ wireguard_ip | default('<wireguard_ip>') }}"
     _port_note:
-      true: "UFW rate-limits new RDP connections per source address (gui_open_remote_port: true)."
-      false: "The RDP port is closed in UFW (gui_open_remote_port: false)."
+      true: "UFW rate-limits new RDP connections per source address (gui_rdp_public_enabled: true)."
+      false: "The RDP port is closed in UFW (gui_rdp_public_enabled: false)."

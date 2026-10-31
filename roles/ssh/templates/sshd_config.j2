@@ -243,8 +243,8 @@ AllowGroups {{ admin_group }}
 # from outside the server.
 {{ line('GatewayPorts') }}
 
-{% if gui_x11_forwarding | default(false) | bool %}
-# X11 forwarding is ENABLED (gui_x11_forwarding: true in settings.yml).
+{% if gui_x11_forwarding_enabled | default(false) | bool %}
+# X11 forwarding is ENABLED (gui_x11_forwarding_enabled: true in settings.yml).
 #
 # SECURITY TRADEOFF: X11 forwarding lets the SSH server connect back to the
 # admin's local X11 display. A compromised server can:
@@ -267,7 +267,7 @@ X11UseLocalhost yes
 # X11 forwarding is disabled. X11 forwarding lets the remote host access the
 # connecting admin's local X11 display — a risk of keylogging and screen capture
 # from a compromised server. A headless server has no X11 session to forward
-# to anyway. Enable by setting gui_x11_forwarding: true in settings.yml
+# to anyway. Enable by setting gui_x11_forwarding_enabled: true in settings.yml
 # (requires gui_enabled: true and gui_remote_access: x11).
 X11Forwarding no
 {% endif %}

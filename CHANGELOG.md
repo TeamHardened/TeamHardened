@@ -6,6 +6,11 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-31
 
+- **Logging, webhook and desktop settings live with their roles** (`logging`, `webhook`, `gui` each in its `defaults/main.yml`); what other roles also read is in `roles/common/defaults/main/logging.yml` (the remote collector, rotation, the webhook switch and targets) and `gui.yml` (the desktop switch, remote access, X11 forwarding). Renamed:
+  - `gui_local_login` → `gui_local_login_enabled`, `gui_x11_forwarding` → `gui_x11_forwarding_enabled`;
+  - `gui_open_remote_port` → `gui_rdp_public_enabled`, and `gui_rdp_public_password_only` → `gui_rdp_password_only_accepted`;
+  - `gui_fail2ban_jail` → `gui_rdp_fail2ban_enabled`;
+  - `gui_rdp_channel_clipboard` / `_drives` / `_printer` / `_audio` → `gui_rdp_clipboard_enabled` / `gui_rdp_drives_enabled` / `gui_rdp_printer_enabled` / `gui_rdp_audio_enabled`.
 - **Detection settings live with their roles** (`crowdsec`, `falco`, `wazuh_agent`, `sbom_scan`); the on/off switches, the Wazuh manager's address and ports and Falco's alert threshold are in `roles/common/defaults/main/detection.yml`, and `wazuh_agent_version` with the other pins in `updates.yml`. Renamed: `crowdsec_enroll` → `crowdsec_enroll_enabled`, `falco_min_priority` → `falco_alert_min_priority`, `sbom_scan_severity_alert` → `sbom_scan_alert_severities`, `sbom_scan_severity_digest` → `sbom_scan_digest_severities`.
 - **Remote access settings live with their roles** (`tailscale`, `wireguard`, `knockd`, `cloudflared` each in its `defaults/main.yml`); the on/off switches and what the firewall or ssh role also reads (Tailscale's login server and `tailscale_ssh`, WireGuard's port and admin peers) are in `roles/common/defaults/main/access.yml`, and cloudflared's openSUSE pin with the other pins in `updates.yml`. Renamed: `port_knocking_seq_timeout` → `port_knocking_sequence_timeout_seconds`. Tailscale's switches keep the names of the `tailscale set` flags they set (`--ssh`, `--accept-routes`, …).
 - **The firewall's settings all start with `firewall_`**, and say "allowlist":
@@ -23,6 +28,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
   - `unattended_upgrades_reboot` → `unattended_upgrades_reboot_enabled`;
   - `allow_unsupported_distro` → `unsupported_distro_enabled`;
   - the release pins' `_checksum_` → `_sha256_` (`kube_bench_sha256_amd64`, `helm_sha256_arm64`, `protonmail_bridge_sha256_deb`, `cloudflared_suse_sha256_amd64`, …).
+
 ## 2026-10-30
 
 - **Backup retention is restic's own `forget` options**, `restic_forget` (`keep-daily: 14`, `keep-yearly: 3`, …), merged over `restic_forget_defaults` (`roles/backup/defaults/main.yml`); `--prune` is always given, and `prune` and `dry-run` are refused. `backup_keep_last`/`_daily`/`_weekly`/`_monthly` are gone. Renamed: `backup_include_container_volumes` → `backup_container_volumes_enabled`, `backup_stop_compose` → `backup_stop_projects_enabled`. The settings the projects role also reads (on or off, exclusions, compression, those two) are in `roles/common/defaults/main/backup.yml`. With the defaults, the prune runs with the same options as before.

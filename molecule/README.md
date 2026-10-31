@@ -204,7 +204,7 @@ Container caveat: on Docker's overlay filesystem Samhain also reports `subdirect
 
 ### `molecule/gui/` — the gui role (XFCE + xrdp on Debian 13, GNOME on Rocky Linux 10)
 
-Converges the `firewall` and `gui` roles with `gui_enabled: true`, `gui_remote_access: xrdp`, `gui_local_login: false`, `gui_open_remote_port: true` and `gui_rdp_allowed_sources: ["10.0.0.0/8"]`, using test gateway credentials from `molecule/gui/vars.yml`. `prepare.yml` installs the FreeRDP client and sets the default target to `multi-user.target`, as on a minimal server. The scenario's `test_sequence` adds `side_effect` after `verify`: `side_effect.yml` re-runs the role with `gui_enabled: false` and checks the removal. The GNOME install is about 700 MB inside the container, so allow a few minutes and about 2 GB of free disk.
+Converges the `firewall` and `gui` roles with `gui_enabled: true`, `gui_remote_access: xrdp`, `gui_local_login_enabled: false`, `gui_rdp_public_enabled: true` and `gui_rdp_allowed_sources: ["10.0.0.0/8"]`, using test gateway credentials from `molecule/gui/vars.yml`. `prepare.yml` installs the FreeRDP client and sets the default target to `multi-user.target`, as on a minimal server. The scenario's `test_sequence` adds `side_effect` after `verify`: `side_effect.yml` re-runs the role with `gui_enabled: false` and checks the removal. The GNOME install is about 700 MB inside the container, so allow a few minutes and about 2 GB of free disk.
 
 | Assertion | Why it matters |
 |---|---|
@@ -217,7 +217,7 @@ Converges the `firewall` and `gui` roles with `gui_enabled: true`, `gui_remote_a
 | First `auth` rule in `/etc/pam.d/gdm-password` refuses root | Root never logs in remotely |
 | Debian (XFCE + xrdp): `xrdp` runs as the `xrdp` account (`xrdp-sesman` as root) with `NoNewPrivileges` and `ProtectSystem=full`; its key is a regular file `root:xrdp 0640` and its own certificate, not the package's link to the shared snakeoil one, whose key keeps group `ssl-cert` | xrdp parses every connection from the network; Debian ships no AppArmor profile for it |
 | Debian: real FreeRDP logins under Xvfb, each over TLS 1.2/1.3 with only TLS configured: an admin gets a session; a non-admin is refused (`not in TerminalServerUsers group`); root and a wrong password fail PAM | Only admins log in, and never in clear |
-| `gui_open_remote_port: true` without `gui_rdp_public_password_only` stops the role with an explanation | A password-only login is not opened to the network by accident |
+| `gui_rdp_public_enabled: true` without `gui_rdp_password_only_accepted` stops the role with an explanation | A password-only login is not opened to the network by accident |
 | No local login and no remote access stops the role with an explanation | A desktop nothing can reach is a mistake, not a configuration |
 | Remote access turned off with the desktop kept (Rocky: `none`; Debian: `x11`): gnome-remote-desktop or xrdp removed, with its secrets or key, its listener and its UFW rule; GNOME and GDM, or XFCE, still installed | Remote access is a separate choice, undone on its own |
 | After removal: packages gone, nothing on 3389, key/cert/credentials/`grd.conf`/state file deleted, `multi-user.target` restored, UFW rule gone, `gdm-password` removed with its package (not left as `.rpmsave`) | Switching the feature off must not leave secrets or an open port behind |

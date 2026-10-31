@@ -54,7 +54,7 @@
       Subsystem: sftp internal-sftp
 
     # GUI-related SSH variables
-    gui_x11_forwarding: false
+    gui_x11_forwarding_enabled: false
 
     # Tailscale SSH (tailscale_enabled: false means tailscale_ssh is irrelevant
     # to sshd_config, but setting it false explicitly avoids undefined variable errors)

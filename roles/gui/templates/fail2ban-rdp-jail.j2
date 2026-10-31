@@ -5,7 +5,7 @@
 # fail2ban jail for remote GUI access authentication failures.
 # Bans IPs that repeatedly fail RDP login attempts, reducing the
 # risk of brute-force attacks when the remote access port is reachable.
-# This jail is especially important when gui_open_remote_port: true.
+# This jail is especially important when gui_rdp_public_enabled: true.
 
 {% if gui_remote_access == 'xrdp' %}
 [xrdp-sesman]

@@ -2,12 +2,12 @@
 # Validate and document X11 forwarding mode.
 #
 # The actual X11Forwarding directive in sshd_config is controlled by the ssh
-# role's template (via gui_x11_forwarding variable). This task file handles
+# role's template (via gui_x11_forwarding_enabled variable). This task file handles
 # the gui-role-specific concerns: confirming xauth is installed and informing
 # the operator how to connect.
 
 # The ssh role, which runs before this one, renders and reloads sshd_config
-# with gui_x11_forwarding (run it too after changing that setting:
+# with gui_x11_forwarding_enabled (run it too after changing that setting:
 # --tags ssh,gui).
 # §doc gui.x11 — SSH X11 forwarding
 # Confirm that xauth is present (installed in packages.yml). An xauth binary

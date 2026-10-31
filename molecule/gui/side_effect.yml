@@ -21,10 +21,10 @@
     - role: gui
       vars:
         gui_enabled: true
-        gui_open_remote_port: false
+        gui_rdp_public_enabled: false
         gui_remote_access: "{{ 'none' if inventory_hostname == 'gui-rockylinux10' else 'x11' }}"
-        gui_local_login: "{{ inventory_hostname == 'gui-rockylinux10' }}"
-        gui_x11_forwarding: "{{ inventory_hostname != 'gui-rockylinux10' }}"
+        gui_local_login_enabled: "{{ inventory_hostname == 'gui-rockylinux10' }}"
+        gui_x11_forwarding_enabled: "{{ inventory_hostname != 'gui-rockylinux10' }}"
   post_tasks:
     - name: Delete playbook-created firewall rules that are no longer configured
       ansible.builtin.include_role:

@@ -1,0 +1,33 @@
+---
+# Desktop settings the ssh role reads too (X11 forwarding). The gui role's
+# own settings are in roles/gui/defaults/main.yml .
+
+# §doc gui.enable-setting — The desktop, its local login, and remote access to it
+# -----------------------------------------------------------------------------
+# Desktop GUI — DISCOURAGED on servers
+#
+# A desktop adds hundreds of packages, a display server and a login screen:
+# a large attack surface that a server administered over SSH never needs.
+# It is offered for learning, or for a machine you sit in front of. Every
+# run warns while it is on.
+#
+#   gui_enabled        installs the desktop (XFCE; GNOME on Rocky/AlmaLinux 10)
+#   gui_remote_access  a SEPARATE choice, off by default: none, xrdp (RDP),
+#                      or x11 (SSH X11 forwarding; not on Rocky/AlmaLinux 10).
+#                      Reachable only through a VPN (Tailscale, WireGuard)
+#                      or an SSH tunnel. Only admin_group may log in over RDP.
+#
+# The local login screen (gui_local_login_enabled) and opening RDP to the
+# network (gui_rdp_public_enabled, which needs gui_rdp_password_only_accepted
+# too: RDP logins check a password only, no TOTP) are gui role settings, in
+# roles/gui/defaults/main.yml .
+#
+# Rocky/AlmaLinux 10 serve RDP with gnome-remote-desktop through the GDM login
+# screen, and need vault_gui_rdp_username / vault_gui_rdp_password in
+# secrets.yml for it. See roles/gui/README.md .
+# Learn: roles/gui/README.md#should-a-server-have-a-desktop
+# -----------------------------------------------------------------------------
+gui_enabled: false
+gui_remote_access: none # none | xrdp | x11 — remote access, a separate and further risk
+
+gui_x11_forwarding_enabled: false # Enable only when gui_remote_access: x11

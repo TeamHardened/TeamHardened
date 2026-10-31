@@ -41,10 +41,10 @@
     state: present
   when: gui_remote_access == 'x11'
 
-# LightDM is only installed when gui_local_login: true.
+# LightDM is only installed when gui_local_login_enabled: true.
 # See tasks/display_manager.yml for the security tradeoff documentation.
 - name: Install display manager (LightDM)
   ansible.builtin.package:
     name: "{{ gui_display_manager_package }}"
     state: present
-  when: gui_local_login | bool
+  when: gui_local_login_enabled | bool

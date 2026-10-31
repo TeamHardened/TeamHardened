@@ -1,0 +1,38 @@
+---
+# =============================================================================
+# logging role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml .
+# What other roles also read (the remote collector, rotation) is in
+# roles/common/defaults/main/logging.yml .
+# =============================================================================
+
+# Which machine emails the alerts: "host" (this server, default) or
+# "collector" (the remote collector, docs/syslog-collector/; needs
+# syslog_remote_host). With "collector" this server only records and
+# forwards its alerts, so an intruder with root here cannot stop an alert
+# that already reached the collector from being emailed. Alerts about a
+# full disk or a failed syslog-ng are still mailed directly from here.
+alert_email_source: host
+
+# §doc logging.settings — Rotation and the remote queue
+# =============================================================================
+# Logging
+# Learn: roles/logging/README.md#a-year-of-history
+# =============================================================================
+
+# --- Remote syslog — advanced options ----------------------------------------
+# (syslog_remote_host and syslog_remote_port are)
+
+# Forwarded: auth/authpriv, kern, daemon warnings and errors, local6 (auditd),
+# local4 (Samhain), local5 (Suricata) and fail2ban's ban log. The filter and
+# the reasons are in roles/logging/templates/syslog-ng-remote.conf.j2 .
+
+# Mutual TLS: this host presents a client certificate to the remote server.
+# Requires vault_syslog_client_cert and vault_syslog_client_key in secrets.yml .
+syslog_mtls_enabled: false
+
+# Disk queue for syslog-ng when the remote server is unreachable.
+# Messages are replayed when connectivity is restored.
+syslog_queue_dir: /var/spool/syslog-ng
+syslog_queue_max_mb: 256 # Max queue size; oldest dropped when full

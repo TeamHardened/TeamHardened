@@ -1,0 +1,53 @@
+---
+# =============================================================================
+# gui role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml .
+# The desktop's on/off switch, remote access and X11 forwarding, which the
+# ssh role also reads, are in roles/common/defaults/main/gui.yml .
+# =============================================================================
+
+gui_local_login_enabled: true # a login screen on the machine's own monitor (a display manager)
+
+# Opens the RDP port to the network. Keep false: reach the desktop through a
+# VPN (Tailscale, WireGuard) or an SSH tunnel, whose login carries TOTP.
+gui_rdp_public_enabled: false
+
+# §doc gui.settings — RDP port, sources, acknowledgement, channels, jail
+# =============================================================================
+# Desktop GUI — advanced options
+# (only active when gui_enabled: true)
+# Learn: roles/gui/README.md#two-ways-in
+# =============================================================================
+
+gui_rdp_port: 3389 # xrdp, or gnome-remote-desktop on Rocky/AlmaLinux 10
+
+# Restrict who may reach the RDP port when gui_rdp_public_enabled: true.
+# Empty = any source (the UFW rule is open to the internet). List addresses or
+# CIDR networks to allow only those, e.g.:
+#   gui_rdp_allowed_sources: ["203.0.113.0/24", "198.51.100.7"]
+# Has no effect while gui_rdp_public_enabled: false (VPN / SSH tunnel).
+gui_rdp_allowed_sources: []
+
+# Acknowledges that with gui_rdp_public_enabled: true, RDP logins are guarded
+# by a password only (no TOTP, unlike SSH). The gui role refuses to open the
+# port without it. Prefer Tailscale or an SSH tunnel, whose login carries the
+# second factor.
+gui_rdp_password_only_accepted: false
+
+# Add a fail2ban jail for RDP login failures (strongly recommended if
+# gui_rdp_public_enabled: true). XFCE stack only: gnome-remote-desktop on
+# Rocky/AlmaLinux 10 does not log the client address of failed logins, so
+# that stack uses a UFW rate limit instead (see roles/gui/README.md).
+gui_rdp_fail2ban_enabled: true
+
+# RDP virtual channel controls. Each adds capability but also attack surface.
+# Enforced by xrdp. gnome-remote-desktop (Rocky/AlmaLinux 10) cannot switch
+# clipboard or audio off server-side and has no drive/printer redirection —
+# see roles/gui/README.md, "Channel toggles on Rocky/AlmaLinux 10".
+gui_rdp_clipboard_enabled: true # Copy/paste between remote and local machine
+gui_rdp_drives_enabled: false # Mount local drives in the remote session
+gui_rdp_printer_enabled: false # Print from remote session to local printers
+gui_rdp_audio_enabled: false # Play server audio through local speakers
+
+# =============================================================================

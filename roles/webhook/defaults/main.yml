@@ -1,0 +1,25 @@
+---
+# =============================================================================
+# webhook role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml .
+# The on/off switch and the targets, which other roles also read, are in
+# roles/common/defaults/main/logging.yml .
+# =============================================================================
+
+# §doc webhook.settings — Timeout and grouping window
+# =============================================================================
+# Webhook — advanced options
+# (only active when webhook_enabled: true)
+# Learn: roles/webhook/README.md#bursts-become-one-message
+# =============================================================================
+
+webhook_timeout_seconds: 10 # Per-attempt HTTP POST timeout
+
+# Quiet period for high-volume sources: fail2ban bans (per jail), UFW egress
+# blocks, Suricata alerts, and the commands each admin runs as root. Events
+# are collected until none has arrived for this many seconds, then sent as
+# one notification. For privileged commands the first one of a burst is sent
+# at once and the rest follow as one digest (roles/webhook/README.md).
+# Longer = fewer messages, later digests; shorter = more messages.
+webhook_grouping_window_seconds: 120

@@ -281,6 +281,6 @@
       Drive and printer redirection are not implemented, so they are always off.
   vars:
     _unenforced: >-
-      {{ (['clipboard'] if not (gui_rdp_channel_clipboard | bool) else [])
-         + (['audio'] if not (gui_rdp_channel_audio | bool) else []) }}
+      {{ (['clipboard'] if not (gui_rdp_clipboard_enabled | bool) else [])
+         + (['audio'] if not (gui_rdp_audio_enabled | bool) else []) }}
   when: _unenforced | length > 0

@@ -11,7 +11,7 @@ fork=true
 
 # Listen on all interfaces. UFW decides which are actually reachable: the
 # VPN interfaces (tailscale0, wg0), which the tailscale and wireguard roles
-# trust, and the RDP port elsewhere only with gui_open_remote_port.
+# trust, and the RDP port elsewhere only with gui_rdp_public_enabled.
 address=0.0.0.0
 port={{ gui_rdp_port }}
 
@@ -52,7 +52,7 @@ bulk_compression=true
 
 # Master channels switch. True when at least one channel is enabled.
 # When false, no virtual channel processing occurs at all.
-allow_channels={{ (gui_rdp_channel_clipboard or gui_rdp_channel_drives or gui_rdp_channel_printer or gui_rdp_channel_audio) | lower }}
+allow_channels={{ (gui_rdp_clipboard_enabled or gui_rdp_drives_enabled or gui_rdp_printer_enabled or gui_rdp_audio_enabled) | lower }}
 
 # Log to /var/log/xrdp.log (and syslog). Without this section xrdp falls back
 # to defaults that only work as root, and it runs as the xrdp account
@@ -65,26 +65,26 @@ EnableSyslog=true
 {# §doc gui.channels — Virtual channels #}
 [channels]
 # Clipboard: copy/paste between the remote desktop and the admin's local machine.
-# Default: enabled (gui_rdp_channel_clipboard: true).
+# Default: enabled (gui_rdp_clipboard_enabled: true).
 # Risk: a compromised server could read clipboard content; careless admins may
 # paste sensitive local data into a session. Accept for usability.
-cliprdr={{ gui_rdp_channel_clipboard | lower }}
+cliprdr={{ gui_rdp_clipboard_enabled | lower }}
 
 # Drive redirection: mounts local drives inside the remote session via the RDP
 # device-redirection protocol (rdpdr). Disabled by default.
 # Risk: a compromised server can read/write the admin's local filesystem.
 # Printer redirection also uses this channel (rdpdr handles both).
-rdpdr={{ (gui_rdp_channel_drives or gui_rdp_channel_printer) | lower }}
+rdpdr={{ (gui_rdp_drives_enabled or gui_rdp_printer_enabled) | lower }}
 
 # Audio: streams server-side audio to the admin's local speakers.
 # Disabled by default — servers rarely produce meaningful audio.
-rdpsnd={{ gui_rdp_channel_audio | lower }}
+rdpsnd={{ gui_rdp_audio_enabled | lower }}
 
 # Dynamic virtual channels (drdynvc): required for clipboard on modern RDP
 # clients (RDP 8.0+), RemoteApp, and GFX pipeline acceleration. Enabled
 # whenever clipboard is enabled since it is needed for clipboard to function
 # with current Windows and macOS RDP clients.
-drdynvc={{ gui_rdp_channel_clipboard | lower }}
+drdynvc={{ gui_rdp_clipboard_enabled | lower }}
 
 # RemoteApp (rail): allows individual remote applications to appear as windows
 # on the local desktop rather than within a full-screen remote session.

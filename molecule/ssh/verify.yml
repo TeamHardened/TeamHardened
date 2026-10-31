@@ -119,7 +119,7 @@
           X11Forwarding is not disabled. X11 forwarding allows the server to connect
           to the client's X display, which can be exploited by a malicious server or
           a compromised process on the server to read keystrokes and screen contents.
-          Only enable when gui_x11_forwarding: true is required for remote desktop use.
+          Only enable when gui_x11_forwarding_enabled: true is required for remote desktop use.
 
     - name: Assert AllowGroups is set to restrict SSH access
       ansible.builtin.assert:
@@ -756,7 +756,7 @@
             name: ssh
           vars:
             admin_group: admins
-            gui_x11_forwarding: false
+            gui_x11_forwarding_enabled: false
             tailscale_ssh: false
             sshd_config:
               Port: 2222
