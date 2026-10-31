@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-30
 
+- **auditd's settings are one map in auditd's own keys**, `auditd_conf`, merged over `auditd_conf_defaults` (`roles/auditd/defaults/main.yml`). The role's settings moved there. Five settings are gone: `auditd_max_log_file_mb` → `max_log_file`, `auditd_num_logs` → `num_logs`, `auditd_space_left_mb` → `space_left`, `auditd_admin_space_left_mb` → `admin_space_left`, `auditd_disk_full_action` → `disk_full_action`. `log_file`, `action_mail_acct` and `tcp_listen_port` are refused; a change that can stop auditing or lose records is accepted with a warning on every run. The rule-group switches and `auditd_immutable_enabled` are unchanged. With the defaults, `auditd.conf` has the same settings as before.
 - **sshd's settings are one map in sshd's own keywords**, `sshd_config`, merged over the playbook's `sshd_config_defaults` (`roles/ssh/defaults/main.yml`). The role's settings moved there from the shared defaults. Eight switches are gone:
   - `ssh_disable_password_authentication` → `PasswordAuthentication`;
   - `ssh_disable_root_login` → `PermitRootLogin`;

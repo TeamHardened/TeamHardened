@@ -1,0 +1,85 @@
+---
+# =============================================================================
+# auditd role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml .
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# §doc auditd.settings — Rotation, disk space and rule groups
+# auditd.conf, in auditd's own keys
+# Learn: roles/auditd/README.md#keeping-a-year-of-history
+#
+# Set only what you change, in auditd.conf's own names and values (man
+# auditd.conf); they are merged over auditd_conf_defaults below:
+#
+#   auditd_conf:
+#     num_logs: 150                   # two years instead of one
+#     disk_full_action: SUSPEND
+#
+# true/false are written yes/no. A key not in the defaults is added at the
+# end of the file. Refused, because other parts of the playbook depend on
+# them: log_file (ausearch, AIDE and the syslog forwarding read it there),
+# action_mail_acct (root, which the mail relay sends to the security list)
+# and tcp_listen_port (this host forwards its records, it does not collect
+# others'). A change that can stop auditing or lose records (marked ⚠️) is
+# accepted, and every run says so.
+#
+# Retention is set by size: history kept = max_log_file × num_logs MiB
+# (50 × 75 ≈ 3.7 GiB, about 52 weeks at ~10 MiB of records a day, assumed
+# for a small server: this rule set logs every root command, so busy hosts
+# produce more). auditd does not compress; reserve the full total on /var.
+# To size for your host, after a week of normal use run
+#   sudo ls -l --time-style=+%F /var/log/audit/
+# work out MiB per day, then set num_logs = MiB/day × 365 / max_log_file
+# (2–999). Raising it never deletes anything; lowering it deletes the oldest
+# files at the next rotation.
+# -----------------------------------------------------------------------------
+auditd_conf: {}
+
+# The playbook's own values. Change them through auditd_conf above, not here.
+auditd_conf_defaults:
+  local_events: true # ⚠️ false: this host's own events are not collected
+  write_logs: true # ⚠️ false: no local audit.log at all
+  log_group: root
+  log_format: ENRICHED # numbers shown with their names (uid and user, syscall)
+  flush: INCREMENTAL_ASYNC # SYNC: no record lost in a crash, much more I/O
+  freq: 50 # records buffered before a flush
+  priority_boost: 4 # scheduling boost, so auditd keeps up under load
+  max_log_file: 50 # MiB per file before rotation (≥ 1)
+  num_logs: 75 # files kept, the active one included (2–999)
+  max_log_file_action: ROTATE # ⚠️ anything else stops logging or fills the disk
+  space_left: 1024 # MiB free: email a warning (above admin_space_left)
+  space_left_action: email # ⚠️ how that warning is sent
+  verify_email: true
+  admin_space_left: 256 # MiB free: stop writing records (≥ 1)
+  admin_space_left_action: SUSPEND # ⚠️
+  disk_full_action: ROTATE # ⚠️ ROTATE overwrites the oldest; SUSPEND stops writing
+  disk_error_action: SUSPEND # ⚠️
+  q_depth: 2000 # records queued for the plugins (the syslog forwarding)
+  overflow_action: SYSLOG # ⚠️ a full queue drops records for the plugins, and says so
+  name_format: HOSTNAME # each record names its host, for the remote collector
+  transport: TCP
+  distribute_network: false
+
+# -----------------------------------------------------------------------------
+# Audit rule groups (this playbook's rules, roles/auditd/templates/audit.rules.j2)
+#
+# Visibility and forensics, not access controls: turning one off grants no
+# new access, it removes the trail for that kind of activity. Each is
+# explained in roles/auditd/README.md . Every run warns while one is off.
+# -----------------------------------------------------------------------------
+auditd_identity_file_monitoring_enabled: true # passwd, shadow, group, gshadow changes
+auditd_privilege_escalation_logging_enabled: true # commands a logged-in admin runs as root (sudo)
+auditd_root_command_logging_enabled: true # every command run as root; passwd, chage, chsh
+auditd_ssh_sudoers_monitoring_enabled: true # sudoers, PAM, sshd config and host keys
+auditd_cron_monitoring_enabled: true # cron files and directories
+auditd_kernel_module_monitoring_enabled: true # insmod, rmmod, modprobe
+auditd_file_deletion_monitoring_enabled: true # deletions and renames, by users and root
+auditd_container_runtime_monitoring_enabled: true # engine sockets, binaries, data and config
+
+# Audit rule immutability (-e 2): the rules cannot be changed, even by root,
+# until a reboot. It is what makes the groups above tamper-resistant. Anyone
+# able to flip it already has repository or vault access, a far more direct
+# path than fighting -e 2; treat turning it off as short-lived.
+auditd_immutable_enabled: true

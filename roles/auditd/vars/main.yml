@@ -1,0 +1,41 @@
+---
+# =============================================================================
+# auditd role — internal values (not settings: change auditd.conf through
+# auditd_conf, defaults/main.yml)
+# =============================================================================
+
+# auditd.conf keys refused in auditd_conf, each with what depends on it
+# (tasks/configure.yml, "Validate auditd_conf").
+auditd_conf_owned_keys:
+  log_file: ausearch, aureport, AIDE and the syslog forwarding read /var/log/audit/audit.log
+  action_mail_acct: root, which the mail relay sends to the security list
+  tcp_listen_port: this host forwards its records (logging role); it does not collect other hosts'
+
+# Keys whose change can stop auditing or lose records: accepted, and every
+# run warns about each one a deployment changed, with what it costs.
+auditd_conf_weakening_keys:
+  local_events: "⚠️ this host's own audit events are not collected."
+  write_logs: "⚠️ no local audit.log: the records exist only where they are forwarded."
+  max_log_file_action: "⚠️ only ROTATE keeps logging with bounded disk use (SUSPEND stops, KEEP_LOGS and SYSLOG fill the disk)."
+  space_left_action: "⚠️ the low-disk warning is no longer emailed."
+  admin_space_left_action: "⚠️ near a full disk, auditd now does this instead of suspending."
+  disk_full_action: "⚠️ on a full disk, auditd now does this."
+  disk_error_action: "⚠️ on a write error, auditd now does this instead of suspending."
+  overflow_action: "⚠️ a full plugin queue is now handled this way (records for the syslog forwarding may be lost silently)."
+
+# The values written to auditd.conf: the playbook's defaults with the
+# deployment's auditd_conf over them.
+auditd_conf_effective: "{{ auditd_conf_defaults | combine(auditd_conf | default({})) }}"
+
+# The keys this deployment changed from the playbook's default.
+auditd_conf_changed: >-
+  {%- set out = [] -%}
+  {%- for key, value in (auditd_conf | default({})).items()
+        if key in auditd_conf_defaults and value != auditd_conf_defaults[key] -%}
+    {%- set _ = out.append(key) -%}
+  {%- endfor -%}
+  {{ out }}
+
+# The keys this deployment adds (not in the playbook's defaults).
+auditd_conf_added: >-
+  {{ (auditd_conf | default({})).keys() | reject('in', auditd_conf_defaults.keys() | list) | list }}

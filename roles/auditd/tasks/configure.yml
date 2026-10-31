@@ -14,24 +14,41 @@
 # be overwritten on the next playbook run.
 # =============================================================================
 
-# Catch impossible rotation/disk settings before auditd sees them. auditd
-# only warns about most of these and then behaves unexpectedly (e.g. with
+# §doc auditd.conf-checks — auditd_conf checked
+# auditd_conf holds auditd.conf keys and their values. Keys other parts of
+# the playbook depend on are refused, each with the reason. Then impossible
+# rotation/disk settings are caught before auditd sees them: auditd only
+# warns about most of these and then behaves unexpectedly (e.g. with
 # num_logs < 2 it never rotates, so audit.log grows until the disk fills).
-- name: Validate auditd rotation and disk-space settings
+- name: Validate auditd_conf
   ansible.builtin.assert:
     that:
-      - auditd_max_log_file_mb | int >= 1
-      - auditd_num_logs | int >= 2
-      - auditd_num_logs | int <= 999
-      - auditd_space_left_mb | int > auditd_admin_space_left_mb | int
-      - auditd_admin_space_left_mb | int >= 1
+      - auditd_conf is mapping
+      - auditd_conf.keys() | reject('match', '^[a-z][a-z0-9_]*$') | list | length == 0
+      - auditd_conf.keys() | select('in', auditd_conf_owned_keys.keys() | list) | list | length == 0
+      - auditd_conf_effective.max_log_file | int >= 1
+      - auditd_conf_effective.num_logs | int >= 2
+      - auditd_conf_effective.num_logs | int <= 999
+      - auditd_conf_effective.space_left | int > auditd_conf_effective.admin_space_left | int
+      - auditd_conf_effective.admin_space_left | int >= 1
     fail_msg: >-
-      Invalid auditd settings in settings.yml:
-      auditd_max_log_file_mb={{ auditd_max_log_file_mb }} (must be ≥ 1),
-      auditd_num_logs={{ auditd_num_logs }} (must be 2–999),
-      auditd_space_left_mb={{ auditd_space_left_mb }} must be greater than
-      auditd_admin_space_left_mb={{ auditd_admin_space_left_mb }} (≥ 1).
+      auditd_conf takes auditd.conf keys (man auditd.conf) and their values,
+      as a map. {% for key in auditd_conf.keys() | select('in', auditd_conf_owned_keys.keys() | list) %}
+      {{ key }} is set by the playbook: {{ auditd_conf_owned_keys[key] }}.
+      {% endfor %}
+      The sizes must fit: max_log_file={{ auditd_conf_effective.max_log_file }}
+      (≥ 1), num_logs={{ auditd_conf_effective.num_logs }} (2–999),
+      space_left={{ auditd_conf_effective.space_left }} greater than
+      admin_space_left={{ auditd_conf_effective.admin_space_left }} (≥ 1).
     quiet: true
+
+- name: Warn about each auditd_conf change that can stop auditing or lose records
+  ansible.builtin.debug:
+    msg: >-
+      {{ item }} is {{ auditd_conf_effective[item] | to_json }} (auditd_conf;
+      the playbook's default is {{ auditd_conf_defaults[item] | to_json }}):
+      {{ auditd_conf_weakening_keys[item] }}
+  loop: "{{ auditd_conf_changed | select('in', auditd_conf_weakening_keys.keys() | list) | list }}"
 
 # Deploy the auditd daemon configuration file.
 # Mode 0640 (owner root, group root, world-no-access) matches the default

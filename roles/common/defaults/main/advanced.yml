@@ -548,62 +548,6 @@ falco_digest_interval_minutes: 15
 # These files are NOT managed by this playbook — create them manually.
 # Example: ["/etc/falco/falco_rules.local.yaml"]
 falco_custom_rules: []
-# §doc auditd.settings — Rotation, disk space and rule groups
-# =============================================================================
-# auditd
-# Learn: roles/auditd/README.md#keeping-a-year-of-history
-# =============================================================================
-
-# Audit log rotation is done by auditd itself, by size (there is no logrotate
-# stanza for audit.log). History kept = max_log_file × num_logs:
-#   50 MiB × 75 files = 3 750 MiB ≈ 52 weeks at ~10 MiB of audit records/day
-# (assumed for a small server; this rule set logs every root command, so busy
-# hosts produce more). auditd does not compress — reserve the full total on
-# /var. To size for your host, after a week of normal use run
-#   sudo ls -l --time-style=+%F /var/log/audit/
-# work out MiB per day, then set auditd_num_logs = MiB/day × 365 / 50
-# (2–999). Raising it never deletes anything; lowering it deletes the oldest
-# files at the next rotation.
-auditd_max_log_file_mb: 50 # Max size per log file before auditd rotates it
-auditd_num_logs: 75 # Log files kept, including the active one (50 MiB × 75 ≈ 3.7 GiB)
-
-# Action when disk is completely full.
-# ROTATE = overwrite oldest (keeps auditing running)
-# SUSPEND = stop writing (creates audit gap)
-# HALT = halt system (compliance extreme; almost never appropriate for servers)
-auditd_disk_full_action: ROTATE
-
-# Free space on the /var/log/audit filesystem (MiB) at which auditd emails a
-# warning to root (redirected to alert_email by the mail relay) — early enough
-# to clean up before anything breaks.
-auditd_space_left_mb: 1024
-
-# Free space (MiB) at which auditd stops writing audit records so it cannot
-# fill the disk completely (audit gap until resumed — restart auditd after
-# freeing space). Must be lower than auditd_space_left_mb.
-auditd_admin_space_left_mb: 256
-
-# auditd rule groups — escape hatches (default true = fully audited).
-# These are visibility/forensics toggles, not access controls: disabling one
-# does not grant new access, it only removes the forensic trail for that
-# category of activity. See roles/auditd/README.md for full threat models.
-auditd_identity_file_monitoring_enabled: true
-auditd_privilege_escalation_logging_enabled: true
-auditd_root_command_logging_enabled: true
-auditd_ssh_sudoers_monitoring_enabled: true # also covers authorized-key injection detection
-auditd_cron_monitoring_enabled: true
-auditd_kernel_module_monitoring_enabled: true
-auditd_file_deletion_monitoring_enabled: true
-auditd_container_runtime_monitoring_enabled: true
-
-# Audit rule immutability (-e 2). This is qualitatively different from the
-# toggles above: it's what makes the other rules tamper-resistant (not even
-# root can clear them without a reboot). Anyone able to flip it already has
-# repo/vault write access, a far more direct compromise path than fighting
-# -e 2. Treat any change to this as short-lived and confirm it is
-# re-enabled afterward.
-auditd_immutable_enabled: true
-
 # =============================================================================
 # §doc base.sysctl-setting — Kernel settings on or off
 # Kernel / sysctl hardening

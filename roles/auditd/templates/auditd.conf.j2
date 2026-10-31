@@ -1,3 +1,21 @@
+{#- Each key below is written by line(), from auditd_conf_effective: the
+    playbook's auditd_conf_defaults with the deployment's auditd_conf over
+    them (defaults/main.yml). A value the deployment changed carries a ⚠️
+    line naming the playbook's default. -#}
+{%- macro fmt(value) -%}
+{%- if value is sameas true -%}yes
+{%- elif value is sameas false -%}no
+{%- else -%}{{ value }}
+{%- endif -%}
+{%- endmacro -%}
+{%- macro line(key) -%}
+{%- set out = [] -%}
+{%- if key in auditd_conf_changed -%}
+{%- set _ = out.append('# ⚠️  Changed by this deployment (auditd_conf); the playbook\'s default: ' ~ fmt(auditd_conf_defaults[key])) -%}
+{%- endif -%}
+{%- set _ = out.append(key ~ ' = ' ~ fmt(auditd_conf_effective[key])) -%}
+{{ out | join('\n') }}
+{%- endmacro -%}
 # Managed by Ansible — do not edit manually. Changes will be overwritten.
 # Role: auditd | Template: auditd.conf.j2
 #
@@ -10,12 +28,9 @@
 #
 # Reference: man auditd.conf(5)
 #
-# Variables controlled in settings.yml:
-#   auditd_max_log_file_mb       — MiB per log file before rotation
-#   auditd_num_logs              — number of log files to keep (retention)
-#   auditd_space_left_mb         — free-space threshold that emails a warning
-#   auditd_admin_space_left_mb   — lower threshold at which logging suspends
-#   auditd_disk_full_action      — what to do when the disk is completely full
+# The values come from the auditd role's auditd_conf_defaults, with this
+# deployment's auditd_conf over them (roles/auditd/defaults/main.yml); a line
+# marked ⚠️ was changed by the deployment.
 
 # =============================================================================
 # Event source settings
@@ -25,13 +40,13 @@
 # Setting this to "no" would make auditd act as a remote-aggregation receiver
 # only, ignoring local kernel audit records — never appropriate for a host
 # that needs local auditing.
-local_events = yes
+{{ line('local_events') }}
 
 # write_logs = yes causes auditd to write records to the log file below.
 # Set to "no" only if you are relying entirely on audisp-remote forwarding
 # without any local copy. Keeping local logs is defence-in-depth: even if
 # remote forwarding is misconfigured, records are still on disk.
-write_logs = yes
+{{ line('write_logs') }}
 
 {# §doc auditd.conf-rotation — Rotation and retention #}
 # =============================================================================
@@ -47,7 +62,7 @@ log_file = /var/log/audit/audit.log
 # or "root" (RHEL/SUSE) allows members of the admin group to run ausearch/
 # aureport without requiring sudo. The file is created mode 0600 by auditd
 # itself; this setting only affects supplemental read access for the group.
-log_group = root
+{{ line('log_group') }}
 
 # ENRICHED format appends human-readable interpretations alongside raw values.
 # For example, a raw UID number is also shown as the username; a syscall number
@@ -57,7 +72,7 @@ log_group = root
 #
 # Alternative: RAW — stores only numeric values. Smaller records but requires
 # translation tools to read meaningfully.
-log_format = ENRICHED
+{{ line('log_format') }}
 
 # =============================================================================
 # Write performance / durability
@@ -69,19 +84,19 @@ log_format = ENRICHED
 # records are flushed frequently enough that very few are lost if the daemon
 # crashes. For high-security environments requiring zero record loss, use SYNC
 # (one fsync per record) at the cost of significantly higher I/O overhead.
-flush = INCREMENTAL_ASYNC
+{{ line('flush') }}
 
 # Number of records to buffer before forcing a disk flush. 50 means auditd
 # writes at most 50 records to the OS write buffer before calling fsync().
 # Higher values = better throughput; lower values = stronger durability.
-freq = 50
+{{ line('freq') }}
 
 # priority_boost gives the auditd process higher scheduling priority than
 # normal processes. A value of 4 (0 = no boost, max ~20) ensures the daemon
 # is not starved for CPU when the system is under heavy load and audit events
 # are being generated rapidly. Starving auditd causes records to back up in
 # the kernel's netlink socket and eventually be dropped.
-priority_boost = 4
+{{ line('priority_boost') }}
 
 # =============================================================================
 # Log rotation
@@ -98,23 +113,23 @@ priority_boost = 4
 # each (audit.log plus audit.log.1 … audit.log.<num_logs-1>), deleting the
 # oldest when a new one starts. Days of history = total size / daily volume.
 #
-# Defaults: {{ auditd_max_log_file_mb }} MiB × {{ auditd_num_logs }} files = {{ (auditd_max_log_file_mb | int) * (auditd_num_logs | int) }} MiB of audit history.
+# Here: {{ auditd_conf_effective.max_log_file }} MiB × {{ auditd_conf_effective.num_logs }} files = {{ (auditd_conf_effective.max_log_file | int) * (auditd_conf_effective.num_logs | int) }} MiB of audit history.
 # Sized for the playbook's 52-week retention target on a typical small
 # server, ASSUMING about 10 MiB of audit records per day (this rule set logs
 # every root command, so cron jobs, timers, scans and container health checks
 # dominate). auditd does not compress its files, so plan disk space for the
-# full total. Measure the real rate after a week and adjust
-# auditd_num_logs in settings.yml — see roles/auditd/README.md
+# full total. Measure the real rate after a week and adjust num_logs
+# (auditd_conf in settings.yml) — see roles/auditd/README.md
 # ("Audit log rotation and retention").
 
 # Maximum size in MiB of each individual audit log file before auditd rotates
 # it. When audit.log reaches this size, it is renamed to audit.log.1 and a
 # new audit.log is opened. Keeping files moderate makes ausearch faster and
 # limits how much is lost if a single file is corrupted.
-max_log_file = {{ auditd_max_log_file_mb }}
+{{ line('max_log_file') }}
 
 # Number of log files to keep, including the active audit.log (2–999).
-num_logs = {{ auditd_num_logs }}
+{{ line('num_logs') }}
 
 # Action when a log file reaches max_log_file:
 #   ROTATE    — start a new file and delete the oldest beyond num_logs
@@ -124,7 +139,7 @@ num_logs = {{ auditd_num_logs }}
 #
 # ROTATE is the only safe production choice — it bounds disk usage and ensures
 # continuous logging without manual intervention.
-max_log_file_action = ROTATE
+{{ line('max_log_file_action') }}
 
 # =============================================================================
 # Disk space management
@@ -136,7 +151,7 @@ max_log_file_action = ROTATE
 # the logging role forwards off-host) while there is still room to react —
 # the disk is usually filling for a reason other than the audit log, whose
 # own size is bounded by max_log_file × num_logs above.
-space_left = {{ auditd_space_left_mb }}
+{{ line('space_left') }}
 
 # Action when free space falls below space_left:
 #   email  — send a warning email to action_mail_acct (see below).
@@ -153,13 +168,13 @@ space_left = {{ auditd_space_left_mb }}
 # only logs "Email option is specified but /usr/lib/sendmail doesn't seem
 # executable" and still starts. It looks the program up again when an alert
 # fires, so alerts work once Postfix is installed.)
-space_left_action = email
+{{ line('space_left_action') }}
 
 # verify_email = yes makes auditd check, at startup, that the domain part of
 # action_mail_acct resolves. "root" has no domain part, so nothing is looked
 # up; the setting matters only if you change action_mail_acct to a full
 # address.
-verify_email = yes
+{{ line('verify_email') }}
 
 # Email address to notify when disk space is low. Postfix (mail_relay role)
 # redirects "root" to alert_email, so alerts reach the administrators'
@@ -173,8 +188,8 @@ action_mail_acct = root
 # until space is freed and auditd is resumed (`sudo systemctl restart auditd`
 # or a reboot); the email at space_left above is the warning that should
 # prevent ever getting here. Must be lower than space_left.
-admin_space_left = {{ auditd_admin_space_left_mb }}
-admin_space_left_action = SUSPEND
+{{ line('admin_space_left') }}
+{{ line('admin_space_left_action') }}
 
 # Action when the audit partition is completely full:
 #   ROTATE  — force-rotate the log, potentially overwriting old records
@@ -183,13 +198,13 @@ admin_space_left_action = SUSPEND
 #
 # ROTATE keeps logging at the cost of overwriting older records. SUSPEND is
 # safer for system stability. Choose based on your compliance requirements.
-disk_full_action = {{ auditd_disk_full_action }}
+{{ line('disk_full_action') }}
 
 # disk_error_action handles hardware errors writing to the audit log.
 # SUSPEND stops writing rather than crashing or looping on errors.
 # If disk errors occur, the administrator should be alerted via syslog
 # and the disk health should be investigated immediately.
-disk_error_action = SUSPEND
+{{ line('disk_error_action') }}
 
 # =============================================================================
 # Dispatcher (audisp) settings
@@ -210,8 +225,8 @@ disk_error_action = SUSPEND
 # These replace the old disp_qos/dispatcher keywords: since audit 3.0 the
 # dispatcher is built into auditd, and auditd 4.x only prints "option is
 # deprecated" for them and ignores them.
-q_depth = 2000
-overflow_action = SYSLOG
+{{ line('q_depth') }}
+{{ line('overflow_action') }}
 
 # =============================================================================
 # Record format options
@@ -222,7 +237,7 @@ overflow_action = SYSLOG
 # logs from multiple hosts — without hostname context, records from different
 # servers are indistinguishable. Alternatives: NONE (omit hostname), FQD (use
 # the fully-qualified domain name).
-name_format = HOSTNAME
+{{ line('name_format') }}
 
 # name = (blank) means use the system's hostname as returned by gethostname().
 # Set this to a static string if the hostname is dynamically assigned (e.g.,
@@ -246,9 +261,18 @@ name_format = HOSTNAME
 
 # Use TCP as the transport for remote aggregation (when enabled above).
 # This setting has no effect when tcp_listen_port is not set.
-transport = TCP
+{{ line('transport') }}
 
 # distribute_network = no means auditd does not attempt to distribute network
 # configuration changes to connected remote audit clients. Relevant only when
 # acting as an aggregation hub.
-distribute_network = no
+{{ line('distribute_network') }}
+{% if auditd_conf_added | length > 0 %}
+
+# =============================================================================
+# Added by this deployment (auditd_conf keys the playbook does not set)
+# =============================================================================
+{%   for key in auditd_conf_added %}
+{{ line(key) }}
+{%   endfor %}
+{% endif %}
