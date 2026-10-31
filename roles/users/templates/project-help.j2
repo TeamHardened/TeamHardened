@@ -156,7 +156,7 @@ if [ -n "${WAF[*]}" ]; then
         [ "$ign" = none ] || printf '  %-24s %signored labels: %s%s\n' "" "$D" "$ign" "$N"
     done
     printf '  %sEvery request to these sites passes BunkerWeb first: ModSecurity with the\n' "$D"
-{#   The host's bunkerweb_settings (advanced.yml), or BunkerWeb's own
+{#   The host's bunkerweb_settings (waf.yml in roles/common), or BunkerWeb's own
      default for a setting left out; YAML's true/false is yes/no. #}
 {%   set g = bunkerweb_settings | default({}) %}
 {%   set yn = {True: 'yes', False: 'no'} %}

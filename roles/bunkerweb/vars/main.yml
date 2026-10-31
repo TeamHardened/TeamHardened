@@ -83,10 +83,10 @@ bunkerweb_k8s_dir: /opt/bunkerweb-k8s
 
 # --- WAF settings shared by every runtime ----------------------------------------
 #
-# bunkerweb_settings (advanced.yml), as the scheduler gets them, by the
-# Compose template (Docker, Podman) and the Helm values (Kubernetes): every
-# value a string, YAML's true and false (an unquoted yes or no) as yes and
-# no. Why each default is what it is: the comments in advanced.yml.
+# bunkerweb_settings, as the scheduler gets them, by the Compose template
+# (Docker, Podman) and the Helm values (Kubernetes): every value a string,
+# YAML's true and false (an unquoted yes or no) as yes and no. Why each
+# default is what it is: the comments in roles/common/defaults/main/waf.yml .
 # §doc bw.global-settings — Global WAF settings, from bunkerweb_settings
 bunkerweb_global_settings: >-
   {%- set out = {} -%}

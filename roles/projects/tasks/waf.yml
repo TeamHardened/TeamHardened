@@ -38,7 +38,7 @@
         egress_ports: >-
           {{ [{'port': 443, 'proto': 'tcp', 'dest': 'any', 'comment': "WAF: Let's Encrypt, rule and blocklist updates"}]
              + ([{'port': bunkerweb_database_port | int, 'proto': 'tcp', 'dest': bunkerweb_database_address,
-                  'comment': 'WAF: external database ' ~ bunkerweb_database_host}]
+                  'comment': 'WAF: external database ' ~ bunkerweb_database_tls_name}]
                 if bunkerweb_database == 'external' else []) }}
         waf_upstreams: "{{ bunkerweb_sites }}"
         # The only loopback ports the WAF's account may reach: its upstreams

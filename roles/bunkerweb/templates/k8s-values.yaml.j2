@@ -121,8 +121,8 @@ scheduler:
 {%   endfor %}
 {% endfor %}
 
-    # --- WAF settings for every site (bunkerweb_settings, advanced.yml, where
-    # each is explained) -------------------------------------------------------
+    # --- WAF settings for every site (bunkerweb_settings, explained in
+    # roles/common/defaults/main/waf.yml) --------------------------------------
 {% for k, v in bunkerweb_global_settings | dictsort %}
     - name: {{ k }}
       value: {{ v | to_json }}

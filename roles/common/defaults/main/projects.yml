@@ -145,7 +145,7 @@ projects: []
 #                                      # kubernetes: Service instead.
 #     settings: {}                     # extra BunkerWeb settings for this site, in BunkerWeb's
 #                                      # own names and values, as in bunkerweb_settings
-#                                      # (advanced.yml); they win over the project's own
+#                                      # (waf.yml); they win over the project's own
 #                                      # bunkerweb.* Compose labels. A stricter paranoia level
 #                                      # for this site, its minimum (the labels may raise it):
 #       CUSTOM_CONF_MODSEC_CRS_PARANOIA: 'SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=2"'

@@ -38,7 +38,7 @@
       - bunkerweb_k8s_site_list | rejectattr('server_names', 'defined') | list | length == 0
     fail_msg: >-
       bunkerweb_enabled on Kubernetes needs at least one projects entry
-      (features.yml) with a waf: section (server_names) and a kubernetes:
+      with a waf: section (server_names) and a kubernetes:
       section (namespace, service, port). See roles/bunkerweb/README.md
       ("Kubernetes").
     quiet: true
@@ -166,7 +166,7 @@
   failed_when: _bunkerweb_k8s_kubectl.rc != 0 or _bunkerweb_k8s_kubectl.stdout | length == 0
 
 # Helm from its release archive, checked against the published SHA-256
-# (advanced.yml), kept in the role's own directory: nothing else on the
+# (helm_sha256_*, roles/common/defaults/main/updates.yml), kept in the role's own directory: nothing else on the
 # host uses it.
 - name: Download Helm
   ansible.builtin.get_url:
@@ -243,7 +243,7 @@
       {%- set server = 'mariadb-' ~ bunkerweb_k8s_release ~ '.' ~ bunkerweb_k8s_namespace ~ '.svc.' ~ bunkerweb_k8s_cluster_domain -%}
       mariadb+pymysql://{{ bunkerweb_database_user }}:{{ pw }}@{{ server }}:3306/{{ bunkerweb_database_name }}
       {%- else -%}
-      {%- set server = bunkerweb_database_host ~ ':' ~ bunkerweb_database_port -%}
+      {%- set server = bunkerweb_database_tls_name ~ ':' ~ bunkerweb_database_port -%}
       {%- set tls = 'ssl_ca=/etc/bunkerweb-db/ca.pem&ssl_check_hostname=true' -%}
       mariadb+pymysql://{{ bunkerweb_database_user }}:{{ pw }}@{{ server }}/{{ bunkerweb_database_name }}?{{ tls }}
       {%- endif -%}

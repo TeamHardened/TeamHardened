@@ -124,8 +124,8 @@ services:
 {% endfor %}
 
 {# §doc bw.compose-settings — Global WAF settings #}
-      # --- WAF settings for every site (bunkerweb_settings, advanced.yml, where
-      # each is explained) ------------------------------------------------------
+      # --- WAF settings for every site (bunkerweb_settings, explained in
+      # roles/common/defaults/main/waf.yml) -------------------------------------
 {% for k, v in bunkerweb_global_settings | dictsort %}
       {{ k }}: {{ v | to_json }}
 {% endfor %}
@@ -205,7 +205,7 @@ services:
       # Inside the WAF's network namespace; published on {{ ui_addr }}:{{ bunkerweb_ui_port }} above.
       UI_LISTEN_ADDR: "0.0.0.0"
       UI_LISTEN_PORT: "7000"
-      # Worker processes (bunkerweb_ui_workers, advanced.yml), two threads
+      # Worker processes (bunkerweb_ui_workers), two threads
       # each. The UI defaults to one per CPU minus one, which on a large
       # host is hundreds of MB for an admin page.
       MAX_WORKERS: "{{ bunkerweb_ui_workers | int }}"

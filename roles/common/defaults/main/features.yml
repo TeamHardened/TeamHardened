@@ -8,17 +8,3 @@
 # =============================================================================
 
 # -----------------------------------------------------------------------------
-# §doc bw.feature — Turning the WAF on
-# BunkerWeb WAF (Web Application Firewall)
-#
-# NGINX-based reverse proxy with OWASP ModSecurity CRS, automatic Let's
-# Encrypt TLS, rate limiting, and bot filtering.
-# The sites are the projects entries with a waf: section, on every
-# runtime: Compose projects publish their service on
-# 127.0.0.1:<upstream_port>, Kubernetes projects name their Service in
-# kubernetes:. Docker hosts run the WAF on the host's network, Podman hosts
-# rootless as its own account, Kubernetes in the cluster. LE email and UI
-# credentials go in secrets.yml .
-# Learn: roles/bunkerweb/README.md#what-a-waf-does-that-a-firewall-cannot
-# -----------------------------------------------------------------------------
-bunkerweb_enabled: false

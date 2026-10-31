@@ -1,0 +1,150 @@
+---
+# BunkerWeb settings other roles read too (projects, users, crowdsec): the
+# switch, the settings for every site and the database. The admin UI and the
+# Kubernetes options are in roles/bunkerweb/defaults/main.yml .
+
+# §doc bw.feature — Turning the WAF on
+# BunkerWeb WAF (Web Application Firewall)
+#
+# NGINX-based reverse proxy with OWASP ModSecurity CRS, automatic Let's
+# Encrypt TLS, rate limiting, and bot filtering.
+# The sites are the projects entries with a waf: section, on every
+# runtime: Compose projects publish their service on
+# 127.0.0.1:<upstream_port>, Kubernetes projects name their Service in
+# kubernetes:. Docker hosts run the WAF on the host's network, Podman hosts
+# rootless as its own account, Kubernetes in the cluster. LE email and UI
+# credentials go in secrets.yml .
+# Learn: roles/bunkerweb/README.md#what-a-waf-does-that-a-firewall-cannot
+# -----------------------------------------------------------------------------
+bunkerweb_enabled: false
+
+# §doc bw.settings — WAF tuning
+# BunkerWeb WAF — advanced options
+# (only active when bunkerweb_enabled: true in features.yml)
+# Learn: roles/bunkerweb/README.md#walkthrough-a-visitor-loads-a-website
+# =============================================================================
+
+# BunkerWeb's version is pinned (with image digests) in
+# roles/bunkerweb/vars/main.yml and changes with a reviewed commit.
+
+# The WAF's settings for every site, in BunkerWeb's own names and values:
+# any setting of BunkerWeb's settings reference
+# (https://docs.bunkerweb.io/latest/features/) can be added, written as its
+# documentation writes it. A site's waf.settings (features.yml) override
+# these for that site; a project's own Compose labels tune what is left
+# (roles/projects/README.md, "WAF settings from the project's labels").
+#
+# Values are strings: quote "yes" and "no" (YAML reads them unquoted as
+# true and false, which are written as yes and no anyway). A setting left
+# out takes BunkerWeb's own default. Not here: what ties sites to their
+# projects and the WAF together (MULTISITE, SERVER_NAME, REVERSE_PROXY_*,
+# API_*, DATABASE_URI ...), set by the playbook, and secrets (the Let's
+# Encrypt address, the CrowdSec key), which come from secrets.yml.
+# Naming one of them here stops the run, saying which.
+bunkerweb_settings:
+  # Certificates from Let's Encrypt (ACME HTTP-01) for every
+  # projects[].waf.server_names entry: public port 80 must reach the host
+  # (the firewall redirects it to the WAF). Needs vault_bunkerweb_le_email.
+  AUTO_LETS_ENCRYPT: "yes"
+  # ModSecurity and the OWASP Core Rule Set: SQL injection, XSS, command
+  # injection, path traversal and the rest of the OWASP Top 10. Rather than
+  # turning either off, exclude the one rule that misfires
+  # (roles/bunkerweb/README.md, "Sites").
+  USE_MODSECURITY: "yes"
+  USE_MODSECURITY_CRS: "yes"
+  # The Core Rule Set's paranoia level, written as the rule set's own setup
+  # directive (BunkerWeb has no setting for it; it runs this before the
+  # rules load): 1 catches the common attacks with few false positives; 2
+  # adds rules for more evasive ones (expect some exclusions); 3 and 4 are
+  # for sites that need it most and can afford many exclusions. Only the
+  # level is yours to change: the role reads it, takes it as every site's
+  # minimum, and gives the directive an ID of its own. A site's waf.settings
+  # may hold the same line with another level; a project's labels may raise
+  # their site's level, never lower it.
+  CUSTOM_CONF_MODSEC_CRS_PARANOIA: 'SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=1"'
+  # Bans a client for a while once it causes BAD_BEHAVIOR_THRESHOLD errors
+  # (4xx and 5xx answers) within a minute: scanners, brute-force tools.
+  USE_BAD_BEHAVIOR: "yes"
+  BAD_BEHAVIOR_THRESHOLD: "10"
+  # A JavaScript challenge for bot-like clients. Non-browser clients (APIs,
+  # webhooks, monitoring probes) cannot pass it: set USE_ANTIBOT: "no" for
+  # their site (its waf.settings, or the project's label).
+  USE_ANTIBOT: "javascript"
+  # A request rate limit per client. Raise LIMIT_REQ_RATE for busy APIs.
+  USE_LIMIT_REQ: "yes"
+  LIMIT_REQ_RATE: "2r/s"
+  # Every other HTTP method gets 405, so rarely used verbs (TRACE, PUT,
+  # DELETE, PROPFIND) never reach an application; add one only if an API
+  # needs it. Separated by "|": BunkerWeb ignores the setting otherwise (its
+  # own default also allows QUERY).
+  ALLOWED_METHODS: "GET|POST|HEAD"
+  # The request body size cap: raise it for uploads, lower it for JSON APIs.
+  MAX_CLIENT_SIZE: "10m"
+  USE_GZIP: "yes"
+  # Whole countries blocked (ISO 3166-1 alpha-2 codes, separated by spaces).
+  # Careful: CDN edges and corporate VPNs can appear to come from one.
+  # BLACKLIST_COUNTRY: "CN RU"
+  # CrowdSec's community threat feed: needs a free CrowdSec account
+  # (https://app.crowdsec.net/) and vault_bunkerweb_crowdsec_api_key.
+  USE_CROWDSEC: "no"
+  # §doc bw.data-out — Data the WAF sends out
+  # Data sent to BunkerWeb's makers: what each sends, and why BunkerNet
+  # starts off.
+  # Learn: roles/bunkerweb/README.md#data-the-waf-sends-out
+  # Usage statistics, once a day; nothing about visitors or content.
+  SEND_ANONYMOUS_REPORT: "yes"
+  # The community threat network: turn it on once false positives are
+  # tuned out, for every site or one site's waf.settings.
+  USE_BUNKERNET: "no"
+
+  # --- Often adjusted first: BunkerWeb's own defaults, shown commented. ----
+  # Uncomment one to change it; each also works for one site in its
+  # waf.settings.
+  #
+  # Bans (USE_BAD_BEHAVIOR): how long, which answers count, over what time.
+  # An API that answers 404 on purpose should leave 404 out.
+  # BAD_BEHAVIOR_BAN_TIME: "86400"                          # seconds; 0 = for good
+  # BAD_BEHAVIOR_STATUS_CODES: "400 401 403 404 405 429 444"
+  # BAD_BEHAVIOR_COUNT_TIME: "60"                           # seconds
+  #
+  # Connections at once per client. Raise for clients behind one address
+  # (an office, a mobile carrier).
+  # LIMIT_CONN_MAX_HTTP1: "10"
+  # LIMIT_CONN_MAX_HTTP2: "100"
+  #
+  # Log what ModSecurity would block, without blocking: for a new site,
+  # to find its false positives (sudo waf-log) before they reach users.
+  # Every playbook run warns while a site is in it.
+  # MODSECURITY_SEC_RULE_ENGINE: "DetectionOnly"
+  #
+  # HSTS: browsers use HTTPS only, for two years. "preload" asks to be built
+  # into browsers, which is hard to undo: drop it unless you mean it.
+  # STRICT_TRANSPORT_SECURITY: "max-age=63072000; includeSubDomains; preload"
+  #
+  # Countries (ISO codes, separated by spaces): only these, or all but these.
+  # WHITELIST_COUNTRY: "DE FR"
+  #
+  # DNS blocklists, on by BunkerWeb's default: each visitor's address is
+  # looked up in public lists of spam and attack sources (Spamhaus and
+  # others), whose DNS servers therefore see the addresses looked up.
+  # USE_DNSBL: "no"
+
+# §doc bw.database-settings — The database choice
+# Learn: roles/bunkerweb/README.md#the-database
+# BunkerWeb's settings database.
+#   mariadb  — a MariaDB container next to the WAF, with NO network at all:
+#              it serves the scheduler and the UI through a Unix socket in a
+#              volume only they mount (default). Needed for the admin UI.
+#   sqlite   — a file in the scheduler's private volume. Enough for one WAF
+#              without the admin UI; no database password needed.
+#   external — an existing MariaDB/MySQL server, over TLS with certificate
+#              and host-name verification. For a shared or managed database.
+# mariadb and external need vault_bunkerweb_db_password in secrets.yml .
+bunkerweb_database: mariadb
+bunkerweb_database_name: bunkerweb
+bunkerweb_database_user: bunkerweb
+# external only:
+bunkerweb_database_tls_name: ""  # the name it is reached by, and its TLS certificate carries
+bunkerweb_database_address: ""   # its IP address/network, for the firewall (no host names)
+bunkerweb_database_port: 3306
+bunkerweb_database_ca_file: ""   # CA certificate on the control machine that signed it

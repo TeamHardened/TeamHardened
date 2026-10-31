@@ -70,7 +70,7 @@
       {%- if bunkerweb_database == 'mariadb' -%}
       mariadb+pymysql://{{ bunkerweb_database_user }}:{{ pw }}@localhost/{{ bunkerweb_database_name }}?unix_socket=/run/mysqld/mysqld.sock
       {%- elif bunkerweb_database == 'external' -%}
-      {%- set server = bunkerweb_database_host ~ ':' ~ bunkerweb_database_port -%}
+      {%- set server = bunkerweb_database_tls_name ~ ':' ~ bunkerweb_database_port -%}
       {%- set tls = 'ssl_ca=/etc/bunkerweb-db/ca.pem&ssl_check_hostname=true' -%}
       mariadb+pymysql://{{ bunkerweb_database_user }}:{{ pw }}@{{ server }}/{{ bunkerweb_database_name }}?{{ tls }}
       {%- else -%}

@@ -83,7 +83,7 @@
       # database Rocky serves (extdb project, TLS required).
       bunkerweb_database: "{{ 'mariadb' if inventory_hostname == 'podman-rockylinux10' else 'external' }}"
       bunkerweb_ui_enabled: "{{ inventory_hostname == 'podman-rockylinux10' }}"
-      bunkerweb_database_host: "{{ hostvars['podman-rockylinux10'].ansible_facts.default_ipv4.address }}"
+      bunkerweb_database_tls_name: "{{ hostvars['podman-rockylinux10'].ansible_facts.default_ipv4.address }}"
       bunkerweb_database_address: "{{ hostvars['podman-rockylinux10'].ansible_facts.default_ipv4.address }}"
       bunkerweb_database_ca_file: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/extdb-tls/ca.pem"
       vault_bunkerweb_db_password: "molecule-db-password-1234"
