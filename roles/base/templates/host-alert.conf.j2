@@ -7,7 +7,7 @@
 # it to sendmail itself as well, for hosts without the logging role.
 ALERT_MAIL={{ 'syslog' if (logging_enabled | default(true) | bool) else 'direct' }}
 
-ALERT_FROM={{ from_email | quote }}
+ALERT_FROM={{ alert_email_from | quote }}
 ALERT_SUBJECT_PREFIX={{ alert_email_subject_prefix | default('') | quote }}
 
 # The two recipient lists "--to security" and "--to ops" stand for, derived

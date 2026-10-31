@@ -115,7 +115,7 @@ logtarget   = /var/log/fail2ban.log
 # + includes recent log lines in the email body. We layer our custom mail action
 # on top of the default ban action so both iptables and email happen.
 action      = %(action_)s
-              mail-digest[name=%(__name__)s, dest={{ alert_email }}, sender={{ from_email }}]
+              mail-digest[name=%(__name__)s, dest={{ alert_email }}, sender={{ alert_email_from }}]
 {% else %}
 # Email alerting is disabled (fail2ban_digest_enabled is false).
 # Only the ban action (iptables REJECT) is applied.

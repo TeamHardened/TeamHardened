@@ -1,7 +1,7 @@
 ---
 # =============================================================================
 # Role-internal values for mail_relay. These are vendor/provider facts, not
-# settings: the user-facing choices (alert_smtp_provider, alert_smtp_host/
+# settings: the user-facing choices (mail_relay_provider, mail_relay_smtp_host/
 # port/tls, mail_relay_* switches) have their defaults in roles/common and
 # are changed in a deployment's settings.yml .
 # =============================================================================
@@ -41,11 +41,11 @@ mail_relay_providers:
     port: "{{ protonmail_bridge_port | default(1025) }}"
     tls: starttls
   custom:
-    host: "{{ alert_smtp_host | default('') }}"
-    port: "{{ alert_smtp_port | default(587) }}"
-    tls: "{{ alert_smtp_tls | default('starttls') }}"
+    host: "{{ mail_relay_smtp_host | default('') }}"
+    port: "{{ mail_relay_smtp_port | default(587) }}"
+    tls: "{{ mail_relay_smtp_tls | default('starttls') }}"
 
-mail_relay_endpoint: "{{ mail_relay_providers[alert_smtp_provider] | default({}) }}"
+mail_relay_endpoint: "{{ mail_relay_providers[mail_relay_provider] | default({}) }}"
 mail_relay_host: "{{ mail_relay_endpoint.host | default('') }}"
 mail_relay_port: "{{ mail_relay_endpoint.port | default(587) | int }}"
 mail_relay_tls: "{{ mail_relay_endpoint.tls | default('starttls') }}"
@@ -60,9 +60,9 @@ mail_relay_nexthop: "[{{ mail_relay_host }}]:{{ mail_relay_port }}"
 # SASL credentials. Proton's Bridge has its own bridge-generated password;
 # every other provider uses the App Password / SMTP password from the vault.
 mail_relay_sasl_user: >-
-  {{ vault_protonmail_email if alert_smtp_provider == 'protonmail' else vault_alert_smtp_user }}
+  {{ vault_protonmail_email if mail_relay_provider == 'protonmail' else vault_mail_relay_smtp_user }}
 mail_relay_sasl_password: >-
-  {{ vault_protonmail_bridge_password if alert_smtp_provider == 'protonmail' else vault_alert_smtp_password }}
+  {{ vault_protonmail_bridge_password if mail_relay_provider == 'protonmail' else vault_mail_relay_smtp_password }}
 
 # -----------------------------------------------------------------------------
 # TLS security level for the hop to the relay (Postfix smtp_tls_security_level).
@@ -82,13 +82,13 @@ mail_relay_sasl_password: >-
 # -----------------------------------------------------------------------------
 mail_relay_tls_level: >-
   {{ 'none' if mail_relay_tls == 'none'
-     else 'encrypt' if alert_smtp_provider == 'protonmail'
-     else 'secure' if (mail_relay_tls_verify | default(true) | bool)
+     else 'encrypt' if mail_relay_provider == 'protonmail'
+     else 'secure' if (mail_relay_tls_verify_enabled | default(true) | bool)
      else 'encrypt' }}
 
 # Every address this host considers "local" (the forms in which cron, auditd,
 # `sendmail root` etc. address mail). Mail TO these is redirected to
-# alert_email; mail FROM these is rewritten to from_email. The parent domain
+# alert_email; mail FROM these is rewritten to alert_email_from. The parent domain
 # ($mydomain) is deliberately NOT included: it is usually your real mail
 # domain, and rewriting it would hijack mail to real colleagues.
 mail_relay_local_domains:
@@ -130,3 +130,8 @@ mail_relay_bridge_gpg_keyring: /var/cache/repo-signing-keys/protonmail-bridge.gp
 
 # Package name (identical in the .deb and the .rpm).
 mail_relay_bridge_package: protonmail-bridge
+
+# The main.cf values a deployment may change: the playbook's
+# postfix_main_cf_defaults with the deployment's postfix_main_cf over them
+# (defaults/main.yml). Every other main.cf parameter is the null client's.
+mail_relay_main_cf_effective: "{{ postfix_main_cf_defaults | combine(postfix_main_cf | default({})) }}"

@@ -11,8 +11,8 @@
 #   dns             — always (udp+tcp/53; required for all name-based rules)
 #   ntp             — always (udp/123; required for TLS and TOTP auth)
 #   package_repos   — always (tcp/80+443; required for apt/dnf/zypper updates)
-#   smtp_relay        — always, non-protonmail (port/dest from alert_smtp_provider)
-#   protonmail_bridge — alert_smtp_provider: protonmail (Bridge is a host process)
+#   smtp_relay        — always, non-protonmail (port/dest from mail_relay_provider)
+#   protonmail_bridge — mail_relay_provider: protonmail (Bridge is a host process)
 #   syslog_remote     — syslog_remote_host is non-empty
 #   wazuh_agent       — wazuh_agent_enabled: true (tcp/1514+1515 to the manager)
 #   webhook         — webhook_enabled: true
@@ -125,7 +125,7 @@
 # =============================================================================
 
 # The mail relay (Postfix, mail_relay role) always runs; its SMTP egress target
-# is derived from alert_smtp_provider (the same host/port table as
+# is derived from mail_relay_provider (the same host/port table as
 # roles/mail_relay/vars/main.yml). For protonmail, Postfix connects to the Bridge on
 # localhost (no outbound UFW rule needed for that leg) — but the Bridge itself
 # is a native host process (systemd service) that connects to Proton's API
@@ -140,7 +140,7 @@
 #              the SMTP port.
 #   outlook  — the ranges Microsoft publishes for Exchange Online client
 #              access on that port (Microsoft 365 endpoints web service).
-#   custom   — alert_smtp_host itself when it is an IP address.
+#   custom   — mail_relay_smtp_host itself when it is an IP address.
 #   fastmail, custom HOSTNAME — no authoritative list exists, so the rules
 #              allow exactly the addresses the hostname resolves to (A and
 #              AAAA) ON THE MANAGED HOST, and a daily/at-boot systemd timer
@@ -150,25 +150,25 @@
 # list keeps the rules it created last time. Ranges the provider drops from
 # its list are deleted by the prune step (playbook.yml post_tasks).
 # §doc firewall.egress-smtp — SMTP relay egress
-- name: Collect SMTP relay egress rule (derived from alert_smtp_provider)
+- name: Collect SMTP relay egress rule (derived from mail_relay_provider)
   when:
-    - alert_smtp_provider != 'protonmail'
+    - mail_relay_provider != 'protonmail'
     - (firewall_egress_allow | selectattr('process', 'equalto', 'smtp_relay') | list | length) == 0
   block:
-    - name: Resolve SMTP relay port and destination from alert_smtp_provider
+    - name: Resolve SMTP relay port and destination from mail_relay_provider
       ansible.builtin.set_fact:
-        # Chained inline-if keeps evaluation lazy: alert_smtp_port and
-        # alert_smtp_host are only defined when alert_smtp_provider is custom,
+        # Chained inline-if keeps evaluation lazy: mail_relay_smtp_port and
+        # mail_relay_smtp_host are only defined when mail_relay_provider is custom,
         # so they must not be evaluated on any other branch.
         firewall_smtp_egress_port: >-
-          {{ 465 if alert_smtp_provider == 'fastmail'
-             else (alert_smtp_port | int) if alert_smtp_provider == 'custom'
+          {{ 465 if mail_relay_provider == 'fastmail'
+             else (mail_relay_smtp_port | int) if mail_relay_provider == 'custom'
              else 587 }}
         firewall_smtp_egress_dest: >-
-          {{ 'smtp.gmail.com' if alert_smtp_provider == 'gmail'
-             else 'smtp-mail.outlook.com' if alert_smtp_provider == 'outlook'
-             else 'smtp.fastmail.com' if alert_smtp_provider == 'fastmail'
-             else alert_smtp_host if alert_smtp_provider == 'custom'
+          {{ 'smtp.gmail.com' if mail_relay_provider == 'gmail'
+             else 'smtp-mail.outlook.com' if mail_relay_provider == 'outlook'
+             else 'smtp.fastmail.com' if mail_relay_provider == 'fastmail'
+             else mail_relay_smtp_host if mail_relay_provider == 'custom'
              else '' }}
 
     # A hostname without a published range list: rules come from DNS
@@ -176,7 +176,7 @@
     - name: Decide whether the SMTP relay rules come from DNS
       ansible.builtin.set_fact:
         firewall_smtp_resolve: >-
-          {{ alert_smtp_provider not in ['gmail', 'outlook']
+          {{ mail_relay_provider not in ['gmail', 'outlook']
              and firewall_smtp_egress_dest | length > 0
              and [firewall_smtp_egress_dest] | ip_literals | length == 0 }}
         firewall_smtp_resolved_comment: >-
@@ -190,7 +190,7 @@
     # that is suspiciously short (an error page, a truncated download) — so
     # a bad download can never shrink the rule set to nothing.
     - name: Download and validate the provider's published SMTP ranges
-      when: alert_smtp_provider in ['gmail', 'outlook']
+      when: mail_relay_provider in ['gmail', 'outlook']
       block:
         - name: Download Google's published IP ranges (goog.json, cloud.json)
           ansible.builtin.uri:
@@ -205,7 +205,7 @@
           become: false
           run_once: true
           check_mode: false
-          when: alert_smtp_provider == 'gmail'
+          when: mail_relay_provider == 'gmail'
 
         - name: Download Microsoft 365's published endpoints (Exchange Online)
           ansible.builtin.uri:
@@ -218,7 +218,7 @@
           become: false
           run_once: true
           check_mode: false
-          when: alert_smtp_provider == 'outlook'
+          when: mail_relay_provider == 'outlook'
 
         # gmail: Google's own, non-Cloud prefixes (whole goog.json prefixes
         # that contain no Cloud customer range: about 100 rules instead of
@@ -234,21 +234,21 @@
             _cloud: "{{ firewall_smtp_google_lists.results[1].json }}"
             _owned: "{{ _goog | google_owned_prefixes(_cloud) }}"
             _pool: "{{ _goog | google_non_cloud_prefixes(_cloud) }}"
-          when: alert_smtp_provider == 'gmail'
+          when: mail_relay_provider == 'gmail'
 
         - name: Compute the Microsoft 365 SMTP egress prefixes
           ansible.builtin.set_fact:
             firewall_smtp_egress_prefixes: >-
               {{ firewall_smtp_m365_list.json | m365_smtp_prefixes(firewall_smtp_egress_port) }}
-          when: alert_smtp_provider == 'outlook'
+          when: mail_relay_provider == 'outlook'
 
         - name: Sanity-check the size of the published range list
           ansible.builtin.assert:
             that:
-              - firewall_smtp_egress_prefixes | length >= (20 if alert_smtp_provider == 'gmail' else 5)
+              - firewall_smtp_egress_prefixes | length >= (20 if mail_relay_provider == 'gmail' else 5)
               - firewall_smtp_egress_prefixes | length <= 2000
             fail_msg: >-
-              The {{ alert_smtp_provider }} range list has
+              The {{ mail_relay_provider }} range list has
               {{ firewall_smtp_egress_prefixes | length }} prefixes — outside the
               plausible size, so it is treated as a bad download.
             quiet: true
@@ -263,7 +263,7 @@
       ansible.builtin.debug:
         msg: >-
           ⚠️  WARNING: {{ firewall_smtp_egress_dest }} currently resolves to
-          {{ _uncovered | join(', ') }}, outside the ranges {{ alert_smtp_provider }}
+          {{ _uncovered | join(', ') }}, outside the ranges {{ mail_relay_provider }}
           publishes. Mail sent via those addresses will be BLOCKED by egress
           filtering until the provider's list includes them. Check the provider's
           list, or add a manual 'smtp_relay' entry to firewall_egress_allow.
@@ -272,7 +272,7 @@
           {{ firewall_smtp_egress_dest | resolve_addresses
              | uncovered_addresses(firewall_smtp_egress_prefixes) }}
       when:
-        - alert_smtp_provider in ['gmail', 'outlook']
+        - mail_relay_provider in ['gmail', 'outlook']
         - not (firewall_smtp_ranges_failed | default(false))
         - _uncovered | length > 0
 
@@ -291,7 +291,7 @@
       ansible.builtin.set_fact:
         firewall_smtp_egress_prefixes: >-
           {{ firewall_smtp_previous.stdout_lines
-             | select('search', ("comment 'Egress: mail relay SMTP (" ~ alert_smtp_provider ~ ", published ranges)") | regex_escape)
+             | select('search', ("comment 'Egress: mail relay SMTP (" ~ mail_relay_provider ~ ", published ranges)") | regex_escape)
              | select('search', ' to [^ ]+ port ')
              | map('split', ' to ') | map(attribute=1)
              | map('split', ' ') | map('first') | list }}
@@ -300,7 +300,7 @@
     - name: Warn that the published SMTP ranges could not be refreshed
       ansible.builtin.debug:
         msg: >-
-          ⚠️  WARNING: the {{ alert_smtp_provider }} SMTP range list could not be
+          ⚠️  WARNING: the {{ mail_relay_provider }} SMTP range list could not be
           downloaded or failed validation on this run. Keeping the
           {{ firewall_smtp_egress_prefixes | length }} ranges from the previous
           run; they are refreshed on the next run that can download the list.
@@ -314,8 +314,8 @@
     - name: Stop when there is no SMTP range list at all
       ansible.builtin.fail:
         msg: >-
-          Egress filtering is on and alert_smtp_provider is
-          {{ alert_smtp_provider }}, but its published IP range list could not
+          Egress filtering is on and mail_relay_provider is
+          {{ mail_relay_provider }}, but its published IP range list could not
           be downloaded or validated, and no ranges exist from an earlier run.
           Without them every alert email would be blocked. Re-run when the
           controller can reach the provider's list, or add a manual
@@ -328,19 +328,19 @@
       ansible.builtin.set_fact:
         firewall_egress_candidates: >-
           {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': firewall_smtp_egress_port | string,
-               'dest': item, 'comment': 'mail relay SMTP (' ~ alert_smtp_provider ~ ', published ranges)',
+               'dest': item, 'comment': 'mail relay SMTP (' ~ mail_relay_provider ~ ', published ranges)',
                'tag': 'smtp_relay'}] }}
       loop: "{{ firewall_smtp_egress_prefixes }}"
-      when: alert_smtp_provider in ['gmail', 'outlook']
+      when: mail_relay_provider in ['gmail', 'outlook']
 
     - name: Collect SMTP relay egress rule
       ansible.builtin.set_fact:
         firewall_egress_candidates: >-
           {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': firewall_smtp_egress_port | string,
-               'dest': firewall_smtp_egress_dest, 'comment': 'mail relay SMTP (' ~ alert_smtp_provider ~ ')',
+               'dest': firewall_smtp_egress_dest, 'comment': 'mail relay SMTP (' ~ mail_relay_provider ~ ')',
                'tag': 'smtp_relay'}] }}
       when:
-        - alert_smtp_provider not in ['gmail', 'outlook']
+        - mail_relay_provider not in ['gmail', 'outlook']
         - firewall_smtp_egress_dest | length > 0
         - not (firewall_smtp_resolve | bool)
 
@@ -348,13 +348,13 @@
 # that connects to Proton's API servers over HTTPS to relay mail. Its outbound
 # TCP 443 goes through UFW's OUTPUT chain and must be explicitly allowed.
 # Postfix→Bridge traffic is loopback-only and already covered above.
-- name: Collect Proton Mail Bridge egress rule (alert_smtp_provider=protonmail)
+- name: Collect Proton Mail Bridge egress rule (mail_relay_provider=protonmail)
   ansible.builtin.set_fact:
     firewall_egress_candidates: >-
       {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': '443',
            'dest': 'any', 'comment': 'Proton Mail Bridge → Proton API', 'tag': 'protonmail_bridge'}] }}
   when:
-    - alert_smtp_provider == 'protonmail'
+    - mail_relay_provider == 'protonmail'
     - (firewall_egress_allow | selectattr('process', 'equalto', 'protonmail_bridge') | list | length) == 0
 
 # syslog-ng remote TLS forwarding — when syslog_remote_host is configured,

@@ -178,7 +178,7 @@ This scenario starts a **fourth container**, `mail-sink`, that plays the externa
 | `postconf -n` shows the null-client settings | `relayhost`, `inet_interfaces = loopback-only`, empty `mydestination`, `local_transport = error:…`, TLS level `secure`, SASL on, wrapper mode only for implicit TLS, 7-day queue lifetime |
 | `sasl_passwd` and its compiled map are `root:root 0600` | They hold the SMTP password |
 | `sendmail -t` to `root`, and a header-less `sendmail root`, arrive at the sink | Proves end-to-end delivery over authenticated, verified TLS |
-| …addressed to both `alert_email` recipients, from `from_email` | Proves root's mail is redirected and the sender rewritten (providers reject other senders) |
+| …addressed to both `alert_email` recipients, from `alert_email_from` | Proves root's mail is redirected and the sender rewritten (providers reject other senders) |
 | The queue drains | Nothing is stuck retrying |
 | No second MTA (exim4, nullmailer, sendmail) is installed | Two MTAs would fight over `/usr/sbin/sendmail` |
 

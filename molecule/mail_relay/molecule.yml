@@ -136,14 +136,14 @@ provisioner:
       # STARTTLS on 587 (Gmail/Outlook style) and implicit TLS on 465
       # (Fastmail style, smtp_tls_wrappermode).
       mail-debian13:
-        alert_smtp_port: 587
-        alert_smtp_tls: starttls
+        mail_relay_smtp_port: 587
+        mail_relay_smtp_tls: starttls
       mail-ubuntu2604:
-        alert_smtp_port: 465
-        alert_smtp_tls: ssl
+        mail_relay_smtp_port: 465
+        mail_relay_smtp_tls: ssl
       mail-rockylinux10:
-        alert_smtp_port: 587
-        alert_smtp_tls: starttls
+        mail_relay_smtp_port: 587
+        mail_relay_smtp_tls: starttls
   env:
     ANSIBLE_FORCE_COLOR: "1"
     # Molecule runs ansible-playbook with its own generated config, not the

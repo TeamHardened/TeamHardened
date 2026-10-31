@@ -71,7 +71,7 @@
     that: ansible_facts.architecture == 'x86_64'
     fail_msg: >-
       Proton publishes Proton Mail Bridge packages for x86_64 only (this host:
-      {{ ansible_facts.architecture }}). Choose another alert_smtp_provider.
+      {{ ansible_facts.architecture }}). Choose another mail_relay_provider.
     quiet: true
 
 - name: Install gpg prerequisites for Proton Mail Bridge verification

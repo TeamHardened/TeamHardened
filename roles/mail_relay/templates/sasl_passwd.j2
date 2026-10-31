@@ -3,7 +3,7 @@
 {# then compiled with postmap into the indexed map Postfix actually reads.    #}
 # Managed by Ansible (mail_relay role). Contains a secret: root:root 0600.
 # Format: <nexthop exactly as in relayhost>  <username>:<password>
-{% if alert_smtp_provider == 'protonmail' %}
+{% if mail_relay_provider == 'protonmail' %}
 # Proton Mail Bridge: the password is the bridge-generated SMTP password, NOT
 # your Proton Mail account password.
 {% endif %}

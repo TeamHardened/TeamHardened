@@ -43,13 +43,13 @@ Alerts matter most when something is wrong, which is also when a provider outage
 | Threat | Mitigation in the code |
 |---|---|
 | Alerts read or deleted on the compromised host | [no local delivery](templates/main.cf.j2#L49 "§doc mail.no-local"): every message goes to [the provider](templates/main.cf.j2#L94 "§doc mail.relay") |
-| A mail port for attackers to connect to | [every listener disabled](tasks/main.yml#L183 "§doc mail.master-cf"), [loopback only](templates/main.cf.j2#L31 "§doc mail.no-listener") as a second line |
+| A mail port for attackers to connect to | [every listener disabled](tasks/main.yml#L202 "§doc mail.master-cf"), [loopback only](templates/main.cf.j2#L31 "§doc mail.no-listener") as a second line |
 | The SMTP password intercepted on the way to the provider | [TLS with a verified certificate](templates/main.cf.j2#L109 "§doc mail.tls") |
-| The SMTP password read from disk or from Ansible output | [root-only credential files](tasks/main.yml#L227 "§doc mail.credentials"), [kept in the vault](../../vault/secrets.yml.example#L20 "§doc mail.vault") |
+| The SMTP password read from disk or from Ansible output | [root-only credential files](tasks/main.yml#L246 "§doc mail.credentials"), [kept in the vault](../../vault/secrets.yml.example#L20 "§doc mail.vault") |
 | Alerts lost during a provider outage | [a week-long disk queue](templates/main.cf.j2#L179 "§doc mail.queue") |
 | Alerts rejected or filed as spam | [senders rewritten](templates/sender_rewrite.regexp.j2#L4 "§doc mail.sender-map") to your address |
 | Mail to root never read | [redirected to the alert addresses](templates/recipient_rewrite.regexp.j2#L4 "§doc mail.recipient-map") |
-| A broken configuration silently stopping all alerts | [checked on every run](tasks/main.yml#L265 "§doc mail.check"), [a test email](tasks/main.yml#L301 "§doc mail.test-email") |
+| A broken configuration silently stopping all alerts | [checked on every run](tasks/main.yml#L284 "§doc mail.check"), [a test email](tasks/main.yml#L320 "§doc mail.test-email") |
 | A tampered Proton Mail Bridge stealing the account | [signature checked](tasks/protonmail_bridge.yml#L236 "§doc mail.bridge-signature") against [a pinned key](tasks/protonmail_bridge.yml#L187 "§doc mail.bridge-key") |
 
 ### Security measures in detail
@@ -61,7 +61,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 >
 > Without a relay, mail to root never leaves the server, and an attacker who gets in can read or delete it. Postfix forwards every message to your provider as soon as it is written, so the alert sits in a mailbox the compromised host cannot reach. The null client opens no port, so it adds no attack surface; turning it off removes the delivery path that auditd, the ban digests, the integrity and malware scans, the CVE scanner and the update scripts all depend on. Turn it off only if you already have another alerting path, such as the [webhook role](../webhook/README.md) or your own log pipeline.
 >
-> **Configurable:** `mail_relay_enabled`. **In the code:** [the relay](templates/main.cf.j2#L94 "§doc mail.relay"), [the settings](../common/defaults/main/advanced.yml#L36 "§doc mail.settings").
+> **Configurable:** `mail_relay_enabled`. **In the code:** [the relay](templates/main.cf.j2#L94 "§doc mail.relay"), [the settings](defaults/main.yml#L11 "§doc mail.settings").
 
 </details>
 
@@ -72,7 +72,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 >
 > A full mail server listening on port 25 is a classic target: open-relay abuse for spam, and bugs in the code that parses what strangers send. The role disables every network service in Postfix's `master.cf`, so mail enters only through `sendmail`. In case a listener is ever re-enabled, Postfix binds to loopback only, and it accepts final delivery for no domain at all.
 >
-> **In the code:** [every listener disabled](tasks/main.yml#L183 "§doc mail.master-cf"), [loopback only](templates/main.cf.j2#L31 "§doc mail.no-listener"), [no local delivery](templates/main.cf.j2#L49 "§doc mail.no-local").
+> **In the code:** [every listener disabled](tasks/main.yml#L202 "§doc mail.master-cf"), [loopback only](templates/main.cf.j2#L31 "§doc mail.no-listener"), [no local delivery](templates/main.cf.j2#L49 "§doc mail.no-local").
 
 </details>
 
@@ -83,7 +83,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 >
 > TLS is mandatory, the certificate must chain to a certificate authority the system trusts, and its name must match the relay; TLS older than 1.2 is refused. The one exception is the Proton Mail Bridge, which runs on the server itself with a certificate it made for itself: that hop is encrypted but not verified, and it never leaves the loopback interface. For a relay with a private certificate authority, add the authority to the system trust store rather than turning verification off.
 >
-> **Configurable:** `mail_relay_tls_verify` (warns when off). **In the code:** [TLS to the relay](templates/main.cf.j2#L109 "§doc mail.tls").
+> **Configurable:** `mail_relay_tls_verify_enabled` (warns when off). **In the code:** [TLS to the relay](templates/main.cf.j2#L109 "§doc mail.tls").
 
 </details>
 
@@ -94,7 +94,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 >
 > The App Password (or Proton Bridge password) comes from the vault and is written to `/etc/postfix/sasl_passwd` and its compiled map, both owned by root with mode `0600`, without being logged. Postfix reads the map as root before it drops privileges. Anonymous login is never offered. An App Password can only send mail: if one leaks, revoke it at the provider and put a new one in the vault; your account password is not exposed.
 >
-> **In the code:** [the credential files](tasks/main.yml#L227 "§doc mail.credentials"), [authentication](templates/main.cf.j2#L161 "§doc mail.sasl"), [the vault entries](../../vault/secrets.yml.example#L20 "§doc mail.vault").
+> **In the code:** [the credential files](tasks/main.yml#L246 "§doc mail.credentials"), [authentication](templates/main.cf.j2#L161 "§doc mail.sasl"), [the vault entries](../../vault/secrets.yml.example#L20 "§doc mail.vault").
 
 </details>
 
@@ -103,7 +103,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 
 > **Mail to root reaches a human, and every alert carries a sender the provider accepts.**
 >
-> Every address at this host's own name (`root`, `root@<server_hostname>`, `postmaster@localhost`) is redirected to the alert addresses; the `To:` header keeps the original name, so you can tell which account an alert was meant for. Local senders are rewritten to `from_email`, which passes the provider's sender check and the receiving server's SPF, DKIM and DMARC checks. The parent domain of `server_hostname` is left alone, because it is usually your real mail domain.
+> Every address at this host's own name (`root`, `root@<server_hostname>`, `postmaster@localhost`) is redirected to the alert addresses; the `To:` header keeps the original name, so you can tell which account an alert was meant for. Local senders are rewritten to `alert_email_from`, which passes the provider's sender check and the receiving server's SPF, DKIM and DMARC checks. The parent domain of `server_hostname` is left alone, because it is usually your real mail domain.
 >
 > **In the code:** [the recipient map](templates/recipient_rewrite.regexp.j2#L4 "§doc mail.recipient-map"), [the sender map](templates/sender_rewrite.regexp.j2#L4 "§doc mail.sender-map"), [where they are applied](templates/main.cf.j2#L74 "§doc mail.rewrite").
 
@@ -114,9 +114,9 @@ Alerts matter most when something is wrong, which is also when a provider outage
 
 > **Alerts survive provider outages for a week, and a broken relay cannot create a mail loop.**
 >
-> Each message is on disk in `/var/spool/postfix` from the moment `sendmail` accepts it, so a restart or reboot loses nothing. A message that still cannot be delivered after `mail_relay_max_queue_lifetime` bounces to `from_email`; if that bounce cannot be delivered either, Postfix discards it, since it never bounces a bounce. Postfix's own warnings about local problems (disk full, configuration errors) go to the alert addresses.
+> Each message is on disk in `/var/spool/postfix` from the moment `sendmail` accepts it, so a restart or reboot loses nothing. A message that still cannot be delivered after `mail_relay_max_queue_lifetime` bounces to `alert_email_from`; if that bounce cannot be delivered either, Postfix discards it, since it never bounces a bounce. Postfix's own warnings about local problems (disk full, configuration errors) go to the alert addresses.
 >
-> **Configurable:** `mail_relay_max_queue_lifetime`. **In the code:** [queue lifetime and bounces](templates/main.cf.j2#L179 "§doc mail.queue").
+> **Configurable:** `maximal_queue_lifetime` and `bounce_queue_lifetime` in `postfix_main_cf`, Postfix's own names ([the setting](defaults/main.yml#L35 "§doc mail.main-cf")). **In the code:** [queue lifetime and bounces](templates/main.cf.j2#L179 "§doc mail.queue").
 
 </details>
 
@@ -138,7 +138,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 >
 > The Bridge holds your Proton account session and sees every alert, so a tampered package would be a credential thief installed by root. The role downloads Proton's key and stops unless its fingerprint matches the one pinned in the role; checks the package's signature with a keyring holding only that key; and keeps GPG checking on for `dnf` and `zypper`. A signature proves a package came from Proton, not that Proton's release process was sound, so `standalone_tools_update_policy: pinned` adds "only the version you reviewed", checked by its SHA256.
 >
-> **Configurable:** `standalone_tools_update_policy`, `protonmail_bridge_version` and its checksums. **In the code:** [which version](tasks/protonmail_bridge.yml#L97 "§doc mail.bridge-version"), [the key](tasks/protonmail_bridge.yml#L187 "§doc mail.bridge-key"), [the signature](tasks/protonmail_bridge.yml#L236 "§doc mail.bridge-signature"), [the pinned fingerprint](vars/main.yml#L121 "§doc mail.bridge-fingerprint"), [the pins](../common/defaults/main/advanced.yml#L713 "§doc mail.bridge-pins").
+> **Configurable:** `standalone_tools_update_policy`, `protonmail_bridge_version` and its checksums. **In the code:** [which version](tasks/protonmail_bridge.yml#L97 "§doc mail.bridge-version"), [the key](tasks/protonmail_bridge.yml#L187 "§doc mail.bridge-key"), [the signature](tasks/protonmail_bridge.yml#L236 "§doc mail.bridge-signature"), [the pinned fingerprint](vars/main.yml#L121 "§doc mail.bridge-fingerprint"), [the pins](../common/defaults/main/advanced.yml#L671 "§doc mail.bridge-pins").
 
 </details>
 
@@ -189,7 +189,7 @@ These commands only read, apart from the last two, which send one test message e
    sudo journalctl -u 'postfix*' -n 5 | grep -o 'status=[a-z]*'
    ```
 
-   Expect `status=sent`, and the message in the alert inboxes from `from_email`, addressed to `root`.
+   Expect `status=sent`, and the message in the alert inboxes from `alert_email_from`, addressed to `root`.
 
 6. **An alert takes the whole path:**
 
@@ -203,7 +203,7 @@ These commands only read, apart from the last two, which send one test message e
 
 ### Choosing a provider
 
-Set `alert_smtp_provider` and `from_email` ([quickstart.yml](../common/defaults/main/quickstart.yml#L129 "§doc mail.provider-setting")), and put the account's credentials in `vault_alert_smtp_user` and `vault_alert_smtp_password` ([secrets.yml](../../vault/secrets.yml.example#L20 "§doc mail.vault")). `from_email` must be the account's address or an alias the provider lets you send as.
+Set `mail_relay_provider` and `alert_email_from` ([quickstart.yml](../common/defaults/main/mail.yml#L5 "§doc mail.provider-setting")), and put the account's credentials in `vault_mail_relay_smtp_user` and `vault_mail_relay_smtp_password` ([secrets.yml](../../vault/secrets.yml.example#L20 "§doc mail.vault")). `alert_email_from` must be the account's address or an alias the provider lets you send as.
 
 | Provider | Value | Password to use |
 |---|---|---|
@@ -211,7 +211,7 @@ Set `alert_smtp_provider` and `from_email` ([quickstart.yml](../common/defaults/
 | Outlook, Hotmail, Microsoft 365 | `outlook` | an App Password from [account security 🡽](https://account.microsoft.com/security) (needs two-step verification) |
 | Fastmail | `fastmail` | an [App Password 🡽](https://app.fastmail.com/settings/security/integrations) with the Mail scope |
 | Proton Mail | `protonmail` | the Bridge's own password (below) |
-| Any other SMTP relay | `custom` | your relay's; also set `alert_smtp_host`, `alert_smtp_port` and `alert_smtp_tls` |
+| Any other SMTP relay | `custom` | your relay's; also set `mail_relay_smtp_host`, `mail_relay_smtp_port` and `mail_relay_smtp_tls` |
 
 Use an App Password, never your account password: it can only send mail and you can revoke it alone. Microsoft 365 work and school accounts may have SMTP sign-in blocked by their organisation.
 
@@ -219,7 +219,7 @@ Use an App Password, never your account password: it can only send mail and you 
 
 Proton Mail does not offer SMTP with a password, so the role installs the **Proton Mail Bridge** on the server (x86_64 only), which Postfix reaches on `127.0.0.1:1025`. It needs one interactive login:
 
-1. Run the playbook with `alert_smtp_provider: protonmail`: the Bridge is installed and started as the `protonbridge` user.
+1. Run the playbook with `mail_relay_provider: protonmail`: the Bridge is installed and started as the `protonbridge` user.
 2. On the server, log in to your Proton account in the Bridge:
 
    ```bash
@@ -235,7 +235,7 @@ The Bridge password stays the same across restarts; `info` shows it again if you
 
 ### When something goes wrong
 
-The role sends a test email on every run (`mail_relay_test_email`). If it does not arrive within a few minutes:
+The role sends a test email on every run (`mail_relay_test_email_enabled`). If it does not arrive within a few minutes:
 
 ```bash
 sudo postqueue -p                      # the reason under each queued message
@@ -244,7 +244,7 @@ sudo postqueue -f                      # retry now instead of waiting
 ```
 
 - **`535 Authentication failed`:** a wrong or revoked App Password.
-- **`553` or `550` sender rejected:** `from_email` is not an address the provider lets you send as.
+- **`553` or `550` sender rejected:** `alert_email_from` is not an address the provider lets you send as.
 - **`Connection timed out`:** outgoing port 587 or 465 is blocked by your network; with `egress_filtering_enabled` the firewall role opens it for the relay.
 - **Certificate verification failed:** for a custom relay with a private certificate authority, add the authority to the system trust store.
 - **Proton:** `systemctl status protonmail-bridge` and `journalctl -u protonmail-bridge -n 50`.
@@ -265,13 +265,13 @@ for f in protonmail-bridge_${V}-1_amd64.deb protonmail-bridge-${V}-1.x86_64.rpm;
 done
 ```
 
-Put the version and the two hashes in [the pins](../common/defaults/main/advanced.yml#L713 "§doc mail.bridge-pins") and run the playbook.
+Put the version and the two hashes in [the pins](../common/defaults/main/advanced.yml#L671 "§doc mail.bridge-pins") and run the playbook.
 
 ## Where it lives in the code
 
-- **Settings you change:** [provider and sender](../common/defaults/main/quickstart.yml#L129 "§doc mail.provider-setting") (`quickstart.yml`), [the relay's tuning](../common/defaults/main/advanced.yml#L36 "§doc mail.settings") and [the Bridge pins](../common/defaults/main/advanced.yml#L713 "§doc mail.bridge-pins") (`advanced.yml`), [the credentials](../../vault/secrets.yml.example#L20 "§doc mail.vault") (`secrets.yml`).
+- **Settings you change:** [provider and sender](../common/defaults/main/mail.yml#L5 "§doc mail.provider-setting") (shared, `roles/common`), [the relay's settings](defaults/main.yml#L11 "§doc mail.settings"), [`postfix_main_cf`](defaults/main.yml#L35 "§doc mail.main-cf") ([checked](tasks/main.yml#L71 "§doc mail.main-cf-checks")) and [the Bridge pins](../common/defaults/main/advanced.yml#L671 "§doc mail.bridge-pins") (`advanced.yml`), [the credentials](../../vault/secrets.yml.example#L20 "§doc mail.vault") (`secrets.yml`).
 - **Postfix**, `templates/main.cf.j2`: [identity](templates/main.cf.j2#L19 "§doc mail.identity") · [no listener](templates/main.cf.j2#L31 "§doc mail.no-listener") · [no local delivery](templates/main.cf.j2#L49 "§doc mail.no-local") · [address rewriting](templates/main.cf.j2#L74 "§doc mail.rewrite") · [the relay](templates/main.cf.j2#L94 "§doc mail.relay") · [TLS](templates/main.cf.j2#L109 "§doc mail.tls") · [authentication](templates/main.cf.j2#L161 "§doc mail.sasl") · [the queue](templates/main.cf.j2#L179 "§doc mail.queue"); the maps: [recipients](templates/recipient_rewrite.regexp.j2#L4 "§doc mail.recipient-map") · [senders](templates/sender_rewrite.regexp.j2#L4 "§doc mail.sender-map")
-- **The tasks**, `tasks/main.yml`: [settings checked](tasks/main.yml#L50 "§doc mail.validate") · [every listener disabled](tasks/main.yml#L183 "§doc mail.master-cf") · [credentials](tasks/main.yml#L227 "§doc mail.credentials") · [configuration checked](tasks/main.yml#L265 "§doc mail.check") · [test email](tasks/main.yml#L301 "§doc mail.test-email")
+- **The tasks**, `tasks/main.yml`: [settings checked](tasks/main.yml#L50 "§doc mail.validate") · [every listener disabled](tasks/main.yml#L202 "§doc mail.master-cf") · [credentials](tasks/main.yml#L246 "§doc mail.credentials") · [configuration checked](tasks/main.yml#L284 "§doc mail.check") · [test email](tasks/main.yml#L320 "§doc mail.test-email")
 - **The Bridge**, `tasks/protonmail_bridge.yml`: [overview](tasks/protonmail_bridge.yml#L2 "§doc mail.bridge") · [which version](tasks/protonmail_bridge.yml#L97 "§doc mail.bridge-version") · [the key](tasks/protonmail_bridge.yml#L187 "§doc mail.bridge-key") · [the signature](tasks/protonmail_bridge.yml#L236 "§doc mail.bridge-signature"); [the pinned fingerprint](vars/main.yml#L121 "§doc mail.bridge-fingerprint") in `vars/main.yml`.
 
 ## Trade-offs

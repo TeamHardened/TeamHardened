@@ -26,7 +26,7 @@
         name: base
         tasks_from: alerts
       vars:
-        from_email: alerts@molecule.test
+        alert_email_from: alerts@molecule.test
         alert_email: ops@molecule.test
         alert_email_ops: ""
         alert_email_subject_prefix: "[MOLECULE]"
@@ -35,7 +35,7 @@
     - role: ids
       vars:
         server_hostname: "{{ inventory_hostname }}.molecule.test"
-        from_email: alerts@molecule.test
+        alert_email_from: alerts@molecule.test
         alert_email: ops@molecule.test
         alert_email_subject_prefix: "[MOLECULE]"
         ids_enabled: true

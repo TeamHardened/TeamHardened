@@ -43,7 +43,7 @@
     # `--tags base` or `--tags bootstrap`. Ansible skips untagged tasks when
     # --tags is given, so without `tags: always` a targeted run would skip the
     # fact derivations below (alert_email, alert_email_ops, _vpn_ip, the
-    # prompted admin_users/from_email/fail2ban_ignoreip values) and roles would
+    # prompted admin_users/alert_email_from/fail2ban_ignoreip values) and roles would
     # fail with "undefined variable" errors — or, worse, render config from
     # unvalidated placeholder values.
     #
@@ -290,11 +290,11 @@
         # Only validate when the operator entered a non-empty value. UTC itself
         # always satisfies the pattern — this assert only fires on typed input.
 
-        # from_email appears in the SMTP envelope From header. Many providers reject
+        # alert_email_from appears in the SMTP envelope From header. Many providers reject
         # or silently discard mail whose From address does not match the authenticated
         # sender identity. Leaving the placeholder here causes all alerts to bounce.
         # The default is derived from the first admin's email domain (collected above).
-        - name: Derive suggested from_email from first admin's email domain
+        - name: Derive suggested alert_email_from from first admin's email domain
           ansible.builtin.set_fact:
             _from_email_domain: >-
               {{ admin_users
@@ -304,21 +304,21 @@
                  | map(attribute='email')
                  | first | default('')
                  | regex_replace('^[^@]*@', '') }}
-          when: from_email == "server@example.com"
+          when: alert_email_from == "server@example.com"
 
-        - name: Build suggested from_email
+        - name: Build suggested alert_email_from
           ansible.builtin.set_fact:
             _suggested_from_email: >-
               {{ (server_hostname | regex_replace('\..*$', '') ~ '@' ~ _from_email_domain)
                  if (_from_email_domain | default('') | length > 0 and _from_email_domain != 'example.com')
                  else '' }}
-          when: from_email == "server@example.com"
+          when: alert_email_from == "server@example.com"
 
-        - name: Prompt for from_email if still set to placeholder
+        - name: Prompt for alert_email_from if still set to placeholder
           ansible.builtin.pause:
             prompt: |2
 
-              from_email is still set to "server@example.com".
+              alert_email_from is still set to "server@example.com".
 
               This address appears in the From header of every security alert email.
               It must match the sender identity your SMTP provider expects — check
@@ -330,39 +330,39 @@
               From address [{{ _suggested_from_email }}]
               {% else %}
 
-              To suppress this prompt, set from_email in settings.yml .
+              To suppress this prompt, set alert_email_from in settings.yml .
 
               Enter the SMTP From address
               {% endif %}
           register: _from_email_input
-          when: from_email == "server@example.com"
+          when: alert_email_from == "server@example.com"
 
-        - name: Set from_email from prompt input
+        - name: Set alert_email_from from prompt input
           ansible.builtin.set_fact:
-            from_email: >-
+            alert_email_from: >-
               {{ _from_email_input.user_input | trim
                  if _from_email_input.user_input | default('') | trim | length > 0
                  else (_suggested_from_email | default(''))  }}
           when:
-            - from_email == "server@example.com"
+            - alert_email_from == "server@example.com"
             - (_from_email_input.user_input | default('') | trim | length > 0) or (_suggested_from_email | default('') | length > 0)
 
-        - name: Validate from_email contains an @ sign
+        - name: Validate alert_email_from contains an @ sign
           ansible.builtin.assert:
-            that: "'@' in from_email"
+            that: "'@' in alert_email_from"
             fail_msg: >-
-              from_email does not look like an email address: '{{ from_email }}'.
+              alert_email_from does not look like an email address: '{{ alert_email_from }}'.
               Set a valid address in settings.yml .
           when: _from_email_input is defined
 
         # SMTP provider determines which relay Postfix (mail_relay role) uses for all security alerts.
         # The default is "custom"; prompt so the operator either picks a known provider
         # or confirms custom and provides relay details.
-        - name: Prompt for alert_smtp_provider if still set to default
+        - name: Prompt for mail_relay_provider if still set to default
           ansible.builtin.pause:
             prompt: |2
 
-              alert_smtp_provider is set to "custom". Choose your SMTP provider.
+              mail_relay_provider is set to "custom". Choose your SMTP provider.
 
               Available providers:
                 gmail      — Google Gmail (requires an app password, asked for below)
@@ -376,26 +376,26 @@
                 Outlook:  https://account.microsoft.com/security
                 Fastmail: Settings → Privacy & Security → Integrations → New App Password
 
-              To suppress this prompt, set alert_smtp_provider in settings.yml .
+              To suppress this prompt, set mail_relay_provider in settings.yml .
 
               Enter provider [custom]
           register: _smtp_provider_input
-          when: alert_smtp_provider == "custom" and _quickstart_untouched
+          when: mail_relay_provider == "custom" and _quickstart_untouched
 
-        - name: Set alert_smtp_provider from prompt input
+        - name: Set mail_relay_provider from prompt input
           ansible.builtin.set_fact:
-            alert_smtp_provider: "{{ _smtp_provider_input.user_input | trim }}"
+            mail_relay_provider: "{{ _smtp_provider_input.user_input | trim }}"
           when:
             - _quickstart_untouched
-            - alert_smtp_provider == "custom"
+            - mail_relay_provider == "custom"
             - _smtp_provider_input.user_input | trim | length > 0
           # Empty response keeps the default "custom" — no update needed.
 
-        - name: Validate alert_smtp_provider value
+        - name: Validate mail_relay_provider value
           ansible.builtin.assert:
-            that: alert_smtp_provider in ['gmail', 'outlook', 'fastmail', 'protonmail', 'custom']
+            that: mail_relay_provider in ['gmail', 'outlook', 'fastmail', 'protonmail', 'custom']
             fail_msg: >-
-              "{{ alert_smtp_provider }}" is not a valid provider.
+              "{{ mail_relay_provider }}" is not a valid provider.
               Must be one of: gmail, outlook, fastmail, protonmail, custom.
           when:
             - _quickstart_untouched
@@ -406,21 +406,21 @@
         # Triggers when: provider is custom AND host is still blank (not yet configured).
         - name: Set custom SMTP setup flag
           ansible.builtin.set_fact:
-            _custom_smtp_setup: "{{ alert_smtp_provider == 'custom' and alert_smtp_host == '' }}"
+            _custom_smtp_setup: "{{ mail_relay_provider == 'custom' and mail_relay_smtp_host == '' }}"
 
-        # Derive a suggested SMTP host from the from_email domain. Most providers
+        # Derive a suggested SMTP host from the alert_email_from domain. Most providers
         # use smtp.<domain> as their submission endpoint. The operator can accept
         # this or type something else.
-        - name: Derive suggested SMTP host from from_email domain
+        - name: Derive suggested SMTP host from alert_email_from domain
           ansible.builtin.set_fact:
-            _suggested_smtp_host: "smtp.{{ from_email | regex_replace('^[^@]*@', '') }}"
+            _suggested_smtp_host: "smtp.{{ alert_email_from | regex_replace('^[^@]*@', '') }}"
           when: _custom_smtp_setup | bool
 
-        - name: Prompt for alert_smtp_host (custom provider)
+        - name: Prompt for mail_relay_smtp_host (custom provider)
           ansible.builtin.pause:
             prompt: |2
 
-              alert_smtp_provider is "custom". Enter your SMTP relay hostname.
+              mail_relay_provider is "custom". Enter your SMTP relay hostname.
 
               Press Enter to accept the suggested host, or type a different one.
 
@@ -428,80 +428,80 @@
           register: _smtp_host_input
           when: _custom_smtp_setup | bool
 
-        - name: Set alert_smtp_host from prompt input
+        - name: Set mail_relay_smtp_host from prompt input
           ansible.builtin.set_fact:
-            alert_smtp_host: >-
+            mail_relay_smtp_host: >-
               {{ _smtp_host_input.user_input | trim
                  if _smtp_host_input.user_input | default('') | trim | length > 0
                  else _suggested_smtp_host }}
           when: _custom_smtp_setup | bool
 
-        - name: Validate alert_smtp_host is not empty
+        - name: Validate mail_relay_smtp_host is not empty
           ansible.builtin.assert:
-            that: alert_smtp_host | length > 0
+            that: mail_relay_smtp_host | length > 0
             fail_msg: >-
-              alert_smtp_host cannot be empty when alert_smtp_provider is "custom".
+              mail_relay_smtp_host cannot be empty when mail_relay_provider is "custom".
               Set it in settings.yml .
           when: _custom_smtp_setup | bool
 
-        - name: Prompt for alert_smtp_port (custom provider)
+        - name: Prompt for mail_relay_smtp_port (custom provider)
           ansible.builtin.pause:
             prompt: |2
 
-              Enter SMTP port for {{ alert_smtp_host }}.
+              Enter SMTP port for {{ mail_relay_smtp_host }}.
 
               Common values:
                 587 — STARTTLS submission (most providers)
                 465 — Implicit TLS (some providers)
                  25 — Unencrypted relay (internal only — avoid for internet relays)
 
-              Press Enter to keep the default [{{ alert_smtp_port }}]
+              Press Enter to keep the default [{{ mail_relay_smtp_port }}]
           register: _smtp_port_input
           when: _custom_smtp_setup | bool
 
-        - name: Set alert_smtp_port from prompt input
+        - name: Set mail_relay_smtp_port from prompt input
           ansible.builtin.set_fact:
-            alert_smtp_port: "{{ _smtp_port_input.user_input | trim | int }}"
+            mail_relay_smtp_port: "{{ _smtp_port_input.user_input | trim | int }}"
           when:
             - _custom_smtp_setup | bool
             - _smtp_port_input.user_input | trim | length > 0
 
-        - name: Validate alert_smtp_port is a valid port number
+        - name: Validate mail_relay_smtp_port is a valid port number
           ansible.builtin.assert:
             that:
-              - alert_smtp_port | int > 0
-              - alert_smtp_port | int <= 65535
+              - mail_relay_smtp_port | int > 0
+              - mail_relay_smtp_port | int <= 65535
             fail_msg: >-
-              alert_smtp_port must be a number between 1 and 65535. Got: {{ alert_smtp_port }}
+              mail_relay_smtp_port must be a number between 1 and 65535. Got: {{ mail_relay_smtp_port }}
           when: _custom_smtp_setup | bool
 
-        - name: Prompt for alert_smtp_tls (custom provider)
+        - name: Prompt for mail_relay_smtp_tls (custom provider)
           ansible.builtin.pause:
             prompt: |2
 
-              Enter TLS mode for {{ alert_smtp_host }}:{{ alert_smtp_port }}.
+              Enter TLS mode for {{ mail_relay_smtp_host }}:{{ mail_relay_smtp_port }}.
 
                 starttls — Upgrade plain connection to TLS (recommended for port 587)
                 ssl      — TLS from the start (recommended for port 465)
                 none     — No encryption (only for internal relays on trusted networks)
 
-              Press Enter to keep the default [{{ alert_smtp_tls }}]
+              Press Enter to keep the default [{{ mail_relay_smtp_tls }}]
           register: _smtp_tls_input
           when: _custom_smtp_setup | bool
 
-        - name: Set alert_smtp_tls from prompt input
+        - name: Set mail_relay_smtp_tls from prompt input
           ansible.builtin.set_fact:
-            alert_smtp_tls: "{{ _smtp_tls_input.user_input | trim }}"
+            mail_relay_smtp_tls: "{{ _smtp_tls_input.user_input | trim }}"
           when:
             - _custom_smtp_setup | bool
             - _smtp_tls_input.user_input | trim | length > 0
 
-        - name: Validate alert_smtp_tls value
+        - name: Validate mail_relay_smtp_tls value
           ansible.builtin.assert:
-            that: alert_smtp_tls in ['starttls', 'ssl', 'none']
+            that: mail_relay_smtp_tls in ['starttls', 'ssl', 'none']
             fail_msg: >-
-              alert_smtp_tls must be one of: starttls, ssl, none.
-              Got: "{{ alert_smtp_tls }}"
+              mail_relay_smtp_tls must be one of: starttls, ssl, none.
+              Got: "{{ mail_relay_smtp_tls }}"
           when: _custom_smtp_setup | bool
 
         # Prompt for a real Unix username for any active admin still named "admin1".
@@ -680,7 +680,7 @@
 
         # Alert email addresses still at "example.com" will silently swallow all
         # security alerts. Prompt for each active admin whose email is a placeholder.
-        # This runs BEFORE from_email so the first admin's domain can be used to
+        # This runs BEFORE alert_email_from so the first admin's domain can be used to
         # suggest a default SMTP sender address.
         - name: Find admin_users with placeholder email addresses
           ansible.builtin.set_fact:
@@ -1208,8 +1208,8 @@
             - text: >-
                 This deployment has no secrets file yet. The playbook will create it,
                 encrypted, with the login your alert emails are sent with
-                ({{ alert_smtp_provider }}). {{ _hint_proton if alert_smtp_provider == 'protonmail' else _hint_app }}
-              ask: "SMTP login [{{ from_email }}]"
+                ({{ mail_relay_provider }}). {{ _hint_proton if mail_relay_provider == 'protonmail' else _hint_app }}
+              ask: "SMTP login [{{ alert_email_from }}]"
               echo: true
             - text: The SMTP password (not shown as you type).
               ask: SMTP password
@@ -1237,7 +1237,7 @@
           ansible.builtin.set_fact:
             _vault_secrets: >-
               {%- set a = _vault_inputs.results | map(attribute='user_input') | list -%}
-              {{ [a[0] | trim | default(from_email, true), a[1], a[2], a[3]] }}
+              {{ [a[0] | trim | default(alert_email_from, true), a[1], a[2], a[3]] }}
           no_log: true
           when: not _vault_file.stat.exists
 
@@ -1264,8 +1264,8 @@
             force: false
           vars:
             _vault_names: >-
-              {{ ['vault_protonmail_email', 'vault_protonmail_bridge_password'] if alert_smtp_provider == 'protonmail'
-                 else ['vault_alert_smtp_user', 'vault_alert_smtp_password'] }}
+              {{ ['vault_protonmail_email', 'vault_protonmail_bridge_password'] if mail_relay_provider == 'protonmail'
+                 else ['vault_mail_relay_smtp_user', 'vault_mail_relay_smtp_password'] }}
             # Each value as a JSON string, which YAML reads back unchanged.
             _vault_text: |
               # This deployment's secrets, created by the first-run prompts.
@@ -1283,10 +1283,10 @@
 
         - name: Use the new vault's secrets for this run
           ansible.builtin.set_fact:
-            vault_alert_smtp_user: "{{ _vault_secrets[0] if alert_smtp_provider != 'protonmail' else omit }}"
-            vault_alert_smtp_password: "{{ _vault_secrets[1] if alert_smtp_provider != 'protonmail' else omit }}"
-            vault_protonmail_email: "{{ _vault_secrets[0] if alert_smtp_provider == 'protonmail' else omit }}"
-            vault_protonmail_bridge_password: "{{ _vault_secrets[1] if alert_smtp_provider == 'protonmail' else omit }}"
+            vault_mail_relay_smtp_user: "{{ _vault_secrets[0] if mail_relay_provider != 'protonmail' else omit }}"
+            vault_mail_relay_smtp_password: "{{ _vault_secrets[1] if mail_relay_provider != 'protonmail' else omit }}"
+            vault_protonmail_email: "{{ _vault_secrets[0] if mail_relay_provider == 'protonmail' else omit }}"
+            vault_protonmail_bridge_password: "{{ _vault_secrets[1] if mail_relay_provider == 'protonmail' else omit }}"
           no_log: true
           when: not _vault_file.stat.exists
 

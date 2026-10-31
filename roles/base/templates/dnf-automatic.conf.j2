@@ -34,7 +34,7 @@ emit_via = command_email
 # is emailed to the security list and forwarded off-host.
 command_format = "/usr/local/sbin/host-alert --tag dnf-automatic --severity notice --to security --subject {subject}"
 stdin_format = "{body}"
-email_from = {{ from_email }}
+email_from = {{ alert_email_from }}
 email_to = {{ alert_email | default('root', true) }}
 
 [base]

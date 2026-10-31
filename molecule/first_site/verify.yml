@@ -46,8 +46,8 @@
         that:
           - (_vault_raw.content | b64decode) is match('^\$ANSIBLE_VAULT;')
           - "'molecule-smtp-password' not in (_vault_raw.content | b64decode)"
-          - (_vault_plain.stdout | from_yaml).vault_alert_smtp_user == 'alerts@molecule.test'
-          - (_vault_plain.stdout | from_yaml).vault_alert_smtp_password == 'molecule-smtp-password'
+          - (_vault_plain.stdout | from_yaml).vault_mail_relay_smtp_user == 'alerts@molecule.test'
+          - (_vault_plain.stdout | from_yaml).vault_mail_relay_smtp_password == 'molecule-smtp-password'
         quiet: true
 
 - name: Verify — WordPress through the WAF

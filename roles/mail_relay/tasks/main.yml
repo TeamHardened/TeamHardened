@@ -20,12 +20,12 @@
 # in every target's base repositories (Debian/Ubuntu main, RHEL AppStream,
 # openSUSE Leap OSS) and so receives distribution security updates.
 #
-# Supported providers (set alert_smtp_provider in settings.yml):
+# Supported providers (set mail_relay_provider in settings.yml):
 #   gmail      — Gmail via App Password, STARTTLS on 587
 #   outlook    — Outlook/Hotmail via App Password, STARTTLS on 587
 #   fastmail   — Fastmail via App Password, implicit TLS on 465
 #   protonmail — Proton Mail via the local Proton Mail Bridge (127.0.0.1)
-#   custom     — any SMTP relay (alert_smtp_host/port/tls)
+#   custom     — any SMTP relay (mail_relay_smtp_host/port/tls)
 # =============================================================================
 
 # -----------------------------------------------------------------------------
@@ -48,25 +48,44 @@
   when: mail_relay_enabled | default(true) | bool
   block:
     # §doc mail.validate — Provider and credentials checked
-    - name: Validate alert_smtp_provider value
+    - name: Validate mail_relay_provider value
       ansible.builtin.assert:
-        that: alert_smtp_provider in ['gmail', 'outlook', 'fastmail', 'protonmail', 'custom']
+        that: mail_relay_provider in ['gmail', 'outlook', 'fastmail', 'protonmail', 'custom']
         fail_msg: >-
-          alert_smtp_provider must be one of: gmail, outlook, fastmail, protonmail, custom.
-          Got: '{{ alert_smtp_provider }}'
+          mail_relay_provider must be one of: gmail, outlook, fastmail, protonmail, custom.
+          Got: '{{ mail_relay_provider }}'
         quiet: true
 
     - name: Validate custom provider settings
       ansible.builtin.assert:
         that:
-          - alert_smtp_host | length > 0
-          - alert_smtp_tls in ['starttls', 'ssl', 'none']
+          - mail_relay_smtp_host | length > 0
+          - mail_relay_smtp_tls in ['starttls', 'ssl', 'none']
         fail_msg: >-
-          alert_smtp_provider is 'custom', so alert_smtp_host must be set and
-          alert_smtp_tls must be one of starttls, ssl, none
-          (got host='{{ alert_smtp_host }}', tls='{{ alert_smtp_tls }}').
+          mail_relay_provider is 'custom', so mail_relay_smtp_host must be set and
+          mail_relay_smtp_tls must be one of starttls, ssl, none
+          (got host='{{ mail_relay_smtp_host }}', tls='{{ mail_relay_smtp_tls }}').
         quiet: true
-      when: alert_smtp_provider == 'custom'
+      when: mail_relay_provider == 'custom'
+
+    # §doc mail.main-cf-checks — postfix_main_cf checked
+    # Only the parameters in postfix_main_cf_defaults may change: every
+    # other main.cf parameter is the null client's own, and Postfix takes the
+    # last value of a parameter written twice. A value with a newline would
+    # start a new parameter line.
+    - name: Validate postfix_main_cf
+      ansible.builtin.assert:
+        that:
+          - postfix_main_cf is mapping
+          - postfix_main_cf.keys() | reject('in', postfix_main_cf_defaults.keys() | list) | list | length == 0
+          - postfix_main_cf.values() | map('string') | select('search', '\n') | list | length == 0
+        fail_msg: >-
+          postfix_main_cf may set only {{ postfix_main_cf_defaults.keys() | join(', ') }}
+          (Postfix's own names, man 5 postconf), on one line each. The other
+          main.cf parameters make this host a null client (no listener, no
+          local delivery, verified TLS to the relay) and are the playbook's.
+          Got: {{ postfix_main_cf | to_json }}
+        quiet: true
 
     # A credential with a newline or a leading space would silently corrupt
     # the sasl_passwd line (or inject a second entry), so refuse it here.
@@ -78,11 +97,11 @@
           - "'\n' not in mail_relay_sasl_user and '\n' not in mail_relay_sasl_password"
           - "' ' not in (mail_relay_sasl_user | trim)"
         fail_msg: >-
-          The SMTP username/password for alert_smtp_provider '{{ alert_smtp_provider }}'
+          The SMTP username/password for mail_relay_provider '{{ mail_relay_provider }}'
           is empty or malformed. Set
           {{ 'vault_protonmail_email / vault_protonmail_bridge_password'
-             if alert_smtp_provider == 'protonmail'
-             else 'vault_alert_smtp_user / vault_alert_smtp_password' }}
+             if mail_relay_provider == 'protonmail'
+             else 'vault_mail_relay_smtp_user / vault_mail_relay_smtp_password' }}
           in secrets.yml .
         quiet: true
       no_log: true # the condition text would echo the password on failure
@@ -90,7 +109,7 @@
     - name: Warn that the relay connection is not encrypted
       ansible.builtin.debug:
         msg: >-
-          ⚠️  WARNING: alert_smtp_tls is "none". The SMTP password for
+          ⚠️  WARNING: mail_relay_smtp_tls is "none". The SMTP password for
           {{ mail_relay_host }} and every security alert cross the network in
           PLAINTEXT. Anyone on the network path can read them and reuse the
           password. Use starttls (port 587) or ssl (port 465) unless the relay
@@ -100,14 +119,14 @@
     - name: Warn that the relay certificate is not verified
       ansible.builtin.debug:
         msg: >-
-          ⚠️  WARNING: mail_relay_tls_verify is false. The connection to
+          ⚠️  WARNING: mail_relay_tls_verify_enabled is false. The connection to
           {{ mail_relay_host }} is encrypted but its certificate is not checked,
           so an active man-in-the-middle could impersonate the relay and
           collect the SMTP password. Add the relay's CA to the system trust
-          store and set mail_relay_tls_verify: true instead.
+          store and set mail_relay_tls_verify_enabled: true instead.
       when:
         - mail_relay_tls_level == 'encrypt'
-        - alert_smtp_provider != 'protonmail'
+        - mail_relay_provider != 'protonmail'
 
     - name: Load distribution-specific Postfix facts
       ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
@@ -119,7 +138,7 @@
 
     - name: Deploy Proton Mail Bridge (protonmail provider only)
       ansible.builtin.include_tasks: protonmail_bridge.yml
-      when: alert_smtp_provider == 'protonmail'
+      when: mail_relay_provider == 'protonmail'
 
     # =========================================================================
     # Install Postfix
@@ -303,7 +322,7 @@
       ansible.builtin.shell: |
         set -o pipefail
         {
-          printf 'From: %s\n' {{ from_email | quote }}
+          printf 'From: %s\n' {{ alert_email_from | quote }}
           printf 'To: %s\n' {{ alert_email | quote }}
           printf 'Subject: %s mail relay test\n' {{ alert_email_subject_prefix | quote }}
           printf 'Auto-Submitted: auto-generated\n\n'
@@ -316,7 +335,7 @@
       # "changed" (keeps the role idempotent).
       changed_when: false
       when:
-        - mail_relay_test_email | default(true) | bool
+        - mail_relay_test_email_enabled | default(true) | bool
         - alert_email | default('') | length > 0
         - not ansible_check_mode
 

@@ -15,7 +15,7 @@ TmpDir = /var/cache/logwatch
 # Every alert on this host takes that one path.
 Output = mail
 Format = text
-MailFrom = {{ from_email }}
+MailFrom = {{ alert_email_from }}
 MailTo = root
 mailer = "/usr/local/sbin/host-alert --message --tag logwatch --severity info --to security --summary 'Daily log digest (logins, cron, disk use, services).'"
 

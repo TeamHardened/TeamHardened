@@ -84,7 +84,7 @@ biff = no
 virtual_alias_maps = regexp:/etc/postfix/recipient_rewrite.regexp
 
 # SENDERS — local senders (root@{{ server_hostname }}, cron running as root, a
-# script that sets no From: header) are rewritten to from_email, in both the
+# script that sets no From: header) are rewritten to alert_email_from, in both the
 # envelope (MAIL FROM) and the From: header. Providers only accept mail whose sender is your
 # authenticated account or a verified alias, and receiving servers check the
 # sender domain against SPF/DKIM/DMARC; "root@{{ server_hostname }}" would fail
@@ -117,7 +117,7 @@ default_database_type = {{ mail_relay_map_type }}
 # defeats a man-in-the-middle (hostile network, spoofed DNS) that would
 # otherwise collect your SMTP password and read every alert.
 smtp_tls_security_level = secure
-{% elif mail_relay_tls_level == 'encrypt' and alert_smtp_provider == 'protonmail' %}
+{% elif mail_relay_tls_level == 'encrypt' and mail_relay_provider == 'protonmail' %}
 # "encrypt": TLS is mandatory but the certificate is NOT verified — only for
 # the Proton Mail Bridge. The Bridge listens on 127.0.0.1 with a self-signed
 # certificate it generates during setup, so no public CA can vouch for it.
@@ -127,13 +127,13 @@ smtp_tls_security_level = secure
 smtp_tls_security_level = encrypt
 {% elif mail_relay_tls_level == 'encrypt' %}
 # "encrypt": TLS is mandatory but the certificate is NOT verified, because
-# mail_relay_tls_verify is false. This stops passive eavesdropping but not an
+# mail_relay_tls_verify_enabled is false. This stops passive eavesdropping but not an
 # active man-in-the-middle, who could present any certificate and collect the
-# SMTP password. Prefer verifying (mail_relay_tls_verify: true) and, for a
+# SMTP password. Prefer verifying (mail_relay_tls_verify_enabled: true) and, for a
 # relay with a private CA, add that CA to the system trust store instead.
 smtp_tls_security_level = encrypt
 {% else %}
-# "none": PLAINTEXT. alert_smtp_tls is "none", so the SMTP password and every
+# "none": PLAINTEXT. mail_relay_smtp_tls is "none", so the SMTP password and every
 # alert cross the network unencrypted. Only acceptable for a relay on a
 # network you fully control.
 smtp_tls_security_level = none
@@ -156,7 +156,7 @@ smtp_tls_mandatory_protocols = >=TLSv1.2
 
 # Log one line per TLS connection (protocol, cipher, verification result) so
 # `journalctl -u postfix*` shows whether the relay hop was really verified.
-smtp_tls_loglevel = 1
+smtp_tls_loglevel = {{ mail_relay_main_cf_effective.smtp_tls_loglevel }}
 
 {# §doc mail.sasl — Authentication to the relay #}
 # =============================================================================
@@ -181,26 +181,26 @@ smtp_sasl_tls_security_options = noanonymous
 # Queue lifetime and bounces
 # =============================================================================
 
-# Keep retrying an undeliverable alert for {{ mail_relay_max_queue_lifetime | default('7d') }} (Postfix's default is
+# Keep retrying an undeliverable alert for {{ mail_relay_main_cf_effective.maximal_queue_lifetime }} (Postfix's default is
 # 5d). A provider outage, an expired App Password or a blocked egress rule can
 # take days to notice and fix; an alert about a break-in on Friday night should
 # still arrive when the relay works again on Monday. Retries back off from 5
 # minutes to about an hour (Postfix defaults).
-maximal_queue_lifetime = {{ mail_relay_max_queue_lifetime | default('7d') }}
+maximal_queue_lifetime = {{ mail_relay_main_cf_effective.maximal_queue_lifetime }}
 
 # Bounce notices (sent when a message finally expires or is rejected) are
-# themselves addressed to from_email through the same relay. Give them only a
+# themselves addressed to alert_email_from through the same relay. Give them only a
 # day: if the relay is still down they cannot be delivered either, and an
 # undeliverable bounce is discarded — Postfix never bounces a bounce, so a
 # broken relay cannot create a mail loop.
-bounce_queue_lifetime = 1d
+bounce_queue_lifetime = {{ mail_relay_main_cf_effective.bounce_queue_lifetime }}
 
 # Postmaster notices for local problems only: "resource" (queue file write
 # errors, disk full) and "software" (configuration errors). postmaster is a
 # local address, so these notices are redirected to alert_email like root's
 # mail. Bounce copies are deliberately NOT included: they would duplicate
 # every rejection into the same failing relay.
-notify_classes = resource, software
+notify_classes = {{ mail_relay_main_cf_effective.notify_classes }}
 {% if mail_relay_distro_settings | length > 0 %}
 
 # =============================================================================

@@ -111,8 +111,8 @@ to the Infisical secret name to use when populating the project.
 
 | `secrets.yml` variable | Infisical secret name |
 |---|---|
-| `vault_alert_smtp_user` | `VAULT_ALERT_SMTP_USER` |
-| `vault_alert_smtp_password` | `VAULT_ALERT_SMTP_PASSWORD` |
+| `vault_mail_relay_smtp_user` | `VAULT_MAIL_RELAY_SMTP_USER` |
+| `vault_mail_relay_smtp_password` | `VAULT_MAIL_RELAY_SMTP_PASSWORD` |
 | `vault_protonmail_email` | `VAULT_PROTONMAIL_EMAIL` |
 | `vault_protonmail_bridge_password` | `VAULT_PROTONMAIL_BRIDGE_PASSWORD` |
 | `vault_backup_restic_password` | `VAULT_BACKUP_RESTIC_PASSWORD` |
@@ -170,8 +170,8 @@ only lookup expressions, and needs no vault password):
 # Run the playbook with: infisical run -- ansible-playbook playbook.yml ...
 # See docs/infisical/README.md for setup.
 
-vault_alert_smtp_user:     "{{ lookup('env', 'VAULT_ALERT_SMTP_USER') }}"
-vault_alert_smtp_password: "{{ lookup('env', 'VAULT_ALERT_SMTP_PASSWORD') }}"
+vault_mail_relay_smtp_user:     "{{ lookup('env', 'VAULT_MAIL_RELAY_SMTP_USER') }}"
+vault_mail_relay_smtp_password: "{{ lookup('env', 'VAULT_MAIL_RELAY_SMTP_PASSWORD') }}"
 
 # Add one line per secret from the table above, for each feature you use:
 # vault_backup_restic_password:        "{{ lookup('env', 'VAULT_BACKUP_RESTIC_PASSWORD') }}"

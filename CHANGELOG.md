@@ -6,6 +6,14 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-30
 
+- **The mail relay's settings are named for the relay**, with defaults in `roles/mail_relay/defaults/main.yml` and, for the shared ones, `roles/common/defaults/main/mail.yml`. Renamed:
+  - `alert_smtp_provider` → `mail_relay_provider`;
+  - `alert_smtp_host` / `_port` / `_tls` → `mail_relay_smtp_host` / `_port` / `_tls`;
+  - `from_email` → `alert_email_from`;
+  - `mail_relay_tls_verify` → `mail_relay_tls_verify_enabled`, and `mail_relay_test_email` → `mail_relay_test_email_enabled`;
+  - the vault's `vault_alert_smtp_user` / `vault_alert_smtp_password` → `vault_mail_relay_smtp_user` / `vault_mail_relay_smtp_password`.
+
+  `mail_relay_max_queue_lifetime` is now Postfix's own `maximal_queue_lifetime`, in a `postfix_main_cf` map that may also set `bounce_queue_lifetime`, `smtp_tls_loglevel` and `notify_classes`. Every other `main.cf` parameter is the null client's and refused. With the defaults, `main.cf` is unchanged.
 - **fail2ban's settings are jail.local sections in fail2ban's own keys**, `fail2ban_jail` (`DEFAULT`, `sshd`, … or a jail of your own), merged over `fail2ban_jail_defaults` section by section (`roles/ids/defaults/main.yml`). The role's settings moved there; the shared ones (`ids_enabled`, `fail2ban_enabled`, `fail2ban_ignoreip`, `suricata_enabled`, the Suricata alert threshold) are in `roles/common/defaults/main/ids.yml`. Renamed:
   - `fail2ban_bantime`, `fail2ban_maxretry`, `fail2ban_findtime` → `fail2ban_jail.DEFAULT.bantime` (`maxretry`, `findtime`);
   - `fail2ban_send_email` → `fail2ban_digest_enabled`, and `samhain_email_alerts` → `samhain_digest_enabled`;

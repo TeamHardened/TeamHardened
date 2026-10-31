@@ -1,0 +1,35 @@
+---
+# Alert email settings several roles read (every role that raises alerts,
+# the firewall's egress rule to the relay, the first-run prompts).
+
+# §doc mail.provider-setting — Provider and sender
+# -----------------------------------------------------------------------------
+# Security alert email
+#
+# Security tools (auditd, AIDE, fail2ban, ClamAV, Logwatch) send alerts to
+# root, which the mail_relay role (Postfix) redirects to each admin's email
+# address based on their alert_level (configured in admin_users). The relay's
+# login is in the deployment's secrets.yml . The role's own settings (TLS
+# verification, the test email, Postfix's main.cf) are in
+# roles/mail_relay/defaults/main.yml .
+#
+# Providers: gmail | outlook | fastmail | protonmail | custom
+# Learn: roles/mail_relay/README.md#how-alerts-leave-the-host
+# -----------------------------------------------------------------------------
+alert_email_from: "server@example.com" # ← CHANGE THIS — must match SMTP provider rules
+alert_email_subject_prefix: "[SERVER]"
+
+mail_relay_provider: custom # gmail | outlook | fastmail | protonmail | custom
+
+# Custom SMTP relay (only used when mail_relay_provider: custom)
+mail_relay_smtp_host: "" # e.g. "smtp.your-isp.com"
+mail_relay_smtp_port: 587
+mail_relay_smtp_tls: starttls # starttls | ssl | none
+
+# Master switch for the mail_relay role. Disabling this does not reduce attack
+# surface (the relay opens no port) — it silences the delivery mechanism for
+# every other role's security alerts (auditd, fail2ban, ClamAV/AIDE/rkhunter
+# scans, sbom_scan CVE alerts, etc). Only turn this off if you have already
+# verified an alternative alerting path (e.g. webhook_enabled: true) is in
+# place.
+mail_relay_enabled: true

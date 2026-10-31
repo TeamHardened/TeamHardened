@@ -192,7 +192,7 @@ Restore a volume to `/tmp/restore` now and then and look at it: it is the only p
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off, repository, sources](../common/defaults/main/features.yml#L321 "§doc backup.enable-setting") (`features.yml`); [retention, schedules, alerts, volumes, consistency](../common/defaults/main/advanced.yml#L206 "§doc backup.settings") (`advanced.yml`); the password and cloud keys (`secrets.yml`).
+- **Settings you change:** [on or off, repository, sources](../common/defaults/main/features.yml#L321 "§doc backup.enable-setting") (`features.yml`); [retention, schedules, alerts, volumes, consistency](../common/defaults/main/advanced.yml#L164 "§doc backup.settings") (`advanced.yml`); the password and cloud keys (`secrets.yml`).
 - **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc backup.overview") · [the repository required](tasks/main.yml#L29 "§doc backup.validate") · [credentials](tasks/packages.yml#L46 "§doc backup.credentials") · [the repository created](tasks/repository.yml#L14 "§doc backup.init") · [timers](tasks/systemd.yml#L23 "§doc backup.timers") · [alerts](tasks/systemd.yml#L89 "§doc backup.alerts") · [turning it off](tasks/remove.yml#L2 "§doc backup.disable")
 - **Templates:** [the sources](templates/restic-backup.sh.j2#L65 "§doc backup.sources") · [stopping the projects](templates/restic-backup.sh.j2#L14 "§doc backup.stop") · [retention](templates/restic-prune.service.j2#L30 "§doc backup.retention")
 - **Tests:** the [backup scenario](../../molecule/README.md#moleculebackup--backups-that-restore-backup-role) backs up a Podman-style and a Docker-style volume, restores and compares it, checks, prunes, raises both alerts and turns backups off.

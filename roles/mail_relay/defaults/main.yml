@@ -1,0 +1,66 @@
+---
+# =============================================================================
+# mail_relay role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml . The
+# provider, its endpoint, the sender and the role's on/off switch are shared
+# settings, in roles/common/defaults/main/mail.yml .
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# §doc mail.settings — Mail relay settings
+# Mail relay (Postfix null client)
+# Learn: roles/mail_relay/README.md#verified-tls
+# -----------------------------------------------------------------------------
+
+# Verify the relay's TLS certificate against the system CA bundle and the
+# relay host name (Postfix security level "secure"). Leave this true: with
+# false the connection is still encrypted, but an active man-in-the-middle
+# could impersonate the relay and collect your SMTP password. For a custom
+# relay with a private CA, add that CA to the system trust store instead.
+# (Not used for protonmail: the Bridge's loopback hop is never verified —
+# see the README.)
+mail_relay_tls_verify_enabled: true
+
+# Send a test email to alert_email on every playbook run that includes this
+# role. Set false once delivery is confirmed if the per-run email is noise.
+mail_relay_test_email_enabled: true
+
+# Only with mail_relay_provider: protonmail: the port Proton Mail Bridge
+# listens on, on loopback. The Bridge version and its update policy are
+# with the other standalone tools (base role).
+protonmail_bridge_port: 1025
+
+# -----------------------------------------------------------------------------
+# §doc mail.main-cf — main.cf, in Postfix's own parameters
+# main.cf: Postfix's settings, in its own parameter names
+#
+# Set only what you change (man 5 postconf); merged over
+# postfix_main_cf_defaults below:
+#
+#   postfix_main_cf:
+#     maximal_queue_lifetime: 14d
+#
+# Only the parameters below can be changed: every other main.cf parameter is
+# set by the playbook for the null client (no listener, no local delivery,
+# verified TLS to the relay), and refused. Postfix takes the last value of a
+# parameter written twice, so a second one would silently override a
+# protection.
+# Learn: roles/mail_relay/README.md#a-queue-that-waits
+# -----------------------------------------------------------------------------
+postfix_main_cf: {}
+
+# The playbook's own values. Change them through postfix_main_cf above.
+postfix_main_cf_defaults:
+  # How long an undeliverable alert stays queued and is retried (Postfix's
+  # own default is 5d): long enough for a provider outage, or an expired app
+  # password, over a long weekend.
+  maximal_queue_lifetime: 7d
+  # How long a bounce notice is retried: if the relay is still down it cannot
+  # be delivered either, and Postfix never bounces a bounce.
+  bounce_queue_lifetime: 1d
+  # One log line per TLS connection: protocol, cipher, verification result.
+  smtp_tls_loglevel: 1
+  # Postmaster notices for local problems only (queue write errors, a full
+  # disk, configuration errors).
+  notify_classes: resource, software

@@ -11,16 +11,16 @@ server_hostname: "{{ server_hostname }}"
 {% if server_timezone != "UTC" %}
 server_timezone: "{{ server_timezone }}"
 {% endif %}
-{% if from_email != "server@example.com" %}
-from_email: "{{ from_email }}"
+{% if alert_email_from != "server@example.com" %}
+alert_email_from: "{{ alert_email_from }}"
 {% endif %}
-{% if alert_smtp_provider != "gmail" %}
-alert_smtp_provider: "{{ alert_smtp_provider }}"
+{% if mail_relay_provider != "gmail" %}
+mail_relay_provider: "{{ mail_relay_provider }}"
 {% endif %}
-{% if alert_smtp_host != "" %}
-alert_smtp_host: "{{ alert_smtp_host }}"
-alert_smtp_port: {{ alert_smtp_port }}
-alert_smtp_tls: "{{ alert_smtp_tls }}"
+{% if mail_relay_smtp_host != "" %}
+mail_relay_smtp_host: "{{ mail_relay_smtp_host }}"
+mail_relay_smtp_port: {{ mail_relay_smtp_port }}
+mail_relay_smtp_tls: "{{ mail_relay_smtp_tls }}"
 {% endif %}
 {% if alert_email_subject_prefix != "[SERVER]" %}
 alert_email_subject_prefix: {{ alert_email_subject_prefix | to_json }}

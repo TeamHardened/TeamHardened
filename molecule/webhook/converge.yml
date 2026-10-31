@@ -26,7 +26,7 @@
   vars:
     test_vars: &test_vars
       server_hostname: "{{ inventory_hostname }}.molecule.test"
-      from_email: alerts@molecule.test
+      alert_email_from: alerts@molecule.test
       alert_email: ops@molecule.test
       alert_email_ops: ""
       alert_mail_max_per_hour: 4

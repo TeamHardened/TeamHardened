@@ -4,7 +4,7 @@
 #
 # The "custom" provider points at the mail-sink container (see molecule.yml).
 # Per-client TLS mode (starttls on 587 / ssl on 465) comes from host_vars in
-# molecule.yml . mail_relay_tls_verify stays at its production default (true):
+# molecule.yml . mail_relay_tls_verify_enabled stays at its production default (true):
 # the clients trust the sink's test CA, so certificate verification is real.
 #
 # alert_email lists two recipients, as playbook.yml derives it from several
@@ -21,22 +21,25 @@
   become: true
   vars:
     server_hostname: "{{ inventory_hostname }}.molecule.test"
-    from_email: alerts@molecule.test
+    alert_email_from: alerts@molecule.test
     alert_email: "ops1@molecule.test, ops2@molecule.test"
     alert_email_ops: ""
     alert_email_subject_prefix: "[MOLECULE]"
 
-    alert_smtp_provider: custom
-    alert_smtp_host: mail-sink
+    mail_relay_provider: custom
+    mail_relay_smtp_host: mail-sink
 
     # Test-only credentials accepted by files/mail-sink.py (not secrets).
-    vault_alert_smtp_user: relay-test@example.test
-    vault_alert_smtp_password: molecule-sink-password
+    vault_mail_relay_smtp_user: relay-test@example.test
+    vault_mail_relay_smtp_password: molecule-sink-password
 
     mail_relay_enabled: true
-    mail_relay_tls_verify: true
-    mail_relay_max_queue_lifetime: 7d
-    mail_relay_test_email: true
+    mail_relay_tls_verify_enabled: true
+    # A deployment's own main.cf value, in Postfix's name (verify.yml checks
+    # postconf shows it).
+    postfix_main_cf:
+      maximal_queue_lifetime: 9d
+    mail_relay_test_email_enabled: true
 
     # Small, so verify.yml can check that a longer report is cut.
     alert_report_max_lines: 5

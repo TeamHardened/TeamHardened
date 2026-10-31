@@ -27,7 +27,7 @@
       ssh_port: 2200
       server_hostname: "{{ inventory_hostname }}.molecule.test"
       server_timezone: UTC
-      from_email: alerts@molecule.test
+      alert_email_from: alerts@molecule.test
       alert_email: ops@molecule.test
       alert_email_subject_prefix: "[MOLECULE]"
       alert_email_ops: ""

@@ -15,7 +15,7 @@
     test_vars: &test_vars
       ssh_port: 22
       server_hostname: "{{ inventory_hostname }}.molecule.test"
-      from_email: alerts@molecule.test
+      alert_email_from: alerts@molecule.test
       alert_email: ops@molecule.test
       container_mode: kubernetes
       port_knocking_enabled: false

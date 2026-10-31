@@ -3,7 +3,7 @@
 # =============================================================================
 # Role: firewall | Task: smtp_resolved.yml
 # SMTP relay egress rules for a relay WITHOUT a published address list:
-# alert_smtp_provider fastmail, or custom with a hostname in alert_smtp_host.
+# mail_relay_provider fastmail, or custom with a hostname in mail_relay_smtp_host.
 # Included from egress.yml (egress filtering on), after the DNS egress rule.
 #
 # WHY: UFW rules take IP addresses only. Opening the SMTP port to every
@@ -40,7 +40,7 @@
     that:
       - firewall_smtp_egress_dest is match('^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$')
     fail_msg: >-
-      alert_smtp_host '{{ firewall_smtp_egress_dest }}' is neither an IP address
+      mail_relay_smtp_host '{{ firewall_smtp_egress_dest }}' is neither an IP address
       nor a valid hostname (letters, digits, dots and hyphens only).
     quiet: true
 

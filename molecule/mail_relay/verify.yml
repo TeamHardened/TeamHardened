@@ -17,7 +17,7 @@
 #   5. A message sent with `sendmail -t` to "root" — and one sent as
 #      `sendmail root` with no headers — reach the test provider over
 #      authenticated TLS, redirected to alert_email and with the sender
-#      rewritten to from_email
+#      rewritten to alert_email_from
 #   6. The queue drains (nothing stuck)
 #   7. No second MTA (exim4, nullmailer, sendmail) is installed
 #   8. host-alert records an alert in syslog (facility local3, the report
@@ -32,7 +32,7 @@
   vars:
     # Must match converge.yml — verify runs as a separate play and does not
     # inherit converge's vars.
-    from_email: alerts@molecule.test
+    alert_email_from: alerts@molecule.test
     alert_recipients:
       - ops1@molecule.test
       - ops2@molecule.test
@@ -114,7 +114,7 @@
     - name: Assert null-client settings are in effect
       ansible.builtin.assert:
         that:
-          - pf.relayhost == '[mail-sink]:' ~ alert_smtp_port
+          - pf.relayhost == '[mail-sink]:' ~ mail_relay_smtp_port
           - pf.inet_interfaces == 'loopback-only'
           - pf.mydestination == ''
           - pf.local_transport is match('error:')
@@ -125,8 +125,8 @@
           - pf.default_database_type == map_type
           - pf.virtual_alias_maps is search('recipient_rewrite')
           - pf.sender_canonical_maps is search('sender_rewrite')
-          - pf.maximal_queue_lifetime == '7d'
-          - (pf.smtp_tls_wrappermode | default('no')) == ('yes' if alert_smtp_tls == 'ssl' else 'no')
+          - pf.maximal_queue_lifetime == '9d'   # postfix_main_cf (converge.yml)
+          - (pf.smtp_tls_wrappermode | default('no')) == ('yes' if mail_relay_smtp_tls == 'ssl' else 'no')
         fail_msg: >-
           Postfix's effective configuration is not the hardened null client.
           Got: {{ pf | dict2items | selectattr('key', 'search', 'relayhost|inet_|mydestination|local_transport|tls|sasl|database|maps|lifetime') | items2dict }}
@@ -202,19 +202,19 @@
       ansible.builtin.assert:
         that:
           - item.rcpt_tos | sort == alert_recipients | sort
-          - item.mail_from == from_email
-          - "item.data is search('(?m)^From: .*' ~ (from_email | regex_escape))"
+          - item.mail_from == alert_email_from
+          - "item.data is search('(?m)^From: .*' ~ (alert_email_from | regex_escape))"
           - item.tls
           - item.authenticated
-          - item.port == alert_smtp_port | int
+          - item.port == mail_relay_smtp_port | int
         fail_msg: >-
           The message arrived as: envelope from={{ item.mail_from }},
           recipients={{ item.rcpt_tos }}, tls={{ item.tls }},
           authenticated={{ item.authenticated }}, port={{ item.port }}.
           Expected recipients {{ alert_recipients }} (root redirected by
-          virtual_alias_maps), sender {{ from_email }} in envelope and From:
+          virtual_alias_maps), sender {{ alert_email_from }} in envelope and From:
           header (sender_canonical_maps — providers reject other senders), over
-          authenticated TLS on port {{ alert_smtp_port }} .
+          authenticated TLS on port {{ mail_relay_smtp_port }} .
       loop:
         - "{{ msg_t }}"
         - "{{ msg_bare }}"

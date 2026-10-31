@@ -24,48 +24,6 @@
 # fresh host on a supported release and restore data with the backup role.
 allow_unsupported_distro: false
 
-# =============================================================================
-# Email / SMTP (Proton Mail Bridge options)
-# =============================================================================
-
-# Only relevant when alert_smtp_provider: protonmail. The Bridge version (and
-# its update policy) is set under "Standalone tools" below
-# (protonmail_bridge_version).
-protonmail_bridge_port: 1025
-
-# §doc mail.settings — Mail relay settings
-# =============================================================================
-# Mail relay (Postfix null client)
-# Learn: roles/mail_relay/README.md#verified-tls
-# =============================================================================
-
-# Master switch for the mail_relay role. Disabling this does not reduce attack
-# surface (the relay opens no port) — it silences the delivery mechanism for
-# every other role's security alerts (auditd, fail2ban, ClamAV/AIDE/rkhunter
-# scans, sbom_scan CVE alerts, etc). Only turn this off if you have already
-# verified an alternative alerting path (e.g. webhook_enabled: true) is in
-# place.
-mail_relay_enabled: true
-
-# Verify the relay's TLS certificate against the system CA bundle and the
-# relay host name (Postfix security level "secure"). Leave this true: with
-# false the connection is still encrypted, but an active man-in-the-middle
-# could impersonate the relay and collect your SMTP password. For a custom
-# relay with a private CA, add that CA to the system trust store instead.
-# (Not used for protonmail: the Bridge's loopback hop is never verified —
-# see the README.)
-mail_relay_tls_verify: true
-
-# How long an undeliverable alert stays queued and keeps being retried before
-# it is given up (Postfix maximal_queue_lifetime; Postfix's own default is
-# 5d). Long enough to ride out a provider outage or an expired App Password
-# over a long weekend.
-mail_relay_max_queue_lifetime: 7d
-
-# Send a test email to alert_email on every playbook run that includes this
-# role. Set false once delivery is confirmed if the per-run email is noise.
-mail_relay_test_email: true
-
 # §doc base.alert-settings — Alert settings
 # =============================================================================
 # Alerts (host-alert) — see roles/base/templates/host-alert.j2
@@ -268,8 +226,8 @@ ufw_blocked_ports: []
 #   process: dns             — always         (udp+tcp/53)
 #   process: ntp             — always         (udp/123)
 #   process: package_repos   — always         (tcp/80+443)
-#   process: smtp_relay      — always         (port+dest derived from alert_smtp_provider)
-#   process: protonmail_bridge — alert_smtp_provider: protonmail
+#   process: smtp_relay      — always         (port+dest derived from mail_relay_provider)
+#   process: protonmail_bridge — mail_relay_provider: protonmail
 #   process: syslog_remote   — syslog_remote_host is set
 #   process: wazuh_agent     — wazuh_agent_enabled: true (tcp/1514+1515 → the manager)
 #   process: webhook         — webhook_enabled: true
@@ -712,7 +670,7 @@ helm_checksum_arm64: "b54c04b4e0b2540bbdc08c17a121dab70e9a2ed0de5705528fec68a5fd
 
 # §doc mail.bridge-pins — Bridge version pins
 # Learn: roles/mail_relay/README.md#bridge-updates-and-package-verification
-# Proton Mail Bridge (only with alert_smtp_provider: protonmail; amd64 only).
+# Proton Mail Bridge (only with mail_relay_provider: protonmail; amd64 only).
 # Proton publishes GPG signatures, not checksum files. These are the sha256sum
 # of the v3.27.0 packages downloaded 2026-10-04 after verifying their
 # detached .sig against Proton's key D51E64D3E63EDC3EEF7864CEE2C75D68E6234B07;

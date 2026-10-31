@@ -412,7 +412,7 @@ Before applying the playbook to restore the expected state, understand the sourc
 | Suspend admin | `admin: suspend <name> (departed YYYY-MM-DD)` | `admin: suspend formeradmin (departed 2026-05-20)` |
 | Rotate secret | `security: rotate <what>` | `security: rotate tailscale auth key` |
 | Feature change | `feat: enable <feature>` | `feat: enable bunkerweb` |
-| Config change | `config: <description>` | `config: change alert_smtp_provider to fastmail` |
+| Config change | `config: <description>` | `config: change mail_relay_provider to fastmail` |
 | Security fix | `security: <description>` | `security: rekey vault after departure` |
 
 ### PR description for security config changes

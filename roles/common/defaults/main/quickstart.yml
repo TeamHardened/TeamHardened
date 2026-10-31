@@ -126,28 +126,6 @@ admin_users: # ← CHANGE THIS
 #   email: "former-admin@example.com"
 #   ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... former@workstation"
 
-# §doc mail.provider-setting — Provider and sender
-# -----------------------------------------------------------------------------
-# Security alert email
-#
-# Security tools (auditd, AIDE, fail2ban, ClamAV, Logwatch) send alerts to
-# root, which the mail_relay role (Postfix) redirects to each admin's email
-# address based on their alert_level (configured in admin_users above). Set relay credentials in
-# secrets.yml .
-#
-# Providers: gmail | outlook | fastmail | protonmail | custom
-# Learn: roles/mail_relay/README.md#how-alerts-leave-the-host
-# -----------------------------------------------------------------------------
-from_email: "server@example.com" # ← CHANGE THIS — must match SMTP provider rules
-alert_email_subject_prefix: "[SERVER]"
-
-alert_smtp_provider: custom # gmail | outlook | fastmail | protonmail | custom
-
-# Custom SMTP relay (only used when alert_smtp_provider: custom)
-alert_smtp_host: "" # e.g. "smtp.your-isp.com"
-alert_smtp_port: 587
-alert_smtp_tls: starttls # starttls | ssl | none
-
 # -----------------------------------------------------------------------------
 # Container mode
 #
