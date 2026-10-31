@@ -169,7 +169,7 @@ Volumes live in the cluster (for example Longhorn); this role backs up the node'
 
 ### Enabling
 
-1. Choose a repository and set `backup_enabled: true` and `backup_restic_repo` ([features.yml](defaults/main.yml#L13 "§doc backup.enable-setting")): `s3:s3.amazonaws.com/bucket`, `b2:bucket:/path`, `sftp:user@host:/path`, `rclone:remote:path` or a local path.
+1. Choose a repository and set `backup_enabled: true` and `backup_restic_repo` ([the setting](defaults/main.yml#L13 "§doc backup.enable-setting")): `s3:s3.amazonaws.com/bucket`, `b2:bucket:/path`, `sftp:user@host:/path`, `rclone:remote:path` or a local path.
 2. Add `vault_backup_restic_password` (`openssl rand -base64 30`) to `secrets.yml`, and for S3 or B2 `vault_backup_aws_access_key_id` and `vault_backup_aws_secret_access_key`. For SFTP, put **root's** SSH key in the backup account's `authorized_keys` (restic runs as root).
 3. Run the playbook with `--tags backup`: the repository is created on the first run.
 

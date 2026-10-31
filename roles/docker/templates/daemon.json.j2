@@ -33,7 +33,7 @@
   {# setuid tooling (e.g. ping, sudo, mount) inside the container may break.   #}
   "no-new-privileges": true,
 {% endif %}
-{% if docker_disable_icc | default(true) | bool %}
+{% if not (docker_icc_enabled | bool) %}
   {# icc: false — disables inter-container communication on the default      #}
   {# bridge network. Containers that need to talk to each other must use     #}
   {# explicitly declared named networks, which forces intentional network    #}

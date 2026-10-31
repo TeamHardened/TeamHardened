@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-31
 
+- **Project and Docker settings live with their roles**: the root Docker daemon's in `roles/docker/defaults/main.yml`, the projects role's own in `roles/projects/defaults/main.yml`, and the projects list, the engine and what other roles also read in `roles/common/defaults/main/projects.yml`; replicated storage's switch and Longhorn's ports in `k8s_storage.yml`, and `longhorn_chart_version` with the other pins in `updates.yml`. `docker_rootful` and `host_projects` are derived, and now in `roles/common/vars/main.yml`, where a deployment's settings cannot override them by mistake. Renamed: `docker_disable_icc: true` → `docker_icc_enabled: false` (inverted: true is the escape hatch).
 - **Logging, webhook and desktop settings live with their roles** (`logging`, `webhook`, `gui` each in its `defaults/main.yml`); what other roles also read is in `roles/common/defaults/main/logging.yml` (the remote collector, rotation, the webhook switch and targets) and `gui.yml` (the desktop switch, remote access, X11 forwarding). Renamed:
   - `gui_local_login` → `gui_local_login_enabled`, `gui_x11_forwarding` → `gui_x11_forwarding_enabled`;
   - `gui_open_remote_port` → `gui_rdp_public_enabled`, and `gui_rdp_public_password_only` → `gui_rdp_password_only_accepted`;

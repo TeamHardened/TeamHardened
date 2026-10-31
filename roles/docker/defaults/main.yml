@@ -1,0 +1,29 @@
+---
+# =============================================================================
+# docker role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml .
+# no-new-privileges, which the projects role also applies, is in
+# roles/common/defaults/main/projects.yml .
+# =============================================================================
+
+# §doc docker.settings — Docker settings
+# =============================================================================
+# The root Docker daemon (daemon.json)
+# Learn: roles/docker/README.md#safer-daemon-defaults
+# =============================================================================
+
+# Docker only: container log file limits. json-file driver rotates at
+# max-size and keeps max-file copies. At 50m × 5 files = 250 MB maximum per
+# container. (Podman projects log to the systemd journal, which journald caps.)
+docker_log_max_size: "50m"
+docker_log_max_file: "5"
+
+# Docker daemon hardening — escape hatches.
+# docker_icc_enabled: true lets containers on the default bridge reach each
+# other (icc), for legacy flat-network containers; false (the default) makes
+# them use explicit named networks. docker_daemon_hardening_enabled: false
+# drops the remaining hardened setting not broken out individually
+# (currently userland-proxy: false). Each relaxation warns on every run.
+docker_icc_enabled: false
+docker_daemon_hardening_enabled: true

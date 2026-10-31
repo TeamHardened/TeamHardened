@@ -67,14 +67,14 @@
 - name: Warn that inter-container communication (ICC) is enabled
   ansible.builtin.debug:
     msg: >-
-      ⚠️  WARNING: docker_disable_icc is false — containers on the default
+      ⚠️  WARNING: docker_icc_enabled is true — containers on the default
       bridge network can reach each other without an explicit named
       network. A compromised container can more easily move laterally to
       other containers on the same host. This is a lower-severity risk
       than host-level privilege escalation, but still worth avoiding —
       prefer defining explicit Docker networks for containers that need to
       talk to each other instead of leaving ICC enabled host-wide.
-  when: not (docker_disable_icc | default(true) | bool)
+  when: docker_icc_enabled | bool
 
 - name: Warn that Docker daemon hardening (umbrella) is disabled
   ansible.builtin.debug:

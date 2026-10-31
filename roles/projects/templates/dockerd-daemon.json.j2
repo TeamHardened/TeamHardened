@@ -16,7 +16,7 @@
       userland-proxy false  published ports go through the account's network
                             stack directly, keeping the client's address
       bip, pools            projects_docker_bridge / _address_pool: ranges no
-                            host network uses (advanced.yml)
+                            host network uses (roles/projects/defaults/main.yml)
       registry-mirrors      projects_docker_registry_mirrors, if any
     dockerd's own iptables stay on: in rootless mode they live in the
     account's network namespace, and icc false needs them. -#}

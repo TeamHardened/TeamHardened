@@ -1,0 +1,24 @@
+---
+# Replicated storage for Kubernetes, which the docker and firewall roles read
+# too. Longhorn's chart version is with the other pins, in updates.yml .
+
+# §doc k8s_storage.settings — On or off, Longhorn's ports and chart version
+# =============================================================================
+# Storage replication
+# (replicated persistent volumes for Kubernetes workloads)
+# Learn: roles/k8s_storage/README.md#replicated-volumes
+# =============================================================================
+
+# Enable replicated storage. Requires at least 2 inventory hosts and
+# container_mode: kubernetes.
+k8s_storage_enabled: false
+
+# --- Longhorn ----------------------------------------------------------------
+
+# Longhorn Manager API and internal gRPC port range (node-to-node), and its
+# iSCSI port. Longhorn's own traffic runs between pods on the cluster network;
+# with firewall_egress_enabled the firewall role allows these ports out to
+# the inventory's peers only (no inbound host rule is involved).
+longhorn_manager_port_start: 9500
+longhorn_manager_port_end: 9503
+longhorn_iscsi_port: 3260

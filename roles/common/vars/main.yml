@@ -1,0 +1,21 @@
+---
+# Settings the common role derives from the others. They are role variables,
+# not defaults, so they rank above a deployment's own settings: set what
+# they are derived from instead.
+
+# Where a ROOT Docker daemon is still needed (derived; do not set it):
+# Kubernetes nodes (the kubelet's containerd and Docker for builds),
+# container_mode: none (Docker CE for containers you manage yourself), and
+# the monitoring server, whose stack runs on it (docs/design/podman-plan.md,
+# phase 3). Projects never run on it.
+docker_rootful: >-
+  {{ container_mode in ['kubernetes', 'none']
+     or ((monitoring_enabled | default(false) | bool)
+         and inventory_hostname in (groups['monitoring_server'] | default([]))) }}
+
+# The entries this host runs (derived; do not set it): on Compose hosts those
+# with a repo, on Kubernetes nodes those with a kubernetes: section.
+host_projects: >-
+  {{ projects | selectattr('repo', 'defined') | list if container_mode == 'compose'
+     else projects | selectattr('kubernetes', 'defined') | list if container_mode == 'kubernetes'
+     else [] }}

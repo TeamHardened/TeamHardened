@@ -1,0 +1,327 @@
+---
+# Project settings several roles read (backup, firewall, bunkerweb, users,
+# sbom_scan, …). The projects role's own settings are in
+# roles/projects/defaults/main.yml, the root Docker daemon's in
+# roles/docker/defaults/main.yml .
+
+# §doc projects.engine-setting — The engine that runs Compose projects
+# The engine for Compose projects (container_mode: compose). Both are
+# rootless, and run the same way (roles/projects/README.md): each projects
+# entry is its own unprivileged account (ct-<name>) with its own UID range,
+# its own outbound rules and images pulled and checked by a separate
+# account, so a container escape lands in an account that owns only its
+# project.
+#
+#   podman — rootless Podman (default). No daemon: ~20-35 MB per project.
+#   docker — rootless Docker: one dockerd per project account, run by that
+#            account. For Compose files or tooling that need Docker's own
+#            engine. Costs about 110-230 MB of RAM per project, always
+#            (REQUIREMENTS.md, "What each project costs").
+#
+# Either way, Compose files need small changes for rootless operation
+# (ports below 1024, no host networking or privileged containers): see
+# "Writing Compose files for a rootless host" in roles/projects/README.md .
+# With bunkerweb_enabled, the WAF's sites are the projects entries with a
+# waf: section.
+# Learn: roles/projects/README.md#why-rootless
+# -----------------------------------------------------------------------------
+container_runtime: podman
+
+# -----------------------------------------------------------------------------
+
+# §doc projects.projects-setting — Projects, on Podman, Docker and Kubernetes
+# Projects: the applications this deployment runs, on any runtime
+#
+# One list for rootless Podman, Docker and Kubernetes, so moving a project
+# between them, or from one server to a cluster, means adding a section to
+# its entry, not rewriting it under another name. Each host runs the
+# entries meant for its container_mode (host_projects, below):
+#   compose     — entries with a repo: the Compose file is cloned and run as
+#                 the systemd service project-<name>, on rootless Podman or
+#                 Docker (container_runtime above), with auto-update and
+#                 health-check rollback
+#   kubernetes  — entries with a kubernetes: section, describing a Service
+#                 your cluster runs (the playbook deploys no workloads): its
+#                 waf: is served by the cluster's BunkerWeb, its CVE findings
+#                 go to its project_admins
+# An entry can have both while it moves. name, project_admins, waf,
+# public_ports and peer_ports mean the same on every runtime.
+#
+# projects is the single source of truth for all firewall needs of a project.
+# A published port is an ordinary socket of the project's account, never
+# reachable by itself: list it here.
+#
+#   public_ports     — opened to the internet. Ports below 1024 are redirected
+#                      to port + 8000 (projects_low_port_offset): publish
+#                      "8443:443" in the Compose file and list 443 here.
+#                      interfaces: [wg0, tailscale0] (or a LAN interface)
+#                      opens it there alone: invisible from the internet.
+#                      Never ssh_port, and never a port another project or
+#                      firewall_public_ports already claims (both refused).
+#                      Each entry: {port, proto (default: tcp), interfaces,
+#                      comment}
+#
+#   peer_ports       — opened only to peer hosts in this Ansible play, using
+#                      each peer's VPN IP (WireGuard → Tailscale → LAN IP).
+#                      For service-to-service traffic that must never be
+#                      reachable from the public internet. Add
+#                      accepted_from_groups: [group_name] to restrict to
+#                      specific inventory groups instead of all play hosts.
+#                      Each entry: {port, proto (default: tcp), comment}
+#
+#   egress_ports     — the only outbound connections the project's account
+#                      may make, enforced by its UID, always (whatever
+#                      firewall_egress_enabled says). DNS is allowed on top,
+#                      unless egress_dns: false. Image pulls never need an
+#                      entry (a separate account pulls). port: any lifts the
+#                      restriction for that one project.
+#                      Each entry: {port, proto (tcp|udp|any), dest (default:
+#                      any; an IP or CIDR, never a host name), comment}
+#
+#   egress_dns       — false: the account may not resolve names either (DNS
+#                      can carry data out). With no egress_ports, it then
+#                      sends nothing at all: a honeypot.
+#
+# For honeypots (docs/honeypot/), and any project whose log should alert:
+#   exposed_to_attackers — true: every run warns while it shares this host
+#                      with other projects (a host of its own is safer)
+#   crowdsec         — cowrie | opencanary: CrowdSec reads its account's
+#                      journal lines and bans the addresses (crowdsec role)
+#   log_alerts       — {mode: immediate | digest, source_field: <JSON field
+#                      with the source address>}: alerts from its JSON events,
+#                      at once per new address, or a daily digest
+#
+# The firewall fields are optional. Omit or leave empty for services that
+# need no new firewall rules (e.g. services reached exclusively via SSH
+# tunnel). On Kubernetes nodes public_ports and peer_ports open the node's
+# own INPUT path (hostNetwork pods); egress_ports apply to Compose hosts only.
+# Learn: roles/projects/README.md#writing-compose-files-for-a-rootless-host
+# -----------------------------------------------------------------------------
+# Where Compose projects are cloned (projects_dir/<name>).
+projects_dir: /srv/projects
+
+projects: []
+# - name: my-app                       # also the Compose project and unit name
+#   # --- Compose hosts (container_mode: compose) ---
+#   repo: "https://github.com/your-org/my-app.git"
+#   branch: main
+#   compose_file: docker-compose.yml   # relative to project dir; default: docker-compose.yml.
+#                                      # A list is merged by Compose in order, e.g.
+#                                      # [docker-compose.yml, docker-compose.host.yml]:
+#                                      # a file shared with other hosts, then this host's
+#                                      # additions. BunkerWeb's own services in them are
+#                                      # ignored (this host's WAF serves the project).
+#   update_enabled: true               # include in periodic auto-update cycle
+#   rollback_wait_seconds: 30          # seconds to wait before health check
+#   # --- Kubernetes nodes (container_mode: kubernetes) ---
+#   kubernetes:                        # the Service your cluster runs for it
+#     namespace: my-app
+#     service: my-app
+#     port: 80                         # the Service's port
+#   # --- Every runtime ---
+#   project_admins: []                 # usernames from admin_users with role: project-admin
+#                                      # who can manage this project (restart service, edit
+#                                      # .env and config files). Superusers have access to
+#                                      # all projects automatically — do not list them here.
+#                                      # e.g. [webdev, contractor1]
+#   public_ports: []                   # e.g. [{port: 443, proto: tcp, comment: "HTTPS"}]
+#   peer_ports: []                     # e.g. [{port: 9000, proto: tcp, comment: "Restic S3 API"}]
+#   egress_ports: []                   # e.g. [{port: 443, proto: tcp, dest: any, comment: "HTTPS"}]
+#   egress_dns: true                   # false: no DNS either (a honeypot)
+#   secrets: []                        # e.g. [db_password]: each made once at random on the
+#                                      # host and given to the containers as the Compose
+#                                      # secret of that name (/run/secrets/db_password),
+#                                      # never typed or committed. See roles/projects/README.md
+#                                      # ("Generated secrets").
+#   exposed_to_attackers: false        # true for a honeypot: warned when it shares a host
+#   crowdsec: cowrie                   # a honeypot's events feed CrowdSec bans
+#   log_alerts: {mode: immediate, source_field: src_host}   # alerts from its JSON events
+#   build_network: true                # container_runtime: podman only — false runs the RUN
+#                                      # steps of `build:` services with no network at all
+#   waf:                               # bunkerweb_enabled only: serve it through the WAF.
+#     server_names: [app.example.com]
+#     upstream_port: 20001             # Compose: publish it as "127.0.0.1:20001:<port>"
+#                                      # (loopback only). Kubernetes: the WAF reaches the
+#                                      # kubernetes: Service instead.
+#     settings: {}                     # extra BunkerWeb settings for this site, in BunkerWeb's
+#                                      # own names and values, as in bunkerweb_settings
+#                                      # (advanced.yml); they win over the project's own
+#                                      # bunkerweb.* Compose labels. A stricter paranoia level
+#                                      # for this site, its minimum (the labels may raise it):
+#       CUSTOM_CONF_MODSEC_CRS_PARANOIA: 'SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=2"'
+#                                      # See roles/bunkerweb/README.md ("Sites").
+#
+# Companion service examples — complete Docker Compose files, .env templates,
+# and setup guides are in docs/ for each service listed below. They are
+# written for Docker: on a host that runs one, set container_runtime: docker
+# (host_vars), or adapt the stack for Podman first (roles/projects/README.md,
+# "Writing Compose files for a Podman host").
+#
+# ---------------------------------------------------------------------------
+# Mattermost — self-hosted Slack alternative for webhook alerts (AGPL-3.0)
+# See docs/mattermost/ for the full compose file and setup guide.
+# ---------------------------------------------------------------------------
+# - name: mattermost
+#   repo: "https://github.com/YOUR-ORG/mattermost-compose.git"
+#   branch: main
+#   compose_file: docker-compose.yml
+#   update_enabled: true
+#   rollback_wait_seconds: 60        # DB migrations can be slow on first start
+#   public_ports: []           # Mattermost listens on 127.0.0.1:8065 only: users
+#   peer_ports: []             # come through an SSH tunnel or Tailscale (or a waf:
+#                              # section, to publish it through BunkerWeb)
+#   egress_ports:
+#     - { port: 443, proto: tcp, dest: any, comment: "HTTPS — push notifications, OAuth, link previews" }
+#     - { port: 587, proto: tcp, dest: any, comment: "SMTP submission — email integration"               }
+#
+# → In webhook_targets below:
+#     - name: "Mattermost #security-alerts"
+#       url: "{{ vault_webhook_url_mattermost }}"
+#       type: mattermost
+#       alert_level: all
+#
+# ---------------------------------------------------------------------------
+# MinIO — S3-compatible object storage as a Restic backup backend (AGPL-3.0)
+# See docs/minio-backup/ for the full compose file and setup guide.
+# ---------------------------------------------------------------------------
+# - name: minio-backup
+#   repo: "https://github.com/YOUR-ORG/minio-backup-compose.git"
+#   branch: main
+#   compose_file: docker-compose.yml
+#   update_enabled: true
+#   rollback_wait_seconds: 30
+#   public_ports: []                 # never expose S3 API to the internet
+#   peer_ports:
+#     - { port: 9000, proto: tcp, comment: "Restic S3 API from backup clients" }
+#   egress_ports: []                 # storage server — receives connections, needs no external egress
+#
+# → backup_enabled: true
+# → backup_restic_repo: "s3:http://100.x.x.x:9000/restic-bucket"
+#
+# ---------------------------------------------------------------------------
+# SFTP server — SSH file transfer as a Restic backup backend
+# See docs/sftp-backup/ for the full compose file and setup guide.
+# ---------------------------------------------------------------------------
+# - name: sftp-backup
+#   repo: "https://github.com/YOUR-ORG/sftp-backup-compose.git"
+#   branch: main
+#   compose_file: docker-compose.yml
+#   update_enabled: true
+#   rollback_wait_seconds: 15
+#   public_ports: []
+#   peer_ports:
+#     - { port: 2222, proto: tcp, comment: "SFTP from backup clients" }
+#   egress_ports: []                 # SSH server — receives connections, needs no external egress
+#
+# → backup_enabled: true
+# → backup_restic_repo: "sftp:backupuser@100.x.x.x:/backups/{{ inventory_hostname }}"
+#
+# ---------------------------------------------------------------------------
+# Remote syslog collector — receives TLS syslog (RFC 5425) from this host
+# See docs/syslog-collector/ for the full compose file and setup guide.
+# ---------------------------------------------------------------------------
+# - name: syslog-collector
+#   repo: "https://github.com/YOUR-ORG/syslog-collector-compose.git"
+#   branch: main
+#   compose_file: docker-compose.yml
+#   update_enabled: true
+#   rollback_wait_seconds: 15
+#   public_ports: []
+#   peer_ports:
+#     - { port: 6514, proto: tcp, comment: "TLS syslog (RFC 5425) from forwarding hosts" }
+#   egress_ports: []                 # log receiver — no outbound connections
+#
+# → syslog_remote_host: "100.x.x.x"   # Tailscale IP of the collector
+# → syslog_remote_port: 6514
+#
+# ---------------------------------------------------------------------------
+# Prometheus + Grafana — not a projects entry: the
+# monitoring_server role deploys the stack on the [monitoring_server] host
+# when monitoring_enabled: true (roles/monitoring_server/README.md).
+# Do not name a project "monitoring-server" (the role's Compose project).
+# ---------------------------------------------------------------------------
+#
+# ---------------------------------------------------------------------------
+# Infisical — self-hosted secrets manager; replaces ansible-vault for teams
+# and CI pipelines. MIT licence. See docs/infisical/ for the full compose
+# file, Ansible integration guide, and migration steps from ansible-vault .
+# Teams with more complex requirements (dynamic credentials, HSM backends)
+# should evaluate HashiCorp Vault instead — see docs/infisical/README.md .
+# ---------------------------------------------------------------------------
+# - name: infisical
+#   repo: "https://github.com/YOUR-ORG/infisical-compose.git"
+#   branch: main
+#   compose_file: docker-compose.yml
+#   update_enabled: true
+#   rollback_wait_seconds: 45        # PostgreSQL init takes a moment on first start
+#   public_ports: []                 # never expose to the internet — VPN-only access
+#   peer_ports:
+#     - { port: 8080, proto: tcp, comment: "secrets API from app servers" }
+#   # accepted_from_groups: [all_hosts]   # optional: restrict to e.g. [app_servers]
+#   egress_ports:
+#     - { port: 443, proto: tcp, dest: any, comment: "HTTPS — licence check and telemetry" }
+#     - { port: 587, proto: tcp, dest: any, comment: "SMTP — user invitation emails"       }
+#
+# → Browser access from your workstation (not a play peer): SSH tunnel
+#   ssh -L 8080:localhost:8080 admin1@your-server.example.com
+# → Run playbooks on any host using Infisical for secrets:
+#   infisical run --projectId <id> --env prod -- ansible-playbook playbook.yml
+#
+# ---------------------------------------------------------------------------
+# Headscale — self-hosted Tailscale coordination server (Apache 2.0; see
+# the Tailscale block below).
+# After deploying, set tailscale_login_server below to your Headscale URL
+# and generate a pre-auth key (see the manage commands below). Compose setup:
+# Headscale's own documentation (https://github.com/juanfont/headscale).
+# ---------------------------------------------------------------------------
+# - name: headscale
+#   repo: "https://github.com/YOUR-ORG/headscale-compose.git"
+#   branch: main
+#   compose_file: docker-compose.yml
+#   update_enabled: true
+#   rollback_wait_seconds: 15
+#   public_ports:
+#     - { port: 80,  proto: tcp, comment: "HTTP (ACME challenge / redirect to HTTPS)" }
+#     - { port: 443, proto: tcp, comment: "HTTPS — Tailscale client control plane"    }
+#   peer_ports: []             # Tailscale clients connect via the public ports above
+#   egress_ports:
+#     - { port: 443, proto: tcp, dest: any, comment: "HTTPS — ACME certificate renewal (Let's Encrypt)" }
+#
+# → Set in your settings.yml after deploying:
+#     tailscale_login_server: "https://headscale.example.com"
+# → Manage nodes via the headscale CLI (on Podman hosts run
+#   `sudo -u ct-headscale podman exec ...` instead of `docker exec ...`):
+#     docker exec headscale headscale users create myuser
+#     docker exec headscale headscale preauthkeys create --user myuser --expiration 1h
+# -----------------------------------------------------------------------------
+# Kubernetes storage replication (k8s_storage role): see k8s_storage.yml .
+# -----------------------------------------------------------------------------
+
+# -----------------------------------------------------------------------------
+# Project accounts and ports, on either engine
+# -----------------------------------------------------------------------------
+
+# How often (minutes) the auto-update timer runs, on Podman and Docker hosts
+# alike. Pulls new images and rolls back if health checks fail. Only active
+# when container_mode: compose.
+projects_update_interval_minutes: 60
+
+# Home directories of the project, builder and pull accounts. Each holds that
+# account's image store, named volumes and secrets (mode 0700). Put it on the
+# disk that should hold container data.
+projects_accounts_home: /var/lib/project-accounts
+
+# Public ports below 1024 (projects[].public_ports) are redirected to
+# port + this offset, which the project publishes instead: 443 → 8443.
+projects_low_port_offset: 8000
+
+# Docker engine only: the address range of each project's Compose networks
+# (projects_docker_bridge in roles/projects/defaults/main.yml has the why).
+projects_docker_address_pool: "10.214.0.0/16"
+
+# no-new-privileges for every container on Podman and Docker hosts: blocks
+# privilege gain through setuid/setgid binaries and file capabilities inside
+# containers; images that need setuid tooling (ping, sudo, mount) break with
+# it. Docker sets it daemon-wide (daemon.json); Podman, which has no
+# host-wide switch, per service (projectctl's override).
+containers_no_new_privileges_enabled: true
