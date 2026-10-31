@@ -1,0 +1,150 @@
+# Settings: structure, names and example profiles
+
+**Status:** decided (2026-10-30, [Decisions](#decisions)); being built in the order below.
+
+How a deployment's settings are organised, named and shared, with three goals:
+- a new admin can find every setting for one subject in one place;
+- an experienced admin recognises the names of the tools underneath;
+- updating the playbook never conflicts with a deployment's own choices.
+
+## The problems today
+
+Some 300 settings sit in three files, sorted by how likely they are to change rather than by subject:
+
+| File | Settings | Lines |
+|---|---|---|
+| `group_vars/all/quickstart.yml` | 16 | 228 |
+| `group_vars/all/features.yml` | 37 | 785 |
+| `group_vars/all/advanced.yml` | 247 | 1475 |
+
+1. **One subject, four places.** The WAF's switch (`bunkerweb_enabled`) is in `features.yml`. Its tuning (`bunkerweb_settings`, `bunkerweb_database`, the UI) is in `advanced.yml`. Its secrets are in the vault, and its sites are in `projects[].waf`, back in `features.yml`. Every feature with tuning is split the same way.
+2. **The deployment edits the playbook's own files.** Setting anything means editing a tracked file of 785 or 1475 lines. After that, every `git pull` of a newer playbook can conflict with the deployment's edits, and nothing shows which values it actually changed. The first-run prompts already avoid this by writing their answers to the gitignored `z_saved.yml`; nothing else does.
+3. **Names follow no rule** (details under [Naming rules](#d-naming-rules)):
+   - five shapes of schedule;
+   - on/off switches that read backwards (`ssh_disable_password_authentication: false` means passwords are allowed);
+   - three prefixes for one role (`ufw_*`, `firewall_*`, and `egress_filtering_enabled` with none);
+   - `_pct` next to `_percent`.
+4. **Names an experienced admin must translate.** sshd calls it `PasswordAuthentication`, fail2ban `bantime`, auditd `max_log_file`. Here they become `ssh_disable_password_authentication`, `fail2ban_bantime: 86400` and `auditd_max_log_file_mb`.
+5. **One value set in two places.** `ssh_port` (`quickstart.yml`) must equal `ansible_port` (inventory). `server_hostname` is usually the inventory name too.
+
+## A. Defaults in the roles, the deployment's choices in its own directory
+
+**Defaults move into each role's `defaults/main.yml`**, with the comments that explain them, unchanged in substance. This is Ansible's own convention: role defaults have the lowest precedence, and anything the deployment sets wins. An admin who has used any Galaxy role expects to find defaults there. The rule in CLAUDE.md ("roles … do not define defaults that users are expected to change") would be reversed.
+
+**A deployment becomes one directory**, which Ansible already reads as a unit: the inventory file, with `group_vars/` and `host_vars/` beside it.
+
+```
+inventories/
+  example/                  # in this repository: copy it to start
+    hosts.yml
+    group_vars/all/
+      settings.yml          # only what this deployment changes
+      secrets.yml           # ansible-vault encrypted
+  production/               # yours, gitignored here; or its own private repository
+```
+
+Run it with `ansible-playbook playbook.yml -i inventories/production`. The deployment's files hold only its own choices, typically a few dozen lines. A `git pull` of the playbook then never touches them, and the file itself is the record of what this deployment changed from the defaults. Several deployments (home and work, staging and production) are several directories. The first-run prompts write into the deployment's `settings.yml` in place of `z_saved.yml`.
+
+**Finding a setting** then means the role's README and its `defaults/main.yml`, which list every setting with its default and the reason for it. Searching for the setting's name across the repository finds it too. A short generated index (`docs/settings.md`: name, default, role, one line) can be checked in CI the way the doc links are.
+
+**Trade-off:** it's no longer one long file to read top to bottom. That file rarely got read whole anyway, and the role READMEs already explain each subject.
+
+## B. Tool-native maps where the tool has its own configuration language
+
+`bunkerweb_settings` already works this way. It is a map in BunkerWeb's own names and values. The playbook's defaults sit under it, and the keys the playbook must own are refused with the reason. The same pattern fits each tool that reads a key/value configuration:
+
+| Map | The tool's own keys, e.g. | Today |
+|---|---|---|
+| `sshd_config` | `PasswordAuthentication: "no"`, `MaxAuthTries: 3` | about 10 `ssh_*` switches |
+| `sysctl` | `net.ipv4.conf.all.rp_filter: 1` | `sysctl_hardening` (all or nothing) |
+| `fail2ban_jail` | `bantime: 1d`, `findtime: 10m`, `maxretry: 5` | `fail2ban_bantime: 86400`, … |
+| `auditd_conf` | `max_log_file: 50`, `num_logs: 10`, `disk_full_action: SUSPEND` | `auditd_max_log_file_mb`, … |
+| `postfix_main_cf` | `maximal_queue_lifetime: 7d` | `mail_relay_max_queue_lifetime` |
+| `restic_forget` | `keep-last: 7`, `keep-daily: 7`, `keep-weekly: 4` | `backup_keep_last`, … |
+| `bunkerweb_settings` | (already) | |
+
+**How a map merges:** the role holds the complete default map (`sshd_config_defaults`, with a comment per key). The deployment's `sshd_config` holds only its changes, and the role combines the two. So one changed key never means copying the whole map.
+
+**The security floor stays enforced.** A key that would undo a protection, or that the playbook manages itself, is refused with the reason, as `bunkerweb_settings` refuses `SERVER_NAME`. Examples: `PermitRootLogin`, `AuthenticationMethods` (TOTP depends on it), `ListenAddress`. A key that weakens a default the deployment may legitimately weaken is accepted, with a warning on every run.
+
+**Where maps don't fit.** Settings for what the playbook itself builds (alerts, projects, the firewall's rules, backups' sources) have no tool syntax to follow. They stay flat `<subject>_<setting>` names. Nesting them (`backup: {enabled: true, …}`) costs more than it gives, for three reasons:
+- Ansible replaces a dict rather than merging it, so a `host_vars` file that sets `backup.enabled` would wipe out every other key the group set;
+- `-e backup_enabled=false` stops working;
+- every reference gets longer.
+
+Lists stay lists where items are naturally records: `admin_users`, `projects`, the firewall's port lists, webhook targets.
+
+**Trade-off:** a typo in a tool key (`PasswordAuthenticaton`) isn't caught by Ansible. Each map is validated against the tool's own list of keys, where the tool can provide one (`sshd -T`, `sysctl -a`, BunkerWeb's settings list). Elsewhere a list of known keys is kept.
+
+## C. The inventory or the group variables
+
+**The inventory says which hosts exist, how to reach them, and what differs between them.** Group variables say what policy they share.
+
+| Belongs in the inventory (`hosts.yml`) | Belongs in `group_vars` |
+|---|---|
+| `ansible_host`, `ansible_port` (the SSH port; `ssh_port` disappears) | administrators, alert recipients, the mail relay |
+| the host's name (`server_hostname`, defaulting to the inventory name) | features and their tuning |
+| the groups: `[monitoring_server]`, `[kube_control_plane]`, groups of your own | projects (by group: each group runs its own) |
+| `container_mode`, where hosts differ | the firewall's policy |
+| `wireguard_ip`, `unsafe_dev_server` | |
+
+**`hosts.ini` becomes `hosts.yml`.** YAML is the language every other file uses, and it holds host variables without hundred-character lines. `change-ssh-port.yml` takes the new port as `-e new_ssh_port=2222` and says which `ansible_port` to write afterwards, as it already does.
+
+## D. Naming rules
+
+1. **Tool settings use the tool's own names**, in its map (B). Settings with no tool behind them are `<subject>_<setting>`, where the subject is the role, or the feature for a role with several (`fail2ban_*` and `suricata_*` in the `ids` role).
+2. **Every on/off switch is `<thing>_enabled` and reads positively**, so `false` always means off:
+
+   | Today | Proposed |
+   |---|---|
+   | `ssh_disable_password_authentication: true` | `PasswordAuthentication: "no"` in `sshd_config` |
+   | `docker_disable_icc: true` | `docker_icc_enabled: false` |
+   | `sysctl_hardening: true` | `sysctl_hardening_enabled: true` |
+   | `crowdsec_enroll`, `tailscale_ssh`, `gui_x11_forwarding` | `…_enabled` |
+
+   Switches whose meaning isn't clear from the name get clearer ones: `gui_rdp_public_password_only` and `monitoring_server_purge_data`, among others.
+3. **Every fixed time is one `<thing>_schedule`**, in systemd's calendar format, as `backup_schedule` already is. That replaces the split `_dow`/`_dom`/`_hour`/`_minute` fields (17 variables become 6). A repeat that isn't tied to a time of day is `<thing>_interval_minutes`.
+4. **Every amount carries its unit:** `_seconds`, `_minutes`, `_days`, `_mb`, `_percent` (never `_pct`). The exception is a tool's own key in its map, which takes the tool's own units (`bantime: 1d`).
+5. **One role, one prefix.** The firewall's `ufw_*` and `firewall_*` settings, and `egress_filtering_enabled`, become `firewall_*`, with "allowlist" in place of "whitelist". The relay's `alert_smtp_*` and `from_email` become `mail_relay_*`. Role switches are named after their roles (`security_scanning_enabled`, not `scanning_enabled`).
+6. **One word per idea:**
+   - "which alerts" is `<tool>_alert_min_severity`, in the tool's own scale, replacing four different words;
+   - checksums are `<tool>_sha256_<arch>`;
+   - a server's address for the firewall is `_address`, and the name its certificate carries is `_tls_name` (`bunkerweb_database_host` today).
+7. **No derived values in the deployment's files.** `docker_rootful` and `host_projects` move to role `vars/`.
+
+## E. Example profiles
+
+`inventories/examples/` would hold complete deployments, each with a README. The README says whom the profile is for, what it protects against, what it costs to run, and what it leaves out. Each is a starting point to copy. CI checks that each one passes the playbook's validation, so they stay true as the playbook changes.
+
+| | Low maintenance | Typical small business | High assurance |
+|---|---|---|---|
+| **For** | a personal site or a club; one admin, a few minutes a month | a company's web services; a few admins, a weekly look | a likely target of skilled, patient attackers (journalists, NGOs, critical suppliers) |
+| **Updates** | automatic, with automatic reboots at night | automatic, with reboots at night | automatic security updates; reboots and image updates in planned windows, reviewed (`update_enabled: false`) |
+| **Admin access** | SSH key + TOTP on a public port | SSH key + TOTP, over Tailscale | hardware keys only (`sk-ssh-ed25519`), over WireGuard only, no public SSH port |
+| **Detection** | fail2ban, CrowdSec, weekly digests | + Suricata, AIDE daily, remote syslog, monitoring | + Falco, Wazuh, auditd rules immutable, logs to an append-only remote collector |
+| **Network** | defaults | egress filtering for projects | egress filtering for the host too; the WAF at paranoia level 2 |
+| **Backups** | nightly, off-site | nightly, off-site, a restore test each month | off-site and append-only, with credentials the host cannot use to delete |
+| **Cost** | lowest | moderate | high: alerts to read, changes to review |
+
+Each README is honest about limits. No host configuration stops an attacker with unknown vulnerabilities, a compromised hosting provider, or a poisoned upstream package. The high-assurance profile raises the cost of an attack, shortens the time to detect one, and makes recovery possible. Its README says what else that threat model needs: hosting the admin trusts, hardened workstations, and an incident plan. A **development** profile (`unsafe_dev_server`, writable Compose files) could join them, marked as never for production.
+
+## Order of work
+
+Decisions D2, D3 and D5 change the same lines, so they are best done in one pass per role, with that role's tests:
+1. **The structure:** the deployment directory, `hosts.yml`, the prompts writing to `settings.yml`, the `defaults/main.yml` mechanism, and `first_site` moved to it.
+2. **Role by role:** defaults moved into the role, renames applied, maps introduced where the role has a tool configuration. Then its tests, README and doc markers.
+3. **The example profiles,** with their CI check.
+4. **Removal of the old files,** with the CHANGELOG. Nothing is deployed yet, so no old names are carried over.
+
+This is the largest change since the projects role: some 300 settings across 26 roles, every scenario and every README.
+
+## Decisions
+
+Decided 2026-10-30:
+
+- **D1. Yes:** defaults move into role `defaults/`, and the deployment becomes its own inventory directory (A), replacing the three files. The rule in CLAUDE.md is reversed.
+- **D2. All six maps** in the table, alongside `bunkerweb_settings`. A short inline comment goes beside any key or variable whose name doesn't say clearly what it does.
+- **D3. Flat** `<subject>_<setting>` names for settings the playbook itself defines.
+- **D4. Yes:** `hosts.yml` replaces `hosts.ini`, and `ssh_port` is derived from `ansible_port`.
+- **D5. The naming rules** (D), as written.
+- **D6. One example each:** low maintenance, small business and high assurance. No development profile.
