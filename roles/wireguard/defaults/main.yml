@@ -1,0 +1,38 @@
+---
+# =============================================================================
+# wireguard role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml . The
+# on/off switch and what the firewall also reads are shared settings, in
+# roles/common/defaults/main/access.yml .
+# =============================================================================
+
+# §doc wireguard.settings — Port, subnet, MTU, client configs
+# =============================================================================
+# WireGuard — advanced options
+# (only active when wireguard_enabled: true)
+# Learn: roles/wireguard/README.md#only-the-tunnel-addresses
+# =============================================================================
+
+
+# CIDR for the WireGuard mesh subnet. All peers (servers and admin workstations)
+# get a unique IP from this range. Choose a /24 that does not overlap with:
+#   - Your LAN (commonly 192.168.x.x, 10.0.x.x, 172.16–31.x.x)
+#   - Docker's default bridge (172.17.0.0/16)
+#   - Any cloud VPC subnet your hosts use
+# 10.100.0.0/24 avoids the most common home and cloud LAN ranges.
+# Server IPs: .1–.50 (assign in host_vars/<hostname>.yml)
+# Admin workstations: .200–.254 (assign in wireguard_admin_peers)
+wireguard_subnet: "10.100.0.0/24"
+
+# MTU for the wg0 interface. WireGuard adds 60 bytes of overhead per packet
+# (IPv4). Subtract from the physical interface MTU:
+#   Standard Ethernet (1500) - 60 = 1420
+#   Jumbo frames   (9000) - 60 = 8940
+# Leave at 1420 unless your network uses jumbo frames.
+wireguard_mtu: 1420
+
+# Directory on the Ansible controller where admin client config files are
+# written (one per wireguard_admin_peers entry). Git-ignore this directory —
+# it contains convenience output, not source code.
+wireguard_client_configs_dir: "wireguard-clients"

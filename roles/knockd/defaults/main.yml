@@ -1,0 +1,37 @@
+---
+# =============================================================================
+# knockd role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml . The
+# on/off switch and what the firewall also reads are shared settings, in
+# roles/common/defaults/main/access.yml .
+# =============================================================================
+
+port_knocking_sequence: # ← CHANGE THESE before enabling
+  - 7000
+  - 8000
+  - 9000
+
+# §doc knockd.settings — Port knocking timing and interface
+# =============================================================================
+# Port knocking — advanced options
+# (only active when port_knocking_enabled: true)
+# Learn: roles/knockd/README.md#open-briefly-then-closed-again
+# =============================================================================
+
+# Seconds to complete the knock sequence. All ports must be knocked within
+# this window. Short windows (5–10s) prevent replay attacks; longer windows
+# (30s+) help on high-latency links. Most clients complete in under 2 seconds.
+port_knocking_sequence_timeout_seconds: 15
+
+# Seconds after which knockd automatically revokes the per-IP SSH UFW rule.
+# Set to 0 to disable auto-close (reverse-sequence knock required to close).
+# Non-zero values limit the exposure window if you forget to knock to close —
+# the rule expires even if the SSH session is still open (SSH sessions
+# established before expiry continue unaffected; only new connections are blocked).
+port_knocking_autoclose_seconds: 30
+
+# Network interface knockd listens on. Leave empty to auto-detect from
+# ansible_facts.default_ipv4.interface. Override when the host has multiple interfaces
+# and public internet traffic arrives on a non-default one (e.g., "eth1").
+port_knocking_interface: ""

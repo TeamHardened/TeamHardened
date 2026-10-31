@@ -1,0 +1,161 @@
+---
+# Remote-access settings several roles read: each feature's on/off switch
+# (the firewall opens its port, other roles bind to its interface), and
+# the addresses and ports the firewall needs. Each role's own settings are
+# in its defaults/main.yml .
+
+# §doc tailscale.enable-setting — Tailscale on or off, tags, login server
+# -----------------------------------------------------------------------------
+# Tailscale VPN
+#
+# Joins this host to your tailnet and gives it a stable 100.x.x.x IP reachable
+# by all tailnet members — eliminating the need to open firewall ports for
+# monitoring endpoints, admin panels, and internal APIs.
+#
+# Default: uses Tailscale's hosted coordination server (login.tailscale.com).
+# Self-hosted alternative: Headscale (FOSS, Apache 2.0,
+# https://github.com/juanfont/headscale) reimplements the coordination
+# protocol; set tailscale_login_server to its URL. The Tailscale client is
+# unchanged either way.
+#
+# Get a Tailscale auth key at: https://login.tailscale.com/admin/settings/keys
+# For Headscale: generate a pre-auth key in the Headscale admin UI or CLI.
+# Set vault_tailscale_authkey in secrets.yml .
+# Learn: roles/tailscale/README.md#the-coordination-server
+# -----------------------------------------------------------------------------
+tailscale_enabled: false
+
+
+# Coordination server URL; empty = Tailscale's hosted server.
+# e.g. "https://headscale.example.com"
+tailscale_login_server: ""
+
+# §doc wireguard.enable-setting — WireGuard on or off, admin peers
+# -----------------------------------------------------------------------------
+# WireGuard mesh VPN (fully self-hosted — no coordination server required)
+#
+# Connects all inventory hosts and admin workstations into an encrypted peer-
+# to-peer mesh using the WireGuard kernel module (built into Linux 5.6+,
+# available on all four supported distributions without DKMS).
+#
+# Each host generates its own Curve25519 keypair on first run; public keys are
+# exchanged automatically by the playbook via hostvars. Private keys never
+# leave the host that generated them.
+#
+# Cross-host services (syslog, Restic, Prometheus, Mattermost) should bind to
+# their WireGuard IP (wireguard_ip in host_vars) rather than 0.0.0.0, so they
+# are reachable only through the encrypted mesh without per-port UFW rules.
+#
+# Each host needs a unique wireguard_ip assigned in host_vars/<hostname>.yml .
+# See roles/wireguard/README.md for subnet planning and admin workstation setup.
+#
+# WireGuard vs Tailscale — choose one:
+#   WireGuard (this role) — fully self-hosted, no external account or
+#     coordination server. Requires assigning IPs and managing peers manually.
+#   Tailscale (tailscale_enabled) — simpler setup with automatic NAT traversal
+#     and a web admin console, but depends on a coordination server:
+#     Tailscale's (proprietary SaaS) or your own Headscale (see above).
+# Both can be enabled simultaneously — they use different interfaces (wg0 vs
+# tailscale0) — but running both is rarely useful.
+# Learn: roles/wireguard/README.md#a-mesh-of-keys
+# -----------------------------------------------------------------------------
+wireguard_enabled: false
+
+# Admin workstation peers — laptops, desktops, and workstations that should
+# be part of the mesh but are not in the Ansible inventory.
+#
+# How to add an admin workstation:
+#   1. On the workstation, generate a keypair:
+#        wg genkey | tee ~/.wireguard/wg0.key | wg pubkey > ~/.wireguard/wg0.pub
+#        chmod 600 ~/.wireguard/wg0.key
+#   2. Copy the public key: cat ~/.wireguard/wg0.pub
+#   3. Add an entry below with a unique wireguard_ip from the high end of
+#      wireguard_subnet (admin peers use .200–.254 by convention).
+#   4. Re-run: ansible-playbook playbook.yml --tags wireguard --ask-vault-pass
+#   5. Import wireguard-clients/<name>.conf on the workstation and insert the
+#      private key where indicated.
+wireguard_admin_peers: []
+# - name: "alice-laptop"
+#   wireguard_ip: "10.100.0.200"
+#   public_key: "base64pubkeyhere=="
+# - name: "bob-workstation"
+#   wireguard_ip: "10.100.0.201"
+#   public_key: "base64pubkeyhere=="
+
+# §doc knockd.enable-setting — Port knocking on or off, and the sequence
+# -----------------------------------------------------------------------------
+# Port knocking — pre-authentication barrier for SSH
+#
+# When enabled, the SSH port is closed to the public internet. A client must
+# attempt connections to the three ports below (in order, within the timeout)
+# before UFW opens SSH access from that source IP. Automated SSH scanners and
+# bots cannot reach sshd because they see no open port.
+#
+# Port knocking adds obscurity on top of key-based auth and TOTP 2FA — it does
+# not replace them. Use Tailscale (tailscale_enabled: true) for a higher-
+# assurance alternative that uses WireGuard encryption and mutual authentication.
+#
+# Client: install `knock` (Linux/macOS) or download for Windows.
+#   Open SSH:  knock your-server.example.com 7000 8000 9000
+#   Close SSH: knock your-server.example.com 9000 8000 7000
+#
+# WARNING: choose a non-obvious sequence before deploying. The default values
+# below are public examples — any attacker who reads this file can use them.
+# Generate a random sequence: python3 -c "import random; print(random.sample(range(1024, 65535), 3))"
+#
+# See roles/knockd/README.md for full client setup, security tradeoffs, and
+# lockout recovery instructions.
+# Learn: roles/knockd/README.md#hidden-not-encrypted
+# -----------------------------------------------------------------------------
+port_knocking_enabled: false
+
+
+# §doc cloudflared.enable-setting — Cloudflare Tunnel on or off
+# -----------------------------------------------------------------------------
+# Cloudflare Tunnel (cloudflared)
+#
+# Exposes container services via a secure outbound tunnel to Cloudflare's edge.
+# cloudflared makes outbound HTTPS/QUIC connections — no inbound firewall ports
+# are opened and the host's public IP never appears in DNS. Cloudflare's edge
+# provides DDoS protection and TLS termination automatically.
+#
+# ROUTING IS CONFIGURED IN THE CLOUDFLARE DASHBOARD, NOT HERE. The tunnel is
+# run with its token, which makes it "remotely managed": each public hostname
+# and the local service it reaches is a "published application" route on the
+# tunnel (dashboard: Tunnels → your tunnel → Routes → Add route). This
+# playbook only installs the connector and keeps the token safe.
+#
+# With bunkerweb_enabled: true, point every web hostname at
+# http://localhost:80 (BunkerWeb) so the WAF inspects it. A hostname pointed
+# straight at a container port BYPASSES the WAF. Real-IP passthrough for
+# BunkerWeb is configured automatically.
+#
+# Create a tunnel at: https://one.dash.cloudflare.com/ → Networks → Tunnels
+# Set vault_cloudflared_tunnel_token in secrets.yml .
+# See roles/cloudflared/README.md for full setup instructions.
+# Learn: roles/cloudflared/README.md#a-door-opened-from-the-inside
+# -----------------------------------------------------------------------------
+cloudflared_enabled: false
+
+# UDP port WireGuard listens on. The IANA assigned port is 51820.
+# UFW opens this port automatically (from any source — unknown peers are
+# cryptographically rejected by the kernel module before any processing occurs).
+wireguard_port: 51820
+
+# What it does: tailscaled answers SSH itself on port 22 of this host's
+# tailnet IP (100.x.x.x), alongside the hardened sshd.
+# What it REPLACES: for those connections, this playbook's SSH key + TOTP 2FA,
+# sshd_config hardening, fail2ban and sshd's auditd/auth.log login records do
+# not apply. Authentication becomes "whoever Tailscale says you are" (your
+# identity provider login) and authorization becomes the "ssh" section of your
+# tailnet ACL policy. A compromised SSO account, a stolen enrolled laptop or an
+# overly broad ACL rule is then a direct shell on this host with no second
+# factor from this playbook.
+# When it may be acceptable: your identity provider enforces strong MFA (ideally
+# phishing-resistant), the ACL "ssh" rules are narrow (named users or groups to
+# tagged hosts, preferably "action": "check" for root), and you rely on
+# Tailscale's SSH session recording/audit log instead of this host's.
+# A 🚨 DANGER warning prints on every run while this is true. Setting it back
+# to false switches Tailscale SSH off on an already-enrolled host on the next
+# run (`tailscale set --ssh=false`). See roles/tailscale/README.md before enabling.
+tailscale_ssh: false # tailscale set --ssh (read by the ssh role too)

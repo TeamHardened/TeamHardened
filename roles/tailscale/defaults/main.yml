@@ -1,0 +1,39 @@
+---
+# =============================================================================
+# tailscale role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml . The
+# on/off switch and what the firewall also reads are shared settings, in
+# roles/common/defaults/main/access.yml .
+# =============================================================================
+
+tailscale_hostname: "{{ server_hostname }}"
+tailscale_tags: [] # e.g. ["tag:server"] — must be defined in Tailscale/Headscale admin console
+
+# §doc tailscale.settings — Exit node, routes, DNS, Tailscale SSH
+# =============================================================================
+# Tailscale — advanced options
+# (only active when tailscale_enabled: true)
+# Learn: roles/tailscale/README.md#settings-kept-in-step
+# =============================================================================
+
+# Advertise this host as a Tailscale exit node (VPN gateway for other tailnet
+# members). Requires approval in the Tailscale admin console.
+tailscale_advertise_exit_node: false # tailscale set --advertise-exit-node
+
+# Accept subnet routes advertised by other tailnet peers.
+tailscale_accept_routes: false # tailscale set --accept-routes
+
+# Let the tailnet set this server's DNS (tailscale up --accept-dns).
+# true (Tailscale's default): /etc/resolv.conf points at Tailscale's
+#   resolver (100.100.100.100), which answers tailnet names (MagicDNS) and
+#   forwards the rest to the resolvers set in the tailnet's admin console.
+#   Whoever controls that console then decides where this server's lookups
+#   go, and lookups fail while tailscaled is down; set the console's global
+#   nameservers, or the server resolves nothing.
+# false: the server keeps its own resolvers; reach tailnet hosts by their
+#   100.x address or your own DNS names.
+# Changed on enrolled hosts too (tailscale set).
+tailscale_accept_dns: true # tailscale set --accept-dns
+
+# --- Tailscale SSH — escape hatch (default false = hardened sshd only) -------

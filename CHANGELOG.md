@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-31
 
+- **Remote access settings live with their roles** (`tailscale`, `wireguard`, `knockd`, `cloudflared` each in its `defaults/main.yml`); the on/off switches and what the firewall or ssh role also reads (Tailscale's login server and `tailscale_ssh`, WireGuard's port and admin peers) are in `roles/common/defaults/main/access.yml`, and cloudflared's openSUSE pin with the other pins in `updates.yml`. Renamed: `port_knocking_seq_timeout` → `port_knocking_sequence_timeout_seconds`. Tailscale's switches keep the names of the `tailscale set` flags they set (`--ssh`, `--accept-routes`, …).
 - **The firewall's settings all start with `firewall_`**, and say "allowlist":
   - `ufw_allowed_ports` → `firewall_public_ports` (like each project's `public_ports`);
   - `ufw_cross_host_rules` → `firewall_peer_rules`;

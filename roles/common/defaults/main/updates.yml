@@ -174,3 +174,13 @@ helm_sha256_arm64: "b54c04b4e0b2540bbdc08c17a121dab70e9a2ed0de5705528fec68a5fd3b
 protonmail_bridge_version: "3.27.0"
 protonmail_bridge_sha256_deb: "4ae1f9a38392379a08ab6cfb61b44078a339f55d1d366bbba0a0d9acf901e900" # protonmail-bridge_3.27.0-1_amd64.deb
 protonmail_bridge_sha256_rpm: "edfdf032eadd2bc6c6a49279e5c2e6921d5955ea9d4f013b99094ce7cb73a08d" # protonmail-bridge-3.27.0-1.x86_64.rpm
+
+# --- cloudflared (openSUSE) ------------------------------------------------
+# cloudflared on openSUSE only (Debian/RHEL use Cloudflare's package
+# repository and follow vendor_packages_update_policy instead). Checksums:
+# the "SHA256 Checksums" list in the 2026.9.3 release notes
+# (https://github.com/cloudflare/cloudflared/releases/tag/2026.9.3), confirmed
+# by sha256sum of the downloaded binaries on 2026-10-04.
+cloudflared_suse_version: "2026.9.3"
+cloudflared_suse_sha256_amd64: "77e26d8d900e0b8469f416239d14b5f296525fdf79fee6f511ef55609e3fbac2" # cloudflared-linux-amd64
+cloudflared_suse_sha256_arm64: "aaeb2d7d0da3614634c7e03ab13487a1522c2e79165ed2929cfe23d5e95b326d" # cloudflared-linux-arm64

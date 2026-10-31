@@ -1,0 +1,42 @@
+---
+# =============================================================================
+# cloudflared role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml . The
+# on/off switch and what the firewall also reads are shared settings, in
+# roles/common/defaults/main/access.yml .
+# =============================================================================
+
+# §doc cloudflared.settings — The ICMP proxy
+# Learn: roles/cloudflared/README.md#updates
+# (cloudflared's openSUSE version pin is with the other pins, in
+# roles/common/defaults/main/updates.yml .)
+
+# =============================================================================
+# Cloudflare Tunnel (cloudflared) — escape hatch (default false = tightest)
+# =============================================================================
+
+# cloudflared runs as an unprivileged systemd DynamicUser inside a sandbox
+# (roles/cloudflared/templates/cloudflared.service.j2). Part of that sandbox
+# (ProcSubset=pid) hides /proc/sys from it, which keeps cloudflared's ICMP
+# proxy from starting for IPv4. The ICMP proxy only matters if you route
+# PRIVATE NETWORKS (CIDR routes) through this tunnel to WARP clients and want
+# `ping`/`traceroute` from those clients to reach hosts behind it. Published
+# web applications (public hostnames) never use it.
+#
+# true: drops ProcSubset=pid so the ICMP proxy can start. It uses
+# unprivileged "ping sockets", NOT raw sockets: no capability is granted, but
+# the host's net.ipv4.ping_group_range must include the dynamic user's GID
+# (systemd's default "0 2147483647" does). Check with
+# `sysctl net.ipv4.ping_group_range`.
+#
+# ⚠️  TRADEOFF: true lets the service read /proc/sys and other system-wide
+# /proc files (kernel settings, network tables) — more reconnaissance for an
+# attacker who compromises cloudflared — and lets WARP clients ping any host
+# this server can reach on the routed networks. Leave false unless you use
+# private-network routing AND need ICMP through it. Note: false does not
+# fully stop IPv6 ICMP (cloudflared has no switch to disable the proxy; see
+# "ICMP proxy" in roles/cloudflared/README.md).
+cloudflared_icmp_proxy_enabled: false
+
+# =============================================================================

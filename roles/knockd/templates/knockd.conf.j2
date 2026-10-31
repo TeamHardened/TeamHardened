@@ -28,14 +28,14 @@
 # =============================================================================
 #
 # Sequence: {{ port_knocking_sequence | join(' → ') }}
-# Window:   {{ port_knocking_seq_timeout }}s — all three ports must be knocked
+# Window:   {{ port_knocking_sequence_timeout_seconds }}s — all three ports must be knocked
 #           within this window. If the window expires mid-sequence, the client
 #           must start the sequence from the first port again.
 #
 {# §doc knockd.sequence — The open sequence #}
 [openSSH]
     sequence      = {{ port_knocking_sequence | join(',') }}
-    seq_timeout   = {{ port_knocking_seq_timeout }}
+    seq_timeout   = {{ port_knocking_sequence_timeout_seconds }}
     # comment 'knockd' tags the rule so knockd-clear-rules can find it. knockd
     # closes its open rules when it stops cleanly, but one still open when it
     # dies (a crash, a kill, a power cut) would leave SSH open to that address
@@ -70,7 +70,7 @@
 {# §doc knockd.close-sequence — The close sequence #}
 [closeSSH]
     sequence    = {{ port_knocking_sequence | reverse | list | join(',') }}
-    seq_timeout = {{ port_knocking_seq_timeout }}
+    seq_timeout = {{ port_knocking_sequence_timeout_seconds }}
     command     = /usr/sbin/ufw delete allow from %IP% to any port {{ ssh_port }} proto tcp
     tcpflags    = syn
 

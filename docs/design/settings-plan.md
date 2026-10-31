@@ -109,6 +109,8 @@ Lists stay lists where items are naturally records: `admin_users`, `projects`, t
    | `crowdsec_enroll`, `tailscale_ssh`, `gui_x11_forwarding` | `…_enabled` |
 
    Switches whose meaning isn't clear from the name get clearer ones: `gui_rdp_public_password_only` and `monitoring_server_purge_data`, among others.
+
+   A switch that is a tool's own flag keeps the flag's name (rule 1): Tailscale's `tailscale_ssh`, `tailscale_accept_routes`, `tailscale_accept_dns` and `tailscale_advertise_exit_node` are `tailscale set --ssh`, `--accept-routes`, and so on, each with that flag beside it.
 3. **Every fixed time is one `<thing>_schedule`**, in systemd's calendar format, as `backup_schedule` already is. That replaces the split `_dow`/`_dom`/`_hour`/`_minute` fields (17 variables become 6). A repeat that isn't tied to a time of day is `<thing>_interval_minutes`.
 4. **Every amount carries its unit:** `_seconds`, `_minutes`, `_days`, `_mb`, `_percent` (never `_pct`). The exception is a tool's own key in its map, which takes the tool's own units (`bantime: 1d`).
 5. **One role, one prefix.** The firewall's `ufw_*` and `firewall_*` settings, and `egress_filtering_enabled`, become `firewall_*`, with "allowlist" in place of "whitelist". The relay's `alert_smtp_*` and `from_email` become `mail_relay_*`. Role switches are named after their roles (`security_scanning_enabled`, not `scanning_enabled`).

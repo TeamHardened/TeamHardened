@@ -31,7 +31,7 @@
 
     port_knocking_enabled: true
     port_knocking_sequence: [7000, 8000, 9000]
-    port_knocking_seq_timeout: 15
+    port_knocking_sequence_timeout_seconds: 15
     port_knocking_autoclose_seconds: 20
     port_knocking_interface: ""
 
