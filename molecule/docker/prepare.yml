@@ -33,7 +33,7 @@
     # acl (setfacl): on a real host the base role installs it. syslog-ng and
     # cron are deliberately NOT pre-installed: converge runs the logging role
     # after the firewall role, as the real play does, which proves that egress
-    # alerting (egress_filtering_enabled) deploys in one pass on a fresh host.
+    # alerting (firewall_egress_enabled) deploys in one pass on a fresh host.
     - name: Install the test helpers
       ansible.builtin.package:
         name: [curl, python3, acl]
@@ -47,7 +47,7 @@
 
     # web:     host 8081 → container 80  — public once verify adds a route rule
     #          127.0.0.1:8090 → 80       — loopback only, never exposed
-    # blocked: host 9100 → container 81  — listed in ufw_blocked_ports
+    # blocked: host 9100 → container 81  — listed in firewall_blocked_ports
     - name: Write the test Compose file
       ansible.builtin.copy:
         dest: /srv/webtest/docker-compose.yml

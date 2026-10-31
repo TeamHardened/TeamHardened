@@ -140,39 +140,3 @@ admin_users: # ← CHANGE THIS
 container_mode: compose # compose | kubernetes | none
 
 # -----------------------------------------------------------------------------
-# §doc firewall.allowed-ports-setting — Public ports
-# Inbound firewall ports — publicly reachable services
-#
-# Only SSH is open by default, through its own rate-limited rule (ssh_port);
-# do not list it here. Add ports only when a service genuinely needs to be
-# reachable from the public internet. Reach admin tools via SSH tunnel:
-#   ssh -L 8080:localhost:8080 admin1@server.example.com
-# Learn: roles/firewall/README.md#public-port-whitelist
-# -----------------------------------------------------------------------------
-ufw_allowed_ports: []
-  # - { port: 80,  proto: tcp, comment: "HTTP  — add only if running a web server" }
-  # - { port: 443, proto: tcp, comment: "HTTPS — add only if running a web server" }
-
-# -----------------------------------------------------------------------------
-# §doc firewall.cross-host-setting — Manual peer rules
-# Inbound firewall rules — source-IP-restricted cross-host services (manual)
-#
-# In a multi-host play, the firewall role automatically generates rules for
-# standard companion services (syslog-collector, minio-backup, sftp-backup,
-# monitoring, infisical). See cross_host_services in advanced.yml .
-#
-# Use this list for anything not covered by auto-generation: custom services,
-# external sources not in the Ansible inventory, or per-IP overrides.
-# Each entry requires a src IP — use whichever IP the source host is reachable
-# on (the UFW rule is identical in all cases; only the transit differs):
-#   - LAN IP  — plain network, no encryption (trust your LAN)
-#   - WireGuard IP (10.100.0.x) — wireguard_enabled: true in features.yml
-#   - Tailscale IP (100.x.x.x)  — tailscale_enabled: true in features.yml
-# Learn: roles/firewall/README.md#peer-to-peer-port-restriction
-# -----------------------------------------------------------------------------
-ufw_cross_host_rules: []
-  # Example: custom service port not in cross_host_services:
-  # - { src: "192.168.1.10", port: 8123, proto: tcp, comment: "Home Assistant from app01" }
-  #
-  # Example: external monitoring agent not in the Ansible inventory:
-  # - { src: "203.0.113.5", port: 9100, proto: tcp, comment: "node_exporter scrape from external monitor" }

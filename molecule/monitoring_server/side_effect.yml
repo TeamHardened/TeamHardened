@@ -27,10 +27,10 @@
       ids_enabled: false
       syslog_remote_host: ""
       projects: []
-      egress_filtering_enabled: true
-      ufw_allowed_ports:
+      firewall_egress_enabled: true
+      firewall_public_ports:
         - { port: "22", proto: tcp, comment: "SSH" }
-      ufw_cross_host_rules: []
+      firewall_peer_rules: []
       webhook_enabled: false
       webhook_targets: []
       monitoring_enabled: false

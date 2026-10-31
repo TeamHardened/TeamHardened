@@ -70,7 +70,7 @@ docker_rootful: >-
 #                      interfaces: [wg0, tailscale0] (or a LAN interface)
 #                      opens it there alone: invisible from the internet.
 #                      Never ssh_port, and never a port another project or
-#                      ufw_allowed_ports already claims (both refused).
+#                      firewall_public_ports already claims (both refused).
 #                      Each entry: {port, proto (default: tcp), interfaces,
 #                      comment}
 #
@@ -84,7 +84,7 @@ docker_rootful: >-
 #
 #   egress_ports     — the only outbound connections the project's account
 #                      may make, enforced by its UID, always (whatever
-#                      egress_filtering_enabled says). DNS is allowed on top,
+#                      firewall_egress_enabled says). DNS is allowed on top,
 #                      unless egress_dns: false. Image pulls never need an
 #                      entry (a separate account pulls). port: any lifts the
 #                      restriction for that one project.

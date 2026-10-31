@@ -30,7 +30,7 @@
       webhook_enabled: false
       ids_enabled: false
       syslog_remote_host: ""
-      egress_filtering_enabled: true
+      firewall_egress_enabled: true
       wireguard_enabled: true
       wireguard_admin_peers:
         - name: molecule-admin

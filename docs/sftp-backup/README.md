@@ -125,7 +125,7 @@ docs/sftp-backup/
 
 - Port 2222 is used instead of 22 to reduce automated scan and brute-force
   noise. If this backup server is also managed by this playbook, add
-  `{ port: 2222, proto: tcp, comment: "SFTP backup" }` to `ufw_allowed_ports`
+  `{ port: 2222, proto: tcp, comment: "SFTP backup" }` to `firewall_public_ports`
   in the deployment's `settings.yml`.
 - The SFTP container runs as UID 1001 and `no-new-privileges:true`. The backup
   user can only read and write files in its own home directory.

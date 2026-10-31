@@ -2,7 +2,7 @@
 # §doc firewall.cross-host-gen — Peer rules from peer_ports
 # Auto-generate source-IP-restricted UFW inbound rules from
 # projects[].peer_ports, then merge with manually-specified
-# ufw_cross_host_rules and apply the result.
+# firewall_peer_rules and apply the result.
 #
 # For each projects entry on this host that declares peer_ports,
 # inbound access is granted on those ports to every authorised peer host, using
@@ -11,7 +11,7 @@
 # projects entry; defaults to all play hosts.
 #
 # Single-host plays are a no-op: the peer loop produces no entries, the merged
-# list equals ufw_cross_host_rules, and the UFW task is skipped when both are empty.
+# list equals firewall_peer_rules, and the UFW task is skipped when both are empty.
 
 - name: Auto-generate cross-host inbound rules from projects[].peer_ports
   ansible.builtin.set_fact:
@@ -46,7 +46,7 @@
 
 - name: Merge auto-generated and manual cross-host rules
   ansible.builtin.set_fact:
-    firewall_merged_cross_host_rules: "{{ firewall_auto_cross_host_rules + (ufw_cross_host_rules | default([])) }}"
+    firewall_merged_cross_host_rules: "{{ firewall_auto_cross_host_rules + (firewall_peer_rules | default([])) }}"
 
 - name: Apply merged cross-host firewall rules
   community.general.ufw:
@@ -67,7 +67,7 @@
 
 # Recorded for the prune step (see "Managed-rule bookkeeping" in main.yml):
 # a peer that leaves the inventory or a port removed from peer_ports /
-# ufw_cross_host_rules loses its rule on the next full run.
+# firewall_peer_rules loses its rule on the next full run.
 - name: Record the cross-host rules as managed
   ansible.builtin.set_fact:
     firewall_ufw_managed_rules: >-

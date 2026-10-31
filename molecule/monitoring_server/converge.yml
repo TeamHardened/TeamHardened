@@ -10,7 +10,7 @@
 #   vault_* — test values (no vault in molecule)
 #   monitoring_scrape_address — each container's own IP (molecule's docker
 #       connection has no ansible_host another container could use)
-#   egress_filtering_enabled — ON for the monitoring server: Prometheus can
+#   firewall_egress_enabled — ON for the monitoring server: Prometheus can
 #       reach the Rocky exporter only through the docker role's container
 #       egress rule for the exporter port
 #   short Prometheus/Alertmanager intervals, so verify.yml does not wait
@@ -39,10 +39,10 @@
       ids_enabled: false
       syslog_remote_host: ""
       projects: []
-      egress_filtering_enabled: "{{ 'monitoring_server' in group_names }}"
-      ufw_allowed_ports:
+      firewall_egress_enabled: "{{ 'monitoring_server' in group_names }}"
+      firewall_public_ports:
         - { port: "22", proto: tcp, comment: "SSH" }
-      ufw_cross_host_rules: []
+      firewall_peer_rules: []
       webhook_enabled: true
       webhook_grouping_window_seconds: 10
       webhook_targets:

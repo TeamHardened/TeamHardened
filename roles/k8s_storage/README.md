@@ -49,7 +49,7 @@ Longhorn copies volume data between nodes without encrypting it. On a shared or 
 
 > **Longhorn's traffic runs between pods on the cluster network; the host firewall opens nothing inbound for it.**
 >
-> With `egress_filtering_enabled`, the firewall role allows the Longhorn Manager ports (`longhorn_manager_port_start`–`_end`, 9500–9503) and iSCSI (`longhorn_iscsi_port`, 3260) out to the inventory's peers only.
+> With `firewall_egress_enabled`, the firewall role allows the Longhorn Manager ports (`longhorn_manager_port_start`–`_end`, 9500–9503) and iSCSI (`longhorn_iscsi_port`, 3260) out to the inventory's peers only.
 >
 > **Configurable:** `longhorn_manager_port_start`, `longhorn_manager_port_end`, `longhorn_iscsi_port`. **In the code:** [the settings](../common/defaults/main/advanced.yml#L87 "§doc k8s_storage.settings").
 

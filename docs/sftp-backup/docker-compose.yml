@@ -28,7 +28,7 @@ services:
       - ./authorized_keys:/home/backupuser/.ssh/authorized_keys:ro
     ports:
       - "2222:22" # Non-standard port reduces automated scan noise.
-    # Add to ufw_allowed_ports in quickstart.yml if this host
+    # Add to firewall_public_ports in quickstart.yml if this host
     # is also managed by this playbook:
     #   - { port: 2222, proto: tcp, comment: "SFTP backup" }
     command: "backupuser::1001::backups" # user::uid::home-subdirs

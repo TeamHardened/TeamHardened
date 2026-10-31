@@ -85,7 +85,7 @@ locals {
   #   server_hostname=golden-image — placeholder hostname for the build VM
   #   @prompted.yml, @settings.yml — the deployment's own settings (those
   #                        that exist), so the bootstrap roles have its
-  #                        admin_users, ufw_allowed_ports, etc.
+  #                        admin_users, firewall_public_ports, etc.
   deployment_settings = [
     for f in ["prompted.yml", "settings.yml"] :
     "${local.ansible_project_root}/${var.deployment}/group_vars/all/${f}"

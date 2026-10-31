@@ -11,7 +11,7 @@
 # grouping window).
 #
 # Deployed when anything on this host blocks outbound traffic: egress
-# filtering (egress_filtering_enabled), the projects role's per-project egress
+# filtering (firewall_egress_enabled), the projects role's per-project egress
 # rules, or the WAF's egress rules on Docker hosts. Without any of them no
 # egress block is ever logged.
 #
@@ -19,7 +19,7 @@
 #   iptables/netfilter kernel logging does not record the OS process that
 #   sent a blocked packet — that information exists at socket level, not
 #   packet level. To identify the responsible service, match the PROTO and
-#   DEST_PORT fields in each log entry against firewall_egress_allow in
+#   DEST_PORT fields in each log entry against firewall_egress_allowlist in
 #   settings.yml .
 
 # =============================================================================
@@ -71,7 +71,7 @@ destination d_ufw_egress_block_log {
         group("{{ logging_syslog_group }}")
         perm(0640)
         # Format: ISO timestamp | PROTO port DEST_PORT → DST | match against
-        # firewall_egress_allow (process column) to identify the service.
+        # firewall_egress_allowlist (process column) to identify the service.
         template("${ISODATE} | PROTO=${ufw.PROTO} PORT=${ufw.DPT} DEST=${ufw.DST} IFACE=${ufw.OUT} | ${MESSAGE}\n")
         create-dirs(no)
     );

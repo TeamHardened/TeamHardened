@@ -63,7 +63,7 @@ COMMIT
 {% endfor %}
 
 # Per-account egress. This runs BEFORE UFW's own output rules, so a host-wide
-# egress allowance (firewall_egress_allow) cannot open anything for these
+# egress allowance (firewall_egress_allowlist) cannot open anything for these
 # accounts. Replies are left to UFW.
 -A {{ p }}-output -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
 {% if firewall_owner_rules_guards %}

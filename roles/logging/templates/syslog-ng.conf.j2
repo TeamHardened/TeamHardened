@@ -10,7 +10,7 @@
 # Drop-in files loaded from /etc/syslog-ng/conf.d/:
 #   90-webhook.conf      — HTTP webhook delivery (webhook role, if enabled)
 #   50-remote.conf       — TLS remote forwarding (this role, if syslog_remote_host is set)
-#   70-egress-alert.conf — UFW egress block log (this role, if egress_filtering_enabled)
+#   70-egress-alert.conf — UFW egress block log (this role, if firewall_egress_enabled)
 
 @version: 3.38
 # scl.conf provides the system() source macro, which abstracts the platform-

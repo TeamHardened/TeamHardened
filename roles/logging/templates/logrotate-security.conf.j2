@@ -129,7 +129,7 @@
 # -------------------------------------------------------------------------
 # UFW blocked egress log
 # Written by syslog-ng's 70-egress-alert.conf drop-in (deployed by this
-# role) when egress_filtering_enabled: true. Each line records a
+# role) when firewall_egress_enabled: true. Each line records a
 # blocked outbound connection attempt with timestamp, protocol, destination
 # port, and destination IP. The daily ufw-egress-alert.timer job emails
 # a digest of new entries and tracks its position via a stamp file, so

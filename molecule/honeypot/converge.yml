@@ -49,11 +49,11 @@
       ids_enabled: false
       gui_x11_forwarding: false
       syslog_remote_host: ""
-      egress_filtering_enabled: false
+      firewall_egress_enabled: false
       bunkerweb_enabled: false
       crowdsec_enabled: true
       projects_docker_registry_mirrors: ["https://mirror.gcr.io"]
-      ufw_allowed_ports:
+      firewall_public_ports:
         - { port: "2200", proto: tcp, comment: "SSH" }
       projects:
         # As docs/honeypot/README.md shows them.

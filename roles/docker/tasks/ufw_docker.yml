@@ -6,7 +6,7 @@
 # "ufw-docker" approach, https://github.com/chaifeng/ufw-docker), so
 #   - inbound connections to published container ports are governed by UFW
 #     ROUTE rules (`ufw route allow ...`), not silently opened by Docker;
-#   - the optional container egress allow-list (egress_filtering_enabled)
+#   - the optional container egress allow-list (firewall_egress_enabled)
 #     lives in the same UFW-owned block;
 #   - UFW restores all of it at boot and on every `ufw reload`, with no
 #     extra persistence package.
@@ -86,7 +86,7 @@
 # -----------------------------------------------------------------------------
 # Container egress allow-list (Mode A / Mode B)
 #
-# Source: every firewall_egress_allow entry with process: docker_user. Not
+# Source: every firewall_egress_allowlist entry with process: docker_user. Not
 # projects[].egress_ports: projects never run on this root daemon (they run
 # rootless, and their egress is per account: roles/projects). The
 # allow-list is global (any container may use any listed port): DOCKER-USER
@@ -108,7 +108,7 @@
   ansible.builtin.set_fact:
     docker_egress_rules: >-
       {%- set rules = [] -%}
-      {%- for e in firewall_egress_allow | default([]) | selectattr('process', 'equalto', 'docker_user') -%}
+      {%- for e in firewall_egress_allowlist | default([]) | selectattr('process', 'equalto', 'docker_user') -%}
         {%- set _ = rules.append({
           'proto': e.proto | default('tcp') | string | lower,
           'port': e.port | string,
@@ -131,7 +131,7 @@
 - name: Determine whether container egress is restricted (Mode B)
   ansible.builtin.set_fact:
     docker_egress_restricted: >-
-      {{ (egress_filtering_enabled | bool)
+      {{ (firewall_egress_enabled | bool)
          and (docker_egress_rules | selectattr('port', 'equalto', 'any') | list | length == 0) }}
 
 # The rules are loaded by UFW at boot, before the network (and DNS) is up, so

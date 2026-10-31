@@ -16,7 +16,7 @@
         rule.
       * No "-i docker0 -o docker0 -j ACCEPT": an ACCEPT here would bypass
         Docker's own icc=false isolation; RETURN lets Docker decide.
-      * Optional container egress allow-list (egress_filtering_enabled).
+      * Optional container egress allow-list (firewall_egress_enabled).
     Every line is explained in roles/docker/tasks/ufw_docker.yml and
     roles/docker/README.md ("Container traffic and UFW").
     ========================================================================== -#}
@@ -63,7 +63,7 @@
 -A {{ p }}-docker-egress-deny -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW DOCKER EGRESS BLOCK] "
 -A {{ p }}-docker-egress-deny -j DROP
 {% else %}
-# 4. Container egress is not restricted (egress_filtering_enabled is false,
+# 4. Container egress is not restricted (firewall_egress_enabled is false,
 #    or a docker_user entry allows port "any"): Docker's own rules apply.
 {% endif %}
 # 5. Everything else (including routed traffic that has nothing to do with

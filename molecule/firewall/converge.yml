@@ -24,17 +24,17 @@
     server_timezone: UTC
 
     # --- UFW configuration ---
-    ufw_allowed_ports:
+    firewall_public_ports:
       - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
       # Removed again by side_effect.yml, which then checks the prune step
       # deleted its rule.
       - { port: "8443", proto: tcp, comment: "test: removed by side_effect" }
-    ufw_blocked_ports: []
+    firewall_blocked_ports: []
 
     # --- Egress filtering off — allows package installs in containers ---
     # Enabling egress filtering in a container environment requires a full
     # egress allow-list which is out of scope for this bootstrap test.
-    egress_filtering_enabled: false
+    firewall_egress_enabled: false
 
     # --- Feature flags that affect firewall rule generation ---
     # All optional features are disabled to test the minimum baseline.

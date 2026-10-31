@@ -207,7 +207,7 @@ Packer runs `packer/bootstrap.yml` against an inventory of its own, so the deplo
 - `base`: sysctl settings and package lists
 - `users`: `admin_users` and `admin_group`
 - `ssh`: `admin_group` (the port is always 22 in the build)
-- `firewall`: `ufw_allowed_ports`
+- `firewall`: `firewall_public_ports`
 
 Secrets (SMTP credentials, API tokens, etc.) are only needed by feature roles (mail_relay, tailscale, cloudflared, bunkerweb) which run during the full provisioning run, not during the image build.
 

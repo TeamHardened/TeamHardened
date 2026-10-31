@@ -2,9 +2,9 @@
 # =============================================================================
 # molecule/firewall/side_effect.yml — rule pruning (roles/firewall/tasks/prune.yml)
 #
-# Simulates an operator who removes a port from ufw_allowed_ports, plus two
+# Simulates an operator who removes a port from firewall_public_ports, plus two
 # rules the prune step must leave alone:
-#   8443/tcp — opened by converge, now gone from ufw_allowed_ports → deleted
+#   8443/tcp — opened by converge, now gone from firewall_public_ports → deleted
 #   2222/tcp — added by hand, no [managed] marker               → kept
 #   9999/tcp — carries [managed] and is recorded by "another role" in a
 #              <role>_ufw_managed_rules fact, as tailscale/docker/gui do → kept
@@ -23,10 +23,10 @@
     server_hostname: molecule-test
     server_timezone: UTC
     # 8443 is gone from the list (converge.yml opened it).
-    ufw_allowed_ports:
+    firewall_public_ports:
       - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
-    ufw_blocked_ports: []
-    egress_filtering_enabled: false
+    firewall_blocked_ports: []
+    firewall_egress_enabled: false
     tailscale_enabled: false
     cloudflared_enabled: false
     bunkerweb_enabled: false
@@ -63,7 +63,7 @@
           - firewall_prune_stale_rules | map(attribute='spec') | list == ['allow 8443/tcp']
         fail_msg: >-
           The prune step chose {{ firewall_prune_stale_rules }} for deletion;
-          expected only the 8443/tcp rule removed from ufw_allowed_ports.
+          expected only the 8443/tcp rule removed from firewall_public_ports.
 
     - name: Prune again (must find nothing)
       ansible.builtin.include_role:

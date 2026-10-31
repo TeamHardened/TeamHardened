@@ -33,7 +33,7 @@
       webhook_enabled: false
       ids_enabled: false
       syslog_remote_host: ""
-      egress_filtering_enabled: true
+      firewall_egress_enabled: true
       tailscale_enabled: true
       tailscale_hostname: "{{ inventory_hostname }}"
       tailscale_login_server: http://headscale:8080

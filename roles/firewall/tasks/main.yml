@@ -8,11 +8,11 @@
 #   2. Resets UFW to a clean state (first run only — skipped if already active)
 #   3. Sets default policies: deny inbound, allow outbound, deny routed
 #   4. Allows SSH with rate limiting BEFORE enabling UFW (lockout safety)
-#   5. Opens public-internet ports from ufw_allowed_ports and
+#   5. Opens public-internet ports from firewall_public_ports and
 #      projects[].public_ports
 #   6. Applies cross-host rules — auto-generated from projects[].peer_ports
-#      for each peer host, merged with manual ufw_cross_host_rules
-#   7. Blocks ports listed in ufw_blocked_ports with explicit DENY rules
+#      for each peer host, merged with manual firewall_peer_rules
+#   7. Blocks ports listed in firewall_blocked_ports with explicit DENY rules
 #   8. Enables UFW and ensures it starts at boot
 #   9. Enables UFW logging at the "low" level (feeds CrowdSec port-scan detection)
 #  10. Displays the resulting ruleset
@@ -36,7 +36,7 @@
 # each [managed] rule that no role recorded in this run — i.e. one whose port
 # was removed from the configuration or whose feature was switched off.
 # Without this, rules were only ever ADDED: removing a port from
-# ufw_allowed_ports left it open forever, invisible in the config. Rules
+# firewall_public_ports left it open forever, invisible in the config. Rules
 # without the marker (added by hand, by fail2ban/knockd, or the SSH rule)
 # are never touched. See roles/firewall/README.md#rule-pruning .
 # -----------------------------------------------------------------------------
@@ -48,8 +48,8 @@
     firewall_smtp_resolve: false
 
 # §doc firewall.comments — Rule comments without quotes
-# Every rule's comment comes from the configuration (ufw_allowed_ports,
-# ufw_blocked_ports, ufw_cross_host_rules, egress_ports, and each project's
+# Every rule's comment comes from the configuration (firewall_public_ports,
+# firewall_blocked_ports, firewall_peer_rules, egress_ports, and each project's
 # public_ports, peer_ports and egress_ports). The ufw module hands it to ufw
 # on a command line it splits shell-style, so a quote in a comment ("the
 # app's port") fails the run halfway through the firewall (found in testing).
@@ -63,8 +63,8 @@
     quiet: true
   vars:
     _entries: >-
-      {{ (ufw_allowed_ports | default([])) + (ufw_blocked_ports | default([]))
-         + (ufw_cross_host_rules | default([])) + (egress_ports | default([]))
+      {{ (firewall_public_ports | default([])) + (firewall_blocked_ports | default([]))
+         + (firewall_peer_rules | default([])) + (egress_ports | default([]))
          + (host_projects | default([]) | selectattr('public_ports', 'defined') | map(attribute='public_ports') | flatten)
          + (host_projects | default([]) | selectattr('peer_ports', 'defined') | map(attribute='peer_ports') | flatten)
          + (host_projects | default([]) | selectattr('egress_ports', 'defined') | map(attribute='egress_ports') | flatten) }}
@@ -233,17 +233,17 @@
   community.general.ufw:
     direction: outgoing
     policy: deny
-  when: egress_filtering_enabled | bool
+  when: firewall_egress_enabled | bool
   # Egress allow rules are applied at the end of this role (egress.yml).
-  # Enable egress_filtering_enabled in settings.yml and populate
-  # firewall_egress_allow before activating this — missing rules silently
+  # Enable firewall_egress_enabled in settings.yml and populate
+  # firewall_egress_allowlist before activating this — missing rules silently
   # break DNS, NTP, and package manager access.
 
 - name: Set UFW default policy — allow all outbound (egress filtering disabled)
   community.general.ufw:
     direction: outgoing
     policy: allow
-  when: not (egress_filtering_enabled | bool)
+  when: not (firewall_egress_enabled | bool)
 
 - name: Set UFW default policy — deny all routed/forwarded traffic
   community.general.ufw:
@@ -268,7 +268,7 @@
 # and takes effect immediately. This task is the sole owner of the public SSH
 # rule: UFW identifies rules by port/proto/source — NOT by action — so a plain
 # "allow" for the same port would silently REPLACE this limit rule. The
-# whitelist task below therefore always skips the SSH entry (see its comment).
+# allowlist task below therefore always skips the SSH entry (see its comment).
 # -----------------------------------------------------------------------------
 
 # §doc firewall.ssh-limit — SSH rate limit
@@ -318,41 +318,41 @@
     - item.when | default(true) | bool
 
 # -----------------------------------------------------------------------------
-# Step 5: Open ports from ufw_allowed_ports
+# Step 5: Open ports from firewall_public_ports
 #
-# The ufw_allowed_ports list in settings.yml is empty by
+# The firewall_public_ports list in settings.yml is empty by
 # default. Users add ports there when a service genuinely needs to be
 # reachable from the public internet. Each entry has port, proto, and comment
 # fields. An entry for the SSH port is skipped (see the task below).
 # -----------------------------------------------------------------------------
 
-# Threat model: without this whitelist mechanism, ufw_allowed_ports and
+# Threat model: without this allowlist mechanism, firewall_public_ports and
 # projects[].public_ports would have no code path opening them, so
 # every port would stay closed except the SSH rate-limit rule above. That is
 # a safe (if inconvenient) failure mode — disabling this measure never widens
 # access, it only prevents intentionally-public ports from being opened.
 # §doc firewall.allowed-ports — Public ports
-- name: Open ports listed in ufw_allowed_ports
+- name: Open ports listed in firewall_public_ports
   community.general.ufw:
     rule: allow
     port: "{{ item.port | string }}"
     proto: "{{ item.proto | default('tcp') }}"
     comment: "{{ item.comment | default(item.port | string) }} [managed]"
     state: enabled
-  loop: "{{ ufw_allowed_ports }}"
+  loop: "{{ firewall_public_ports }}"
   loop_control:
     label: "{{ item.comment | default(item.port | string) }}"
   when:
-    - firewall_port_whitelist_enabled | default(true) | bool
+    - firewall_public_ports_enabled | default(true) | bool
     - item.port | string != ssh_port | string
   # The SSH port is ALWAYS skipped here, not just under port knocking. UFW
   # identifies rules by port/proto/source — the action (limit vs allow) is not
   # part of the rule identity — so a plain `allow` for the SSH port would
   # silently REPLACE the rate-limit rule added above, disabling brute-force
   # rate limiting entirely. SSH access is owned by the rate-limit task (or by
-  # knockd when port_knocking_enabled: true); this whitelist handles every
+  # knockd when port_knocking_enabled: true); this allowlist handles every
   # other public port (80, 443, etc.).
-  # Non-SSH ports in ufw_allowed_ports are always processed.
+  # Non-SSH ports in firewall_public_ports are always processed.
   #
   # community.general.ufw is idempotent: re-running with the same rule is a
   # no-op. Adding a duplicate rule does not create duplicate iptables entries.
@@ -364,31 +364,31 @@
     firewall_ufw_managed_rules: >-
       {{ firewall_ufw_managed_rules + [{'port': item.port | string, 'proto': item.proto | default('tcp'),
            'comment': item.comment | default(item.port | string) ~ ' [managed]'}] }}
-  loop: "{{ ufw_allowed_ports }}"
+  loop: "{{ firewall_public_ports }}"
   loop_control:
     label: "{{ item.comment | default(item.port | string) }}"
   when:
-    - firewall_port_whitelist_enabled | default(true) | bool
+    - firewall_public_ports_enabled | default(true) | bool
     - item.port | string != ssh_port | string
 
-- name: Warn that the public port whitelist is disabled
+- name: Warn that the public port allowlist is disabled
   ansible.builtin.debug:
     msg: >-
-      🚨 DANGER: firewall_port_whitelist_enabled is false. No ports from
-      ufw_allowed_ports (including any beyond SSH) will be opened, and any
+      🚨 DANGER: firewall_public_ports_enabled is false. No ports from
+      firewall_public_ports (including any beyond SSH) will be opened, and any
       service that expects to be reachable from the public internet will
       silently fail to connect. This does NOT widen exposure — it only
       withholds intentional access — but it likely breaks functionality.
       Re-enable unless you have deliberately routed all public access another
       way (e.g. port knocking or a reverse proxy role).
-  when: not (firewall_port_whitelist_enabled | default(true) | bool)
+  when: not (firewall_public_ports_enabled | default(true) | bool)
 
 # -----------------------------------------------------------------------------
 # Step 5b: Open public ports declared in projects[].public_ports
 #
 # Each projects entry may declare public_ports: a list of {port, proto}
 # pairs to open to the public internet. Equivalent to adding those ports to
-# ufw_allowed_ports; declaring them here keeps all firewall intent for a
+# firewall_public_ports; declaring them here keeps all firewall intent for a
 # Compose project in one place. Only use public_ports for services that
 # genuinely need internet-facing access — internal admin tools and service-to-
 # service APIs belong in peer_ports (Step 6) instead.
@@ -437,16 +437,16 @@
 # -----------------------------------------------------------------------------
 # Step 6: Apply cross-host inbound rules (auto-generated + manual)
 #
-# In a multi-host play, rules are auto-generated from cross_host_services
-# (advanced.yml) for every service active on this host: the service's ports are
-# opened for each authorised peer using that peer's resolved _vpn_ip (WireGuard
-# IP → Tailscale IP → ansible_host). Single-host plays produce no auto-generated
-# rules. Manual entries in ufw_cross_host_rules are merged in and applied
-# alongside — use them for services not in cross_host_services, external sources
-# not in the Ansible inventory, or per-group overrides.
+# In a multi-host play, rules are auto-generated from each projects entry's
+# peer_ports on this host: those ports are opened for each authorised peer
+# using that peer's resolved _vpn_ip (WireGuard IP → Tailscale IP →
+# ansible_host). Single-host plays produce no auto-generated rules. Manual
+# entries in firewall_peer_rules are merged in and applied alongside — use
+# them for services that are not projects, external sources not in the
+# Ansible inventory, or per-group overrides.
 # -----------------------------------------------------------------------------
 
-# Threat model: peer_ports and ufw_cross_host_rules restrict inter-service
+# Threat model: peer_ports and firewall_peer_rules restrict inter-service
 # ports (replication, cluster communication, admin APIs) to explicitly listed
 # source IPs instead of leaving them unreachable-by-default with no path to
 # open them at all, or worse, exposed to 0.0.0.0/0. Skipping this include
@@ -455,22 +455,22 @@
 # §doc firewall.cross-host — Peer rules
 - name: Apply cross-host firewall rules (auto-generated + manual)
   ansible.builtin.include_tasks: cross_host_rules.yml
-  when: firewall_peer_restrictions_enabled | default(true) | bool
+  when: firewall_peer_rules_enabled | default(true) | bool
 
 - name: Warn that peer-to-peer port restrictions are disabled
   ansible.builtin.debug:
     msg: >-
-      🚨 DANGER: firewall_peer_restrictions_enabled is false. No inbound
+      🚨 DANGER: firewall_peer_rules_enabled is false. No inbound
       rules will be generated from projects[].peer_ports or
-      ufw_cross_host_rules — sibling hosts (e.g. database replication peers,
+      firewall_peer_rules — sibling hosts (e.g. database replication peers,
       cluster members) lose all access to the internal-only ports they were
       granted. Multi-host deployments that depend on peer_ports will break.
       Re-enable unless peer connectivity is being provided by another
       mechanism (e.g. a WireGuard/Tailscale mesh with its own ACLs).
-  when: not (firewall_peer_restrictions_enabled | default(true) | bool)
+  when: not (firewall_peer_rules_enabled | default(true) | bool)
 
 # -----------------------------------------------------------------------------
-# Step 8: Block ports listed in ufw_blocked_ports
+# Step 8: Block ports listed in firewall_blocked_ports
 #
 # WHY explicit DENY rules rather than simply omitting the ALLOW rule:
 #
@@ -486,7 +486,7 @@
 #   published by a container is rewritten (DNAT) to the container before
 #   filtering and passes FORWARD instead, where the docker role's DOCKER-USER
 #   block hands it to UFW route rules and drops it unless one allows it. For
-#   containers, ufw_blocked_ports therefore works by OMISSION: mode_compose.yml
+#   containers, firewall_blocked_ports therefore works by OMISSION: mode_compose.yml
 #   creates no route rule for a blocked host port, so DOCKER-USER drops it.
 #   (Caveat: route rules match the container port; see mode_compose.yml.)
 # -----------------------------------------------------------------------------
@@ -497,17 +497,17 @@
 # container ports the same list keeps the docker role from creating a route
 # rule (see above).
 # §doc firewall.blocked — Explicit DENY rules
-- name: Block ports listed in ufw_blocked_ports (explicit DENY)
+- name: Block ports listed in firewall_blocked_ports (explicit DENY)
   community.general.ufw:
     rule: deny
     port: "{{ item.port | string }}"
     proto: "{{ item.proto | default('tcp') }}"
     comment: "{{ item.comment | default(item.port | string) }} [blocked] [managed]"
     state: enabled
-  loop: "{{ ufw_blocked_ports }}"
+  loop: "{{ firewall_blocked_ports }}"
   loop_control:
     label: "{{ item.comment | default(item.port | string) }}"
-  when: firewall_port_blocking_enabled | default(true) | bool
+  when: firewall_blocked_ports_enabled | default(true) | bool
   # community.general.ufw is idempotent — re-running with the same DENY rule is
   # a no-op and does not create duplicate iptables entries.
 
@@ -516,22 +516,22 @@
     firewall_ufw_managed_rules: >-
       {{ firewall_ufw_managed_rules + [{'port': item.port | string, 'proto': item.proto | default('tcp'),
            'comment': item.comment | default(item.port | string) ~ ' [blocked] [managed]'}] }}
-  loop: "{{ ufw_blocked_ports }}"
+  loop: "{{ firewall_blocked_ports }}"
   loop_control:
     label: "{{ item.comment | default(item.port | string) }}"
-  when: firewall_port_blocking_enabled | default(true) | bool
+  when: firewall_blocked_ports_enabled | default(true) | bool
 
 - name: Warn that explicit port blocking is disabled
   ansible.builtin.debug:
     msg: >-
-      🚨 DANGER: firewall_port_blocking_enabled is false. Ports listed in
-      ufw_blocked_ports will NOT receive explicit DENY rules, so a host
+      🚨 DANGER: firewall_blocked_ports_enabled is false. Ports listed in
+      firewall_blocked_ports will NOT receive explicit DENY rules, so a host
       service on one of those ports is closed only by the default-deny policy
       and opens as soon as anything adds an ALLOW for it. (Container ports in
       the list still get no route rule from the docker role.) Re-enable
-      unless you have no ports listed in ufw_blocked_ports or are enforcing
+      unless you have no ports listed in firewall_blocked_ports or are enforcing
       that closure by another means.
-  when: not (firewall_port_blocking_enabled | default(true) | bool)
+  when: not (firewall_blocked_ports_enabled | default(true) | bool)
 
 # -----------------------------------------------------------------------------
 # Step 9: Enable UFW and ensure it starts at boot
@@ -662,15 +662,15 @@
 # -----------------------------------------------------------------------------
 # Step 11: Apply egress (outbound) allow rules
 #
-# Only active when egress_filtering_enabled: true. Applies UFW out rules from
-# firewall_egress_allow (excluding docker_user entries, which the docker role
+# Only active when firewall_egress_enabled: true. Applies UFW out rules from
+# firewall_egress_allowlist (excluding docker_user entries, which the docker role
 # writes into its UFW-owned DOCKER-USER block in /etc/ufw/after.rules).
 # Also auto-injects per-peer rules for Tailscale, Kubernetes, and Longhorn
 # when those features are enabled.
 # -----------------------------------------------------------------------------
 - name: Apply outbound egress allow rules
   ansible.builtin.include_tasks: egress.yml
-  when: egress_filtering_enabled | bool
+  when: firewall_egress_enabled | bool
 
 # The SMTP egress refresh timer (egress.yml → smtp_resolved.yml) exists only
 # while egress filtering is on AND the relay is fastmail or a custom
@@ -721,12 +721,12 @@
 - name: Warn that egress blocks are not alerted on without the logging role
   ansible.builtin.debug:
     msg: >-
-      ⚠️  WARNING: egress_filtering_enabled is true but logging_enabled is
+      ⚠️  WARNING: firewall_egress_enabled is true but logging_enabled is
       false. Outbound connections are still blocked, but nobody is told:
       the block log (/var/log/ufw-egress-block.log) and its daily email
       digest are set up by the logging role. Set logging_enabled: true to
       be alerted when a process on this host tries to reach a destination
       that is not allowed (a typical sign of compromise).
   when:
-    - egress_filtering_enabled | bool
+    - firewall_egress_enabled | bool
     - not (logging_enabled | default(true) | bool)

@@ -56,7 +56,7 @@
 # Each public port, and the host port a low one is redirected to, can belong
 # to one project only (the WAF counts too: it holds 80 and 443, and 8080 and
 # 8443): two projects claiming one would see only the first redirect rule
-# win, or fail to publish. ufw_allowed_ports count as claims of the host's
+# win, or fail to publish. firewall_public_ports count as claims of the host's
 # own services.
 - name: Refuse a public port claimed twice
   ansible.builtin.assert:
@@ -80,8 +80,8 @@
           {%- endif -%}
         {%- endfor -%}
       {%- endfor -%}
-      {%- for u in ufw_allowed_ports | default([]) if u.port | string != ssh_port | string -%}
-        {%- set _ = out.append({'key': u.port | string ~ '/' ~ (u.proto | default('tcp')), 'who': 'ufw_allowed_ports'}) -%}
+      {%- for u in firewall_public_ports | default([]) if u.port | string != ssh_port | string -%}
+        {%- set _ = out.append({'key': u.port | string ~ '/' ~ (u.proto | default('tcp')), 'who': 'firewall_public_ports'}) -%}
       {%- endfor -%}
       {{ out }}
     _dupes: >-

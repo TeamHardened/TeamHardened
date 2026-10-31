@@ -26,8 +26,8 @@
       ids_enabled: false
       k8s_storage_enabled: false
       syslog_remote_host: ""
-      egress_filtering_enabled: false
-      ufw_allowed_ports:
+      firewall_egress_enabled: false
+      firewall_public_ports:
         - { port: "22", proto: tcp, comment: "SSH" }
       bunkerweb_enabled: true
       # One project, described for the cluster: its waf: is served by the

@@ -1,0 +1,49 @@
+---
+# =============================================================================
+# firewall role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml . The
+# public ports, outbound filtering and rule pruning are shared settings, in
+# roles/common/defaults/main/firewall.yml .
+# =============================================================================
+
+# §doc firewall.cross-host-setting — Manual peer rules
+# Inbound firewall rules — source-IP-restricted cross-host services (manual)
+#
+# In a multi-host play, the firewall role generates rules itself from each
+# projects entry's peer_ports (roles/firewall/tasks/cross_host_rules.yml).
+#
+# Use this list for anything not covered by that: services that are not
+# projects, external sources not in the Ansible inventory, or per-IP overrides.
+# Each entry requires a src IP — use whichever IP the source host is reachable
+# on (the UFW rule is identical in all cases; only the transit differs):
+#   - LAN IP  — plain network, no encryption (trust your LAN)
+#   - WireGuard IP (10.100.0.x) — wireguard_enabled: true
+#   - Tailscale IP (100.x.x.x)  — tailscale_enabled: true
+# Learn: roles/firewall/README.md#peer-to-peer-port-restriction
+# -----------------------------------------------------------------------------
+firewall_peer_rules: []
+  # Example: a service that is not a project:
+  # - { src: "192.168.1.10", port: 8123, proto: tcp, comment: "Home Assistant from app01" }
+  #
+  # Example: external monitoring agent not in the Ansible inventory:
+  # - { src: "203.0.113.5", port: 9100, proto: tcp, comment: "node_exporter scrape from external monitor" }
+
+# §doc firewall.settings — Firewall escape hatches
+# Learn: roles/firewall/README.md#default-deny
+# Firewall — escape hatches for otherwise-mandatory inbound controls
+# (default true = hardened). Note: the default-deny inbound policy itself has
+# NO toggle — it is the foundational control of this role and of the whole
+# playbook's priority-one goal (defense-in-depth); disabling it is equivalent
+# to "allow all inbound" with no fallback, so it is intentionally not
+# configurable. These four control specific, narrower protections instead.
+firewall_public_ports_enabled: true # firewall_public_ports; disabling fails closed (nothing extra opens)
+firewall_peer_rules_enabled: true # cross-host peer_ports rules; disabling removes granted peer access, nothing more exposed
+firewall_blocked_ports_enabled: true # firewall_blocked_ports explicit DENY safety net against Docker DNAT publishing a port
+firewall_logging_enabled: true # UFW logging at 'low' level; visibility only, never changes what's allowed/blocked
+
+# Explicit DENY rules for host services. For containers on a root Docker
+# daemon, a HOST port listed here gets no UFW route rule even if a Compose
+# file publishes it, so the docker role's DOCKER-USER block drops it.
+firewall_blocked_ports: []
+# - { port: "9000", proto: tcp, comment: "Internal API — loopback only" }

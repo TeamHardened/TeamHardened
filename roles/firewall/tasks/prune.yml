@@ -11,7 +11,7 @@
 # role would delete those rules before their roles had a chance to record
 # them.
 #
-# Why: UFW rules were only ever added. Removing a port from ufw_allowed_ports,
+# Why: UFW rules were only ever added. Removing a port from firewall_public_ports,
 # a peer from the inventory or a published port from a compose file left the
 # ALLOW rule live, and the configuration no longer showed it — an opening
 # nobody knows about is exactly what an attacker scans for.

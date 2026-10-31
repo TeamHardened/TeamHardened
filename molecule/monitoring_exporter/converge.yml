@@ -21,11 +21,11 @@
     test_vars: &test_vars
       server_hostname: "{{ inventory_hostname }}.molecule.test"
       container_mode: none
-      egress_filtering_enabled: false
+      firewall_egress_enabled: false
       syslog_remote_host: ""
-      ufw_allowed_ports:
+      firewall_public_ports:
         - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
-      ufw_cross_host_rules: []
+      firewall_peer_rules: []
       monitoring_enabled: true
       monitoring_pki_dir: "{{ test_pki_dir }}"
       vault_monitoring_scrape_password: "{{ test_scrape_password }}"

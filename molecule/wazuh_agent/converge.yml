@@ -43,7 +43,7 @@
       webhook_enabled: false
       ids_enabled: false
       syslog_remote_host: ""
-      egress_filtering_enabled: true
+      firewall_egress_enabled: true
       wazuh_agent_enabled: true
       wazuh_manager_host: "{{ hostvars[manager].manager_ip.stdout | trim }}"
       wazuh_manager_ca_cert: "{{ hostvars[manager].manager_cert.content | b64decode }}"

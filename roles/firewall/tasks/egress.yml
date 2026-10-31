@@ -1,10 +1,10 @@
 ---
 # =============================================================================
 # Role: firewall | Task: egress.yml
-# Applies outbound (egress) UFW allow rules from firewall_egress_allow, then
+# Applies outbound (egress) UFW allow rules from firewall_egress_allowlist, then
 # auto-injects rules for every enabled optional service. Auto-injection is
 # skipped for any service that already has a manual entry in
-# firewall_egress_allow, so operators can override destination or port without
+# firewall_egress_allowlist, so operators can override destination or port without
 # fighting the automation.
 #
 # Auto-injected services (process name → enable condition):
@@ -24,13 +24,13 @@
 #   kubernetes      — container_mode: kubernetes (per inventory peer)
 #   longhorn        — k8s_storage_enabled: true (per inventory peer)
 #
-# docker_user entries in firewall_egress_allow are intentionally skipped here —
+# docker_user entries in firewall_egress_allowlist are intentionally skipped here —
 # the docker role writes them into its UFW-owned DOCKER-USER block in
 # /etc/ufw/after.rules (roles/docker/tasks/ufw_docker.yml). UFW's outgoing
 # deny does not affect container traffic, which travels via the FORWARD
 # chain, not OUTPUT.
 #
-# Called from main.yml when egress_filtering_enabled: true.
+# Called from main.yml when firewall_egress_enabled: true.
 #
 # HOW the rules are applied: every task below only ADDS a candidate rule
 # (proto, port, destination, comment) to firewall_egress_candidates. The last
@@ -67,14 +67,14 @@
   ansible.builtin.set_fact:
     firewall_ufw_managed_rules: "{{ firewall_ufw_managed_rules + [{'comment': 'Egress: loopback [managed]'}] }}"
 
-# Collect all entries from firewall_egress_allow, skipping docker_user entries
+# Collect all entries from firewall_egress_allowlist, skipping docker_user entries
 # (those are container rules: the docker role's DOCKER-USER block).
-- name: Collect host egress allow rules from firewall_egress_allow
+- name: Collect host egress allow rules from firewall_egress_allowlist
   ansible.builtin.set_fact:
     firewall_egress_candidates: >-
       {{ firewall_egress_candidates + [{'proto': item.proto, 'port': item.port | string,
            'dest': item.dest | default('any'), 'comment': item.comment, 'tag': ''}] }}
-  loop: "{{ firewall_egress_allow | selectattr('process', '!=', 'docker_user') | list }}"
+  loop: "{{ firewall_egress_allowlist | selectattr('process', '!=', 'docker_user') | list }}"
   loop_control:
     label: "{{ item.process }}/{{ item.proto }}/{{ item.port }}"
 
@@ -90,7 +90,7 @@
   loop:
     - { proto: udp, port: 53, comment: "DNS resolution" }
     - { proto: tcp, port: 53, comment: "DNS/TCP fallback for large responses" }
-  when: (firewall_egress_allow | selectattr('process', 'equalto', 'dns') | list | length) == 0
+  when: (firewall_egress_allowlist | selectattr('process', 'equalto', 'dns') | list | length) == 0
 
 # NTP — always required. Without time sync the host's clock drifts, breaking
 # TLS certificate validation, audit log timestamps, and Kerberos/TOTP auth.
@@ -99,7 +99,7 @@
     firewall_egress_candidates: >-
       {{ firewall_egress_candidates + [{'proto': 'udp', 'port': '123',
            'dest': 'any', 'comment': 'time sync (NTP)', 'tag': 'ntp'}] }}
-  when: (firewall_egress_allow | selectattr('process', 'equalto', 'ntp') | list | length) == 0
+  when: (firewall_egress_allowlist | selectattr('process', 'equalto', 'ntp') | list | length) == 0
 
 # Package repositories — always required. Blocking HTTP/HTTPS out prevents
 # apt/dnf/zypper from fetching updates and security patches.
@@ -111,7 +111,7 @@
   loop:
     - 80
     - 443
-  when: (firewall_egress_allow | selectattr('process', 'equalto', 'package_repos') | list | length) == 0
+  when: (firewall_egress_allowlist | selectattr('process', 'equalto', 'package_repos') | list | length) == 0
 
 # §doc firewall.egress-auto — Egress rules each feature needs
 # =============================================================================
@@ -119,7 +119,7 @@
 #
 # Each block below injects rules automatically when its feature is enabled,
 # provided no entries with that process name already exist in
-# firewall_egress_allow. When a manual entry exists, auto-injection is skipped
+# firewall_egress_allowlist. When a manual entry exists, auto-injection is skipped
 # entirely — the operator's explicit entry takes precedence (e.g. locked to
 # a specific destination IP rather than "any").
 # =============================================================================
@@ -153,7 +153,7 @@
 - name: Collect SMTP relay egress rule (derived from mail_relay_provider)
   when:
     - mail_relay_provider != 'protonmail'
-    - (firewall_egress_allow | selectattr('process', 'equalto', 'smtp_relay') | list | length) == 0
+    - (firewall_egress_allowlist | selectattr('process', 'equalto', 'smtp_relay') | list | length) == 0
   block:
     - name: Resolve SMTP relay port and destination from mail_relay_provider
       ansible.builtin.set_fact:
@@ -266,7 +266,7 @@
           {{ _uncovered | join(', ') }}, outside the ranges {{ mail_relay_provider }}
           publishes. Mail sent via those addresses will be BLOCKED by egress
           filtering until the provider's list includes them. Check the provider's
-          list, or add a manual 'smtp_relay' entry to firewall_egress_allow.
+          list, or add a manual 'smtp_relay' entry to firewall_egress_allowlist.
       vars:
         _uncovered: >-
           {{ firewall_smtp_egress_dest | resolve_addresses
@@ -319,7 +319,7 @@
           be downloaded or validated, and no ranges exist from an earlier run.
           Without them every alert email would be blocked. Re-run when the
           controller can reach the provider's list, or add a manual
-          'smtp_relay' entry to firewall_egress_allow (advanced.yml).
+          'smtp_relay' entry to firewall_egress_allowlist (advanced.yml).
       when:
         - firewall_smtp_ranges_failed | default(false)
         - firewall_smtp_egress_prefixes | length == 0
@@ -355,7 +355,7 @@
            'dest': 'any', 'comment': 'Proton Mail Bridge → Proton API', 'tag': 'protonmail_bridge'}] }}
   when:
     - mail_relay_provider == 'protonmail'
-    - (firewall_egress_allow | selectattr('process', 'equalto', 'protonmail_bridge') | list | length) == 0
+    - (firewall_egress_allowlist | selectattr('process', 'equalto', 'protonmail_bridge') | list | length) == 0
 
 # syslog-ng remote TLS forwarding — when syslog_remote_host is configured,
 # TCP 6514 (or syslog_remote_port) must be open to that specific host.
@@ -366,7 +366,7 @@
            'dest': syslog_remote_host, 'comment': 'remote syslog TLS → ' ~ syslog_remote_host, 'tag': 'syslog_remote'}] }}
   when:
     - syslog_remote_host | default('') | length > 0
-    - (firewall_egress_allow | selectattr('process', 'equalto', 'syslog_remote') | list | length) == 0
+    - (firewall_egress_allowlist | selectattr('process', 'equalto', 'syslog_remote') | list | length) == 0
 
 # §doc firewall.egress-wazuh — Wazuh agent egress
 # The Wazuh agent sends its events to the manager (wazuh_manager_port, 1514)
@@ -392,7 +392,7 @@
   when:
     - wazuh_agent_enabled | default(false) | bool
     - wazuh_manager_host | default('') | length > 0
-    - (firewall_egress_allow | selectattr('process', 'equalto', 'wazuh_agent') | list | length) == 0
+    - (firewall_egress_allowlist | selectattr('process', 'equalto', 'wazuh_agent') | list | length) == 0
 
 # §doc firewall.egress-webhook — Webhook egress from each URL
 # syslog-ng's webhook http() destinations make outbound HTTP(S) calls to every
@@ -409,13 +409,13 @@
 # rules to CDN addresses that change without notice (Slack and Discord sit
 # behind Cloudflare/Akamai). A hostname target therefore opens its port to
 # any destination; the rule comment records which host it is for. Put an IP
-# in the URL (or a manual 'webhook' entry in firewall_egress_allow) to scope
+# in the URL (or a manual 'webhook' entry in firewall_egress_allowlist) to scope
 # the rule to one destination.
 - name: Collect webhook HTTPS egress rules (webhook_enabled=true)
   when:
     - webhook_enabled | bool
     - webhook_targets | length > 0
-    - (firewall_egress_allow | selectattr('process', 'equalto', 'webhook') | list | length) == 0
+    - (firewall_egress_allowlist | selectattr('process', 'equalto', 'webhook') | list | length) == 0
   block:
     # One candidate per target; targets that share port and destination
     # (e.g. Slack and Discord, both 443 to any) are merged into one rule by
@@ -449,7 +449,7 @@
   when:
     - clamav_enabled | bool
     - security_scanning_enabled | bool
-    - (firewall_egress_allow | selectattr('process', 'equalto', 'clamav_updates') | list | length) == 0
+    - (firewall_egress_allowlist | selectattr('process', 'equalto', 'clamav_updates') | list | length) == 0
 
 # rkhunter --update fetches its hash database from rkhunter.sourceforge.net
 # via HTTPS. Database updates are typically run weekly via cron; this rule
@@ -462,7 +462,7 @@
   when:
     - rkhunter_enabled | bool
     - security_scanning_enabled | bool
-    - (firewall_egress_allow | selectattr('process', 'equalto', 'rkhunter_updates') | list | length) == 0
+    - (firewall_egress_allowlist | selectattr('process', 'equalto', 'rkhunter_updates') | list | length) == 0
 
 # suricata-update downloads the Emerging Threats Open rule set daily from
 # rules.emergingthreats.net (and the source index from
@@ -477,7 +477,7 @@
   when:
     - ids_enabled | default(false) | bool
     - suricata_enabled | default(false) | bool
-    - (firewall_egress_allow | selectattr('process', 'equalto', 'suricata_rules') | list | length) == 0
+    - (firewall_egress_allowlist | selectattr('process', 'equalto', 'suricata_rules') | list | length) == 0
 
 # WireGuard requires outbound UDP on wireguard_port (default 51820) to reach
 # all mesh peers. The destination is opened to "any" rather than scoped to
@@ -492,7 +492,7 @@
            'dest': 'any', 'comment': 'WireGuard mesh peers', 'tag': 'wireguard'}] }}
   when:
     - wireguard_enabled | bool
-    - (firewall_egress_allow | selectattr('process', 'equalto', 'wireguard') | list | length) == 0
+    - (firewall_egress_allowlist | selectattr('process', 'equalto', 'wireguard') | list | length) == 0
 
 # §doc firewall.egress-tailscale — Tailscale egress
 # Tailscale needs (https://tailscale.com/kb/1082/firewall-ports):
@@ -523,7 +523,7 @@
          or ({'http': 80, 'https': 443}[tailscale_login_server | default('') | urlsplit('scheme')] | default(0)) }}
   when:
     - tailscale_enabled | bool
-    - (firewall_egress_allow | selectattr('process', 'equalto', 'tailscale') | list | length) == 0
+    - (firewall_egress_allowlist | selectattr('process', 'equalto', 'tailscale') | list | length) == 0
 
 # §doc firewall.egress-cloudflared — cloudflared egress
 # cloudflared connects to Cloudflare's edge (region1/region2.v2.argotunnel.com)
@@ -546,9 +546,9 @@
     - udp
   when:
     - cloudflared_enabled | bool
-    - (firewall_egress_allow | selectattr('process', 'equalto', 'cloudflared') | list | length) == 0
+    - (firewall_egress_allowlist | selectattr('process', 'equalto', 'cloudflared') | list | length) == 0
 # The selectattr guard prevents duplicate rules when the operator has manually
-# added a cloudflared entry to firewall_egress_allow (e.g. with a scoped
+# added a cloudflared entry to firewall_egress_allowlist (e.g. with a scoped
 # to_ip). When a manual entry exists, auto-injection is skipped entirely.
 
 # Kubernetes requires inter-node reachability on:
@@ -557,7 +557,7 @@
 #   TCP 10256 — kube-proxy health/metrics (all nodes)
 #   UDP 8472  — VXLAN overlay for Flannel/Cilium VXLAN mode (CNI-dependent)
 # Rules are scoped to inventory peer IPs. Calico BGP (TCP 179) or Cilium
-# WireGuard (UDP 51871) can be added manually to firewall_egress_allow if used.
+# WireGuard (UDP 51871) can be added manually to firewall_egress_allowlist if used.
 - name: Collect Kubernetes egress rules per inventory peer (container_mode=kubernetes)
   ansible.builtin.set_fact:
     firewall_egress_candidates: >-
@@ -575,7 +575,7 @@
     label: "{{ item.1.comment }} → {{ item.0 }}"
   when:
     - container_mode == 'kubernetes'
-    - (firewall_egress_allow | selectattr('process', 'equalto', 'kubernetes') | list | length) == 0
+    - (firewall_egress_allowlist | selectattr('process', 'equalto', 'kubernetes') | list | length) == 0
 
 # Longhorn requires:
 #   TCP 9500:9503 — Longhorn Manager API and internal gRPC (node-to-node)
@@ -600,7 +600,7 @@
     label: "{{ item.1.comment }} → {{ item.0 }}"
   when:
     - k8s_storage_enabled | bool
-    - (firewall_egress_allow | selectattr('process', 'equalto', 'longhorn') | list | length) == 0
+    - (firewall_egress_allowlist | selectattr('process', 'equalto', 'longhorn') | list | length) == 0
 
 # §doc firewall.egress-merge — Rules shared by several services merged
 # =============================================================================

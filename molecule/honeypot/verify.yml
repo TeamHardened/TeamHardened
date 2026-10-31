@@ -277,7 +277,7 @@
             container_mode: compose
             container_runtime: "{{ 'podman' if ansible_facts.os_family == 'Debian' else 'docker' }}"
             bunkerweb_enabled: false
-            ufw_allowed_ports: []
+            firewall_public_ports: []
             host_projects:
               - { name: one, repo: "file:///srv/cowrie", public_ports: [{ port: 22 }] }
               - { name: two, repo: "file:///srv/cowrie", public_ports: [{ port: 22 }] }

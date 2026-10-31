@@ -48,11 +48,11 @@
 #   back through those same established outbound connections. Zero inbound
 #   ports are needed.
 #
-#   Egress filtering: when egress_filtering_enabled: true in advanced.yml ,
+#   Egress filtering: when firewall_egress_enabled: true in advanced.yml ,
 #   the UFW outbound default is deny-all and explicit outbound rules are
 #   required. The firewall role auto-adds TCP 7844 and UDP 7844 allow rules
 #   when cloudflared_enabled: true — you do not need to add them manually
-#   to firewall_egress_allow. If egress_filtering_enabled: false (default),
+#   to firewall_egress_allowlist. If firewall_egress_enabled: false (default),
 #   all outbound traffic is permitted and no additional rules are needed.
 #
 # Prerequisites:

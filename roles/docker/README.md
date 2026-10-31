@@ -80,9 +80,9 @@ A few daemon settings close common escape routes for every container at once, wh
 
 > **With egress filtering, containers may open connections only to the listed ports and addresses.**
 >
-> The list is every `firewall_egress_allow` entry with `process: docker_user`, shared by all containers. (A project's `egress_ports` belong to its own account, never to this list: [projects](../projects/README.md#firewall).) **Mode A** (egress filtering off, or any entry with `port: "any"`) restricts nothing. **Mode B** allows only the listed `proto`/`port`/`dest` and logs the rest as `[UFW DOCKER EGRESS BLOCK]`, which the [logging](../logging/README.md) role reports. Destinations must be addresses, never host names: UFW loads these rules at boot, before DNS works, and a name would stop UFW from starting. Containers' own DNS lookups pass through the filter too, so list `udp` and `tcp` port 53 when they resolve external names. On an active monitoring server one more rule lets Prometheus, and only Prometheus, reach the exporters.
+> The list is every `firewall_egress_allowlist` entry with `process: docker_user`, shared by all containers. (A project's `egress_ports` belong to its own account, never to this list: [projects](../projects/README.md#firewall).) **Mode A** (egress filtering off, or any entry with `port: "any"`) restricts nothing. **Mode B** allows only the listed `proto`/`port`/`dest` and logs the rest as `[UFW DOCKER EGRESS BLOCK]`, which the [logging](../logging/README.md) role reports. Destinations must be addresses, never host names: UFW loads these rules at boot, before DNS works, and a name would stop UFW from starting. Containers' own DNS lookups pass through the filter too, so list `udp` and `tcp` port 53 when they resolve external names. On an active monitoring server one more rule lets Prometheus, and only Prometheus, reach the exporters.
 >
-> **Configurable:** `egress_filtering_enabled`, `firewall_egress_allow`. **In the code:** [the allow-list](tasks/ufw_docker.yml#L85 "§doc docker.egress").
+> **Configurable:** `firewall_egress_enabled`, `firewall_egress_allowlist`. **In the code:** [the allow-list](tasks/ufw_docker.yml#L85 "§doc docker.egress").
 
 </details>
 
@@ -141,7 +141,7 @@ sudo ufw route allow proto tcp to any port 80 comment 'my-app web (host port 808
 
 - **A rule for container port 80 admits every published port that maps to port 80**, on any container.
 - **Loopback-bound ports** (`"127.0.0.1:8090:80"`) need no rule and stay unreachable from the network; a local reverse proxy or `cloudflared` still reaches them.
-- **`ufw_blocked_ports`** (host port and protocol): add no route rule for their container ports.
+- **`firewall_blocked_ports`** (host port and protocol): add no route rule for their container ports.
 - **The playbook keeps your rule.** Its [rule pruning](../firewall/README.md#rule-pruning) deletes only rules it created itself (marked `[managed]`).
 
 ### Updates of Docker itself

@@ -7,7 +7,7 @@
 # overridden (as role parameters, which take precedence over the defaults):
 #   admin_users — a superuser and a project-admin (padmin, assigned to
 #       webtest only), to test the scoped `sudo -u ct-webtest docker` rule
-#   egress_filtering_enabled: false — the HOST may send anywhere; the
+#   firewall_egress_enabled: false — the HOST may send anywhere; the
 #       per-account restrictions must apply anyway
 #   bunkerweb_enabled — the WAF as an internal project (ct-bunkerweb, its
 #       own rootless daemon with the host's loopback mapped in), with
@@ -15,7 +15,7 @@
 #       with SQLite, Rocky with the managed MariaDB and the admin UI. HTTP
 #       only (no Let's Encrypt: the test names do not resolve publicly),
 #       antibot, rate limits and bad-behaviour bans off so plain curl requests pass
-#   ufw_allowed_ports — the hosts serve tcp/4443 and tcp/4444 to each other
+#   firewall_public_ports — the hosts serve tcp/4443 and tcp/4444 to each other
 #       (the "internet" for the egress tests)
 #   projects_docker_registry_mirrors — Docker Hub through mirror.gcr.io, to
 #       stay under its anonymous pull limit
@@ -61,7 +61,7 @@
       ids_enabled: false
       gui_x11_forwarding: false
       syslog_remote_host: ""
-      egress_filtering_enabled: false
+      firewall_egress_enabled: false
       bunkerweb_enabled: true
       # The defaults (advanced.yml), with no Let's Encrypt (the test names do
       # not resolve publicly), and no antibot challenge or rate limit, so
@@ -89,7 +89,7 @@
       vault_bunkerweb_ui_user: molecule
       vault_bunkerweb_ui_password: "Molecule-UI-pass-9!"
       projects_docker_registry_mirrors: ["https://mirror.gcr.io"]
-      ufw_allowed_ports:
+      firewall_public_ports:
         - { port: "22", proto: tcp, comment: "SSH" }
         - { port: "4443", proto: tcp, comment: "test: egress target (allowed for webtest)" }
         - { port: "4444", proto: tcp, comment: "test: egress target (not allowed)" }

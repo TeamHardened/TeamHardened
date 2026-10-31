@@ -99,7 +99,7 @@ k8s_storage_enabled: false
 
 # Longhorn Manager API and internal gRPC port range (node-to-node), and its
 # iSCSI port. Longhorn's own traffic runs between pods on the cluster network;
-# with egress_filtering_enabled the firewall role allows these ports out to
+# with firewall_egress_enabled the firewall role allows these ports out to
 # the inventory's peers only (no inbound host rule is involved).
 longhorn_manager_port_start: 9500
 longhorn_manager_port_end: 9503
@@ -109,88 +109,6 @@ longhorn_iscsi_port: 3260
 # prints the command). A release at least 7 days old, as for every
 # third-party release in this project: v1.13.0 was published 2026-09-29.
 longhorn_chart_version: "1.13.0"
-
-# =============================================================================
-# §doc firewall.egress-settings — Egress filtering and blocked ports
-# Firewall — egress filtering
-# Learn: roles/firewall/README.md#egress-filtering
-# =============================================================================
-
-# UFW blocked ports — explicit DENY rules for host services. For containers,
-# a HOST port listed here gets no UFW route rule even if a compose file
-# publishes it, so the docker role's DOCKER-USER block drops it.
-ufw_blocked_ports: []
-# - { port: "9000", proto: tcp, comment: "Internal API — loopback only" }
-
-# When egress_filtering_enabled: true, the UFW outbound default changes from
-# allow-all to deny-all. The firewall role then auto-injects allow rules for:
-#
-#   process: dns             — always         (udp+tcp/53)
-#   process: ntp             — always         (udp/123)
-#   process: package_repos   — always         (tcp/80+443)
-#   process: smtp_relay      — always         (port+dest derived from mail_relay_provider)
-#   process: protonmail_bridge — mail_relay_provider: protonmail
-#   process: syslog_remote   — syslog_remote_host is set
-#   process: wazuh_agent     — wazuh_agent_enabled: true (tcp/1514+1515 → the manager)
-#   process: webhook         — webhook_enabled: true
-#   process: clamav_updates  — clamav_enabled: true
-#   process: rkhunter_updates — rkhunter_enabled: true
-#   process: suricata_rules  — suricata_enabled: true  (tcp/443, ET Open rules)
-#   process: wireguard       — wireguard_enabled: true  (udp/wireguard_port → any)
-#   process: tailscale       — tailscale_enabled: true  (udp from 41641, udp/3478, tcp/443, the login server)
-#   process: cloudflared     — cloudflared_enabled: true  (tcp+udp/7844 → any)
-#   process: kubernetes      — container_mode: kubernetes (per inventory peer)
-#   process: longhorn        — k8s_storage_enabled: true     (per inventory peer)
-#
-# Container egress is declared per-project via egress_ports on each
-# projects entry in features.yml: each project account's own rules, always
-# on (projects role). Containers on a ROOT Docker daemon (container_mode:
-# none, the monitoring server) get process: docker_user entries below; the
-# docker role writes them into its UFW-owned DOCKER-USER block in
-# /etc/ufw/after.rules, so UFW restores it at boot. A docker_user entry with
-# port: "any" turns that filtering off (Mode A).
-#
-# IMPORTANT — Safe adoption: leave egress_filtering_enabled: false until you
-# have verified your auto-generated rules are complete. A missing rule silently
-# blocks the affected service.
-#
-# Override or extend: add entries here only when auto-injection cannot derive
-# the right rule — e.g. to lock an auto-injected rule to a specific destination
-# IP, or to allow a custom outbound service not covered by any feature flag.
-# When an entry with the same process name exists here, auto-injection for that
-# process is skipped entirely.
-egress_filtering_enabled: false
-
-firewall_egress_allow: []
-# Add entries here only to override auto-injection or allow a custom outbound
-# service not covered by any feature flag. Using the same process name as an
-# auto-injected rule suppresses that rule entirely in favour of this entry.
-# dest must be an IP address or network (or "any"): UFW rejects hostnames.
-# - { process: my_service, proto: tcp, port: 8443, dest: 203.0.113.10, comment: "Custom API" }
-
-# §doc firewall.settings — Firewall escape hatches
-# Learn: roles/firewall/README.md#default-deny
-# Firewall — escape hatches for otherwise-mandatory inbound controls
-# (default true = hardened). Note: the default-deny inbound policy itself has
-# NO toggle — it is the foundational control of this role and of the whole
-# playbook's priority-one goal (defense-in-depth); disabling it is equivalent
-# to "allow all inbound" with no fallback, so it is intentionally not
-# configurable. These four control specific, narrower protections instead.
-firewall_port_whitelist_enabled: true # ufw_allowed_ports; disabling fails closed (nothing extra opens)
-firewall_peer_restrictions_enabled: true # cross-host peer_ports rules; disabling removes granted peer access, nothing more exposed
-firewall_port_blocking_enabled: true # ufw_blocked_ports explicit DENY safety net against Docker DNAT publishing a port
-firewall_logging_enabled: true # UFW logging at 'low' level; visibility only, never changes what's allowed/blocked
-
-# §doc firewall.prune-setting — Rule pruning on or off
-# Learn: roles/firewall/README.md#rules-that-follow-the-configuration
-# Delete playbook-created UFW rules (comment ends in "[managed]") that are no
-# longer in the configuration — e.g. a port removed from ufw_allowed_ports, a
-# feature switched off, a peer gone from the inventory. Runs at the end of
-# every FULL playbook run (never with --tags/--skip-tags). Rules without the
-# marker (added by hand, fail2ban, knockd, the SSH rule) are never touched.
-# false = rules are only ever added; a removed port stays OPEN until you run
-# `sudo ufw delete ...` yourself. See roles/firewall/README.md#rule-pruning .
-firewall_prune_enabled: true
 
 # §doc sbom.settings — SBOM scan settings
 # =============================================================================

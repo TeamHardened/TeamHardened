@@ -9,10 +9,10 @@ admin_group: admins
 container_mode: none
 server_hostname: molecule-gui
 server_timezone: UTC
-ufw_allowed_ports:
+firewall_public_ports:
   - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
-ufw_blocked_ports: []
-egress_filtering_enabled: false
+firewall_blocked_ports: []
+firewall_egress_enabled: false
 tailscale_enabled: false
 cloudflared_enabled: false
 bunkerweb_enabled: false

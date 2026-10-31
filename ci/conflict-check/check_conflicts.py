@@ -308,7 +308,7 @@ RULES = [
     # FW001 — egress filtering + cloudflared (informational verification reminder)
     #
     # The firewall role auto-adds egress rules for cloudflared (TCP/UDP 443)
-    # when cloudflared_enabled: true and egress_filtering_enabled: true.
+    # when cloudflared_enabled: true and firewall_egress_enabled: true.
     # This is a WARNING to remind operators to verify the firewall role has
     # actually run after enabling cloudflared — if it has not, cloudflared's
     # outbound connections may be silently blocked by the egress deny policy.
@@ -317,11 +317,11 @@ RULES = [
         "id": "FW001",
         "severity": "WARNING",
         "check": lambda v: (
-            v.get("egress_filtering_enabled")
+            v.get("firewall_egress_enabled")
             and v.get("cloudflared_enabled")
         ),
         "message": (
-            "egress_filtering_enabled + cloudflared_enabled: verify firewall role "
+            "firewall_egress_enabled + cloudflared_enabled: verify firewall role "
             "has been applied"
         ),
         "remediation": (

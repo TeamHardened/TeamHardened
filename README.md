@@ -511,7 +511,7 @@ The [firewall](roles/firewall/README.md) role builds a default-deny UFW ruleset 
 
 ✓ [Default-deny inbound policy](roles/firewall/README.md#default-deny-inbound-policy)<br>
 ☑ [SSH rate limiting](roles/firewall/README.md#ssh-rate-limiting)<br>
-☑ [Public port whitelist](roles/firewall/README.md#public-port-whitelist)<br>
+☑ [Public port allowlist](roles/firewall/README.md#public-port-allowlist)<br>
 ☑ [Peer-to-peer port restriction](roles/firewall/README.md#peer-to-peer-port-restriction)<br>
 ☑ [Explicit port blocking](roles/firewall/README.md#explicit-port-blocking)<br>
 ☐ [Egress filtering](roles/firewall/README.md#egress-filtering)<br>

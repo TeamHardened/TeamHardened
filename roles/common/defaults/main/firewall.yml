@@ -1,0 +1,83 @@
+---
+# Firewall settings several roles read: the public ports (projects claim
+# theirs too), outbound filtering (each role that calls out adds its rule)
+# and rule pruning (the playbook's last step). The firewall role's own
+# settings are in roles/firewall/defaults/main.yml .
+
+# §doc firewall.allowed-ports-setting — Public ports
+# Inbound firewall ports — publicly reachable services
+#
+# Only SSH is open by default, through its own rate-limited rule (ssh_port);
+# do not list it here. Add ports only when a service genuinely needs to be
+# reachable from the public internet. Reach admin tools via SSH tunnel:
+#   ssh -L 8080:localhost:8080 admin1@server.example.com
+# Learn: roles/firewall/README.md#public-port-allowlist
+# -----------------------------------------------------------------------------
+firewall_public_ports: []
+  # - { port: 80,  proto: tcp, comment: "HTTP  — add only if running a web server" }
+  # - { port: 443, proto: tcp, comment: "HTTPS — add only if running a web server" }
+
+# -----------------------------------------------------------------------------
+
+# =============================================================================
+# §doc firewall.egress-settings — Egress filtering
+# Firewall — egress filtering
+# Learn: roles/firewall/README.md#egress-filtering
+# =============================================================================
+
+# When firewall_egress_enabled: true, the UFW outbound default changes from
+# allow-all to deny-all. The firewall role then auto-injects allow rules for:
+#
+#   process: dns             — always         (udp+tcp/53)
+#   process: ntp             — always         (udp/123)
+#   process: package_repos   — always         (tcp/80+443)
+#   process: smtp_relay      — always         (port+dest derived from mail_relay_provider)
+#   process: protonmail_bridge — mail_relay_provider: protonmail
+#   process: syslog_remote   — syslog_remote_host is set
+#   process: wazuh_agent     — wazuh_agent_enabled: true (tcp/1514+1515 → the manager)
+#   process: webhook         — webhook_enabled: true
+#   process: clamav_updates  — clamav_enabled: true
+#   process: rkhunter_updates — rkhunter_enabled: true
+#   process: suricata_rules  — suricata_enabled: true  (tcp/443, ET Open rules)
+#   process: wireguard       — wireguard_enabled: true  (udp/wireguard_port → any)
+#   process: tailscale       — tailscale_enabled: true  (udp from 41641, udp/3478, tcp/443, the login server)
+#   process: cloudflared     — cloudflared_enabled: true  (tcp+udp/7844 → any)
+#   process: kubernetes      — container_mode: kubernetes (per inventory peer)
+#   process: longhorn        — k8s_storage_enabled: true     (per inventory peer)
+#
+# Container egress is declared per-project via egress_ports on each
+# projects entry: each project account's own rules, always
+# on (projects role). Containers on a ROOT Docker daemon (container_mode:
+# none, the monitoring server) get process: docker_user entries below; the
+# docker role writes them into its UFW-owned DOCKER-USER block in
+# /etc/ufw/after.rules, so UFW restores it at boot. A docker_user entry with
+# port: "any" turns that filtering off (Mode A).
+#
+# IMPORTANT — Safe adoption: leave firewall_egress_enabled: false until you
+# have verified your auto-generated rules are complete. A missing rule silently
+# blocks the affected service.
+#
+# Override or extend: add entries here only when auto-injection cannot derive
+# the right rule — e.g. to lock an auto-injected rule to a specific destination
+# IP, or to allow a custom outbound service not covered by any feature flag.
+# When an entry with the same process name exists here, auto-injection for that
+# process is skipped entirely.
+firewall_egress_enabled: false
+
+firewall_egress_allowlist: []
+# Add entries here only to override auto-injection or allow a custom outbound
+# service not covered by any feature flag. Using the same process name as an
+# auto-injected rule suppresses that rule entirely in favour of this entry.
+# dest must be an IP address or network (or "any"): UFW rejects hostnames.
+# - { process: my_service, proto: tcp, port: 8443, dest: 203.0.113.10, comment: "Custom API" }
+
+# §doc firewall.prune-setting — Rule pruning on or off
+# Learn: roles/firewall/README.md#rules-that-follow-the-configuration
+# Delete playbook-created UFW rules (comment ends in "[managed]") that are no
+# longer in the configuration — e.g. a port removed from firewall_public_ports, a
+# feature switched off, a peer gone from the inventory. Runs at the end of
+# every FULL playbook run (never with --tags/--skip-tags). Rules without the
+# marker (added by hand, fail2ban, knockd, the SSH rule) are never touched.
+# false = rules are only ever added; a removed port stays OPEN until you run
+# `sudo ufw delete ...` yourself. See roles/firewall/README.md#rule-pruning .
+firewall_prune_enabled: true

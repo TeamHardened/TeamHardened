@@ -7,7 +7,7 @@
 # and docker roles with container egress filtering on (Mode B), then
 # containers started by hand. It proves that UFW owns the DOCKER-USER chain:
 # a published port stays shut until an admin adds a UFW route rule,
-# ufw_blocked_ports really closes a port, a
+# firewall_blocked_ports really closes a port, a
 # container can reach only the allowed egress port, and all of it survives
 # `ufw reload`, Docker and UFW restarts in either order (a boot replays UFW
 # then Docker). The two hosts act as each other's "internet" for the egress

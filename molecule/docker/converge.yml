@@ -8,12 +8,12 @@
 #
 # The real defaults (roles/common and each role's own) are loaded; only what the test needs is
 # overridden (as role parameters, which take precedence over the defaults):
-#   egress_filtering_enabled: true — host default-deny outbound AND the
+#   firewall_egress_enabled: true — host default-deny outbound AND the
 #       container allow-list (Mode B) with one allowed port, tcp/4443
-#   ufw_allowed_ports / firewall_egress_allow — the two hosts serve test
+#   firewall_public_ports / firewall_egress_allowlist — the two hosts serve test
 #       ports to each other (each is the other's "internet")
-#   ufw_blocked_ports: 9100 — published by the test containers, must stay shut
-#   firewall_egress_allow process: docker_user — the containers' egress
+#   firewall_blocked_ports: 9100 — published by the test containers, must stay shut
+#   firewall_egress_allowlist process: docker_user — the containers' egress
 #       allow-list: tcp/4443 only
 #
 # The logging role runs between them, in playbook order, on a host without
@@ -43,15 +43,15 @@
       webhook_enabled: false
       ids_enabled: false
       syslog_remote_host: ""
-      egress_filtering_enabled: true
-      ufw_allowed_ports:
+      firewall_egress_enabled: true
+      firewall_public_ports:
         - { port: "22", proto: tcp, comment: "SSH" }
         - { port: "4443", proto: tcp, comment: "test: egress target (allowed)" }
         - { port: "4444", proto: tcp, comment: "test: egress target (not allowed)" }
-      ufw_blocked_ports:
+      firewall_blocked_ports:
         - { port: "9100", proto: tcp, comment: "test: published but blocked" }
       # Host processes (the verify client) talk to the peer's test ports.
-      firewall_egress_allow:
+      firewall_egress_allowlist:
         - { process: test_client, proto: tcp, port: "8081", dest: any, comment: "test: published port" }
         - { process: test_client, proto: tcp, port: "9100", dest: any, comment: "test: blocked port" }
         - { process: test_client, proto: tcp, port: "4443", dest: any, comment: "test: egress target" }

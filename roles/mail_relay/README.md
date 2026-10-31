@@ -245,7 +245,7 @@ sudo postqueue -f                      # retry now instead of waiting
 
 - **`535 Authentication failed`:** a wrong or revoked App Password.
 - **`553` or `550` sender rejected:** `alert_email_from` is not an address the provider lets you send as.
-- **`Connection timed out`:** outgoing port 587 or 465 is blocked by your network; with `egress_filtering_enabled` the firewall role opens it for the relay.
+- **`Connection timed out`:** outgoing port 587 or 465 is blocked by your network; with `firewall_egress_enabled` the firewall role opens it for the relay.
 - **Certificate verification failed:** for a custom relay with a private certificate authority, add the authority to the system trust store.
 - **Proton:** `systemctl status protonmail-bridge` and `journalctl -u protonmail-bridge -n 50`.
 

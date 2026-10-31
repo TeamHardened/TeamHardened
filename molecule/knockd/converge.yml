@@ -18,9 +18,9 @@
     server_hostname: molecule-test
     server_timezone: UTC
 
-    ufw_allowed_ports: []
-    ufw_blocked_ports: []
-    egress_filtering_enabled: false
+    firewall_public_ports: []
+    firewall_blocked_ports: []
+    firewall_egress_enabled: false
     tailscale_enabled: false
     cloudflared_enabled: false
     bunkerweb_enabled: false

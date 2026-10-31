@@ -40,7 +40,7 @@
 - name: Deploy egress block alerting
   ansible.builtin.include_tasks: egress_alert.yml
   when: >-
-    egress_filtering_enabled | default(false) | bool
+    firewall_egress_enabled | default(false) | bool
     or container_mode | default('none') == 'compose'
 
 # Every alert raised with host-alert is emailed from here, after syslog-ng
