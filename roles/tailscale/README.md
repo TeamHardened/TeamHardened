@@ -12,6 +12,13 @@ Tailscale puts this server on a private, encrypted network with your laptop and 
 
 ### A private network that follows you
 
+<details>
+<summary>A tailnet: who talks to whom</summary>
+
+Each server and laptop enrolls with the coordination server, the hosted Tailscale or your own Headscale, which hands out WireGuard keys, 100.x addresses and access rules but never sees traffic. This server trusts its tailscale0 interface; on its public interface only UDP 41641 and the services you opened are reachable, and its DNS comes from the tailnet when tailscale_accept_dns is on. Traffic between nodes is WireGuard-encrypted end to end and goes directly when it can, otherwise through a DERP relay on TCP 443, which forwards packets it cannot read. Without Tailscale SSH, logins still go to sshd with key and TOTP.
+
+</details>
+
 ![A tailnet: who talks to whom](diagrams/tailnet.svg)
 
 Every enrolled device gets a stable `100.x` address that only other members of the tailnet can reach. Traffic between two members is encrypted with WireGuard, end to end, and goes directly between them when their networks allow it, otherwise through a relay ("DERP") that forwards packets it cannot read. Your laptop at home, in a café or behind a corporate NAT reaches the server the same way, so Prometheus, Grafana or SSH never need a public port.
@@ -148,7 +155,7 @@ Tailscale works the same with Podman, Docker or Kubernetes. A service published 
 
 ### Enabling
 
-1. Set `tailscale_enabled: true` ([the setting](../common/defaults/main/access.yml#L7 "§doc tailscale.enable-setting")), and `tailscale_login_server` if you use Headscale.
+1. Set [`tailscale_enabled: true`](../common/defaults/main/access.yml#L7 "§doc tailscale.enable-setting"), and `tailscale_login_server` if you use Headscale.
 2. Create an auth key (Tailscale: [admin console → Keys 🡽](https://login.tailscale.com/admin/settings/keys); Headscale: `headscale preauthkeys create --user <user> --reusable`) and add it to `secrets.yml` as `vault_tailscale_authkey`. A **reusable** key suits servers you may rebuild; a one-time key cannot enroll a second device if it leaks.
 3. Run the playbook with `--tags tailscale`.
 

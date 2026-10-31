@@ -12,6 +12,13 @@ WireGuard links your servers and admin workstations with encrypted tunnels that 
 
 ### A mesh of keys
 
+<details>
+<summary>A WireGuard mesh: keys and paths</summary>
+
+Each server makes its own WireGuard key pair; the private key never leaves it and is readable by root only. The Ansible controller collects only the public keys and writes every server a wg0.conf listing the other servers as peers. Servers talk through an encrypted tunnel, each peer allowed only its own /32 tunnel address; each trusts its wg0 interface and opens UDP 51820. An admin workstation at .200 makes its own key and connects with a client config written on the controller, with a 25-second keepalive. Services bound to a tunnel address are reachable from the mesh only; internet traffic keeps using the normal interface.
+
+</details>
+
 ![A WireGuard mesh: keys and paths](diagrams/mesh.svg)
 
 Each server makes its own key pair. Its **private key** never leaves it; its **public key** is its identity in the mesh. Every server lists every other server as a **peer**: a public key, the one tunnel address that peer may use (`/32`), and where to reach it. A packet from a key that is not listed is dropped without an answer, so the WireGuard port can be open to the whole internet. Ansible does the bookkeeping: it collects the public keys and writes each server's list.
@@ -135,7 +142,7 @@ WireGuard works the same with Podman, Docker or Kubernetes. The firewall lets ev
 ### Enabling
 
 1. Give every host a unique `wireguard_ip` in `host_vars/<host>.yml`, for example `wireguard_ip: "10.100.0.1"`. A suggested plan for the `/24`: `.1`–`.49` servers, `.50`–`.99` reserved, `.200`–`.254` workstations.
-2. Set `wireguard_enabled: true` ([the setting](../common/defaults/main/access.yml#L32 "§doc wireguard.enable-setting")).
+2. Set [`wireguard_enabled: true`](../common/defaults/main/access.yml#L32 "§doc wireguard.enable-setting").
 3. Run the playbook on **all hosts at once** (no `--limit`, no `serial: 1`): each server's peer list comes from the other hosts in the same run, and the role stops if hosts are missing.
 
 ### Adding an admin workstation

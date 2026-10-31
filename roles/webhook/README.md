@@ -12,6 +12,13 @@ The server posts its security alerts to team chat (Slack, Discord, Mattermost or
 
 ### Chosen alerts, not the log
 
+<details>
+<summary>From log lines to chat messages</summary>
+
+What is logged on the server: auditd account changes and commands run as root, fail2ban bans, alerts raised with host-alert (scan findings, CVEs, updates, CrowdSec bans), Suricata and Falco detections, blocked outgoing traffic and monitoring alerts. Everything else is never sent. syslog-ng, through its 90-webhook.conf drop-in, applies per-source filters (host-alert lines count only from root and trusted UIDs), gives each kind a severity, groups bursts (bans per jail, blocks, IDS alerts, and commands run as root as a first alert plus a digest), and sends each target the alerts at its alert_level and above: for example a security channel receiving everything and a pager receiving only critical alerts. Delivery is an HTTPS POST with the certificate verified; the URL is a secret kept in Vault. Email is separate and unaffected: chat is a faster second channel, not a replacement.
+
+</details>
+
 ![From log lines to chat messages](diagrams/routing.svg)
 
 A server logs thousands of lines an hour; a chat channel that showed them all would be muted within a day. So only alerts chosen source by source are posted: account and security-configuration changes, bans, scan findings, intrusion and runtime detections, blocked outgoing traffic, monitoring alerts. Everything else stays in the logs. Email is separate: chat is a faster second channel, not a replacement.
@@ -172,7 +179,7 @@ The same with Podman, Docker or Kubernetes: the alerts come from the host's own 
 
 1. Create an incoming webhook in your chat (Slack: an app's Incoming Webhooks; Discord: channel settings → Integrations; Mattermost: Integrations → Incoming Webhooks).
 2. Put the URL in `secrets.yml`, for example `vault_webhook_url_slack`.
-3. Set `webhook_enabled: true` and `webhook_targets` ([the setting](../common/defaults/main/logging.yml#L25 "§doc webhook.enable-setting")):
+3. Set [`webhook_enabled: true`](../common/defaults/main/logging.yml#L25 "§doc webhook.enable-setting") and `webhook_targets`:
 
    ```yaml
    webhook_targets:

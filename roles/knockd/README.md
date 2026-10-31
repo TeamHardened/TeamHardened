@@ -12,6 +12,13 @@ Port knocking keeps the SSH port closed to everyone, and opens it for one addres
 
 ### A closed port cannot be attacked
 
+<details>
+<summary>A knock opens SSH for one address</summary>
+
+SSH is closed in the firewall to everyone. Your computer, which knows the sequence, sends one connection attempt to each of three closed ports in order, here 7000, 8000 and 9000. The firewall drops them, but knockd sees every packet through libpcap. When the full sequence arrives from one address in time, knockd adds a UFW rule allowing that address, and only it, to reach port 22, commented knockd. Your computer then connects to sshd, which still requires the key and the TOTP code. A scanner that does not know the sequence gets no answer on port 22. After port_knocking_autoclose_seconds, 30 by default, knockd deletes the rule; a session already open continues. A rule left behind by a knockd that died is deleted when knockd starts again.
+
+</details>
+
 ![A knock opens SSH for one address](diagrams/knock.svg)
 
 Every SSH server on the internet is found within minutes and then receives password guesses and exploit attempts around the clock. Key authentication and TOTP stop the guesses, but the server still has to answer each one, and a flaw in sshd itself would be reachable by anyone. With port knocking the firewall answers nobody on the SSH port. `knockd` watches the network below the firewall: it sees packets the firewall drops. When one address sends a connection attempt to each port of the sequence, in order and in time, knockd adds a firewall rule that lets that address, and only it, reach SSH.
@@ -143,7 +150,7 @@ Pick three or more ports between 1024 and 65535 that no service on the server us
 python3 -c "import random; print(random.sample(range(1024, 65535), 3))"
 ```
 
-Set it in `port_knocking_sequence` ([the setting](../common/defaults/main/access.yml#L84 "§doc knockd.enable-setting")) before enabling: the default is a public example.
+Set it in [`port_knocking_sequence`](../common/defaults/main/access.yml#L84 "§doc knockd.enable-setting") before enabling: the default is a public example.
 
 ### Knocking
 

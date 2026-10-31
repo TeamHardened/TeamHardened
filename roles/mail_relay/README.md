@@ -12,9 +12,16 @@ An alert is only useful if it reaches a person; this role lets the server send e
 
 ### How alerts leave the host
 
+<details>
+<summary>How alerts leave the host</summary>
+
+Every alert takes one path. Alert scripts (scans, digests, update and backup reports) hand their alert to host-alert, which logs it on syslog facility local3 and saves the full report on the server, readable by root only for 90 days. syslog-ng accepts alerts only from root and trusted senders, and passes them to the alert mailer, which sends a summary email, capped per hour and retried until it goes through, to Postfix, the null client with no listening port that queues mail for up to seven days. Postfix sends it over TLS, with the certificate verified, to the SMTP provider, which delivers to the admins' inboxes: the summary and where to read the report. syslog-ng also sends every alert to the remote collector over TLS, buffered on disk, which can send the email instead, and posts selected events to a chat webhook. Only alerts about conditions that stop the logging path, a full disk or a failed syslog-ng, go from host-alert straight to Postfix.
+
+</details>
+
 ![How alerts leave the host](diagrams/alert-paths.svg)
 
-Every alert, whether a failed integrity check, a malware scan, a daily ban digest or an update that went wrong, takes one path. The script that found it hands it to `host-alert` ([base](../base/README.md) role), which writes it to the system log and keeps the full report on the server. syslog-ng ([logging](../logging/README.md) role) collects it, copies it to the remote collector when you have one, and the alert mailer turns it into an email for this role to deliver; the [webhook](../webhook/README.md) role posts selected ones to chat. Everything is logged before anything is sent, so the record exists even when an email is lost. Only alerts about what would stop that path itself, a full disk or a failed syslog-ng, go from `host-alert` straight to this role.
+Each step belongs to a role: `host-alert` to [base](../base/README.md), syslog-ng and the alert mailer to [logging](../logging/README.md), chat to [webhook](../webhook/README.md), and Postfix to this one. Everything is logged before anything is sent, so the record exists even when an email is lost.
 
 ### A summary, not the report
 
@@ -61,7 +68,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 >
 > Without a relay, mail to root never leaves the server, and an attacker who gets in can read or delete it. Postfix forwards every message to your provider as soon as it is written, so the alert sits in a mailbox the compromised host cannot reach. The null client opens no port, so it adds no attack surface; turning it off removes the delivery path that auditd, the ban digests, the integrity and malware scans, the CVE scanner and the update scripts all depend on. Turn it off only if you already have another alerting path, such as the [webhook role](../webhook/README.md) or your own log pipeline.
 >
-> **Configurable:** `mail_relay_enabled`. **In the code:** [the relay](templates/main.cf.j2#L94 "§doc mail.relay"), [the settings](defaults/main.yml#L11 "§doc mail.settings").
+> **Configurable:** [`mail_relay_enabled`](defaults/main.yml#L11 "§doc mail.settings"). **In the code:** [the relay](templates/main.cf.j2#L94 "§doc mail.relay").
 
 </details>
 
@@ -203,7 +210,7 @@ These commands only read, apart from the last two, which send one test message e
 
 ### Choosing a provider
 
-Set `mail_relay_provider` and `alert_email_from` ([the setting](../common/defaults/main/mail.yml#L5 "§doc mail.provider-setting")), and put the account's credentials in `vault_mail_relay_smtp_user` and `vault_mail_relay_smtp_password` ([secrets.yml](../../vault/secrets.yml.example#L20 "§doc mail.vault")). `alert_email_from` must be the account's address or an alias the provider lets you send as.
+Set [`mail_relay_provider`](../common/defaults/main/mail.yml#L5 "§doc mail.provider-setting") and `alert_email_from`, and put the account's credentials in [`vault_mail_relay_smtp_user`](../../vault/secrets.yml.example#L20 "§doc mail.vault") and `vault_mail_relay_smtp_password`. `alert_email_from` must be the account's address or an alias the provider lets you send as.
 
 | Provider | Value | Password to use |
 |---|---|---|

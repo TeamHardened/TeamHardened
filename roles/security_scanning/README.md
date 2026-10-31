@@ -23,6 +23,13 @@ They complement each other: a signature scanner recognises only what it already 
 
 ### A baseline, and keeping it honest
 
+<details>
+<summary>How the file integrity baseline is kept</summary>
+
+On its first run the role installs AIDE and builds the baseline once: a hash of every monitored file. Every day a check compares the live files with the baseline, and any change raises an alert: a summary emailed and the full report kept on the server. After each package update, automatic security or vendor updates, the installed-package list is fingerprinted: only if packages changed is the baseline rebuilt, replacing the old one, with what changed kept in a log. If no packages changed, the baseline stays, so nothing else is quietly accepted. A change you made by hand is accepted with aide-post-update.sh --force. rkhunter keeps its own baseline the same way.
+
+</details>
+
 ![How the file integrity baseline is kept](diagrams/baseline.svg)
 
 An integrity check compares the system against a **baseline**: a hash of every monitored program, library and setting, recorded when the server was known to be good. The baseline is only as trustworthy as its last update. Rebuilt on every run, it would record an intruder's replacement program as the new normal. So it is built once, and rebuilt only after a package update that actually changed packages; changes made in between are reported, never quietly accepted.

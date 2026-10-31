@@ -20,6 +20,13 @@ Turning the desktop on (`gui_enabled`) gives it a login screen on the machine's 
 
 ### Two ways in
 
+<details>
+<summary>Two ways in, two desktops</summary>
+
+Remote desktop is reached through a VPN (Tailscale or WireGuard) or an SSH tunnel, whose own login is the second factor and the preferred way, or through a public RDP port, which is password-only and so needs gui_rdp_password_only_accepted, with UFW rate limiting and optional allowed sources. On Debian, Ubuntu and openSUSE, xrdp accepts TLS only, drops root to its own account and runs in a systemd sandbox; xrdp-sesman, which stays root, checks the password through PAM, admits only admin_group and never root, and starts an XFCE session as the admin that is killed two minutes after a disconnect. On Rocky and AlmaLinux 10, gnome-remote-desktop accepts NLA only with the shared gateway credentials, then the GDM login screen asks for the user’s own password and refuses root, and starts a GNOME session. The clipboard is on; drives, printers and audio are off. Services the desktop pulls in, such as Avahi and Bluetooth, are switched off again.
+
+</details>
+
 ![Two ways in, two desktops](diagrams/rdp.svg)
 
 With `gui_remote_access: xrdp`, RDP logins check a password, nothing more: there is no second factor as with SSH's key and TOTP. Reached **through a VPN (Tailscale or WireGuard) or an SSH tunnel**, the tunnel's own login supplies that second factor, and the RDP port stays closed in the firewall. A **public RDP port** puts the password alone in front of the internet; the role refuses to open one unless you acknowledge exactly that.
@@ -178,7 +185,7 @@ On Rocky/AlmaLinux 10 with remote login: `sudo grdctl --system status` shows RDP
 
 ### Enabling
 
-1. Set `gui_enabled: true` ([the setting](../common/defaults/main/gui.yml#L5 "§doc gui.enable-setting")). That alone gives a desktop on the machine's own monitor.
+1. Set [`gui_enabled: true`](../common/defaults/main/gui.yml#L5 "§doc gui.enable-setting"). That alone gives a desktop on the machine's own monitor.
 2. Only if you need it from elsewhere, set `gui_remote_access: xrdp` (and `gui_local_login_enabled: false` on a machine without a monitor). On Rocky/AlmaLinux 10, add `vault_gui_rdp_username` and `vault_gui_rdp_password` (`openssl rand -base64 24`) to `secrets.yml`.
 3. Give each admin who will log in a Linux password (`sudo passwd <user>`); both login screens check it.
 4. Run the playbook. With GNOME's remote login it prints the certificate's fingerprint: note it to check the first connection.

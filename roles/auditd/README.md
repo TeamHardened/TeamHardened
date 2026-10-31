@@ -20,9 +20,16 @@ When an admin logs in over SSH, their user ID is stamped on the session as the *
 
 ### What happens to an audit event
 
+<details>
+<summary>What happens to an audit event</summary>
+
+The hardening rules are loaded into the kernel and locked until reboot with -e 2. When a system call or a watched file matches a rule, the kernel hands the event to auditd, which writes the record with the rule's key and the audit UID of the admin who logged in. The record goes three ways: into audit.log, which auditd rotates itself and ausearch -k searches; into a warning email when free space runs low; and through audisp-syslog to syslog-ng under facility local6. From syslog-ng, a copy goes to a remote collector over TLS, where deleting the local log cannot erase it, and key events go to the chat webhook.
+
+</details>
+
 ![What happens to an audit event](diagrams/event-path.svg)
 
-The rules are loaded into the kernel and then locked: with `-e 2`, not even root can change or remove them until the server reboots, so an intruder cannot quietly switch off the recording. Each record goes into `/var/log/audit/audit.log`, and through `syslog-ng` to a remote collector and, for selected keys, to a chat webhook.
+Locked with `-e 2`, the rules cannot be changed or removed, not even by root, until the server reboots, so an intruder cannot quietly switch off the recording.
 
 ### Keeping a year of history
 
@@ -56,9 +63,9 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Adding a new user, changing a password, or modifying group membership are all standard steps in establishing persistence after a system compromise. The audit subsystem watches these files with `-p wa` (write and attribute-change) rules. Any modification generates an audit event with the PID, UID, timestamp, and syscall that caused the change — even if the attacker tries to cover their tracks by deleting shell history afterward.
 >
-> **Toggle:** `auditd_identity_file_monitoring_enabled` (default `true`). Turning it off does not permit any new account changes — it only removes the record of them. A 🚨 DANGER warning is printed during the Ansible run if disabled.
+> **Toggle:** [`auditd_identity_file_monitoring_enabled`](defaults/main.yml#L9 "§doc auditd.settings") (default `true`). Turning it off does not permit any new account changes — it only removes the record of them. A 🚨 DANGER warning is printed during the Ansible run if disabled.
 >
-> **In the code:** [the rules](templates/audit.rules.j2#L94 "§doc auditd.rules-identity"), [the setting](defaults/main.yml#L9 "§doc auditd.settings").
+> **In the code:** [the rules](templates/audit.rules.j2#L94 "§doc auditd.rules-identity").
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
@@ -71,11 +78,11 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Failed sudo attempts are as forensically useful as successes — they indicate someone tested their access or tried an unauthorized elevation. The audit rules watch the `sudo` and `su` binaries for execution (`-p x`) so every invocation is recorded at the kernel level, independent of syslog. Because auditd runs in the kernel and writes directly to `/var/log/audit/`, it cannot be silenced by a compromised syslog daemon.
 >
-> **Toggle:** `auditd_privilege_escalation_logging_enabled` (default `true`), gating the `execve()`-via-sudo (`privileged-commands`) syscall rule. Turning it off does not change who sudo permits to escalate — it only removes the record of what they ran afterward. A 🚨 DANGER warning is printed during the Ansible run if disabled.
+> **Toggle:** [`auditd_privilege_escalation_logging_enabled`](defaults/main.yml#L9 "§doc auditd.settings") (default `true`), gating the `execve()`-via-sudo (`privileged-commands`) syscall rule. Turning it off does not change who sudo permits to escalate — it only removes the record of what they ran afterward. A 🚨 DANGER warning is printed during the Ansible run if disabled.
 >
 > With the [webhook role](../webhook/README.md#privileged-commands-first-alert-then-a-digest) enabled, these records also reach chat: the first command an admin runs as root is posted at once, and everything that admin runs in the following minutes is summarised in one digest.
 >
-> **In the code:** [the rules](templates/audit.rules.j2#L194 "§doc auditd.rules-root"), [the setting](defaults/main.yml#L9 "§doc auditd.settings").
+> **In the code:** [the rules](templates/audit.rules.j2#L194 "§doc auditd.rules-root").
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
@@ -88,9 +95,9 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Shell history can be cleared with `history -c` or by setting `HISTSIZE=0`. Audit rules that log every `execve()` by `euid=0` cannot be cleared without a reboot (and then only if `auditd` was running). After a compromise, investigators can reconstruct exactly which commands the attacker ran as root, in what order, and with what arguments — even if every log file on disk was wiped.
 >
-> **Toggle:** `auditd_root_command_logging_enabled` (default `true`), gating the `root-commands` syscall rule. Root can already run any command regardless of this setting; disabling it only removes the forensic timeline. A 🚨 DANGER warning is printed during the Ansible run if disabled.
+> **Toggle:** [`auditd_root_command_logging_enabled`](defaults/main.yml#L9 "§doc auditd.settings") (default `true`), gating the `root-commands` syscall rule. Root can already run any command regardless of this setting; disabling it only removes the forensic timeline. A 🚨 DANGER warning is printed during the Ansible run if disabled.
 >
-> **In the code:** [the rules](templates/audit.rules.j2#L194 "§doc auditd.rules-root"), [the setting](defaults/main.yml#L9 "§doc auditd.settings").
+> **In the code:** [the rules](templates/audit.rules.j2#L194 "§doc auditd.rules-root").
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
@@ -103,9 +110,9 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Attackers who gain temporary root access commonly add a backdoor by modifying `/etc/ssh/sshd_config` (enabling password auth or adding `AuthorizedKeysFile`), dropping a file in `/etc/sudoers.d/` (granting a service account sudo), or modifying `/etc/ssh/authorized_keys` globally. Audit watches on these paths mean any such modification is recorded with a kernel timestamp that cannot be altered after the fact.
 >
-> **Toggle:** `auditd_ssh_sudoers_monitoring_enabled` (default `true`) — shared with [authorized key injection detection](#authorized-key-injection-detection) below, since both watch the same SSH config and sudoers paths. Turning it off does not change who can edit these files, only whether the edit is recorded. A 🚨 DANGER warning is printed during the Ansible run if disabled.
+> **Toggle:** [`auditd_ssh_sudoers_monitoring_enabled`](defaults/main.yml#L9 "§doc auditd.settings") (default `true`) — shared with [authorized key injection detection](#authorized-key-injection-detection) below, since both watch the same SSH config and sudoers paths. Turning it off does not change who can edit these files, only whether the edit is recorded. A 🚨 DANGER warning is printed during the Ansible run if disabled.
 >
-> **In the code:** [the rules](templates/audit.rules.j2#L147 "§doc auditd.rules-ssh"), [the setting](defaults/main.yml#L9 "§doc auditd.settings").
+> **In the code:** [the rules](templates/audit.rules.j2#L147 "§doc auditd.rules-ssh").
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
@@ -118,9 +125,9 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > After gaining initial access, attackers almost universally add their own SSH public key to `~/.ssh/authorized_keys` to ensure they can return even if the initial exploit is patched. Audit watches on all users' `.ssh/` directories record any write to `authorized_keys`, including the process that performed the write and the UID it ran as. This often reveals the persistence attempt within seconds of it occurring.
 >
-> **Toggle:** shares `auditd_ssh_sudoers_monitoring_enabled` (default `true`) with [SSH and sudoers file monitoring](#ssh-and-sudoers-file-monitoring) above — there is no separate rule to gate independently, as both are the same underlying SSH config watch. A 🚨 DANGER warning is printed during the Ansible run if disabled.
+> **Toggle:** shares [`auditd_ssh_sudoers_monitoring_enabled`](defaults/main.yml#L9 "§doc auditd.settings") (default `true`) with [SSH and sudoers file monitoring](#ssh-and-sudoers-file-monitoring) above — there is no separate rule to gate independently, as both are the same underlying SSH config watch. A 🚨 DANGER warning is printed during the Ansible run if disabled.
 >
-> **In the code:** [the rules](templates/audit.rules.j2#L147 "§doc auditd.rules-ssh"), [the setting](defaults/main.yml#L9 "§doc auditd.settings").
+> **In the code:** [the rules](templates/audit.rules.j2#L147 "§doc auditd.rules-ssh").
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
@@ -133,9 +140,9 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A cron job or systemd timer that runs every minute can maintain attacker access even through reboots and user-level remediation. This is such a common persistence technique that it appears in virtually every post-exploitation framework. Audit rules watch `/etc/cron*`, `/var/spool/cron/`, `/etc/systemd/system/`, and related paths. A new file in any of these locations generates an audit event with the full path and creating process.
 >
-> **Toggle:** `auditd_cron_monitoring_enabled` (default `true`). Turning it off does not stop a cron job or timer from being installed — it only removes the record of the install. A ⚠️  WARNING is printed during the Ansible run if disabled.
+> **Toggle:** [`auditd_cron_monitoring_enabled`](defaults/main.yml#L9 "§doc auditd.settings") (default `true`). Turning it off does not stop a cron job or timer from being installed — it only removes the record of the install. A ⚠️  WARNING is printed during the Ansible run if disabled.
 >
-> **In the code:** [the rules](templates/audit.rules.j2#L388 "§doc auditd.rules-cron"), [the setting](defaults/main.yml#L9 "§doc auditd.settings").
+> **In the code:** [the rules](templates/audit.rules.j2#L388 "§doc auditd.rules-cron").
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
@@ -148,9 +155,9 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A rootkit that loads as a kernel module can hide itself from all userspace tools — ps, ls, netstat, and even auditd itself. But the module loading syscalls (`init_module`, `finit_module`) happen before the rootkit can hide, and they are logged by auditd before any module code runs. These records, forwarded to a remote log server, capture rootkit installation even if the attacker subsequently hides the module from local inspection.
 >
-> **Toggle:** `auditd_kernel_module_monitoring_enabled` (default `true`). This does not control whether modules can be loaded (that's MAC policy and kernel lockdown mode) — it only controls whether the load is recorded. A ⚠️  WARNING is printed during the Ansible run if disabled.
+> **Toggle:** [`auditd_kernel_module_monitoring_enabled`](defaults/main.yml#L9 "§doc auditd.settings") (default `true`). This does not control whether modules can be loaded (that's MAC policy and kernel lockdown mode) — it only controls whether the load is recorded. A ⚠️  WARNING is printed during the Ansible run if disabled.
 >
-> **In the code:** [the rules](templates/audit.rules.j2#L309 "§doc auditd.rules-modules"), [the setting](defaults/main.yml#L9 "§doc auditd.settings").
+> **In the code:** [the rules](templates/audit.rules.j2#L309 "§doc auditd.rules-modules").
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
@@ -163,9 +170,9 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > After completing an attack, adversaries try to erase evidence by deleting downloaded tools, clearing logs, and removing modified files. Audit rules logging `unlink`, `unlinkat`, `rename`, and `renameat` syscalls by users with `auid>=1000` (interactive users) and `auid=0` (root) capture this cleanup activity. The record shows what was deleted and when — often the most useful signal in forensic investigations.
 >
-> **Toggle:** `auditd_file_deletion_monitoring_enabled` (default `true`). It does not stop anyone who could already delete a file from deleting it — it only removes the record of the deletion. A ⚠️  WARNING is printed during the Ansible run if disabled.
+> **Toggle:** [`auditd_file_deletion_monitoring_enabled`](defaults/main.yml#L9 "§doc auditd.settings") (default `true`). It does not stop anyone who could already delete a file from deleting it — it only removes the record of the deletion. A ⚠️  WARNING is printed during the Ansible run if disabled.
 >
-> **In the code:** [the rules](templates/audit.rules.j2#L587 "§doc auditd.rules-deletion"), [the setting](defaults/main.yml#L9 "§doc auditd.settings").
+> **In the code:** [the rules](templates/audit.rules.j2#L587 "§doc auditd.rules-deletion").
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
@@ -178,9 +185,9 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The privileged interface for each container mode is different. On a Compose host, `docker.sock` grants root-equivalent access to every container. On a Kubernetes node, `containerd.sock` is the equivalent, and `/etc/kubernetes/` holds the cluster's TLS certificates and kubeconfigs — modification of which is equivalent to full cluster takeover. The audit rules are rendered at deploy time to match the actual container mode, watching the right paths without generating noise from paths that don't exist.
 >
-> **Toggle:** `auditd_container_runtime_monitoring_enabled` (default `true`). It is independent of `container_mode` — that setting controls which rules are rendered (Kubernetes vs. Compose paths), this flag controls whether they are rendered at all. Disabling it does not change who has access to the runtime socket, only whether use of that access is recorded. A ⚠️  WARNING is printed during the Ansible run if disabled.
+> **Toggle:** [`auditd_container_runtime_monitoring_enabled`](defaults/main.yml#L9 "§doc auditd.settings") (default `true`). It is independent of `container_mode` — that setting controls which rules are rendered (Kubernetes vs. Compose paths), this flag controls whether they are rendered at all. Disabling it does not change who has access to the runtime socket, only whether use of that access is recorded. A ⚠️  WARNING is printed during the Ansible run if disabled.
 >
-> **In the code:** [the rules](templates/audit.rules.j2#L419 "§doc auditd.rules-containers"), [the setting](defaults/main.yml#L9 "§doc auditd.settings").
+> **In the code:** [the rules](templates/audit.rules.j2#L419 "§doc auditd.rules-containers").
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 
@@ -193,11 +200,11 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > `auditctl -e 2` puts the audit system in immutable mode: the rules cannot be modified while the kernel is running, not even by root. An attacker who gains root cannot silence the audit trail without rebooting — and a reboot is itself a highly visible event. The immutability flag is the last line in the rules file so it only takes effect after all rules are loaded successfully.
 >
-> **Toggle:** `auditd_immutable_enabled` (default `true`). This one is different from the other nine: it is *not* primarily a visibility toggle, it's the mechanism that makes the other nine tamper-resistant. It exists as a variable — rather than staying permanently hardcoded — purely to formalize an operational escape hatch that already existed informally (the template's own comments have long told operators to comment out `-e 2` by hand during rule-debugging sessions). Turning an ad hoc manual edit of a "do not edit manually" file into a reviewable, git-diffable Ansible variable is a maintenance improvement, not a new weakness: anyone who can flip this variable already has write access to this repository/vault and the ability to re-run the playbook, which is a far more direct path to compromising the host than fighting an immutable ruleset. It also cannot be used to retroactively unlock a kernel that is already running with `-e 2` set — that requires a reboot regardless of this variable's value on a later run. The risk is entirely about **forgetting to turn it back on**: a 🚨 DANGER warning (the most severe level used in this role) is printed on every Ansible run where it is disabled, precisely so a temporary debugging setting doesn't quietly become the permanent production posture.
+> **Toggle:** [`auditd_immutable_enabled`](defaults/main.yml#L9 "§doc auditd.settings") (default `true`). This one is different from the other nine: it is *not* primarily a visibility toggle, it's the mechanism that makes the other nine tamper-resistant. It exists as a variable — rather than staying permanently hardcoded — purely to formalize an operational escape hatch that already existed informally (the template's own comments have long told operators to comment out `-e 2` by hand during rule-debugging sessions). Turning an ad hoc manual edit of a "do not edit manually" file into a reviewable, git-diffable Ansible variable is a maintenance improvement, not a new weakness: anyone who can flip this variable already has write access to this repository/vault and the ability to re-run the playbook, which is a far more direct path to compromising the host than fighting an immutable ruleset. It also cannot be used to retroactively unlock a kernel that is already running with `-e 2` set — that requires a reboot regardless of this variable's value on a later run. The risk is entirely about **forgetting to turn it back on**: a 🚨 DANGER warning (the most severe level used in this role) is printed on every Ansible run where it is disabled, precisely so a temporary debugging setting doesn't quietly become the permanent production posture.
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 >
-> **In the code:** [the -e 2 line](templates/audit.rules.j2#L707 "§doc auditd.rules-immutable"), [the setting](defaults/main.yml#L9 "§doc auditd.settings").
+> **In the code:** [the -e 2 line](templates/audit.rules.j2#L707 "§doc auditd.rules-immutable").
 
 </details>
 

@@ -12,6 +12,13 @@ Cloudflare Tunnel publishes your web services through Cloudflare without opening
 
 ### A door opened from the inside
 
+<details>
+<summary>A Cloudflare Tunnel: in through a door opened from inside</summary>
+
+A visitor asks for app.example.com, which resolves to Cloudflare. The Cloudflare edge terminates TLS, absorbs DDoS traffic, can apply an Access policy, routes by the rules set in the dashboard, and adds the CF-Connecting-IP header. The server has no inbound port open: cloudflared, running as a throwaway user in a systemd sandbox with its token handed over by systemd, dials out to the edge on port 7844 and requests come back through that tunnel. cloudflared passes them to BunkerWeb on localhost:80, which trusts the visitor-address header only from this host, and BunkerWeb forwards them to the project on 127.0.0.1 and its upstream port. A dashboard route that points straight at a port skips the WAF.
+
+</details>
+
 ![A Cloudflare Tunnel: in through a door opened from inside](diagrams/tunnel.svg)
 
 A web server normally waits for visitors on ports 80 and 443, so its address is public and every scanner on the internet reaches it. With a tunnel, the connector (`cloudflared`) opens connections from the server to Cloudflare's edge (port 7844), and Cloudflare sends visitors' requests back through them. The server opens no inbound port, and its address appears in no DNS record: your hostnames point at Cloudflare.
@@ -189,7 +196,7 @@ The role runs the connector on the host. Point routes at a port the cluster's WA
 ### Enabling
 
 1. In the [Zero Trust dashboard 🡽](https://one.dash.cloudflare.com/): **Networks → Tunnels → Create a tunnel → Cloudflared**, and copy the token from the install command (the string after `--token`).
-2. Add it to `secrets.yml` as `vault_cloudflared_tunnel_token`, and set `cloudflared_enabled: true` ([the setting](../common/defaults/main/access.yml#L111 "§doc cloudflared.enable-setting")).
+2. Add it to `secrets.yml` as `vault_cloudflared_tunnel_token`, and set [`cloudflared_enabled: true`](../common/defaults/main/access.yml#L111 "§doc cloudflared.enable-setting").
 3. Run the playbook with `--tags cloudflared`.
 4. In the dashboard, add a **published application** route per hostname, with Service URL `http://localhost:80` (the WAF; list the hostname in the project's `waf.server_names`). The dashboard creates the DNS record.
 

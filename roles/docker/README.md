@@ -16,9 +16,16 @@ Every Docker container is started by `dockerd`, which runs as root, and anyone w
 
 ### Why `ufw allow` does not open a container port
 
+<details>
+<summary>How container traffic meets the firewall</summary>
+
+Inbound: a client connects to a published port, for example host port 8080 of the mapping 8080:80. Docker rewrites the packet to the container's address and port 80 before the firewall filters it, so it crosses the FORWARD chain and meets DOCKER-USER, the chain UFW owns. If a UFW route rule allows container port 80, the packet reaches the container; if not, it is logged as UFW DOCKER BLOCK and dropped. A plain ufw allow 8080 rule sits in the INPUT chain and never sees this traffic. Outbound, with egress filtering: a container's new connection meets DOCKER-USER, which lets it through to its destination on the internet only if it is in the allow-list shared by all containers; otherwise it is logged as UFW DOCKER EGRESS BLOCK and dropped. Replies to allowed connections always pass, and traffic between containers is left to Docker's own isolation.
+
+</details>
+
 ![How container traffic meets the firewall](diagrams/forward-path.svg)
 
-Publishing a port (`"8080:80"`) makes Docker rewrite each packet for host port 8080 to the container's address and port 80 **before** the firewall looks at it. The packet then passes the firewall's `FORWARD` chain, not `INPUT`, where ordinary `ufw allow` rules live. Out of the box, every published port is reachable whatever `ufw status` says: the most common Docker firewall mistake. Docker always sends forwarded traffic through one chain kept for the administrator, `DOCKER-USER`; this role lets **UFW own that chain**, so a published port is reachable only when a UFW **route** rule allows it.
+Because Docker rewrites the packet **before** the firewall looks at it, ordinary `ufw allow` rules never see it: out of the box, every published port is reachable whatever `ufw status` says, the most common Docker firewall mistake. `DOCKER-USER` is the one chain Docker keeps for the administrator; this role lets **UFW own it**, so a published port is reachable only when a UFW **route** rule allows it.
 
 ### Containers calling out
 

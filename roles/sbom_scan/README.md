@@ -12,6 +12,13 @@ A weekly scan lists every software package on the server and in its running cont
 
 ### A software bill of materials
 
+<details>
+<summary>What the CVE scan reads</summary>
+
+The weekly CVE scan reads four sources. The host's installed packages, from the dpkg or rpm database. On Docker hosts, the image of each running container. On Podman hosts, each running container's image, exported through its project's account. Each becomes an SBOM, a list of every package and version, which Trivy checks against the distributions' security advisories. On Kubernetes, Trivy reads every pod through the cluster API from a control-plane node. CRITICAL or HIGH findings raise an alert, also posted to chat and sent to the affected project's project-admins (for the host and the cluster only when they changed since the last scan); everything else goes into the weekly digest. Advisories know a distribution's backported fixes, so a patched package is not reported as vulnerable.
+
+</details>
+
 ![What the CVE scan reads](diagrams/scan-sources.svg)
 
 Patching keeps the server's own packages current, but it cannot fix what is inside a container image, and it says nothing about what is still vulnerable today. A **software bill of materials** (SBOM) is the full list of packages and their exact versions. This role builds one for the server's installed packages and one for every running container, then checks each against published vulnerabilities (CVEs). Only running containers are scanned: a stopped one is not exposed.
@@ -160,7 +167,7 @@ These commands only read, apart from the last, which runs a scan.
 
 ### Handling a finding
 
-Look the CVE up in your distribution's security tracker. If a fixed package exists, update (the base role's updates usually have, by the next day); for a container, rebuild or update its image. A genuine false positive, a fix your distribution backported that Trivy does not know about, is recorded in `sbom/vex.cdx.json` ([sbom/README.md](../../sbom/README.md)); never suppress a finding without confirming it in the tracker.
+Look the CVE up in your distribution's security tracker. If a fixed package exists, update (the base role's updates usually have, by the next day); for a container, rebuild or update its image. A genuine false positive, a fix your distribution backported that Trivy does not know about, is recorded in [`sbom/vex.cdx.json`](../../sbom/README.md#vex-recording-false-positives); never suppress a finding without confirming it in the tracker.
 
 ### Bumping the Trivy pin
 

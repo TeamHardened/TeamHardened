@@ -12,11 +12,25 @@ Intrusion detection watches for the signs of an attack in three places, the logi
 
 ### Three places to look
 
+<details>
+<summary>Three places to look for an intruder</summary>
+
+The ids role watches three things on this server. fail2ban watches the login logs, SSH and local logins such as su and sudo, and after repeated authentication failures bans the address in the firewall for hours; it also reports the bans. Suricata, which is opt-in and needs about 600 MB of memory, watches a copy of every packet on the main network interface for known attack patterns. Samhain, on Debian and Ubuntu, watches programs, libraries, boot files and security settings for changes against a baseline. All three report through one digest per period, raised with host-alert: logged first, then a summary emailed. fail2ban acts on its own; Suricata and Samhain only report, and a person decides what to do.
+
+</details>
+
 ![Three places to look for an intruder](diagrams/watch-points.svg)
 
 No single tool sees every attack. **Logs** show what was attempted against a service: a bot trying password after password. **Network traffic** shows what was sent, whether or not anyone logged in: an exploit aimed at a known vulnerability, or a compromised program calling its operator. **Files on disk** show what an intruder left behind: a replaced program, a new account, a loosened setting. This role runs one tool for each: **fail2ban** for the logs, **Suricata** for the traffic, **Samhain** for the files. fail2ban stops the attempt itself; the other two only report, because a wrong automatic reaction to them could lock out legitimate users.
 
 ### Banning a repeat offender
+
+<details>
+<summary>How fail2ban bans an address</summary>
+
+fail2ban reads failed logins from the authentication log. A jail counts them per address within a time window, for example three in five minutes for the sshd jail, and when the count is reached bans the address for the jail's ban time, after which the ban is removed. Every ban is recorded in fail2ban.log, kept a year and sent to the remote collector, to chat and to the digest. The ban adds the address to the f2b chain of that jail, which sits first in the firewall's INPUT chain: a new packet from any address meets that check before UFW's rules, which allow SSH with a rate limit, and before sshd itself. A banned address is therefore refused on the jail's ports, the SSH port for the SSH jails, though UFW allows them, and a firewall reload does not lift the ban.
+
+</details>
 
 ![How fail2ban bans an address](diagrams/ban.svg)
 
@@ -171,11 +185,11 @@ These commands only read, apart from the last, which prints a digest and marks i
 
 ### Before the first run
 
-Add your workstation's address to `fail2ban_ignoreip` ([the setting](../common/defaults/main/ids.yml#L12 "§doc ids.ignoreip-setting")): a few failed attempts from your own machine (a wrong key) would otherwise ban you.
+Add your workstation's address to [`fail2ban_ignoreip`](../common/defaults/main/ids.yml#L12 "§doc ids.ignoreip-setting"): a few failed attempts from your own machine (a wrong key) would otherwise ban you.
 
 ### Turning on Suricata
 
-Set `suricata_enabled: true` ([the setting](../common/defaults/main/ids.yml#L24 "§doc ids.suricata-setting")) on a server with at least 1.5 GB of free memory: the engine takes about 550 MB, a rule reload briefly twice that, and loading the rules takes about 30 seconds. It is available on Debian, Ubuntu, Rocky and AlmaLinux (EPEL), not on openSUSE. With egress filtering, the firewall role opens the rule downloads.
+Set [`suricata_enabled: true`](../common/defaults/main/ids.yml#L24 "§doc ids.suricata-setting") on a server with at least 1.5 GB of free memory: the engine takes about 550 MB, a rule reload briefly twice that, and loading the rules takes about 30 seconds. It is available on Debian, Ubuntu, Rocky and AlmaLinux (EPEL), not on openSUSE. With egress filtering, the firewall role opens the rule downloads.
 
 ### When something goes wrong
 

@@ -8,7 +8,7 @@ An organization that must assume it is a target. Its attackers may spend weeks o
 
 ## What it protects against
 
-Everything the playbook does by default applies (the [README](../../../README.md#security-measures) lists it), plus what this profile's [settings.yml](group_vars/all/settings.yml) changes:
+Everything the playbook [does by default](../../../README.md#security-measures) applies, plus what this profile's [settings.yml](group_vars/all/settings.yml) changes:
 
 | Threat | What this profile does |
 |---|---|

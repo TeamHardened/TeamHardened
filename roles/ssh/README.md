@@ -22,6 +22,13 @@ But a private key is a file, and files get copied: from a stolen laptop, a leake
 
 ### Enrolling: the one moment the key is enough
 
+<details>
+<summary>The life of an admin's TOTP enrollment</summary>
+
+An admin with no TOTP secret yet, a new admin or one with a totp_reset date, gets an open window at the next sync. While it is open, the SSH key alone gets in, but can only run setup-totp.sh; it stays open for ssh_totp_enroll_window_days. When the admin enrolls they are Enrolled: every login needs the key and a code, and a lost secret means no login. A totp_reset moves an enrolled admin back to an open window. If the days run out, the window expires and the key alone is refused until a reset: a totp_reset opens a new window, or a superuser runs sudo totp-enroll, which enrolls the admin directly. Each change is alerted to the security list; the admin is emailed when the window opens and when they enroll.
+
+</details>
+
 ![The life of an admin's TOTP enrollment](diagrams/enrollment.svg)
 
 The shared secret has to reach the phone somehow, and the person enrolling is logged in on their key alone at that moment. Admins come and go, and phones get lost, so that moment recurs for as long as the server runs. This role keeps it small and visible. An admin without a secret (new, or reset after a lost phone) gets an **enrollment window**: for a few days their key alone gets in, but sshd forces one command on that login, the enrollment script, so the key opens no shell. When they enroll, or the days run out, the window closes; after that the key alone is refused. Every window, enrollment and reset is alerted, so if someone else used a new admin's stolen key to enroll their own phone, the real admin and the security list hear about it. A superuser can also enroll an admin directly, with the admin present.
@@ -36,16 +43,23 @@ Nobody logs in as `root`. Each admin logs in to their own account and uses `sudo
 
 ### Walkthrough: an admin logs in
 
+<details>
+<summary>An admin login, step by step</summary>
+
+An admin login passes six controls in order. 1, the firewall rate limit, stops floods of login attempts. 2, AllowGroups, lets only members of the admin group try, which stops service accounts. 3, the SSH key on the admin's laptop, stops anyone without the key. 4, the TOTP code on the admin's phone, stops a stolen key on its own. 5, sudo logs the session, which stops anonymous root actions. 6, the audit trail (auditd and syslog) stops an intruder erasing the evidence. Steps 3 and 4 are both required.
+
+</details>
+
 ![An admin login, step by step](diagrams/login.svg)
 
-A login passes six controls in order. Each one stops something the others do not:
+Each control stops something the others do not:
 
-1. **Firewall rate limit** ([firewall](../firewall/README.md)): an address that has opened 6 or more connections in the last 30 seconds is refused until it slows down, which throttles floods of login attempts. With [port knocking](../knockd/README.md) or a VPN, SSH is closed or private before this step.
-2. **AllowGroups** ([below](#allowgroups-restriction)): sshd accepts only members of the admin group, so service accounts such as `www-data` can never log in, even with a key.
-3. **SSH key** ([below](#public-key--totp-two-factor-authentication)): the laptop proves it holds the private key; passwords are not accepted at all.
-4. **TOTP code**: the six-digit code from the admin's phone. Steps 3 and 4 are both required.
-5. **sudo** ([users](../users/README.md)): administrative commands run through `sudo`, which records the whole session.
-6. **Audit trail** ([auditd](../auditd/README.md), [logging](../logging/README.md)): every command run as root is logged under the admin's own identity and, with remote syslog, copied off the server where an intruder cannot erase it.
+1. **Firewall rate limit** ([firewall](../firewall/README.md)): an address with 6 or more connections in 30 seconds is refused until it slows down. With [port knocking](../knockd/README.md) or a VPN, SSH is closed or private before this step.
+2. **AllowGroups** ([below](#allowgroups-restriction)): service accounts such as `www-data` can never log in, even with a key.
+3. **SSH key** ([below](#public-key--totp-two-factor-authentication)): passwords are not accepted at all.
+4. **TOTP code**: six digits that change every 30 seconds.
+5. **sudo** ([users](../users/README.md)): records the whole session, not just the command.
+6. **Audit trail** ([auditd](../auditd/README.md), [logging](../logging/README.md)): every root command under the admin's own identity, copied off the server by remote syslog.
 
 ## How this project hardens it
 
@@ -59,16 +73,23 @@ A login passes six controls in order. Each one stops something the others do not
 | Non-admin SSH access | [AllowGroups](templates/sshd_config.j2#L207 "§doc ssh.allowgroups") — every other account is rejected before authentication |
 | Weak or quantum-vulnerable key exchange | [restricted ciphers, MACs and post-quantum key exchange](templates/sshd_config.j2#L308 "§doc ssh.crypto") |
 | Lateral movement through a forwarded agent, firewall bypass through tunnels | [forwarding, tunnels and the agent](templates/sshd_config.j2#L229 "§doc ssh.forwarding") |
-| Weak host keys | [host keys](templates/sshd_config.j2#L61 "§doc ssh.host-keys") — DSA and RSA [replaced](tasks/main.yml#L226 "§doc ssh.host-key-tasks") by Ed25519 and ECDSA-384 |
-| Cloud images re-enabling weak settings | [cloud-image drop-ins removed](tasks/main.yml#L192 "§doc ssh.cloud-dropins") |
+| Weak host keys | [host keys](templates/sshd_config.j2#L61 "§doc ssh.host-keys") — DSA and RSA [replaced](tasks/main.yml#L231 "§doc ssh.host-key-tasks") by Ed25519 and ECDSA-384 |
+| Cloud images re-enabling weak settings | [cloud-image drop-ins removed](tasks/main.yml#L197 "§doc ssh.cloud-dropins") |
 | A new admin's key used before they enroll, or an admin locked out for good | [per-admin enrollment windows](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync"), in which [the key alone can only enroll](templates/sshd_config.j2#L521 "§doc ssh.enroll-match") ([PAM](templates/pam_sshd.j2#L59 "§doc ssh.pam-enroll")); [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll") |
-| A broken config locking everyone out | the config is [validated with sshd -t](tasks/main.yml#L438 "§doc ssh.deploy-config") before it replaces the old one |
+| A broken config locking everyone out | the config is [validated with sshd -t](tasks/main.yml#L443 "§doc ssh.deploy-config") before it replaces the old one |
 
 ### Two-factor authentication flow
 
+<details>
+<summary>How sshd decides whether a login gets a session</summary>
+
+A client connects and passes five checks in order. Is the user in the admin group (AllowGroups)? If not, rejected. Does the key match one in authorized_keys? If not, rejected. Is TOTP on (ssh_totp_enabled)? If not, the session opens on the key alone. Has the admin enrolled, so a TOTP secret is on file? If not, and the admin is inside their enrollment window, the key alone gets in, but only to set up TOTP; outside the window, rejected. Is the code from the phone valid? If yes, the session opens; if not, rejected. Every rejection is logged and counted by fail2ban.
+
+</details>
+
 ![How sshd decides whether a login gets a session](diagrams/totp-flow.svg)
 
-sshd runs five checks in order. A user outside the admin group, or a key that matches no entry in `authorized_keys`, is rejected. If TOTP is off (`ssh_totp_enabled: false`) the key alone opens a session. Otherwise an admin who has enrolled must type a valid code. An admin who has not enrolled yet gets in on the key alone only inside their [enrollment window](#totp-enrollment-windows), and then only to enroll; outside it, they are rejected. Every rejection is logged and counted by fail2ban.
+The one way in without a code is an admin's [enrollment window](#totp-enrollment-windows), and then only to enroll.
 
 An attacker needs **both** the admin's private key file **and** physical access to their TOTP device.
 
@@ -76,7 +97,7 @@ The second step is a PAM stack (Pluggable Authentication Modules). [pam_sshd.j2 
 
 ### Post-quantum cryptography status
 
-**Key exchange is post-quantum hybrid.** SSH sessions are encrypted with a key the two sides agree on at the start. An adversary can record encrypted traffic today and decrypt it once a large enough quantum computer exists (*harvest now, decrypt later*). This role prefers hybrid key exchanges (`mlkem768x25519-sha256`, then `sntrup761x25519-sha512`) that stay secret unless an attacker breaks both a classical and a post-quantum algorithm; older clients still connect over the classical fallback. Host-key signatures are still classical: forging one needs a quantum computer *during* the connection, so they are no harvest-now risk, and OpenSSH does not ship post-quantum host keys yet. The algorithm list, the per-component status and the probe that keeps an older sshd working are in [the cryptographic hardening section](templates/sshd_config.j2#L308 "§doc ssh.crypto") and [the feature probe](tasks/main.yml#L376 "§doc ssh.feature-probe"); the long-term plan is [PQC_ROADMAP.md](../../PQC_ROADMAP.md).
+**Key exchange is post-quantum hybrid.** SSH sessions are encrypted with a key the two sides agree on at the start. An adversary can record encrypted traffic today and decrypt it once a large enough quantum computer exists (*harvest now, decrypt later*). This role prefers hybrid key exchanges (`mlkem768x25519-sha256`, then `sntrup761x25519-sha512`) that stay secret unless an attacker breaks both a classical and a post-quantum algorithm; older clients still connect over the classical fallback. Host-key signatures are still classical: forging one needs a quantum computer *during* the connection, so they are no harvest-now risk, and OpenSSH does not ship post-quantum host keys yet. The algorithm list, the per-component status and the probe that keeps an older sshd working are in [the cryptographic hardening section](templates/sshd_config.j2#L308 "§doc ssh.crypto") and [the feature probe](tasks/main.yml#L381 "§doc ssh.feature-probe"); the long-term plan is [PQC_ROADMAP.md](../../PQC_ROADMAP.md).
 
 ### Security measures in detail
 
@@ -89,7 +110,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A single authentication factor is a single point of failure. SSH private keys can be stolen from developer laptops, exfiltrated from CI systems, or exposed in leaked backups. TOTP (time-based one-time passwords, compatible with Google Authenticator and Authy) adds a second factor that requires physical access to the admin's phone. With `AuthenticationMethods publickey,keyboard-interactive`, an attacker needs both the key file *and* the phone to log in — a realistic protection even against sophisticated adversaries.
 >
-> **Configurable:** `ssh_totp_enabled` — 🚨 turning it off leaves the key as the only factor. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L89 "§doc ssh.authentication"), [the setting](defaults/main.yml#L11 "§doc ssh.settings").
+> **Configurable:** [`ssh_totp_enabled`](defaults/main.yml#L11 "§doc ssh.settings") — 🚨 turning it off leaves the key as the only factor. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L89 "§doc ssh.authentication").
 >
 > [Read more 🡽](https://github.com/google/google-authenticator-libpam)
 
@@ -152,7 +173,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > RSA-2048 is considered safe today but requires much larger keys than elliptic-curve alternatives for equivalent security. DSA is limited to 1024 bits by its standard and is vulnerable to catastrophic key recovery if the random nonce is ever reused — a problem that has bitten real implementations. Ed25519 provides ~128-bit security with a 32-byte key and constant-time operations that resist timing attacks. The old key files are removed to prevent clients from accidentally negotiating the weaker algorithms.
 >
-> **Configurable:** `ssh_rsa_host_key_enabled` — 🚨 `true` adds an RSA-3072 host key for legacy clients. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L61 "§doc ssh.host-keys"), [the setting](defaults/main.yml#L11 "§doc ssh.settings").
+> **Configurable:** [`ssh_rsa_host_key_enabled`](defaults/main.yml#L11 "§doc ssh.settings") — 🚨 `true` adds an RSA-3072 host key for legacy clients. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L61 "§doc ssh.host-keys").
 >
 > [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
@@ -213,7 +234,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Linux systems accumulate service accounts (www-data, postgres, nobody) that should never have SSH access. `AllowGroups admin` means that even if an attacker discovers a valid username for one of these accounts (via LDAP enumeration, a web app error, etc.) and somehow gets a key installed, the SSH daemon refuses the connection before authentication begins. Only accounts explicitly added to the `admin` group are reachable.
 >
-> **Configurable:** `ssh_allowgroups_enabled` — ⚠️ turning it off lets any account with a key try. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L207 "§doc ssh.allowgroups"), [the setting](defaults/main.yml#L11 "§doc ssh.settings").
+> **Configurable:** [`ssh_allowgroups_enabled`](defaults/main.yml#L11 "§doc ssh.settings") — ⚠️ turning it off lets any account with a key try. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L207 "§doc ssh.allowgroups").
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
@@ -354,7 +375,7 @@ Every setting and implementation detail is explained where it is set. Start with
 - **Settings you change:** [the SSH port](../common/defaults/main/ssh.yml#L7 "§doc ssh.port") (the inventory's `ansible_port`; change it later with [change-ssh-port.yml](../../change-ssh-port.yml)), [two-factor login, who may log in, the RSA host key](defaults/main.yml#L11 "§doc ssh.settings"), [sshd's own settings, `sshd_config`](defaults/main.yml#L38 "§doc ssh.sshd-config") ([checked](tasks/main.yml#L49 "§doc ssh.sshd-config-checks")), and the admin accounts and their keys in the [users](../users/README.md) role.
 - **The sshd configuration**, `templates/sshd_config.j2`: [host keys](templates/sshd_config.j2#L61 "§doc ssh.host-keys") · [key + TOTP authentication](templates/sshd_config.j2#L89 "§doc ssh.authentication") · [no password logins](templates/sshd_config.j2#L118 "§doc ssh.passwords") · [no root login](templates/sshd_config.j2#L155 "§doc ssh.root-login") · [rate limits](templates/sshd_config.j2#L164 "§doc ssh.rate-limit") · [AllowGroups](templates/sshd_config.j2#L207 "§doc ssh.allowgroups") · [forwarding and tunnels](templates/sshd_config.j2#L229 "§doc ssh.forwarding") · [cryptography](templates/sshd_config.j2#L308 "§doc ssh.crypto") · [logging](templates/sshd_config.j2#L427 "§doc ssh.logging") · [banner and the rest](templates/sshd_config.j2#L442 "§doc ssh.misc") · [Tailscale SSH](templates/sshd_config.j2#L506 "§doc ssh.tailscale")
 - **The PAM stack**, `templates/pam_sshd.j2`: [the TOTP step](templates/pam_sshd.j2#L17 "§doc ssh.pam-auth") · [account and session, per distribution](templates/pam_sshd.j2#L106 "§doc ssh.pam-session")
-- **The tasks**, `tasks/main.yml`: [cloud-image drop-ins removed](tasks/main.yml#L192 "§doc ssh.cloud-dropins") · [host keys replaced](tasks/main.yml#L226 "§doc ssh.host-key-tasks") · [what the installed sshd supports](tasks/main.yml#L376 "§doc ssh.feature-probe") · [the config deployed and validated](tasks/main.yml#L438 "§doc ssh.deploy-config") · [TOTP enrollment set up](tasks/main.yml#L414 "§doc ssh.totp-helper") · [the active admins](tasks/totp.yml#L154 "§doc ssh.enroll-admins")
+- **The tasks**, `tasks/main.yml`: [cloud-image drop-ins removed](tasks/main.yml#L197 "§doc ssh.cloud-dropins") · [host keys replaced](tasks/main.yml#L231 "§doc ssh.host-key-tasks") · [what the installed sshd supports](tasks/main.yml#L381 "§doc ssh.feature-probe") · [the config deployed and validated](tasks/main.yml#L443 "§doc ssh.deploy-config") · [TOTP enrollment set up](tasks/main.yml#L419 "§doc ssh.totp-helper") · [the active admins](tasks/totp.yml#L154 "§doc ssh.enroll-admins")
 - **TOTP enrollment**: [the windows, kept by totp-enroll-sync](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync") · [the forced command for the window](templates/sshd_config.j2#L521 "§doc ssh.enroll-match") · [nullok for the window only](templates/pam_sshd.j2#L59 "§doc ssh.pam-enroll") · [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll")
 - **Per distribution**, package names, paths and service names: [Debian and Ubuntu](vars/Debian.yml#L2 "§doc ssh.vars-debian") · [Rocky and AlmaLinux](vars/RedHat.yml#L2 "§doc ssh.vars-redhat") · [openSUSE](vars/Suse.yml#L2 "§doc ssh.vars-suse")
 

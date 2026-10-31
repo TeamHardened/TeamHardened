@@ -12,6 +12,13 @@ The Wazuh agent sends this server's security logs, file changes and software inv
 
 ### One place to look, off the host
 
+<details>
+<summary>What the Wazuh agent sends, and to whom</summary>
+
+On this server the Wazuh agent collects three things: logs (SSH, sudo, packages, kernel, syslog and auditd), file integrity changes (system configuration and binaries, with SSH, sudo and PAM files reported at once), and a weekly inventory of packages, ports and processes. The agent only collects and sends; active response is off, so it takes no orders from the manager. First it enrolls with the manager on port 1515 over TLS: it checks the manager's certificate first and only then sends the enrollment password. Then it sends its events on port 1514, encrypted with the key it received. The manager runs on its own server (docs/wazuh-server), correlates every host, matches CVEs against the inventory, and keeps the evidence off this host. Through a Tailscale or WireGuard address the manager is never on the internet; egress filtering opens ports 1514 and 1515 to it.
+
+</details>
+
 ![What the Wazuh agent sends, and to whom](diagrams/agent.svg)
 
 Each server already logs logins, sudo, package changes and audit events, and the other detection roles watch it in their own way. The agent forwards all of it to the **manager**, which runs Wazuh's rules across every server at once: ten servers each seeing two failed logins from one address is one attack, not twenty unrelated lines. Everything arrives at the manager within seconds, so an intruder who deletes the logs here has not deleted the evidence.
@@ -172,13 +179,13 @@ The agent watches the server itself, so it works the same with Podman, Docker or
 ### Enabling
 
 1. Deploy the manager ([docs/wazuh-server](../../docs/wazuh-server/README.md)), including requiring the enrollment password.
-2. Set `wazuh_agent_enabled: true`, `wazuh_manager_host` (a Tailscale or WireGuard address keeps the manager off the internet) and `wazuh_manager_ca_cert` ([the setting](../common/defaults/main/detection.yml#L65 "§doc wazuh.enable-setting")).
+2. Set [`wazuh_agent_enabled: true`](../common/defaults/main/detection.yml#L65 "§doc wazuh.enable-setting"), `wazuh_manager_host` (a Tailscale or WireGuard address keeps the manager off the internet) and `wazuh_manager_ca_cert`.
 3. Add `vault_wazuh_agent_enrollment_password` to `secrets.yml` ([example](../../vault/secrets.yml.example)), the same as on the manager.
 4. Run the playbook with `--tags wazuh_agent`.
 
 ### Upgrading
 
-Manager first: upgrade it, then set `wazuh_agent_version` ([the setting](defaults/main.yml#L20 "§doc wazuh.settings")) to its new version and run with `--tags wazuh_agent`; the role releases the hold, upgrades and holds again. If an agent is already newer than the pin, the play stops rather than downgrade it.
+Manager first: upgrade it, then set [`wazuh_agent_version`](defaults/main.yml#L20 "§doc wazuh.settings") to its new version and run with `--tags wazuh_agent`; the role releases the hold, upgrades and holds again. If an agent is already newer than the pin, the play stops rather than downgrade it.
 
 ### When the manager's certificate or address changes
 

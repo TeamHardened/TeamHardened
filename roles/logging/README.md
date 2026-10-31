@@ -12,9 +12,16 @@ Logs are the record of what happened on a server; this role keeps a year of them
 
 ### Where the logs go
 
+<details>
+<summary>Where the logs go</summary>
+
+Events come from four kinds of source: logins through SSH, sudo and PAM; the kernel, including firewall drops and out-of-memory kills; the detectors auditd, Samhain and Suricata; and fail2ban's ban-log file. syslog-ng receives them all, sorts them by facility, and has its configuration checked before every restart. It writes them to three local files (authentication, general and kernel), rotated weekly with 52 kept; sends them to a remote collector over TLS, queued on disk while the collector is unreachable; and, with egress filtering, writes blocked outbound connections to their own log, which is emailed as a daily digest.
+
+</details>
+
 ![Where the logs go](diagrams/log-path.svg)
 
-Programs hand their messages to the system logger, `syslog-ng`, tagged with a *facility* (who is speaking: `auth` for logins, `kern` for the kernel, `local6` for the audit log, …). syslog-ng sorts them into three files (authentication, general and kernel), forwards the security-relevant ones to a remote collector when you have one, and writes blocked outgoing connections to a log of their own.
+Programs tag each message with a *facility*, who is speaking (`auth` for logins, `kern` for the kernel, `local6` for the audit log, …), and the system logger, `syslog-ng`, sorts by it.
 
 ### A copy the intruder cannot reach
 
@@ -178,11 +185,11 @@ These commands only read; they are safe on a production server.
 
 ### Sending logs to a collector
 
-Set `syslog_remote_host` and `syslog_remote_port` ([the setting](../common/defaults/main/logging.yml#L7 "§doc logging.remote-setting")), put the collector's CA certificate in `vault_syslog_ca_cert` ([secrets.yml](../../vault/secrets.yml.example#L101 "§doc logging.vault")), and run the playbook. For a collector that authenticates clients, also set `syslog_mtls_enabled: true` and the client certificate and key. Use ECDSA-384 or stronger certificates with short lifetimes; see [PQC_ROADMAP.md](../../PQC_ROADMAP.md) for post-quantum certificates. To stop forwarding, empty `syslog_remote_host` and run the playbook.
+Set [`syslog_remote_host`](../common/defaults/main/logging.yml#L7 "§doc logging.remote-setting") and `syslog_remote_port`, put the collector's CA certificate in [`vault_syslog_ca_cert`](../../vault/secrets.yml.example#L101 "§doc logging.vault"), and run the playbook. For a collector that authenticates clients, also set `syslog_mtls_enabled: true` and the client certificate and key. Use ECDSA-384 or stronger certificates with short lifetimes; see [PQC_ROADMAP.md](../../PQC_ROADMAP.md) for post-quantum certificates. To stop forwarding, empty `syslog_remote_host` and run the playbook.
 
 ### Who sends the alert email
 
-By default this server does. To let the remote collector send it instead, set up its mailer ([docs/syslog-collector/](../../docs/syslog-collector/README.md#emailing-alerts-from-the-collector)), then set `alert_email_source: collector` ([the setting](../common/defaults/main/logging.yml#L22 "§doc logging.alert-source")) and run the playbook. The server keeps its alert log and still mails a full disk or a failed syslog-ng itself.
+By default this server does. To let the remote collector send it instead, set up its mailer ([docs/syslog-collector/](../../docs/syslog-collector/README.md#emailing-alerts-from-the-collector)), then set [`alert_email_source: collector`](../common/defaults/main/logging.yml#L22 "§doc logging.alert-source") and run the playbook. The server keeps its alert log and still mails a full disk or a failed syslog-ng itself.
 
 ### When something goes wrong
 

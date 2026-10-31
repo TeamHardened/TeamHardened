@@ -12,9 +12,8 @@ How much CPU, memory and disk a server needs: the base, what each project adds o
 
 These cover the defaults: rootless Podman, the security tools that are on out of the box (AIDE, rkhunter, chkrootkit, Lynis, Logwatch, ClamAV, fail2ban, Samhain, auditd, syslog-ng, Postfix) and a handful of small projects. Add [what each project costs](#what-each-project-costs) and the [optional features](#options-that-significantly-increase-requirements) you turn on.
 
-**Operating system:** one of the releases listed under
-[Target server distributions](README.md#target-server-distributions) (Debian 13,
-Ubuntu Server 26.04 LTS, Rocky Linux 10 / AlmaLinux 10, openSUSE Leap 16.0).
+**Operating system:** one of the [supported releases](README.md#target-server-distributions)
+(Debian 13, Ubuntu Server 26.04 LTS, Rocky Linux 10 / AlmaLinux 10, openSUSE Leap 16.0).
 The playbook stops on any other release unless `unsupported_distro_enabled` is set.
 
 **CPU on Rocky Linux 10:** the x86_64 build of Rocky Linux 10 (like RHEL 10)

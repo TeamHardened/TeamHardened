@@ -27,18 +27,25 @@ The WAF is a **reverse proxy**: visitors connect to it, and it opens its own con
 
 ### Walkthrough: a visitor loads a website
 
+<details>
+<summary>A visitor loads a website, step by step</summary>
+
+A request from a visitor, who may be an attacker, passes six controls before it reaches the project. 1, the firewall redirects port 443 to the WAF on 8443 and drops every port nothing serves. 2, BunkerWeb terminates HTTPS with the site's certificate, which stops eavesdropping and tampering. 3, it serves only known host names, which stops scans by IP address. 4, the OWASP Core Rule Set stops injection, cross-site scripting and path traversal. 5, rate limits and bans stop floods, bots and brute force. 6, the firewall lets only the WAF connect to the project's port on loopback, which stops requests that skip the WAF. 7, the project, running in its own account, gets only clean requests.
+
+</details>
+
 ![A visitor loads a website, step by step](diagrams/request.svg)
 
-A request passes six controls before the application sees it:
+What each step adds to the picture:
 
-1. **Firewall** ([firewall](../firewall/README.md)): public port 443 (and 80) is redirected to the WAF's unprivileged port 8443 (8080); every port nothing serves stays closed.
-2. **TLS:** BunkerWeb ends the HTTPS connection with the site's certificate, which it obtains and renews from Let's Encrypt.
-3. **Site:** a request for a host name that is not one of your sites is refused, which turns away scanners that try every IP address.
-4. **Rules:** ModSecurity checks the request against the OWASP Core Rule Set; a match gets `403 Forbidden`. A method you did not allow gets `405`.
-5. **Limits:** rate limits, bad-behaviour bans, the bot challenge and (optionally) CrowdSec.
-6. **Guard:** the clean request goes to `127.0.0.1:<upstream_port>`, which the firewall opens to the WAF alone; a request that tries to skip the WAF is refused here.
+1. **Firewall** ([firewall](../firewall/README.md)): port 80 is redirected the same way, to 8080.
+2. **TLS:** BunkerWeb obtains the certificate from Let's Encrypt and renews it.
+3. **Site:** a request for any other host name is refused.
+4. **Rules:** ModSecurity runs the rules; a match gets `403 Forbidden`, and a method you did not allow gets `405`.
+5. **Limits:** also a bot challenge and, optionally, [CrowdSec](../crowdsec/README.md).
+6. **Guard:** the project listens on `127.0.0.1:<upstream_port>`, which the firewall opens to the WAF alone.
 
-The project then receives the request in its own unprivileged account ([projects](../projects/README.md)). With a [Cloudflare tunnel](#behind-a-cloudflare-tunnel-cloudflared_enabled-true), requests arrive from `cloudflared` on the server itself and still pass steps 2–6.
+The project's account is described in [projects](../projects/README.md). With a [Cloudflare tunnel](#behind-a-cloudflare-tunnel-cloudflared_enabled-true), requests arrive from `cloudflared` on the server itself and still pass steps 2–6.
 
 ## How this project hardens it
 
@@ -79,7 +86,7 @@ projects:
 
 The same section works on Compose hosts and Kubernetes nodes. The role [checks every site](tasks/sites.yml#L42 "§doc bw.site-checks") before deploying: a host name belongs to one site only, upstream ports are unique, above 1023 and not the WAF's own, settings are real BunkerWeb setting names, and on Compose hosts the upstream is published on loopback only. Every site gets the [global WAF settings](vars/main.yml#L90 "§doc bw.global-settings") plus its own `settings`.
 
-**The settings for every site** are one map, `bunkerweb_settings` ([the setting](../common/defaults/main/waf.yml#L21 "§doc bw.settings")), in BunkerWeb's own names and values, so any setting of [BunkerWeb's reference 🡽](https://docs.bunkerweb.io/latest/features/) can be added as its documentation writes it (`USE_ANTIBOT: "captcha"`, `ALLOWED_METHODS: "GET|POST|HEAD"`); its defaults are commented with why. A site's `settings` use the same names, without the site prefix BunkerWeb's multisite mode needs: the role adds it. The Core Rule Set's paranoia level is the rule set's own directive, as BunkerWeb documents it, `CUSTOM_CONF_MODSEC_CRS_PARANOIA: 'SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=2"'`: [the role reads the level](filter_plugins/waf_paranoia.py#L1 "§doc bw.paranoia") from it as the minimum for every site, or for one site in its `settings`, and writes it back per site with an ID of its own, so that a project can raise its site's level but never lower it. Two kinds of setting are not in either: those the playbook sets itself, which tie each site to its project and the WAF's containers to each other (`SERVER_NAME`, `REVERSE_PROXY_*`, `MULTISITE`, `API_*`, `DATABASE_URI`, …), and secrets, which come from the vault. The role [refuses them](tasks/validate.yml#L100 "§doc bw.settings-checks") in `bunkerweb_settings`, saying where each comes from.
+**The settings for every site** are one map, [`bunkerweb_settings`](../common/defaults/main/waf.yml#L21 "§doc bw.settings"), in BunkerWeb's own names and values, so any setting of [BunkerWeb's reference 🡽](https://docs.bunkerweb.io/latest/features/) can be added as its documentation writes it (`USE_ANTIBOT: "captcha"`, `ALLOWED_METHODS: "GET|POST|HEAD"`); its defaults are commented with why. A site's `settings` use the same names, without the site prefix BunkerWeb's multisite mode needs: the role adds it. The Core Rule Set's paranoia level is the rule set's own directive, as BunkerWeb documents it, `CUSTOM_CONF_MODSEC_CRS_PARANOIA: 'SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=2"'`: [the role reads the level](filter_plugins/waf_paranoia.py#L1 "§doc bw.paranoia") from it as the minimum for every site, or for one site in its `settings`, and writes it back per site with an ID of its own, so that a project can raise its site's level but never lower it. Two kinds of setting are not in either: those the playbook sets itself, which tie each site to its project and the WAF's containers to each other (`SERVER_NAME`, `REVERSE_PROXY_*`, `MULTISITE`, `API_*`, `DATABASE_URI`, …), and secrets, which come from the vault. The role [refuses them](tasks/validate.yml#L100 "§doc bw.settings-checks") in `bunkerweb_settings`, saying where each comes from.
 
 **A false positive** (a real request blocked) is fixed by excluding the one rule that misfires, for one path or one field, never by turning ModSecurity or the Core Rule Set off for the site. `sudo waf-log <project> --blocked` (the projects role, also for the project's project-admins) shows each matched rule with its ID, the path and the field it matched (`ARGS:id`), and each block. A custom ModSecurity configuration then removes the rule: the project's own `bunkerweb.CUSTOM_CONF_MODSEC_<name>` label, or a superuser's entry in the site's `settings` (BunkerWeb applies a `CUSTOM_CONF_MODSEC_<NAME>` after loading the Core Rule Set, for that site only):
 
@@ -100,7 +107,7 @@ In `settings`, each rule needs an `id` of its own (1000000 to 98999999 are free;
 
 ### Data the WAF sends out
 
-BunkerWeb can send two kinds of data to its makers (`api.bunkerweb.io`), each with its own setting in `bunkerweb_settings` ([the setting](../common/defaults/main/waf.yml#L90 "§doc bw.data-out")). What each sends is read from BunkerWeb's own code, version 1.6.15 as pinned here; its documentation says less.
+BunkerWeb can send two kinds of data to its makers (`api.bunkerweb.io`), each with its own setting in [`bunkerweb_settings`](../common/defaults/main/waf.yml#L90 "§doc bw.data-out"). What each sends is read from BunkerWeb's own code, version 1.6.15 as pinned here; its documentation says less.
 
 - **The anonymous report** (`SEND_ANONYMOUS_REPORT`, **on**) is usage statistics, once a day, which guide BunkerWeb's development. It covers BunkerWeb's version and integration, the database type and version, the OS, how many sites and instances there are, which settings differ from the defaults (names and counts, never values), the plugins' names and versions, and the admin UI's users without their names ([the code 🡽](https://github.com/bunkerity/bunkerweb/blob/v1.6.15/src/common/core/misc/jobs/anonymous-report.py#L37)). Nothing about the sites' visitors or content is included. This project encourages it: it costs the host nothing and helps the open-source WAF it relies on.
 - **BunkerNet** (`USE_BUNKERNET`, **off** here; BunkerWeb's own default is on) is a community threat network. Each host reports the attackers it blocks, and every member downloads the combined list of attacking addresses once a day and blocks them too. Each time the WAF blocks a request from a public address, its report carries ([the code 🡽](https://github.com/bunkerity/bunkerweb/blob/v1.6.15/src/common/core/bunkernet/bunkernet.lua#L225)):
@@ -148,7 +155,7 @@ The projects role [runs the WAF as an internal project](../projects/tasks/waf.ym
 
 The role installs BunkerWeb from its official [Helm chart 🡽](https://github.com/bunkerity/bunkerweb-helm) into an existing cluster, from [the first host of the `[kube_control_plane]` group](tasks/k8s_install.yml#L127 "§doc bw.k8s-kubeconfig"). The playbook does not create the cluster.
 
-**No Ingress controller.** The chart's controller reads Secrets in every namespace and cannot run with less, so a compromised controller could read every Secret in the cluster. Sites therefore come from the `projects` entries with a `kubernetes:` section ([the setting](../common/defaults/main/projects.yml#L32 "§doc projects.projects-setting")), the same `waf:` a Compose host serves, each naming the Service it protects ([the sites](tasks/k8s_install.yml#L9 "§doc bw.k8s-sites")).
+**No Ingress controller.** The chart's controller reads Secrets in every namespace and cannot run with less, so a compromised controller could read every Secret in the cluster. Sites therefore come from the `projects` entries with a [`kubernetes:` section](../common/defaults/main/projects.yml#L32 "§doc projects.projects-setting"), the same `waf:` a Compose host serves, each naming the Service it protects ([the sites](tasks/k8s_install.yml#L9 "§doc bw.k8s-sites")).
 
 **How it runs:** a StatefulSet of BunkerWeb pods, at most one per node, each on its node's ports 80/443 ([hostPort](templates/k8s-kustomization.yaml.j2#L11 "§doc bw.k8s-hostports")); point the sites' DNS at those nodes. The scheduler configures each pod by its stable name and keeps the settings in the database (MariaDB or external; SQLite is refused, because the chart gives the scheduler no persistent volume). Redis shares bans and counters between the pods. The admin UI is a ClusterIP Service only, reached with `kubectl port-forward` and an SSH tunnel.
 

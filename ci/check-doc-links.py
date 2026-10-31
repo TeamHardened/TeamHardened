@@ -32,6 +32,14 @@
 #      @import), and is shown by at least one Markdown file. Its <style>
 #      contains docs/diagrams/palette.css unchanged, so every diagram uses
 #      the same colours for the same roles (docs/diagrams/README.md).
+#      Where a Markdown file shows a diagram, the thing right above the
+#      image is the diagram in words: a <details> block whose summary is
+#      the image's alt text (the diagram's title), holding the SVG's <desc>
+#      word for word. A git host shows a screen reader only the alt text,
+#      so this is how such a reader gets the picture, and a desc edited in
+#      one place only would tell the two kinds of reader different things.
+#      The layer strip at the top of a role README (alt text "Layer: …") is
+#      exempt: its alt text says it all.
 #   4. Code links. A README hands implementation details to the comments in
 #      the code and links straight to them. Such a link names its target
 #      twice: a line number for the reader, and a section marker for this
@@ -53,6 +61,7 @@
 #   python3 ci/check-doc-links.py --fix    (also correct code-link line numbers)
 #   Exit 0: all good. Exit 1: problems, one line each: file:line: message.
 # =============================================================================
+import html
 import os
 import re
 import subprocess
@@ -103,6 +112,45 @@ def prose_lines(path):
             if not in_fence:
                 raw = line.rstrip('\n')
                 yield n, raw, INLINE_CODE.sub('', raw)
+
+
+def svg_desc(svg):
+    """The SVG's <desc>, as one line of plain text (None if it has none)."""
+    m = re.search(r'<desc[^>]*>(.*?)</desc>', open(svg, encoding='utf-8').read(), re.S)
+    return ' '.join(html.unescape(m.group(1)).split()) if m else None
+
+
+def diagram_words(md_files):
+    """Problems with the titled block that must precede each diagram."""
+    image = re.compile(r'!\[([^\]]*)\]\(\s*([^)\s]+\.svg)\s*\)')
+    problems = []
+    for md in md_files:
+        with open(md, encoding='utf-8') as f:
+            lines = [re.sub(r'^\s*>?\s?', '', l.rstrip('\n')) for l in f]
+        in_fence = False
+        for i, line in enumerate(lines):
+            if FENCE.match(line):
+                in_fence = not in_fence
+            m = None if in_fence else image.search(line)
+            if not m or m.group(1).startswith('Layer:'):
+                continue
+            svg = os.path.normpath(os.path.join(os.path.dirname(md), m.group(2)))
+            if not os.path.isfile(svg) or svg_desc(svg) is None:
+                continue   # reported by the link and SVG checks
+            before = [l.strip() for l in lines[max(0, i - 40):i]]
+            while before and not before[-1]:
+                before.pop()
+            start = max((k for k, l in enumerate(before) if l == '<details>'), default=None)
+            title = f'<summary>{m.group(1)}</summary>'
+            if not before or before[-1] != '</details>' or start is None or before[start + 1:start + 2] != [title]:
+                problems.append(f'{md}:{i+1}: {m.group(2)} is not preceded by its '
+                                f'<details>{title} block (the diagram in words, titled with the alt text)')
+                continue
+            words = ' '.join(' '.join(before[start + 2:-1]).split())
+            if words != svg_desc(svg):
+                problems.append(f'{md}:{i+1}: the block above {m.group(2)} differs from the <desc> of {svg}; '
+                                'copy the <desc> into it word for word')
+    return problems
 
 
 def slug(text):
@@ -273,6 +321,8 @@ def main():
             problems.append(f'{svg}:1: <style> must contain {palette_file} unchanged')
         if os.path.normpath(svg) not in shown:
             problems.append(f'{svg}:1: not shown by any Markdown file')
+
+    problems += diagram_words(tracked("*.md"))
 
     for p in problems:
         print(p)

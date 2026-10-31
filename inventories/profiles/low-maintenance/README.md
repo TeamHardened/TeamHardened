@@ -8,7 +8,7 @@ Someone who will not read alerts every day and cannot take the server down for p
 
 ## What it protects against
 
-Everything the playbook does by default applies (the [README](../../../README.md#security-measures) lists it), and this profile changes only a few settings ([settings.yml](group_vars/all/settings.yml)):
+Everything the playbook [does by default](../../../README.md#security-measures) applies, and this profile changes only a few [settings](group_vars/all/settings.yml):
 
 | Threat | What this profile does |
 |---|---|

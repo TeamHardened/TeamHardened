@@ -12,6 +12,13 @@ Falco watches every program the server runs, as it runs, and reports behaviour t
 
 ### Watching system calls
 
+<details>
+<summary>What Falco watches and where its reports go</summary>
+
+Programs on the host and in containers make system calls to the same kernel, such as opening a file, starting a program or connecting to an address. An eBPF probe in the kernel copies each call to Falco, whose rules describe what intruders do; it reports warnings and above and never blocks anything. Its default rules are updated weekly by falcoctl. Falco writes each detection to syslog under the program name falco, where chat posts each one; every 15 minutes falco-digest raises the new ones as one alert by email through host-alert. Falco's own start-up and error messages go to the journal. Only lines root sent through syslog as falco count; another account's logger -t falco is ignored.
+
+</details>
+
 ![What Falco watches and where its reports go](diagrams/falco.svg)
 
 Every program, inside a container or not, asks the kernel to do things: open a file, start a program, connect to an address. These requests are **system calls**. Falco loads a small **eBPF** program into the kernel that copies each system call to Falco, with the process, its user and, for a container, which one. Because it watches the kernel and not the programs, an attacker cannot hide from it by replacing a tool on the server; only by stopping Falco itself, which root can do.
@@ -79,7 +86,7 @@ Falco only reports, it never stops anything, so a false alarm costs attention, n
 >
 > The package reports from debug, which floods the logs with routine events. Raise it to `error` for a quieter server, or lower it while you tune.
 >
-> **Configurable:** `falco_alert_min_priority`. **In the code:** [the priority](templates/falco-host.yaml.j2#L14 "§doc falco.priority"), [the settings](defaults/main.yml#L10 "§doc falco.settings").
+> **Configurable:** [`falco_alert_min_priority`](defaults/main.yml#L10 "§doc falco.settings"). **In the code:** [the priority](templates/falco-host.yaml.j2#L14 "§doc falco.priority").
 
 </details>
 

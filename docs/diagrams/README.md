@@ -4,19 +4,33 @@ The diagrams in this project are hand-drawn SVG files. They teach, so they are h
 
 ## Reading a diagram
 
+<details>
+<summary>How to read the diagrams: colours and lines</summary>
+
+Red is untrusted (the internet, visitors, attackers). Blue is a control that checks or blocks. Green is something protected (a service or data). Violet is detection, something that watches. Orange is the alert path, which tells someone. A solid arrow is traffic or the order of steps; a dashed violet arrow means watches.
+
+</details>
+
 ![How to read the diagrams: colours and lines](legend.svg)
 
-Red is untrusted: the internet, visitors, attackers. Blue is a control: something that checks or blocks. Green is protected: a service or data. Violet is detection: something that watches. Orange is the alert path: what tells a person. A solid arrow is traffic or the order of steps; a dashed violet arrow means "watches". Nested grey-blue boxes are layers, the outer one met first.
+Nested grey-blue boxes are layers, the outer one met first.
 
 ## Where a diagram lives
 
 - Next to the README that shows it: `roles/<feature>/diagrams/<name>.svg`. Diagrams of the root README live here, in `docs/diagrams/`.
-- Shown with Markdown image syntax, the diagram's title as alt text, and **always followed by a text explanation**, so the page works without the picture:
+- Shown with Markdown image syntax, the diagram's title as alt text, and **titled by the diagram in words** right above it: a collapsed block whose summary is the title (the alt text) and whose body is the `<desc>`, word for word. Git hosts show only the alt text to a screen reader, never the SVG's own description, so this keeps the page working without the picture. The text after it says only what the picture cannot: why, and what follows from it. It never repeats the picture's labels.
 
   ```markdown
+  <details>
+  <summary>An admin login, step by step</summary>
+
+  An admin login passes six controls in order. …
+
+  </details>
+
   ![An admin login, step by step](diagrams/login.svg)
 
-  A login passes six controls in order: …
+  Each control stops something the others do not: …
   ```
 
 ## Rules

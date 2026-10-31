@@ -16,9 +16,16 @@ A firewall can start from "allow everything, block the bad" or from "block every
 
 ### Three paths through the server
 
+<details>
+<summary>Three paths through the firewall</summary>
+
+Traffic between the internet and the server takes one of three paths, each checked by a different part of the firewall. INPUT, traffic to the server itself: denied unless a rule allows it, with SSH rate-limited; it reaches services on the server such as sshd, the WAF and the published ports of Podman projects. OUTPUT, traffic from the server: allowed, or with egress filtering only to the places listed; it comes from programs on the server such as updates, alerts and backups, and from anything that has been compromised. FORWARD, traffic through the server: routed traffic is denied, and a port published by Docker needs a route rule, because Docker rewrites the address to the container before the firewall sees it. Kubernetes hostPorts are the exception: the cluster's own rules forward them before UFW is consulted.
+
+</details>
+
 ![Three paths through the firewall](diagrams/paths.svg)
 
-Traffic meets the firewall on one of three paths, and each has its own rules. **INPUT** is traffic to the server itself: refused unless allowed, with SSH rate-limited. **OUTPUT** is traffic the server starts: allowed by default, or with egress filtering only to the destinations each enabled feature needs. **FORWARD** is traffic passing through the server: refused, except where a container runtime needs it (see [On your runtime](#on-your-runtime)). Kubernetes is the exception: the cluster's own rules forward its hostPorts before UFW is consulted.
+Each path has its own rules. With egress filtering, OUTPUT allows only the destinations each enabled feature needs; FORWARD opens only where a container runtime needs it (see [On your runtime](#on-your-runtime)).
 
 ### Rate limiting
 
@@ -87,7 +94,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Closing the only way in is the classic lockout, so the role [checks three things first](tasks/main.yml#L274 "§doc firewall.ssh-vpn-only"): a VPN is configured, port knocking is off, and this run's own SSH session arrived on a VPN address. That makes it a two-step change: bring the VPN up and connect through it (`ansible_host` set to the host's VPN address in `hosts.yml`), then close public SSH. If the VPN ever fails, your provider's web console is the way back in: know where it is before you need it.
 >
-> **Configurable:** `firewall_ssh_public_enabled` ([the setting](../common/defaults/main/firewall.yml#L20 "§doc firewall.ssh-public-setting")). `change-ssh-port.yml` then moves only sshd: the VPN interfaces let any port through.
+> **Configurable:** [`firewall_ssh_public_enabled`](../common/defaults/main/firewall.yml#L20 "§doc firewall.ssh-public-setting"). `change-ssh-port.yml` then moves only sshd: the VPN interfaces let any port through.
 
 </details>
 
@@ -98,7 +105,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Docker and other services can bind to `0.0.0.0` and accidentally become internet-accessible if the firewall doesn't have explicit rules. This playbook derives UFW allow rules from the `public_ports` list in `projects[]` — the firewall configuration is the single source of truth for internet exposure, not the application's bind address. A service that binds to a public port not in this list stays unreachable.
 >
-> **Configurable:** `firewall_public_ports_enabled` — turning it off opens nothing new; it only withholds the ports you meant to open. **In the code:** [the task](tasks/main.yml#L399 "§doc firewall.allowed-ports"), [the setting](defaults/main.yml#L32 "§doc firewall.settings").
+> **Configurable:** [`firewall_public_ports_enabled`](defaults/main.yml#L32 "§doc firewall.settings") — turning it off opens nothing new; it only withholds the ports you meant to open. **In the code:** [the task](tasks/main.yml#L399 "§doc firewall.allowed-ports").
 
 </details>
 
@@ -109,7 +116,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Some inter-service ports (replication, cluster communication, admin APIs) should be accessible from sibling servers but not from the open internet. The `peer_ports` field in `projects[]` generates UFW rules that allow a given port from specific source IPs only. A database replication port open to a known peer is a very different risk profile from the same port open to `0.0.0.0`.
 >
-> **Configurable:** `firewall_peer_rules_enabled` — turning it off removes the access granted to peers; nothing becomes more exposed. **In the code:** [the task](tasks/main.yml#L520 "§doc firewall.cross-host"), [the setting](defaults/main.yml#L32 "§doc firewall.settings").
+> **Configurable:** [`firewall_peer_rules_enabled`](defaults/main.yml#L32 "§doc firewall.settings") — turning it off removes the access granted to peers; nothing becomes more exposed. **In the code:** [the task](tasks/main.yml#L520 "§doc firewall.cross-host").
 
 </details>
 
@@ -120,7 +127,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > For services on the host, a port in `firewall_blocked_ports` gets an explicit `DENY` rule (INPUT), so it stays closed even if something later adds an `ALLOW` for it, and `ufw status` shows the intent. Container ports are different: Docker rewrites a published port to the container before filtering, so it crosses `FORWARD`, never `INPUT`, and an INPUT `DENY` cannot touch it. There the list works by omission: add no route rule for a blocked host port, and the docker role's UFW-owned `DOCKER-USER` chain drops every published port without one (see [Container traffic and UFW](../docker/README.md#container-traffic-and-ufw), including the caveat for two host ports that share a container port).
 >
-> **Configurable:** `firewall_blocked_ports_enabled` — turning it off removes the explicit DENY for host services; a blocked container port still gets no route rule. **In the code:** [the task](tasks/main.yml#L564 "§doc firewall.blocked"), [the setting](defaults/main.yml#L32 "§doc firewall.settings").
+> **Configurable:** [`firewall_blocked_ports_enabled`](defaults/main.yml#L32 "§doc firewall.settings") — turning it off removes the explicit DENY for host services; a blocked container port still gets no route rule. **In the code:** [the task](tasks/main.yml#L564 "§doc firewall.blocked").
 
 </details>
 
@@ -149,7 +156,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > UFW logging writes a `[UFW BLOCK]` line to the kernel log for dropped packets (rate-limited to about 3 per minute at `low`). By itself this is just visibility. With the crowdsec role, its `crowdsecurity/iptables` collection reads these lines from `/var/log/kern.log` and bans scanners. Logging is set to "low" (only blocked traffic, not allowed traffic) to avoid filling disks during normal operation.
 >
-> **Configurable:** `firewall_logging_enabled` — turning it off changes nothing that is allowed or blocked, but removes the log lines CrowdSec and incident response read. **In the code:** [the task](tasks/main.yml#L692 "§doc firewall.logging"), [the setting](defaults/main.yml#L32 "§doc firewall.settings").
+> **Configurable:** [`firewall_logging_enabled`](defaults/main.yml#L32 "§doc firewall.settings") — turning it off changes nothing that is allowed or blocked, but removes the log lines CrowdSec and incident response read. **In the code:** [the task](tasks/main.yml#L692 "§doc firewall.logging").
 >
 > [Read more 🡽](https://ubuntu.com/server/docs/security-firewall)
 
@@ -228,11 +235,11 @@ These commands only read; they are safe on a production server.
 
 ### Opening a port
 
-Add it to `firewall_public_ports` ([the setting](../common/defaults/main/firewall.yml#L7 "§doc firewall.allowed-ports-setting")) for a service of the server itself, or to a project's `public_ports` or `peer_ports` in `projects`. A port only peers should reach goes in `peer_ports`, or in [firewall_peer_rules](defaults/main.yml#L10 "§doc firewall.cross-host-setting") for a source outside the inventory. Do not list the SSH port: it has its own rate-limited rule, and an `ALLOW` for it would replace the limit.
+Add it to [`firewall_public_ports`](../common/defaults/main/firewall.yml#L7 "§doc firewall.allowed-ports-setting") for a service of the server itself, or to a project's `public_ports` or `peer_ports` in `projects`. A port only peers should reach goes in `peer_ports`, or in [firewall_peer_rules](defaults/main.yml#L10 "§doc firewall.cross-host-setting") for a source outside the inventory. Do not list the SSH port: it has its own rate-limited rule, and an `ALLOW` for it would replace the limit.
 
 ### Turning on egress filtering
 
-Leave `firewall_egress_enabled` off until you know what the server must reach. Then turn it on, run the playbook, and watch the blocked-connection log (`/var/log/ufw-egress-block.log`, set up by the [logging role](../logging/README.md)) for a while: anything legitimate that shows up there needs an entry in `firewall_egress_allowlist` ([the setting](../common/defaults/main/firewall.yml#L35 "§doc firewall.egress-settings")).
+Leave `firewall_egress_enabled` off until you know what the server must reach. Then turn it on, run the playbook, and watch the blocked-connection log (`/var/log/ufw-egress-block.log`, set up by the [logging role](../logging/README.md)) for a while: anything legitimate that shows up there needs an entry in [`firewall_egress_allowlist`](../common/defaults/main/firewall.yml#L35 "§doc firewall.egress-settings").
 
 ### Rule pruning
 

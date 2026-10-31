@@ -16,15 +16,29 @@ Every installed program and every running service is something an attacker can t
 
 ### Kernel settings
 
+<details>
+<summary>What the kernel settings change</summary>
+
+The kernel settings fall into three groups. Local exploits are made harder to aim: memory addresses are randomized, kernel pointers are hidden, the kernel log is for root only, ptrace and performance counters are restricted, and unprivileged BPF is off. Network tricks are refused: packets with spoofed sources are dropped, ICMP redirects are ignored, source routing is refused, broadcast pings are ignored, and SYN cookies resist SYN floods. Leaks and misuse are blocked: no core dumps, in three layers; nothing runs from /dev/shm; hard and symbolic links are protected; the SysRq key is off; and martian packets are logged.
+
+</details>
+
 ![What the kernel settings change](diagrams/kernel.svg)
 
 The Linux kernel has hundreds of switches (*sysctls*) whose defaults favour compatibility over safety. This role turns about thirty of them towards safety, in three groups. **Local exploits** become harder to aim: an attacker who can already run a program cannot easily learn where the kernel's code and data are in memory, inspect other processes, or load programs into the kernel. **Network tricks** are refused: forged source addresses, redirections from other machines and floods of half-open connections. **Leaks and misuse** are blocked: a crashing program cannot write its memory (possibly holding keys and passwords) to disk. Each can be changed on its own, by the kernel's own name, in `sysctl` (`kernel.sysrq: 176`); every run warns about each one a deployment turns down.
 
 ### Patching
 
+<details>
+<summary>A security update ships: four kinds of software, four updaters</summary>
+
+Software reaches the server in four ways, and each has its own updater. Distribution packages, such as OpenSSH, the kernel and sudo, get security fixes daily from unattended-upgrades, dnf-automatic or zypper patch; you choose when to reboot. Vendor packages, such as Docker, Tailscale and CrowdSec, are updated by vendor-package-update, which touches only the listed packages: daily and emailed under the auto policy, or only when you bump the pin under the pinned policy. Standalone tools, such as kube-bench and Proton Mail Bridge, are checked by the playbook on each run, with their checksum or signature verified: the newest release under auto, or when you bump the pin under pinned. Container images of your projects are updated by the project update timer, hourly by default, with a health check after the update and a rollback on failure. As a safety net, the optional sbom_scan role lists the known vulnerabilities still installed, weekly, whatever their source.
+
+</details>
+
 ![A security update ships: four kinds of software, four updaters](diagrams/updates.svg)
 
-Most successful attacks use vulnerabilities that already have a fix. How quickly a fix arrives depends on where the program came from. **Distribution packages** get the distribution's security fixes every day, automatically. **Vendor packages** (Docker, Tailscale, CrowdSec and others, from the vendors' own repositories) are invisible to the distribution's updater, so this role adds its own. **Standalone tools** downloaded from GitHub are checked on every playbook run. **Container images** are updated by the [projects](../projects/README.md) role's update timer, with a rollback when the new image fails its health check. The optional [sbom_scan](../sbom_scan/README.md) role then lists whatever known vulnerabilities are still installed.
+Most successful attacks use vulnerabilities that already have a fix, and how quickly a fix arrives depends on where the program came from. Packages from a vendor's own repository are invisible to the distribution's updater, so this role adds its own. Container images are the [projects](../projects/README.md) role's to update, and the optional [sbom_scan](../sbom_scan/README.md) role reports whatever known vulnerabilities remain.
 
 ### Choosing auto or pinned
 
@@ -77,7 +91,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Daylight saving time transitions create a 1-hour window where log timestamps repeat (fall-back) or skip (spring-forward). If you are correlating logs from multiple servers during a security incident and they use different timezones, events appear out of order or missing. Keeping all servers in UTC eliminates these gaps and makes cross-host forensic timelines unambiguous.
 >
-> **Configurable:** `base_timezone_enforcement_enabled` — turn it off only where cloud-init or an image already owns the timezone. **In the code:** [the task](tasks/main.yml#L59 "§doc base.timezone"), [the setting](defaults/main.yml#L68 "§doc base.settings").
+> **Configurable:** [`base_timezone_enforcement_enabled`](defaults/main.yml#L68 "§doc base.settings") — turn it off only where cloud-init or an image already owns the timezone. **In the code:** [the task](tasks/main.yml#L59 "§doc base.timezone").
 
 </details>
 
@@ -88,7 +102,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Legacy protocols like telnet, FTP, and rsh were designed before encryption was standard — they send your username, password, and all data in plaintext that anyone on the same network can read with a packet sniffer. There is no situation on a modern server where these should be installed. Removing the packages prevents them from being accidentally started or exploited via a vulnerability in a daemon you didn't know was there.
 >
-> **Configurable:** `base_insecure_packages_enabled` — 🚨 `true` leaves cleartext-password tools installed. **In the code:** [the task](tasks/packages.yml#L24 "§doc base.remove-packages"), [the setting](defaults/main.yml#L68 "§doc base.settings").
+> **Configurable:** [`base_insecure_packages_enabled`](defaults/main.yml#L68 "§doc base.settings") — 🚨 `true` leaves cleartext-password tools installed. **In the code:** [the task](tasks/packages.yml#L24 "§doc base.remove-packages").
 
 </details>
 
@@ -275,7 +289,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Every running service is a potential attack surface — an unpatched vulnerability in a daemon you don't need is just as dangerous as one you do. The `base` role stops and disables services like Bluetooth, CUPS (printing), and avahi (mDNS discovery) that have no place on a headless server. Fewer running processes means fewer things that can be exploited.
 >
-> **Configurable:** `base_unused_services_enabled` — 🚨 `true` leaves those listening daemons running. **In the code:** [the task](tasks/services.yml#L19 "§doc base.services"), [the setting](defaults/main.yml#L68 "§doc base.settings").
+> **Configurable:** [`base_unused_services_enabled`](defaults/main.yml#L68 "§doc base.settings") — 🚨 `true` leaves those listening daemons running. **In the code:** [the task](tasks/services.yml#L19 "§doc base.services").
 
 </details>
 
@@ -286,7 +300,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > While SSH password authentication is disabled, local passwords still matter — for sudo prompts, console access, and service accounts. The `pam_pwquality` module enforces a minimum of 12 characters with mixed case, digits, and symbols; rejects passwords containing the username; checks against a dictionary of common words; and requires 8 different characters from any previous password. This prevents trivially-guessable passwords on accounts that have local shell access.
 >
-> **Configurable:** `pam_password_quality_enabled` — turning it off allows trivially weak local passwords. **In the code:** [the task](tasks/pam.yml#L28 "§doc base.pwquality"), [the setting](defaults/main.yml#L68 "§doc base.settings").
+> **Configurable:** [`pam_password_quality_enabled`](defaults/main.yml#L68 "§doc base.settings") — turning it off allows trivially weak local passwords. **In the code:** [the task](tasks/pam.yml#L28 "§doc base.pwquality").
 >
 > [Read more 🡽](https://github.com/libpwquality/libpwquality)
 
@@ -299,7 +313,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The time between a CVE being published and an attacker having a working exploit is shrinking — sometimes measured in hours. Waiting for a weekly patch window leaves systems exposed. This playbook enables unattended-upgrades (Debian/Ubuntu), dnf-automatic (RHEL), or a zypper-based systemd timer (openSUSE) to apply security advisories daily, with email confirmation of what was patched. Only security packages are updated automatically; major version changes require a manual run.
 >
-> **Configurable:** `unattended_upgrades_enabled` — turning it off leaves known vulnerabilities open until someone patches by hand. **In the code:** [the task](tasks/unattended_upgrades.yml#L2 "§doc base.updates"), [the setting](defaults/main.yml#L97 "§doc base.updates-setting").
+> **Configurable:** [`unattended_upgrades_enabled`](defaults/main.yml#L97 "§doc base.updates-setting") — turning it off leaves known vulnerabilities open until someone patches by hand. **In the code:** [the task](tasks/unattended_upgrades.yml#L2 "§doc base.updates").
 >
 > [Read more 🡽](https://wiki.debian.org/UnattendedUpgrades)
 
@@ -312,7 +326,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Software installed from a vendor's own repository is invisible to unattended-upgrades, dnf-automatic and `zypper patch`, which only apply the distro's own security updates. Left alone, these root-level, mostly network-facing daemons would keep the version they had on provisioning day, so every CVE published afterwards would stay exploitable on this host. Under the default `auto` policy a daily timer upgrades exactly the packages the vendor roles registered in `/etc/vendor-packages.d/` and emails what changed (`old → new`); failures are emailed too. Under `pinned`, every vendor package is installed at a reviewed version and held, so a freshly published malicious or broken release cannot reach your hosts until you bump the pin, and a weekly email lists what you are missing. The Wazuh agent is always pinned because it must never be newer than the Wazuh manager. How to switch policies and bump a pin is under [Running it](#running-it).
 >
-> **Configurable:** `vendor_packages_update_policy` — `auto` (default) or `pinned`; see [Choosing auto or pinned](#choosing-auto-or-pinned). **In the code:** [the task](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates"), [the setting](../common/defaults/main/updates.yml#L6 "§doc base.vendor-setting").
+> **Configurable:** [`vendor_packages_update_policy`](../common/defaults/main/updates.yml#L6 "§doc base.vendor-setting") — `auto` (default) or `pinned`; see [Choosing auto or pinned](#choosing-auto-or-pinned). **In the code:** [the task](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates").
 
 </details>
 
@@ -407,7 +421,7 @@ Every email subject starts with `alert_email_subject_prefix`. *Vendor packages u
 ### Pinning, and raising a pin
 
 1. On a host that runs the packages, print the installed versions: `sudo /usr/local/sbin/vendor-package-update.sh report`.
-2. Paste the output into `vendor_package_versions` and set `vendor_packages_update_policy: pinned` ([the setting](../common/defaults/main/updates.yml#L6 "§doc base.vendor-setting")). Quote every version, so YAML does not read `1.10` as `1.1`.
+2. Paste the output into `vendor_package_versions` and set [`vendor_packages_update_policy: pinned`](../common/defaults/main/updates.yml#L6 "§doc base.vendor-setting"). Quote every version, so YAML does not read `1.10` as `1.1`.
 3. Run the playbook. Each vendor role installs the exact version and holds it.
 
 To raise a pin, change the version and run the playbook (or just that role, `--tags docker`): the hold is released, the new version installed and held again. A pin lower than the installed version stops the run instead of downgrading a security daemon. To go back to `auto`, set the policy and run the playbook; the holds are released.

@@ -12,6 +12,13 @@ Restic backs up the server every night, projects' data included, encrypted befor
 
 ### Encrypted before it leaves
 
+<details>
+<summary>How a backup leaves the host</summary>
+
+What is backed up: the project files, the container volumes (Docker’s, or each Podman project’s), /etc and /var/log, plus backup_sources. restic, on the host, deduplicates and encrypts everything before it leaves, with the password in /etc/restic, root-only and also kept in the vault. The repository (S3, B2, SFTP, MinIO or a local disk) sees only ciphertext. Timers run the backup and the prune (the retention policy) daily and a check weekly. A failed backup, prune or check, or no successful backup for 36 hours, raises an alert through host-alert. The risk to know: the host’s credentials can also delete snapshots, so root on the host can wipe the history. Restore from any machine with the repository address and the password from your vault.
+
+</details>
+
 ![How a backup leaves the host](diagrams/backup.svg)
 
 Restic splits files into chunks, stores each distinct chunk once (so nightly backups of mostly unchanged data are small), and encrypts everything on the server before uploading it. The repository, whether a cloud bucket or someone else's server, only ever holds ciphertext. The one key to it all is the **repository password**: lose it and the backups are gone for good.
@@ -169,7 +176,7 @@ Volumes live in the cluster (for example Longhorn); this role backs up the node'
 
 ### Enabling
 
-1. Choose a repository and set `backup_enabled: true` and `backup_restic_repo` ([the setting](defaults/main.yml#L13 "§doc backup.enable-setting")): `s3:s3.amazonaws.com/bucket`, `b2:bucket:/path`, `sftp:user@host:/path`, `rclone:remote:path` or a local path.
+1. Choose a repository and set `backup_enabled: true` and [`backup_restic_repo`](defaults/main.yml#L13 "§doc backup.enable-setting"): `s3:s3.amazonaws.com/bucket`, `b2:bucket:/path`, `sftp:user@host:/path`, `rclone:remote:path` or a local path.
 2. Add `vault_backup_restic_password` (`openssl rand -base64 30`) to `secrets.yml`, and for S3 or B2 `vault_backup_aws_access_key_id` and `vault_backup_aws_secret_access_key`. For SFTP, put **root's** SSH key in the backup account's `authorized_keys` (restic runs as root).
 3. Run the playbook with `--tags backup`: the repository is created on the first run.
 

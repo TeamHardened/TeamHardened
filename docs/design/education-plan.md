@@ -51,6 +51,13 @@ From general to specific: the root `README.md` (what the playbook does to a serv
 
 The layer map, shown once at the top of the root README and repeated small at the top of each feature README with that feature's layer highlighted:
 
+<details>
+<summary>What this playbook adds to a server: six layers</summary>
+
+Traffic from the internet meets four nested layers on its way in: the network edge (firewall, port knocking, VPN, tunnel, web application firewall), access (named admin accounts, SSH key plus TOTP code, recorded sudo), the host (kernel hardening, automatic updates, fewer running services) and workloads (containers, each project in its own account), with your applications and data at the centre. Beside them, detection (audit log, intrusion detection, integrity and malware scans, runtime monitoring) watches the inner layers and hands what it finds to response and recovery (alerts by email and webhook, logs kept off the host, monitoring, backups).
+
+</details>
+
 ![What this playbook adds to a server: six layers](../diagrams/layer-map.svg)
 
 **Walkthroughs**, each a sequence diagram that stops at every control (what it checks, what it logs, what happens if it fails):
@@ -143,7 +150,7 @@ Each cell is checked against the code when the section is written; this table re
 
 Diagrams are hand-drawn SVG files (E2): the layer map, the walkthroughs and the feature pictures need nesting, annotations under each step and consistent emphasis, which generated diagrams cannot place. The conventions below keep the extra effort reviewable and keep the pictures from drifting. [docs/diagrams/README.md](../diagrams/README.md) is the style guide with the palette, classes and a template.
 
-- **Next to the README that shows it.** `roles/<feature>/diagrams/<name>.svg`; diagrams of the root README in `docs/diagrams/`. Shown with Markdown image syntax and alt text, and always followed by a text explanation, so the page works without the picture.
+- **Next to the README that shows it.** `roles/<feature>/diagrams/<name>.svg`; diagrams of the root README in `docs/diagrams/`. Shown with Markdown image syntax and alt text, and always preceded by the diagram in words (its `<desc>`, collapsed under its title), so the page works without the picture; the text after it says only what the picture cannot.
 - **Self-contained.** No scripts and no external fonts, styles or images (git hosts strip or block them, and they would leak the reader's address); text uses the system font stack.
 - **One palette, light and dark.** Every diagram uses the same classes for the same roles: untrusted (internet, visitor, attacker), control (checks or blocks), protected (a service or data), detection (watches), alert path (tells someone), neutral. Each file carries its colors in an embedded style with a `prefers-color-scheme: dark` variant and draws its own background panel, so it reads on either page theme.
 - **Accessible.** `role="img"`, a `<title>` (what it shows) and a `<desc>` (the diagram in words).

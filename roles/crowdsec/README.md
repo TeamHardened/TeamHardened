@@ -12,9 +12,16 @@ CrowdSec reads the server's logs, recognises attacks in them (password guessing,
 
 ### Detect, decide, enforce
 
+<details>
+<summary>From log lines to firewall bans</summary>
+
+CrowdSec reads three sources: SSH logins from auth.log or secure, the firewall drops UFW logs to kern.log, and, with the WAF, BunkerWeb log lines from its container output, accepted only from the WAF account. The CrowdSec engine parses each line and its scenarios recognise attacks such as password guessing, port scans, web probes and CVE exploit attempts. A detection becomes a ban decision in the local API on 127.0.0.1 port 6070, which can also receive the optional community blocklist from CrowdSec Console. The firewall bouncer pulls the bans every 10 seconds into a set the firewall drops before any UFW rule. An hourly digest raises the new bans as one alert through host-alert, by email and chat. Private addresses are never banned, and the community feed is left out of the digest.
+
+</details>
+
 ![From log lines to firewall bans](diagrams/flow.svg)
 
-CrowdSec is three programs. The **engine** reads log lines, and its **scenarios** recognise attacks in them: 5 failed SSH logins in a few seconds, a burst of requests for files like `/.env`, connections to many closed ports. Each detection becomes a **decision** (ban this address for 4 hours) kept by the **local API**. The **firewall bouncer** pulls the decisions every 10 seconds into a set of addresses that the firewall drops before any other rule. Detection and enforcement are separate, so an address banned for web probes cannot reach SSH either.
+A scenario is specific: 5 failed SSH logins in a few seconds, a burst of requests for files like `/.env`, connections to many closed ports. A detection becomes a **decision** (ban this address for 4 hours), and the firewall enforces it for every port, so an address banned for web probes cannot reach SSH either.
 
 ### Behaviour, not a counter
 
@@ -86,7 +93,7 @@ Enrolled in CrowdSec's Console, a server also receives addresses that other Crow
 >
 > On a Compose host BunkerWeb holds 8080, and web projects often publish 80xx ports. The port is set in `.local` files next to CrowdSec's own configuration, which CrowdSec merges over it and package upgrades leave alone. Loopback only: nothing outside the server can reach it.
 >
-> **Configurable:** `crowdsec_lapi_port`. **In the code:** [the override](tasks/install.yml#L306 "§doc crowdsec.lapi-port"), [the settings](defaults/main.yml#L16 "§doc crowdsec.settings").
+> **Configurable:** [`crowdsec_lapi_port`](defaults/main.yml#L16 "§doc crowdsec.settings"). **In the code:** [the override](tasks/install.yml#L306 "§doc crowdsec.lapi-port").
 
 </details>
 
@@ -206,7 +213,7 @@ If your own address keeps getting banned, whitelist it in `/etc/crowdsec/parsers
 
 1. Register at [app.crowdsec.net 🡽](https://app.crowdsec.net/) and copy an enrollment key (Security Engines → Add).
 2. Add `vault_crowdsec_enroll_key` to `secrets.yml` ([example](../../vault/secrets.yml.example)).
-3. Set `crowdsec_enroll_enabled: true` ([the setting](../common/defaults/main/detection.yml#L20 "§doc crowdsec.enable-setting")) and run the playbook with `--tags crowdsec`.
+3. Set [`crowdsec_enroll_enabled: true`](../common/defaults/main/detection.yml#L20 "§doc crowdsec.enable-setting") and run the playbook with `--tags crowdsec`.
 
 ### Removing CrowdSec
 

@@ -12,6 +12,13 @@ Prepares each Kubernetes node for [Longhorn 🡽](https://longhorn.io/), which k
 
 ### Replicated volumes
 
+<details>
+<summary>Longhorn across the nodes</summary>
+
+On each Kubernetes node this role installs what Longhorn needs from the host: iscsid and the NFS client, with rpcbind switched off because NFSv4 needs none. Longhorn itself is installed afterwards from its Helm chart, at a pinned version, and keeps a replica of each volume on several nodes. The replication between nodes is not encrypted, so keep the nodes on a private network (WireGuard, Tailscale or a VLAN), and encrypt volumes at rest with a LUKS StorageClass.
+
+</details>
+
 ![Longhorn across the nodes](diagrams/longhorn.svg)
 
 A pod's data normally lives on the disk of the node it runs on; if that node dies, so does the data. Longhorn turns each volume into **replicas** on several nodes and serves it to the pod over iSCSI (shared, ReadWriteMany volumes over NFS). The host needs the iSCSI daemon and the NFS client for that, which is all this role installs.
@@ -78,7 +85,7 @@ systemctl is-active iscsid rpcbind.socket
 
 ## Running it
 
-1. Set `k8s_storage_enabled: true` ([the setting](../common/defaults/main/k8s_storage.yml#L5 "§doc k8s_storage.settings")) and run the playbook on all nodes.
+1. Set [`k8s_storage_enabled: true`](../common/defaults/main/k8s_storage.yml#L5 "§doc k8s_storage.settings") and run the playbook on all nodes.
 2. Install Longhorn, at the pinned version the role prints:
 
    ```bash

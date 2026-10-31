@@ -9,9 +9,16 @@ An open-source Ansible playbook that provisions a Linux server for running conta
 
 ## What this playbook does to your server
 
+<details>
+<summary>What this playbook adds to a server: six layers</summary>
+
+Traffic from the internet meets four nested layers on its way in: the network edge (firewall, port knocking, VPN, tunnel, web application firewall), access (named admin accounts, SSH key plus TOTP code, recorded sudo), the host (kernel hardening, automatic updates, fewer running services) and workloads (containers, each project in its own account), with your applications and data at the centre. Beside them, detection (audit log, intrusion detection, integrity and malware scans, runtime monitoring) watches the inner layers and hands what it finds to response and recovery (alerts by email and webhook, logs kept off the host, monitoring, backups).
+
+</details>
+
 ![What this playbook adds to a server: six layers](docs/diagrams/layer-map.svg)
 
-A fresh server runs whatever its installer left on, accepts logins in whatever way it was set up, and keeps no record anyone could trust after a break-in. This playbook wraps it in layers. Anything arriving from the internet meets them from the outside in, and each layer assumes the one before it might fail:
+Most Linux servers run whatever their installer left on, accept logins in whatever way they were set up, and keeps no record anyone could trust after a break-in. This playbook hardens a server wrapping it in layers. Anything arriving from the internet meets them from the outside in, and each layer assumes the one before it might fail:
 
 - **Network edge** — decides what may reach the server at all. A [firewall](roles/firewall/README.md) that denies everything not explicitly allowed, and optionally [port knocking](roles/knockd/README.md), a VPN ([Tailscale](roles/tailscale/README.md) or [WireGuard](roles/wireguard/README.md)), an outbound [Cloudflare tunnel](roles/cloudflared/README.md) and a [web application firewall](roles/bunkerweb/README.md).
 - **Access** — decides who may log in and records what they do. Named [admin accounts](roles/users/README.md) and [SSH](roles/ssh/README.md) with a key *and* a one-time code; every root command is recorded.
@@ -20,13 +27,20 @@ A fresh server runs whatever its installer left on, accepts logins in whatever w
 - **Detection** — watches the inner layers for what got through: the [audit log](roles/auditd/README.md), [intrusion detection](roles/ids/README.md), [integrity and malware scans](roles/security_scanning/README.md), and optionally [Falco](roles/falco/README.md), [CrowdSec](roles/crowdsec/README.md) and a [Wazuh agent](roles/wazuh_agent/README.md).
 - **Response and recovery** — makes sure a person finds out and can recover: alerts by [email](roles/mail_relay/README.md) and [webhook](roles/webhook/README.md), [logs copied off the server](roles/logging/README.md), [monitoring](roles/monitoring_exporter/README.md) and [backups](roles/backup/README.md).
 
-Ansible describes how the server *should* be and changes only what differs, so running the playbook again is safe and puts back anything that drifted. Every setting has a safe default, kept in the roles beside the code that uses it. Your deployment is a directory of its own (`inventories/<name>/`) whose `settings.yml` holds only what you change, so updating the playbook never touches your choices.
+Ansible playbooks describe how the server *should* be and changes only what differs, so running the playbook on an existing server is safe and puts back anything that drifted. Every setting has a safe default, kept in the roles beside the code that uses it. Your deployment is a directory of its own (`inventories/<name>/`) whose `settings.yml` holds only what you change, so updating the playbook never touches your choices.
 
 **Reading the diagrams.** Every diagram in this project uses the same colours:
 
+<details>
+<summary>How to read the diagrams: colours and lines</summary>
+
+Red is untrusted (the internet, visitors, attackers). Blue is a control that checks or blocks. Green is something protected (a service or data). Violet is detection, something that watches. Orange is the alert path, which tells someone. A solid arrow is traffic or the order of steps; a dashed violet arrow means watches.
+
+</details>
+
 ![How to read the diagrams: colours and lines](docs/diagrams/legend.svg)
 
-Red is untrusted (the internet, attackers), blue a control that checks or blocks, green something protected, violet detection, orange the alert path. A solid arrow is traffic or the order of steps; a dashed one means "watches". See the [diagram style guide](docs/diagrams/README.md) to draw one.
+The [diagram style guide](docs/diagrams/README.md) explains how to draw one.
 
 **Where to go next.** Each step builds on the one before:
 
@@ -43,12 +57,12 @@ Expand (▶) sections below to read what each does and why it matters.
 
 | Distribution | Family | MAC | Support EOL |
 |---|---|---|---|
-| Debian 13 "Trixie" | Debian | AppArmor | 2028 (2030 LTS) |
-| Ubuntu Server 26.04 LTS | Debian/Ubuntu | AppArmor | 2031 (2036 Pro) |
-| Rocky Linux 10 / AlmaLinux 10 | RHEL | SELinux | 2035 |
+| Debian 13 "Trixie" | Debian | AppArmor | [2028 (2030 LTS) 🡽](https://wiki.debian.org/LTS) |
+| Ubuntu Server 26.04 LTS | Debian/Ubuntu | AppArmor | [2031 (2036 Pro) 🡽](https://ubuntu.com/about/release-cycle) |
+| Rocky Linux 10 / AlmaLinux 10 | RHEL | SELinux | 2035 ([Rocky 🡽](https://rockylinux.org/download "planned EOL"), [Alma 🡽](https://wiki.almalinux.org/release-notes/)) |
 | openSUSE Leap 16.0 | SUSE | SELinux | 2027 |
 
-Each row is the newest long-term release of its distribution. Support EOL is the end of free security updates; the bracketed date is the paid or community extension (Debian LTS, Ubuntu Pro). Sources: [Debian LTS schedule 🡽](https://wiki.debian.org/LTS), [Ubuntu release cycle 🡽](https://ubuntu.com/about/release-cycle), [Rocky Linux downloads 🡽](https://rockylinux.org/download) (planned EOL), [AlmaLinux release notes 🡽](https://wiki.almalinux.org/release-notes/).
+Each row is the newest long-term release of its distribution. Support EOL is the end of free security updates, linked to the vendor's schedule; the bracketed date is the paid or community extension (Debian LTS, Ubuntu Pro).
 
 The playbook refuses to run on any other release (including older releases of these distributions) and explains how to upgrade or rebuild. To run anyway at your own risk, set `unsupported_distro_enabled: true` in `settings.yml` — every run then prints a warning instead of stopping.
 
@@ -149,11 +163,18 @@ ansible-playbook playbook.yml -i inventories/production --tags <role_name> --ask
 
 ## Architecture
 
-`playbook.yml` runs the roles below top to bottom on every host. The first four are tagged `bootstrap`: they are safe on a fresh server still listening on port 22, and they put admin accounts, key + TOTP SSH and the default-deny firewall in place before anything else runs. Roles marked `*` are off by default (a feature flag in `settings.yml` or `settings.yml`). Most of them still run when off (the remote-access roles, webhook, gui, backup and the monitoring roles), to remove themselves from a host that had them.
+`playbook.yml` runs the roles in this order on every host:
+
+<details>
+<summary>The order playbook.yml runs its roles</summary>
+
+Seven stages run top to bottom on every host. pre_tasks, tagged always: check the distribution and settings, ask for placeholders, derive alert_email. Bootstrap, tagged bootstrap and safe on a fresh server: base, users, ssh, firewall. Remote access: knockd, tailscale, cloudflared, wireguard, all off by default. Audit, logs, containers: auditd, logging, docker or podman as container_runtime chooses, and k8s_storage, off by default. Alerting and detection: mail_relay, webhook (off by default), crowdsec (off by default), ids, falco (off by default), wazuh_agent (off by default), security_scanning. Optional services, all off by default: gui, backup, bunkerweb, monitoring_exporter, monitoring_server, sbom_scan. post_tasks: prune stale firewall rules, check logrotate, print a summary.
+
+</details>
 
 ![The order playbook.yml runs its roles](docs/diagrams/playbook-order.svg)
 
-Seven stages run top to bottom. The `pre_tasks` check the distribution and your settings, ask for any placeholder still unset and derive values such as `alert_email`; they are tagged `always`, so they also run before a single role chosen with `--tags`. Bootstrap secures logins and the firewall. Remote access comes next, so a VPN or knock is in place before services start. Then the audit trail, logging and the container runtime (Docker or Podman, as `container_runtime` chooses), then alerting and detection, which watch what came before, and finally the optional services. The `post_tasks` remove firewall rules no role claimed on this run, check the logrotate configuration and print a summary.
+The order keeps a first run safe. Bootstrap puts admin accounts, key + TOTP SSH and the default-deny firewall in place while the server still listens on port 22; remote access is ready before any service starts; detection runs after what it watches. Because the `pre_tasks` are tagged `always`, they also run before a single role chosen with `--tags`. Most roles that are off still run (the remote-access roles, webhook, gui, backup and the monitoring roles), to remove themselves from a host that had them.
 
 | Directory | Purpose |
 |---|---|
@@ -316,9 +337,14 @@ If you are new to server administration or security, this section introduces the
 >
 > The same layers in the order a connection meets them (`*` = off by default):
 >
-> ![The layers an SSH connection meets](docs/diagrams/ssh-layers.svg)
+> <details>
+> <summary>The layers an SSH connection meets</summary>
 >
-> A banned address is dropped before any other rule. With port knocking on, the port looks closed to an address that has not knocked; one that has gets its own allow rule, ahead of the rate limit. sshd then refuses too many unauthenticated connections and users outside the admin group, and a login needs both the key and the TOTP code within three tries. Each failure is logged, and fail2ban and CrowdSec read that log to ban the next attempt from the same address (the dashed arrow). A session that gets through every layer is still recorded by auditd.
+> A new connection to the SSH port meets five checks in order; failing one stops it there. One, the ban list: an address banned by fail2ban or CrowdSec (off by default) is blocked ahead of UFW’s rules. Two, port knocking (off by default): without the knock the connection is dropped and the port looks closed. Three, the UFW limit rule: too many new connections are dropped; an address that sent a valid knock has its own allow rule and skips it. Four, sshd: MaxStartups and AllowGroups, or it refuses the connection. Five, a valid key and TOTP code within MaxAuthTries 3, or it disconnects and logs the failure. A dashed arrow shows that logged failures feed the next ban. Through every layer, the session opens and auditd records every command with the admin’s audit UID.
+>
+> </details>
+>
+> ![The layers an SSH connection meets](docs/diagrams/ssh-layers.svg)
 >
 > If any one of these layers fails (say, a bug in the TOTP implementation) the remaining seven still stand — redundancy is the point. The same principle runs through the whole system: [audit rule immutability](roles/auditd/README.md#audit-rule-immutability--e-2) preserves logs if an attacker gains root, [remote syslog](roles/logging/README.md#remote-syslog-over-tls) preserves them if the host is wiped, and [core dumps are disabled at three independent layers](roles/base/README.md#core-dumps-disabled-three-layers) because any single layer can be bypassed.
 

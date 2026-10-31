@@ -12,6 +12,13 @@ node_exporter publishes each server's health (disk space, memory, failed service
 
 ### Metrics, pulled
 
+<details>
+<summary>Who can read a host's metrics</summary>
+
+The monitoring server’s Prometheus scrapes each managed host every 30 seconds: with a VPN over plain HTTP to the tunnel address only, without one over HTTPS with a password and a certificate from the controller’s CA. On the host, UFW allows port 9100 from the monitoring server only, and systemd’s IP filter enforces the same even if UFW is changed. node_exporter runs as an unprivileged user with no capabilities on a read-only system and reads /proc, /sys and systemd. A root timer writes S.M.A.R.T. disk health into the textfile directory, which the exporter can read but not write, so it cannot forge a healthy disk. The metrics are read-only, but they map the host, so only the monitoring server may read them.
+
+</details>
+
 ![Who can read a host's metrics](diagrams/exporter.svg)
 
 A server that slowly fills its disk, runs out of memory, or whose backup timer has failed for weeks gives no sign until something breaks. **node_exporter** turns those facts into numbers ("metrics") on a small web page; the monitoring server's Prometheus reads ("scrapes") that page every 30 seconds, keeps the history and raises alerts. The exporter only answers; it never sends anything by itself.
@@ -149,7 +156,7 @@ The exporter runs on the host itself, the same with Podman, Docker or Kubernetes
 ### Enabling
 
 1. Put a host in the `[monitoring_server]` inventory group (it runs the [monitoring_server](../monitoring_server/README.md) role).
-2. Set `monitoring_enabled: true` ([the setting](../common/defaults/main/monitoring.yml#L6 "§doc mon.enable-setting")).
+2. Set [`monitoring_enabled: true`](../common/defaults/main/monitoring.yml#L6 "§doc mon.enable-setting").
 3. Without a VPN, add `vault_monitoring_scrape_password` (16+ characters, `openssl rand -base64 32`) to `secrets.yml`.
 4. Run the full playbook against all hosts: each exporter records its scrape target on the controller for the monitoring server.
 

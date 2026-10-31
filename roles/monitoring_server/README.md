@@ -12,6 +12,13 @@ The monitoring server collects every host's metrics, keeps their history, and em
 
 ### Collect, decide, tell
 
+<details>
+<summary>The monitoring stack and its exits</summary>
+
+On the monitoring server, Prometheus, Alertmanager and Grafana run on an internal network with no route out. Each container runs as its own host account, read-only, with no capabilities and no Docker socket, from an image pinned by digest. Prometheus alone also has a scrape network, through which it reaches node_exporter on each host, over the VPN or over HTTPS with a password and the monitoring CA. Alertmanager hands alerts to the alert bridge, a sandboxed host service that accepts only Alertmanager with its token and raises them through host-alert and syslog, the host’s one alert path to email and chat. Admins reach Grafana and Prometheus on 127.0.0.1 through an SSH tunnel, with passwords.
+
+</details>
+
 ![The monitoring stack and its exits](diagrams/stack.svg)
 
 **Prometheus** scrapes each host's exporter every 30 seconds, stores the numbers, and evaluates **alert rules** ("disk more than 90 % full for 10 minutes"). A firing rule goes to **Alertmanager**, which groups related alerts and repeats them at a sensible pace. **Grafana** draws the history for a person to look at. None of them sends email itself: alerts leave through the same path as every other alert on the server.
@@ -188,7 +195,7 @@ On the monitoring server:
 
 ### Enabling
 
-1. Put the host in `[monitoring_server]` and set `monitoring_enabled: true` ([the setting](../common/defaults/main/monitoring.yml#L6 "§doc mon.enable-setting")).
+1. Put the host in `[monitoring_server]` and set [`monitoring_enabled: true`](../common/defaults/main/monitoring.yml#L6 "§doc mon.enable-setting").
 2. Add `vault_monitoring_grafana_admin_password` (16+ characters) to `secrets.yml`, and without a VPN the exporter's scrape password.
 3. Run the full playbook against all hosts, so every exporter has recorded its target.
 

@@ -12,6 +12,13 @@ Every project runs its containers as its own unprivileged account, on rootless P
 
 ### Why rootless
 
+<details>
+<summary>One daemon as root, or one account per project</summary>
+
+Two ways to run containers. With Docker, one daemon, dockerd, runs as root and serves every project through one socket; whoever can use the socket is effectively root. Projects A and B both run under that daemon, so an escape from project A's containers reaches root: every project and the whole host. With rootless Podman, root only runs projectctl, which switches between accounts and runs no container itself. Each project runs as its own account, ct-a and ct-b, each with its own range of user IDs and a private home. An escape from ct-a's containers lands in the account ct-a: it reaches no other project and not root.
+
+</details>
+
 ![One daemon as root, or one account per project](diagrams/accounts.svg)
 
 A container is a process with a private view of the system. The question is what it can do if it breaks out. With Docker's usual setup, every container is started by one daemon running as root, and anything that can talk to that daemon's socket can start a container with full access to the host: one compromised project, or one person with access to the socket, is root. **Rootless** containers have no such daemon. Each project here runs as an ordinary account (`ct-<project>`), so a container that breaks out lands in that account, which owns its own project and nothing else.
@@ -28,9 +35,16 @@ Inside a rootless container there still is a "root" and other users. A **user na
 
 ### Where images come from
 
+<details>
+<summary>How an image reaches a project</summary>
+
+Pulled images: the pull account ct-pull downloads images from the registries, such as Docker Hub or GHCR, and the registry checks any digest pins in the Compose file. ct-pull runs no containers and may reach only tcp/443. It saves each image as an archive in the shared hand-off area, named by its image ID. Built images: the project's builder account, ct-build-project, builds from the Dockerfile in that project's repository only and saves the archive in that project's own directory. In both cases root loads the archive into the project account ct-project and checks that the loaded image ID equals the ID that was pulled or built, or refuses it. The project account runs that image ID and pulls nothing itself. The image ID is the hash of the image's configuration, which lists every layer's hash, so a swapped archive cannot pass.
+
+</details>
+
 ![How an image reaches a project](diagrams/image-handoff.svg)
 
-A project's account never downloads anything. A separate account, `ct-pull`, pulls images and hands them over; a project with a Dockerfile gets its own builder account. The hand-over is checked: an image's **ID** is a hash that covers its configuration and every layer, so root compares the ID of what was loaded with the ID that was pulled or built, and a swapped or altered image is refused.
+A project's account never downloads anything, so a compromised project cannot fetch a tool or replace its own image. What it is handed is checked by its **ID**, a hash over the image's configuration and every layer.
 
 ### Each project calls out only where it should
 

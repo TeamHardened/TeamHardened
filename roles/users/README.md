@@ -32,6 +32,13 @@ Not everyone who restarts a service needs to control the whole server. A **super
 
 ### Access that follows the configuration
 
+<details>
+<summary>An admin account's lifecycle</summary>
+
+An admin account goes through four states, each reached by editing admin_users and running the playbook. Added: an admin_users entry with a fixed UID between 1001 and 1049. Active: the admin has their own account and SSH key, their groups are set exactly by their role, and their sudo sessions are recorded. Role changed: when the role or project assignment changes, the next run removes every group the role no longer grants, and the account returns to active. Suspended: the shell becomes nologin, the password is locked, the keys are removed and all groups are cleared. Throughout, the UID is kept for good and never reused, so files and audit records keep naming the right person.
+
+</details>
+
 ![An admin account's lifecycle](diagrams/lifecycle.svg)
 
 An account is described in `admin_users`, and the server follows that description on every run. Group memberships are set **exactly**: each admin ends up in the groups their role grants and no others, so demoting a superuser or taking someone off a project removes the old access on the next run instead of leaving it behind. SSH keys work the same way: any key not listed is removed, so a key that leaked or belonged to a departed admin stops working on the next run.
@@ -80,7 +87,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Without exclusive key management, manually-added keys accumulate over time — ex-employees, temporary access grants, forgotten emergency keys. Ansible's `exclusive: true` on `authorized_key` tasks removes any key not present in the playbook before adding the current ones. Running the playbook after an employee leaves revokes their access within seconds, with no risk of missing a server they once touched.
 >
-> **Configurable:** `users_unmanaged_keys_enabled` — 🚨 turning it on lets keys added outside the playbook, including a departed admin's, survive every run. **In the code:** [the task](tasks/main.yml#L339 "§doc users.keys"), [the setting](defaults/main.yml#L10 "§doc users.settings").
+> **Configurable:** [`users_unmanaged_keys_enabled`](defaults/main.yml#L10 "§doc users.settings") — 🚨 turning it on lets keys added outside the playbook, including a departed admin's, survive every run. **In the code:** [the task](tasks/main.yml#L339 "§doc users.keys").
 
 </details>
 
@@ -102,7 +109,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A locked root password (`!` in `/etc/shadow`) means no password — not even a blank one — will authenticate as root via console, PAM, or any other mechanism that checks the password hash. All elevated operations must go through `sudo`, which logs the requesting user's name, the command run, and the timestamp. This creates an attributable audit trail even for root-level operations.
 >
-> **Configurable:** `users_root_password_enabled` — 🚨 turning it on leaves whatever root password the image had as a way in that bypasses sudo's record. **In the code:** [the task](tasks/main.yml#L441 "§doc users.root-lock"), [the setting](defaults/main.yml#L10 "§doc users.settings").
+> **Configurable:** [`users_root_password_enabled`](defaults/main.yml#L10 "§doc users.settings") — 🚨 turning it on leaves whatever root password the image had as a way in that bypasses sudo's record. **In the code:** [the task](tasks/main.yml#L441 "§doc users.root-lock").
 
 </details>
 
@@ -113,7 +120,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > `sudo` logs the command run, but not what it outputs or what was typed interactively. `log_input` and `log_output` in sudoers capture everything — including what a malicious insider typed in a privileged editor or shell. Logs go to `/var/log/sudo-io/<username>/` in a format that `sudoreplay` can replay as a terminal session. Combined with remote syslog forwarding, these logs survive even if the local host is compromised.
 >
-> **Configurable:** `users_sudo_session_logging_enabled` — ⚠️ turning it off keeps the command names but loses the session transcripts `sudoreplay` plays back; sudo access itself never depends on it. **In the code:** [the task](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers"), [the setting](defaults/main.yml#L10 "§doc users.settings").
+> **Configurable:** [`users_sudo_session_logging_enabled`](defaults/main.yml#L10 "§doc users.settings") — ⚠️ turning it off keeps the command names but loses the session transcripts `sudoreplay` plays back; sudo access itself never depends on it. **In the code:** [the task](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers").
 >
 > [Read more 🡽](https://www.sudo.ws/)
 
