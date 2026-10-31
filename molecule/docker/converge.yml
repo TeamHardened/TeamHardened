@@ -19,7 +19,7 @@
 # The logging role runs between them, in playbook order, on a host without
 # syslog-ng: it deploys the egress block alerting (syslog-ng drop-in + digest
 # timer), which used to fail on fresh hosts when the firewall role did it.
-# scanning_enabled stays at its default (true), so the firewall role merges
+# security_scanning_enabled stays at its default (true), so the firewall role merges
 # the package_repos, clamav_updates and rkhunter_updates tcp/443 rules into
 # one — the idempotence step proves that merge is stable.
 # =============================================================================

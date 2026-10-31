@@ -178,7 +178,7 @@ The agent watches the server itself, so it works the same with Podman, Docker or
 
 ### Upgrading
 
-Manager first: upgrade it, then set `wazuh_agent_version` ([advanced.yml](../common/defaults/main/advanced.yml#L932 "§doc wazuh.settings")) to its new version and run with `--tags wazuh_agent`; the role releases the hold, upgrades and holds again. If an agent is already newer than the pin, the play stops rather than downgrade it.
+Manager first: upgrade it, then set `wazuh_agent_version` ([advanced.yml](../common/defaults/main/advanced.yml#L855 "§doc wazuh.settings")) to its new version and run with `--tags wazuh_agent`; the role releases the hold, upgrades and holds again. If an agent is already newer than the pin, the play stops rather than downgrade it.
 
 ### When the manager's certificate or address changes
 
@@ -196,7 +196,7 @@ docker exec wazuh-manager /var/ossec/bin/manage_agents -r <agent-id>   # on the 
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off, the manager, its certificate](../common/defaults/main/features.yml#L633 "§doc wazuh.enable-setting") (`features.yml`); [ports, version, groups, extra directories](../common/defaults/main/advanced.yml#L932 "§doc wazuh.settings") (`advanced.yml`); `vault_wazuh_agent_enrollment_password` (`secrets.yml`).
+- **Settings you change:** [on or off, the manager, its certificate](../common/defaults/main/features.yml#L633 "§doc wazuh.enable-setting") (`features.yml`); [ports, version, groups, extra directories](../common/defaults/main/advanced.yml#L855 "§doc wazuh.settings") (`advanced.yml`); `vault_wazuh_agent_enrollment_password` (`secrets.yml`).
 - **Installation:** [what the role sets up](tasks/main.yml#L2 "§doc wazuh.overview") · [the certificate required](tasks/main.yml#L53 "§doc wazuh.ca-required") · [the key check](tasks/install.yml#L98 "§doc wazuh.key") · [the pin](vars/Debian.yml#L17 "§doc wazuh.fingerprint") · [RHEL](vars/RedHat.yml#L18 "§doc wazuh.fingerprint-rpm") · [the version pin](tasks/install.yml#L207 "§doc wazuh.version")
 - **Configuration:** [the manager's certificate](tasks/configure.yml#L13 "§doc wazuh.manager-cert") · [the password](tasks/configure.yml#L72 "§doc wazuh.password") · `templates/ossec.conf.j2`: [enrollment](templates/ossec.conf.j2#L7 "§doc wazuh.enrollment") · [file integrity](templates/ossec.conf.j2#L54 "§doc wazuh.fim") · [Kubernetes nodes](templates/ossec.conf.j2#L77 "§doc wazuh.fim-k8s") · [active response](templates/ossec.conf.j2#L125 "§doc wazuh.active-response") · [inventory](templates/ossec.conf.j2#L139 "§doc wazuh.inventory") · [log sources](templates/ossec.conf.j2#L158 "§doc wazuh.logs")
 - **Firewall:** [the egress rules](../firewall/tasks/egress.yml#L371 "§doc firewall.egress-wazuh")

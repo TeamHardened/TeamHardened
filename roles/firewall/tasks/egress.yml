@@ -16,8 +16,8 @@
 #   syslog_remote     — syslog_remote_host is non-empty
 #   wazuh_agent       — wazuh_agent_enabled: true (tcp/1514+1515 to the manager)
 #   webhook         — webhook_enabled: true
-#   clamav_updates  — clamav_enabled + scanning_enabled: true
-#   rkhunter_updates — rkhunter_enabled + scanning_enabled: true
+#   clamav_updates  — clamav_enabled + security_scanning_enabled: true
+#   rkhunter_updates — rkhunter_enabled + security_scanning_enabled: true
 #   suricata_rules  — ids_enabled + suricata_enabled: true
 #   wireguard       — wireguard_enabled: true
 #   tailscale       — tailscale_enabled: true
@@ -448,7 +448,7 @@
            'dest': 'any', 'comment': 'ClamAV freshclam signature updates', 'tag': 'clamav_updates'}] }}
   when:
     - clamav_enabled | bool
-    - scanning_enabled | bool
+    - security_scanning_enabled | bool
     - (firewall_egress_allow | selectattr('process', 'equalto', 'clamav_updates') | list | length) == 0
 
 # rkhunter --update fetches its hash database from rkhunter.sourceforge.net
@@ -461,7 +461,7 @@
            'dest': 'any', 'comment': 'rkhunter database updates', 'tag': 'rkhunter_updates'}] }}
   when:
     - rkhunter_enabled | bool
-    - scanning_enabled | bool
+    - security_scanning_enabled | bool
     - (firewall_egress_allow | selectattr('process', 'equalto', 'rkhunter_updates') | list | length) == 0
 
 # suricata-update downloads the Emerging Threats Open rule set daily from

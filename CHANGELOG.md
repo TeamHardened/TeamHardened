@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-31
 
+- **Each security scan has one schedule**, in systemd's calendar format, replacing 17 hour/minute/day fields: `aide_schedule`, `logwatch_schedule`, `rootkit_scan_schedule`, `malware_scan_schedule`, `lynis_scan_schedule`, `kube_bench_scan_schedule` (same times as before). `scanning_enabled` → `security_scanning_enabled`. The role's settings are in `roles/security_scanning/defaults/main.yml`; the switches other roles read (the role, AIDE, rkhunter, ClamAV) in `roles/common/defaults/main/scanning.yml`.
 - **The kernel's settings are one map in the kernel's own names**, `sysctl` (`kernel.sysrq: 176`), merged over `sysctl_defaults` (`roles/base/defaults/main.yml`); each change from the playbook's value warns on every run, a key the playbook does not set is added, and the Kubernetes keys `container_mode` sets are refused. `sysctl_hardening` → `sysctl_hardening_enabled` (the whole file, as before). With the defaults the file is unchanged.
 - **Base's other settings follow the naming rules**, in `roles/base/defaults/main.yml`, and the shared ones in `roles/common/defaults/main/` (`alerting.yml`, `updates.yml` with every version pin, `host.yml`). Renamed:
   - `base_remove_insecure_packages: true` → `base_insecure_packages_enabled: false`, and `base_disable_unused_services: true` → `base_unused_services_enabled: false` (inverted: true is the escape hatch);

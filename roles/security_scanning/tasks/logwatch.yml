@@ -53,11 +53,10 @@
 - name: Schedule the daily logwatch digest
   ansible.builtin.include_tasks: timer.yml
   vars:
-    scan_time: "{{ '%02d:%02d:00' | format(logwatch_hour | int, logwatch_minute | int) }}"
     scan:
       name: logwatch
       description: "Daily Logwatch digest"
       command: "/usr/sbin/logwatch --output mail"
       log: /var/log/logwatch.log
-      on_calendar: "*-*-* {{ scan_time }}"
+      on_calendar: "{{ logwatch_schedule }}"
       enabled: true

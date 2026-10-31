@@ -93,7 +93,7 @@ RULES = [
         "message": "cloudflared_enabled: true but bunkerweb_enabled: false",
         "remediation": (
             "Traffic tunnelled through Cloudflare arrives at containers with no WAF "
-            "inspection. Either enable bunkerweb_enabled: true in features.yml, or "
+            "inspection. Either enable bunkerweb_enabled: true in settings.yml, or "
             "add your own application-layer security before enabling cloudflared."
         ),
     },
@@ -114,7 +114,7 @@ RULES = [
         "message": "bunkerweb_enabled: true but no projects entry has a waf: section",
         "remediation": (
             "BunkerWeb is enabled but has no hostnames to proxy. Give at least one "
-            "projects entry a waf: section with its server_names (features.yml)."
+            "projects entry a waf: section with its server_names (settings.yml)."
         ),
     },
     # -------------------------------------------------------------------------
@@ -132,13 +132,13 @@ RULES = [
         "message": "admin_users is empty — no administrators configured",
         "remediation": (
             "After provisioning, nobody will be able to SSH in. Add at least one "
-            "entry to admin_users in quickstart.yml with a valid ssh_public_key."
+            "entry to admin_users in settings.yml with a valid ssh_public_key."
         ),
     },
     # -------------------------------------------------------------------------
     # USR002 — placeholder SSH key in admin_users
     #
-    # The default quickstart.yml ships with a placeholder key containing 'AAAA...'
+    # The defaults (roles/common) ship with a placeholder key containing 'AAAA...'
     # as a visible reminder to replace it. If not replaced, the users role will
     # deploy the placeholder as an authorized_keys entry — it looks valid but
     # will never authenticate any real SSH client, causing effective lockout.
@@ -157,7 +157,7 @@ RULES = [
         ),
         "message": "admin_users contains a placeholder SSH public key",
         "remediation": (
-            "Replace the placeholder ssh_public_key value in quickstart.yml with "
+            "Replace the placeholder ssh_public_key value in settings.yml with "
             "your real SSH public key (from ~/.ssh/id_ed25519.pub or similar)."
         ),
     },
@@ -215,7 +215,7 @@ RULES = [
         "remediation": (
             "Port 22 is the default SSH port and receives constant automated "
             "credential-stuffing probes. Consider changing to an unprivileged port "
-            "(1024-65535) in quickstart.yml. Fine for a first run, not for production."
+            "(1024-65535) in settings.yml. Fine for a first run, not for production."
         ),
     },
     # -------------------------------------------------------------------------
@@ -233,13 +233,13 @@ RULES = [
         "message": "ids_enabled: false — intrusion detection is off",
         "remediation": (
             "fail2ban, Suricata and Samhain are disabled. Recommended for "
-            "production servers. Enable ids_enabled: true in features.yml."
+            "production servers. Enable ids_enabled: true in settings.yml."
         ),
     },
     # -------------------------------------------------------------------------
     # SEC002 — security scanning disabled
     #
-    # scanning_enabled: false skips AIDE (file integrity), Lynis (CIS audit),
+    # security_scanning_enabled: false skips AIDE (file integrity), Lynis (CIS audit),
     # rkhunter (rootkit scanner), chkrootkit, ClamAV (malware), and Logwatch
     # (log digest). Disabling all of these removes the ability to detect
     # post-compromise indicators such as modified system binaries or new SUID
@@ -248,11 +248,11 @@ RULES = [
     {
         "id": "SEC002",
         "severity": "WARNING",
-        "check": lambda v: not v.get("scanning_enabled", True),
-        "message": "scanning_enabled: false — AIDE, Lynis, rkhunter, ClamAV are off",
+        "check": lambda v: not v.get("security_scanning_enabled", True),
+        "message": "security_scanning_enabled: false — AIDE, Lynis, rkhunter, ClamAV are off",
         "remediation": (
             "Security scanning tools are disabled. Recommended for production. "
-            "Enable scanning_enabled: true in features.yml."
+            "Enable security_scanning_enabled: true in settings.yml."
         ),
     },
     # -------------------------------------------------------------------------
@@ -270,7 +270,7 @@ RULES = [
         "message": "webhook_enabled: true but webhook_targets is empty",
         "remediation": (
             "Webhooks are enabled but no destinations are configured. Add at least "
-            "one entry to webhook_targets in features.yml, or set webhook_enabled: false."
+            "one entry to webhook_targets in settings.yml, or set webhook_enabled: false."
         ),
     },
     # -------------------------------------------------------------------------
@@ -299,7 +299,7 @@ RULES = [
             "When cloudflared is the only entry point and port 80 is not publicly "
             "reachable, Let's Encrypt HTTP-01 challenges will fail. Options:\n"
             "  1. Keep ports 80/443 publicly open (BunkerWeb firewall task does this by default)\n"
-            "  2. Set AUTO_LETS_ENCRYPT: \"no\" in bunkerweb_settings (advanced.yml) and manage\n"
+            "  2. Set AUTO_LETS_ENCRYPT: \"no\" in bunkerweb_settings (settings.yml) and manage\n"
             "     TLS at the Cloudflare edge instead (set SSL/TLS mode to Full in\n"
             "     the Cloudflare dashboard)."
         ),

@@ -1,6 +1,7 @@
 ---
-# The common role holds every setting's default and does nothing else (no
-# tasks). Every other role depends on it, so its defaults are always loaded,
-# with the lowest precedence Ansible has: a deployment's own settings
+# The common role holds the defaults of the settings several roles share
+# (or the playbook's pre_tasks read), and does nothing else (no tasks).
+# Every other role depends on it, so these defaults are always loaded, with
+# the lowest precedence Ansible has: a deployment's own settings
 # (inventories/<name>/group_vars/, host_vars/) override any of them.
 dependencies: []

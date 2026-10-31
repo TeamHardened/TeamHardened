@@ -87,7 +87,7 @@
   hosts: wazuh_agents
   become: true
   gather_facts: true
-  # Every setting's default (roles/common: no tasks).
+  # The shared settings' defaults (roles/common: no tasks).
   roles:
     - common
   vars:

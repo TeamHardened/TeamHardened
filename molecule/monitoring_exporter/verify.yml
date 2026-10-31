@@ -11,7 +11,7 @@
 - name: Verify — node_exporter in TLS mode
   hosts: all
   become: true
-  # Every setting's default (roles/common: no tasks).
+  # The shared settings' defaults (roles/common: no tasks).
   roles:
     - common
   vars:

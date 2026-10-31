@@ -70,7 +70,7 @@
     _aide_db_path: "{{ '/var/lib/aide/aide.db.gz' if ansible_facts.os_family == 'RedHat' else '/var/lib/aide/aide.db' }}"
   when:
     - aide_enabled | bool
-    - scanning_enabled | bool
+    - security_scanning_enabled | bool
 
 - name: Re-initialise AIDE baseline (may take several minutes)
   ansible.builtin.command: "{{ _aide_init_cmd }}"
@@ -78,7 +78,7 @@
     _aide_init_cmd: "{{ 'aideinit --yes' if ansible_facts.os_family == 'Debian' else 'aide --init' }}"
   when:
     - aide_enabled | bool
-    - scanning_enabled | bool
+    - security_scanning_enabled | bool
     - _gui_remove_aide_db.stat.exists
   changed_when: true
   async: 1800
@@ -93,7 +93,7 @@
     _aide_db_new_path: "{{ '/var/lib/aide/aide.db.new.gz' if ansible_facts.os_family == 'RedHat' else '/var/lib/aide/aide.db.new' }}"
   when:
     - aide_enabled | bool
-    - scanning_enabled | bool
+    - security_scanning_enabled | bool
     - _gui_remove_aide_db.stat.exists
     - ansible_facts.os_family != 'Debian'
   changed_when: true

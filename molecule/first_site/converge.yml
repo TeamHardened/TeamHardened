@@ -14,7 +14,7 @@
 - name: Converge — the alert helper (base role)
   hosts: all
   become: true
-  # Every setting's default (roles/common: no tasks).
+  # The shared settings' defaults (roles/common: no tasks).
   roles:
     - common
   tasks:

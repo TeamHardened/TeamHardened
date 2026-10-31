@@ -21,7 +21,7 @@
       alert_email_ops: ""
       alert_email_subject_prefix: "[MOLECULE]"
       container_mode: none
-      scanning_enabled: true
+      security_scanning_enabled: true
       clamav_enabled: false
       maldet_enabled: false
       kube_bench_enabled: false

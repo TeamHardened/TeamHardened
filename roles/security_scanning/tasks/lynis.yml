@@ -41,11 +41,10 @@
 - name: Schedule the monthly lynis audit
   ansible.builtin.include_tasks: timer.yml
   vars:
-    scan_time: "{{ '%02d:%02d:00' | format(lynis_scan_hour | int, lynis_scan_minute | int) }}"
     scan:
       name: lynis
       description: "Monthly Lynis audit"
       command: "lynis audit system --cronjob --logfile /var/log/lynis.log"
       log: /var/log/lynis-cron.log
-      on_calendar: "*-*-{{ '%02d' | format(lynis_scan_dom | int) }} {{ scan_time }}"
+      on_calendar: "{{ lynis_scan_schedule }}"
       enabled: true

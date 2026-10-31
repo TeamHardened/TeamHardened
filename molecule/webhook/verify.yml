@@ -543,7 +543,7 @@
 - name: Verify — alert_email_source switches the mailer off and on
   hosts: all
   become: true
-  # Every setting's default (roles/common: no tasks).
+  # The shared settings' defaults (roles/common: no tasks).
   roles:
     - common
   tasks:
@@ -610,7 +610,7 @@
 - name: Verify — an unknown alert_level stops the webhook role
   hosts: all
   become: true
-  # Every setting's default (roles/common: no tasks).
+  # The shared settings' defaults (roles/common: no tasks).
   roles:
     - common
   tasks:
@@ -652,7 +652,7 @@
 - name: Verify — webhook_enabled false stops the posts
   hosts: all
   become: true
-  # Every setting's default (roles/common: no tasks).
+  # The shared settings' defaults (roles/common: no tasks).
   roles:
     - common
   vars:

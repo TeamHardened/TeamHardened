@@ -31,8 +31,8 @@
 - name: Change SSH port
   hosts: all
   become: true
-  # Every setting's default (roles/common); the deployment's own settings
-  # and secrets come with its inventory.
+  # The shared settings' defaults (roles/common: ssh_port among them); the
+  # deployment's own settings and secrets come with its inventory.
   roles:
     - common
 

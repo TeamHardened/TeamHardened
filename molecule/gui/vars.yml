@@ -44,7 +44,7 @@ gui_rdp_channel_audio: false
 # path anyway); security_scanning (AIDE) neither.
 ids_enabled: false
 aide_enabled: false
-scanning_enabled: false
+security_scanning_enabled: false
 
 # Test-only gateway credentials. On a real host these come from vault.
 vault_gui_rdp_username: molecule-gw

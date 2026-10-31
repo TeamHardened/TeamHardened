@@ -16,7 +16,7 @@
 # take any remediation action — it only reports.
 #
 # WHEN IT RUNS
-#   Monthly, from a systemd timer (kube_bench_scan_minute/hour/dom in advanced.yml).
+#   Monthly, from a systemd timer (kube_bench_scan_schedule).
 #   On findings, raises an alert with host-alert (tag security-scan) so the
 #   webhook role's existing f_webhook_scan filter forwards the alert.
 #
@@ -265,13 +265,12 @@
 - name: Schedule the monthly kube-bench cis scan
   ansible.builtin.include_tasks: timer.yml
   vars:
-    scan_time: "{{ '%02d:%02d:00' | format(kube_bench_scan_hour | int, kube_bench_scan_minute | int) }}"
     scan:
       name: kube-bench
       description: "Monthly kube-bench CIS scan"
       command: "/usr/local/sbin/kube-bench-scan.sh"
       log: /var/log/kube-bench.log
-      on_calendar: "*-*-{{ '%02d' | format(kube_bench_scan_dom | int) }} {{ scan_time }}"
+      on_calendar: "{{ kube_bench_scan_schedule }}"
       enabled: true
 
 - name: Configure logrotate for kube-bench logs

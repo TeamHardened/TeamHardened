@@ -1,0 +1,12 @@
+---
+# Security scanning settings other roles read too (the firewall opens the
+# signature downloads, the gui role's checks). The scans' own settings and
+# schedules are in roles/security_scanning/defaults/main.yml .
+
+# Set false to skip the security_scanning role entirely. Disable individual
+# tools rather than this flag when only one tool is problematic.
+security_scanning_enabled: true
+
+aide_enabled: true # Cryptographic file integrity baseline
+rkhunter_enabled: true # Rootkit and backdoor scanner
+clamav_enabled: true # Malware scanner (broad coverage)

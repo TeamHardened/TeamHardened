@@ -82,13 +82,12 @@
 - name: Schedule the daily aide integrity check
   ansible.builtin.include_tasks: timer.yml
   vars:
-    scan_time: "{{ '%02d:%02d:00' | format(aide_check_hour | int, aide_check_minute | int) }}"
     scan:
       name: aide
       description: "Daily AIDE integrity check"
       command: "/usr/local/sbin/aide-check.sh"
       log: /var/log/aide/aide-check.log
-      on_calendar: "*-*-* {{ scan_time }}"
+      on_calendar: "{{ aide_schedule }}"
       enabled: true
 
 - name: Create AIDE log directory

@@ -1561,7 +1561,7 @@
     # -------------------------------------------------------------------------
     - role: security_scanning
       tags: [scanning]
-      when: scanning_enabled | bool
+      when: security_scanning_enabled | bool
 
     # -------------------------------------------------------------------------
     # 20. Desktop GUI — optional XFCE desktop environment for graphical

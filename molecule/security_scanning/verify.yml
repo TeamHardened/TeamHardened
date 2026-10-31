@@ -14,9 +14,12 @@
 - name: Verify — security_scanning
   hosts: all
   become: true
-  # Every setting's default (roles/common: no tasks).
+  # The shared settings' defaults (roles/common: no tasks), and this role's
+  # own (its scan schedules), which the assertions below compare against.
   roles:
     - common
+  vars_files:
+    - ../../roles/security_scanning/defaults/main.yml
   tasks:
     # -------------------------------------------------------------------------
     # 1. Timers
@@ -34,9 +37,11 @@
     - name: Assert each enabled scan has its timer, at its configured time
       ansible.builtin.assert:
         that:
-          - "timers.stdout is search('(?m)^aide enabled OnCalendar=\\\\*-\\\\*-\\\\* ' ~ ('%02d:%02d:00' | format(aide_check_hour | int, aide_check_minute | int)))"
-          - "timers.stdout is search('(?m)^rootkit enabled OnCalendar=Sun \\\\*-\\\\*-\\\\* ' ~ ('%02d:%02d:00' | format(rootkit_scan_hour | int, rootkit_scan_minute | int)))"
-          - "timers.stdout is search('(?m)^lynis enabled OnCalendar=\\\\*-\\\\*-' ~ ('%02d' | format(lynis_scan_dom | int)))"
+          # systemd prints each scan's *_schedule normalised, which for these
+          # defaults is how they are written.
+          - "timers.stdout is search('(?m)^aide enabled OnCalendar=' ~ (aide_schedule | regex_escape) ~ ' *$')"
+          - "timers.stdout is search('(?m)^rootkit enabled OnCalendar=' ~ (rootkit_scan_schedule | regex_escape) ~ ' *$')"
+          - "timers.stdout is search('(?m)^lynis enabled OnCalendar=' ~ (lynis_scan_schedule | regex_escape) ~ ' *$')"
           - "timers.stdout is search('(?m)^logwatch enabled ')"
           - "timers.stdout is search('(?m)^malware (not-found|none)')"
           - "timers.stdout is search('(?m)^kube-bench (not-found|none)')"

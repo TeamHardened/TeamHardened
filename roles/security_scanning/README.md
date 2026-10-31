@@ -54,7 +54,7 @@ Every scan runs from a **systemd timer**, not cron: no role installs a cron daem
 >
 > An intruder with root usually replaces programs (`ls`, `ps`, `sshd`) or changes settings so they can return. AIDE reports any change of content, permissions or size, and the report names the files. The baseline is built once, and refreshed automatically after the updaters (unattended-upgrades, dnf-automatic, openSUSE's patch timer, vendor updates) only when the set of installed packages changed; what the refresh accepted is logged in `/var/log/aide/aide-update.log`. Anything else that changed on disk since the last daily check is accepted at the same time, which is why the check runs daily. On Debian and Ubuntu the package's own nightly job is turned off: it runs as a user that cannot read the baseline and mails outside the alert path.
 >
-> **Configurable:** `aide_enabled`, `aide_check_hour`, `aide_check_minute`. **In the code:** [AIDE](tasks/aide.yml#L2 "§doc scan.aide"), [one check, not two](tasks/aide.yml#L20 "§doc scan.aide-one-check"), [the baseline](tasks/aide.yml#L56 "§doc scan.aide-baseline"), [the check](templates/aide-check.sh.j2#L3 "§doc scan.aide-check"), [the refresh](templates/aide-post-update.sh.j2#L3 "§doc scan.aide-update").
+> **Configurable:** `aide_enabled`, `aide_schedule`. **In the code:** [AIDE](tasks/aide.yml#L2 "§doc scan.aide"), [one check, not two](tasks/aide.yml#L20 "§doc scan.aide-one-check"), [the baseline](tasks/aide.yml#L56 "§doc scan.aide-baseline"), [the check](templates/aide-check.sh.j2#L3 "§doc scan.aide-check"), [the refresh](templates/aide-post-update.sh.j2#L3 "§doc scan.aide-update").
 
 </details>
 
@@ -65,7 +65,7 @@ Every scan runs from a **systemd timer**, not cron: no role installs a cron daem
 >
 > Both look for known rootkits and for the behaviour of unknown ones: SUID programs in odd places, processes `ps` does not show, strange strings in the kernel's module list. rkhunter also compares system programs with its own baseline of their properties, kept the same way as AIDE's: built once, refreshed only after package updates that changed packages. After a deliberate manual change to a system program, run `sudo rkhunter --propupd`.
 >
-> **Configurable:** `rkhunter_enabled`, `chkrootkit_enabled`, `rootkit_scan_dow`, `rootkit_scan_hour`, `rootkit_scan_minute`. **In the code:** [rkhunter](tasks/rkhunter.yml#L2 "§doc scan.rkhunter"), [its baseline](tasks/rkhunter.yml#L67 "§doc scan.rkhunter-baseline"), [its refresh](templates/rkhunter-post-update.sh.j2#L3 "§doc scan.rkhunter-update"), [chkrootkit](tasks/chkrootkit.yml#L2 "§doc scan.chkrootkit"), [the weekly scan](templates/security-scan.sh.j2#L3 "§doc scan.weekly").
+> **Configurable:** `rkhunter_enabled`, `chkrootkit_enabled`, `rootkit_scan_schedule`. **In the code:** [rkhunter](tasks/rkhunter.yml#L2 "§doc scan.rkhunter"), [its baseline](tasks/rkhunter.yml#L67 "§doc scan.rkhunter-baseline"), [its refresh](templates/rkhunter-post-update.sh.j2#L3 "§doc scan.rkhunter-update"), [chkrootkit](tasks/chkrootkit.yml#L2 "§doc scan.chkrootkit"), [the weekly scan](templates/security-scan.sh.j2#L3 "§doc scan.weekly").
 
 </details>
 
@@ -76,7 +76,7 @@ Every scan runs from a **systemd timer**, not cron: no role installs a cron daem
 >
 > ClamAV recognises Linux malware, web shells and malicious scripts, in the places attackers usually drop their tools; `freshclam` keeps the signatures current. maldet adds PHP web-shell detection for servers that host PHP or user uploads, and is **off by default** because its vendor publishes only an unsigned installer; see [Turning on maldet](#turning-on-maldet).
 >
-> **Configurable:** `clamav_enabled`, `maldet_enabled`, `malware_scan_dow`, `malware_scan_hour`, `malware_scan_minute`. **In the code:** [ClamAV](tasks/clamav.yml#L2 "§doc scan.clamav"), [maldet](tasks/maldet.yml#L2 "§doc scan.maldet"), [its checksum](tasks/maldet.yml#L68 "§doc scan.maldet-checksum"), [the weekly scan](templates/security-scan.sh.j2#L3 "§doc scan.weekly").
+> **Configurable:** `clamav_enabled`, `maldet_enabled`, `malware_scan_schedule`. **In the code:** [ClamAV](tasks/clamav.yml#L2 "§doc scan.clamav"), [maldet](tasks/maldet.yml#L2 "§doc scan.maldet"), [its checksum](tasks/maldet.yml#L68 "§doc scan.maldet-checksum"), [the weekly scan](templates/security-scan.sh.j2#L3 "§doc scan.weekly").
 
 </details>
 
@@ -87,7 +87,7 @@ Every scan runs from a **systemd timer**, not cron: no role installs a cron daem
 >
 > Lynis checks kernel settings, permissions, services, packages and authentication, and writes a score and its findings to `/var/log/lynis-report.dat`. It sends no alert: the report is a planning tool, for catching drift such as an update that re-enabled a service, before an attacker does.
 >
-> **Configurable:** `lynis_enabled`, `lynis_scan_dom`, `lynis_scan_hour`, `lynis_scan_minute`. **In the code:** [Lynis](tasks/lynis.yml#L2 "§doc scan.lynis").
+> **Configurable:** `lynis_enabled`, `lynis_scan_schedule`. **In the code:** [Lynis](tasks/lynis.yml#L2 "§doc scan.lynis").
 
 </details>
 
@@ -178,7 +178,7 @@ Set `kube_bench_version`, `kube_bench_sha256_amd64` and `kube_bench_sha256_arm64
 
 ## Where it lives in the code
 
-- **Settings you change:** [the switches](../common/defaults/main/advanced.yml#L195 "§doc scan.settings") and [the schedule](../common/defaults/main/advanced.yml#L236 "§doc scan.schedule") (`advanced.yml`).
+- **Settings you change:** [the switches](defaults/main.yml#L9 "§doc scan.settings") and [the schedule](defaults/main.yml#L45 "§doc scan.schedule") (`defaults/main.yml`).
 - **Scheduling:** [the timers](tasks/timer.yml#L2 "§doc scan.timers").
 - **Integrity:** [AIDE](tasks/aide.yml#L2 "§doc scan.aide") · [one check](tasks/aide.yml#L20 "§doc scan.aide-one-check") · [baseline](tasks/aide.yml#L56 "§doc scan.aide-baseline") · [daily check](templates/aide-check.sh.j2#L3 "§doc scan.aide-check") · [refresh](templates/aide-post-update.sh.j2#L3 "§doc scan.aide-update") · [only when packages changed](tasks/scripts.yml#L23 "§doc scan.package-set")
 - **Rootkits and malware:** [rkhunter](tasks/rkhunter.yml#L2 "§doc scan.rkhunter") · [its baseline](tasks/rkhunter.yml#L67 "§doc scan.rkhunter-baseline") · [its refresh](templates/rkhunter-post-update.sh.j2#L3 "§doc scan.rkhunter-update") · [chkrootkit](tasks/chkrootkit.yml#L2 "§doc scan.chkrootkit") · [ClamAV](tasks/clamav.yml#L2 "§doc scan.clamav") · [maldet](tasks/maldet.yml#L2 "§doc scan.maldet"), [its checksum](tasks/maldet.yml#L68 "§doc scan.maldet-checksum") · [the weekly scan](templates/security-scan.sh.j2#L3 "§doc scan.weekly")

@@ -6,7 +6,7 @@
 # specific tools without disabling the entire role. All enabled by default
 # except maldet (opt-in: unsigned installer run as root, see maldet.yml) and
 # kube-bench (Kubernetes nodes only).
-# Set scanning_enabled: false to skip the role entirely.
+# Set security_scanning_enabled: false to skip the role entirely.
 #
 # Tool overview:
 #   AIDE      — file integrity baseline + daily violation check (email on change)
@@ -19,7 +19,7 @@
 # =============================================================================
 
 # NOTE: enablement is gated at the play level (playbook.yml: `when:
-# scanning_enabled`), so with scanning_enabled: false no task in this role runs —
+# security_scanning_enabled`), so with security_scanning_enabled: false no task in this role runs —
 # even with --tags security_scanning. Do not add a `meta: end_host` self-skip here:
 # end_host ends the WHOLE play for the host, silently skipping every
 # later role and post_tasks, not just this role. CI rejects it
@@ -92,13 +92,12 @@
 - name: Schedule the weekly malware scan
   ansible.builtin.include_tasks: timer.yml
   vars:
-    scan_time: "{{ '%02d:%02d:00' | format(malware_scan_hour | int, malware_scan_minute | int) }}"
     scan:
       name: malware
       description: "Weekly malware scan"
       command: "/usr/local/sbin/weekly-security-scan.sh malware"
       log: /var/log/security-scan.log
-      on_calendar: "{{ security_scanning_weekdays[malware_scan_dow | int] }} *-*-* {{ scan_time }}"
+      on_calendar: "{{ malware_scan_schedule }}"
       enabled: "{{ clamav_enabled | bool or maldet_enabled | default(false) | bool }}"
 
 - name: Configure Logwatch log digest
@@ -123,11 +122,10 @@
 - name: Schedule the weekly rootkit scan
   ansible.builtin.include_tasks: timer.yml
   vars:
-    scan_time: "{{ '%02d:%02d:00' | format(rootkit_scan_hour | int, rootkit_scan_minute | int) }}"
     scan:
       name: rootkit
       description: "Weekly rootkit scan"
       command: "/usr/local/sbin/weekly-security-scan.sh rootkit"
       log: /var/log/security-scan.log
-      on_calendar: "{{ security_scanning_weekdays[rootkit_scan_dow | int] }} *-*-* {{ scan_time }}"
+      on_calendar: "{{ rootkit_scan_schedule }}"
       enabled: "{{ rkhunter_enabled | bool or chkrootkit_enabled | bool }}"

@@ -90,7 +90,7 @@
 - name: Verify — tailscale_enabled false takes a node off the tailnet
   hosts: ts-rockylinux10
   become: true
-  # Every setting's default (roles/common: no tasks).
+  # The shared settings' defaults (roles/common: no tasks).
   roles:
     - common
   tasks:
