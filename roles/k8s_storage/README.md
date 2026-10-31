@@ -27,7 +27,7 @@ Longhorn copies volume data between nodes without encrypting it. On a shared or 
 | Threat | Mitigation in the code |
 |---|---|
 | A network service the storage stack drags in | [rpcbind switched off again](tasks/main.yml#L52 "§doc k8s_storage.rpcbind"): NFSv4 needs no portmapper |
-| An unreviewed Longhorn release | the Helm command [pins `longhorn_chart_version`](../common/defaults/main/the deployment's settings.yml#L87 "§doc k8s_storage.settings"), a release at least 7 days old |
+| An unreviewed Longhorn release | the Helm command [pins `longhorn_chart_version`](../common/defaults/main/k8s_storage.yml#L5 "§doc k8s_storage.settings"), a release at least 7 days old |
 | Replication traffic read on the network | a private network between the nodes, and Longhorn's LUKS-encrypted volumes ([below](#post-quantum-cryptography-status)) |
 | Longhorn's ports reached from elsewhere | with egress filtering, they are allowed out to the inventory's peers only ([the egress rules](../firewall/tasks/egress.yml)) |
 
@@ -51,7 +51,7 @@ Longhorn copies volume data between nodes without encrypting it. On a shared or 
 >
 > With `firewall_egress_enabled`, the firewall role allows the Longhorn Manager ports (`longhorn_manager_port_start`–`_end`, 9500–9503) and iSCSI (`longhorn_iscsi_port`, 3260) out to the inventory's peers only.
 >
-> **Configurable:** `longhorn_manager_port_start`, `longhorn_manager_port_end`, `longhorn_iscsi_port`. **In the code:** [the settings](../common/defaults/main/the deployment's settings.yml#L87 "§doc k8s_storage.settings").
+> **Configurable:** `longhorn_manager_port_start`, `longhorn_manager_port_end`, `longhorn_iscsi_port`. **In the code:** [the settings](../common/defaults/main/k8s_storage.yml#L5 "§doc k8s_storage.settings").
 
 </details>
 
@@ -78,7 +78,7 @@ systemctl is-active iscsid rpcbind.socket
 
 ## Running it
 
-1. Set `k8s_storage_enabled: true` ([the setting](../common/defaults/main/the deployment's settings.yml#L87 "§doc k8s_storage.settings")) and run the playbook on all nodes.
+1. Set `k8s_storage_enabled: true` ([the setting](../common/defaults/main/k8s_storage.yml#L5 "§doc k8s_storage.settings")) and run the playbook on all nodes.
 2. Install Longhorn, at the pinned version the role prints:
 
    ```bash
@@ -94,7 +94,7 @@ To bump the chart, read Longhorn's release notes, wait at least 7 days after a r
 
 ## Where it lives in the code
 
-- **Settings:** [on or off, ports, chart version](../common/defaults/main/the deployment's settings.yml#L87 "§doc k8s_storage.settings").
+- **Settings:** [on or off, ports, chart version](../common/defaults/main/k8s_storage.yml#L5 "§doc k8s_storage.settings").
 - **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc k8s_storage.overview") · [rpcbind off](tasks/main.yml#L52 "§doc k8s_storage.rpcbind") · [iscsid](tasks/main.yml#L68 "§doc k8s_storage.iscsid")
 - **Tests:** none: Longhorn needs iSCSI kernel modules and several nodes. The prerequisites were run by hand on Debian 13 and Rocky Linux 10 containers (rpcbind inactive, iscsid active).
 

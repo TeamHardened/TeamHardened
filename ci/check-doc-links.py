@@ -205,6 +205,11 @@ def check_code_links(md, markers, problems, fix):
         stripped = INLINE_CODE.sub('', line)
         if '§doc' in stripped:
             lines[i] = CODE_LINK.sub(one, line)
+            # A §doc title the pattern did not take is a link it cannot read
+            # (a space in the path, say), which would otherwise go unchecked.
+            if stripped.count('"§doc ') > len(CODE_LINK.findall(stripped)):
+                problems.append(f'{md}:{i+1}: a §doc link here is not a valid link '
+                                '(a space in its path?)')
     if changed:
         with open(md, 'w', encoding='utf-8') as f:
             f.writelines(lines)

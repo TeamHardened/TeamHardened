@@ -79,7 +79,7 @@ Falco only reports, it never stops anything, so a false alarm costs attention, n
 >
 > The package reports from debug, which floods the logs with routine events. Raise it to `error` for a quieter server, or lower it while you tune.
 >
-> **Configurable:** `falco_alert_min_priority`. **In the code:** [the priority](templates/falco-host.yaml.j2#L14 "§doc falco.priority"), [the settings](../common/defaults/main/the deployment's settings.yml#L175 "§doc falco.settings").
+> **Configurable:** `falco_alert_min_priority`. **In the code:** [the priority](templates/falco-host.yaml.j2#L14 "§doc falco.priority"), [the settings](defaults/main.yml#L10 "§doc falco.settings").
 
 </details>
 
@@ -213,7 +213,7 @@ Falco comes from its project's own repository, which distribution updates never 
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off](../common/defaults/main/the deployment's settings.yml#L497 "§doc falco.enable-setting"); [priority, digest and rule files](../common/defaults/main/the deployment's settings.yml#L175 "§doc falco.settings").
+- **Settings you change:** [on or off](../common/defaults/main/detection.yml#L41 "§doc falco.enable-setting"); [priority, digest and rule files](defaults/main.yml#L10 "§doc falco.settings").
 - **Installation**, `tasks/install.yml`: [what the role sets up](tasks/main.yml#L2 "§doc falco.overview") · [the key check](tasks/install.yml#L86 "§doc falco.key") · [the pin](vars/Debian.yml#L26 "§doc falco.fingerprint") · [the service](tasks/install.yml#L225 "§doc falco.driver")
 - **Configuration:** [the package's file kept, the override](tasks/configure.yml#L10 "§doc falco.config") · [priority](templates/falco-host.yaml.j2#L14 "§doc falco.priority") · [output](templates/falco-host.yaml.j2#L22 "§doc falco.output") · [rule files](templates/falco-host.yaml.j2#L37 "§doc falco.rules")
 - **Reporting:** [the digest](templates/falco-digest.sh.j2#L5 "§doc falco.digest")
