@@ -161,53 +161,6 @@ longhorn_iscsi_port: 3260
 # third-party release in this project: v1.13.0 was published 2026-09-29.
 longhorn_chart_version: "1.13.0"
 
-# §doc backup.settings — Retention, schedules, alerts, volumes, consistency
-# =============================================================================
-# Backup — Restic tuning
-# (only active when backup_enabled: true)
-# Learn: roles/backup/README.md#a-backup-is-only-as-good-as-its-restore
-# =============================================================================
-
-# Glob patterns excluded from all backup sources.
-backup_excludes:
-  - /var/log/journal # Systemd journal: binary, large, low restore value
-  - "*.tmp"
-  - "*.swp"
-
-# Snapshot retention policy. restic forget --prune applies these after each run.
-backup_keep_last: 7 # Always keep the 7 most recent snapshots
-backup_keep_daily: 14 # One per day for 2 weeks
-backup_keep_weekly: 8 # One per week for 2 months
-backup_keep_monthly: 6 # One per month for 6 months
-
-# Systemd OnCalendar format. A random delay is added to avoid thundering-herd
-# when multiple hosts share a backup destination.
-backup_schedule: "*-*-* 02:30:00"
-backup_prune_schedule: "*-*-* 03:00:00"
-backup_check_schedule: "Sun *-*-* 04:00:00"
-
-# Email an alert when no backup has SUCCEEDED for this many hours (checked
-# daily at 09:00). Failed runs alert immediately anyway; this catches backups
-# that silently stop running (timer disabled, host off at backup time).
-# Keep it above the backup interval plus slack: 36 suits a daily schedule.
-backup_max_age_hours: 36
-
-# "auto" uses zstd for compressible data and skips already-compressed formats.
-backup_compression: auto
-
-# Also back up the container runtime's volumes, where projects keep their
-# data: Docker's named volumes (/var/lib/docker/volumes), or each Podman
-# project account's volumes (not its images). On Compose hosts only. A
-# database copied while it runs may not restore cleanly: see
-# backup_stop_compose below, or have the project dump it to a volume.
-backup_include_container_volumes: true
-
-# Stop the projects' services before backup for consistent snapshots
-# (project-<name>, on Podman and Docker hosts alike).
-# Causes a brief outage during the backup window — see roles/backup/README.md
-# for the database-dump alternative that avoids downtime.
-backup_stop_compose: false
-
 # =============================================================================
 # §doc firewall.egress-settings — Egress filtering and blocked ports
 # Firewall — egress filtering

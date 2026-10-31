@@ -543,6 +543,6 @@ Debian 13 and Rocky Linux 10 converge the base role's `host-alert` and the backu
 | The four timers are enabled; `/etc/restic` is 0700 and its files 0600, root's | Backups run, and only root holds the key |
 | Three backups give three snapshots, each holding the volume, the project file and `/etc` | Container volumes, where databases live, are in the backup |
 | The volume restored from the latest snapshot is identical to the original | A backup is only as good as its restore |
-| The weekly check passes and pruning leaves `backup_keep_last` (2) snapshots | The retention policy works |
+| The weekly check passes and pruning leaves `restic_forget`'s `keep-last` (2) snapshots | The retention policy works |
 | A backup with a wrong password fails and raises an alert; an overdue last success raises another | Failed and silently stopped backups are both noticed |
 | `backup_enabled: false`: no `restic-*` units left, `/etc/restic` gone, the snapshots still in the repository | Turning backups off removes the credentials, never the backups |

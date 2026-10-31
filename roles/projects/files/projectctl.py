@@ -995,11 +995,11 @@ def waf_write_summary(name, settings, notes):
 def backup_project(name):
     """Snapshot the project's data with restic before an update changes
     anything (backup_enabled): its checkout, its git data and, with
-    backup_include_container_volumes, its account's volumes and generated
+    backup_container_volumes_enabled, its account's volumes and generated
     secrets. Tagged
     `pre-update` and `project-<name>`, so it is easy to find and restic's
     retention keeps it apart from the nightly snapshots (they differ in
-    paths). With backup_stop_compose the project is stopped during the copy,
+    paths). With backup_stop_projects_enabled the project is stopped during the copy,
     as for the nightly backup. Raises Failure: no backup, no update."""
     b = S.get("backup") or {}
     if not b.get("enabled"):
@@ -1034,7 +1034,7 @@ def backup_project(name):
     argv += ["--exclude=" + e for e in b.get("excludes") or []]
     log("  backing up %s before the update: %s" % (name, " ".join(paths)))
     if b.get("stop"):
-        log("    stopping %s for a consistent copy (backup_stop_compose)" % name)
+        log("    stopping %s for a consistent copy (backup_stop_projects_enabled)" % name)
         compose(name, "stop", check=False)
     try:
         res = subprocess.run(argv + paths, env=env, capture_output=True, text=True,

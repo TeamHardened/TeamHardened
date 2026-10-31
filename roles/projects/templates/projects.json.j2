@@ -47,9 +47,9 @@
       'cache_dir': '/var/cache/restic',
       'compression': backup_compression | default('auto'),
       'excludes': backup_excludes | default([]),
-      'stop': backup_stop_compose | default(false) | bool,
+      'stop': backup_stop_projects_enabled | default(false) | bool,
       'volumes_dir': (projects_volumes_subdir[container_runtime]
-                      if backup_include_container_volumes | default(true) | bool else '')
+                      if backup_container_volumes_enabled | default(true) | bool else '')
     }
   },
   'projects': _projects

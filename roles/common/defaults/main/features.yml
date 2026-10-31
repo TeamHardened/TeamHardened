@@ -318,57 +318,6 @@ host_projects: >-
 # see advanced.yml .
 # -----------------------------------------------------------------------------
 
-# §doc backup.enable-setting — Backups on or off, the repository, the sources
-# -----------------------------------------------------------------------------
-# Encrypted backups (Restic)
-#
-# Restic encrypts client-side before data leaves the host. All supported
-# repository types: s3:, sftp:, b2:, rclone:, local path.
-# Repository passphrase goes in secrets.yml — losing it is unrecoverable.
-# See roles/backup/README.md for restore procedures.
-# Learn: roles/backup/README.md#encrypted-before-it-leaves
-# -----------------------------------------------------------------------------
-backup_enabled: false
-
-backup_restic_repo: ""
-  # Repository URI — choose one format below. Restic encrypts before data
-  # leaves the host regardless of backend. Credentials for backends that
-  # require them go in secrets.yml .
-  #
-  # AWS S3 (proprietary):
-  #   "s3:s3.amazonaws.com/my-bucket"
-  #   requires: vault_backup_aws_access_key_id, vault_backup_aws_secret_access_key
-  #
-  # Backblaze B2 (proprietary):
-  #   "b2:my-bucket-name"
-  #   requires: vault_backup_aws_access_key_id (B2 key ID),
-  #             vault_backup_aws_secret_access_key (B2 application key)
-  #
-  # MinIO — FOSS self-hosted S3-compatible object storage:
-  #   "s3:https://minio.example.com/my-bucket"
-  #   Same credentials format as AWS S3. Run MinIO on any host.
-  #   https://min.io/  (AGPL)
-  #
-  # SFTP — any SSH server; no proprietary account required:
-  #   "sftp:backupuser@backup-host.example.com:/backups/{{ inventory_hostname }}"
-  #   Uses SSH key authentication. The backup runs as ROOT, so root's key
-  #   (/root/.ssh/id_ed25519 on this host) must be in backupuser's
-  #   authorized_keys on the backup host, and the backup host must be in
-  #   root's known_hosts. No vault variables needed with key-based auth.
-  #
-  # Local path — disk attached to this host (no off-site protection):
-  #   "/var/backups/restic"
-  #   No credentials needed. Combine with backup_stop_compose: false for
-  #   consistent snapshots without downtime.
-  #
-  # Multi-node Kubernetes — include hostname to avoid concurrent writes to the same repo:
-  #   "s3:s3.amazonaws.com/my-bucket/{{ inventory_hostname }}"
-
-backup_sources:
-  - "{{ projects_dir }}" # Compose project files and git repos
-  - /etc # System configuration
-  - /var/log # Audit and security logs
-
 # §doc tailscale.enable-setting — Tailscale on or off, tags, login server
 # -----------------------------------------------------------------------------
 # Tailscale VPN

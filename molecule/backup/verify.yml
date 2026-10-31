@@ -75,7 +75,7 @@
       register: pruned
       changed_when: true
 
-    - name: Assert the check passed and only backup_keep_last (2) snapshots remain
+    - name: Assert the check passed and only restic_forget's keep-last (2) snapshots remain
       ansible.builtin.assert:
         that: pruned.stdout_lines[-1] == '2'
         fail_msg: "{{ pruned.stdout_lines }}"

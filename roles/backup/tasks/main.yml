@@ -37,6 +37,22 @@
         SFTP:   sftp:user@backup-host:/path/to/repo
         S3:     s3:s3.amazonaws.com/bucket-name
 
+# restic_forget holds restic forget options by their own names (keep-daily,
+# keep-within, group-by, …). --prune is always given, and --dry-run would make
+# every prune silently remove nothing, so both are refused; a misspelt
+# option is reported by restic at the first prune (the alert says so).
+- name: Validate restic_forget
+  ansible.builtin.assert:
+    that:
+      - restic_forget is mapping
+      - restic_forget.keys() | reject('match', '^[a-z][a-z-]*$') | list | length == 0
+      - restic_forget.keys() | select('in', ['prune', 'dry-run']) | list | length == 0
+    fail_msg: >-
+      restic_forget takes restic forget options without their leading dashes
+      (keep-daily: 14, keep-within: 30d), as a map; prune is always on and
+      dry-run would stop pruning. Got: {{ restic_forget | to_json }}
+    quiet: true
+
 - name: Load OS-family-specific variables
   ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 

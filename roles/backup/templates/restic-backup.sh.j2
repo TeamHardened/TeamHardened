@@ -12,15 +12,15 @@ log() {
 }
 
 {# §doc backup.stop — Projects stopped for a consistent copy (optional) #}
-{% if backup_stop_compose %}
+{% if backup_stop_projects_enabled %}
 # =============================================================================
 # Stop the Compose projects before backing up.
-# backup_stop_compose: true ensures stateful services (databases, queues) are
+# backup_stop_projects_enabled: true ensures stateful services (databases, queues) are
 # not writing to disk during the backup, preventing inconsistent snapshots.
 # A trap guarantees stacks are restarted even if the backup itself fails.
 #
 # Tradeoff: this causes a brief outage for every service on the host during
-# the backup window. Set backup_stop_compose: false for hosts where uptime
+# the backup window. Set backup_stop_projects_enabled: false for hosts where uptime
 # is more important than snapshot consistency, and use database-native dump
 # scripts instead (pg_dump, mysqldump) to a directory that restic captures.
 #
@@ -65,7 +65,7 @@ fi
 {# §doc backup.sources — What is backed up, container volumes included #}
 # What is backed up: backup_sources (with the project checkouts, their git
 # data, which the projects role keeps out of them in /var/lib/projects-git),
-# and with backup_include_container_volumes
+# and with backup_container_volumes_enabled
 # the projects' volumes, where they keep their data (databases above all):
 # each project account's volumes, in its Podman store or its rootless
 # dockerd's (not its images, which come back from the registry), with the
@@ -79,7 +79,7 @@ SOURCES=(
 {% for src in backup_sources %}
     {{ src | quote }}
 {% endfor %}
-{% if backup_include_container_volumes | default(true) | bool and container_mode | default('none') == 'compose' %}
+{% if backup_container_volumes_enabled | default(true) | bool and container_mode | default('none') == 'compose' %}
     {{ projects_accounts_home | quote }}/*/{{ projects_secrets_subdir | default('project-secrets') }}
 {%   if container_runtime | default('podman') == 'podman' %}
     {{ projects_accounts_home | quote }}/*/.local/share/containers/storage/volumes

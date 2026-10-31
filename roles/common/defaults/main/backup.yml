@@ -1,0 +1,33 @@
+---
+# Backup settings several roles read (the projects role takes a fresh
+# backup before each update with the same rules). The backup role's own
+# settings (the repository, the sources, retention, schedules) are in
+# roles/backup/defaults/main.yml .
+
+# Encrypted backups with Restic, on or off. Restic encrypts client-side
+# before data leaves the host. The repository and what is backed up are in
+# roles/backup/defaults/main.yml; the repository passphrase goes in the
+# deployment's secrets.yml — losing it is unrecoverable.
+backup_enabled: false
+
+# Glob patterns excluded from all backup sources.
+backup_excludes:
+  - /var/log/journal # Systemd journal: binary, large, low restore value
+  - "*.tmp"
+  - "*.swp"
+
+# "auto" uses zstd for compressible data and skips already-compressed formats.
+backup_compression: auto
+
+# Also back up the container runtime's volumes, where projects keep their
+# data: Docker's named volumes (/var/lib/docker/volumes), or each Podman
+# project account's volumes (not its images). On Compose hosts only. A
+# database copied while it runs may not restore cleanly: see
+# backup_stop_projects_enabled below, or have the project dump it to a volume.
+backup_container_volumes_enabled: true
+
+# Stop the projects' services during the backup, for consistent snapshots
+# (project-<name>, on Podman and Docker hosts alike). Causes a brief outage
+# during the backup window — see roles/backup/README.md for the
+# database-dump alternative that avoids downtime.
+backup_stop_projects_enabled: false

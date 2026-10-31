@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-30
 
+- **Backup retention is restic's own `forget` options**, `restic_forget` (`keep-daily: 14`, `keep-yearly: 3`, …), merged over `restic_forget_defaults` (`roles/backup/defaults/main.yml`); `--prune` is always given, and `prune` and `dry-run` are refused. `backup_keep_last`/`_daily`/`_weekly`/`_monthly` are gone. Renamed: `backup_include_container_volumes` → `backup_container_volumes_enabled`, `backup_stop_compose` → `backup_stop_projects_enabled`. The settings the projects role also reads (on or off, exclusions, compression, those two) are in `roles/common/defaults/main/backup.yml`. With the defaults, the prune runs with the same options as before.
 - **The mail relay's settings are named for the relay**, with defaults in `roles/mail_relay/defaults/main.yml` and, for the shared ones, `roles/common/defaults/main/mail.yml`. Renamed:
   - `alert_smtp_provider` → `mail_relay_provider`;
   - `alert_smtp_host` / `_port` / `_tls` → `mail_relay_smtp_host` / `_port` / `_tls`;

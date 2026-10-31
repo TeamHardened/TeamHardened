@@ -1,0 +1,95 @@
+---
+# =============================================================================
+# backup role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml .
+# Turning backups on, the exclusions, compression, and whether container
+# volumes are included or projects stopped are shared settings (the
+# projects role backs up before each update with them), in
+# roles/common/defaults/main/backup.yml .
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# §doc backup.enable-setting — The repository and the sources
+# Encrypted backups (Restic): where to, and what
+#
+# Restic encrypts client-side before data leaves the host. All supported
+# repository types: s3:, sftp:, b2:, rclone:, local path. The repository
+# passphrase goes in secrets.yml — losing it is unrecoverable. See
+# roles/backup/README.md for restore procedures.
+# Learn: roles/backup/README.md#encrypted-before-it-leaves
+# -----------------------------------------------------------------------------
+backup_restic_repo: ""
+  # Repository URI — choose one format below. Restic encrypts before data
+  # leaves the host regardless of backend. Credentials for backends that
+  # require them go in secrets.yml .
+  #
+  # AWS S3 (proprietary):
+  #   "s3:s3.amazonaws.com/my-bucket"
+  #   requires: vault_backup_aws_access_key_id, vault_backup_aws_secret_access_key
+  #
+  # Backblaze B2 (proprietary):
+  #   "b2:my-bucket-name"
+  #   requires: vault_backup_aws_access_key_id (B2 key ID),
+  #             vault_backup_aws_secret_access_key (B2 application key)
+  #
+  # MinIO — FOSS self-hosted S3-compatible object storage:
+  #   "s3:https://minio.example.com/my-bucket"
+  #   Same credentials format as AWS S3. Run MinIO on any host.
+  #   https://min.io/  (AGPL)
+  #
+  # SFTP — any SSH server; no proprietary account required:
+  #   "sftp:backupuser@backup-host.example.com:/backups/{{ inventory_hostname }}"
+  #   Uses SSH key authentication. The backup runs as ROOT, so root's key
+  #   (/root/.ssh/id_ed25519 on this host) must be in backupuser's
+  #   authorized_keys on the backup host, and the backup host must be in
+  #   root's known_hosts. No vault variables needed with key-based auth.
+  #
+  # Local path — disk attached to this host (no off-site protection):
+  #   "/var/backups/restic"
+  #   No credentials needed.
+  #
+  # Multi-node Kubernetes — include hostname to avoid concurrent writes to the same repo:
+  #   "s3:s3.amazonaws.com/my-bucket/{{ inventory_hostname }}"
+
+backup_sources:
+  - "{{ projects_dir }}" # Compose project files and git repos
+  - /etc # System configuration
+  - /var/log # Audit and security logs
+
+# -----------------------------------------------------------------------------
+# §doc backup.settings — Retention, schedules, alerts, volumes, consistency
+# Retention, schedules and the stale-backup alert
+# Learn: roles/backup/README.md#a-backup-is-only-as-good-as-its-restore
+# -----------------------------------------------------------------------------
+
+# Which snapshots `restic forget --prune` keeps, in restic's own option
+# names (restic forget --help), merged over restic_forget_defaults below:
+#
+#   restic_forget:
+#     keep-monthly: 12                # a year of monthly snapshots
+#     keep-yearly: 3                  # an option the defaults do not set
+#
+# Each becomes --<option> <value> (true: the flag alone). --prune is always
+# given: without it forget would leave the data in place.
+restic_forget: {}
+
+# The playbook's own values. Change them through restic_forget above.
+restic_forget_defaults:
+  keep-last: 7 # the 7 most recent snapshots, whatever their age
+  keep-daily: 14 # one a day for 2 weeks
+  keep-weekly: 8 # one a week for 2 months
+  keep-monthly: 6 # one a month for 6 months
+
+# When the backup, the prune and the repository check run (systemd calendar
+# format). A random delay is added to avoid a thundering herd when several
+# hosts share a backup destination.
+backup_schedule: "*-*-* 02:30:00"
+backup_prune_schedule: "*-*-* 03:00:00"
+backup_check_schedule: "Sun *-*-* 04:00:00"
+
+# Email an alert when no backup has SUCCEEDED for this many hours (checked
+# daily at 09:00). Failed runs alert immediately anyway; this catches backups
+# that silently stop running (timer disabled, host off at backup time).
+# Keep it above the backup interval plus slack: 36 suits a daily schedule.
+backup_max_age_hours: 36

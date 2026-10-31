@@ -178,7 +178,7 @@ Set `kube_bench_version`, `kube_bench_checksum_amd64` and `kube_bench_checksum_a
 
 ## Where it lives in the code
 
-- **Settings you change:** [the switches](../common/defaults/main/advanced.yml#L293 "§doc scan.settings") and [the schedule](../common/defaults/main/advanced.yml#L334 "§doc scan.schedule") (`advanced.yml`).
+- **Settings you change:** [the switches](../common/defaults/main/advanced.yml#L246 "§doc scan.settings") and [the schedule](../common/defaults/main/advanced.yml#L287 "§doc scan.schedule") (`advanced.yml`).
 - **Scheduling:** [the timers](tasks/timer.yml#L2 "§doc scan.timers").
 - **Integrity:** [AIDE](tasks/aide.yml#L2 "§doc scan.aide") · [one check](tasks/aide.yml#L20 "§doc scan.aide-one-check") · [baseline](tasks/aide.yml#L56 "§doc scan.aide-baseline") · [daily check](templates/aide-check.sh.j2#L3 "§doc scan.aide-check") · [refresh](templates/aide-post-update.sh.j2#L3 "§doc scan.aide-update") · [only when packages changed](tasks/scripts.yml#L23 "§doc scan.package-set")
 - **Rootkits and malware:** [rkhunter](tasks/rkhunter.yml#L2 "§doc scan.rkhunter") · [its baseline](tasks/rkhunter.yml#L67 "§doc scan.rkhunter-baseline") · [its refresh](templates/rkhunter-post-update.sh.j2#L3 "§doc scan.rkhunter-update") · [chkrootkit](tasks/chkrootkit.yml#L2 "§doc scan.chkrootkit") · [ClamAV](tasks/clamav.yml#L2 "§doc scan.clamav") · [maldet](tasks/maldet.yml#L2 "§doc scan.maldet"), [its checksum](tasks/maldet.yml#L68 "§doc scan.maldet-checksum") · [the weekly scan](templates/security-scan.sh.j2#L3 "§doc scan.weekly")

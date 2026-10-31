@@ -19,10 +19,11 @@
       backup_restic_repo: /srv/restic-repo
       vault_backup_restic_password: "molecule-restic-password-0123"
       # Small numbers, so verify can watch the retention policy work.
-      backup_keep_last: 2
-      backup_keep_daily: 0
-      backup_keep_weekly: 0
-      backup_keep_monthly: 0
+      restic_forget:
+        keep-last: 2
+        keep-daily: 0
+        keep-weekly: 0
+        keep-monthly: 0
   pre_tasks:
     - name: Install the alert helper (base role)
       ansible.builtin.include_role:

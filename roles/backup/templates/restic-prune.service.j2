@@ -22,18 +22,15 @@ Environment=RESTIC_CACHE_DIR=%C/restic
 # chunks in a single pass. Running prune separately from backup means the
 # repository is never in an inconsistent state during a backup run.
 #
-# Retention policy (configured in settings.yml):
-#   keep-last    {{ backup_keep_last }} snapshots unconditionally
-#   keep-daily   {{ backup_keep_daily }} days
-#   keep-weekly  {{ backup_keep_weekly }} weeks
-#   keep-monthly {{ backup_keep_monthly }} months
+# Retention policy: the backup role's restic_forget_defaults with this
+# deployment's restic_forget over them, in restic's own option names
+# (roles/backup/defaults/main.yml).
 {# §doc backup.retention — The retention policy #}
+{% set _forget = restic_forget_defaults | combine(restic_forget | default({})) %}
 ExecStart=/usr/bin/restic forget \
-    --prune \
-    --keep-last {{ backup_keep_last }} \
-    --keep-daily {{ backup_keep_daily }} \
-    --keep-weekly {{ backup_keep_weekly }} \
-    --keep-monthly {{ backup_keep_monthly }}
+    --prune{% for option, value in _forget.items() if value is not none and value is not sameas false %} \
+    --{{ option }}{% if value is not sameas true %} {{ value }}{% endif %}{% endfor %}
+
 
 StandardOutput=journal
 StandardError=journal

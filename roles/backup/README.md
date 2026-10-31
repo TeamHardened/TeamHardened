@@ -22,7 +22,7 @@ What matters on the bad day is that the data you need is in the backup and comes
 
 ### Running data and consistency
 
-Restic copies files as they are at that moment. A database written to during the copy may not restore cleanly. Either stop the projects for the backup (`backup_stop_compose`, a short outage), or have each database dump itself to a file the backup then copies.
+Restic copies files as they are at that moment. A database written to during the copy may not restore cleanly. Either stop the projects for the backup (`backup_stop_projects_enabled`, a short outage), or have each database dump itself to a file the backup then copies.
 
 ### The host can delete its own history
 
@@ -38,7 +38,7 @@ The credentials on the server that write backups can also delete them (pruning o
 | Data that was never in the backup | [container volumes backed up](templates/restic-backup.sh.j2#L65 "§doc backup.sources") with the project files, `/etc` and `/var/log` |
 | An inconsistent copy of a running database | [projects stopped for the backup](templates/restic-backup.sh.j2#L14 "§doc backup.stop") (optional), or dumps |
 | A failing or silently stopped backup | [failure and overdue alerts](tasks/systemd.yml#L89 "§doc backup.alerts"); [a weekly repository check](tasks/systemd.yml#L23 "§doc backup.timers") |
-| An unbounded or vanishing history | [the retention policy](templates/restic-prune.service.j2#L30 "§doc backup.retention") |
+| An unbounded or vanishing history | [the retention policy](templates/restic-prune.service.j2#L28 "§doc backup.retention") |
 | Credentials left on a host that no longer backs up | [removed when backups are turned off](tasks/remove.yml#L2 "§doc backup.disable"), the repository kept |
 
 ### Security measures in detail
@@ -61,18 +61,18 @@ The credentials on the server that write backups can also delete them (pruning o
 >
 > Volumes are where projects keep their data; images are not backed up, they come back from the registry. Add paths with `backup_sources`, skip patterns with `backup_excludes` (the systemd journal is skipped).
 >
-> **Configurable:** `backup_sources`, `backup_excludes`, `backup_include_container_volumes`. **In the code:** [the sources](templates/restic-backup.sh.j2#L65 "§doc backup.sources").
+> **Configurable:** `backup_sources`, `backup_excludes`, `backup_container_volumes_enabled`. **In the code:** [the sources](templates/restic-backup.sh.j2#L65 "§doc backup.sources").
 
 </details>
 
 <details id="consistency">
 <summary><strong>Consistent copies of running projects</strong></summary>
 
-> **With `backup_stop_compose: true` every project's service is stopped for the backup and started again afterwards, even if the backup fails.**
+> **With `backup_stop_projects_enabled: true` every project's service is stopped for the backup and started again afterwards, even if the backup fails.**
 >
 > That is a short outage each night. Without it (the default), have each database dump itself (`pg_dump`, `mysqldump`) into its project directory or a volume before `backup_schedule`; the backup then copies a dump that is always consistent.
 >
-> **Configurable:** `backup_stop_compose`. **In the code:** [stopping the projects](templates/restic-backup.sh.j2#L14 "§doc backup.stop").
+> **Configurable:** `backup_stop_projects_enabled`. **In the code:** [stopping the projects](templates/restic-backup.sh.j2#L14 "§doc backup.stop").
 
 </details>
 
@@ -81,9 +81,9 @@ The credentials on the server that write backups can also delete them (pruning o
 
 > **Backup and prune nightly, a repository check weekly.**
 >
-> Prune keeps `backup_keep_last` (7) snapshots plus one a day for 14 days, a week for 8 weeks and a month for 6 months, and deletes the rest. The check verifies the repository's structure, so damage is found before a restore needs it.
+> Prune keeps the last 7 snapshots plus one a day for 14 days, a week for 8 weeks and a month for 6 months, and deletes the rest. The check verifies the repository's structure, so damage is found before a restore needs it.
 >
-> **Configurable:** `backup_schedule`, `backup_prune_schedule`, `backup_check_schedule`, `backup_keep_*`. **In the code:** [the timers](tasks/systemd.yml#L23 "§doc backup.timers"), [the retention policy](templates/restic-prune.service.j2#L30 "§doc backup.retention").
+> **Configurable:** `backup_schedule`, `backup_prune_schedule`, `backup_check_schedule`, and `restic_forget`, in restic's own option names (`keep-daily: 14`, `keep-yearly: 3`). **In the code:** [the timers](tasks/systemd.yml#L23 "§doc backup.timers"), [the retention policy](templates/restic-prune.service.j2#L28 "§doc backup.retention").
 
 </details>
 
@@ -123,7 +123,7 @@ The credentials on the server that write backups can also delete them (pruning o
 <details>
 <summary><strong>Compose hosts</strong> (Podman or Docker, rootless) — each project account's volumes</summary>
 
-The volumes in each project account's home, `/var/lib/project-accounts/<account>/.local/share/containers/storage/volumes` on Podman or `…/.local/share/docker/volumes` on Docker, and the project directory; `backup_stop_compose` stops `project-<name>` units. Files keep the numeric owners of the account's ID range, so restore them into the same account.
+The volumes in each project account's home, `/var/lib/project-accounts/<account>/.local/share/containers/storage/volumes` on Podman or `…/.local/share/docker/volumes` on Docker, and the project directory; `backup_stop_projects_enabled` stops `project-<name>` units. Files keep the numeric owners of the account's ID range, so restore them into the same account.
 
 </details>
 
@@ -169,7 +169,7 @@ Volumes live in the cluster (for example Longhorn); this role backs up the node'
 
 ### Enabling
 
-1. Choose a repository and set `backup_enabled: true` and `backup_restic_repo` ([features.yml](../common/defaults/main/features.yml#L321 "§doc backup.enable-setting")): `s3:s3.amazonaws.com/bucket`, `b2:bucket:/path`, `sftp:user@host:/path`, `rclone:remote:path` or a local path.
+1. Choose a repository and set `backup_enabled: true` and `backup_restic_repo` ([features.yml](defaults/main.yml#L13 "§doc backup.enable-setting")): `s3:s3.amazonaws.com/bucket`, `b2:bucket:/path`, `sftp:user@host:/path`, `rclone:remote:path` or a local path.
 2. Add `vault_backup_restic_password` (`openssl rand -base64 30`) to `secrets.yml`, and for S3 or B2 `vault_backup_aws_access_key_id` and `vault_backup_aws_secret_access_key`. For SFTP, put **root's** SSH key in the backup account's `authorized_keys` (restic runs as root).
 3. Run the playbook with `--tags backup`: the repository is created on the first run.
 
@@ -192,9 +192,9 @@ Restore a volume to `/tmp/restore` now and then and look at it: it is the only p
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off, repository, sources](../common/defaults/main/features.yml#L321 "§doc backup.enable-setting") (`features.yml`); [retention, schedules, alerts, volumes, consistency](../common/defaults/main/advanced.yml#L164 "§doc backup.settings") (`advanced.yml`); the password and cloud keys (`secrets.yml`).
+- **Settings you change:** [the repository and the sources](defaults/main.yml#L13 "§doc backup.enable-setting"), [retention (`restic_forget`), schedules, the stale-backup alert](defaults/main.yml#L61 "§doc backup.settings") (`defaults/main.yml`); on or off, exclusions, compression, volumes and stopping projects ([shared](../common/defaults/main/backup.yml), `roles/common`); the password and cloud keys (`secrets.yml`).
 - **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc backup.overview") · [the repository required](tasks/main.yml#L29 "§doc backup.validate") · [credentials](tasks/packages.yml#L46 "§doc backup.credentials") · [the repository created](tasks/repository.yml#L14 "§doc backup.init") · [timers](tasks/systemd.yml#L23 "§doc backup.timers") · [alerts](tasks/systemd.yml#L89 "§doc backup.alerts") · [turning it off](tasks/remove.yml#L2 "§doc backup.disable")
-- **Templates:** [the sources](templates/restic-backup.sh.j2#L65 "§doc backup.sources") · [stopping the projects](templates/restic-backup.sh.j2#L14 "§doc backup.stop") · [retention](templates/restic-prune.service.j2#L30 "§doc backup.retention")
+- **Templates:** [the sources](templates/restic-backup.sh.j2#L65 "§doc backup.sources") · [stopping the projects](templates/restic-backup.sh.j2#L14 "§doc backup.stop") · [retention](templates/restic-prune.service.j2#L28 "§doc backup.retention")
 - **Tests:** the [backup scenario](../../molecule/README.md#moleculebackup--backups-that-restore-backup-role) backs up a Podman-style and a Docker-style volume, restores and compares it, checks, prunes, raises both alerts and turns backups off.
 
 ## Trade-offs
