@@ -39,15 +39,16 @@ Every rule this playbook creates is marked `[managed]` in its comment. At the en
 | Threat | Mitigation in the code |
 |---|---|
 | A service exposed by mistake | [default deny inbound and routed](tasks/main.yml#L226 "§doc firewall.defaults") |
-| SSH brute force | [SSH rate limit](tasks/main.yml#L274 "§doc firewall.ssh-limit"), before fail2ban |
+| SSH brute force | [SSH rate limit](tasks/main.yml#L329 "§doc firewall.ssh-limit"), before fail2ban |
+| sshd reachable by every scanner on the internet (and its next vulnerability with it) | [SSH only over the VPN](tasks/main.yml#L274 "§doc firewall.ssh-vpn-only"), optional, with checks against locking yourself out |
 | A project taking over the SSH port (and its rate limit, or every admin's connection) | [refused](tasks/main.yml#L75 "§doc firewall.ssh-port-projects"): no project's public or peer port, or low-port redirect target, may be `ssh_port` |
 | A port left open after its service went | [rule pruning](tasks/prune.yml#L2 "§doc firewall.prune") |
 | A peer-only service reachable from the internet | [peer rules](tasks/cross_host_rules.yml#L2 "§doc firewall.cross-host-gen") name each peer's address |
-| A port that must never open | [explicit DENY rules](tasks/main.yml#L499 "§doc firewall.blocked") |
+| A port that must never open | [explicit DENY rules](tasks/main.yml#L564 "§doc firewall.blocked") |
 | A compromised server calling out | [egress filtering](tasks/egress.yml#L48 "§doc firewall.egress"), with [rules per enabled feature](tasks/egress.yml#L116 "§doc firewall.egress-auto") |
 | A mail relay rule open to the whole internet | [the provider's published ranges](filter_plugins/smtp_egress.py#L2 "§doc firewall.smtp-ranges"), or [its DNS answers, refreshed daily](tasks/smtp_resolved.yml#L2 "§doc firewall.smtp-resolved") |
-| A second firewall manager undoing UFW's rules | [firewalld masked](tasks/main.yml#L582 "§doc firewall.firewalld") |
-| Scans going unnoticed | [logging at low](tasks/main.yml#L627 "§doc firewall.logging") feeds CrowdSec's scan detection |
+| A second firewall manager undoing UFW's rules | [firewalld masked](tasks/main.yml#L647 "§doc firewall.firewalld") |
+| Scans going unnoticed | [logging at low](tasks/main.yml#L692 "§doc firewall.logging") feeds CrowdSec's scan detection |
 
 ### Security measures in detail
 
@@ -71,9 +72,22 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > `ufw limit <port>/tcp` refuses new connections from a source address that has opened 6 or more in the last 30 seconds. This is applied to the SSH port before any application-layer rate limiting (fail2ban). It is a kernel-level defense that requires no daemon and survives a fail2ban crash. It also reduces the log noise that fail2ban must process during large-scale connection floods.
 >
-> UFW stops at the first rule that matches, so the limit works only if no `ALLOW` for the same port comes before it. On RHEL, EPEL's `ufw` package adds `allow SSH` (and `allow mDNS`) by default, so the role [deletes those rules](tasks/main.yml#L294 "§doc firewall.epel-defaults").
+> UFW stops at the first rule that matches, so the limit works only if no `ALLOW` for the same port comes before it. On RHEL, EPEL's `ufw` package adds `allow SSH` (and `allow mDNS`) by default, so the role [deletes those rules](tasks/main.yml#L359 "§doc firewall.epel-defaults").
 >
 > [Read more 🡽](https://ubuntu.com/server/docs/security-firewall)
+
+</details>
+
+<details id="ssh-only-over-the-vpn">
+<summary><strong>SSH only over the VPN (optional)</strong></summary>
+
+> **With `firewall_ssh_public_enabled: false`, no public SSH port: admins reach sshd only through Tailscale or WireGuard.**
+>
+> A rate limit, keys and TOTP make guessing a login hopeless, but sshd still answers everyone, so a flaw in sshd itself (CVE-2024-6387, "regreSSHion", let unauthenticated attackers run code as root) is exposed to every scanner on the internet. Behind a VPN, a packet must first be authenticated by the VPN's own keys before it reaches sshd, and the public port simply does not answer. The VPN interfaces are already trusted by the [tailscale](../tailscale/README.md) and [wireguard](../wireguard/README.md) roles, so closing the public rule is all this takes.
+>
+> Closing the only way in is the classic lockout, so the role [checks three things first](tasks/main.yml#L274 "§doc firewall.ssh-vpn-only"): a VPN is configured, port knocking is off, and this run's own SSH session arrived on a VPN address. That makes it a two-step change: bring the VPN up and connect through it (`ansible_host` set to the host's VPN address in `hosts.yml`), then close public SSH. If the VPN ever fails, your provider's web console is the way back in: know where it is before you need it.
+>
+> **Configurable:** `firewall_ssh_public_enabled` ([the setting](../common/defaults/main/firewall.yml#L20 "§doc firewall.ssh-public-setting")). `change-ssh-port.yml` then moves only sshd: the VPN interfaces let any port through.
 
 </details>
 
@@ -84,7 +98,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Docker and other services can bind to `0.0.0.0` and accidentally become internet-accessible if the firewall doesn't have explicit rules. This playbook derives UFW allow rules from the `public_ports` list in `projects[]` — the firewall configuration is the single source of truth for internet exposure, not the application's bind address. A service that binds to a public port not in this list stays unreachable.
 >
-> **Configurable:** `firewall_public_ports_enabled` — turning it off opens nothing new; it only withholds the ports you meant to open. **In the code:** [the task](tasks/main.yml#L334 "§doc firewall.allowed-ports"), [the setting](defaults/main.yml#L32 "§doc firewall.settings").
+> **Configurable:** `firewall_public_ports_enabled` — turning it off opens nothing new; it only withholds the ports you meant to open. **In the code:** [the task](tasks/main.yml#L399 "§doc firewall.allowed-ports"), [the setting](defaults/main.yml#L32 "§doc firewall.settings").
 
 </details>
 
@@ -95,7 +109,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Some inter-service ports (replication, cluster communication, admin APIs) should be accessible from sibling servers but not from the open internet. The `peer_ports` field in `projects[]` generates UFW rules that allow a given port from specific source IPs only. A database replication port open to a known peer is a very different risk profile from the same port open to `0.0.0.0`.
 >
-> **Configurable:** `firewall_peer_rules_enabled` — turning it off removes the access granted to peers; nothing becomes more exposed. **In the code:** [the task](tasks/main.yml#L455 "§doc firewall.cross-host"), [the setting](defaults/main.yml#L32 "§doc firewall.settings").
+> **Configurable:** `firewall_peer_rules_enabled` — turning it off removes the access granted to peers; nothing becomes more exposed. **In the code:** [the task](tasks/main.yml#L520 "§doc firewall.cross-host"), [the setting](defaults/main.yml#L32 "§doc firewall.settings").
 
 </details>
 
@@ -106,7 +120,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > For services on the host, a port in `firewall_blocked_ports` gets an explicit `DENY` rule (INPUT), so it stays closed even if something later adds an `ALLOW` for it, and `ufw status` shows the intent. Container ports are different: Docker rewrites a published port to the container before filtering, so it crosses `FORWARD`, never `INPUT`, and an INPUT `DENY` cannot touch it. There the list works by omission: add no route rule for a blocked host port, and the docker role's UFW-owned `DOCKER-USER` chain drops every published port without one (see [Container traffic and UFW](../docker/README.md#container-traffic-and-ufw), including the caveat for two host ports that share a container port).
 >
-> **Configurable:** `firewall_blocked_ports_enabled` — turning it off removes the explicit DENY for host services; a blocked container port still gets no route rule. **In the code:** [the task](tasks/main.yml#L499 "§doc firewall.blocked"), [the setting](defaults/main.yml#L32 "§doc firewall.settings").
+> **Configurable:** `firewall_blocked_ports_enabled` — turning it off removes the explicit DENY for host services; a blocked container port still gets no route rule. **In the code:** [the task](tasks/main.yml#L564 "§doc firewall.blocked"), [the setting](defaults/main.yml#L32 "§doc firewall.settings").
 
 </details>
 
@@ -135,7 +149,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > UFW logging writes a `[UFW BLOCK]` line to the kernel log for dropped packets (rate-limited to about 3 per minute at `low`). By itself this is just visibility. With the crowdsec role, its `crowdsecurity/iptables` collection reads these lines from `/var/log/kern.log` and bans scanners. Logging is set to "low" (only blocked traffic, not allowed traffic) to avoid filling disks during normal operation.
 >
-> **Configurable:** `firewall_logging_enabled` — turning it off changes nothing that is allowed or blocked, but removes the log lines CrowdSec and incident response read. **In the code:** [the task](tasks/main.yml#L627 "§doc firewall.logging"), [the setting](defaults/main.yml#L32 "§doc firewall.settings").
+> **Configurable:** `firewall_logging_enabled` — turning it off changes nothing that is allowed or blocked, but removes the log lines CrowdSec and incident response read. **In the code:** [the task](tasks/main.yml#L692 "§doc firewall.logging"), [the setting](defaults/main.yml#L32 "§doc firewall.settings").
 >
 > [Read more 🡽](https://ubuntu.com/server/docs/security-firewall)
 
@@ -218,7 +232,7 @@ Add it to `firewall_public_ports` ([the setting](../common/defaults/main/firewal
 
 ### Turning on egress filtering
 
-Leave `firewall_egress_enabled` off until you know what the server must reach. Then turn it on, run the playbook, and watch the blocked-connection log (`/var/log/ufw-egress-block.log`, set up by the [logging role](../logging/README.md)) for a while: anything legitimate that shows up there needs an entry in `firewall_egress_allowlist` ([the setting](../common/defaults/main/firewall.yml#L23 "§doc firewall.egress-settings")).
+Leave `firewall_egress_enabled` off until you know what the server must reach. Then turn it on, run the playbook, and watch the blocked-connection log (`/var/log/ufw-egress-block.log`, set up by the [logging role](../logging/README.md)) for a while: anything legitimate that shows up there needs an entry in `firewall_egress_allowlist` ([the setting](../common/defaults/main/firewall.yml#L35 "§doc firewall.egress-settings")).
 
 ### Rule pruning
 
@@ -230,8 +244,8 @@ This role is tagged `bootstrap` and runs fourth, after `base`, `users` and `ssh`
 
 ## Where it lives in the code
 
-- **Settings you change:** [public ports](../common/defaults/main/firewall.yml#L7 "§doc firewall.allowed-ports-setting"), [egress filtering](../common/defaults/main/firewall.yml#L23 "§doc firewall.egress-settings") and [pruning](../common/defaults/main/firewall.yml#L74 "§doc firewall.prune-setting") (shared, `roles/common`); [manual peer rules](defaults/main.yml#L10 "§doc firewall.cross-host-setting"), [the escape hatches and blocked ports](defaults/main.yml#L32 "§doc firewall.settings") (`defaults/main.yml`); each project's `public_ports`, `peer_ports` and `egress_ports` in `projects`.
-- **The tasks**, `tasks/main.yml`: [UFW installed](tasks/main.yml#L120 "§doc firewall.install") · [a clean baseline on the first run](tasks/main.yml#L182 "§doc firewall.reset") · [default policies](tasks/main.yml#L226 "§doc firewall.defaults") · [SSH rate limit](tasks/main.yml#L274 "§doc firewall.ssh-limit") · [public ports](tasks/main.yml#L334 "§doc firewall.allowed-ports") · [projects' public ports](tasks/main.yml#L412 "§doc firewall.public-ports") · [peer rules](tasks/main.yml#L455 "§doc firewall.cross-host") · [explicit DENY](tasks/main.yml#L499 "§doc firewall.blocked") · [UFW enabled](tasks/main.yml#L549 "§doc firewall.enable") · [firewalld masked](tasks/main.yml#L582 "§doc firewall.firewalld") · [logging](tasks/main.yml#L627 "§doc firewall.logging")
+- **Settings you change:** [public ports](../common/defaults/main/firewall.yml#L7 "§doc firewall.allowed-ports-setting"), [egress filtering](../common/defaults/main/firewall.yml#L35 "§doc firewall.egress-settings") and [pruning](../common/defaults/main/firewall.yml#L86 "§doc firewall.prune-setting") (shared, `roles/common`); [manual peer rules](defaults/main.yml#L10 "§doc firewall.cross-host-setting"), [the escape hatches and blocked ports](defaults/main.yml#L32 "§doc firewall.settings") (`defaults/main.yml`); each project's `public_ports`, `peer_ports` and `egress_ports` in `projects`.
+- **The tasks**, `tasks/main.yml`: [UFW installed](tasks/main.yml#L120 "§doc firewall.install") · [a clean baseline on the first run](tasks/main.yml#L182 "§doc firewall.reset") · [default policies](tasks/main.yml#L226 "§doc firewall.defaults") · [SSH rate limit](tasks/main.yml#L329 "§doc firewall.ssh-limit") · [public ports](tasks/main.yml#L399 "§doc firewall.allowed-ports") · [projects' public ports](tasks/main.yml#L477 "§doc firewall.public-ports") · [peer rules](tasks/main.yml#L520 "§doc firewall.cross-host") · [explicit DENY](tasks/main.yml#L564 "§doc firewall.blocked") · [UFW enabled](tasks/main.yml#L614 "§doc firewall.enable") · [firewalld masked](tasks/main.yml#L647 "§doc firewall.firewalld") · [logging](tasks/main.yml#L692 "§doc firewall.logging")
 - **Peers**, [tasks/cross_host_rules.yml](tasks/cross_host_rules.yml#L2 "§doc firewall.cross-host-gen"); **per-account rules** for the projects and the WAF, [tasks/owner_rules.yml](tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"); **pruning**, [tasks/prune.yml](tasks/prune.yml#L2 "§doc firewall.prune")
 - **Egress**, `tasks/egress.yml`: [the overview](tasks/egress.yml#L48 "§doc firewall.egress") · [rules per feature](tasks/egress.yml#L116 "§doc firewall.egress-auto") · [the mail relay](tasks/egress.yml#L152 "§doc firewall.egress-smtp") · [webhooks](tasks/egress.yml#L397 "§doc firewall.egress-webhook") · [shared rules merged](tasks/egress.yml#L605 "§doc firewall.egress-merge"); the mail relay's [provider ranges](filter_plugins/smtp_egress.py#L2 "§doc firewall.smtp-ranges"), [DNS-following rules](tasks/smtp_resolved.yml#L2 "§doc firewall.smtp-resolved") and [their refresh script](templates/smtp-egress-refresh.sh.j2#L2 "§doc firewall.smtp-refresh")
 

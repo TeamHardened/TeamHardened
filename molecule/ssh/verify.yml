@@ -784,3 +784,45 @@
           - "'ansible_port' in stop_message"
           - before.stat.checksum == after.stat.checksum
         fail_msg: "stopped={{ role_stopped }} message={{ stop_message | default('') }}"
+
+# Hardware keys only (PubkeyAcceptedAlgorithms): an admin whose key is of
+# another type would be locked out, so the run stops first and names them.
+- name: Verify — sshd_config refuses a key type that locks an admin out
+  hosts: all
+  become: true
+  gather_facts: true
+  roles:
+    - common
+  tasks:
+    - name: Run the ssh role accepting security keys only
+      block:
+        - name: Run the ssh role
+          ansible.builtin.include_role:
+            name: ssh
+          vars:
+            admin_group: admins
+            gui_x11_forwarding_enabled: false
+            tailscale_ssh: false
+            admin_users:
+              - {name: keyadmin, uid: 1001, ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLEKEYEXAMPLEKEYEXAMPLEKEY keyadmin@molecule"}
+              - {name: hwadmin, uid: 1002, ssh_public_key: "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAA hwadmin@molecule"}
+              - {name: gone, uid: 1003, suspended: "2026-01-01", ssh_public_key: "ssh-rsa AAAAB3NzaC1yc2E gone@molecule"}
+            sshd_config:
+              PubkeyAcceptedAlgorithms: sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com
+
+        - name: The role should have stopped
+          ansible.builtin.set_fact:
+            key_role_stopped: false
+      rescue:
+        - name: Record why the role stopped
+          ansible.builtin.set_fact:
+            key_role_stopped: true
+            key_stop_message: "{{ ansible_failed_result.msg | default('') }}"
+
+    # keyadmin only: hwadmin's key is accepted, and gone is suspended.
+    - name: Assert the role stopped and named only the admin it would lock out
+      ansible.builtin.assert:
+        that:
+          - key_role_stopped
+          - "'the key of keyadmin is of another type' in key_stop_message"
+        fail_msg: "stopped={{ key_role_stopped }} message={{ key_stop_message | default('') }}"

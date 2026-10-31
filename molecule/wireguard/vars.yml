@@ -1,0 +1,21 @@
+---
+# Test-only: the settings converge.yml and verify.yml give the firewall and
+# wireguard roles (play vars_files), kept in one place.
+admin: "{{ groups['wg_admins'] | first }}"
+ssh_port: 22
+server_hostname: "{{ inventory_hostname }}.molecule.test"
+alert_email_from: alerts@molecule.test
+alert_email: ops@molecule.test
+container_mode: none
+port_knocking_enabled: false
+tailscale_enabled: false
+cloudflared_enabled: false
+webhook_enabled: false
+ids_enabled: false
+syslog_remote_host: ""
+firewall_egress_enabled: true
+wireguard_enabled: true
+wireguard_admin_peers:
+  - name: molecule-admin
+    public_key: "{{ hostvars[admin].admin_pub.content | b64decode | trim }}"
+    wireguard_ip: 10.100.0.200

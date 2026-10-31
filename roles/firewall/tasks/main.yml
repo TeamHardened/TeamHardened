@@ -271,6 +271,61 @@
 # allowlist task below therefore always skips the SSH entry (see its comment).
 # -----------------------------------------------------------------------------
 
+# §doc firewall.ssh-vpn-only — SSH only over the VPN, without locking you out
+# firewall_ssh_public_enabled: false removes the public SSH rule below, so
+# sshd is reachable only through the VPN interfaces the tailscale and
+# wireguard roles trust. Three checks come first, each against a lockout:
+# a VPN must be configured (else nothing would reach sshd), port knocking
+# must be off (it exists to open SSH publicly after a knock), and this run's
+# own connection must arrive on a VPN address. The last one reads the
+# address this SSH session reached, from the session itself
+# ($SSH_CONNECTION, its third field): a Tailscale address (100.64.0.0/10,
+# fd7a:115c:a1e0::/48) or this host's wireguard_ip. A connection that is
+# not SSH (a console, a test container) has none, and is not cut off.
+- name: Check what closing the public SSH port needs
+  when: not (firewall_ssh_public_enabled | bool)
+  block:
+    - name: Refuse closing public SSH without a VPN, or with port knocking
+      ansible.builtin.assert:
+        that:
+          - (tailscale_enabled | bool) or (wireguard_enabled | bool)
+          - not (port_knocking_enabled | bool)
+        fail_msg: >-
+          firewall_ssh_public_enabled: false needs tailscale_enabled or
+          wireguard_enabled (nothing else would reach sshd), and cannot be
+          combined with port_knocking_enabled, which opens SSH publicly after
+          the knock. Set one VPN up first, or keep public SSH.
+        quiet: true
+
+    - name: Read the address this SSH session arrived on
+      ansible.builtin.command: printenv SSH_CONNECTION
+      become: false
+      register: _firewall_ssh_session
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Refuse closing public SSH while this run connects over it
+      vars:
+        _server: "{{ (_firewall_ssh_session.stdout | trim).split()[2] | default('') }}"
+        _octets: "{{ _server.split('.') }}"
+        _on_tailscale: >-
+          {{ (_octets | length == 4 and _octets[0] == '100' and (_octets[1] | int) >= 64 and (_octets[1] | int) <= 127)
+             or _server is match('(?i)^fd7a:115c:a1e0:') }}
+        _on_wireguard: "{{ _server == (wireguard_ip | default('') | string).split('/') | first }}"
+      ansible.builtin.assert:
+        that: >-
+          _server | length == 0
+          or ((tailscale_enabled | bool) and _on_tailscale | bool)
+          or ((wireguard_enabled | bool) and _on_wireguard | bool)
+        fail_msg: >-
+          This run reaches {{ inventory_hostname }} at {{ _server }}, not over
+          the VPN: closing public SSH now would cut it off. Connect over the
+          VPN first: set ansible_host in hosts.yml to the host's
+          {{ 'Tailscale (100.x)' if tailscale_enabled | bool else 'WireGuard (wireguard_ip)' }}
+          address, then run again.
+        quiet: true
+
 # §doc firewall.ssh-limit — SSH rate limit
 - name: Rate-limit SSH to stop automated brute-force login attempts
   community.general.ufw:
@@ -281,7 +336,17 @@
     # mistake (e.g. after editing ssh_port before sshd has moved) would lock
     # every admin out; change-ssh-port.yml and the knockd role own it instead.
     comment: "SSH (rate-limited — auto-bans IPs exceeding 6 connections/30s)"
-  when: not (port_knocking_enabled | default(false) | bool)
+  when:
+    - not (port_knocking_enabled | default(false) | bool)
+    - firewall_ssh_public_enabled | bool
+
+- name: Close the public SSH port (SSH only over the VPN)
+  community.general.ufw:
+    rule: limit
+    port: "{{ ssh_port | string }}"
+    proto: tcp
+    delete: true
+  when: not (firewall_ssh_public_enabled | bool)
   # Skipped when port_knocking_enabled: true — the knockd role manages SSH
   # access dynamically via per-IP UFW rules. A public allow rule here would
   # defeat port knocking by leaving SSH reachable without the knock sequence.

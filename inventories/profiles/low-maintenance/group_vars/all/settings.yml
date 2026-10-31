@@ -1,0 +1,32 @@
+---
+# =============================================================================
+# Profile: low maintenance — one server, one admin, a few minutes a month.
+# Why each choice, and what it leaves out: ../../README.md (this profile's
+# README). Only what differs from the defaults is here; every other setting
+# keeps its default (roles/common/defaults/main/, each role's defaults/).
+# =============================================================================
+
+# Updates install every night (the default), and the server reboots by
+# itself when one needs it (a new kernel), at a quiet hour: no update waits
+# for you to find the time.
+unattended_upgrades_reboot_enabled: true
+unattended_upgrades_reboot_time: "03:30"
+
+# CrowdSec blocks addresses its community has seen attacking, and those its
+# own log analysis catches, with nothing to tend.
+crowdsec_enabled: true
+
+# ClamAV loads its signatures into memory for every scan (1 to 2 GB), more
+# than a small server spares. rkhunter, chkrootkit and AIDE keep watching
+# for tampering.
+clamav_enabled: false
+
+# -----------------------------------------------------------------------------
+# After the first run (README, "After the first run")
+# -----------------------------------------------------------------------------
+
+# 1. Backups, nightly, to storage off this server (restic). Put the
+#    repository password and the storage keys in secrets.yml first
+#    (vault/secrets.yml.example, "Backups"), then uncomment:
+# backup_enabled: true
+# backup_restic_repo: "s3:https://s3.example.com/my-bucket/server1"

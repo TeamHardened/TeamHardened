@@ -17,6 +17,18 @@ firewall_public_ports: []
   # - { port: 80,  proto: tcp, comment: "HTTP  — add only if running a web server" }
   # - { port: 443, proto: tcp, comment: "HTTPS — add only if running a web server" }
 
+# §doc firewall.ssh-public-setting — SSH from the internet, or only over the VPN
+# false closes the public SSH port: admins reach SSH only through Tailscale
+# or WireGuard, which every connection must first authenticate to, so the
+# internet's scanners and password sprayers never reach sshd at all. Needs
+# tailscale_enabled or wireguard_enabled, and is refused while this run
+# itself connects over a public address (it would cut you off): bring the
+# VPN up first, set ansible_host to the host's VPN address, then set this
+# false. If the VPN fails, the provider's web console is the way back in.
+# Read by the firewall role and change-ssh-port.yml .
+# Learn: roles/firewall/README.md#ssh-only-over-the-vpn
+firewall_ssh_public_enabled: true
+
 # -----------------------------------------------------------------------------
 
 # =============================================================================

@@ -110,6 +110,130 @@
 
 # Turning WireGuard off on one server: the interface goes down, the keys and
 # configuration are deleted, and the other server can no longer reach it.
+# firewall_ssh_public_enabled: false on wg-debian13: refused without a VPN
+# and while the session arrives on a public address (the firewall role reads
+# that from $SSH_CONNECTION, which Molecule's Docker connection lacks, so the
+# test sets it), accepted over WireGuard; then port 22 answers through the
+# tunnel only, tried from the admin workstation (joined above; the other
+# server's own outbound filter would block the public try either way). A
+# listener stands in for sshd, which these containers lack.
+- name: Verify — SSH only over the VPN
+  hosts: wg-debian13
+  become: true
+  vars_files:
+    - vars.yml
+  vars:
+    peer: wg-admin
+    # The admin's key is read by converge.yml only; the firewall needs none.
+    wireguard_admin_peers: [{name: molecule-admin, public_key: unused, wireguard_ip: 10.100.0.200}]
+  roles:
+    - common
+  tasks:
+    - name: Close public SSH with no VPN
+      block:
+        - name: Run the firewall role with firewall_ssh_public_enabled false and no VPN
+          ansible.builtin.include_role:
+            name: firewall
+          vars:
+            firewall_ssh_public_enabled: false
+            wireguard_enabled: false
+        - name: The role should have refused
+          ansible.builtin.set_fact:
+            no_vpn_refused: false
+      rescue:
+        - name: Record the refusal
+          ansible.builtin.set_fact:
+            no_vpn_refused: "{{ ansible_failed_result.msg is search('needs tailscale_enabled or\\s+wireguard_enabled') }}"
+
+    - name: Close public SSH while the session arrives on a public address
+      block:
+        - name: Run the firewall role from a session on 198.51.100.7
+          ansible.builtin.include_role:
+            name: firewall
+            apply:
+              environment:
+                SSH_CONNECTION: "203.0.113.5 50000 198.51.100.7 22"
+          vars:
+            firewall_ssh_public_enabled: false
+        - name: The role should have refused
+          ansible.builtin.set_fact:
+            public_refused: false
+      rescue:
+        - name: Record the refusal
+          ansible.builtin.set_fact:
+            public_refused: "{{ ansible_failed_result.msg is search('at 198.51.100.7, not over\\s+the VPN') }}"
+
+    - name: Assert both were refused, with their reasons
+      ansible.builtin.assert:
+        that:
+          - no_vpn_refused | bool
+          - public_refused | bool
+
+    - name: Listen on port 22 (all addresses), for sshd
+      ansible.builtin.shell: >-
+        nohup python3 -c 'import socket; s = socket.create_server(("", 22));
+        [s.accept() for _ in iter(int, 1)]' >/dev/null 2>&1 &
+        echo $! > /run/molecule-22.pid
+      changed_when: true
+
+    - name: Wait for the listener
+      ansible.builtin.wait_for:
+        port: 22
+        timeout: 10
+
+    - name: Connect to port 22 from the admin workstation, public SSH still open
+      ansible.builtin.shell: &reach22 |
+        c() { timeout 4 bash -c "exec 3<>/dev/tcp/$1/22" 2>/dev/null && echo open || echo blocked; }
+        echo "tunnel: $(c {{ wireguard_ip }})"
+        echo "physical: $(c {{ ansible_facts.default_ipv4.address }})"
+      args:
+        executable: /bin/bash
+      delegate_to: "{{ peer }}"
+      register: before
+      changed_when: false
+
+    - name: Run the firewall role from a session that arrived over WireGuard
+      ansible.builtin.include_role:
+        name: firewall
+        apply:
+          environment:
+            SSH_CONNECTION: "10.100.0.200 50000 {{ wireguard_ip }} 22"
+      vars:
+        firewall_ssh_public_enabled: false
+
+    - name: Connect to port 22 from the admin workstation, public SSH closed
+      ansible.builtin.shell: *reach22
+      args:
+        executable: /bin/bash
+      delegate_to: "{{ peer }}"
+      register: after
+      changed_when: false
+
+    - name: Stop the listener
+      ansible.builtin.shell: kill "$(cat /run/molecule-22.pid)"; rm -f /run/molecule-22.pid
+      changed_when: true
+
+    - name: Assert port 22 answers publicly before, and only through the tunnel after
+      ansible.builtin.assert:
+        that:
+          - "before.stdout_lines == ['tunnel: open', 'physical: open']"
+          - "after.stdout_lines == ['tunnel: open', 'physical: blocked']"
+        fail_msg: "before {{ before.stdout_lines }}, after {{ after.stdout_lines }}"
+
+    - name: Open public SSH again (the default)
+      ansible.builtin.include_role:
+        name: firewall
+
+    - name: Read the SSH rule
+      ansible.builtin.command: ufw status
+      register: ufw_status
+      changed_when: false
+
+    - name: Assert the rate-limited public SSH rule is back
+      ansible.builtin.assert:
+        that: ufw_status.stdout is search('22/tcp\\s+LIMIT')
+        fail_msg: "{{ ufw_status.stdout }}"
+
 - name: Verify — wireguard_enabled false takes WireGuard off a server
   hosts: wg-rockylinux10
   become: true

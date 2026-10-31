@@ -1,0 +1,45 @@
+---
+# =============================================================================
+# Profile: small business — a company's web services; a few admins who look
+# at the alerts weekly. Why each choice, and what it leaves out:
+# ../../README.md (this profile's README). Only what differs from the
+# defaults is here.
+# =============================================================================
+
+# Updates install every night (the default), and the server reboots itself
+# when one needs it, at the default 04:00: a missed kernel update is a
+# bigger risk than a minute of downtime before dawn.
+unattended_upgrades_reboot_enabled: true
+
+# Blocklists and log analysis (CrowdSec), and a network intrusion detector
+# watching the traffic itself (Suricata): each raises alerts the weekly look
+# reviews.
+crowdsec_enabled: true
+suricata_enabled: true
+
+# -----------------------------------------------------------------------------
+# After the first run, in order (README, "After the first run")
+# -----------------------------------------------------------------------------
+
+# 1. Admin access over Tailscale. Put an auth key in secrets.yml
+#    (vault_tailscale_authkey), then uncomment and run again:
+# tailscale_enabled: true
+
+# 2. SSH only over Tailscale. First set ansible_host in hosts.yml to the
+#    server's Tailscale address (100.x, from `tailscale ip -4` on it) and
+#    check that `ssh -p <port> <admin>@<that address>` works; then:
+# firewall_ssh_public_enabled: false
+
+# 3. Backups, nightly, off this server; the README has the monthly restore
+#    test. The repository password and storage keys go in secrets.yml first:
+# backup_enabled: true
+# backup_restic_repo: "s3:https://s3.example.com/my-bucket/server1"
+
+# 4. Logs copied to a collector of your own (docs/syslog-collector), so an
+#    intruder cannot erase the record; its CA certificate goes in
+#    secrets.yml (vault_syslog_ca_cert):
+# syslog_remote_host: "logs.example.com"
+
+# 5. Monitoring: put one host in a [monitoring_server] group in hosts.yml
+#    (roles/monitoring_server/README.md), then:
+# monitoring_enabled: true

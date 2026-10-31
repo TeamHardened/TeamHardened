@@ -17,9 +17,13 @@ monitoring-pki/
 # the example is part of the playbook. Its answers and secrets, if anyone
 # runs it as is, stay out too.
 /inventories/*
+!/inventories/profiles/
 !/inventories/example/
 /inventories/example/group_vars/all/prompted.yml
 /inventories/example/group_vars/all/secrets.yml
+/inventories/profiles/*/hosts.yml
+/inventories/profiles/*/group_vars/all/prompted.yml
+/inventories/profiles/*/group_vars/all/secrets.yml
 
 # Vault password files (if ever placed at project root)
 .vault-pass

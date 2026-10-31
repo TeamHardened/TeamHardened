@@ -36,7 +36,8 @@
 # §doc playbook.new-deployment — A first run with no deployment yet
 # A junior admin's first run needs no files prepared in advance: when the
 # inventory given with -i (else ansible.cfg's inventories/production) does
-# not exist, this play asks for the one server, checks its SSH host key with
+# not exist, or holds settings but no hosts.yml (a profile copied from
+# inventories/profiles/), this play asks for the one server, checks its SSH host key with
 # you, writes the deployment's hosts.yml and an empty settings.yml, and
 # reloads the inventory, so the next play provisions that server in the
 # same run. The first run's other prompts (the admin account, mail, the
@@ -54,20 +55,25 @@
     _deployment: "{{ ansible_inventory_sources | first }}"
     _known_hosts: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh/known_hosts"
   tasks:
-    - name: Check whether the deployment exists
+    - name: Check whether the deployment and its hosts.yml exist
       ansible.builtin.stat:
-        path: "{{ _deployment }}"
+        path: "{{ item }}"
+      loop: ["{{ _deployment }}", "{{ _deployment }}/hosts.yml"]
       register: _deployment_stat
 
-    # Only for one inventory source that does not exist and an inventory with
-    # no hosts: an existing deployment, a host list given with -i, or several
-    # sources are never touched.
+    # Only for one inventory source with no hosts: a directory that does not
+    # exist yet, or one with settings but no hosts.yml (a profile copied from
+    # inventories/profiles/). An existing deployment, a host list given with
+    # -i, or several sources are never touched.
     - name: Create a new deployment
       ansible.builtin.include_tasks: tasks/new-deployment.yml
+      vars:
+        _deployment_exists: "{{ _deployment_stat.results[0].stat.exists }}"
       when:
         - ansible_inventory_sources | length == 1
-        - not _deployment_stat.stat.exists
         - groups['all'] | length == 0
+        - not _deployment_stat.results[0].stat.exists or _deployment_stat.results[0].stat.isdir
+        - not _deployment_stat.results[1].stat.exists
 
 - name: Provision Linux host server with Docker
   hosts: all

@@ -59,10 +59,10 @@ A login passes six controls in order. Each one stops something the others do not
 | Non-admin SSH access | [AllowGroups](templates/sshd_config.j2#L207 "§doc ssh.allowgroups") — every other account is rejected before authentication |
 | Weak or quantum-vulnerable key exchange | [restricted ciphers, MACs and post-quantum key exchange](templates/sshd_config.j2#L308 "§doc ssh.crypto") |
 | Lateral movement through a forwarded agent, firewall bypass through tunnels | [forwarding, tunnels and the agent](templates/sshd_config.j2#L229 "§doc ssh.forwarding") |
-| Weak host keys | [host keys](templates/sshd_config.j2#L61 "§doc ssh.host-keys") — DSA and RSA [replaced](tasks/main.yml#L200 "§doc ssh.host-key-tasks") by Ed25519 and ECDSA-384 |
-| Cloud images re-enabling weak settings | [cloud-image drop-ins removed](tasks/main.yml#L166 "§doc ssh.cloud-dropins") |
+| Weak host keys | [host keys](templates/sshd_config.j2#L61 "§doc ssh.host-keys") — DSA and RSA [replaced](tasks/main.yml#L226 "§doc ssh.host-key-tasks") by Ed25519 and ECDSA-384 |
+| Cloud images re-enabling weak settings | [cloud-image drop-ins removed](tasks/main.yml#L192 "§doc ssh.cloud-dropins") |
 | A new admin's key used before they enroll, or an admin locked out for good | [per-admin enrollment windows](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync"), in which [the key alone can only enroll](templates/sshd_config.j2#L521 "§doc ssh.enroll-match") ([PAM](templates/pam_sshd.j2#L59 "§doc ssh.pam-enroll")); [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll") |
-| A broken config locking everyone out | the config is [validated with sshd -t](tasks/main.yml#L412 "§doc ssh.deploy-config") before it replaces the old one |
+| A broken config locking everyone out | the config is [validated with sshd -t](tasks/main.yml#L438 "§doc ssh.deploy-config") before it replaces the old one |
 
 ### Two-factor authentication flow
 
@@ -76,7 +76,7 @@ The second step is a PAM stack (Pluggable Authentication Modules). [pam_sshd.j2 
 
 ### Post-quantum cryptography status
 
-**Key exchange is post-quantum hybrid.** SSH sessions are encrypted with a key the two sides agree on at the start. An adversary can record encrypted traffic today and decrypt it once a large enough quantum computer exists (*harvest now, decrypt later*). This role prefers hybrid key exchanges (`mlkem768x25519-sha256`, then `sntrup761x25519-sha512`) that stay secret unless an attacker breaks both a classical and a post-quantum algorithm; older clients still connect over the classical fallback. Host-key signatures are still classical: forging one needs a quantum computer *during* the connection, so they are no harvest-now risk, and OpenSSH does not ship post-quantum host keys yet. The algorithm list, the per-component status and the probe that keeps an older sshd working are in [the cryptographic hardening section](templates/sshd_config.j2#L308 "§doc ssh.crypto") and [the feature probe](tasks/main.yml#L350 "§doc ssh.feature-probe"); the long-term plan is [PQC_ROADMAP.md](../../PQC_ROADMAP.md).
+**Key exchange is post-quantum hybrid.** SSH sessions are encrypted with a key the two sides agree on at the start. An adversary can record encrypted traffic today and decrypt it once a large enough quantum computer exists (*harvest now, decrypt later*). This role prefers hybrid key exchanges (`mlkem768x25519-sha256`, then `sntrup761x25519-sha512`) that stay secret unless an attacker breaks both a classical and a post-quantum algorithm; older clients still connect over the classical fallback. Host-key signatures are still classical: forging one needs a quantum computer *during* the connection, so they are no harvest-now risk, and OpenSSH does not ship post-quantum host keys yet. The algorithm list, the per-component status and the probe that keeps an older sshd working are in [the cryptographic hardening section](templates/sshd_config.j2#L308 "§doc ssh.crypto") and [the feature probe](tasks/main.yml#L376 "§doc ssh.feature-probe"); the long-term plan is [PQC_ROADMAP.md](../../PQC_ROADMAP.md).
 
 ### Security measures in detail
 
@@ -92,6 +92,19 @@ The measures are applied in the order listed. Expand each to read what it does a
 > **Configurable:** `ssh_totp_enabled` — 🚨 turning it off leaves the key as the only factor. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L89 "§doc ssh.authentication"), [the setting](defaults/main.yml#L11 "§doc ssh.settings").
 >
 > [Read more 🡽](https://github.com/google/google-authenticator-libpam)
+
+</details>
+
+<details id="hardware-security-keys-only-optional">
+<summary><strong>Hardware security keys only (optional)</strong></summary>
+
+> **With `PubkeyAcceptedAlgorithms` set to the `sk-` types in `sshd_config`, only keys held on a FIDO2 device (YubiKey, Nitrokey, …) can log in.**
+>
+> An ordinary SSH key is a file: malware on an admin's laptop can copy it, and a copy works from anywhere. A hardware key's private half never leaves the device, and every login needs a touch on it, so neither a stolen file nor remote control of the laptop is enough. Each admin creates their key on the device (`ssh-keygen -t ed25519-sk`) and gives its public half as `ssh_public_key`. The [high-assurance profile](../../inventories/profiles/high-assurance/README.md) turns this on.
+>
+> An admin whose key is of another type could never log in again, so the run [stops first and names them](tasks/main.yml#L72 "§doc ssh.accepted-key-types"). Each admin has one key here, so a lost device locks its admin out until another superuser puts the spare's public key in their `ssh_public_key` and runs the playbook: keep a spare, and more than one superuser.
+>
+> **Configurable:** `PubkeyAcceptedAlgorithms` in `sshd_config` (`sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com`).
 
 </details>
 
@@ -341,7 +354,7 @@ Every setting and implementation detail is explained where it is set. Start with
 - **Settings you change:** [the SSH port](../common/defaults/main/ssh.yml#L7 "§doc ssh.port") (the inventory's `ansible_port`; change it later with [change-ssh-port.yml](../../change-ssh-port.yml)), [two-factor login, who may log in, the RSA host key](defaults/main.yml#L11 "§doc ssh.settings"), [sshd's own settings, `sshd_config`](defaults/main.yml#L38 "§doc ssh.sshd-config") ([checked](tasks/main.yml#L49 "§doc ssh.sshd-config-checks")), and the admin accounts and their keys in the [users](../users/README.md) role.
 - **The sshd configuration**, `templates/sshd_config.j2`: [host keys](templates/sshd_config.j2#L61 "§doc ssh.host-keys") · [key + TOTP authentication](templates/sshd_config.j2#L89 "§doc ssh.authentication") · [no password logins](templates/sshd_config.j2#L118 "§doc ssh.passwords") · [no root login](templates/sshd_config.j2#L155 "§doc ssh.root-login") · [rate limits](templates/sshd_config.j2#L164 "§doc ssh.rate-limit") · [AllowGroups](templates/sshd_config.j2#L207 "§doc ssh.allowgroups") · [forwarding and tunnels](templates/sshd_config.j2#L229 "§doc ssh.forwarding") · [cryptography](templates/sshd_config.j2#L308 "§doc ssh.crypto") · [logging](templates/sshd_config.j2#L427 "§doc ssh.logging") · [banner and the rest](templates/sshd_config.j2#L442 "§doc ssh.misc") · [Tailscale SSH](templates/sshd_config.j2#L506 "§doc ssh.tailscale")
 - **The PAM stack**, `templates/pam_sshd.j2`: [the TOTP step](templates/pam_sshd.j2#L17 "§doc ssh.pam-auth") · [account and session, per distribution](templates/pam_sshd.j2#L106 "§doc ssh.pam-session")
-- **The tasks**, `tasks/main.yml`: [cloud-image drop-ins removed](tasks/main.yml#L166 "§doc ssh.cloud-dropins") · [host keys replaced](tasks/main.yml#L200 "§doc ssh.host-key-tasks") · [what the installed sshd supports](tasks/main.yml#L350 "§doc ssh.feature-probe") · [the config deployed and validated](tasks/main.yml#L412 "§doc ssh.deploy-config") · [TOTP enrollment set up](tasks/main.yml#L388 "§doc ssh.totp-helper") · [the active admins](tasks/totp.yml#L154 "§doc ssh.enroll-admins")
+- **The tasks**, `tasks/main.yml`: [cloud-image drop-ins removed](tasks/main.yml#L192 "§doc ssh.cloud-dropins") · [host keys replaced](tasks/main.yml#L226 "§doc ssh.host-key-tasks") · [what the installed sshd supports](tasks/main.yml#L376 "§doc ssh.feature-probe") · [the config deployed and validated](tasks/main.yml#L438 "§doc ssh.deploy-config") · [TOTP enrollment set up](tasks/main.yml#L414 "§doc ssh.totp-helper") · [the active admins](tasks/totp.yml#L154 "§doc ssh.enroll-admins")
 - **TOTP enrollment**: [the windows, kept by totp-enroll-sync](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync") · [the forced command for the window](templates/sshd_config.j2#L521 "§doc ssh.enroll-match") · [nullok for the window only](templates/pam_sshd.j2#L59 "§doc ssh.pam-enroll") · [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll")
 - **Per distribution**, package names, paths and service names: [Debian and Ubuntu](vars/Debian.yml#L2 "§doc ssh.vars-debian") · [Rocky and AlmaLinux](vars/RedHat.yml#L2 "§doc ssh.vars-redhat") · [openSUSE](vars/Suse.yml#L2 "§doc ssh.vars-suse")
 

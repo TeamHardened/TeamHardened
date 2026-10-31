@@ -1,0 +1,65 @@
+---
+# =============================================================================
+# Profile: high assurance — a likely target of skilled, patient attackers.
+# Changes are planned and reviewed; alerts are read daily. Why each choice,
+# and what no server setting can do: ../../README.md (this profile's
+# README). Only what differs from the defaults is here.
+# =============================================================================
+
+# Security updates still install every night (the default); reboots wait
+# for a planned window, when someone is watching (unattended_upgrades_reboot_enabled
+# stays false). The README's monthly window covers reboots and image updates.
+
+# Admin logins with hardware security keys only (FIDO2: YubiKey, Nitrokey,
+# …): the private key never leaves the device and every login needs a touch,
+# so a stolen laptop or a key copied by malware is not a way in. Every
+# admin's ssh_public_key must be an sk- key (ssh-keygen -t ed25519-sk); the
+# run stops and names anyone it would lock out.
+sshd_config:
+  PubkeyAcceptedAlgorithms: sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com
+
+# The admins' way in: WireGuard (the first run asks for this server's
+# address in it). Admin workstations join as peers (step 1 below).
+wireguard_enabled: true
+
+# Detection in depth: blocklists and log analysis (CrowdSec), the network
+# traffic (Suricata), and every process and file the kernel sees (Falco).
+crowdsec_enabled: true
+suricata_enabled: true
+falco_enabled: true
+
+# Outbound traffic denied unless allowed: a compromised server cannot call
+# its operator or send your data out on an arbitrary port. Each feature
+# opens what it needs; add your own in firewall_egress_allowlist.
+firewall_egress_enabled: true
+
+# -----------------------------------------------------------------------------
+# After the first run, in order (README, "After the first run")
+# -----------------------------------------------------------------------------
+
+# 1. Admin workstations in the WireGuard network: each admin's public key
+#    and an address from .200 up (roles/wireguard/README.md):
+# wireguard_admin_peers:
+#   - name: "alice-laptop"
+#     wireguard_ip: "10.100.0.200"
+#     public_key: "base64pubkeyhere=="
+
+# 2. SSH only over WireGuard. First set ansible_host in hosts.yml to the
+#    server's wireguard_ip and check that SSH works through the tunnel; then:
+# firewall_ssh_public_enabled: false
+
+# 3. Logs copied, over mutual TLS, to a collector of your own on another
+#    machine (docs/syslog-collector): this server can send it logs but has
+#    no login there to erase them. The certificates go in secrets.yml:
+# syslog_remote_host: "logs.example.com"
+# syslog_mtls_enabled: true
+
+# 4. A Wazuh manager you run (docs/wazuh-server), for file integrity and
+#    log analysis across hosts; the enrollment password goes in secrets.yml:
+# wazuh_agent_enabled: true
+# wazuh_manager_host: "10.100.0.10"
+
+# 5. Backups to an append-only repository (README, "Backups the server
+#    cannot delete"); the repository password and keys go in secrets.yml:
+# backup_enabled: true
+# backup_restic_repo: "rest:https://backup.example.com:8000/server1"

@@ -69,6 +69,37 @@
       Got: {{ sshd_config | to_json }}
     quiet: true
 
+# §doc ssh.accepted-key-types — Every admin's key still accepted
+# PubkeyAcceptedAlgorithms narrows the key types sshd accepts, e.g. to
+# hardware security keys only (sk-ssh-ed25519@openssh.com: the private key
+# never leaves the device, and each login needs a touch). An admin whose
+# key is of another type could then never log in again, so the run stops
+# first and names them. A value starting with +, - or ^ edits OpenSSH's
+# own list instead of replacing it, and is left to `sshd -t`.
+- name: Refuse admin keys sshd would no longer accept
+  vars:
+    _accepted: "{{ (sshd_config.PubkeyAcceptedAlgorithms | string).split(',') | map('trim') | list }}"
+    # Active admins (suspended omitted or empty) whose key type is not listed.
+    _refused: >-
+      {%- set out = [] -%}
+      {%- for u in admin_users if not (u.suspended | default(false)) and (u.ssh_public_key | default('')) | length > 0 -%}
+        {%- if (u.ssh_public_key | trim).split() | first not in _accepted -%}
+          {%- set _ = out.append(u.name) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+  ansible.builtin.assert:
+    that: _refused | length == 0
+    fail_msg: >-
+      sshd_config.PubkeyAcceptedAlgorithms accepts only {{ _accepted | join(', ') }},
+      but the key of {{ _refused | join(', ') }} is of another type: they could
+      no longer log in. Give each a key of an accepted type (a hardware key:
+      ssh-keygen -t ed25519-sk), or widen the list.
+    quiet: true
+  when:
+    - sshd_config.PubkeyAcceptedAlgorithms is defined
+    - (sshd_config.PubkeyAcceptedAlgorithms | string) is not match('[+^-]')
+
 # =============================================================================
 # Package installation
 # =============================================================================

@@ -12,11 +12,13 @@
   ansible.builtin.pause:
     prompt: |2
 
-      There is no deployment at {{ _deployment }} yet.
+      {{ ('There are settings at ' ~ _deployment ~ ' but no hosts.yml yet.')
+         if _deployment_exists | bool else ('There is no deployment at ' ~ _deployment ~ ' yet.') }}
 
       A deployment is one directory: hosts.yml lists your servers and how
       to reach them, group_vars/all/settings.yml what you change from the
-      defaults. This run creates it for one server, then provisions it.
+      defaults. This run creates it for one server (keeping any settings
+      already there), then provisions it.
       (Meant another deployment? Answer no and give its directory with -i.)
 
       Create a new deployment there? [yes]
@@ -62,11 +64,28 @@
       SSH port [22]
   register: _port_answer
 
+# WireGuard turned on by the settings already there (a profile): every host
+# needs its own address in the mesh, so ask for this one's.
+- name: Prompt for the server's WireGuard address
+  ansible.builtin.pause:
+    prompt: |2
+
+      WireGuard is on in this deployment's settings. Each server needs its own
+      address inside the WireGuard network (wireguard_subnet, 10.100.0.0/24 by
+      default; admin workstations take .200 and up).
+
+      WireGuard address [10.100.0.1]
+  register: _wg_answer
+  when: wireguard_enabled | default(false) | bool
+
 - name: Record the answers
   ansible.builtin.set_fact:
     _new_fqdn: "{{ _fqdn_answer.user_input | trim | lower }}"
     _new_address: "{{ (_address_answer.user_input | trim) or (_fqdn_answer.user_input | trim | lower) }}"
     _new_port: "{{ (_port_answer.user_input | trim) or '22' }}"
+    _new_wireguard_ip: >-
+      {{ ((_wg_answer.user_input | default('') | trim) or '10.100.0.1')
+         if wireguard_enabled | default(false) | bool else '' }}
     # The host's name in the inventory: the host name's first label.
     _new_name: "{{ (_fqdn_answer.user_input | trim | lower).split('.') | first | regex_replace('[^a-z0-9_-]', '-') }}"
 
@@ -77,10 +96,12 @@
       - _new_address is match('^[A-Za-z0-9.:-]+$')
       - _new_port is match('^[0-9]+$')
       - (_new_port | int) >= 1 and (_new_port | int) <= 65535
+      - _new_wireguard_ip == '' or _new_wireguard_ip is match('^([0-9]{1,3}\.){3}[0-9]{1,3}$')
     fail_msg: >-
       "{{ _new_fqdn }}" must be a full host name with a dot (web01.example.com),
-      "{{ _new_address }}" an IP address or DNS name, and "{{ _new_port }}" a
-      port from 1 to 65535. Nothing was created; run the playbook again.
+      "{{ _new_address }}" an IP address or DNS name, "{{ _new_port }}" a
+      port from 1 to 65535{{ (', and "' ~ _new_wireguard_ip ~ '" an IPv4 address') if _new_wireguard_ip else '' }}.
+      Nothing was created; run the playbook again.
     quiet: true
 
 # §doc playbook.host-key — The server's SSH host key, checked once

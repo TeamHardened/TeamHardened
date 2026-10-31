@@ -14,7 +14,7 @@
 #   ansible-lint    — safety profile: risky patterns, bad modules, missing changed_when
 #                     + ci/check-no-end-host.sh (no play-ending meta in roles)
 #                     + ci/check-template-exists.py, check-vault-example-sync.py,
-#                       check-vars-consumed.py, check-doc-links.py,
+#                       check-vars-consumed.py, check-profiles.py, check-doc-links.py,
 #                       check-readme-skeleton.py, check-alert-path.py,
 #                       check-role-parity.sh
 #   yaml-lint       — YAML structure validation across all .yml files
@@ -87,6 +87,9 @@ jobs:
 
       - name: Every setting (role default) is read by something
         run: python3 ci/check-vars-consumed.py
+
+      - name: The example deployments name only existing settings
+        run: python3 ci/check-profiles.py
 
       - name: Documentation links, anchors and diagrams resolve
         run: python3 ci/check-doc-links.py

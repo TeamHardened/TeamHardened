@@ -1,6 +1,6 @@
 # Settings: structure, names and example profiles
 
-**Status:** decided (2026-10-30, [Decisions](#decisions)); steps 1 and 2 of the [order of work](#order-of-work) built (2026-10-31): every default is in its role or in `roles/common/defaults/main/<subject>.yml`, and the three interim files are gone. Next: the example profiles (step 3).
+**Status:** decided (2026-10-30, [Decisions](#decisions)); steps 1 and 2 of the [order of work](#order-of-work) built (2026-10-31): every default is in its role or in `roles/common/defaults/main/<subject>.yml`, and the three interim files are gone. Step 3 built the same day: the profiles are in `inventories/profiles/` (not `examples/`, too close to `inventories/example/`), checked by `ci/check-profiles.py`, which checks their setting names and types rather than running the playbook; `firewall_ssh_public_enabled` was added for their VPN-only SSH.
 
 How a deployment's settings are organised, named and shared, with three goals:
 - a new admin can find every setting for one subject in one place;

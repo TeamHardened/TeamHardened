@@ -16,6 +16,10 @@ all:
       ansible_port: {{ _new_port }}
       # The host's name (login banner, alert emails, certificates).
       server_hostname: {{ _new_fqdn }}
+{% if _new_wireguard_ip %}
+      # Its address inside the WireGuard network, unique per host.
+      wireguard_ip: {{ _new_wireguard_ip }}
+{% endif %}
 
       # A development server: project-admins may edit their projects'
       # Compose files. Never on a production host (roles/users/README.md).

@@ -68,12 +68,16 @@
     # Open the new port BEFORE modifying sshd_config. If sshd is restarted on
     # the new port before UFW permits it, the host becomes unreachable on both
     # old and new ports simultaneously. Opening first eliminates that window.
+    #
+    # With firewall_ssh_public_enabled: false there is no public SSH rule to
+    # move: the VPN interfaces (tailscale0, wg0) already let any port through.
     - name: Open new SSH port in UFW
       community.general.ufw:
         rule: limit
         port: "{{ new_port | string }}"
         proto: tcp
         comment: "SSH"
+      when: firewall_ssh_public_enabled | default(true) | bool
 
     # Replace only the Port directive — all other hardening settings written by
     # the ssh role remain intact. The validate clause runs sshd -t against the
