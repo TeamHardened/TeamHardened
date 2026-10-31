@@ -1,0 +1,82 @@
+---
+# =============================================================================
+# ssh role — internal values (not settings: change sshd through sshd_config,
+# defaults/main.yml)
+# =============================================================================
+
+# sshd keywords the playbook sets itself, from other settings or detection:
+# refused in sshd_config, with the reason (tasks/main.yml, "Validate
+# sshd_config").
+ssh_sshd_owned_keys:
+  Port: the inventory's ansible_port (move it with change-ssh-port.yml)
+  ListenAddress: every interface; the firewall decides who reaches the port
+  Protocol: protocol 2 only
+  HostKey: ssh_rsa_host_key_enabled
+  AuthenticationMethods: ssh_totp_enabled
+  KbdInteractiveAuthentication: ssh_totp_enabled
+  ChallengeResponseAuthentication: ssh_totp_enabled
+  UsePAM: always on (account checks, limits, and the TOTP step)
+  PubkeyAuthentication: keys are the first factor, always
+  AuthorizedKeysFile: the users role manages each admin's authorized_keys
+  AllowGroups: ssh_allowgroups_enabled and admin_group
+  X11Forwarding: gui_x11_forwarding (gui role)
+  X11DisplayOffset: gui_x11_forwarding (gui role)
+  X11UseLocalhost: gui_x11_forwarding (gui role)
+  PrintLastLog: detected from this sshd (openSUSE builds it without lastlog)
+  Include: the enrollment block (ssh_totp_enabled) is the only include
+  Match: a Match block runs to the end of the file; this file has one already
+
+# Keywords whose change weakens a protection of this role: accepted, and
+# every run warns about each one a deployment changed (tasks/main.yml), with
+# what it costs.
+ssh_sshd_weakening_keys:
+  PasswordAuthentication: >-
+    🚨 password logins are possible: password brute-forcing and credential
+    stuffing against every valid username. Only for a short, deliberate
+    window (an admin without a key yet), then back off.
+  PermitRootLogin: >-
+    🚨 root may log in directly: a stolen root login is full control at once,
+    with no sudo record of which person did what.
+  PermitUserEnvironment: >-
+    ⚠️ authorized_keys entries may set environment variables (PATH, LD_PRELOAD)
+    for the login session.
+  MaxAuthTries: "⚠️ more tries per connection before sshd disconnects (and fail2ban sees it)."
+  MaxStartups: "⚠️ floods of unauthenticated connections are dropped later."
+  LoginGraceTime: "⚠️ half-open logins hold a slot longer."
+  GatewayPorts: "⚠️ forwarded ports may listen on public addresses, around the firewall."
+  AllowAgentForwarding: >-
+    ⚠️ a compromised server can use a logged-in admin's forwarded agent to log
+    in to other servers as them, without the key.
+  PermitTunnel: "⚠️ tun/tap devices over SSH can route traffic around the firewall."
+  KexAlgorithms: >-
+    🚨 key exchange is not the restricted list: older builds may offer small
+    DH groups, and post-quantum protection may be lost.
+  Ciphers: "🚨 ciphers are not the restricted list: CBC modes may return (padding oracles)."
+  MACs: "🚨 MACs are not the restricted list: non-ETM MACs may return."
+  HostKeyAlgorithms: "🚨 host key algorithms are not the restricted list."
+  Compression: "⚠️ compression before encryption enables CRIME-style oracles."
+  LogLevel: "⚠️ logins may no longer record which key was used."
+  StrictModes: "⚠️ keys in files others can write are accepted."
+  IgnoreRhosts: "🚨 .rhosts trust files may be honoured."
+  HostbasedAuthentication: "🚨 host-based trust logins are possible."
+  IgnoreUserKnownHosts: "⚠️ users' known_hosts may be trusted for host-based logins."
+  Banner: >-
+    ⚠️ the pre-login warning changes (none: no warning); in some
+    jurisdictions it is part of prosecuting unauthorized access.
+
+# The values written to sshd_config: the playbook's defaults with the
+# deployment's sshd_config over them.
+ssh_sshd_config_effective: "{{ sshd_config_defaults | combine(sshd_config | default({})) }}"
+
+# The keywords this deployment changed from the playbook's default.
+ssh_sshd_config_changed: >-
+  {%- set out = [] -%}
+  {%- for key, value in (sshd_config | default({})).items()
+        if key in sshd_config_defaults and value != sshd_config_defaults[key] -%}
+    {%- set _ = out.append(key) -%}
+  {%- endfor -%}
+  {{ out }}
+
+# The keywords this deployment adds (not in the playbook's defaults).
+ssh_sshd_config_added: >-
+  {{ (sshd_config | default({})).keys() | reject('in', sshd_config_defaults.keys() | list) | list }}

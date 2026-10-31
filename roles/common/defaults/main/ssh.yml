@@ -1,0 +1,21 @@
+---
+# SSH settings several roles read (the firewall opens the port, fail2ban
+# and knockd watch it). The ssh role's own settings are in
+# roles/ssh/defaults/main.yml .
+
+# -----------------------------------------------------------------------------
+# §doc ssh.port — SSH port
+# SSH port
+#
+# The port sshd listens on, and the firewall opens, is the port Ansible
+# connects to: ansible_port in the inventory's hosts.yml (22 when unset).
+# One value, so the two can never disagree. Leave it at 22 for a fresh
+# server. Moving SSH off port 22 reduces automated credential-stuffing noise
+# without stopping a targeted attacker who will port-scan anyway.
+#
+# To change the port on an already-provisioned host:
+#   1. ansible-playbook change-ssh-port.yml -i inventories/production -e new_ssh_port=2222 --ask-vault-pass
+#   2. Set ansible_port: 2222 for the host in hosts.yml
+# Learn: roles/ssh/README.md#why-ssh-needs-hardening
+# -----------------------------------------------------------------------------
+ssh_port: "{{ ansible_port | default(22) }}"

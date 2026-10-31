@@ -1,0 +1,125 @@
+---
+# =============================================================================
+# ssh role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml . The
+# SSH port is the inventory's ansible_port (roles/common/defaults/main/ssh.yml),
+# and the admin group is admin_group (users).
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# §doc ssh.settings — SSH settings and escape hatches
+# Two-factor login, and who may log in
+# Learn: roles/ssh/README.md#proving-who-you-are-a-key-and-a-second-factor
+# -----------------------------------------------------------------------------
+
+# A key AND a TOTP code for every login (AuthenticationMethods, PAM). 🚨 false
+# leaves the key as the only factor; every run warns.
+ssh_totp_enabled: true
+
+# Days an admin without a TOTP secret (new, or after a totp_reset in
+# admin_users) has to enroll. Inside the window a key-only login is allowed
+# but can only run setup-totp.sh (no shell, no forwarding); each window
+# opening and each enrollment is alerted. After it, the key alone is refused
+# until a new totp_reset or `sudo totp-enroll <admin>`. Shorter = less time
+# for a stolen new key to be used; longer = more slack for a new admin.
+ssh_totp_enroll_window_days: 7
+
+# Only members of admin_group may log in (AllowGroups). ⚠️ false lets any
+# local account with a key try; every run warns.
+ssh_allowgroups_enabled: true
+
+# Also offer a 3072-bit RSA host key, beside Ed25519 and ECDSA, for a legacy
+# client that knows neither. 🚨 Only while such a client is in use; every run
+# warns.
+ssh_rsa_host_key_enabled: false
+
+# -----------------------------------------------------------------------------
+# §doc ssh.sshd-config — sshd_config, in sshd's own keywords
+# sshd_config: the server's settings, in sshd's own keywords
+#
+# Set only what you change, in sshd_config's own names and values (man
+# sshd_config); they are merged over sshd_config_defaults below:
+#
+#   sshd_config:
+#     ClientAliveInterval: 120
+#     AllowAgentForwarding: true      # true/false are written yes/no
+#     Ciphers: null                   # null: no line, OpenSSH's built-in default
+#
+# A list is written comma-separated (AcceptEnv's space-separated). A key not
+# in the defaults is added at the end of the file; `sshd -t` checks the whole
+# file before it is installed, so a misspelt keyword stops the run instead of
+# reaching the server.
+#
+# Refused, with the reason, because the playbook sets them itself: Port (the
+# inventory's ansible_port), ListenAddress, Protocol, HostKey
+# (ssh_rsa_host_key_enabled), AuthenticationMethods,
+# KbdInteractiveAuthentication, ChallengeResponseAuthentication, UsePAM
+# (ssh_totp_enabled), PubkeyAuthentication, AuthorizedKeysFile (the users
+# role), AllowGroups (ssh_allowgroups_enabled), X11Forwarding,
+# X11DisplayOffset, X11UseLocalhost (the gui role), PrintLastLog (detected),
+# Include and Match. PermitEmptyPasswords yes is refused too.
+#
+# A change that weakens a protection below (marked 🚨 or ⚠️) is accepted, and
+# every run says so, as each section of roles/ssh/README.md explains.
+# Learn: roles/ssh/README.md#why-ssh-needs-hardening
+# -----------------------------------------------------------------------------
+sshd_config: {}
+
+# The playbook's own values. Change them through sshd_config above, not here.
+sshd_config_defaults:
+  # --- Authentication ---
+  PasswordAuthentication: false # 🚨 true re-opens password guessing
+  PermitRootLogin: "no" # 🚨 anything else allows root logins nobody can attribute
+  PermitEmptyPasswords: false # yes is refused
+  PermitUserEnvironment: false # no environment injected through authorized_keys
+  # --- Brute-force throttling ---
+  MaxAuthTries: 3 # ⚠️ per connection; every key an agent offers counts
+  MaxStartups: "10:30:60" # ⚠️ unauthenticated connections: start dropping at 10, all at 60
+  MaxSessions: 10
+  LoginGraceTime: 30 # seconds to finish logging in
+  # --- Forwarding ---
+  AllowTcpForwarding: true # SSH tunnels to admin tools on loopback
+  GatewayPorts: false # ⚠️ forwarded ports stay on loopback
+  AllowAgentForwarding: false # ⚠️ true lets a compromised server use your agent
+  PermitTunnel: false # ⚠️ no tun/tap devices around the firewall
+  # --- Idle connections ---
+  ClientAliveInterval: 300 # seconds between keepalives
+  ClientAliveCountMax: 6 # missed keepalives before the session ends (30 min)
+  TCPKeepAlive: false
+  # --- Cryptography: the restricted suite (🚨 null: OpenSSH's broader built-in lists) ---
+  KexAlgorithms: >-
+    {{ ssh_pq_kex_algorithms | default([])
+       + ['curve25519-sha256', 'curve25519-sha256@libssh.org',
+          'diffie-hellman-group16-sha512', 'diffie-hellman-group18-sha512'] }}
+  Ciphers:
+    - chacha20-poly1305@openssh.com
+    - aes256-gcm@openssh.com
+    - aes128-gcm@openssh.com
+    - aes256-ctr
+    - aes192-ctr
+    - aes128-ctr
+  MACs:
+    - hmac-sha2-512-etm@openssh.com
+    - hmac-sha2-256-etm@openssh.com
+    - umac-128-etm@openssh.com
+  HostKeyAlgorithms:
+    - ssh-ed25519
+    - ecdsa-sha2-nistp384
+    - ecdsa-sha2-nistp256
+    - rsa-sha2-512
+    - rsa-sha2-256
+  Compression: false
+  UseDNS: false
+  # --- Logging ---
+  SyslogFacility: AUTH
+  LogLevel: VERBOSE # ⚠️ logs which key each login used
+  # --- Legacy trust mechanisms, all off ---
+  StrictModes: true # ⚠️ refuse keys in files others can write
+  IgnoreRhosts: true # ⚠️
+  HostbasedAuthentication: false # ⚠️
+  IgnoreUserKnownHosts: true # ⚠️
+  # --- Login messages ---
+  Banner: /etc/issue.net # ⚠️ "none": no pre-login warning
+  PrintMotd: false
+  AcceptEnv: [LANG, "LC_*"]

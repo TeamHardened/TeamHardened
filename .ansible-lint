@@ -37,6 +37,11 @@ warn_list:
 
 skip_list:
   - yaml[truthy]
+  # Settings are named for what they set, not for the role that holds their
+  # default: shared ones live in roles/common (server_hostname, ssh_port),
+  # and a tool's own configuration keeps the tool's name (sshd_config,
+  # bunkerweb_settings). docs/design/settings-plan.md, "Naming rules".
+  - var-naming[no-role-prefix]
 
 offline: false
 use_default_rules: true

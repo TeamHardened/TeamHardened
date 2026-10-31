@@ -82,11 +82,19 @@
 
     - name: Decode sshd_config content
       ansible.builtin.set_fact:
-        sshd_config: "{{ sshd_config_b64.content | b64decode }}"
+        sshd_config_text: "{{ sshd_config_b64.content | b64decode }}"
+
+    - name: Assert the changed value is marked with the playbook's default
+      ansible.builtin.assert:
+        that:
+          - >-
+            "# ⚠️  Changed by this deployment (sshd_config); the playbook's default: 300\nClientAliveInterval 120"
+            in sshd_config_text
+        fail_msg: "{{ sshd_config_text | regex_findall('.*ClientAlive.*') }}"
 
     - name: Assert PasswordAuthentication is disabled
       ansible.builtin.assert:
-        that: "'PasswordAuthentication no' in sshd_config"
+        that: "'PasswordAuthentication no' in sshd_config_text"
         fail_msg: >-
           PasswordAuthentication is not set to 'no'. Password logins are enabled,
           allowing brute-force and credential-stuffing attacks against any account
@@ -96,8 +104,8 @@
     - name: Assert PermitRootLogin is disabled
       ansible.builtin.assert:
         that: >-
-          'PermitRootLogin no' in sshd_config
-          or 'PermitRootLogin prohibit-password' in sshd_config
+          'PermitRootLogin no' in sshd_config_text
+          or 'PermitRootLogin prohibit-password' in sshd_config_text
         fail_msg: >-
           PermitRootLogin is not disabled. Direct root SSH login gives an attacker
           immediate root access if a key is compromised or if a configuration error
@@ -106,7 +114,7 @@
 
     - name: Assert X11Forwarding is disabled
       ansible.builtin.assert:
-        that: "'X11Forwarding no' in sshd_config"
+        that: "'X11Forwarding no' in sshd_config_text"
         fail_msg: >-
           X11Forwarding is not disabled. X11 forwarding allows the server to connect
           to the client's X display, which can be exploited by a malicious server or
@@ -115,7 +123,7 @@
 
     - name: Assert AllowGroups is set to restrict SSH access
       ansible.builtin.assert:
-        that: "'AllowGroups' in sshd_config"
+        that: "'AllowGroups' in sshd_config_text"
         fail_msg: >-
           AllowGroups is not set in sshd_config. Without it, any valid Unix user
           account (including service accounts created by packages) can attempt SSH
@@ -124,7 +132,7 @@
 
     - name: Assert no CBC ciphers are configured
       ansible.builtin.assert:
-        that: "'-cbc' not in sshd_config"
+        that: "'-cbc' not in sshd_config_text"
         fail_msg: >-
           CBC-mode ciphers are present in sshd_config. CBC (Cipher Block Chaining)
           mode is vulnerable to padding oracle attacks (POODLE for SSLv3, BEAST for
@@ -198,6 +206,10 @@
           - "'kbdinteractiveauthentication yes' in sshd_effective.stdout_lines"
           - "'authenticationmethods publickey,keyboard-interactive' in sshd_effective.stdout_lines"
           - "'maxauthtries 3' in sshd_effective.stdout_lines"
+          # The deployment's sshd_config (converge.yml): a changed value and
+          # an added keyword.
+          - "'clientaliveinterval 120' in sshd_effective.stdout_lines"
+          - "'subsystem sftp internal-sftp' in sshd_effective.stdout_lines"
         fail_msg: >-
           The running sshd's effective configuration does not match the hardened
           policy. `sshd -T` reflects what the daemon will actually enforce
@@ -722,3 +734,53 @@
           (no TSID in its sudo.log line, while ordinary sudo commands have one),
           and one alert. Got {{ first_password.stdout_lines }}, sudo.log
           {{ first_password_log.stdout_lines }}, alerts {{ first_password_alert.stdout }}.
+
+# A keyword the playbook sets itself is refused before anything changes.
+- name: Verify — sshd_config refuses a keyword the playbook sets itself
+  hosts: all
+  become: true
+  gather_facts: true
+  roles:
+    - common
+  tasks:
+    - name: Read sshd_config before the attempt
+      ansible.builtin.stat:
+        path: /etc/ssh/sshd_config
+        checksum_algorithm: sha256
+      register: before
+
+    - name: Run the ssh role with Port in sshd_config_text
+      block:
+        - name: Run the ssh role
+          ansible.builtin.include_role:
+            name: ssh
+          vars:
+            admin_group: admins
+            gui_x11_forwarding: false
+            tailscale_ssh: false
+            sshd_config:
+              Port: 2222
+
+        - name: The role should have stopped
+          ansible.builtin.set_fact:
+            role_stopped: false
+      rescue:
+        - name: Record why the role stopped
+          ansible.builtin.set_fact:
+            role_stopped: true
+            stop_message: "{{ ansible_failed_result.msg | default('') }}"
+
+    - name: Read sshd_config after the attempt
+      ansible.builtin.stat:
+        path: /etc/ssh/sshd_config
+        checksum_algorithm: sha256
+      register: after
+
+    - name: Assert the role stopped, said why, and left sshd_config as it was
+      ansible.builtin.assert:
+        that:
+          - role_stopped
+          - "'Port is set by the playbook' in stop_message"
+          - "'ansible_port' in stop_message"
+          - before.stat.checksum == after.stat.checksum
+        fail_msg: "stopped={{ role_stopped }} message={{ stop_message | default('') }}"

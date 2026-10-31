@@ -873,33 +873,6 @@ cloudflared_suse_checksum_arm64: "aaeb2d7d0da3614634c7e03ab13487a1522c2e79165ed2
 cloudflared_icmp_proxy_enabled: false
 
 # =============================================================================
-# §doc ssh.settings — SSH settings and escape hatches
-# SSH hardening — escape hatches (default true = fully hardened)
-# All 10 default to true; only disable one if you have a specific,
-# understood reason. See roles/ssh/README.md for full threat models.
-# Learn: roles/ssh/README.md#proving-who-you-are-a-key-and-a-second-factor
-# =============================================================================
-
-ssh_totp_enabled: true # mandatory key+TOTP two-factor auth
-# Days an admin without a TOTP secret (new, or after a totp_reset in
-# quickstart.yml) has to enroll. Inside the window a key-only login is
-# allowed but can only run setup-totp.sh (no shell, no forwarding); each
-# window opening and each enrollment is alerted. After it, the key alone is
-# refused until a new totp_reset or `sudo totp-enroll <admin>`. Shorter =
-# less time for a stolen new key to be used; longer = more slack for a new
-# admin to get round to it.
-ssh_totp_enroll_window_days: 7
-ssh_disable_password_authentication: true # blocks SSH password/credential-stuffing attacks
-ssh_disable_root_login: true # blocks direct root SSH login
-ssh_modern_host_keys_only: true # Ed25519/ECDSA-384 host keys only (no legacy RSA/DSA)
-ssh_restrict_algorithms: true # restricted cipher/MAC/key-exchange suite
-ssh_disable_agent_forwarding: true # blocks credential relay via forwarded agent sockets
-ssh_rate_limiting_enabled: true # MaxAuthTries / MaxStartups brute-force throttling
-ssh_allowgroups_enabled: true # restricts SSH login to the admin group
-ssh_verbose_logging_enabled: true # key-fingerprint logging for forensics
-ssh_login_banner_enabled: true # pre-login legal warning banner
-
-# =============================================================================
 # §doc users.settings — Users settings and escape hatches
 # Users role — escape hatches (default true = current hardened behavior)
 # Note: fixed-UID account creation and the account-suspension mechanism have

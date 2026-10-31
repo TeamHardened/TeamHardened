@@ -69,7 +69,7 @@ Run it with `ansible-playbook playbook.yml -i inventories/production`. The deplo
 
 **How a map merges:** the role holds the complete default map (`sshd_config_defaults`, with a comment per key). The deployment's `sshd_config` holds only its changes, and the role combines the two. So one changed key never means copying the whole map.
 
-**The security floor stays enforced.** A key that would undo a protection, or that the playbook manages itself, is refused with the reason, as `bunkerweb_settings` refuses `SERVER_NAME`. Examples: `PermitRootLogin`, `AuthenticationMethods` (TOTP depends on it), `ListenAddress`. A key that weakens a default the deployment may legitimately weaken is accepted, with a warning on every run.
+**The security floor stays enforced.** A key the playbook manages itself, or that is never right, is refused with the reason, as `bunkerweb_settings` refuses `SERVER_NAME`. Examples: `AuthenticationMethods` (TOTP depends on it), `Port` (the inventory's `ansible_port`), `ListenAddress`, `PermitEmptyPasswords yes`. A key that weakens a default the deployment may legitimately weaken (as the old switches allowed: `PasswordAuthentication`, `PermitRootLogin`, the cipher lists) is accepted, with a warning on every run naming what it costs.
 
 **Where maps don't fit.** Settings for what the playbook itself builds (alerts, projects, the firewall's rules, backups' sources) have no tool syntax to follow. They stay flat `<subject>_<setting>` names. Nesting them (`backup: {enabled: true, …}`) costs more than it gives, for three reasons:
 - Ansible replaces a dict rather than merging it, so a `host_vars` file that sets `backup.enabled` would wipe out every other key the group set;

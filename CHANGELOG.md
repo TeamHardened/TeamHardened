@@ -6,6 +6,17 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-30
 
+- **sshd's settings are one map in sshd's own keywords**, `sshd_config`, merged over the playbook's `sshd_config_defaults` (`roles/ssh/defaults/main.yml`). The role's settings moved there from the shared defaults. Eight switches are gone:
+  - `ssh_disable_password_authentication` → `PasswordAuthentication`;
+  - `ssh_disable_root_login` → `PermitRootLogin`;
+  - `ssh_disable_agent_forwarding` → `AllowAgentForwarding`;
+  - `ssh_rate_limiting_enabled` → `MaxAuthTries`, `MaxStartups`;
+  - `ssh_restrict_algorithms` → `KexAlgorithms`, `Ciphers`, `MACs`, `HostKeyAlgorithms` (`null` for OpenSSH's own list);
+  - `ssh_verbose_logging_enabled` → `LogLevel`;
+  - `ssh_login_banner_enabled` → `Banner`;
+  - `ssh_modern_host_keys_only` → `ssh_rsa_host_key_enabled` (inverted: `false` by default).
+
+  Keywords the playbook sets itself are refused with the setting that controls them. Weakening changes are accepted, and every run warns about each. A keyword the playbook doesn't set is added at the end of the file, checked by `sshd -t`. With the defaults, the deployed `sshd_config` has the same directives as before.
 - **A deployment is now its own directory** (`inventories/<name>/`), and the repository's `group_vars/all/` is gone:
   - `hosts.yml` (replacing `inventory/hosts.ini`) lists the hosts. Its `ansible_port` is also the SSH port every role uses: `ssh_port` is no longer set separately. To move SSH, run `change-ssh-port.yml -e new_ssh_port=<port>`, then change `ansible_port`.
   - `group_vars/all/settings.yml` holds only what the deployment changes.
