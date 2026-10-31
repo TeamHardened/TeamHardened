@@ -22,12 +22,12 @@
 # file is only included when it is true (Debian/Ubuntu).
 # =============================================================================
 
-- name: Check that samhain_email_severity is a Samhain severity name
+- name: Check that samhain_alert_min_severity is a Samhain severity name
   ansible.builtin.assert:
     that:
-      - samhain_email_severity in ['debug', 'info', 'notice', 'warn', 'mark', 'err', 'crit', 'alert']
+      - samhain_alert_min_severity in ['debug', 'info', 'notice', 'warn', 'mark', 'err', 'crit', 'alert']
     fail_msg: >-
-      samhain_email_severity is "{{ samhain_email_severity }}". Samhain only
+      samhain_alert_min_severity is "{{ samhain_alert_min_severity }}". Samhain only
       understands the names debug, info, notice, warn, mark, err, crit,
       alert (numbers are silently rejected). Use "crit" for changed system files only, "err" to
       include errors as well.
@@ -211,10 +211,10 @@
 - name: Flush handlers so systemd knows the digest units
   ansible.builtin.meta: flush_handlers
 
-# samhain_email_alerts: false keeps Samhain logging (file + syslog) but sends
+# samhain_digest_enabled: false keeps Samhain logging (file + syslog) but sends
 # no email; the timer is then stopped and disabled.
 - name: Enable or disable the Samhain digest timer
   ansible.builtin.systemd:
     name: samhain-digest.timer
-    state: "{{ 'started' if samhain_email_alerts | bool else 'stopped' }}"
-    enabled: "{{ samhain_email_alerts | bool }}"
+    state: "{{ 'started' if samhain_digest_enabled | bool else 'stopped' }}"
+    enabled: "{{ samhain_digest_enabled | bool }}"

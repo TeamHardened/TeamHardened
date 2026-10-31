@@ -430,6 +430,85 @@
         cmd: fail2ban-client set sshd unbanip {{ test_ip }}
       changed_when: true
 
+    - name: Read the sshd jail's maxretry from the running fail2ban
+      ansible.builtin.command:
+        cmd: fail2ban-client get sshd maxretry
+      register: sshd_maxretry
+      changed_when: false
+
+    - name: Assert the deployment's fail2ban_jail value reached the running jail
+      ansible.builtin.assert:
+        that: sshd_maxretry.stdout | trim == '4'
+        fail_msg: "sshd maxretry is {{ sshd_maxretry.stdout }}, expected 4 (fail2ban_jail in converge.yml)"
+
+# A jail fail2ban cannot load is refused before it replaces the running
+# configuration (the template's validate step), and fail2ban keeps running.
+- name: Verify — a broken fail2ban_jail is refused and the old jail.local kept
+  hosts: all
+  become: true
+  roles:
+    - common
+  tasks:
+    - name: Read jail.local before the attempt
+      ansible.builtin.stat:
+        path: /etc/fail2ban/jail.local
+        checksum_algorithm: sha256
+      register: before
+
+    - name: Run the ids role with a jail whose filter does not exist
+      block:
+        - name: Run the ids role
+          ansible.builtin.include_role:
+            name: ids
+          vars:
+            server_hostname: "{{ inventory_hostname }}.molecule.test"
+            from_email: alerts@molecule.test
+            alert_email: ops@molecule.test
+            alert_email_subject_prefix: "[MOLECULE]"
+            ids_enabled: true
+            fail2ban_enabled: true
+            suricata_enabled: false
+            samhain_enabled: false
+            syslog_remote_host: ""
+            fail2ban_jail:
+              molecule-broken:
+                enabled: true
+                filter: molecule-no-such-filter
+                logpath: /var/log/fail2ban.log
+
+        - name: The role should have stopped
+          ansible.builtin.set_fact:
+            role_stopped: false
+      rescue:
+        - name: Record why the role stopped
+          ansible.builtin.set_fact:
+            role_stopped: true
+            stop_task: "{{ ansible_failed_task.name | default('') }}"
+
+    - name: Read jail.local and fail2ban after the attempt
+      ansible.builtin.stat:
+        path: /etc/fail2ban/jail.local
+        checksum_algorithm: sha256
+      register: after
+
+    - name: Read fail2ban's state
+      ansible.builtin.command: systemctl is-active fail2ban
+      register: f2b_active
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the broken jail stopped the role at the deploy step and changed nothing
+      ansible.builtin.assert:
+        that:
+          - role_stopped
+          - stop_task == 'Deploy fail2ban jail configuration'
+          - before.stat.checksum == after.stat.checksum
+          - f2b_active.stdout == 'active'
+        fail_msg: >-
+          stopped={{ role_stopped }} at '{{ stop_task | default('') }}',
+          jail.local unchanged={{ before.stat.checksum == after.stat.checksum }},
+          fail2ban={{ f2b_active.stdout }}
+
 - name: Verify — package logrotate files the role replaces
   hosts: all
   become: true

@@ -40,8 +40,8 @@ One scan can raise hundreds of alerts a minute. One email each would bury the in
 
 | Threat | Mitigation in the code |
 |---|---|
-| Password guessing against SSH | [the SSH jails](templates/fail2ban-jail.local.j2#L91 "§doc ids.jail-sshd"), with bans [in front of UFW](templates/fail2ban-jail.local.j2#L41 "§doc ids.banaction") |
-| Guessing local passwords (su, sudo) | [the pam-generic jail](templates/fail2ban-jail.local.j2#L153 "§doc ids.jail-pam") |
+| Password guessing against SSH | [the SSH jails](templates/fail2ban-jail.local.j2#L126 "§doc ids.jail-sshd"), with bans [in front of UFW](templates/fail2ban-jail.local.j2#L75 "§doc ids.banaction") |
+| Guessing local passwords (su, sudo) | [the pam-generic jail](templates/fail2ban-jail.local.j2#L190 "§doc ids.jail-pam") |
 | Exploits against services, malware calling out | [Suricata](tasks/suricata.yml#L2 "§doc ids.suricata"), watching [a copy of the traffic](templates/suricata.yaml.j2#L171 "§doc ids.capture") with this server [counted as "us"](templates/suricata.yaml.j2#L27 "§doc ids.home-net") |
 | A tampered rule set | [every new set must load before use](templates/suricata-rules-update.sh.j2#L5 "§doc ids.rules-update"); [what is and is not verified](templates/suricata-rules-update.sh.j2#L24 "§doc ids.rules-supply") |
 | A rule update killing the running engine | [skipped when memory is short](templates/suricata-rules-update.sh.j2#L122 "§doc ids.rules-memory") |
@@ -56,9 +56,9 @@ One scan can raise hundreds of alerts a minute. One email each would bury the in
 
 > **Bans an address after repeated failed logins, in front of every other firewall rule.**
 >
-> The `sshd` jail bans after 3 failures in 5 minutes for 2 hours; `sshd-ddos` (connections that drop before authenticating, a flood pattern) after 6 within `fail2ban_findtime` for 24 hours; `pam-generic` (local logins such as `su` and `sudo`) after `fail2ban_maxretry` within `fail2ban_findtime` for `fail2ban_bantime` (5 in 10 minutes, 24 hours by default). Each jail has its own chain (`f2b-<jail>`), created at its first ban and placed first in `INPUT`: a banned address is refused on that jail's ports (the SSH port for the SSH jails, every port for `pam-generic`) before UFW's rules allow them, and `ufw reload` does not lift the ban. Addresses in `fail2ban_ignoreip` are never banned. Every ban is in `/var/log/fail2ban.log`, kept a year and forwarded to the collector.
+> The `sshd` jail bans after 3 failures in 5 minutes for 2 hours; `sshd-ddos` (connections that drop before authenticating, a flood pattern) after 6 within the default window for 24 hours; `pam-generic` (local logins such as `su` and `sudo`) after the defaults, 5 in 10 minutes, for 24 hours. Each jail has its own chain (`f2b-<jail>`), created at its first ban and placed first in `INPUT`: a banned address is refused on that jail's ports (the SSH port for the SSH jails, every port for `pam-generic`) before UFW's rules allow them, and `ufw reload` does not lift the ban. Addresses in `fail2ban_ignoreip` are never banned. Every ban is in `/var/log/fail2ban.log`, kept a year and forwarded to the collector.
 >
-> **Configurable:** `fail2ban_enabled`, `fail2ban_ignoreip`, `fail2ban_maxretry`, `fail2ban_findtime`, `fail2ban_bantime`. **In the code:** [the overview](tasks/fail2ban.yml#L2 "§doc ids.fail2ban"), [the ban action](templates/fail2ban-jail.local.j2#L41 "§doc ids.banaction"), [the SSH jails](templates/fail2ban-jail.local.j2#L91 "§doc ids.jail-sshd"), [the settings](../common/defaults/main/advanced.yml#L446 "§doc ids.settings").
+> **Configurable:** `fail2ban_enabled`, `fail2ban_ignoreip`, and any jail.local key in `fail2ban_jail`, by section in fail2ban's own names (`DEFAULT`, `sshd`, or a jail of your own) — ⚠️ a change that bans later, for less time or not at all warns on every run. **In the code:** [the overview](tasks/fail2ban.yml#L2 "§doc ids.fail2ban"), [the ban action](templates/fail2ban-jail.local.j2#L75 "§doc ids.banaction"), [the SSH jails](templates/fail2ban-jail.local.j2#L126 "§doc ids.jail-sshd"), [the settings](defaults/main.yml#L12 "§doc ids.settings"), [the checks](tasks/fail2ban.yml#L19 "§doc ids.jail-checks").
 
 </details>
 
@@ -69,7 +69,7 @@ One scan can raise hundreds of alerts a minute. One email each would bury the in
 >
 > Suricata reads a copy of each packet on the default-route interface and alerts on matches from the Emerging Threats Open rule set, about 50 000 signatures, including outbound traffic: the main way to notice that something on the server calls home. It is passive by design: an inline IPS would drop packets on a false positive, possibly the SSH session you need to fix it. Rules are updated daily, and a new set reaches the engine only after it loads cleanly with the complete configuration; otherwise the previous rules stay and an alert is raised. The engine starts as root only to open the capture socket, then runs as the `suricata` account in a systemd sandbox.
 >
-> **Configurable:** `suricata_enabled`, `suricata_home_net`, `suricata_interface`, `suricata_disabled_sids`, `suricata_email_max_priority`. **In the code:** [the overview](tasks/suricata.yml#L2 "§doc ids.suricata"), [capture](templates/suricata.yaml.j2#L171 "§doc ids.capture"), [HOME_NET](templates/suricata.yaml.j2#L27 "§doc ids.home-net"), [memory limits](templates/suricata.yaml.j2#L216 "§doc ids.suricata-limits"), [the rule update](templates/suricata-rules-update.sh.j2#L5 "§doc ids.rules-update"), [the setting](../common/defaults/main/features.yml#L633 "§doc ids.suricata-setting").
+> **Configurable:** `suricata_enabled`, `suricata_home_net`, `suricata_interface`, `suricata_disabled_sids`, `suricata_alert_max_priority`. **In the code:** [the overview](tasks/suricata.yml#L2 "§doc ids.suricata"), [capture](templates/suricata.yaml.j2#L171 "§doc ids.capture"), [HOME_NET](templates/suricata.yaml.j2#L27 "§doc ids.home-net"), [memory limits](templates/suricata.yaml.j2#L216 "§doc ids.suricata-limits"), [the rule update](templates/suricata-rules-update.sh.j2#L5 "§doc ids.rules-update"), [the setting](../common/defaults/main/ids.yml#L24 "§doc ids.suricata-setting").
 
 </details>
 
@@ -78,9 +78,9 @@ One scan can raise hundreds of alerts a minute. One email each would bury the in
 
 > **Detects changed programs, libraries, boot files and security settings, the footprint of a successful intrusion.**
 >
-> Samhain checks its baseline hourly and logs every difference with a severity: a changed, added or removed monitored file is `crit`. Events of `warn` and above go to syslog (forwarded off the server); those at `samhain_email_severity` and above are raised in the digest. Its own mailer is off: it would go straight to the recipient's mail server on port 25, past the mail relay, and most networks block that. Samhain is packaged for Debian and Ubuntu only.
+> Samhain checks its baseline hourly and logs every difference with a severity: a changed, added or removed monitored file is `crit`. Events of `warn` and above go to syslog (forwarded off the server); those at `samhain_alert_min_severity` and above are raised in the digest. Its own mailer is off: it would go straight to the recipient's mail server on port 25, past the mail relay, and most networks block that. Samhain is packaged for Debian and Ubuntu only.
 >
-> **Configurable:** `samhain_enabled`, `samhain_email_alerts`, `samhain_email_severity`. **In the code:** [the overview](tasks/samhain.yml#L2 "§doc ids.samhain"), [what is watched](templates/samhain.rc.j2#L105 "§doc ids.samhain-paths"), [severities](templates/samhain.rc.j2#L54 "§doc ids.samhain-severity"), [logging and mail](templates/samhain.rc.j2#L29 "§doc ids.samhain-log"), [the baseline](tasks/samhain.yml#L123 "§doc ids.samhain-baseline").
+> **Configurable:** `samhain_enabled`, `samhain_digest_enabled`, `samhain_alert_min_severity`. **In the code:** [the overview](tasks/samhain.yml#L2 "§doc ids.samhain"), [what is watched](templates/samhain.rc.j2#L105 "§doc ids.samhain-paths"), [severities](templates/samhain.rc.j2#L54 "§doc ids.samhain-severity"), [logging and mail](templates/samhain.rc.j2#L29 "§doc ids.samhain-log"), [the baseline](tasks/samhain.yml#L123 "§doc ids.samhain-baseline").
 
 </details>
 
@@ -89,7 +89,7 @@ One scan can raise hundreds of alerts a minute. One email each would bury the in
 
 > **Each tool's events are raised as one alert per period, and every event is reported once, across log rotation too.**
 >
-> The Suricata and Samhain digests remember the position in the log they last reported (inode and offset), so a rotated log is finished before the new one is read, and a failed run is retried with the same events. Suricata's digest lists only alerts at rule priority 1 to `suricata_email_max_priority`; lower ones are counted. fail2ban's bans are queued by its own action and flushed by the digest timer.
+> The Suricata and Samhain digests remember the position in the log they last reported (inode and offset), so a rotated log is finished before the new one is read, and a failed run is retried with the same events. Suricata's digest lists only alerts at rule priority 1 to `suricata_alert_max_priority`; lower ones are counted. fail2ban's bans are queued by its own action and flushed by the digest timer.
 >
 > **Configurable:** `fail2ban_digest_interval_minutes`, `suricata_digest_interval_minutes`, `samhain_digest_interval_minutes`. **In the code:** [the position](templates/log-digest-common.sh.j2#L24 "§doc ids.digest-position"), [bans](templates/fail2ban-digest.sh.j2#L5 "§doc ids.fail2ban-digest"), [Suricata](templates/suricata-alert-digest.sh.j2#L8 "§doc ids.suricata-digest"), [Samhain](templates/samhain-digest.sh.j2#L9 "§doc ids.samhain-digest").
 
@@ -171,11 +171,11 @@ These commands only read, apart from the last, which prints a digest and marks i
 
 ### Before the first run
 
-Add your workstation's address to `fail2ban_ignoreip` ([quickstart.yml](../common/defaults/main/quickstart.yml#L164 "§doc ids.ignoreip-setting")): a few failed attempts from your own machine (a wrong key) would otherwise ban you.
+Add your workstation's address to `fail2ban_ignoreip` ([the setting](../common/defaults/main/ids.yml#L12 "§doc ids.ignoreip-setting")): a few failed attempts from your own machine (a wrong key) would otherwise ban you.
 
 ### Turning on Suricata
 
-Set `suricata_enabled: true` ([features.yml](../common/defaults/main/features.yml#L633 "§doc ids.suricata-setting")) on a server with at least 1.5 GB of free memory: the engine takes about 550 MB, a rule reload briefly twice that, and loading the rules takes about 30 seconds. It is available on Debian, Ubuntu, Rocky and AlmaLinux (EPEL), not on openSUSE. With egress filtering, the firewall role opens the rule downloads.
+Set `suricata_enabled: true` ([the setting](../common/defaults/main/ids.yml#L24 "§doc ids.suricata-setting")) on a server with at least 1.5 GB of free memory: the engine takes about 550 MB, a rule reload briefly twice that, and loading the rules takes about 30 seconds. It is available on Debian, Ubuntu, Rocky and AlmaLinux (EPEL), not on openSUSE. With egress filtering, the firewall role opens the rule downloads.
 
 ### When something goes wrong
 
@@ -187,8 +187,8 @@ Set `suricata_enabled: true` ([features.yml](../common/defaults/main/features.ym
 
 ## Where it lives in the code
 
-- **Settings you change:** [addresses never banned](../common/defaults/main/quickstart.yml#L164 "§doc ids.ignoreip-setting") (`quickstart.yml`), [Suricata on or off](../common/defaults/main/features.yml#L633 "§doc ids.suricata-setting") (`features.yml`), [everything else](../common/defaults/main/advanced.yml#L446 "§doc ids.settings") (`advanced.yml`).
-- **fail2ban**: [overview](tasks/fail2ban.yml#L2 "§doc ids.fail2ban") · [ban action](templates/fail2ban-jail.local.j2#L41 "§doc ids.banaction") · [SSH jails](templates/fail2ban-jail.local.j2#L91 "§doc ids.jail-sshd") · [local logins](templates/fail2ban-jail.local.j2#L153 "§doc ids.jail-pam") · [the digest](templates/fail2ban-digest.sh.j2#L5 "§doc ids.fail2ban-digest")
+- **Settings you change:** [addresses never banned](../common/defaults/main/ids.yml#L12 "§doc ids.ignoreip-setting") and [Suricata on or off](../common/defaults/main/ids.yml#L24 "§doc ids.suricata-setting") (shared, `roles/common`), [`fail2ban_jail` and everything else](defaults/main.yml#L12 "§doc ids.settings") (`defaults/main.yml`).
+- **fail2ban**: [overview](tasks/fail2ban.yml#L2 "§doc ids.fail2ban") · [ban action](templates/fail2ban-jail.local.j2#L75 "§doc ids.banaction") · [SSH jails](templates/fail2ban-jail.local.j2#L126 "§doc ids.jail-sshd") · [local logins](templates/fail2ban-jail.local.j2#L190 "§doc ids.jail-pam") · [the digest](templates/fail2ban-digest.sh.j2#L5 "§doc ids.fail2ban-digest")
 - **Suricata**: [overview](tasks/suricata.yml#L2 "§doc ids.suricata") · [HOME_NET](templates/suricata.yaml.j2#L27 "§doc ids.home-net") · [outputs](templates/suricata.yaml.j2#L98 "§doc ids.suricata-outputs") · [capture](templates/suricata.yaml.j2#L171 "§doc ids.capture") · [memory](templates/suricata.yaml.j2#L216 "§doc ids.suricata-limits") · [hardening](templates/suricata.yaml.j2#L254 "§doc ids.suricata-hardening") · [the unit](tasks/suricata.yml#L307 "§doc ids.suricata-unit") · [rule updates](tasks/suricata.yml#L228 "§doc ids.rules-tasks"), [the script](templates/suricata-rules-update.sh.j2#L5 "§doc ids.rules-update"), [rule integrity](templates/suricata-rules-update.sh.j2#L24 "§doc ids.rules-supply"), [memory safety](templates/suricata-rules-update.sh.j2#L122 "§doc ids.rules-memory") · [the digest](templates/suricata-alert-digest.sh.j2#L8 "§doc ids.suricata-digest")
 - **Samhain**: [overview](tasks/samhain.yml#L2 "§doc ids.samhain") · [baseline](tasks/samhain.yml#L123 "§doc ids.samhain-baseline") · [what is watched](templates/samhain.rc.j2#L105 "§doc ids.samhain-paths") · [severities](templates/samhain.rc.j2#L54 "§doc ids.samhain-severity") · [logging and mail](templates/samhain.rc.j2#L29 "§doc ids.samhain-log") · [the digest](tasks/samhain.yml#L180 "§doc ids.samhain-digest-tasks"), [its script](templates/samhain-digest.sh.j2#L9 "§doc ids.samhain-digest")
 - **Digests**: [each event once](templates/log-digest-common.sh.j2#L24 "§doc ids.digest-position"); **per distribution**, package and path names: `vars/Debian.yml`, `vars/RedHat.yml`, `vars/Suse.yml`.

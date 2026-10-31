@@ -161,18 +161,6 @@ alert_smtp_tls: starttls # starttls | ssl | none
 # -----------------------------------------------------------------------------
 container_mode: compose # compose | kubernetes | none
 
-# §doc ids.ignoreip-setting — Addresses never banned
-# -----------------------------------------------------------------------------
-# fail2ban — workstation IP allowlist
-#
-# Add your workstation's IP here before bootstrap. Without it, repeated failed
-# SSH attempts from your own machine (wrong key, typo) can trigger a ban and
-# lock you out — especially dangerous right after hardening is first applied.
-# Learn: roles/ids/README.md#banning-a-repeat-offender
-# -----------------------------------------------------------------------------
-fail2ban_ignoreip: "127.0.0.1/8 ::1" # ← ADD YOUR WORKSTATION IP
-# e.g. "127.0.0.1/8 ::1 203.0.113.5"
-
 # -----------------------------------------------------------------------------
 # §doc firewall.allowed-ports-setting — Public ports
 # Inbound firewall ports — publicly reachable services

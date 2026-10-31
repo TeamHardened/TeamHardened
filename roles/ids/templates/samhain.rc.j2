@@ -36,7 +36,7 @@
 # recipient's mail server on port 25, bypassing the authenticated TLS relay
 # (mail_relay role); most cloud networks block that port, so mail would be
 # lost. samhain-digest.timer emails events of severity
-# {{ samhain_email_severity }} and above from the log file instead.
+# {{ samhain_alert_min_severity }} and above from the log file instead.
 MailSeverity=none
 
 # Everything from info upwards goes to the signed log file

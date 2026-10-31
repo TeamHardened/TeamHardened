@@ -1,0 +1,111 @@
+---
+# =============================================================================
+# ids role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml .
+# Turning the role, fail2ban or Suricata on or off, the addresses fail2ban
+# never bans, and Suricata's alert threshold are shared settings, in
+# roles/common/defaults/main/ids.yml .
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# §doc ids.settings — Intrusion detection settings
+# fail2ban: jail.local, in fail2ban's own sections and keys
+# Learn: roles/ids/README.md#three-places-to-look
+#
+# Set only what you change, by section and key (man jail.conf); they are
+# merged over fail2ban_jail_defaults below, section by section:
+#
+#   fail2ban_jail:
+#     DEFAULT:
+#       bantime: 2d                   # fail2ban's own times: 600, 10m, 1h, 1d
+#     sshd:
+#       maxretry: 5
+#     nginx-http-auth:                # a jail of your own: added as written
+#       enabled: true
+#       logpath: /var/log/nginx/error.log
+#
+# true/false are written true/false. Refused, because the playbook sets them
+# itself: ignoreip (fail2ban_ignoreip), banaction, banaction_allports,
+# logtarget and action in DEFAULT (bans in front of UFW, the alert digest),
+# and port and logpath in the playbook's own jails (the SSH port, each
+# distribution's auth log). A change that bans later, for less time, or
+# turns a jail off (marked ⚠️) is accepted, and every run says so.
+# -----------------------------------------------------------------------------
+fail2ban_jail: {}
+
+# The playbook's own values. Change them through fail2ban_jail above, not here.
+fail2ban_jail_defaults:
+  DEFAULT:
+    bantime: 86400 # ⚠️ seconds an address stays banned (24 hours)
+    findtime: 600 # ⚠️ the window maxretry is counted in (10 minutes)
+    maxretry: 5 # ⚠️ failures within findtime before a ban
+    loglevel: INFO
+    backend: auto
+  sshd: # SSH logins: stricter than the default
+    enabled: true # ⚠️
+    maxretry: 3 # ⚠️
+    bantime: 7200 # ⚠️ 2 hours
+    findtime: 300 # ⚠️ 5 minutes
+  sshd-ddos: # floods of SSH connections
+    enabled: true # ⚠️
+    filter: sshd[mode=ddos]
+    maxretry: 6 # ⚠️
+    bantime: 86400 # ⚠️ 24 hours
+  pam-generic: # local logins: su, login, other PAM services
+    enabled: true # ⚠️
+  portscan: # CrowdSec and Suricata detect scans; fail2ban ships no filter for it
+    enabled: false
+
+# Queue ban events and email them as one digest every
+# fail2ban_digest_interval_minutes, rather than one email per ban during a
+# bot surge (false: bans are only logged).
+fail2ban_digest_enabled: true
+fail2ban_digest_interval_minutes: 15
+
+# -----------------------------------------------------------------------------
+# Suricata (when suricata_enabled, roles/common/defaults/main/ids.yml)
+# -----------------------------------------------------------------------------
+
+# HOME_NET tells Suricata which addresses are "ours": most Emerging Threats
+# rules look for attacks from outside against HOME_NET, or for HOME_NET
+# hosts calling out to known-bad servers. If this server's public address is
+# missing, inbound exploit attempts against it do not match those rules.
+# Leave empty to use the private ranges (10/8, 172.16/12, 192.168/16,
+# fc00::/7) plus every address configured on this host — right for almost
+# every server. Otherwise list CIDRs, e.g. "203.0.113.10/32, 10.0.0.0/8".
+suricata_home_net: ""
+
+# Interface to monitor. Leave blank to auto-detect the interface of the
+# default route. Override for multi-interface servers.
+suricata_interface: ""
+
+# AF_PACKET capture threads. 1 handles a few hundred Mbit/s; raise it (up to
+# the number of cores) only if suricata.log reports kernel packet drops.
+suricata_af_packet_threads: 1
+
+# Minutes between alert digests (emailed at suricata_alert_max_priority).
+suricata_digest_interval_minutes: 15
+
+# Rule IDs (sids) to keep disabled across rule updates — for rules that keep
+# firing on legitimate traffic. Example: [2013028, 2210044]
+suricata_disabled_sids: []
+
+# -----------------------------------------------------------------------------
+# Samhain (file integrity and rootkit checks; Debian and Ubuntu only)
+# -----------------------------------------------------------------------------
+
+# Skipped automatically on RHEL and SUSE, where it is not packaged.
+samhain_enabled: true
+
+# Email a digest of Samhain events through the mail relay (samhain-digest
+# timer). Samhain's own built-in mailer is always off: it talks SMTP straight
+# to the recipient's port 25, bypassing the relay, and is blocked on most
+# clouds. false = events are only logged (file + syslog local4).
+samhain_digest_enabled: true
+
+# Lowest severity that is emailed — a Samhain severity NAME (numbers are not
+# valid): debug, info, notice, warn, mark, err, crit, alert. "crit" = changed,
+# added or removed monitored files and Samhain start/stop.
+samhain_alert_min_severity: crit
+samhain_digest_interval_minutes: 15

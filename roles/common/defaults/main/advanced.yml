@@ -443,62 +443,6 @@ sbom_scan_dir: /var/lib/sbom
 # AIDE (03:00) to avoid concurrent disk I/O.
 sbom_scan_schedule: "Mon *-*-* 07:00:00"
 
-# §doc ids.settings — Intrusion detection settings
-# =============================================================================
-# IDS — per-tool toggles and tuning
-# Learn: roles/ids/README.md#three-places-to-look
-# =============================================================================
-
-# Set false to skip the ids role entirely.
-ids_enabled: true
-
-fail2ban_enabled: true
-samhain_enabled: true # Skipped automatically on RHEL/SUSE
-
-# --- fail2ban ----------------------------------------------------------------
-# Queue ban events and email them as a digest (false: bans are only logged).
-fail2ban_send_email: true
-fail2ban_bantime: 86400 # Ban duration in seconds (24 hours)
-fail2ban_maxretry: 5 # Failed attempts within findtime before ban
-fail2ban_findtime: 600 # Sliding window in seconds (10 minutes)
-
-# Digest email interval. Ban events are batched and flushed every N minutes
-# rather than sending one email per ban event during bot surges.
-fail2ban_digest_interval_minutes: 15
-
-# --- Suricata (only when suricata_enabled: true in features.yml) ----------
-# Interface to monitor. Leave blank to auto-detect the interface of the
-# default route. Override for multi-interface servers.
-suricata_interface: ""
-
-# AF_PACKET capture threads. 1 handles a few hundred Mbit/s; raise it (up to
-# the number of cores) only if suricata.log reports kernel packet drops.
-suricata_af_packet_threads: 1
-
-# Email digest: only alerts at priority 1..N are mailed (1 = most severe;
-# priority comes from each rule's classtype). 2 covers attacks, exploits and
-# malware; 3 adds a lot of policy/informational noise. Every alert is still
-# logged to /var/log/suricata and syslog. The same threshold limits the
-# webhook notifications.
-suricata_email_max_priority: 2
-suricata_digest_interval_minutes: 15
-
-# Rule IDs (sids) to keep disabled across rule updates — for rules that keep
-# firing on legitimate traffic. Example: [2013028, 2210044]
-suricata_disabled_sids: []
-
-# --- Samhain -----------------------------------------------------------------
-# Email a digest of Samhain events through the mail relay (samhain-digest
-# timer). Samhain's own built-in mailer is always off: it talks SMTP straight
-# to the recipient's port 25, bypassing the relay, and is blocked on most
-# clouds. false = events are only logged (file + syslog local4).
-samhain_email_alerts: true
-# Lowest severity that is emailed — a Samhain severity NAME (numbers are not
-# valid): debug, info, notice, warn, mark, err, crit, alert. "crit" = changed,
-# added or removed monitored files and Samhain start/stop.
-samhain_email_severity: crit
-samhain_digest_interval_minutes: 15
-
 # §doc crowdsec.settings — CrowdSec's digest, API port and extra collections
 # =============================================================================
 # CrowdSec — collaborative intrusion prevention

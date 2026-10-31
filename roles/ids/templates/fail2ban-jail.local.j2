@@ -1,3 +1,34 @@
+{#- Each key below is written by line(), from ids_fail2ban_jail_effective:
+    the playbook's fail2ban_jail_defaults with the deployment's fail2ban_jail
+    over them, section by section (defaults/main.yml). A value the
+    deployment changed carries a ⚠️ line naming the playbook's default;
+    extra() writes the keys a deployment added to one of the playbook's
+    sections. (Comments must be on their own line: fail2ban would read
+    trailing text as part of the value.) -#}
+{%- macro fmt(value) -%}
+{%- if value is sameas true -%}true
+{%- elif value is sameas false -%}false
+{%- else -%}{{ value }}
+{%- endif -%}
+{%- endmacro -%}
+{%- macro line(section, key) -%}
+{%- set out = [] -%}
+{%- if (section ~ '.' ~ key) in ids_fail2ban_jail_changed -%}
+{%- set _ = out.append('# ⚠️  Changed by this deployment (fail2ban_jail); the playbook\'s default: ' ~ fmt(fail2ban_jail_defaults[section][key])) -%}
+{%- endif -%}
+{%- set _ = out.append('%-11s = %s' | format(key, fmt(ids_fail2ban_jail_effective[section][key]))) -%}
+{{ out | join('\n') }}
+{%- endmacro -%}
+{%- macro extra(section) -%}
+{%- set added = (fail2ban_jail | default({})).get(section, {}) | default({}, true) -%}
+{%- set keys = added.keys() | reject('in', fail2ban_jail_defaults.get(section, {}).keys() | list) | list -%}
+{%- if keys -%}
+# Added by this deployment (fail2ban_jail):
+{% for key in keys %}
+{{ '%-11s = %s' | format(key, fmt(added[key])) }}
+{% endfor -%}
+{%- endif -%}
+{%- endmacro -%}
 # Managed by Ansible — do not edit manually. Changes will be overwritten.
 # Role: ids | Template: fail2ban-jail.local.j2
 #
@@ -7,10 +38,13 @@
 #
 # How jails work:
 #   A "jail" watches one or more log files with a regex filter. When a source IP
-#   matches the filter {{ fail2ban_maxretry }} times within {{ fail2ban_findtime }}
-#   seconds, fail2ban inserts a temporary iptables REJECT rule banning that IP for
-#   {{ fail2ban_bantime }} seconds. Bans are automatically removed when the
-#   bantime expires.
+#   matches the filter maxretry times within findtime seconds, fail2ban inserts
+#   a temporary iptables REJECT rule banning that IP for bantime seconds. Bans
+#   are automatically removed when the bantime expires.
+#
+# The values come from the ids role's fail2ban_jail_defaults, with this
+# deployment's fail2ban_jail over them (roles/ids/defaults/main.yml); a line
+# marked ⚠️ was changed by the deployment.
 
 [DEFAULT]
 # =============================================================================
@@ -23,20 +57,20 @@
 # Example: ignoreip = 127.0.0.1/8 ::1 203.0.113.10
 ignoreip    = {{ fail2ban_ignoreip }}
 
-# How long (seconds) to ban an offending IP. {{ fail2ban_bantime }} seconds
-# is the default; the SSH jails override this with longer bans (see below)
+# How long (seconds) to ban an offending IP. The SSH jails set their own
+# (see below)
 # because SSH brute-force is a higher-value attack that warrants a longer
 # cooling-off period.
-bantime     = {{ fail2ban_bantime }}
+{{ line('DEFAULT', 'bantime') }}
 
 # Sliding window in seconds. An IP must exceed maxretry failures within this
 # window to trigger a ban. A short window catches rapid automated attacks;
 # a longer window catches slow "low-and-slow" probes.
-findtime    = {{ fail2ban_findtime }}
+{{ line('DEFAULT', 'findtime') }}
 
 # Number of failures within findtime before a ban. The SSH jails use a lower
 # threshold (3) because SSH brute-force is high-priority.
-maxretry    = {{ fail2ban_maxretry }}
+{{ line('DEFAULT', 'maxretry') }}
 
 {# §doc ids.banaction — Bans in front of UFW #}
 # Ban action: add the offending IP to a per-jail iptables chain (f2b-<jail>)
@@ -63,15 +97,15 @@ banaction_allports = iptables-allports
 
 # Logging verbosity.
 logtarget   = /var/log/fail2ban.log
-loglevel    = INFO
+{{ line('DEFAULT', 'loglevel') }}
 
 # Backend for log file monitoring. "auto" selects the most efficient backend
 # available: pyinotify (Linux inotify) if available, otherwise gamin, otherwise
 # polling. inotify is preferred because it responds instantly to new log lines
 # rather than polling on a timer.
-backend     = auto
+{{ line('DEFAULT', 'backend') }}
 
-{% if fail2ban_send_email | bool %}
+{% if fail2ban_digest_enabled | bool %}
 # Record each ban for the alert email digest. Uses the mail-digest action
 # defined in action.d/mail-digest.conf , which queues the ban; the
 # fail2ban-digest timer raises the batch as one alert with host-alert (base
@@ -83,10 +117,11 @@ backend     = auto
 action      = %(action_)s
               mail-digest[name=%(__name__)s, dest={{ alert_email }}, sender={{ from_email }}]
 {% else %}
-# Email alerting is disabled (fail2ban_send_email is false).
+# Email alerting is disabled (fail2ban_digest_enabled is false).
 # Only the ban action (iptables REJECT) is applied.
 action      = %(action_)s
 {% endif %}
+{{ extra('DEFAULT') }}
 
 {# §doc ids.jail-sshd — The SSH jails #}
 # =============================================================================
@@ -102,23 +137,24 @@ action      = %(action_)s
 # discourages re-attempts from the same IP.
 # =============================================================================
 [sshd]
-enabled     = true
+{{ line('sshd', 'enabled') }}
 port        = {{ ssh_port }}
 filter      = sshd
 logpath     = {{ ids_fail2ban_auth_log }}
 
 # SSH gets a stricter threshold than the global default.
 # 3 failures is enough to distinguish legitimate mistypes from automated attacks.
-maxretry    = 3
+{{ line('sshd', 'maxretry') }}
 
 # 2-hour ban for SSH brute-force — longer than the default 1-hour ban.
 # Attackers are often rate-limited by their own tooling; a 2-hour ban forces
 # them to wait between attempts, greatly slowing down any offline dictionary attack.
-bantime     = 7200
+{{ line('sshd', 'bantime') }}
 
 # 5-minute window. SSH bots typically fire in rapid bursts; 5 minutes catches
 # both burst attacks and slower probe patterns.
-findtime    = 300
+{{ line('sshd', 'findtime') }}
+{{ extra('sshd') }}
 
 # =============================================================================
 # [sshd-ddos] — SSH connection flood / DDoS protection
@@ -137,18 +173,19 @@ findtime    = 300
 # the old filter name makes the jail fail to load on every supported target
 # (Debian 13, Ubuntu 26.04 and EPEL 10 all ship fail2ban 1.1.0).
 [sshd-ddos]
-enabled     = true
+{{ line('sshd-ddos', 'enabled') }}
 port        = {{ ssh_port }}
-filter      = sshd[mode=ddos]
+{{ line('sshd-ddos', 'filter') }}
 logpath     = {{ ids_fail2ban_auth_log }}
 
 # More failures allowed than [sshd] because ddos patterns spread across more
 # connection attempts before triggering. The longer bantime reflects the
 # higher confidence that this is a genuine attack at this threshold.
-maxretry    = 6
+{{ line('sshd-ddos', 'maxretry') }}
 # 24 hours for confirmed DDoS-style attacks. (Comments must be on their own
 # line: fail2ban would read trailing text as part of the value.)
-bantime     = 86400
+{{ line('sshd-ddos', 'bantime') }}
+{{ extra('sshd-ddos') }}
 
 {# §doc ids.jail-pam — Local logins (su, sudo) #}
 # =============================================================================
@@ -162,9 +199,10 @@ bantime     = 86400
 # privilege escalation attempts that would not appear in the sshd filter.
 # =============================================================================
 [pam-generic]
-enabled     = true
+{{ line('pam-generic', 'enabled') }}
 filter      = pam-generic
 logpath     = {{ ids_fail2ban_auth_log }}
+{{ extra('pam-generic') }}
 
 # =============================================================================
 # [portscan] — port scan detection (disabled by default)
@@ -176,4 +214,15 @@ logpath     = {{ ids_fail2ban_auth_log }}
 # "[UFW BLOCK]" lines — prefer CrowdSec.
 # =============================================================================
 [portscan]
-enabled     = false
+{{ line('portscan', 'enabled') }}
+{{ extra('portscan') }}
+{% for section, keys in (fail2ban_jail | default({})).items() if section not in fail2ban_jail_defaults %}
+
+# =============================================================================
+# [{{ section }}] — added by this deployment (fail2ban_jail)
+# =============================================================================
+[{{ section }}]
+{%   for key, value in (keys | default({}, true)).items() %}
+{{ '%-11s = %s' | format(key, fmt(value)) }}
+{%   endfor %}
+{% endfor %}

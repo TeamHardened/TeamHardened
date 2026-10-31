@@ -16,6 +16,45 @@
 #     from where it is emailed
 # =============================================================================
 
+# §doc ids.jail-checks — fail2ban_jail checked
+# fail2ban_jail holds jail.local sections, each a map of fail2ban's own keys.
+# Keys the playbook sets itself are refused, each with where it comes from;
+# a jail fail2ban cannot load is caught when the file is deployed ("Deploy
+# fail2ban jail configuration", which tests it first).
+- name: Validate fail2ban_jail
+  ansible.builtin.assert:
+    that:
+      - fail2ban_jail is mapping
+      - fail2ban_jail.values() | reject('mapping') | list | length == 0
+      - _owned | length == 0
+    fail_msg: >-
+      fail2ban_jail takes jail.local sections (DEFAULT, sshd, a jail of your
+      own), each a map of fail2ban's keys and values (man jail.conf).
+      {% for item in _owned %}{{ item }} is set by the playbook: {{ ids_fail2ban_owned_keys[item.split('.')[0]][item.split('.', 1)[1]] }}.
+      {% endfor %}Got: {{ fail2ban_jail | to_json }}
+    quiet: true
+  vars:
+    _owned: >-
+      {%- set out = [] -%}
+      {%- for section, keys in fail2ban_jail.items() if section in ids_fail2ban_owned_keys and keys is mapping -%}
+        {%- for key in keys if key in ids_fail2ban_owned_keys[section] -%}
+          {%- set _ = out.append(section ~ '.' ~ key) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Warn about each fail2ban_jail change that bans later, shorter or not at all
+  ansible.builtin.debug:
+    msg: >-
+      [{{ item.split('.')[0] }}] {{ item.split('.', 1)[1] }} is
+      {{ ids_fail2ban_jail_effective[item.split('.')[0]][item.split('.', 1)[1]] | to_json }}
+      (fail2ban_jail; the playbook's default is
+      {{ fail2ban_jail_defaults[item.split('.')[0]][item.split('.', 1)[1]] | to_json }}):
+      {{ ids_fail2ban_weakening_keys[item.split('.', 1)[1]] }}
+  loop: >-
+    {{ ids_fail2ban_jail_changed
+       | select('search', '\\.(' ~ (ids_fail2ban_weakening_keys.keys() | join('|')) ~ ')$') | list }}
+
 - name: Install fail2ban and the iptables tools it bans with
   ansible.builtin.package:
     name: "{{ ids_fail2ban_packages }}"
@@ -46,6 +85,11 @@
 # jail.local overrides the defaults in jail.conf (which is managed by the
 # package and should not be edited directly — package upgrades overwrite it).
 # All site-local customisation belongs in jail.local .
+#
+# validate: fail2ban-client -t tests the new file, in a copy of
+# /etc/fail2ban, before it replaces the old one. A jail fail2ban cannot load
+# (a misspelt filter, a log path that does not exist) would otherwise stop
+# fail2ban at the next restart, and every ban with it.
 - name: Deploy fail2ban jail configuration
   ansible.builtin.template:
     src: fail2ban-jail.local.j2
@@ -53,7 +97,10 @@
     owner: root
     group: root
     mode: "0640" # 0640 — readable by root:root only; jails may reference
-  # log paths that are not world-readable
+    # log paths that are not world-readable
+    validate: >-
+      sh -c 'd=$(mktemp -d) && cp -a /etc/fail2ban/. "$d"/ && cp %s "$d/jail.local"
+      && fail2ban-client -c "$d" -t; r=$?; rm -rf "$d"; exit $r'
   notify: Restart fail2ban
 
 - name: Enable and start fail2ban

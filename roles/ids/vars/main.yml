@@ -81,3 +81,49 @@ ids_samhain_candidate_growing_logs:
   - /var/log/secure
   - /var/log/audit/audit.log
   - /var/log/fail2ban.log
+
+# -----------------------------------------------------------------------------
+# fail2ban_jail (defaults/main.yml): what the playbook sets itself, what
+# weakens a ban, and the values written to jail.local
+# -----------------------------------------------------------------------------
+
+# Keys refused in fail2ban_jail, by section, each with where it comes from
+# (tasks/fail2ban.yml, "Validate fail2ban_jail").
+ids_fail2ban_owned_keys:
+  DEFAULT:
+    ignoreip: fail2ban_ignoreip (roles/common/defaults/main/ids.yml)
+    banaction: bans go in front of UFW (templates/fail2ban-jail.local.j2, "Bans in front of UFW")
+    banaction_allports: bans go in front of UFW
+    logtarget: /var/log/fail2ban.log, which logrotate and the digest read
+    action: the ban and, with fail2ban_digest_enabled, the alert digest
+  sshd:
+    port: the SSH port (the inventory's ansible_port)
+    logpath: each distribution's auth log
+  sshd-ddos:
+    port: the SSH port (the inventory's ansible_port)
+    logpath: each distribution's auth log
+  pam-generic:
+    logpath: each distribution's auth log
+
+# Keys whose change in one of the playbook's sections bans later, for less
+# time, or not at all: accepted, and every run warns about each.
+ids_fail2ban_weakening_keys:
+  enabled: "⚠️ this jail no longer bans anyone."
+  maxretry: "⚠️ more failures are allowed before a ban."
+  findtime: "⚠️ failures are counted over a shorter window."
+  bantime: "⚠️ bans last a different time (shorter lets the attacker back sooner)."
+
+# The values written to jail.local: the playbook's sections with the
+# deployment's fail2ban_jail over them, key by key.
+ids_fail2ban_jail_effective: "{{ fail2ban_jail_defaults | combine(fail2ban_jail | default({}), recursive=true) }}"
+
+# "section.key" for each value this deployment changed from the playbook's.
+ids_fail2ban_jail_changed: >-
+  {%- set out = [] -%}
+  {%- for section, keys in (fail2ban_jail | default({})).items() if section in fail2ban_jail_defaults -%}
+    {%- for key, value in (keys | default({}, true)).items()
+          if key in fail2ban_jail_defaults[section] and value != fail2ban_jail_defaults[section][key] -%}
+      {%- set _ = out.append(section ~ '.' ~ key) -%}
+    {%- endfor -%}
+  {%- endfor -%}
+  {{ out }}

@@ -1,0 +1,42 @@
+---
+# Intrusion detection settings several roles read (the firewall, the
+# logging and webhook roles, the playbook's prompts). The ids role's own
+# settings are in roles/ids/defaults/main.yml .
+
+# Set false to skip the ids role entirely.
+ids_enabled: true
+
+# fail2ban: bans an address after repeated failed logins (roles/ids/README.md).
+fail2ban_enabled: true
+
+# §doc ids.ignoreip-setting — Addresses never banned
+# -----------------------------------------------------------------------------
+# fail2ban — workstation IP allowlist
+#
+# Add your workstation's IP here before bootstrap. Without it, repeated failed
+# SSH attempts from your own machine (wrong key, typo) can trigger a ban and
+# lock you out — especially dangerous right after hardening is first applied.
+# Learn: roles/ids/README.md#banning-a-repeat-offender
+# -----------------------------------------------------------------------------
+fail2ban_ignoreip: "127.0.0.1/8 ::1" # ← ADD YOUR WORKSTATION IP
+# e.g. "127.0.0.1/8 ::1 203.0.113.5"
+
+# §doc ids.suricata-setting — Suricata on or off
+# -----------------------------------------------------------------------------
+# Suricata network IDS
+#
+# Passive: it alerts, never blocks. Needs ~600 MB RAM (≈1.2 GB briefly during
+# the daily rule reload) and some CPU per packet; see roles/ids/README.md
+# before enabling on a small VPS. Skipped with a warning on openSUSE (not
+# packaged there). Its tuning (HOME_NET, interface, threads) is in
+# roles/ids/defaults/main.yml .
+#
+# Learn: roles/ids/README.md#watching-the-traffic
+# -----------------------------------------------------------------------------
+suricata_enabled: false
+
+# Suricata alerts at priority 1..N are emailed and sent to webhooks (1 = most
+# severe; priority comes from each rule's classtype). 2 covers attacks,
+# exploits and malware; 3 adds a lot of policy/informational noise. Every
+# alert is still logged to /var/log/suricata and syslog.
+suricata_alert_max_priority: 2

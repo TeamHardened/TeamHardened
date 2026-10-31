@@ -8,7 +8,7 @@
 {# §doc ids.suricata-digest — The Suricata digest #}
 # Why a digest and a priority threshold? A single scan can trigger hundreds
 # of alerts per minute; one email per alert would bury the inbox (and the
-# mail relay's sending quota). Only alerts at priority 1–{{ suricata_email_max_priority }}
+# mail relay's sending quota). Only alerts at priority 1–{{ suricata_alert_max_priority }}
 # (1 = most severe; set by each rule's classtype) are mailed, grouped by
 # rule and source; lower-priority alerts are counted but not listed. Every
 # alert, whatever its priority, is still in /var/log/suricata/eve.json,
@@ -24,7 +24,7 @@ umask 077
 
 LOG_FILE="{{ ids_suricata_log_dir }}/fast.log"
 STATE_FILE="{{ ids_suricata_digest_state }}"
-MAX_PRIORITY="{{ suricata_email_max_priority | int }}"
+MAX_PRIORITY="{{ suricata_alert_max_priority | int }}"
 INTERVAL="{{ suricata_digest_interval_minutes }}"
 HOST_FQDN="{{ server_hostname }}"
 ALERT_TAG=suricata-digest

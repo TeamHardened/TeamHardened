@@ -630,30 +630,6 @@ port_knocking_sequence: # ← CHANGE THESE before enabling
   - 8000
   - 9000
 
-# §doc ids.suricata-setting — Suricata on or off
-# -----------------------------------------------------------------------------
-# Suricata network IDS
-#
-# Passive: it alerts, never blocks. Needs ~600 MB RAM (≈1.2 GB briefly during
-# the daily rule reload) and some CPU per packet; see roles/ids/README.md
-# before enabling on a small VPS. Skipped with a warning on openSUSE (not
-# packaged there). Tuning (interface, threads, alert threshold) is in
-# advanced.yml .
-#
-# HOME_NET tells Suricata which addresses are "ours": most Emerging Threats
-# rules look for attacks from outside against HOME_NET, or for HOME_NET
-# hosts calling out to known-bad servers. If this server's public address is
-# missing, inbound exploit attempts against it do not match those rules.
-#
-# Leave empty to use the private ranges (10/8, 172.16/12, 192.168/16,
-# fc00::/7) plus every address configured on this host — right for almost
-# every server. Otherwise list CIDRs, e.g. "203.0.113.10/32, 10.0.0.0/8".
-# Learn: roles/ids/README.md#watching-the-traffic
-# -----------------------------------------------------------------------------
-suricata_enabled: false
-
-suricata_home_net: ""
-
 # §doc crowdsec.enable-setting — CrowdSec on or off, and the community blocklist
 # -----------------------------------------------------------------------------
 # CrowdSec — collaborative intrusion prevention

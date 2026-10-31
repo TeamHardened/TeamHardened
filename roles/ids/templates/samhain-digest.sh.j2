@@ -15,7 +15,7 @@
 # script reads Samhain's signed log file instead and raises the digest with
 # host-alert, like every other alert on this host.
 #
-# Only events at severity "{{ samhain_email_severity }}" or higher are mailed; all
+# Only events at severity "{{ samhain_alert_min_severity }}" or higher are mailed; all
 # events stay in {{ ids_samhain_log_path }} and (warn and above) in syslog.
 #
 # Testing: HOST_ALERT_DRY_RUN=1 prints the email to stdout instead of
@@ -26,7 +26,7 @@ umask 077
 
 LOG_FILE="{{ ids_samhain_log_path }}"
 STATE_FILE="{{ ids_samhain_digest_state }}"
-THRESHOLD="{{ samhain_email_severity }}"
+THRESHOLD="{{ samhain_alert_min_severity }}"
 INTERVAL="{{ samhain_digest_interval_minutes }}"
 HOST_FQDN="{{ server_hostname }}"
 ALERT_TAG=samhain-digest

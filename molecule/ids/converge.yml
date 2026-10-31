@@ -43,6 +43,11 @@
         suricata_enabled: true
         samhain_enabled: true
         syslog_remote_host: ""
+        # A deployment's own jail.local values (verify.yml checks the running
+        # fail2ban has them): a changed key in a playbook jail.
+        fail2ban_jail:
+          sshd:
+            maxretry: 4
 
   # The falco role, with one thing swapped: the unit it starts. Falco's eBPF
   # probe would load into the host kernel, which these containers share, so
@@ -50,10 +55,18 @@
   # runs. Everything else is real: the verified repository, the package, its
   # configuration with this project's override, and the digest, which verify
   # feeds syslog lines as Falco would write them.
+  #
+  # falco_service is set as a host fact, not as a parameter of the include:
+  # a fact outranks the role's own value (its OS vars file, include_vars),
+  # and also reaches its "Restart falco" handler, which runs after the
+  # include. (The real unit is masked in prepare.yml as well.)
   post_tasks:
+    - name: Point the falco role at the stand-in unit, handlers included
+      ansible.builtin.set_fact:
+        falco_service: molecule-falco-standin
+
     - name: Run the falco role with a stand-in for Falco's unit
       ansible.builtin.include_role:
         name: falco
       vars:
         server_hostname: "{{ inventory_hostname }}.molecule.test"
-        falco_service: molecule-falco-standin

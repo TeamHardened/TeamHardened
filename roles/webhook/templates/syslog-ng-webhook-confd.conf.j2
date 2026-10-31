@@ -28,7 +28,7 @@
 #                      {{ webhook_grouping_window_seconds }}s
 #   Aggregated       — other fail2ban bans (sshd, sshd-ddos, ...), UFW
 #                      egress blocks and Suricata IDS alerts (priority
-#                      1–{{ suricata_email_max_priority | default(2) }}) are grouped into one notification per
+#                      1–{{ suricata_alert_max_priority | default(2) }}) are grouped into one notification per
 #                      {{ webhook_grouping_window_seconds }}s window, so that a bot surge produces one ping
 #                      instead of dozens. Nothing is dropped — every event is
 #                      counted in the aggregate.
@@ -126,7 +126,7 @@ parser p_webhook_suricata_aggregate {
         timeout({{ _webhook_window }})
         aggregate(
             value("MESSAGE"
-                "$(- $(context-length) 1) Suricata IDS alert(s) at priority 1-{{ suricata_email_max_priority | default(2) }} (see the email digest or /var/log/suricata/fast.log)")
+                "$(- $(context-length) 1) Suricata IDS alert(s) at priority 1-{{ suricata_alert_max_priority | default(2) }} (see the email digest or /var/log/suricata/fast.log)")
             value("PROGRAM" "suricata-aggregate")
         )
         inject-mode(aggregate-only)
@@ -306,7 +306,7 @@ filter f_webhook_suricata {
     facility(local5) and
     program("suricata") and
     message('"event_type":"alert"') and
-    match('"severity":[1-{{ suricata_email_max_priority | default(2) }}][,}]' value("MESSAGE") type("pcre"));
+    match('"severity":[1-{{ suricata_alert_max_priority | default(2) }}][,}]' value("MESSAGE") type("pcre"));
 };
 
 {# §doc webhook.monitoring — Monitoring alerts #}

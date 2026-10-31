@@ -85,6 +85,9 @@
 
     # The falco role starts falco_service; converge points it at this unit so
     # the real Falco (and its eBPF probe) never starts. See converge.yml.
+    # The real unit is masked too: the falco package's own installation
+    # starts falco-modern-bpf (found in testing, with Falco 0.45.2), and its
+    # probe would load into the host kernel these containers share.
     - name: Create a stand-in for Falco's unit
       ansible.builtin.copy:
         dest: /etc/systemd/system/molecule-falco-standin.service
@@ -96,3 +99,11 @@
           ExecStart=/bin/sleep infinity
           [Install]
           WantedBy=multi-user.target
+
+    - name: Mask the real Falco units, so installing the package starts nothing
+      ansible.builtin.file:
+        src: /dev/null
+        dest: "/etc/systemd/system/{{ item }}.service"
+        state: link
+        force: true
+      loop: [falco-modern-bpf, falcoctl-artifact-follow]
