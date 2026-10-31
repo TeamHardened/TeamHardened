@@ -12,8 +12,14 @@
 # on the controller by the monitoring_exporter role (monitoring_pki_dir)
 monitoring-pki/
 
-# Interactive-prompt responses (contains real hostnames, emails, SSH keys)
-group_vars/all/z_saved.yml
+# Deployments (inventories/<name>/: hosts, settings, answers, encrypted
+# secrets) are the operator's own, kept in a repository of their own; only
+# the example is part of the playbook. Its answers and secrets, if anyone
+# runs it as is, stay out too.
+/inventories/*
+!/inventories/example/
+/inventories/example/group_vars/all/prompted.yml
+/inventories/example/group_vars/all/secrets.yml
 
 # Vault password files (if ever placed at project root)
 .vault-pass

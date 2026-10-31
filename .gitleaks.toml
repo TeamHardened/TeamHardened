@@ -19,15 +19,16 @@ useDefault = true
 # =============================================================================
 
 [[rules]]
-# Ansible vault files MUST start with $ANSIBLE_VAULT. A vault/secrets.yml
-# that contains readable YAML key:value pairs is NOT encrypted — the secrets
-# are exposed in plaintext. This rule catches that pattern.
-# Note: the gitleaks allowlist below skips vault/secrets.yml.example and
-# ci/test-vault/ which are intentionally plaintext placeholder files.
+# Ansible vault files MUST start with $ANSIBLE_VAULT. A deployment's
+# secrets.yml (inventories/<name>/group_vars/all/secrets.yml) that contains
+# readable YAML key:value pairs is NOT encrypted — the secrets are exposed
+# in plaintext. This rule catches that pattern.
+# Note: the gitleaks allowlist below skips vault/secrets.yml.example, which
+# is an intentionally plaintext placeholder file.
 id = "ansible-vault-plaintext"
 description = "Plaintext Ansible vault variable detected — encrypted files start with $ANSIBLE_VAULT, not key: value pairs"
 regex = '''vault_[a-zA-Z_]+:\s+["']?[A-Za-z0-9+/]{20,}'''
-path = '''vault/secrets\.yml$'''
+path = '''(^|/)secrets\.yml$'''
 tags = ["ansible", "vault", "critical"]
 
 [[rules]]
@@ -72,9 +73,4 @@ paths = [
     # vault/secrets.yml.example is the template with obvious placeholder values.
     # It is safe to commit; it is documented as the copy source, not a real vault.
     '''vault/secrets\.yml\.example$''',
-    # ci/test-vault/ contains a plaintext file with synthetic CI values used to
-    # satisfy the vars_files: vault/secrets.yml requirement in playbook.yml during
-    # testing. Values are obviously fake (ci-test-*, CITEST*). The gitleaks
-    # ansible-vault-plaintext rule would otherwise fire on this file.
-    '''ci/test-vault/''',
 ]

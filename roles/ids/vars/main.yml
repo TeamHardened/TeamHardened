@@ -2,7 +2,8 @@
 # =============================================================================
 # Internal constants for the ids role that are the same on every supported
 # distribution. Nothing here is meant to be changed by operators — the
-# user-facing settings live in group_vars/all/ (features.yml, advanced.yml).
+# settings have their defaults in the roles (roles/common) and are changed
+# in a deployment's settings.yml.
 # OS-specific values (package names, binary paths, availability flags) are in
 # vars/<os_family>.yml .
 # =============================================================================

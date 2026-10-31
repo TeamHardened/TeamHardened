@@ -45,7 +45,7 @@
       - "'REPLACE' not in vault_monitoring_grafana_admin_password"
     fail_msg: >-
       The monitoring server needs vault_monitoring_grafana_admin_password
-      (at least 16 characters) in vault/secrets.yml — see
+      (at least 16 characters) in secrets.yml — see
       vault/secrets.yml.example . Generate one with: openssl rand -base64 32
     quiet: true
 

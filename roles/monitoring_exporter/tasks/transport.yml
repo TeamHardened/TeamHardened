@@ -38,7 +38,7 @@
       monitoring_enabled is true, but the inventory has no host in the
       [monitoring_server] group, so there is nobody the exporter may answer.
       Add the host that runs Prometheus to [monitoring_server] in
-      inventory/hosts.ini (it can be any host, including this one), or set
+      the inventory's hosts.yml (it can be any host, including this one), or set
       monitoring_enabled: false. A monitoring server outside the inventory
       can be listed in monitoring_allowed_sources (advanced.yml) instead.
     quiet: true
@@ -164,7 +164,7 @@
       it in the run (no --limit that excludes it) at least once; it is then
       remembered under {{ monitoring_exporter_pki_dir }}/targets/ .
       {% else %}Set ansible_host of the [monitoring_server] host to its IP
-      address in inventory/hosts.ini (or monitoring_scrape_address in its
+      address in the inventory's hosts.yml (or monitoring_scrape_address in its
       host_vars). {% endif %}If the monitoring server reaches this host from a
       different address (NAT), list that address in monitoring_allowed_sources
       (advanced.yml).
@@ -201,7 +201,7 @@
     fail_msg: >-
       No VPN is enabled, so the exporter is protected by TLS and HTTP basic
       auth, and needs vault_monitoring_scrape_password (at least 16
-      characters) in vault/secrets.yml — see vault/secrets.yml.example .
+      characters) in secrets.yml — see vault/secrets.yml.example .
       Generate one with: openssl rand -base64 32
     quiet: true
   when: monitoring_exporter_mode == 'tls'

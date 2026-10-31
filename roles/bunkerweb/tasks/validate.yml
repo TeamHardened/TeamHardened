@@ -18,7 +18,7 @@
       - bunkerweb_database_user is match('^[A-Za-z0-9_]{1,32}$')
     fail_msg: >-
       bunkerweb_database must be sqlite, mariadb or external. external needs
-      vault_bunkerweb_db_password in vault/secrets.yml (mariadb generates
+      vault_bunkerweb_db_password in secrets.yml (mariadb generates
       one on the host when the vault has none; one set anyway must also fit): 16 to
       128 characters of A-Z, a-z, 0-9 and _ . ~ + = - (it is used in a
       connection URI and an environment file, where other characters would
@@ -116,7 +116,7 @@
       0-9, _) with one-line values.
       {% if _reserved %}The playbook sets {{ _reserved | join(', ') }} itself:
       a site's names and upstream come from its projects[].waf section, the
-      Let's Encrypt address and the CrowdSec key from vault/secrets.yml
+      Let's Encrypt address and the CrowdSec key from secrets.yml
       (vault_bunkerweb_le_email, vault_bunkerweb_crowdsec_api_key). Remove
       them.{% endif %} {{ bunkerweb_paranoia[2] }}
     quiet: true
@@ -136,7 +136,7 @@
     fail_msg: >-
       bunkerweb_settings AUTO_LETS_ENCRYPT: "yes" needs a contact address
       for Let's Encrypt: an email on an active superuser in admin_users, or
-      vault_bunkerweb_le_email in vault/secrets.yml .
+      vault_bunkerweb_le_email in secrets.yml .
     quiet: true
   when: bunkerweb_uses_lets_encrypt | bool
 
@@ -147,7 +147,7 @@
       - vault_bunkerweb_crowdsec_api_key | length > 0
     fail_msg: >-
       bunkerweb_settings USE_CROWDSEC: "yes" requires
-      vault_bunkerweb_crowdsec_api_key in vault/secrets.yml .
+      vault_bunkerweb_crowdsec_api_key in secrets.yml .
     quiet: true
   when: bunkerweb_uses_crowdsec | bool
 

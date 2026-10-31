@@ -1,0 +1,6 @@
+---
+# Every setting's default comes from the common role (roles/common), so
+# it is loaded wherever this role runs, also on its own (a Molecule scenario,
+# --tags).
+dependencies:
+  - role: common

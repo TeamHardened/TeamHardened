@@ -168,10 +168,9 @@
 - name: Verify — findings, retention and refusals
   hosts: all
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
+  # Every setting's default (roles/common: no tasks).
+  roles:
+    - common
   tasks:
     # ---- CrowdSec bans from the honeypots' own lines only -------------------------
     - name: Pick this run's test addresses

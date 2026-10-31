@@ -17,8 +17,12 @@
 #   RHEL/Rocky/AlmaLinux: dnf install knock
 #   macOS:                brew install knock
 #
-# The knock sequence and server hostname are read from group_vars/all/*.yml.
-# Override them by setting KNOCK_HOST or KNOCK_SEQUENCE in the environment:
+# The knock sequence and the server's address are read from the deployment
+# (the inventory given with -i, else inventories/production): its
+# group_vars/all/prompted.yml and settings.yml (settings.yml wins), and for
+# the address, server_hostname there or the first host's ansible_host in
+# hosts.yml. Override them by setting KNOCK_HOST or KNOCK_SEQUENCE in the
+# environment:
 #   KNOCK_HOST=203.0.113.5 scripts/ansible-knock.sh playbook.yml --ask-vault-pass
 
 set -euo pipefail
@@ -27,41 +31,63 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
 
 # ---------------------------------------------------------------------------
-# Read configuration from group_vars
+# Read configuration from the deployment
 # ---------------------------------------------------------------------------
 
-# Extract server_hostname from group_vars (used as knock target if not overridden).
-# Falls back to ansible_host in inventory if group_vars parsing is unavailable.
+# The deployment: the inventory passed with -i/--inventory, as ansible-playbook
+# will use it, else ansible.cfg's default.
+DEPLOYMENT="$REPO_ROOT/inventories/production"
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+    case "${args[$i]}" in
+        -i|--inventory) DEPLOYMENT="${args[$((i + 1))]:-$DEPLOYMENT}" ;;
+        -i*) DEPLOYMENT="${args[$i]#-i}" ;;
+        --inventory=*) DEPLOYMENT="${args[$i]#--inventory=}" ;;
+    esac
+done
+[[ -f "$DEPLOYMENT" ]] && DEPLOYMENT="$(dirname "$DEPLOYMENT")"
+
+# One value from the deployment's settings, or from its hosts.yml.
+deployment_value() {
+    python3 -I - "$DEPLOYMENT" "$1" <<'PY' 2>/dev/null
+import os, sys, yaml
+deployment, want = sys.argv[1], sys.argv[2]
+cfg = {}
+for name in ("prompted.yml", "settings.yml"):
+    path = os.path.join(deployment, "group_vars", "all", name)
+    if os.path.exists(path):
+        cfg.update(yaml.safe_load(open(path)) or {})
+if want == "port_knocking_sequence":
+    seq = cfg.get(want) or []
+    if not seq:
+        sys.exit(1)
+    print(" ".join(str(p) for p in seq))
+elif want == "host":
+    name = cfg.get("server_hostname", "")
+    if not name:
+        hosts = (yaml.safe_load(open(os.path.join(deployment, "hosts.yml"))) or {})
+        first = next(iter((hosts.get("all", {}).get("hosts") or {}).values()), {}) or {}
+        name = first.get("ansible_host", "")
+    if not name:
+        sys.exit(1)
+    print(name)
+PY
+}
+
 if [[ -z "${KNOCK_HOST:-}" ]]; then
-    KNOCK_HOST=$(grep -r '^\s*server_hostname:' "$REPO_ROOT/group_vars" 2>/dev/null \
-        | grep -v 'server\.example\.com' \
-        | head -1 \
-        | sed 's/.*server_hostname:\s*"\?\([^"#]*\)"\?.*/\1/' \
-        | tr -d ' ')
-    if [[ -z "$KNOCK_HOST" ]]; then
-        echo "ERROR: Could not determine server_hostname from group_vars/all/quickstart.yml." >&2
-        echo "       Set server_hostname in quickstart.yml, or set KNOCK_HOST in the environment:" >&2
+    KNOCK_HOST=$(deployment_value host) || {
+        echo "ERROR: Could not determine the server's address from $DEPLOYMENT ." >&2
+        echo "       Set server_hostname in its settings.yml, ansible_host in its hosts.yml," >&2
+        echo "       or KNOCK_HOST in the environment:" >&2
         echo "       KNOCK_HOST=your-server.example.com $0 $*" >&2
         exit 1
-    fi
+    }
 fi
 
-# Extract port_knocking_sequence from group_vars as space-separated port numbers.
 if [[ -z "${KNOCK_SEQUENCE:-}" ]]; then
-    # Parse the YAML list (handles both inline and block list formats).
-    KNOCK_SEQUENCE=$(python3 -c "
-import yaml, glob, os, sys
-files = glob.glob('$REPO_ROOT/group_vars/all/*.yml')
-cfg = {}
-for f in files:
-    cfg.update(yaml.safe_load(open(f)) or {})
-seq = cfg.get('port_knocking_sequence', [])
-if not seq:
-    sys.exit(1)
-print(' '.join(str(p) for p in seq))
-" 2>/dev/null) || {
-        echo "ERROR: Could not read port_knocking_sequence from group_vars/all/features.yml." >&2
-        echo "       Set port_knocking_sequence there, or set KNOCK_SEQUENCE in the environment:" >&2
+    KNOCK_SEQUENCE=$(deployment_value port_knocking_sequence) || {
+        echo "ERROR: Could not read port_knocking_sequence from $DEPLOYMENT/group_vars/all/settings.yml ." >&2
+        echo "       Set it there, or set KNOCK_SEQUENCE in the environment:" >&2
         echo "       KNOCK_SEQUENCE='7000 8000 9000' $0 $*" >&2
         exit 1
     }

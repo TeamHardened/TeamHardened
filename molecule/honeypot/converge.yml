@@ -3,8 +3,8 @@
 # molecule/honeypot/converge.yml — users, firewall, projects and crowdsec,
 # with the guide's two honeypots as projects
 #
-# The real group_vars/all/*.yml files are loaded; only what the test needs is
-# overridden (as role parameters, which take precedence over vars_files):
+# The real defaults (roles/common and each role's own) are loaded; only what the test needs is
+# overridden (as role parameters, which take precedence over the defaults):
 #   container_runtime — podman on Debian, docker on Rocky
 #   ssh_port: 2200 — the real sshd is off 22, which Cowrie takes
 #   projects — the two entries as the guide shows them: Cowrie public with a
@@ -16,10 +16,6 @@
 - name: Converge — the honeypots as projects
   hosts: all
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
   vars:
     # The interface on the "lan" network (172.30.20.0/24): Docker does not
     # promise interface names, so it is found by its address.

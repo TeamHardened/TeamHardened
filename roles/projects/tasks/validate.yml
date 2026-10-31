@@ -17,7 +17,7 @@
   ansible.builtin.assert:
     that: container_runtime in ['podman', 'docker']
     fail_msg: >-
-      container_runtime (group_vars/all/features.yml) must be podman or docker
+      container_runtime (settings.yml) must be podman or docker
       (both rootless). Got: '{{ container_runtime }}'
     quiet: true
 

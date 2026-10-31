@@ -56,7 +56,7 @@
 #   all outbound traffic is permitted and no additional rules are needed.
 #
 # Prerequisites:
-#   - vault_cloudflared_tunnel_token must be set in vault/secrets.yml
+#   - vault_cloudflared_tunnel_token must be set in secrets.yml
 #   - The tunnel must be created in the Cloudflare Zero Trust dashboard first
 #     (Networks → Tunnels → Create a tunnel → choose "Cloudflared")
 #   - Public hostnames are added to the tunnel in the dashboard; the dashboard

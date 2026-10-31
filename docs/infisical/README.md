@@ -109,7 +109,7 @@ Infisical stores secrets as `KEY=value` pairs (uppercase by convention).
 The table below maps each `vault_*` variable in `vault/secrets.yml.example`
 to the Infisical secret name to use when populating the project.
 
-| `vault/secrets.yml` variable | Infisical secret name |
+| `secrets.yml` variable | Infisical secret name |
 |---|---|
 | `vault_alert_smtp_user` | `VAULT_ALERT_SMTP_USER` |
 | `vault_alert_smtp_password` | `VAULT_ALERT_SMTP_PASSWORD` |
@@ -158,10 +158,11 @@ export INFISICAL_CLIENT_ID=<client-id>
 export INFISICAL_CLIENT_SECRET=<client-secret>
 ```
 
-**Step 2 — Replace `vault/secrets.yml` with an env-lookup file:**
+**Step 2 — Replace `secrets.yml` with an env-lookup file:**
 
-Create `group_vars/all/secrets.yml` (committed to git — it contains no
-secrets, only lookup expressions):
+Replace the deployment's `group_vars/all/secrets.yml` with a plain file
+(it can be committed to the deployment's repository: it holds no secrets,
+only lookup expressions, and needs no vault password):
 
 ```yaml
 ---
@@ -180,22 +181,14 @@ vault_alert_smtp_password: "{{ lookup('env', 'VAULT_ALERT_SMTP_PASSWORD') }}"
 # vault_webhook_url_mattermost:        "{{ lookup('env', 'VAULT_WEBHOOK_URL_MATTERMOST') }}"
 ```
 
-**Step 3 — Remove the vars_files entry from playbook.yml:**
-
-```yaml
-# Remove or comment out this line in playbook.yml:
-# vars_files:
-#   - vault/secrets.yml
-```
-
-**Step 4 — Run the playbook with the Infisical wrapper:**
+**Step 3 — Run the playbook with the Infisical wrapper:**
 
 ```bash
 infisical run \
   --projectId <your-project-id> \
   --env prod \
   -- \
-  ansible-playbook playbook.yml -i inventory/hosts.ini
+  ansible-playbook playbook.yml -i inventories/production
 ```
 
 Drop `--ask-vault-pass` from all invocations — it is no longer needed.
@@ -210,17 +203,16 @@ script.
 
 1. Decrypt the existing vault file on the Ansible controller:
    ```bash
-   ansible-vault decrypt vault/secrets.yml
+   ansible-vault decrypt inventories/production/group_vars/all/secrets.yml
    ```
 2. Open the decrypted file and add each value to Infisical under the
    corresponding secret name from the [table above](#secret-names).
 3. Shred the decrypted file:
    ```bash
-   shred -u vault/secrets.yml
+   shred -u inventories/production/group_vars/all/secrets.yml
    ```
-4. Create `group_vars/all/secrets.yml` as shown in step 2 above.
-5. Remove `vars_files: [vault/secrets.yml]` from `playbook.yml`.
-6. Test with `infisical run -- ansible-playbook playbook.yml --check`.
+4. Create the deployment's `group_vars/all/secrets.yml` as shown in step 2 above.
+5. Test with `infisical run -- ansible-playbook playbook.yml -i inventories/production --check`.
 
 ---
 

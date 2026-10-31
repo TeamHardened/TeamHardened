@@ -51,7 +51,7 @@
       - vault_crowdsec_enroll_key | length > 0
     fail_msg: >-
       crowdsec_enroll is true but vault_crowdsec_enroll_key is not set.
-      Add vault_crowdsec_enroll_key to vault/secrets.yml (see
+      Add vault_crowdsec_enroll_key to secrets.yml (see
       vault/secrets.yml.example for instructions) and re-encrypt.
   when: crowdsec_enroll | bool
 

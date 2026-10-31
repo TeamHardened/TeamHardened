@@ -71,5 +71,5 @@
       syslog_remote_host is not set. Audit events will be written to
       /var/log/audit/audit.log and the local syslog, but will NOT be forwarded
       to a remote log server. Consider setting syslog_remote_host in
-      group_vars/all/features.yml to protect audit records from on-host tampering.
+      settings.yml to protect audit records from on-host tampering.
   when: syslog_remote_host | default('') | length == 0

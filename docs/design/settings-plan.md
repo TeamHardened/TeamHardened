@@ -29,7 +29,11 @@ Some 300 settings sit in three files, sorted by how likely they are to change ra
 
 ## A. Defaults in the roles, the deployment's choices in its own directory
 
-**Defaults move into each role's `defaults/main.yml`**, with the comments that explain them, unchanged in substance. This is Ansible's own convention: role defaults have the lowest precedence, and anything the deployment sets wins. An admin who has used any Galaxy role expects to find defaults there. The rule in CLAUDE.md ("roles … do not define defaults that users are expected to change") would be reversed.
+**Each setting's default lives beside the code that reads it.** The 210 settings read by a single role go in that role's `defaults/main.yml`, with the comments that explain them, unchanged in substance. The 87 read by several roles, or by the playbook's pre_tasks, go in a shared role, `common`, one file per subject (`roles/common/defaults/main/identity.yml`, `alerting.yml`, `projects.yml`, …). Examples: the host's identity, the administrators, alerting, `container_mode` (read by 15 roles), `projects` (14) and `backup_excludes` (`backup` and `projects`). Every role lists `common` as a dependency in its `meta/main.yml`. Role defaults have the lowest precedence in Ansible, so anything a deployment sets wins.
+
+Why the shared role: a role's defaults are visible only when that role is in the play. A setting read by two roles would otherwise be undefined in a test, or a `--tags` run, that runs only one of them. Tested 2026-10-30: a dependency role's defaults are visible in the pre_tasks and in other roles, the inventory's `group_vars` win over them, and a vault-encrypted `secrets.yml` among the inventory's `group_vars` loads by itself. Decided with D1: each role's own `defaults/` for its own settings, and `common` only for shared ones.
+
+The rule in CLAUDE.md ("roles … do not define defaults that users are expected to change") is reversed: the defaults live in the roles, and a deployment changes them in its own directory.
 
 **A deployment becomes one directory**, which Ansible already reads as a unit: the inventory file, with `group_vars/` and `host_vars/` beside it.
 
@@ -43,9 +47,9 @@ inventories/
   production/               # yours, gitignored here; or its own private repository
 ```
 
-Run it with `ansible-playbook playbook.yml -i inventories/production`. The deployment's files hold only its own choices, typically a few dozen lines. A `git pull` of the playbook then never touches them, and the file itself is the record of what this deployment changed from the defaults. Several deployments (home and work, staging and production) are several directories. The first-run prompts write into the deployment's `settings.yml` in place of `z_saved.yml`.
+Run it with `ansible-playbook playbook.yml -i inventories/production`. The deployment's files hold only its own choices, typically a few dozen lines. A `git pull` of the playbook then never touches them, and the file itself is the record of what this deployment changed from the defaults. Several deployments (home and work, staging and production) are several directories. The first-run prompts write their answers to `prompted.yml` beside it, a generated file that replaces `z_saved.yml`. `settings.yml` loads after it (Ansible loads a directory's files alphabetically), so a value the admin later writes there wins openly over an earlier answer.
 
-**Finding a setting** then means the role's README and its `defaults/main.yml`, which list every setting with its default and the reason for it. Searching for the setting's name across the repository finds it too. A short generated index (`docs/settings.md`: name, default, role, one line) can be checked in CI the way the doc links are.
+**Finding a setting** then means the role's `defaults/main.yml` (or, for a shared setting, its subject's file in `roles/common/defaults/main/`), which lists every setting with its default and the reason for it, and the role's README. Searching for the setting's name across the repository finds it too. A short generated index (`docs/settings.md`: name, default, role, one line) can be checked in CI the way the doc links are.
 
 **Trade-off:** it's no longer one long file to read top to bottom. That file rarely got read whole anyway, and the role READMEs already explain each subject.
 
@@ -130,13 +134,18 @@ Each README is honest about limits. No host configuration stops an attacker with
 
 ## Order of work
 
-Decisions D2, D3 and D5 change the same lines, so they are best done in one pass per role, with that role's tests:
-1. **The structure:** the deployment directory, `hosts.yml`, the prompts writing to `settings.yml`, the `defaults/main.yml` mechanism, and `first_site` moved to it.
-2. **Role by role:** defaults moved into the role, renames applied, maps introduced where the role has a tool configuration. Then its tests, README and doc markers.
+Ansible ranks the playbook's own `group_vars/all` above an inventory's `group_vars`. So while `group_vars/all/*.yml` exist, they would override a deployment's settings, and the defaults must move first:
+1. **The structure, names unchanged:**
+   - the three files move into `roles/common/defaults/main/` for now, and every role depends on `common`;
+   - the deployment directory (`inventories/example/`), with `hosts.yml`, the prompts writing `prompted.yml`, the vault as its `secrets.yml`, and `ssh_port` derived from `ansible_port`;
+   - every scenario, CI job and link updated, and the tests run.
+2. **Subject by subject:**
+   - each role's own settings move into its `defaults/main.yml`, the shared ones into one file per subject in `common`, renames are applied, and maps are introduced where the subject has a tool configuration;
+   - then its tests, README and doc markers.
 3. **The example profiles,** with their CI check.
-4. **Removal of the old files,** with the CHANGELOG. Nothing is deployed yet, so no old names are carried over.
+4. **The CHANGELOG** for each step. Nothing is deployed yet, so no old names are carried over.
 
-This is the largest change since the projects role: some 300 settings across 26 roles, every scenario and every README.
+This is the largest change since the projects role: some 300 settings across 26 roles, every scenario, three CI systems and every README.
 
 ## Decisions
 

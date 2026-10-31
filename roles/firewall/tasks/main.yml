@@ -235,7 +235,7 @@
     policy: deny
   when: egress_filtering_enabled | bool
   # Egress allow rules are applied at the end of this role (egress.yml).
-  # Enable egress_filtering_enabled in group_vars/all/advanced.yml and populate
+  # Enable egress_filtering_enabled in settings.yml and populate
   # firewall_egress_allow before activating this — missing rules silently
   # break DNS, NTP, and package manager access.
 
@@ -320,7 +320,7 @@
 # -----------------------------------------------------------------------------
 # Step 5: Open ports from ufw_allowed_ports
 #
-# The ufw_allowed_ports list in group_vars/all/quickstart.yml is empty by
+# The ufw_allowed_ports list in settings.yml is empty by
 # default. Users add ports there when a service genuinely needs to be
 # reachable from the public internet. Each entry has port, proto, and comment
 # fields. An entry for the SSH port is skipped (see the task below).

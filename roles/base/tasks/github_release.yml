@@ -59,7 +59,7 @@
       standalone_tools_update_policy must be "auto" or "pinned" (got
       "{{ base_gh_policy_effective }}"), and {{ base_gh_pinned_var }} must be
       set (it is the fallback even in auto mode). See
-      group_vars/all/advanced.yml .
+      settings.yml .
     quiet: true
   vars:
     base_gh_policy_effective: "{{ base_gh_policy | default(standalone_tools_update_policy | default('auto')) }}"
@@ -134,7 +134,7 @@
       {{ base_gh_tool }} {{ base_gh_installed_version }} is installed, which is NEWER
       than {{ base_gh_pinned_var }}: "{{ base_gh_pinned_version }}". This play
       does not downgrade automatically. Usually the pin is just stale: raise
-      {{ base_gh_pinned_var }} (and its checksum) in group_vars/all/advanced.yml .
+      {{ base_gh_pinned_var }} (and its checksum) in settings.yml .
       To really roll back, uninstall {{ base_gh_tool }} by hand and re-run the playbook.
     quiet: true
 
@@ -158,7 +158,7 @@
       ⚠️  NOTICE: {{ base_gh_tool }} {{ base_gh_latest_version }} is available;
       {{ base_gh_pinned_var }} pins {{ base_gh_pinned_version }}. Read the release
       notes (https://github.com/{{ base_gh_repo }}/releases), then bump the
-      version and its checksum in group_vars/all/advanced.yml — the role README
+      version and its checksum in settings.yml — the role README
       explains how to obtain the checksum. Nothing has been changed.
   when:
     - base_gh_source == 'pinned'

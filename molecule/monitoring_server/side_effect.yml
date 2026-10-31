@@ -12,10 +12,6 @@
 - name: Side effect — switch monitoring off on the monitoring server
   hosts: monitoring_server
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
   vars:
     test_vars: &test_vars
       ssh_port: 22

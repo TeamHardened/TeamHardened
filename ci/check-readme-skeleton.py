@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # =============================================================================
 # check-readme-skeleton.py — fail when a role README leaves the shared layout,
-# or a settings section in group_vars/ has no working "Learn:" pointer
+# or a settings section in the role defaults has no working "Learn:" pointer
 #
 # WHY THIS EXISTS:
 #   Every role README follows one skeleton (docs/design/education-plan.md §5),
@@ -24,7 +24,8 @@
 #      and nothing else. "On your runtime" is required when any file of the
 #      role other than its README reads container_runtime or container_mode;
 #      other roles may keep one to say what does (not) differ.
-#   2. In group_vars/all/*.yml, the comment block of every "§doc" settings
+#   2. In the role defaults (roles/common/defaults/main/*.yml and
+#      roles/<role>/defaults/main.yml), the comment block of every "§doc" settings
 #      marker (the unbroken run of comment lines around it) holds exactly one
 #      line "# Learn: <path>#<anchor>". The path is a Markdown file of the
 #      repository and the anchor one of its headings or id="" attributes,
@@ -105,14 +106,16 @@ def check_learn(settings, problems):
         if not MARKER.search(line):
             continue
         start = end = i
-        while start > 0 and lines[start - 1].startswith('#'):
+        # Comment lines at any indentation: a section inside a map (one
+        # setting of bunkerweb_settings) is indented like the map's keys.
+        while start > 0 and lines[start - 1].lstrip().startswith('#'):
             start -= 1
-        while end + 1 < len(lines) and lines[end + 1].startswith('#'):
+        while end + 1 < len(lines) and lines[end + 1].lstrip().startswith('#'):
             end += 1
         for k in range(start, end + 1):
             in_block[k] = True
-        pointers = [(k, LEARN.match(lines[k])) for k in range(start, end + 1)
-                    if lines[k].startswith('# Learn:')]
+        pointers = [(k, LEARN.match(lines[k].lstrip())) for k in range(start, end + 1)
+                    if lines[k].lstrip().startswith('# Learn:')]
         if len(pointers) != 1:
             problems.append(f'{settings}:{i + 1}: settings section needs exactly one "# Learn: '
                             f'roles/<role>/README.md#<anchor>" line in its comment block, has {len(pointers)}')
@@ -129,7 +132,7 @@ def check_learn(settings, problems):
         elif anchor not in links.anchors(path):
             problems.append(f'{settings}:{k + 1}: no anchor #{anchor} in {path}')
     for i, line in enumerate(lines):
-        if line.startswith('# Learn:') and not in_block[i]:
+        if line.lstrip().startswith('# Learn:') and not in_block[i]:
             problems.append(f'{settings}:{i + 1}: Learn: pointer outside a "§doc" settings section')
 
 
@@ -137,7 +140,7 @@ def main():
     problems = []
     for readme in sorted(glob.glob('roles/*/README.md')):
         check_readme(readme, problems)
-    for settings in sorted(glob.glob('group_vars/all/*.yml')):
+    for settings in sorted(glob.glob('roles/common/defaults/main/*.yml')) + sorted(glob.glob('roles/*/defaults/main.yml')):
         check_learn(settings, problems)
     for p in problems:
         print(p)

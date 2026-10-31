@@ -7,7 +7,7 @@
 # This file tells the auditd dispatcher (audispd) to forward all audit
 # records to the system logger (syslog-ng) using the syslog() system call.
 # syslog-ng receives the records as local6.* messages and — if
-# syslog_remote_host is configured in group_vars/all/features.yml — forwards
+# syslog_remote_host is configured in settings.yml — forwards
 # them to the remote log server over TLS.
 #
 # The forwarding chain:

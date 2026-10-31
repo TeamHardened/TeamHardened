@@ -36,7 +36,7 @@ AllowedIPs = {{ hostvars[host].wireguard_ip }}/32
 
 # Endpoint: the peer's LAN or public IP. Both sides list each other's
 # Endpoint; WireGuard uses whichever path is reachable. Update ansible_host
-# in inventory/hosts.ini and re-run the playbook if the IP changes.
+# in the inventory's hosts.yml and re-run the playbook if the IP changes.
 Endpoint   = {{ hostvars[host].ansible_host | default(hostvars[host].inventory_hostname) }}:{{ wireguard_port }}
 
 # No PersistentKeepalive for server-to-server peers: both sides have fixed

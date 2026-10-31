@@ -78,31 +78,40 @@
       register: _wp_repo
       changed_when: "'committed' in _wp_repo.stdout"
 
-# The prompts, on a copy of this repository: the files the answers write
-# (group_vars/all/z_saved.yml, vault/secrets.yml) land in the copy, never in
-# the working tree, and the copy starts without either, as a fresh checkout.
+# The prompts, on a new deployment of the scenario's own, in its temporary
+# directory (Molecule recreates its own inventory directory before every
+# step, which would lose the answers): its hosts.yml is Molecule's
+# inventory, and the files the answers write (group_vars/all/prompted.yml
+# and secrets.yml) land beside it, never in the working tree.
 - name: Prepare — answer the first-run prompts
   hosts: localhost
   gather_facts: false
   vars:
-    _copy: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/repo"
+    _deployment: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/deployment"
   tasks:
-    - name: Copy this repository's files (tracked and new, nothing ignored)
-      ansible.builtin.shell: |
-        set -e
-        rm -rf {{ _copy | quote }}
-        mkdir -p {{ _copy | quote }}
-        cd {{ playbook_dir | quote }}/../..
-        git ls-files -co --exclude-standard -z | tar --null -cf - -T - | tar -xf - -C {{ _copy | quote }}
-        ln -s "$PWD/collections" {{ _copy | quote }}/collections
-      changed_when: true
+    - name: Start from a new deployment, with no answers and no secrets
+      ansible.builtin.file:
+        path: "{{ _deployment }}"
+        state: absent
+
+    - name: Create the deployment's directory
+      ansible.builtin.file:
+        path: "{{ _deployment }}"
+        state: directory
+        mode: "0700"
+
+    - name: List the deployment's hosts (Molecule's inventory)
+      ansible.builtin.copy:
+        src: "{{ lookup('env', 'MOLECULE_INVENTORY_FILE') }}"
+        dest: "{{ _deployment }}/hosts.yml"
+        mode: "0600"
 
     - name: Answer playbook.yml's prompts in a terminal
       ansible.builtin.command:
         argv:
           - python3
           - "{{ playbook_dir }}/files/answer-prompts.py"
-          - "{{ _copy }}"
-          - "{{ lookup('env', 'MOLECULE_INVENTORY_FILE') }}"
+          - "{{ playbook_dir }}/../.."
+          - "{{ _deployment }}"
           - "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/prompts.log"
       changed_when: true

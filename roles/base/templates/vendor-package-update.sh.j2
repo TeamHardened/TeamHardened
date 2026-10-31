@@ -27,7 +27,7 @@
 #             must never be newer than the Wazuh manager, and Trivy when
 #             standalone_tools_update_policy is "pinned").
 #   report  — Print the installed versions of all listed packages as YAML
-#             ready to paste into group_vars/all/advanced.yml
+#             ready to paste into settings.yml
 #             (vendor_package_versions). Read-only; safe to run any time.
 #
 # Package lists: one package name per line, '#' starts a comment. Roles drop
@@ -424,7 +424,7 @@ do_check() {
         printf 'release notes, then:\n\n'
         if [ "${#pinned[@]}" -gt 0 ]; then
             printf 'Pinned packages (vendor_packages_update_policy: pinned):\n'
-            printf '  1. Set the new version in vendor_package_versions (group_vars/all/advanced.yml).\n'
+            printf '  1. Set the new version in vendor_package_versions (settings.yml).\n'
             printf '  2. Re-run the playbook (or just the role, e.g. --tags docker).\n'
             printf '     The role unlocks, upgrades and re-locks the package.\n\n'
         fi
@@ -432,13 +432,13 @@ do_check() {
             printf 'wazuh-agent (always pinned, whatever the policy):\n'
             printf '  Wazuh agents must never be newer than the Wazuh manager. Upgrade the\n'
             printf '  MANAGER first, then set wazuh_agent_version to the same version in\n'
-            printf '  group_vars/all/advanced.yml and re-run with --tags wazuh_agent.\n\n'
+            printf '  settings.yml and re-run with --tags wazuh_agent.\n\n'
         fi
         if printf '%s\n' "${always[@]}" | grep -qxF trivy; then
             printf 'trivy (standalone_tools_update_policy: pinned):\n'
             printf '  Read the release notes and check that the release is not a known-bad\n'
             printf '  one (see the Trivy incident in roles/sbom_scan/README.md), then set\n'
-            printf '  trivy_version in group_vars/all/advanced.yml and re-run with\n'
+            printf '  trivy_version in settings.yml and re-run with\n'
             printf '  --tags sbom_scan.\n\n'
         fi
         printf 'Details: %s  •  journalctl -u vendor-package-check.service\n' "$LOG_FILE"
@@ -453,7 +453,7 @@ do_report() {
     mapfile -t always < <(read_lists "$ALWAYS_PINNED_DIR")
     mapfile -t auto_own < <(read_lists "$ALWAYS_AUTO_DIR")
     printf '# Installed vendor package versions on %s (%s).\n' "$HOST_FQDN" "$(date -I)"
-    printf '# Paste into group_vars/all/advanced.yml to pin every host to these versions.\n'
+    printf '# Paste into settings.yml to pin every host to these versions.\n'
     if [ "${#listed[@]}" -eq 0 ]; then
         printf 'vendor_package_versions: {}\n'
     else

@@ -57,8 +57,8 @@
 # issues a node key and registers this host in the tailnet. After this command
 # completes, the tailscale0 interface has a stable 100.x.x.x address.
 #
-# The command is built from the tailscale_* variables in group_vars/all/features.yml
-# and group_vars/all/advanced.yml .
+# The command is built from the tailscale_* variables in settings.yml
+# and settings.yml .
 # Optional flags (--advertise-tags, --advertise-exit-node, --accept-routes,
 # --ssh) are only included when the corresponding variable is truthy, keeping
 # the command clean and avoiding unintended flag side effects.

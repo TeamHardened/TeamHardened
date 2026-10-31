@@ -3,8 +3,8 @@
 # molecule/podman/converge.yml — users + firewall + projects roles,
 # container_runtime: podman, two projects
 #
-# The real group_vars/all/*.yml files are loaded; only what the test needs is
-# overridden (as role parameters, which take precedence over vars_files):
+# The real defaults (roles/common and each role's own) are loaded; only what the test needs is
+# overridden (as role parameters, which take precedence over the defaults):
 #   admin_users — a superuser and a project-admin (padmin, assigned to
 #       webtest only), to test the scoped `sudo -u ct-webtest podman` rule
 #   egress_filtering_enabled: false — the HOST may send anywhere; the
@@ -21,10 +21,6 @@
 - name: Converge — users, firewall and projects roles
   hosts: all
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
   vars:
     test_vars: &test_vars
       ssh_port: 22

@@ -24,7 +24,7 @@
 #                       build session. Written to packer-build's authorized_keys
 #                       so Packer can authenticate as this user.
 #   ADMIN_GROUP       — the group name used in AllowGroups (default: admins).
-#                       Must match admin_group in group_vars/all/quickstart.yml.
+#                       Must match the deployment's admin_group (default: admins).
 # =============================================================================
 set -euo pipefail
 

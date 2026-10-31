@@ -261,11 +261,11 @@ gitleaks:
 # ---------------------------------------------------------------------------
 # Job: conflict-check
 #
-# Loads group_vars/all/*.yml and runs the conflict detection rules in
+# Loads every default (roles/common, roles/*/defaults) and runs the rules in
 # ci/conflict-check/check_conflicts.py . Exits 1 (fails CI) if any ERROR or
 # CRITICAL findings exist. WARNING and INFO are printed but do not fail the job.
 #
-# The defaults in group_vars/all/ are intentionally set to safe values (most
+# The defaults are intentionally set to safe values (most
 # features disabled, placeholder admin user). This check verifies that the
 # feature flag combinations in the repository are consistent — a developer
 # enabling cloudflared without BunkerWeb in an MR would be caught here.
@@ -278,7 +278,7 @@ conflict-check:
   before_script:
     - pip install pyyaml
   script:
-    - python3 ci/conflict-check/check_conflicts.py --vars-dir group_vars/all
+    - python3 ci/conflict-check/check_conflicts.py
     # Exit code 1 if any ERROR or CRITICAL findings. The script prints
     # human-readable findings with remediation guidance to stdout.
     # On failure, the output in the pipeline log explains exactly what
@@ -286,7 +286,7 @@ conflict-check:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
-        - group_vars/**
+        - inventories/example/**
         - roles/**
         - playbook.yml
         - packer/**
@@ -315,7 +315,7 @@ packer-fmt-check:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
-        - group_vars/**
+        - inventories/example/**
         - roles/**
         - playbook.yml
         - packer/**

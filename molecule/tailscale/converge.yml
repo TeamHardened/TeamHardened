@@ -20,10 +20,6 @@
 - name: Converge — firewall and tailscale
   hosts: ts_nodes
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
   vars:
     test_vars: &test_vars
       ssh_port: 22

@@ -2,8 +2,8 @@
 # =============================================================================
 # molecule/webhook/converge.yml — logging + ids (fail2ban) + webhook
 #
-# The real group_vars/all/*.yml files are loaded; only what the test needs is
-# overridden (as role parameters, which take precedence over vars_files):
+# The real defaults (roles/common and each role's own) are loaded; only what the test needs is
+# overridden (as role parameters, which take precedence over the defaults):
 #   webhook_targets — two targets on the local sink (prepare.yml):
 #       "all"  generic payload, no alert_level → every alert
 #       "warn" slack payload, alert_level: warning
@@ -23,10 +23,6 @@
 - name: Converge — logging, webhook and ids roles
   hosts: all
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
   vars:
     test_vars: &test_vars
       server_hostname: "{{ inventory_hostname }}.molecule.test"

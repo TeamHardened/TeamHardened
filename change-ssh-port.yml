@@ -5,18 +5,21 @@
 # WHY A SEPARATE PLAYBOOK:
 # Changing the SSH port is a deliberate, once-per-host decision — not a side
 # effect of running the main playbook. Handling it separately means the main
-# playbook always connects on the port already in inventory/hosts.ini with no
+# playbook always connects on the port already in the inventory with no
 # two-step dance and no risk of connecting on the wrong port mid-run.
 #
 # WHEN TO RUN:
 # After the initial provisioning run, if you want to move SSH off port 22.
-# Most single-server deployments are fine leaving ssh_port: 22.
+# Most single-server deployments are fine leaving SSH on port 22.
 #
 # USAGE:
-#   1. Set ssh_port in group_vars/all/quickstart.yml to the desired new port.
-#   2. Run this playbook (inventory still has the old port):
-#        ansible-playbook change-ssh-port.yml -i inventory/hosts.ini --ask-vault-pass
-#   3. Update ansible_port in inventory/hosts.ini to match the new port.
+#   1. Run this playbook with the new port (the inventory still has the old
+#      one, as ansible_port):
+#        ansible-playbook change-ssh-port.yml -i inventories/production \
+#          -e new_ssh_port=2222 --ask-vault-pass
+#   2. Set ansible_port in the inventory's hosts.yml to the new port. The SSH
+#      port every role uses (ssh_port) is ansible_port, so the next run of
+#      playbook.yml keeps the new one.
 #
 # RECOVERY:
 # If this playbook fails after opening the new port but before closing the old
@@ -28,31 +31,33 @@
 - name: Change SSH port
   hosts: all
   become: true
-  vars_files:
-    - vault/secrets.yml
+  # Every setting's default (roles/common); the deployment's own settings
+  # and secrets come with its inventory.
+  roles:
+    - common
 
   vars:
-    # Target port — must match ssh_port in group_vars/all/quickstart.yml .
-    new_port: "{{ ssh_port }}"
+    # Target port, given on the command line: -e new_ssh_port=2222
+    new_port: "{{ new_ssh_port | default('') }}"
     # Current port — read from inventory (ansible_port defaults to 22 when unset).
     current_port: "{{ ansible_port | default(22) }}"
 
   pre_tasks:
-    # Catch the case where the operator forgot to update ssh_port before running.
-    - name: Verify new_port differs from current_port
+    - name: Verify a new port was given and differs from the current one
       ansible.builtin.assert:
-        that: new_port | int != current_port | int
+        that:
+          - new_port | string | length > 0
+          - new_port | int != current_port | int
         fail_msg: >-
-          ssh_port ({{ new_port }}) already matches ansible_port in inventory
-          ({{ current_port }}) — nothing to do. Update ssh_port in
-          group_vars/all/quickstart.yml before running this playbook.
+          Give the new SSH port on the command line (-e new_ssh_port=2222),
+          different from the inventory's ansible_port ({{ current_port }}).
 
     - name: Validate new_port is in a legal port range
       ansible.builtin.assert:
         that:
           - new_port | int > 0
           - new_port | int <= 65535
-        fail_msg: "ssh_port must be between 1 and 65535. Got: {{ new_port }}"
+        fail_msg: "new_ssh_port must be between 1 and 65535. Got: {{ new_port }}"
 
     # Load OS-family variables from the ssh role (ssh_sshd_service, ssh_sshd_config_path)
     # so this playbook stays in sync with the role without duplicating the values.
@@ -118,5 +123,5 @@
         msg:
           - "SSH port changed: {{ current_port }} → {{ new_port }}"
           - ""
-          - "Update ansible_port in inventory/hosts.ini before the next run:"
-          - "  ansible_port={{ new_port }}"
+          - "Set ansible_port in the inventory's hosts.yml before the next run:"
+          - "  ansible_port: {{ new_port }}"

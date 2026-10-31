@@ -11,7 +11,7 @@
 #   - GPG signatures are verified before installation
 #   - Idempotent: no-op when the package is already at the correct version
 #
-# Updates follow standalone_tools_update_policy (group_vars/all/advanced.yml),
+# Updates follow standalone_tools_update_policy (settings.yml),
 # through the base role's shared vendor package mechanism:
 #   auto   (default) — Trivy is registered in /etc/vendor-packages.d/auto/ ,
 #          upgraded daily by vendor-package-update.timer, and every upgrade is

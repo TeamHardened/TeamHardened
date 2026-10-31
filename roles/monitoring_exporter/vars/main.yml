@@ -2,8 +2,8 @@
 # =============================================================================
 # Internal constants for the monitoring_exporter role, identical on every
 # supported distribution. Nothing here is meant to be changed by operators —
-# the user-facing settings are in group_vars/all/ (monitoring_* in
-# features.yml and advanced.yml). Package name, binary path and unit name per
+# the settings (monitoring_*) have their defaults in roles/common and are
+# changed in a deployment's settings.yml. Package name, binary path and unit name per
 # OS family are in vars/<os_family>.yml .
 # =============================================================================
 

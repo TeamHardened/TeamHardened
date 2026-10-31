@@ -35,7 +35,7 @@
       tailscale_enabled is false, but Ansible connects to this host over
       Tailscale ({{ ansible_host | default(inventory_hostname) }}). Removing
       Tailscale now would cut this connection mid-run. Point ansible_host in
-      inventory/hosts.ini at the host's public or LAN address (and make sure
+      the inventory's hosts.yml at the host's public or LAN address (and make sure
       SSH is reachable there), then re-run.
     quiet: true
   when: "'tailscale' in ansible_facts.packages"

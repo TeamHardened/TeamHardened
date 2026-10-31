@@ -29,14 +29,14 @@ The dashboard and API are bound to `127.0.0.1` — access them through an SSH tu
 
 ### On each managed host (via Ansible)
 
-In `group_vars/all/features.yml` (or per-group override):
+In `settings.yml` (or per-group override):
 
 ```yaml
 wazuh_agent_enabled: true
 wazuh_manager_host: "100.x.x.x"   # Tailscale or WireGuard IP — recommended
 ```
 
-In `vault/secrets.yml`:
+In `secrets.yml`:
 
 ```yaml
 vault_wazuh_agent_enrollment_password: "your-strong-random-password"
@@ -92,7 +92,7 @@ docker compose logs -f    # watch logs during startup
 The manager's enrollment service (authd, port 1515) hands an agent key to anyone who asks unless `use_password` is on: the password file alone changes nothing. The password must match `vault_wazuh_agent_enrollment_password` in your Ansible vault. After the manager container is running:
 
 ```bash
-# Replace 'your-strong-random-password' with the value from vault/secrets.yml
+# Replace 'your-strong-random-password' with the value from secrets.yml
 docker exec wazuh-manager \
   bash -c 'echo "your-strong-random-password" > /var/ossec/etc/authd.pass && \
            chmod 640 /var/ossec/etc/authd.pass && \
@@ -117,7 +117,7 @@ docker compose restart wazuh.manager
 docker exec wazuh-manager cat /var/ossec/etc/sslmanager.cert
 ```
 
-For a host name, use `subjectAltName=DNS:wazuh.example.com`. Paste the printed certificate into `wazuh_manager_ca_cert` in `group_vars/all/features.yml` (a certificate is public; it needs no Vault). The playbook stops if it does not name `wazuh_manager_host`.
+For a host name, use `subjectAltName=DNS:wazuh.example.com`. Paste the printed certificate into `wazuh_manager_ca_cert` in `settings.yml` (a certificate is public; it needs no Vault). The playbook stops if it does not name `wazuh_manager_host`.
 
 The certificate lives in the `wazuh-manager-etc` volume and is valid for ten years. If you replace it (or the volume is recreated), enrolled agents keep working with their keys, but new agents enroll only after you update `wazuh_manager_ca_cert`.
 
@@ -178,7 +178,7 @@ docs/wazuh-server/
 Add the Wazuh server to the appropriate inventory group so the playbook provisions it with the same Linux hardening as every other host:
 
 ```ini
-# inventory/hosts.ini
+# hosts.yml
 
 [monitoring_server]
 wazuh01 ansible_host=192.168.1.21 ansible_port=22
@@ -250,7 +250,7 @@ Wazuh releases Manager, Indexer, and Dashboard as matching versions — all thre
 1. Pick a release at least 7 days old, and in `docker-compose.yml` set the indexer, manager and dashboard images to its version and digest (`docker buildx imagetools inspect wazuh/wazuh-manager:<version>` prints the digest; the images are pinned by digest because a tag can be republished with other content). If the release pairs with a different certificate generator (see the matching tag of [wazuh-docker 🡽](https://github.com/wazuh/wazuh-docker)), update `generate-certs.yml` the same way
 2. `docker compose pull`
 3. `docker compose up -d`
-4. Set `wazuh_agent_version` in `group_vars/all/advanced.yml` to the same version, then run `ansible-playbook playbook.yml --tags wazuh_agent --ask-vault-pass` . The playbook pins and holds the agent at exactly this version, so it never auto-updates past the manager; the weekly vendor-package check emails you when a newer agent exists, as a reminder to upgrade the server first.
+4. Set `wazuh_agent_version` in `settings.yml` to the same version, then run `ansible-playbook playbook.yml --tags wazuh_agent --ask-vault-pass` . The playbook pins and holds the agent at exactly this version, so it never auto-updates past the manager; the weekly vendor-package check emails you when a newer agent exists, as a reminder to upgrade the server first.
 
 **Upgrading from 4.9.x:** the defaults moved from 4.9.2 to 4.14.8. If your manager still runs 4.9.x, either upgrade it first (steps above), or keep `wazuh_agent_version: "4.9.2"` in `advanced.yml` until you do. The playbook refuses to downgrade an agent that is newer than the pin, and stops with instructions instead.
 
@@ -261,6 +261,6 @@ Wazuh releases Manager, Indexer, and Dashboard as matching versions — all thre
 - **Dashboard** is bound to `127.0.0.1:443` — reachable only via SSH tunnel. Never expose the dashboard port directly to the internet.
 - **API** (port 55000) is also bound to `127.0.0.1` — same rationale.
 - **Agent ports** (1514/1515) must be reachable from managed hosts. If using Tailscale or WireGuard, bind these to the VPN interface instead of `0.0.0.0` — agents connect via Tailscale IPs, and the ports are never reachable from the public internet.
-- The **enrollment password** (`authd.pass`) is the credential that allows new agents to register. If it leaks, an attacker could enroll a rogue agent. Rotate it by updating `vault/secrets.yml`, re-running the playbook, and updating `authd.pass` on the manager.
+- The **enrollment password** (`authd.pass`) is the credential that allows new agents to register. If it leaks, an attacker could enroll a rogue agent. Rotate it by updating `secrets.yml`, re-running the playbook, and updating `authd.pass` on the manager.
 - **Certificates** in `config/certs/` are gitignored. Store them alongside your Ansible vault backup in a secure location — loss requires re-generating certificates and restarting all three services.
 - The `INDEXER_PASSWORD` in `.env` grants full read/write access to the OpenSearch cluster and to the dashboard. Treat it like a root password.

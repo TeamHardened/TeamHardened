@@ -2,7 +2,7 @@
 # =============================================================================
 # molecule/security_scanning/converge.yml — run the security_scanning role
 #
-# The real group_vars/all/*.yml files are loaded; only what the test needs is
+# The real defaults (roles/common and each role's own) are loaded; only what the test needs is
 # overridden. ClamAV, maldet and kube-bench are off (see molecule.yml). The
 # base role's alert helper (host-alert) is installed first, as in the
 # playbook: the scan scripts raise their alerts with it. The rest of the
@@ -13,10 +13,6 @@
 - name: Converge — run the security_scanning role
   hosts: all
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
   vars:
     test_vars: &test_vars
       server_hostname: "{{ inventory_hostname }}.molecule.test"

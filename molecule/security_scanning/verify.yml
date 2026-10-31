@@ -14,8 +14,9 @@
 - name: Verify — security_scanning
   hosts: all
   become: true
-  vars_files:
-    - ../../group_vars/all/advanced.yml
+  # Every setting's default (roles/common: no tasks).
+  roles:
+    - common
   tasks:
     # -------------------------------------------------------------------------
     # 1. Timers

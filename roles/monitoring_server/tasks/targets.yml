@@ -130,6 +130,6 @@
       Some hosts are scraped over TLS ({{ monitoring_server_targets | selectattr('tls') | map(attribute='host') | join(', ') }}),
       which needs the monitoring CA certificate {{ monitoring_server_pki_dir }}/ca.crt
       (created on the controller by the monitoring_exporter role) and
-      vault_monitoring_scrape_password (16+ characters) in vault/secrets.yml .
+      vault_monitoring_scrape_password (16+ characters) in secrets.yml .
     quiet: true
   when: monitoring_server_targets | selectattr('tls') | list | length > 0

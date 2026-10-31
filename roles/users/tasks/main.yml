@@ -67,7 +67,7 @@
       (admin_users | map(attribute='uid') | list | unique | length)
     fail_msg: >-
       Duplicate UIDs found in admin_users. Each entry must have a unique uid.
-      Check group_vars/all/quickstart.yml for entries sharing the same uid value.
+      Check settings.yml for entries sharing the same uid value.
 
 - name: Assert admin_users role field is valid when present
   ansible.builtin.assert:

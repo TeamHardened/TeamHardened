@@ -55,12 +55,12 @@ on:
       # baked into the golden image. Role logic changes affect the image;
       # variable changes (admin_users, feature flags, secrets) do not.
       #
-      # Why group_vars/all/** is NOT here:
+      # Why inventories/** is NOT here:
       #   admin_users, feature flags, and secrets are applied by the full
       #   provisioning run after a node is launched from the image — they are
       #   not baked in. Adding a new admin only requires running the playbook
       #   against live hosts, not rebuilding the image. Rebuilding on every
-      #   quickstart.yml change would create unnecessary cloud spend and image
+      #   settings change would create unnecessary cloud spend and image
       #   churn for changes that have no effect on what is baked.
       #
       #   The one exception — if ssh_port or another bootstrap-phase variable

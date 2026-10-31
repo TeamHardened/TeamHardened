@@ -113,10 +113,9 @@
 - name: Verify — wireguard_enabled false takes WireGuard off a server
   hosts: wg-rockylinux10
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
+  # Every setting's default (roles/common: no tasks).
+  roles:
+    - common
   tasks:
     - name: Run the wireguard role with wireguard_enabled false
       ansible.builtin.include_role:

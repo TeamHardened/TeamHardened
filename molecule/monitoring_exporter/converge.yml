@@ -2,8 +2,8 @@
 # =============================================================================
 # molecule/monitoring_exporter/converge.yml — firewall + monitoring_exporter
 #
-# The real group_vars/all/*.yml files are loaded; only what the test needs is
-# overridden (as role parameters, which take precedence over vars_files):
+# The real defaults (roles/common and each role's own) are loaded; only what the test needs is
+# overridden (as role parameters, which take precedence over the defaults):
 #   monitoring_enabled: true, no VPN → TLS + basic auth mode
 #   monitoring_pki_dir — the scenario's ephemeral directory (molecule.yml)
 #   vault_monitoring_scrape_password — a test value (no vault in molecule)
@@ -17,10 +17,6 @@
 - name: Converge — firewall and monitoring_exporter roles (TLS mode)
   hosts: all
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
   vars:
     test_vars: &test_vars
       server_hostname: "{{ inventory_hostname }}.molecule.test"

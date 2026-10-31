@@ -11,7 +11,7 @@
 # Official packages are downloaded from Proton's GitHub releases page:
 #   https://github.com/ProtonMail/proton-bridge/releases
 #
-# UPDATES — standalone_tools_update_policy (group_vars/all/advanced.yml)
+# UPDATES — standalone_tools_update_policy (settings.yml)
 #   auto   (default) — each playbook run asks the GitHub API for the newest
 #          release and installs it when it differs from the installed one.
 #   pinned — install exactly protonmail_bridge_version; a newer release only
@@ -396,10 +396,10 @@
       - "Step 2 — Copy the bridge SMTP password displayed after login."
       - "  This is NOT your Proton Mail password — the bridge generates it."
       - ""
-      - "Step 3 — Add it to vault/secrets.yml on your workstation:"
+      - "Step 3 — Add it to the deployment's secrets on your workstation:"
+      - "  ansible-vault edit {{ inventory_dir }}/group_vars/all/secrets.yml"
       - "  vault_protonmail_email: 'you@proton.me'"
       - "  vault_protonmail_bridge_password: '<bridge-generated-password>'"
-      - "  ansible-vault encrypt vault/secrets.yml"
       - ""
       - "Step 4 — Re-run to apply the final mail relay configuration:"
       - "  ansible-playbook playbook.yml --tags mail_relay --ask-vault-pass"

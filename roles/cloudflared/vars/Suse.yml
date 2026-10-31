@@ -6,7 +6,7 @@
 # It is a statically-linked Go binary with no shared library dependencies.
 #
 # Which version is installed, and how the download is verified, is governed
-# by standalone_tools_update_policy (group_vars/all/advanced.yml):
+# by standalone_tools_update_policy (settings.yml):
 #   auto   — the newest release; its SHA256 is read from the "SHA256
 #            Checksums" list Cloudflare publishes in that release's notes.
 #   pinned — cloudflared_suse_version, verified against the per-architecture

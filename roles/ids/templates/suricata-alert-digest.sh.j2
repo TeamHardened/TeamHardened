@@ -85,7 +85,7 @@ BODY="$WORK/body"
     printf '  sudo jq -c '\''select(.event_type=="alert")'\'' /var/log/suricata/eve.json | tail\n'
     printf 'Look up a rule: grep "sid:<id>;" /var/lib/suricata/rules/suricata.rules\n'
     printf 'A rule that keeps firing on legitimate traffic can be silenced with\n'
-    printf 'suricata_disabled_sids in group_vars/all/advanced.yml .\n'
+    printf 'suricata_disabled_sids in settings.yml .\n'
 } > "$BODY"
 
 if send_alert "[suricata] $count IDS alert(s) on $HOST_FQDN" < "$BODY"; then

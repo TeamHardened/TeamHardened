@@ -22,7 +22,7 @@ Environment=RESTIC_CACHE_DIR=%C/restic
 # chunks in a single pass. Running prune separately from backup means the
 # repository is never in an inconsistent state during a backup run.
 #
-# Retention policy (configured in group_vars/all/advanced.yml):
+# Retention policy (configured in settings.yml):
 #   keep-last    {{ backup_keep_last }} snapshots unconditionally
 #   keep-daily   {{ backup_keep_daily }} days
 #   keep-weekly  {{ backup_keep_weekly }} weeks

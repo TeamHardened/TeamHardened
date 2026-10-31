@@ -2,9 +2,9 @@
 # =============================================================================
 # molecule/ids/converge.yml — run the ids role with Suricata enabled
 #
-# The real group_vars/all/*.yml files are loaded so the role is tested with
+# The real defaults (roles/common and each role's own) are loaded so the role is tested with
 # the shipped defaults; only what a test container needs is overridden
-# below (as role parameters, which take precedence over vars_files).
+# below (as role parameters, which take precedence over the defaults).
 #
 #   suricata_enabled: true — opt-in in production, the point of this test
 #   alert_email etc.       — playbook.yml derives these from admin_users in
@@ -19,10 +19,6 @@
 - name: Converge — run the ids role
   hosts: all
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
 
   pre_tasks:
     - name: Install the alert helper (base role)

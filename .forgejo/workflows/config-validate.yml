@@ -27,7 +27,7 @@
 #
 # Runs on every PR touching configuration files or playbook logic. Two jobs:
 #
-#   conflict-check:   runs check_conflicts.py against group_vars/all/ to detect
+#   conflict-check:   runs check_conflicts.py against the defaults to detect
 #                     conflicting feature flag combinations (e.g. cloudflared
 #                     without BunkerWeb WAF, empty admin_users, unencrypted vault)
 #
@@ -50,7 +50,7 @@ on:
   pull_request:
     branches: [main, master]
     paths:
-      - "group_vars/**"
+      - "inventories/example/**"
       - "roles/**"
       - "playbook.yml"
       - "packer/**"
@@ -61,11 +61,11 @@ jobs:
   # ===========================================================================
   # Job 1: conflict-check
   #
-  # Loads group_vars/all/*.yml and runs the conflict detection rules in
+  # Loads every default (roles/common, roles/*/defaults) and runs the rules in
   # ci/conflict-check/check_conflicts.py. Exits 1 (fails CI) if any ERROR or
   # CRITICAL findings exist. WARNING and INFO are printed but do not fail the job.
   #
-  # The defaults in group_vars/all/ are intentionally set to safe values (most
+  # The defaults are intentionally set to safe values (most
   # features disabled, placeholder admin user). This check verifies that the
   # feature flag combinations in the repository are consistent — a developer
   # enabling cloudflared without BunkerWeb in a PR would be caught here.
@@ -89,7 +89,7 @@ jobs:
         run: pip install pyyaml
 
       - name: Run configuration conflict check
-        run: python3 ci/conflict-check/check_conflicts.py --vars-dir group_vars/all
+        run: python3 ci/conflict-check/check_conflicts.py
         # Exit code 1 if any ERROR or CRITICAL findings. The script prints
         # human-readable findings with remediation guidance to stdout.
         # On failure, the output in the Actions log explains exactly what

@@ -193,7 +193,7 @@ renew. To rotate it (recommended every 2 years, or when migrating to PQC):
 
 ```bash
 sudo rm /etc/xrdp/cert.pem /etc/xrdp/key.pem
-ansible-playbook playbook.yml -i inventory/hosts.ini --tags gui --ask-vault-pass
+ansible-playbook playbook.yml -i inventories/production --tags gui --ask-vault-pass
 ```
 
 ### Further reading

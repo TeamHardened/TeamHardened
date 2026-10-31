@@ -21,7 +21,7 @@
 #
 # USAGE (from the repository root, with the virtual environment active):
 #   scripts/ansible-connect.py [-i inventory] [-l limit]       open
-#   ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
+#   ansible-playbook playbook.yml -i inventories/production --ask-vault-pass
 #   scripts/ansible-connect.py --close [-i inventory] [-l limit]
 #
 #   --persist 60m   how long an idle master stays open (default 60m; a run

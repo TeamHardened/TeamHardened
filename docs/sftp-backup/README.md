@@ -29,7 +29,7 @@ server stores only ciphertext.
 
 ### On the backed-up host (via Ansible)
 
-Set in `features.yml`:
+Set in the deployment's `settings.yml`:
 
 ```yaml
 backup_enabled: true
@@ -74,10 +74,10 @@ container — the SFTP user can connect but cannot modify its own `authorized_ke
 docker compose up -d
 ```
 
-**5. Add the private key to vault/secrets.yml on the Ansible controller:**
+**5. Add the private key to secrets.yml on the Ansible controller:**
 
 ```bash
-ansible-vault edit vault/secrets.yml
+ansible-vault edit inventories/production/group_vars/all/secrets.yml
 ```
 
 ```yaml
@@ -101,7 +101,7 @@ restic -r sftp:backupuser@100.x.x.x:/backups/$(hostname) init
 ```
 
 Restic prompts for a repository password — store it in a password manager.
-Add it to `vault/secrets.yml` as `vault_backup_restic_password`.
+Add it to `secrets.yml` as `vault_backup_restic_password`.
 
 **7. Deploy the backup configuration:**
 
@@ -126,10 +126,10 @@ docs/sftp-backup/
 - Port 2222 is used instead of 22 to reduce automated scan and brute-force
   noise. If this backup server is also managed by this playbook, add
   `{ port: 2222, proto: tcp, comment: "SFTP backup" }` to `ufw_allowed_ports`
-  in `quickstart.yml`.
+  in the deployment's `settings.yml`.
 - The SFTP container runs as UID 1001 and `no-new-privileges:true`. The backup
   user can only read and write files in its own home directory.
-- The private key is stored in `vault/secrets.yml` (encrypted). It never
+- The private key is stored in `secrets.yml` (encrypted). It never
   appears in plaintext on the Ansible controller's filesystem.
 - Restic encrypts all data before it leaves the backed-up host. Without the
   repository password, backup contents are unreadable even with direct SFTP

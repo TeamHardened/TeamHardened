@@ -28,10 +28,6 @@
 - name: Converge — firewall and wazuh_agent
   hosts: wazuh_agents
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
   vars:
     manager: "{{ groups['wazuh_manager'] | first }}"
     test_vars: &test_vars

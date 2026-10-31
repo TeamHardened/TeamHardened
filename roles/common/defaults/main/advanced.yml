@@ -1048,7 +1048,7 @@ log_rotate_keep: 52 # 52 weekly rotations = 1 year (satisfies PCI-DSS 10.7)
 # the reasons are in roles/logging/templates/syslog-ng-remote.conf.j2 .
 
 # Mutual TLS: this host presents a client certificate to the remote server.
-# Requires vault_syslog_client_cert and vault_syslog_client_key in vault/secrets.yml .
+# Requires vault_syslog_client_cert and vault_syslog_client_key in secrets.yml .
 syslog_mtls_enabled: false
 
 # Disk queue for syslog-ng when the remote server is unreachable.
@@ -1133,7 +1133,7 @@ gui_rdp_channel_audio: false # Play server audio through local speakers
 # out takes BunkerWeb's own default. Not here: what ties sites to their
 # projects and the WAF together (MULTISITE, SERVER_NAME, REVERSE_PROXY_*,
 # API_*, DATABASE_URI ...), set by the playbook, and secrets (the Let's
-# Encrypt address, the CrowdSec key), which come from vault/secrets.yml.
+# Encrypt address, the CrowdSec key), which come from secrets.yml.
 # Naming one of them here stops the run, saying which.
 bunkerweb_settings:
   # Certificates from Let's Encrypt (ACME HTTP-01) for every
@@ -1182,8 +1182,9 @@ bunkerweb_settings:
   # (https://app.crowdsec.net/) and vault_bunkerweb_crowdsec_api_key.
   USE_CROWDSEC: "no"
   # §doc bw.data-out — Data the WAF sends out
-  # Data sent to BunkerWeb's makers; what each sends, and why BunkerNet
-  # starts off: roles/bunkerweb/README.md, "Data the WAF sends out".
+  # Data sent to BunkerWeb's makers: what each sends, and why BunkerNet
+  # starts off.
+  # Learn: roles/bunkerweb/README.md#data-the-waf-sends-out
   # Usage statistics, once a day; nothing about visitors or content.
   SEND_ANONYMOUS_REPORT: "yes"
   # The community threat network: turn it on once false positives are
@@ -1232,7 +1233,7 @@ bunkerweb_settings:
 #              without the admin UI; no database password needed.
 #   external — an existing MariaDB/MySQL server, over TLS with certificate
 #              and host-name verification. For a shared or managed database.
-# mariadb and external need vault_bunkerweb_db_password in vault/secrets.yml .
+# mariadb and external need vault_bunkerweb_db_password in secrets.yml .
 bunkerweb_database: mariadb
 bunkerweb_database_name: bunkerweb
 bunkerweb_database_user: bunkerweb
@@ -1259,7 +1260,7 @@ bunkerweb_database_ca_file: ""   # CA certificate on the control machine that si
 #                               tailnet device, or every mesh peer (the other
 #                               servers too), can reach its login page
 # Needs bunkerweb_database: mariadb or external (the UI shares the
-# scheduler's database). Credentials go in vault/secrets.yml .
+# scheduler's database). Credentials go in secrets.yml .
 bunkerweb_ui_enabled: false
 bunkerweb_ui_remote_access: false
 bunkerweb_ui_port: 7000
@@ -1308,7 +1309,7 @@ bunkerweb_k8s_cluster_domain: cluster.local
 monitoring_exporter_port: 9100
 
 # User name the monitoring server sends with every scrape in TLS mode (no
-# VPN). The password is vault_monitoring_scrape_password (vault/secrets.yml).
+# VPN). The password is vault_monitoring_scrape_password (secrets.yml).
 monitoring_scrape_username: "prometheus"
 
 # Where the monitoring CA lives on the Ansible CONTROLLER (relative paths are
@@ -1363,7 +1364,7 @@ monitoring_smart_enabled: true
 # (roles/monitoring_server/README.md). Only on hosts in the
 # [monitoring_server] inventory group, and only when monitoring_enabled: true.
 # That host needs container_mode: compose. The Grafana admin password is
-# vault_monitoring_grafana_admin_password (vault/secrets.yml).
+# vault_monitoring_grafana_admin_password (secrets.yml).
 # Learn: roles/monitoring_server/README.md#a-target-worth-protecting
 # =============================================================================
 

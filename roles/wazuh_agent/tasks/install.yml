@@ -220,7 +220,7 @@
       - wazuh_agent_version is string
       - wazuh_agent_version | length > 0
     fail_msg: >-
-      wazuh_agent_version must be set (quoted) in group_vars/all/advanced.yml
+      wazuh_agent_version must be set (quoted) in settings.yml
       to the exact version of your Wazuh manager, e.g. "4.14.8" — see
       the images in docs/wazuh-server/docker-compose.yml .
 

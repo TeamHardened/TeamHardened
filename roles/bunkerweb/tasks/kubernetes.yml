@@ -19,7 +19,7 @@
     fail_msg: >-
       bunkerweb_enabled on container_mode: kubernetes installs the WAF from the
       first host of the inventory group [kube_control_plane] (see
-      inventory/hosts.ini), which has the cluster-admin kubeconfig. Add your
+      the inventory's hosts.yml), which has the cluster-admin kubeconfig. Add your
       control-plane nodes to that group.
     quiet: true
 

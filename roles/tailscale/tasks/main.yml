@@ -24,7 +24,7 @@
 #   Tailscale's coordination server and WireGuard cryptography.
 #
 # Prerequisites:
-#   - vault_tailscale_authkey must be set in vault/secrets.yml
+#   - vault_tailscale_authkey must be set in secrets.yml
 #   - UFW must be active (firewall role must have run first)
 #   - See roles/tailscale/README.md for setup instructions
 # =============================================================================

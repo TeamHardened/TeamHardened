@@ -26,7 +26,7 @@
       - auditd_space_left_mb | int > auditd_admin_space_left_mb | int
       - auditd_admin_space_left_mb | int >= 1
     fail_msg: >-
-      Invalid auditd settings in group_vars/all/advanced.yml:
+      Invalid auditd settings in settings.yml:
       auditd_max_log_file_mb={{ auditd_max_log_file_mb }} (must be ≥ 1),
       auditd_num_logs={{ auditd_num_logs }} (must be 2–999),
       auditd_space_left_mb={{ auditd_space_left_mb }} must be greater than

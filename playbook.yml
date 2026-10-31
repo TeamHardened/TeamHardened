@@ -2,27 +2,35 @@
 # =============================================================================
 # Linux Host Server — Master Playbook
 #
+# A deployment is one inventory directory (inventories/example/ shows one):
+# its hosts.yml, and group_vars/all/settings.yml with only what it changes
+# from the defaults (roles/common/defaults/main/). Start one with
+#   cp -r inventories/example inventories/production
+#
 # FIRST RUN (fresh server on port 22 — use -k for password auth; no
-# --ask-vault-pass while vault/secrets.yml does not exist: the prompts create it):
-#   ansible-playbook playbook.yml -i inventory/hosts.ini -u root -k
+# --ask-vault-pass while its group_vars/all/secrets.yml does not exist: the
+# prompts create it):
+#   ansible-playbook playbook.yml -i inventories/production -u root -k
 #
 # SUBSEQUENT RUNS:
-#   ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
+#   ansible-playbook playbook.yml -i inventories/production --ask-vault-pass
 #
 # CHANGE SSH PORT (after first run, if moving off port 22):
-#   ansible-playbook change-ssh-port.yml -i inventory/hosts.ini --ask-vault-pass
-#   # Then update ansible_port in inventory/hosts.ini
+#   ansible-playbook change-ssh-port.yml -i inventories/production -e new_ssh_port=2222 --ask-vault-pass
+#   # Then set ansible_port: 2222 in the inventory's hosts.yml
 #
 # SINGLE ROLE:
-#   ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role> --ask-vault-pass
+#   ansible-playbook playbook.yml -i inventories/production --tags <role> --ask-vault-pass
 #   (pre_tasks always run too — see the comment above pre_tasks below)
 #
 # DRY RUN:
-#   ansible-playbook playbook.yml -i inventory/hosts.ini --check --diff --ask-vault-pass
+#   ansible-playbook playbook.yml -i inventories/production --check --diff --ask-vault-pass
 #
-# SECRETS: on the first run without vault/secrets.yml, the playbook asks for
-# the SMTP login and a new vault password and creates the file, encrypted.
-# Add other secrets later with: ansible-vault edit vault/secrets.yml
+# SECRETS: on the first run without the deployment's group_vars/all/secrets.yml,
+# the playbook asks for the SMTP login and a new vault password and creates
+# the file, encrypted. Add other secrets later with
+#   ansible-vault edit inventories/production/group_vars/all/secrets.yml
+# (every secret there is: vault/secrets.yml.example).
 # =============================================================================
 
 - name: Provision Linux host server with Docker
@@ -43,31 +51,27 @@
     # `when:` that only fires while its value is still a placeholder or default
     # (or, for fail2ban_ignoreip, while fail2ban is enabled and your controller
     # IP is not covered by it).
-    # Setting those values in group_vars/all/quickstart.yml — or answering once,
-    # which saves most answers to group_vars/all/z_saved.yml — silences them.
+    # Setting those values in the deployment's settings.yml — or answering
+    # once, which saves most answers to its prompted.yml — silences them.
     # Do not use `--skip-tags always`: it would skip this block and reintroduce
     # the undefined-variable failures.
     # -------------------------------------------------------------------------
     - name: Verify target, refresh package cache, and derive configuration facts
       tags: [always]
       block:
-        # §doc playbook.vault-load — The vault, loaded when it exists
-        # vault/secrets.yml (ansible-vault encrypted: run with --ask-vault-pass)
-        # is loaded here rather than with vars_files, which refuses to start
-        # without it: on a first run the file does not exist yet, and the
-        # prompts below create it ("Create the vault").
-        - name: Check whether the vault file exists
+        # §doc playbook.vault-load — The vault, in the deployment's directory
+        # The deployment's secrets are its group_vars/all/secrets.yml,
+        # ansible-vault encrypted (run with --ask-vault-pass): Ansible loads
+        # and decrypts it with the rest of the inventory's group_vars. On a
+        # first run it does not exist yet, and the prompts below create it
+        # ("Create the vault").
+        - name: Check whether the deployment's vault file exists
           ansible.builtin.stat:
-            path: "{{ playbook_dir }}/vault/secrets.yml"
+            path: "{{ inventory_dir }}/group_vars/all/secrets.yml"
           register: _vault_file
           delegate_to: localhost
           run_once: true
           become: false
-
-        - name: Load the vault secrets
-          ansible.builtin.include_vars:
-            file: "{{ playbook_dir }}/vault/secrets.yml"
-          when: _vault_file.stat.exists
 
         # Verify the target runs a supported distribution RELEASE before doing
         # anything. Checking the release (not just the distribution name)
@@ -96,7 +100,7 @@
               openSUSE Leap: ["16.0"]
 
         # Fail closed on anything else. allow_unsupported_distro
-        # (group_vars/all/advanced.yml) is an escape hatch for operators who
+        # (settings.yml) is an escape hatch for operators who
         # accept the risk, e.g. while planning a migration off an old release.
         - name: Verify supported distribution
           ansible.builtin.assert:
@@ -124,7 +128,7 @@
                    (see roles/backup/README.md).
 
               To proceed anyway at your own risk, set
-              allow_unsupported_distro: true in group_vars/all/advanced.yml
+              allow_unsupported_distro: true in settings.yml
               (or pass -e allow_unsupported_distro=true).
           when: not (allow_unsupported_distro | default(false) | bool)
 
@@ -187,7 +191,7 @@
               certificate SANs, and audit log entries. Set it to the actual FQDN
               of the host you are provisioning (e.g. "web01.yourdomain.com").
 
-              To suppress this prompt, set server_hostname in group_vars/all/quickstart.yml
+              To suppress this prompt, set server_hostname in settings.yml
               or pass it on the command line: -e server_hostname=web01.yourdomain.com
 
               Enter the server FQDN
@@ -206,7 +210,7 @@
             that: server_hostname | length > 0
             fail_msg: >-
               server_hostname cannot be empty.
-              Set it in group_vars/all/quickstart.yml or pass -e server_hostname=<fqdn>.
+              Set it in settings.yml or pass -e server_hostname=<fqdn>.
           when: server_hostname_input is defined
 
         # Derive a suggested subject prefix from the hostname so alert emails are
@@ -326,7 +330,7 @@
               From address [{{ _suggested_from_email }}]
               {% else %}
 
-              To suppress this prompt, set from_email in group_vars/all/quickstart.yml .
+              To suppress this prompt, set from_email in settings.yml .
 
               Enter the SMTP From address
               {% endif %}
@@ -348,7 +352,7 @@
             that: "'@' in from_email"
             fail_msg: >-
               from_email does not look like an email address: '{{ from_email }}'.
-              Set a valid address in group_vars/all/quickstart.yml .
+              Set a valid address in settings.yml .
           when: _from_email_input is defined
 
         # SMTP provider determines which relay Postfix (mail_relay role) uses for all security alerts.
@@ -361,7 +365,7 @@
               alert_smtp_provider is set to "custom". Choose your SMTP provider.
 
               Available providers:
-                gmail      — Google Gmail (requires App Password in vault/secrets.yml)
+                gmail      — Google Gmail (requires an app password, asked for below)
                 outlook    — Microsoft Outlook / Office 365 (requires App Password)
                 fastmail   — Fastmail (requires App Password)
                 protonmail — Proton Mail via local Bridge (requires Bridge password)
@@ -372,7 +376,7 @@
                 Outlook:  https://account.microsoft.com/security
                 Fastmail: Settings → Privacy & Security → Integrations → New App Password
 
-              To suppress this prompt, set alert_smtp_provider in group_vars/all/quickstart.yml .
+              To suppress this prompt, set alert_smtp_provider in settings.yml .
 
               Enter provider [custom]
           register: _smtp_provider_input
@@ -437,7 +441,7 @@
             that: alert_smtp_host | length > 0
             fail_msg: >-
               alert_smtp_host cannot be empty when alert_smtp_provider is "custom".
-              Set it in group_vars/all/quickstart.yml .
+              Set it in settings.yml .
           when: _custom_smtp_setup | bool
 
         - name: Prompt for alert_smtp_port (custom provider)
@@ -525,7 +529,7 @@
               Rules: lowercase letters, digits, hyphens, underscores; must start with
               a letter or underscore; no spaces.
 
-              To suppress this prompt, set name in group_vars/all/quickstart.yml .
+              To suppress this prompt, set name in settings.yml .
 
               Enter the Unix username for uid={{ item.uid }}
           register: _name_prompts
@@ -584,7 +588,7 @@
         # (Matching the "@workstation" comment instead flagged real keys
         # generated with `ssh-keygen -C you@workstation` as placeholders and
         # asked for them again on every run.) The pattern is shared with
-        # templates/z_saved.yml.j2 , which uses it to decide what to save.
+        # templates/prompted.yml.j2 , which uses it to decide what to save.
         - name: Find admin_users still carrying the placeholder SSH public key
           ansible.builtin.set_fact:
             _ssh_placeholder_key_re: "{{ _placeholder_re }}"
@@ -803,7 +807,7 @@
             fail_msg: >-
               admin_users entry "{{ item.name }}" has an invalid email address:
               "{{ item.email }}". Must contain @.
-              Set a valid address in group_vars/all/quickstart.yml .
+              Set a valid address in settings.yml .
           loop: >-
             {{ admin_users
                | rejectattr('suspended', 'string')
@@ -865,12 +869,12 @@
               container_mode is set to "compose". Confirm this or choose another.
 
                 compose    — Compose projects with auto-update and rollback, on rootless
-                             Podman (container_runtime in group_vars/all/features.yml)
+                             Podman (container_runtime in settings.yml)
                 kubernetes — Kubernetes node (configures host prerequisites; cluster
                              bootstrap is performed separately via kubeadm or similar)
                 none       — Docker CE installed only; no orchestration configured
 
-              To suppress this prompt, set container_mode in group_vars/all/quickstart.yml
+              To suppress this prompt, set container_mode in settings.yml
               or pass it on the command line: -e container_mode=compose
 
               Enter mode [compose]
@@ -897,7 +901,7 @@
           ansible.builtin.assert:
             that: container_runtime in ['docker', 'podman']
             fail_msg: >-
-              container_runtime (group_vars/all/features.yml) must be docker or
+              container_runtime (settings.yml) must be docker or
               podman. Got: '{{ container_runtime }}'
 
         # Detect when the Ansible controller's IP is not covered by fail2ban_ignoreip.
@@ -929,7 +933,7 @@
               Could not detect the controller IP (no SSH_CONNECTION/SSH_CLIENT in
               the remote environment). Skipping the fail2ban_ignoreip check. If you
               manage this host over SSH, make sure your workstation IP is listed
-              in fail2ban_ignoreip (group_vars/all/quickstart.yml) to avoid a ban.
+              in fail2ban_ignoreip (settings.yml) to avoid a ban.
           when:
             - _fail2ban_active | bool
             - _controller_ip | length == 0
@@ -976,7 +980,7 @@
             - _controller_ip | length > 0
 
         # fail2ban_ignoreip_declined: controller IPs whose prompt was answered
-        # "skip" (saved to z_saved.yml), so a deliberate "no" is not asked again.
+        # "skip" (saved to prompted.yml), so a deliberate "no" is not asked again.
         - name: Decide whether to offer adding the controller IP to fail2ban_ignoreip
           ansible.builtin.set_fact:
             _controller_ip_missing: >-
@@ -1001,7 +1005,7 @@
               Press Enter to accept the value below, edit it in-line, or type "skip"
               to leave fail2ban_ignoreip unchanged (you will not be asked again for
               this IP; remove it from fail2ban_ignoreip_declined in
-              group_vars/all/z_saved.yml to be asked again).
+              prompted.yml to be asked again).
 
               fail2ban_ignoreip [{{ _suggested_ignoreip }}]
           register: _ignoreip_input
@@ -1028,7 +1032,7 @@
         # A first website: while this Compose host has no projects (and the
         # question was not declined), ask for one site served through the
         # BunkerWeb WAF. The answers become one projects entry and
-        # bunkerweb_enabled: true, saved to z_saved.yml like the others; the
+        # bunkerweb_enabled: true, saved to prompted.yml like the others; the
         # entry's secrets are generated on the host (projects role), the
         # WAF's database password too, and Let's Encrypt's contact is the
         # first superuser's email, so nothing else needs setting.
@@ -1052,7 +1056,7 @@
               server's public address: Let's Encrypt checks it.
 
               To suppress this prompt, add a project to projects in
-              group_vars/all/features.yml , or press Enter: you will not be asked again.
+              settings.yml , or press Enter: you will not be asked again.
 
               The site's host name (e.g. www.example.com), or Enter to skip
           register: _website_host_input
@@ -1162,44 +1166,35 @@
             _website_prompted: true
           when: _website_offer | bool and _website_host | length > 0
 
-        # Settings the prompts save to z_saved.yml win over features.yml, so a
-        # projects list (or bunkerweb_enabled) written in features.yml later
-        # would be silently ignored. Refuse that instead: the entry belongs in
-        # one file.
-        - name: Read the features file's own projects and WAF setting
+        # The answers saved by earlier runs, carried forward when this run
+        # asks nothing new about them (prompted.yml.j2).
+        - name: Read the answers saved by earlier runs
           ansible.builtin.set_fact:
-            _features_raw: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/group_vars/all/features.yml') | from_yaml }}"
             _saved_raw: >-
-              {{ (lookup('ansible.builtin.file', playbook_dir ~ '/group_vars/all/z_saved.yml', errors='ignore')
+              {{ (lookup('ansible.builtin.file', inventory_dir ~ '/group_vars/all/prompted.yml', errors='ignore')
                   | default('', true) | from_yaml) or {} }}
           delegate_to: localhost
           run_once: true
           become: false
 
-        - name: Refuse a website saved by the prompts and set in features.yml too
-          ansible.builtin.assert:
-            that: >-
-              'projects' not in _saved_raw
-              or ((_features_raw.projects | default([]) | length == 0)
-                  and not (_features_raw.bunkerweb_enabled | default(false) | bool))
-            fail_msg: >-
-              group_vars/all/z_saved.yml holds the website the first-run
-              prompts set up (projects, bunkerweb_enabled), and
-              group_vars/all/features.yml now sets projects or
-              bunkerweb_enabled too; z_saved.yml would win and your change
-              would be ignored. Move the projects entry from z_saved.yml into
-              features.yml, set bunkerweb_enabled there, and delete both from
-              z_saved.yml .
-            quiet: true
+        # Where the deployment's secrets.yml and prompted.yml are written (an
+        # inventory need not have a group_vars/ directory yet).
+        - name: Create the deployment's group_vars directory
+          ansible.builtin.file:
+            path: "{{ inventory_dir }}/group_vars/all"
+            state: directory
+            mode: "0700"
+          delegate_to: localhost
           run_once: true
+          become: false
 
         # §doc playbook.vault-create — Create the vault
-        # No vault/secrets.yml yet: ask for the one secret every host needs,
+        # No secrets.yml yet: ask for the one secret every host needs,
         # the SMTP login its alerts are sent with, and a new vault password,
         # then write the file already encrypted (Ansible's vault filter, on
         # this control node: the secrets never touch the disk in the clear).
         # Every later run needs --ask-vault-pass; other secrets are added with
-        # ansible-vault edit vault/secrets.yml (vault/secrets.yml.example).
+        # ansible-vault edit (every secret: vault/secrets.yml.example).
         - name: Prompt for the SMTP login and a vault password
           ansible.builtin.pause:
             prompt: |2
@@ -1211,7 +1206,7 @@
           register: _vault_inputs
           loop:
             - text: >-
-                vault/secrets.yml does not exist yet. The playbook will create it,
+                This deployment has no secrets file yet. The playbook will create it,
                 encrypted, with the login your alert emails are sent with
                 ({{ alert_smtp_provider }}). {{ _hint_proton if alert_smtp_provider == 'protonmail' else _hint_app }}
               ask: "SMTP login [{{ from_email }}]"
@@ -1220,7 +1215,7 @@
               ask: SMTP password
               echo: false
             - text: >-
-                A new vault password, which encrypts vault/secrets.yml: at least
+                A new vault password, which encrypts the secrets file: at least
                 12 characters. Keep it in a password manager; every later run
                 asks for it (--ask-vault-pass).
               ask: Vault password
@@ -1262,7 +1257,7 @@
 
         - name: Write the encrypted vault file
           ansible.builtin.copy:
-            dest: "{{ playbook_dir }}/vault/secrets.yml"
+            dest: "{{ inventory_dir }}/group_vars/all/secrets.yml"
             content: "{{ _vault_text | ansible.builtin.vault(_vault_secrets[2]) }}"
             mode: "0600"
             decrypt: false
@@ -1273,9 +1268,9 @@
                  else ['vault_alert_smtp_user', 'vault_alert_smtp_password'] }}
             # Each value as a JSON string, which YAML reads back unchanged.
             _vault_text: |
-              # vault/secrets.yml: created by the first-run prompts. Edit with
-              #   ansible-vault edit vault/secrets.yml
-              # Other secrets: vault/secrets.yml.example .
+              # This deployment's secrets, created by the first-run prompts.
+              # Edit with: ansible-vault edit <this file>
+              # Every secret the playbook can use: vault/secrets.yml.example .
               {{ _vault_names[0] }}: {{ _vault_secrets[0] | to_json }}
               {{ _vault_names[1] }}: {{ _vault_secrets[1] | to_json }}
           delegate_to: localhost
@@ -1298,34 +1293,35 @@
         - name: Say how later runs reach the vault
           ansible.builtin.debug:
             msg: >-
-              Created vault/secrets.yml, encrypted with the vault password you
-              chose. Every later run needs it: add --ask-vault-pass. Add other
-              secrets with: ansible-vault edit vault/secrets.yml
+              Created {{ inventory_dir }}/group_vars/all/secrets.yml, encrypted
+              with the vault password you chose. Every later run needs it: add
+              --ask-vault-pass. Add other secrets with: ansible-vault edit
+              {{ inventory_dir }}/group_vars/all/secrets.yml
           run_once: true
           when: not _vault_file.stat.exists
 
-        # Write all collected values back to the controller so re-runs skip the
-        # prompts. z_saved.yml is loaded last (alphabetically after quickstart.yml)
-        # and overrides its placeholder defaults. Only non-placeholder values are
-        # written — a missing entry means "still at default, keep prompting".
-        # The file is git-ignored and should not be committed.
-        - name: Save prompted responses to group_vars/all/z_saved.yml
+        # §doc playbook.prompted — The answers, saved in the deployment
+        # Write the collected answers to the deployment's prompted.yml, so
+        # re-runs skip the prompts. Only answers that differ from the defaults
+        # are written: a missing entry means "still at the default, keep
+        # asking". settings.yml loads after it (Ansible reads a directory's
+        # files alphabetically), so a value written there later wins openly.
+        - name: Save the answers to the deployment's prompted.yml
           ansible.builtin.template:
-            src: "{{ playbook_dir }}/templates/z_saved.yml.j2"
-            dest: "{{ playbook_dir }}/group_vars/all/z_saved.yml"
+            src: "{{ playbook_dir }}/templates/prompted.yml.j2"
+            dest: "{{ inventory_dir }}/group_vars/all/prompted.yml"
             mode: "0600"
           delegate_to: localhost
           run_once: true
           become: false
           # delegate_to: localhost — writes to the Ansible controller, not the
-          # target host. The controller is where group_vars/ lives.
+          # target host. The controller is where the deployment's files live.
           # become: false — the play's `become: true` would otherwise apply on
           # the controller too: the write would need sudo there (failing
           # without passwordless sudo), and when it succeeded it left a
-          # root-owned 0600 file that the next run cannot read, aborting
-          # every later run with "Permission denied" on group_vars.
+          # root-owned 0600 file that the next run cannot read.
           # run_once: true — only one write needed regardless of inventory size.
-          # mode: 0600 — z_saved.yml may contain SSH keys and SMTP credentials.
+          # mode: 0600 — the answers include SSH keys and email addresses.
 
         # Resolve the per-host IP to use as UFW src in auto-generated cross-host rules.
         # Priority order:
@@ -1452,7 +1448,7 @@
     #    Runs after auditd so the audit log path exists before logrotate is
     #    configured. Runs before Docker so container update logs are covered.
     #    Set logging_enabled: false to skip. Remote forwarding is activated
-    #    only when syslog_remote_host is set in group_vars/all/features.yml .
+    #    only when syslog_remote_host is set in settings.yml .
     # -------------------------------------------------------------------------
     - role: logging
       tags: [logging]
@@ -1752,7 +1748,6 @@
           - "============================================================"
           - "Provisioning complete."
           - "Container mode: {{ container_mode }}"
-          - "SSH port: {{ ssh_port }}"
-          - "Update inventory ansible_port={{ ssh_port }} for future runs."
+          - "SSH port: {{ ssh_port }} (the inventory's ansible_port)"
           - "Each admin must run: google-authenticator (on first login)"
           - "============================================================"

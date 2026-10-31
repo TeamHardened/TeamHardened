@@ -90,10 +90,9 @@
 - name: Verify — tailscale_enabled false takes a node off the tailnet
   hosts: ts-rockylinux10
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
+  # Every setting's default (roles/common: no tasks).
+  roles:
+    - common
   tasks:
     - name: Run the tailscale role with tailscale_enabled false
       ansible.builtin.include_role:

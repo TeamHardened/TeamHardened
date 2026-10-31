@@ -100,7 +100,7 @@ jobs:
       - name: vault/secrets.yml.example matches the vault_* variables in use
         run: python3 ci/check-vault-example-sync.py
 
-      - name: Every group_vars/all setting is read by something
+      - name: Every setting (role default) is read by something
         run: python3 ci/check-vars-consumed.py
 
       - name: Documentation links, anchors and diagrams resolve

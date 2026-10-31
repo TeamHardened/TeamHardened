@@ -3,16 +3,15 @@
 # Packer Bootstrap Play — vault-free Ansible play for golden image builds
 #
 # WHY THIS FILE EXISTS:
-#   The main playbook.yml loads vault/secrets.yml (ansible-vault encrypted),
-#   which means running it requires --ask-vault-pass or a vault password file.
-#   During a Packer image build, no secrets are needed: the bootstrap roles
-#   (base, users, ssh, firewall) only consume group_vars/ variables, not vault
-#   vars. This file is identical in structure to playbook.yml but deliberately
-#   omits the vars_files: vault/secrets.yml stanza so Packer can run Ansible
-#   without a vault password at all.
+#   The main playbook.yml runs against a deployment's inventory, whose
+#   secrets.yml is ansible-vault encrypted, which means running it requires
+#   --ask-vault-pass or a vault password file. During a Packer image build, no
+#   secrets are needed: the bootstrap roles (base, users, ssh, firewall) only
+#   read settings, not vault vars. Packer runs this play against an inventory
+#   of its own, so no secrets file is read and no vault password is needed.
 #
 # WHAT IS OMITTED vs playbook.yml:
-#   - vars_files: vault/secrets.yml  (no vault vars required for bootstrap)
+#   - the deployment's secrets.yml    (no vault vars required for bootstrap)
 #   - container_mode prompt           (passed as -e container_mode=none via
 #                                      extra_arguments in common.pkr.hcl)
 #   - all non-bootstrap roles         (Docker, auditd, IDS, etc. run later
@@ -23,16 +22,16 @@
 #     -e ssh_port=22
 #     -e container_mode=none
 #     -e server_hostname=golden-image
-#     -e @group_vars/all/quickstart.yml
-#     -e @group_vars/all/features.yml
-#     -e @group_vars/all/advanced.yml
+#     -e @<deployment>/group_vars/all/prompted.yml   (each that exists;
+#     -e @<deployment>/group_vars/all/settings.yml    common.pkr.hcl)
+#   Every other setting comes from its default in the roles.
 # =============================================================================
 
 - name: Packer bootstrap — bake base/users/ssh/firewall into golden image
   hosts: all
   become: true
-  # NOTE: No vars_files block. Bootstrap roles do not use vault variables.
-  # All configuration comes from group_vars/all/*.yml passed via extra_arguments.
+  # NOTE: Bootstrap roles do not use vault variables. Settings come from the
+  # roles' defaults and the deployment's files passed via extra_arguments.
 
   pre_tasks:
     # Verify the base image is a supported distribution RELEASE before baking
@@ -62,7 +61,7 @@
           Supported releases: Debian 13, Ubuntu 26.04 LTS, Rocky Linux 10,
           AlmaLinux 10, openSUSE Leap 16.0. Pick a supported base image
           (linode_image / hcloud_base_image / ISO URL) and rebuild.
-          (allow_unsupported_distro: true in group_vars/all/advanced.yml
+          (allow_unsupported_distro: true in the deployment's settings.yml
           bypasses this at your own risk.)
       when: not (allow_unsupported_distro | default(false) | bool)
 

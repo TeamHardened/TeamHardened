@@ -42,7 +42,8 @@
 #      ("§doc" appears nowhere else, so prose cannot be mistaken for a
 #      marker.) Each marker id must exist exactly once in the repository, in
 #      the linked file, and the link's #L number must be the marker's line.
-#      When code above a marker moves it, --fix rewrites the line numbers.
+#      When code above a marker moves it, --fix rewrites the line numbers,
+#      and the path when the marker moved to another file.
 #      In a template (.j2) the marker is a Jinja comment at column 0, so it
 #      leaves no trace in the rendered file.
 #   Code blocks and inline code are skipped: an example link is not a link.
@@ -185,15 +186,18 @@ def check_code_links(md, markers, problems, fix):
                                  'in several places: ' + ', '.join(f'{p}:{n}' for p, n in where)))
                 return m.group(0)
             mpath, mline = where[0]
-            if os.path.normpath(os.path.join(here, target)) != os.path.normpath(mpath):
-                problems.append(f'{md}:{i+1}: §doc {mid} is in {mpath}, not {target}')
-                return m.group(0)
             want = f'#L{mline}'
-            if frag == want:
+            moved = os.path.normpath(os.path.join(here, target)) != os.path.normpath(mpath)
+            if moved and not fix:
+                problems.append(f'{md}:{i+1}: §doc {mid} is in {mpath}, not {target} (run with --fix)')
+                return m.group(0)
+            if frag == want and not moved:
                 return m.group(0)
             if fix:
+                # The marker's file and line, relative to this Markdown file:
+                # code moved to another file is followed too.
                 changed = True
-                return m.group(1) + target + want + m.group(4)
+                return m.group(1) + os.path.relpath(mpath, here or '.') + want + m.group(4)
             problems.append(f'{md}:{i+1}: link to §doc {mid} says {frag or "no line"}, '
                             f'the marker is on line {mline} (run with --fix)')
             return m.group(0)

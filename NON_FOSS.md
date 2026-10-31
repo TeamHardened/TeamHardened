@@ -15,7 +15,7 @@ These have open-source client software but connect to a closed-source backend se
 | **Cloudflare** | Tunnel ingress (`cloudflared_enabled: true`) | Apache 2.0 | Proprietary SaaS — Cloudflare's edge network and Zero Trust platform are not open source |
 | **Tailscale** | WireGuard mesh VPN (`tailscale_enabled: true`) | BSD | Proprietary SaaS — the coordination server (login.tailscale.com) is closed-source; [Headscale 🡽](https://github.com/juanfont/headscale) is a FOSS self-hosted alternative |
 | **CrowdSec** (cloud API) | BunkerWeb threat intelligence (`bunkerweb_use_crowdsec: true`) | Apache 2.0 | Proprietary SaaS — the community threat feed API at app.crowdsec.net is a closed service; the local CrowdSec agent is FOSS |
-| **CrowdSec** (Console enrollment) | Community blocklist subscription (`crowdsec_enroll: true` in features.yml) | Apache 2.0 | Proprietary SaaS — same closed service at app.crowdsec.net; local-only CrowdSec (`crowdsec_enroll: false`, the default) requires no cloud dependency |
+| **CrowdSec** (Console enrollment) | Community blocklist subscription (`crowdsec_enroll: true` in settings.yml) | Apache 2.0 | Proprietary SaaS — same closed service at app.crowdsec.net; local-only CrowdSec (`crowdsec_enroll: false`, the default) requires no cloud dependency |
 | **Netdata Cloud** | Multi-host monitoring dashboard (`monitoring_cloud_enabled: true`) | GPL | Proprietary SaaS — the cloud dashboard is closed; the local Netdata agent is fully FOSS |
 | **GitHub Actions** | CI/CD pipeline (`.github/workflows/`) | N/A | Proprietary SaaS — GitHub itself is proprietary; [Gitea Actions 🡽](https://docs.gitea.com/usage/actions/overview), [GitLab CI 🡽](https://docs.gitlab.com/ee/ci/), or [Forgejo 🡽](https://forgejo.org/) are FOSS self-hosted alternatives |
 
@@ -40,8 +40,8 @@ The relay software on the host, Postfix, is FOSS. Any standard SMTP relay (inclu
 
 | Service | Where configured | FOSS alternative |
 |---|---|---|
-| **Slack** | `webhook_targets` in `features.yml`, `.gitleaks.toml` | [Mattermost 🡽](https://mattermost.com/) (AGPL, self-hosted) with an incoming webhook |
-| **Discord** | `webhook_targets` in `features.yml` | Same as above, or [Matrix 🡽](https://matrix.org/) with a webhook bridge |
+| **Slack** | `webhook_targets` in the deployment's `settings.yml`, `.gitleaks.toml` | [Mattermost 🡽](https://mattermost.com/) (AGPL, self-hosted) with an incoming webhook |
+| **Discord** | `webhook_targets` in the deployment's `settings.yml` | Same as above, or [Matrix 🡽](https://matrix.org/) with a webhook bridge |
 
 The webhook role (`webhook_enabled: true`) sends HTTP POST requests. Any endpoint that accepts a POST works — `type: generic` in `webhook_targets` sends a plain JSON payload to any URL.
 

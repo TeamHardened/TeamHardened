@@ -253,7 +253,7 @@ AllowTcpForwarding yes
 GatewayPorts no
 
 {% if gui_x11_forwarding | default(false) | bool %}
-# X11 forwarding is ENABLED (gui_x11_forwarding: true in group_vars/all/advanced.yml).
+# X11 forwarding is ENABLED (gui_x11_forwarding: true in settings.yml).
 #
 # SECURITY TRADEOFF: X11 forwarding lets the SSH server connect back to the
 # admin's local X11 display. A compromised server can:
@@ -276,7 +276,7 @@ X11UseLocalhost yes
 # X11 forwarding is disabled. X11 forwarding lets the remote host access the
 # connecting admin's local X11 display — a risk of keylogging and screen capture
 # from a compromised server. A headless server has no X11 session to forward
-# to anyway. Enable by setting gui_x11_forwarding: true in group_vars/all/advanced.yml
+# to anyway. Enable by setting gui_x11_forwarding: true in settings.yml
 # (requires gui_enabled: true and gui_remote_access: x11).
 X11Forwarding no
 {% endif %}
@@ -534,7 +534,7 @@ AcceptEnv LANG LC_*
 {% if tailscale_ssh | bool %}
 # --- Tailscale SSH note -------------------------------------------------------
 {# §doc ssh.tailscale — Tailscale SSH note #}
-# tailscale_ssh is enabled (group_vars/all/advanced.yml). tailscaled runs its
+# tailscale_ssh is enabled (settings.yml). tailscaled runs its
 # OWN SSH server on port 22 of this host's tailnet IP (100.x.x.x) and
 # authenticates those connections with your Tailscale identity provider and
 # tailnet ACL policy — they never reach this sshd, so the key + TOTP flow

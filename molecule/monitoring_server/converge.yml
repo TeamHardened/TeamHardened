@@ -3,8 +3,8 @@
 # molecule/monitoring_server/converge.yml — a monitoring server and a
 # monitored host, in playbook order
 #
-# The real group_vars/all/*.yml files are loaded; only what the test needs is
-# overridden (as role parameters, which take precedence over vars_files):
+# The real defaults (roles/common and each role's own) are loaded; only what the test needs is
+# overridden (as role parameters, which take precedence over the defaults):
 #   monitoring_enabled: true, no VPN → exporters in TLS + basic auth mode
 #   monitoring_pki_dir — the scenario's ephemeral directory (molecule.yml)
 #   vault_* — test values (no vault in molecule)
@@ -23,10 +23,6 @@
 - name: Converge — monitoring server and monitored host
   hosts: all
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
   vars:
     test_vars: &test_vars
       ssh_port: 22

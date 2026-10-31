@@ -20,7 +20,7 @@ A fresh server runs whatever its installer left on, accepts logins in whatever w
 - **Detection** — watches the inner layers for what got through: the [audit log](roles/auditd/README.md), [intrusion detection](roles/ids/README.md), [integrity and malware scans](roles/security_scanning/README.md), and optionally [Falco](roles/falco/README.md), [CrowdSec](roles/crowdsec/README.md) and a [Wazuh agent](roles/wazuh_agent/README.md).
 - **Response and recovery** — makes sure a person finds out and can recover: alerts by [email](roles/mail_relay/README.md) and [webhook](roles/webhook/README.md), [logs copied off the server](roles/logging/README.md), [monitoring](roles/monitoring_exporter/README.md) and [backups](roles/backup/README.md).
 
-Ansible describes how the server *should* be and changes only what differs, so running the playbook again is safe and puts back anything that drifted. You choose what it does in three files in `group_vars/all/`: `quickstart.yml` (what every server needs), `features.yml` (optional features) and `advanced.yml` (tuning with safe defaults).
+Ansible describes how the server *should* be and changes only what differs, so running the playbook again is safe and puts back anything that drifted. Every setting has a safe default, kept in the roles beside the code that uses it. Your deployment is a directory of its own (`inventories/<name>/`) whose `settings.yml` holds only what you change, so updating the playbook never touches your choices.
 
 **Reading the diagrams.** Every diagram in this project uses the same colours:
 
@@ -33,7 +33,7 @@ Red is untrusted (the internet, attackers), blue a control that checks or blocks
 1. The layers above.
 2. [Cybersecurity fundamentals](#cybersecurity-fundamentals): the ideas behind every measure.
 3. A feature's README, linked from each layer above and from [Security measures](#security-measures): what the feature is for, how it is hardened, and how to check it.
-4. The code itself. Each README ends with "Where it lives in the code": links to the settings in `group_vars/all/` and to the templates and tasks that implement each measure, whose comments explain every line.
+4. The code itself. Each README ends with "Where it lives in the code": links to the settings' defaults and to the templates and tasks that implement each measure, whose comments explain every line.
 
 ---
 Expand (▶) sections below to read what each does and why it matters.
@@ -50,7 +50,7 @@ Expand (▶) sections below to read what each does and why it matters.
 
 Each row is the newest long-term release of its distribution. Support EOL is the end of free security updates; the bracketed date is the paid or community extension (Debian LTS, Ubuntu Pro). Sources: [Debian LTS schedule 🡽](https://wiki.debian.org/LTS), [Ubuntu release cycle 🡽](https://ubuntu.com/about/release-cycle), [Rocky Linux downloads 🡽](https://rockylinux.org/download) (planned EOL), [AlmaLinux release notes 🡽](https://wiki.almalinux.org/release-notes/).
 
-The playbook refuses to run on any other release (including older releases of these distributions) and explains how to upgrade or rebuild. To run anyway at your own risk, set `allow_unsupported_distro: true` in `group_vars/all/advanced.yml` — every run then prints a warning instead of stopping.
+The playbook refuses to run on any other release (including older releases of these distributions) and explains how to upgrade or rebuild. To run anyway at your own risk, set `allow_unsupported_distro: true` in `settings.yml` — every run then prints a warning instead of stopping.
 
 **Ubuntu** is the easiest starting point — it has the largest community, and the most third-party documentation.
 
@@ -91,15 +91,22 @@ The playbook refuses to run on any other release (including older releases of th
 </details>
 <br>
 
-**Configuration:** The playbook runs as-is for a sensible hardened baseline — interactive prompts collect any required values on first run. Better still, review and pre-configure the options for your situation: the goal is to understand each security measure and tailor it to your threat model. The files to edit are:
+**Configuration:** The playbook runs as-is for a sensible hardened baseline — interactive prompts collect any required values on first run. Better still, review and pre-configure the options for your situation: the goal is to understand each security measure and tailor it to your threat model.
 
-| File | What it controls |
+A deployment is one directory. Start yours from the example, and keep it in a private repository of its own (it names your servers and admins):
+
+```bash
+cp -r inventories/example inventories/production
+```
+
+| File in `inventories/production/` | What it holds |
 |---|---|
-| `inventory/hosts.ini` | Target server IP address(es) and SSH port |
-| `vault/secrets.yml` | Encrypted secrets: SMTP password, API tokens, VPN keys (the first run creates it) |
-| `group_vars/all/quickstart.yml` | Server hostname, admin accounts, SSH keys, SMTP alerts |
-| `group_vars/all/features.yml` | Optional features: VPN, backups, WAF, monitoring, webhooks |
-| `group_vars/all/advanced.yml` | Tuning parameters with safe defaults — rarely needs editing |
+| `hosts.yml` | Your servers: their addresses, the SSH port (`ansible_port`), groups, per-host values |
+| `group_vars/all/settings.yml` | Only what you change from the defaults: features (VPN, backups, WAF, monitoring), tuning |
+| `group_vars/all/prompted.yml` | The first run's answers (host name, admin accounts and SSH keys, the alert email and its relay), written by the playbook |
+| `group_vars/all/secrets.yml` | Encrypted secrets: the SMTP password, API tokens, VPN keys (the first run creates it) |
+
+Every setting, its default and why it is set that way are in the roles: each role's `defaults/main.yml`, and for settings several roles share, [roles/common/defaults/main/](roles/common/defaults/main/). A value in your `settings.yml` wins over all of them.
 
 
 **A first website, from the prompts alone:** on a host with no projects, the first run also offers a website served through the WAF with a free certificate. Give it the site's host name (its DNS already pointing at the server) and a Git repository with its Compose file. [docs/wordpress](docs/wordpress/README.md) is a ready WordPress project to copy into one.
@@ -111,9 +118,9 @@ The playbook refuses to run on any other release (including older releases of th
 # First run (fresh server, default SSH port 22), as the provider's account and its
 # password, since no admin account exists yet. At "BECOME password" press Enter
 # for root, or give that account's sudo password. No --ask-vault-pass yet:
-# without vault/secrets.yml the prompts ask for the SMTP login and a new vault
+# without secrets.yml the prompts ask for the SMTP login and a new vault
 # password, and create the file, encrypted
-ansible-playbook playbook.yml -i inventory/hosts.ini -u root -k
+ansible-playbook playbook.yml -i inventories/production -u root -k
 
 # Then each admin logs in once, to set up TOTP and (superusers) a sudo password
 ssh -t <your-admin-name>@<server>
@@ -122,22 +129,22 @@ ssh -t <your-admin-name>@<server>
 # your TOTP code (Ansible cannot type it; see roles/ssh/README.md, "Running the
 # playbook after enrollment"). Every run asks for your sudo password
 # ("BECOME password"; ansible.cfg sets become_ask_pass)
-scripts/ansible-connect.py -i inventory/hosts.ini
-ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
-scripts/ansible-connect.py -i inventory/hosts.ini --close
+scripts/ansible-connect.py -i inventories/production
+ansible-playbook playbook.yml -i inventories/production --ask-vault-pass
+scripts/ansible-connect.py -i inventories/production --close
 
 # Dry run — see what would change without applying it
-ansible-playbook playbook.yml -i inventory/hosts.ini --check --diff --ask-vault-pass
+ansible-playbook playbook.yml -i inventories/production --check --diff --ask-vault-pass
 
 # Run a single role (pre_tasks are tagged "always" so derived facts exist; never add --skip-tags always)
-ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role_name> --ask-vault-pass
+ansible-playbook playbook.yml -i inventories/production --tags <role_name> --ask-vault-pass
 ```
 
 **Updating a host you provisioned earlier:** after pulling a newer version of this repository, read [CHANGELOG.md](CHANGELOG.md) from the date of your last run. Entries marked ⚠️ need action before you run the playbook again.
 
 ## Architecture
 
-`playbook.yml` runs the roles below top to bottom on every host. The first four are tagged `bootstrap`: they are safe on a fresh server still listening on port 22, and they put admin accounts, key + TOTP SSH and the default-deny firewall in place before anything else runs. Roles marked `*` are off by default (a feature flag in `group_vars/all/features.yml` or `advanced.yml`). Most of them still run when off (the remote-access roles, webhook, gui, backup and the monitoring roles), to remove themselves from a host that had them.
+`playbook.yml` runs the roles below top to bottom on every host. The first four are tagged `bootstrap`: they are safe on a fresh server still listening on port 22, and they put admin accounts, key + TOTP SSH and the default-deny firewall in place before anything else runs. Roles marked `*` are off by default (a feature flag in `settings.yml` or `advanced.yml`). Most of them still run when off (the remote-access roles, webhook, gui, backup and the monitoring roles), to remove themselves from a host that had them.
 
 ![The order playbook.yml runs its roles](docs/diagrams/playbook-order.svg)
 
@@ -151,7 +158,7 @@ Seven stages run top to bottom. The `pre_tasks` check the distribution and your 
 | [molecule/](molecule/README.md) | Molecule test scenarios, one or more per role that can be tested in containers (ssh, firewall, knockd, tailscale, wireguard, mail_relay, webhook, ids, docker, podman, wazuh_agent, security_scanning, gui, backup, bunkerweb, monitoring_exporter, monitoring_server), on Debian 13, Ubuntu 26.04 or Rocky Linux 10 depending on the scenario |
 | [sbom/](sbom/README.md) | SBOM (Software Bill of Materials) and VEX (Vulnerability Exploitability eXchange) for CVE scan false-positive suppression |
 
-Companion service guides (Docker Compose stacks for management services referenced in `features.yml`; on a host provisioned by this playbook, each guide says how to run it there, since Compose hosts default to rootless Podman):
+Companion service guides (Docker Compose stacks for management services referenced in the settings; on a host provisioned by this playbook, each guide says how to run it there, since Compose hosts default to rootless Podman):
 
 - [syslog-collector](docs/syslog-collector/README.md) — receives TLS-encrypted syslog from provisioned hosts on a separate log server, so logs survive a host compromise
 - [minio-backup](docs/minio-backup/README.md) — S3-compatible MinIO backend on a separate machine for Restic-encrypted backups
@@ -180,7 +187,7 @@ Companion service guides (Docker Compose stacks for management services referenc
 <details>
 <summary><strong>Scaling: single host to cluster</strong></summary>
 
-> The same playbook provisions a single server, several servers and a Kubernetes cluster. Two settings choose the path: `container_mode` (`group_vars/all/quickstart.yml`) says how workloads are run, and, for Compose projects, `container_runtime` (`group_vars/all/features.yml`) says what runs them:
+> The same playbook provisions a single server, several servers and a Kubernetes cluster. Two settings choose the path: `container_mode` (`settings.yml`) says how workloads are run, and, for Compose projects, `container_runtime` (`settings.yml`) says what runs them:
 >
 > | | Rootless Podman (default) | Rootless Docker | Kubernetes |
 > |---|---|---|---|
@@ -196,7 +203,7 @@ Companion service guides (Docker Compose stacks for management services referenc
 >
 > The hardening roles (base, users, SSH, firewall policy, IDS, scanning, logging) run identically on all three. The roles that touch containers adapt to the runtime, and each explains how in its **On your runtime** section: for example, [auditd](roles/auditd/README.md#on-your-runtime) records changes to the project accounts and configuration, every use of a root Docker socket, or containerd and the cluster PKI; [sbom_scan](roles/sbom_scan/README.md#on-your-runtime) scans each project's images through its own account, each container on a root Docker daemon, or every pod from a control-plane node; and [BunkerWeb](roles/bunkerweb/README.md#on-your-runtime) runs as its own account, on the host's network, or in the cluster. What else changes with scale is the infrastructure that connects the hosts:
 >
-> **Single host (the default).** One entry in `inventory/hosts.ini` . The firewall opens only SSH; no VPN, cross-host rules, or external management services are required.
+> **Single host (the default).** One entry in `hosts.yml` . The firewall opens only SSH; no VPN, cross-host rules, or external management services are required.
 >
 > **Several hosts.** Add hosts to the inventory and declare which project ports other hosts use in `projects[].peer_ports` (Podman and Docker alike). The [firewall](roles/firewall/README.md) role auto-generates source-IP-restricted rules for each peer, using VPN IPs when [WireGuard](roles/wireguard/README.md) or [Tailscale](roles/tailscale/README.md) is enabled; the [logging](roles/logging/README.md) role forwards logs to a central collector; and [Wazuh](roles/wazuh_agent/README.md) correlates security events across the fleet. Each host can use its own runtime.
 >
@@ -356,7 +363,7 @@ If you are new to server administration or security, this section introduces the
 > - **Version history is permanent.** A secret committed to any versioned repository (Git, container image layers, cloud storage with versioning) survives deletion — `git rm` removes it from the current tree but not from history, and it lives on in every clone, fork, backup, and CI cache, readable by anyone who has ever had access.
 > - **Backups and logs leak.** Secrets in config files surface in backup archives, error messages, debug logs, and stack traces.
 >
-> This playbook uses [Ansible Vault 🡽](https://docs.ansible.com/ansible/latest/vault_guide/index.html) to encrypt all secrets at rest. Vault-encrypted values in `vault/secrets.yml` are unreadable without the vault password, can be safely committed to Git, and are decrypted only in memory during playbook execution. The vault password itself belongs in a password manager — never on disk unencrypted, never in the repository.
+> This playbook uses [Ansible Vault 🡽](https://docs.ansible.com/ansible/latest/vault_guide/index.html) to encrypt all secrets at rest. Vault-encrypted values in `secrets.yml` are unreadable without the vault password, can be safely committed to Git, and are decrypted only in memory during playbook execution. The vault password itself belongs in a password manager — never on disk unencrypted, never in the repository.
 >
 > See also: [Exclusive authorized_keys management](roles/users/README.md#exclusive-authorized_keys-management) for SSH key lifecycle, [SMTP credentials stored root-only](roles/mail_relay/README.md#smtp-credentials-stored-root-only) for how SMTP credentials are stored, and [Root password locked](roles/users/README.md#root-password-locked) for why the root account has no password at all.
 
@@ -418,7 +425,7 @@ If you are new to server administration or security, this section introduces the
 > A backup that exists only on the server it protects will be destroyed by the same event that destroys the original — ransomware encrypts everything it can reach, an insider with root can delete both, a hardware failure takes both. Effective disaster recovery requires three properties:
 >
 > - **Off-site storage** on a separate system that a compromised host cannot reach with its own credentials — S3-compatible storage (AWS, Backblaze B2, self-hosted MinIO), SFTP, or attached storage; see [backup](roles/backup/README.md) .
-> - **Encryption before transit.** Restic encrypts all backup data client-side using a passphrase stored in `vault/secrets.yml` — the storage provider never sees unencrypted data.
+> - **Encryption before transit.** Restic encrypts all backup data client-side using a passphrase stored in `secrets.yml` — the storage provider never sees unencrypted data.
 > - **A regular, automated schedule** via systemd timers, with email alerts when a run fails and when no backup has succeeded within `backup_max_age_hours` — silence is not treated as success.
 >
 > The disaster recovery question is not "will something go wrong?" but "when it does, how quickly can you recover?" Store the vault passphrase in a password manager accessible to more than one person — a backup you cannot decrypt is not a backup.
@@ -438,7 +445,7 @@ Every hardening measure is documented next to the role that implements it: each 
 > ✓ **mandatory** (no flag turns it off)<br>
 > ☑ **optional, enabled by default**<br>
 > ☐ **optional, disabled by default**<br>
->  — based on the `when:` conditions and `group_vars/all/*.yml` defaults
+>  — based on the `when:` conditions and the settings' defaults
 
 ### Kernel & system hardening
 
@@ -616,9 +623,9 @@ The [wireguard](roles/wireguard/README.md) and [tailscale](roles/tailscale/READM
 >
 > This is a post-provisioning step handled by a separate playbook to avoid mid-run connection issues:
 >
-> 1. Set `ssh_port` in `group_vars/all/quickstart.yml` to the desired port
-> 2. Run: `ansible-playbook change-ssh-port.yml -i inventory/hosts.ini --ask-vault-pass`
-> 3. Update `ansible_port` in `inventory/hosts.ini` to match
+> 1. Set `ssh_port` in `settings.yml` to the desired port
+> 2. Run: `ansible-playbook change-ssh-port.yml -i inventories/production --ask-vault-pass`
+> 3. Update `ansible_port` in `hosts.yml` to match
 >
 > The playbook opens the new port in UFW before restarting sshd, verifies sshd is listening on the new port, and only then closes the old port — so recovery is straightforward if anything fails mid-transition. See [`change-ssh-port.yml`](change-ssh-port.yml) for full instructions and recovery procedures.
 

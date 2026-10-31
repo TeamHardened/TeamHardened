@@ -19,7 +19,7 @@ Why they are built the way they are: [docs/design/honeypot-plan.md](../design/ho
 ## Setup
 
 1. **Put a honeypot's directory in a git repository of your own** (the projects role clones each project from git): `cowrie/` or `opencanary/`, as they are here, then change the disguise (Cowrie's host name and SSH banner, OpenCanary's `device.node_id`): the defaults are on every fingerprinting list.
-2. **Add its entry to `projects`** (`group_vars/all/features.yml`), with the Compose file for your engine: `docker-compose.podman.yml` on Podman (the default), `docker-compose.yml` on rootless Docker. The Podman file adds `pasta` networking: without it a container sees Podman's gateway address instead of the attacker's, and bans and alerts would be useless.
+2. **Add its entry to `projects`** (`settings.yml`), with the Compose file for your engine: `docker-compose.podman.yml` on Podman (the default), `docker-compose.yml` on rootless Docker. The Podman file adds `pasta` networking: without it a container sees Podman's gateway address instead of the attacker's, and bans and alerts would be useless.
 3. **Run the playbook.** With `crowdsec_enabled`, CrowdSec bans from the honeypots' events.
 
 ```yaml

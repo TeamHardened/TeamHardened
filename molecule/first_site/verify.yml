@@ -8,11 +8,11 @@
   hosts: localhost
   gather_facts: false
   vars:
-    _copy: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/repo"
+    _deployment: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/deployment"
   tasks:
     - name: Read the saved answers
       ansible.builtin.set_fact:
-        _saved: "{{ lookup('ansible.builtin.file', _copy ~ '/group_vars/all/z_saved.yml') | from_yaml }}"
+        _saved: "{{ lookup('ansible.builtin.file', _deployment ~ '/group_vars/all/prompted.yml') | from_yaml }}"
 
     - name: Check the saved website
       ansible.builtin.assert:
@@ -31,12 +31,12 @@
 
     - name: Read the vault file as written
       ansible.builtin.slurp:
-        src: "{{ _copy }}/vault/secrets.yml"
+        src: "{{ _deployment }}/group_vars/all/secrets.yml"
       register: _vault_raw
 
     - name: Decrypt it with the vault password the prompts chose
       ansible.builtin.command:
-        argv: [ansible-vault, view, --vault-password-file, "{{ playbook_dir }}/vault-pass", "{{ _copy }}/vault/secrets.yml"]
+        argv: [ansible-vault, view, --vault-password-file, "{{ playbook_dir }}/vault-pass", "{{ _deployment }}/group_vars/all/secrets.yml"]
       register: _vault_plain
       changed_when: false
       no_log: true

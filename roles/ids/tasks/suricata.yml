@@ -80,7 +80,7 @@
       Suricata needs a network interface to watch, but
       "{{ ids_suricata_iface }}" is empty or does not exist on this host
       (interfaces: {{ ansible_facts.interfaces | join(', ') }}). Set
-      suricata_interface in group_vars/all/advanced.yml .
+      suricata_interface in settings.yml .
     quiet: true
 
 # --- Account and directories -------------------------------------------------

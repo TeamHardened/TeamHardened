@@ -4,7 +4,7 @@
 #
 # Configures syslog-ng to forward security-relevant log messages to a remote
 # syslog server over TLS. This file is deployed ONLY when syslog_remote_host
-# is set in group_vars/all/features.yml .
+# is set in settings.yml .
 #
 # Remote target : {{ syslog_remote_host }}:{{ syslog_remote_port }}
 # Mutual TLS    : {{ syslog_mtls_enabled | bool | string | lower }}
@@ -56,7 +56,7 @@ destination d_remote_syslog {
             # against this before forwarding any messages.
             #
             # Post-quantum note: this certificate is supplied externally (see
-            # vault_syslog_ca_cert in vault/secrets.yml). If it uses RSA or ECDSA,
+            # vault_syslog_ca_cert in secrets.yml). If it uses RSA or ECDSA,
             # it is broken by Shor's algorithm on a CRQC — an adversary could forge
             # the server certificate and intercept the log stream. Generate the CA
             # cert with ECDSA-384 at minimum today; migrate to ML-DSA (NIST FIPS 204)

@@ -1,0 +1,22 @@
+---
+# =============================================================================
+# This deployment's settings: only what it changes from the defaults.
+#
+# Every setting, with its default and why it is set that way, is in
+# roles/common/defaults/main/ (one file per subject); a value set here
+# wins over it. The first run asks for anything still unset that a host
+# needs (its name, the admin accounts, the alert email and its relay) and
+# saves the answers beside this file, in prompted.yml; a value set here
+# wins over an answer too.
+#
+# Secrets go in secrets.yml beside this file, encrypted with ansible-vault:
+# the first run creates it. Every secret the playbook can use is listed in
+# vault/secrets.yml.example .
+# =============================================================================
+
+# Examples of settings a deployment often sets (uncomment and change):
+
+# server_timezone: "Europe/Berlin"
+# backup_enabled: true
+# backup_restic_repo: "s3:https://s3.example.com/backups/server1"
+# tailscale_enabled: true

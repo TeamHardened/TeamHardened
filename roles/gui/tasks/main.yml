@@ -113,7 +113,7 @@
       {{ ansible_facts.distribution_major_version }}, which needs RDP gateway
       credentials: set vault_gui_rdp_username (no spaces or colons) and
       vault_gui_rdp_password (at least 16 characters, no line breaks, not the
-      placeholder) in vault/secrets.yml — see vault/secrets.yml.example .
+      placeholder) in secrets.yml — see vault/secrets.yml.example .
     quiet: true
   no_log: true
   when:

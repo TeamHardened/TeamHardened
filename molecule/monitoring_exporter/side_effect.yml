@@ -20,10 +20,6 @@
 - name: Side effect — switch to (simulated) WireGuard mode
   hosts: all
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
   vars:
     test_vars: &vpn_vars
       server_hostname: "{{ inventory_hostname }}.molecule.test"
@@ -151,10 +147,6 @@
 - name: Side effect — monitoring_enabled false removes everything
   hosts: all
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
   vars:
     test_vars: &off_vars
       server_hostname: "{{ inventory_hostname }}.molecule.test"

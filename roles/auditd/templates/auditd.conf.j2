@@ -10,7 +10,7 @@
 #
 # Reference: man auditd.conf(5)
 #
-# Variables controlled in group_vars/all/advanced.yml:
+# Variables controlled in settings.yml:
 #   auditd_max_log_file_mb       — MiB per log file before rotation
 #   auditd_num_logs              — number of log files to keep (retention)
 #   auditd_space_left_mb         — free-space threshold that emails a warning
@@ -104,7 +104,7 @@ priority_boost = 4
 # every root command, so cron jobs, timers, scans and container health checks
 # dominate). auditd does not compress its files, so plan disk space for the
 # full total. Measure the real rate after a week and adjust
-# auditd_num_logs in group_vars/all/advanced.yml — see roles/auditd/README.md
+# auditd_num_logs in settings.yml — see roles/auditd/README.md
 # ("Audit log rotation and retention").
 
 # Maximum size in MiB of each individual audit log file before auditd rotates
@@ -148,7 +148,7 @@ space_left = {{ auditd_space_left_mb }}
 # distribution. It is a local program, not an SMTP connection, so it works
 # with the mail_relay role's null client, which has no listening port:
 # Postfix queues the message on disk and relays it to the external SMTP
-# provider configured in group_vars/all/quickstart.yml . (On a fresh host
+# provider configured in settings.yml . (On a fresh host
 # auditd starts before the mail_relay role installs Postfix; auditd then
 # only logs "Email option is specified but /usr/lib/sendmail doesn't seem
 # executable" and still starts. It looks the program up again when an alert

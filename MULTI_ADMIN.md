@@ -11,7 +11,7 @@ There are three independent kinds of access, and a new admin earns them in order
 | Tier | What it grants | How it is granted |
 |---|---|---|
 | **Repo write** | Can open pull requests; cannot see plaintext secrets | GitHub team membership |
-| **Vault password** | Can decrypt `vault/secrets.yml`; can run the full playbook | Shared password manager, after server access is confirmed |
+| **Vault password** | Can decrypt `secrets.yml`; can run the full playbook | Shared password manager, after server access is confirmed |
 | **Server SSH** | Can log in to managed hosts | Playbook run that applies their `admin_users` entry |
 
 A new admin gets repo write first. They get vault access last — only after their SSH key is on the servers and they can confirm it works. The vault password is the master key to all other secrets, so it gets treated with extra care.
@@ -33,7 +33,14 @@ There is no shared service account. Each admin runs Ansible from their own works
 
 A **private GitHub repository** works without any configuration changes — the CI pipeline in `.github/workflows/` is written for GitHub Actions. GitLab works equally well but requires translating the workflow files to GitLab CI syntax.
 
-The repo must be private. Even though `vault/secrets.yml` is encrypted, `group_vars/all/` contains your server hostname, admin usernames, and email address — all useful to an attacker.
+What the admins share is the **deployment**: the inventory directory with your hosts, settings and encrypted secrets. Keep it in a private repository of its own, cloned inside a checkout of this playbook, where the playbook's `.gitignore` keeps it out of the playbook's own history:
+
+```bash
+git clone https://github.com/your-org/host-playbook.git && cd host-playbook
+git clone git@github.com:your-org/our-servers.git inventories/production
+```
+
+The deployment's repository must be private. Even though `secrets.yml` is encrypted, `hosts.yml`, `settings.yml` and `prompted.yml` name your servers, admin usernames and email addresses, all useful to an attacker. Updating the playbook (`git pull` in the outer checkout) never touches the deployment, and the deployment's history shows every change your admins made. The branch rules below apply to the deployment's repository.
 
 ### Branch protection
 
@@ -64,13 +71,13 @@ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... newadmin@workstation
 
 Never the private key. If they offer to send you both, something has gone wrong — ask them to generate a new pair.
 
-### Step 2 — create a branch and edit `quickstart.yml`
+### Step 2 — create a branch and edit `settings.yml`
 
 ```bash
 git checkout -b admin/add-newadmin
 ```
 
-In [group_vars/all/quickstart.yml](group_vars/all/quickstart.yml), add an entry under `admin_users` and update the UID registry comment block above it:
+In the deployment's `group_vars/all/settings.yml`, add an entry under `admin_users` and update the UID registry comment block above it. (After a first run, the first admin is in `prompted.yml`: move the `admin_users` list into `settings.yml`, which wins, and add to it there. [The defaults](roles/common/defaults/main/quickstart.yml) explain every field.)
 
 ```yaml
 # UID  | Name              | Status    | Added      | Departed
@@ -91,12 +98,12 @@ admin_users:
     ssh_public_key: "ssh-ed25519 AAAA... newadmin@workstation"  # paste real key here
 ```
 
-UIDs must be unique and must never be reused, even after an admin leaves. The UID registry is the source of truth for which UIDs are taken. See the note in `quickstart.yml` for why.
+UIDs must be unique and must never be reused, even after an admin leaves. The UID registry is the source of truth for which UIDs are taken. See the note on `admin_users` in [the defaults](roles/common/defaults/main/quickstart.yml) for why.
 
 ### Step 3 — run the conflict checker locally
 
 ```bash
-python3 ci/conflict-check/check_conflicts.py
+python3 ci/conflict-check/check_conflicts.py --deployment inventories/production
 ```
 
 This catches a pasted placeholder key (USR002) or a malformed key (USR003) immediately, without waiting for CI. If it reports an error on the new entry, fix it before pushing.
@@ -104,7 +111,8 @@ This catches a pasted placeholder key (USR002) or a malformed key (USR003) immed
 ### Step 4 — commit and open a PR
 
 ```bash
-git add group_vars/all/quickstart.yml
+cd inventories/production
+git add group_vars/all/settings.yml
 git commit -m "admin: add newadmin (uid 1002)"
 git push -u origin admin/add-newadmin
 ```
@@ -128,7 +136,7 @@ CI runs the conflict checker, ansible-lint, and Molecule tests automatically. Th
 After the PR merges, the admin who merged it runs the playbook against all managed hosts:
 
 ```bash
-ansible-playbook playbook.yml -i inventory/hosts.ini \
+ansible-playbook playbook.yml -i inventories/production \
   --tags users \
   --ask-vault-pass
 ```
@@ -159,7 +167,7 @@ At the OS level, `suspended: true` prefixes the password hash with `!` in `/etc/
 git checkout -b admin/suspend-formeradmin
 ```
 
-Edit `quickstart.yml`:
+Edit the deployment's `settings.yml`:
 
 ```yaml
 # UID  | Name              | Status    | Added      | Departed
@@ -186,7 +194,7 @@ Do not remove the entry from `admin_users` entirely until at least 90 days have 
 
 ## The vault password
 
-The vault password is the master key to `vault/secrets.yml`, which encrypts every other secret. If it leaks, every secret is simultaneously compromised. If it is lost, you cannot recover any secret without recreating them all from scratch on every host.
+The vault password is the master key to `secrets.yml`, which encrypts every other secret. If it leaks, every secret is simultaneously compromised. If it is lost, you cannot recover any secret without recreating them all from scratch on every host.
 
 ### Sharing it
 
@@ -203,7 +211,7 @@ Do not store the vault password in any file on any machine. The `vault_password_
 When running the playbook, use `--ask-vault-pass` and retrieve the password from the password manager each time:
 
 ```bash
-ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
+ansible-playbook playbook.yml -i inventories/production --ask-vault-pass
 ```
 
 ### Rekeying after an admin leaves
@@ -216,20 +224,20 @@ The vault password must change every time someone who knew it departs. A former 
 openssl rand -base64 32
 
 # 2. Rekey the vault file (prompts for old password, then new password twice)
-ansible-vault rekey vault/secrets.yml
+ansible-vault rekey inventories/production/group_vars/all/secrets.yml
 
 # 3. Verify the rekey worked with the new password
-ansible-vault view vault/secrets.yml
+ansible-vault view inventories/production/group_vars/all/secrets.yml
 
 # 4. Commit
-git add vault/secrets.yml
-git commit -m "security: rekey vault after admin departure (formeradmin)"
-git push
+git -C inventories/production add group_vars/all/secrets.yml
+git -C inventories/production commit -m "security: rekey vault after admin departure (formeradmin)"
+git -C inventories/production push
 ```
 
 Before distributing the new password: remove the departed admin's access from the shared password manager. Then share the new password with all remaining admins through the password manager.
 
-If you use any CI secrets that hold the vault password, update those too. (The CI testing in this project uses `ci/test-vault/secrets.yml` — a plaintext file with fake values — so GitHub Actions does not need the real vault password.)
+If you use any CI secrets that hold the vault password, update those too. (The CI testing in this project uses `ci/test-secrets.yml` — a plaintext file with fake values — so GitHub Actions does not need the real vault password.)
 
 ---
 
@@ -257,15 +265,15 @@ A host is bootstrapped exactly once — the very first time it is provisioned fr
 
 **Bootstrap (once per host, ever):**
 ```bash
-ansible-playbook playbook.yml -i inventory/hosts.ini --tags bootstrap -u root -k
+ansible-playbook playbook.yml -i inventories/production --tags bootstrap -u root -k
 ```
-`-u root -k` logs in as the provider's account with its password, because no admin account exists yet (Ansible then asks for a sudo password: press Enter for root, or give the provider account's). Port 22 must be reachable. After this run, update `ansible_port` in `inventory/hosts.ini` to match `ssh_port` from `quickstart.yml`, and each admin logs in once with `ssh -t` to set up TOTP and their sudo password ([TOTP enrollment](roles/ssh/README.md#totp-enrollment)).
+`-u root -k` logs in as the provider's account with its password, because no admin account exists yet (Ansible then asks for a sudo password: press Enter for root, or give the provider account's). Port 22 must be reachable. After this run, update `ansible_port` in `hosts.yml` to match `ssh_port` from `quickstart.yml`, and each admin logs in once with `ssh -t` to set up TOTP and their sudo password ([TOTP enrollment](roles/ssh/README.md#totp-enrollment)).
 
 **Subsequent runs:**
 ```bash
-scripts/ansible-connect.py -i inventory/hosts.ini          # your TOTP code, once per host
-ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
-scripts/ansible-connect.py -i inventory/hosts.ini --close
+scripts/ansible-connect.py -i inventories/production          # your TOTP code, once per host
+ansible-playbook playbook.yml -i inventories/production --ask-vault-pass
+scripts/ansible-connect.py -i inventories/production --close
 ```
 Connects as your own admin account, on `ansible_port` from `hosts.ini`, through the connections `ansible-connect.py` opened with your TOTP code. Ansible asks for your sudo password at the start (`become_ask_pass` in `ansible.cfg`).
 
@@ -274,7 +282,7 @@ Connects as your own admin account, on `ansible_port` from `hosts.ini`, through 
 Before any production run that touches security roles (`users`, `ssh`, `firewall`, `ids`), run with `--check --diff`:
 
 ```bash
-ansible-playbook playbook.yml -i inventory/hosts.ini \
+ansible-playbook playbook.yml -i inventories/production \
   --check --diff \
   --ask-vault-pass \
   2>&1 | tee /tmp/dry-run-$(date +%Y%m%d-%H%M).txt
@@ -305,11 +313,11 @@ Always apply an untested change to a single host first:
 
 ```bash
 # Apply to one host
-ansible-playbook playbook.yml -i inventory/hosts.ini \
+ansible-playbook playbook.yml -i inventories/production \
   -l web1 --tags users --ask-vault-pass
 
 # Verify it worked, then apply to the rest
-ansible-playbook playbook.yml -i inventory/hosts.ini \
+ansible-playbook playbook.yml -i inventories/production \
   -l webservers --tags users --ask-vault-pass
 ```
 
@@ -317,13 +325,13 @@ Never run an untested change against all hosts simultaneously.
 
 ### Per-host differences
 
-Most configuration belongs in `group_vars/all/` where it applies to every host. Put genuine per-host differences in `host_vars/`:
+Most configuration belongs in the deployment's `group_vars/all/settings.yml`, where it applies to every host. Put genuine per-host differences with the host in `hosts.yml`:
 
-```
-host_vars/
-  web1.yml    →  server_hostname: "web1.example.com"
-  web2.yml    →  server_hostname: "web2.example.com"
-  db1.yml     →  server_hostname: "db1.example.com"
+```yaml
+all:
+  hosts:
+    web1: {ansible_host: 203.0.113.11, server_hostname: web1.example.com}
+    web2: {ansible_host: 203.0.113.12, server_hostname: web2.example.com}
 ```
 
 `server_hostname` is the most common per-host variable. Resist scattering other configuration into `host_vars/` — it makes the overall security posture hard to audit from a single place.
@@ -341,30 +349,30 @@ host_vars/
 
 ### Rotating a specific secret
 
-Using a Tailscale auth key as an example — the process is identical for any secret in `vault/secrets.yml`:
+Using a Tailscale auth key as an example — the process is identical for any secret in `secrets.yml`:
 
 ```bash
 # 1. Revoke the old key at the provider (Tailscale admin console → Keys)
 #    and generate a new one.
 
 # 2. Open the vault for editing (re-encrypts on save)
-ansible-vault edit vault/secrets.yml
+ansible-vault edit inventories/production/group_vars/all/secrets.yml
 
 # 3. Replace the old value with the new one, save, and exit.
 
 # 4. Commit — the message does not need to include the secret value
-git add vault/secrets.yml
-git commit -m "security: rotate tailscale auth key"
-git push
+git -C inventories/production add group_vars/all/secrets.yml
+git -C inventories/production commit -m "security: rotate tailscale auth key"
+git -C inventories/production push
 
 # 5. Open a PR → review → merge
 
 # 6. Apply to hosts using the relevant role tag
-ansible-playbook playbook.yml -i inventory/hosts.ini \
+ansible-playbook playbook.yml -i inventories/production \
   --tags tailscale --ask-vault-pass
 ```
 
-Even secret rotations go through a PR. The reviewer cannot see the plaintext (the vault is encrypted), but they verify the commit only touches `vault/secrets.yml`, the stated reason makes sense, and CI passes — including the gitleaks scan that would catch an accidentally plaintext-committed value.
+Even secret rotations go through a PR. The reviewer cannot see the plaintext (the vault is encrypted), but they verify the commit only touches `secrets.yml`, the stated reason makes sense, and CI passes — including the gitleaks scan that would catch an accidentally plaintext-committed value.
 
 ---
 
@@ -377,7 +385,7 @@ Drift is when a host's actual configuration no longer matches what the playbook 
 Run a dry-run regularly and save the output:
 
 ```bash
-ansible-playbook playbook.yml -i inventory/hosts.ini \
+ansible-playbook playbook.yml -i inventories/production \
   --check --diff --ask-vault-pass \
   2>&1 | tee /tmp/drift-$(date +%Y%m%d).txt
 ```
@@ -445,7 +453,7 @@ Golden images (built by the Packer templates in `packer/`) have the bootstrap ro
 ```bash
 # No -k flag, no --tags bootstrap — the image already has the bootstrap applied
 scripts/ansible-connect.py -l new-host
-ansible-playbook playbook.yml -i inventory/hosts.ini \
+ansible-playbook playbook.yml -i inventories/production \
   -l new-host --ask-vault-pass
 ```
 

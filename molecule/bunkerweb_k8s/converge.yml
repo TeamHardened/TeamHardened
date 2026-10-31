@@ -2,7 +2,7 @@
 # =============================================================================
 # molecule/bunkerweb_k8s/converge.yml — firewall + bunkerweb roles on a k3s node
 #
-# The real group_vars/all/*.yml files are loaded; only what the test needs is
+# The real defaults (roles/common and each role's own) are loaded; only what the test needs is
 # overridden. The WAF protects app/web (prepare.yml) over HTTP only (the test
 # name does not resolve publicly), with the antibot challenge and rate limit
 # off so plain curl requests pass, the chart's MariaDB and the admin UI.
@@ -11,10 +11,6 @@
 - name: Converge — firewall and bunkerweb roles on Kubernetes
   hosts: kube_control_plane
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
   vars:
     test_vars: &test_vars
       ssh_port: 22

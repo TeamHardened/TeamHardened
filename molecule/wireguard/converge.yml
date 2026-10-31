@@ -16,10 +16,6 @@
 - name: Converge — firewall and wireguard
   hosts: wg_servers
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
   vars:
     admin: "{{ groups['wg_admins'] | first }}"
     test_vars: &test_vars

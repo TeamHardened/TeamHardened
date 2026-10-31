@@ -11,8 +11,9 @@
 - name: Verify — node_exporter in TLS mode
   hosts: all
   become: true
-  vars_files:
-    - ../../group_vars/all/advanced.yml
+  # Every setting's default (roles/common: no tasks).
+  roles:
+    - common
   vars:
     svc: "{{ 'prometheus-node_exporter' if ansible_facts.os_family == 'Suse' else 'prometheus-node-exporter' }}"
     port: "{{ monitoring_exporter_port }}"

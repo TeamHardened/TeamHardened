@@ -3,7 +3,7 @@
 # Configure TLS-encrypted remote syslog forwarding via syslog-ng.
 #
 # This task file is a no-op when syslog_remote_host is empty. Set it in
-# group_vars/all/features.yml to activate forwarding.
+# settings.yml to activate forwarding.
 #
 # Architecture:
 #   syslog-ng's native TLS destination driver handles the TLS handshake,

@@ -29,7 +29,7 @@ A ready Compose project for [WordPress 🡽](https://wordpress.org/) and its Mar
    | Secrets | `db_password` |
    | Allow outbound HTTPS | `yes`, so WordPress can update itself and install plugins and themes |
 
-   The answers are saved in `group_vars/all/z_saved.yml` and are not asked again. Without the prompts, put the same entry in `projects` in `group_vars/all/features.yml` and set `bunkerweb_enabled: true` there ([the file's header](docker-compose.yml) shows the entry).
+   The answers are saved in `group_vars/all/prompted.yml` and are not asked again. Without the prompts, put the same entry in `projects` in `settings.yml` and set `bunkerweb_enabled: true` there ([the file's header](docker-compose.yml) shows the entry).
 
 3. **Finish in the browser.** Open `https://blog.example.com/` and complete WordPress's five-minute installer: the site's title and the first WordPress account. Do it right away, since until then anyone who opens the site first can claim it.
 

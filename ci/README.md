@@ -114,28 +114,29 @@ ci/check-image-digests.sh check
 
 ### 1. Configuration conflict checker
 
-**What it checks:** Reads your `group_vars/all/` files and looks for feature flag combinations that are insecure or broken — for example, enabling the Cloudflare Tunnel without the BunkerWeb WAF (traffic would arrive unfiltered), or having no admin users configured (nobody could SSH in after provisioning).
+**What it checks:** Reads every setting's default (the roles' `defaults/`) and, with `--deployment`, a deployment's own settings over them, and looks for feature flag combinations that are insecure or broken — for example, enabling the Cloudflare Tunnel without the BunkerWeb WAF (traffic would arrive unfiltered), or having no admin users configured (nobody could SSH in after provisioning).
 
 **How to run:**
 
 ```bash
-python3 ci/conflict-check/check_conflicts.py
+python3 ci/conflict-check/check_conflicts.py                                     # the defaults
+python3 ci/conflict-check/check_conflicts.py --deployment inventories/production # your deployment
 ```
 
-Run from the project root. No arguments needed — it finds `group_vars/all/` automatically.
+Run from the project root. With `--deployment`, it also checks that the deployment's `secrets.yml` is encrypted.
 
 **What the output looks like:**
 
 ```
 [ERROR] WAF001: cloudflared_enabled: true but bunkerweb_enabled: false
   Traffic tunnelled through Cloudflare arrives at containers with no WAF
-  inspection. Either enable bunkerweb_enabled: true in features.yml, or
+  inspection. Either enable bunkerweb_enabled: true in settings.yml, or
   add your own application-layer security before enabling cloudflared.
 
 [WARNING] SSH001: ssh_port is 22 (the default port)
   Port 22 is the default SSH port and receives constant automated
   credential-stuffing probes. Consider changing to an unprivileged port
-  (1024-65535) in quickstart.yml. Fine for a first run, not for production.
+  (1024-65535) in settings.yml. Fine for a first run, not for production.
 
 2 finding(s): 1 error, 1 warning
 ```
@@ -143,7 +144,7 @@ Run from the project root. No arguments needed — it finds `group_vars/all/` au
 **Severity levels:**
 - `CRITICAL` / `ERROR` — blocks deployment; fix before running the playbook
 - `WARNING` — worth reviewing before production, but won't stop CI
-- `INFO` — informational (e.g. vault/secrets.yml not created yet)
+- `INFO` — informational (e.g. secrets.yml not created yet)
 
 **Exit codes:** `0` if no errors, `1` if any ERROR or CRITICAL findings exist.
 
@@ -194,9 +195,9 @@ Lines marked `WARNING` do not fail CI — they are style notes. Lines marked `ER
 |---|---|---|
 | `ci/check-template-exists.py` | A `template:` or `copy:` task's `src:` names a file that is not in the role's `templates/` or `files/` (a `src` with Jinja is checked as a pattern; a fully dynamic one is skipped) | Commit the missing file or correct the path. This is the bug that shipped the never-working tigervnc option. |
 | `ci/check-vault-example-sync.py` | A `vault_*` variable is used but not documented in `vault/secrets.yml.example`, or the example lists one nothing uses | Add it to the example (commented out if optional), or delete the stale entry |
-| `ci/check-vars-consumed.py` | A top-level key in `group_vars/all/*.yml` is not read by any role, playbook or template | Remove the dead setting (and its README row) or wire it up. Intentional exceptions go in the script's `ALLOWED` list with a reason (the `monitoring_*` settings wait there for a pending redesign) |
+| `ci/check-vars-consumed.py` | A setting (a top-level key in the roles' `defaults/`) is not read by any role, playbook or template | Remove the dead setting (and its README row) or wire it up. Intentional exceptions go in the script's `ALLOWED` list with a reason (the `monitoring_*` settings wait there for a pending redesign) |
 | `ci/check-doc-links.py` | A Markdown link, image or `#anchor` inside the repository points at nothing; a code link's `§doc` marker is missing, duplicated, in another file, indented in a template, or not on the linked line; or a diagram (`.svg` under `docs/` or `roles/`) lacks `role="img"`, a `<title>` or a `<desc>`, contains a script, loads anything external, or is shown by no README | Fix the path or heading the link names (a renamed heading changes its anchor), run `python3 ci/check-doc-links.py --fix` for moved code-link line numbers, or add what the diagram is missing |
-| `ci/check-readme-skeleton.py` | A `roles/<role>/README.md` has other level-2 sections than the [skeleton](../docs/design/education-plan.md#5-the-feature-readme-skeleton), or has them out of order, or lacks "On your runtime" although the role reads `container_runtime` or `container_mode`; or a `§doc` settings section in `group_vars/all/` lacks exactly one `# Learn: <path>#<anchor>` line, or its anchor resolves to nothing | Rename or move the heading (extra sections become `###` under a skeleton one), add the runtime section, or add or fix the Learn: pointer |
+| `ci/check-readme-skeleton.py` | A `roles/<role>/README.md` has other level-2 sections than the [skeleton](../docs/design/education-plan.md#5-the-feature-readme-skeleton), or has them out of order, or lacks "On your runtime" although the role reads `container_runtime` or `container_mode`; or a `§doc` settings section in the roles' defaults lacks exactly one `# Learn: <path>#<anchor>` line, or its anchor resolves to nothing | Rename or move the heading (extra sections become `###` under a skeleton one), add the runtime section, or add or fix the Learn: pointer |
 | `ci/check-alert-path.py` | A script in `roles/` or the playbooks runs `sendmail`, `mail -s` or `mailx`, or logs to `local3` with `logger`, instead of raising its alert with `host-alert` (which logs it, saves the report and has a summary emailed). The helper, the mailer and the mail relay are allowed | Pipe the report to `host-alert --tag <program> --severity <level> --subject "<text>"`; see `roles/base/templates/host-alert.j2` |
 | `ci/check-role-parity.sh` | A `roles/<name>/` has no `README.md`, is not run by `playbook.yml`, or is not linked from `README.md` (or `playbook.yml` runs a role that does not exist) | Add the README, the playbook entry or the README link |
 
@@ -217,7 +218,7 @@ Run from the project root. Configuration is in `.yamllint.yml`.
 **What the output looks like:**
 
 ```
-./group_vars/all/features.yml
+./roles/common/defaults/main/features.yml
   45:1  warning  missing document start "---"  (document-start)
 
 ./roles/ssh/tasks/main.yml
@@ -329,7 +330,7 @@ Finding:     vault_tailscale_authkey: "tskey-auth-ACTUALREALTOKEN..."
 Secret:      tskey-auth-ACTUALREALTOKEN...
 RuleID:      tailscale-authkey
 Entropy:     4.12
-File:        vault/secrets.yml
+File:        inventories/production/group_vars/all/secrets.yml
 Line:        12
 Commit:      a3f9c1e
 Author:      Your Name
@@ -342,12 +343,12 @@ Date:        2026-05-15T10:23:00Z
 2. **Remove it from git history.** The secret is in a past commit, so deleting the file is not enough. Use `git filter-repo` to rewrite history:
    ```bash
    pip install git-filter-repo
-   git filter-repo --path vault/secrets.yml --invert-paths
+   git filter-repo --path group_vars/all/secrets.yml --invert-paths   # in the deployment's repository
    ```
    Then force-push and notify anyone with a clone that they need to re-clone.
-3. **Add the new (rotated) secret** to `vault/secrets.yml` and encrypt it properly.
+3. **Add the new (rotated) secret** to `secrets.yml` and encrypt it properly.
 
-**If gitleaks flags a file that is intentionally plaintext** (e.g. `vault/secrets.yml.example` or `ci/test-vault/secrets.yml`): these are already in the `.gitleaks.toml` allowlist. If you add a new intentional plaintext file, add its path to the `[[allowlist]]` section of `.gitleaks.toml`.
+**If gitleaks flags a file that is intentionally plaintext** (e.g. `vault/secrets.yml.example`): it is already in the `.gitleaks.toml` allowlist. If you add a new intentional plaintext file, add its path to the `[[allowlist]]` section of `.gitleaks.toml`.
 
 ---
 
@@ -531,19 +532,7 @@ So their rebuilds still need the manual investigation above. Revisit this when a
 
 ## How CI handles the vault password
 
-The main `playbook.yml` requires `vault/secrets.yml` to be present and encrypted. During CI, the file `ci/test-vault/secrets.yml` is used instead — it contains synthetic placeholder values (no real secrets) and satisfies the `vars_files:` requirement without needing a vault password.
-
-For local testing of the full playbook (not just individual roles), you can use the same file:
-
-```bash
-ansible-playbook playbook.yml \
-  -i inventory/hosts.ini \
-  --vault-password-file /dev/null \
-  -e @ci/test-vault/secrets.yml \
-  --tags bootstrap
-```
-
-This is for testing only — never use the CI test vault values in a real deployment.
+It doesn't need one. CI never runs `playbook.yml` against a deployment: the checks read the code and the roles' defaults, and the Molecule scenarios set their own values (`molecule/first_site` creates its vault with a test password, `vault-pass`). A deployment's encrypted `secrets.yml` stays in the deployment's own repository.
 
 ---
 

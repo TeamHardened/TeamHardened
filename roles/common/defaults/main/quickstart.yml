@@ -7,7 +7,7 @@
 #
 # Optional features live in features.yml .
 # Tuning parameters with safe defaults live in advanced.yml .
-# Passwords, tokens, and keys belong in vault/secrets.yml .
+# Passwords, tokens, and keys belong in secrets.yml .
 #
 # Ansible loads all .yml files from this directory automatically — the split
 # is transparent to the playbook runtime.
@@ -29,17 +29,18 @@ server_timezone: "UTC"
 # §doc ssh.port — SSH port
 # SSH port
 #
-# Leave at 22 for a fresh server. Moving SSH off port 22 reduces automated
-# credential-stuffing noise without stopping a targeted attacker who will
-# port-scan anyway.
+# The port sshd listens on, and the firewall opens, is the port Ansible
+# connects to: ansible_port in the inventory's hosts.yml (22 when unset).
+# One value, so the two can never disagree. Leave it at 22 for a fresh
+# server. Moving SSH off port 22 reduces automated credential-stuffing noise
+# without stopping a targeted attacker who will port-scan anyway.
 #
 # To change the port on an already-provisioned host:
-#   1. Update this value
-#   2. Run: ansible-playbook change-ssh-port.yml -i inventory/hosts.ini --ask-vault-pass
-#   3. Update ansible_port in inventory/hosts.ini to match
+#   1. ansible-playbook change-ssh-port.yml -i inventories/production -e new_ssh_port=2222 --ask-vault-pass
+#   2. Set ansible_port: 2222 for the host in hosts.yml
 # Learn: roles/ssh/README.md#why-ssh-needs-hardening
 # -----------------------------------------------------------------------------
-ssh_port: 22
+ssh_port: "{{ ansible_port | default(22) }}"
 
 # -----------------------------------------------------------------------------
 # §doc users.admin-users — Admin accounts and their fields
@@ -149,7 +150,7 @@ admin_users: # ← CHANGE THIS
 # Security tools (auditd, AIDE, fail2ban, ClamAV, Logwatch) send alerts to
 # root, which the mail_relay role (Postfix) redirects to each admin's email
 # address based on their alert_level (configured in admin_users above). Set relay credentials in
-# vault/secrets.yml .
+# secrets.yml .
 #
 # Providers: gmail | outlook | fastmail | protonmail | custom
 # Learn: roles/mail_relay/README.md#how-alerts-leave-the-host

@@ -46,7 +46,7 @@
       and "{{ standalone_tools_update_policy | default('auto') }}"), and
       vendor_package_versions must be a mapping of package name to a QUOTED
       version string, e.g. docker-ce: "29.8.1" . See
-      group_vars/all/advanced.yml .
+      settings.yml .
 
 # dnf has no built-in hold. The versionlock plugin provides it, and the
 # shared vendor_package.yml tasks use it to pin packages (and to release pins
@@ -227,7 +227,7 @@
     msg: >-
       ⚠️  NOTE: standalone_tools_update_policy is "pinned" — Trivy, kube-bench,
       Proton Mail Bridge and cloudflared (openSUSE) stay at the versions pinned
-      in group_vars/all/advanced.yml ("Standalone tools") and are NEVER
+      in settings.yml ("Standalone tools") and are NEVER
       upgraded automatically. Fixes for their own CVEs arrive only when you
       bump a pin. Watch for the ⚠️ "newer release" notices in playbook output
       and the weekly vendor-package email (Trivy).

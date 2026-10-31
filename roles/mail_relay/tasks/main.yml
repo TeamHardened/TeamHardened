@@ -20,7 +20,7 @@
 # in every target's base repositories (Debian/Ubuntu main, RHEL AppStream,
 # openSUSE Leap OSS) and so receives distribution security updates.
 #
-# Supported providers (set alert_smtp_provider in group_vars/all/quickstart.yml):
+# Supported providers (set alert_smtp_provider in settings.yml):
 #   gmail      — Gmail via App Password, STARTTLS on 587
 #   outlook    — Outlook/Hotmail via App Password, STARTTLS on 587
 #   fastmail   — Fastmail via App Password, implicit TLS on 465
@@ -83,7 +83,7 @@
           {{ 'vault_protonmail_email / vault_protonmail_bridge_password'
              if alert_smtp_provider == 'protonmail'
              else 'vault_alert_smtp_user / vault_alert_smtp_password' }}
-          in vault/secrets.yml .
+          in secrets.yml .
         quiet: true
       no_log: true # the condition text would echo the password on failure
 
@@ -288,7 +288,7 @@
           ⚠️  WARNING: alert_email is empty (no active admin_users entry has an
           email with alert_level security or all). Mail to root and other local
           accounts cannot be redirected and will be rejected by the relay. Set
-          an email address in group_vars/all/quickstart.yml .
+          an email address in settings.yml .
       when: alert_email | default('') | length == 0
 
     # =========================================================================

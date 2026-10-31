@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Run playbook.yml's first-run prompts as a person would, in a terminal.
 
-Usage: answer-prompts.py <repo copy> <inventory> <log>
+Usage: answer-prompts.py <repository> <inventory> <log>
 
 Runs `ansible-playbook playbook.yml --tags always` (the pre_tasks: checks,
-prompts and the saved answers, no role) in <repo copy> under a
+prompts and the saved answers, no role) in <repository> under a
 pseudo-terminal, because Ansible's pause prompts only wait for an answer on
 one. Each prompt is answered by its wording (ANSWERS); a prompt the table
 does not know stops the run, so a new prompt cannot pass unnoticed. Writes

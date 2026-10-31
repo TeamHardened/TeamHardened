@@ -13,7 +13,7 @@
 #   <ISO timestamp> | PROTO=<proto> PORT=<dport> DEST=<ip> IFACE=<iface> | <raw kernel msg>
 #
 # To identify the responsible service for a blocked connection, match
-# the PROTO and PORT fields against firewall_egress_allow in group_vars/all/advanced.yml .
+# the PROTO and PORT fields against firewall_egress_allow in settings.yml .
 #
 # Testing: HOST_ALERT_DRY_RUN=1 prints the email instead of raising it.
 
@@ -42,7 +42,7 @@ COUNT=$(wc -l <<< "$NEW_EVENTS")
     printf "Host:    %s\n" "{{ server_hostname }}"
     printf "Blocked: %d outbound connection attempt(s) since the last digest\n\n" "$COUNT"
     printf "To allow a connection, add an entry to firewall_egress_allow in\n"
-    printf "group_vars/all/advanced.yml using the matching process/proto/port, then\n"
+    printf "settings.yml using the matching process/proto/port, then\n"
     printf "re-run: ansible-playbook playbook.yml --tags firewall\n"
     printf "Full log: %s\n\n" "$LOG"
     printf "%-32s  %-6s  %-6s  %-20s\n" "Timestamp" "Proto" "Port" "Destination"

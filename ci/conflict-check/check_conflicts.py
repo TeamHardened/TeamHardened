@@ -2,17 +2,18 @@
 """
 check_conflicts.py — detect conflicting or insecure configurations.
 
-Loads all YAML files from group_vars/all/ (or a specified directory),
-merges them into a single variable dict, and runs a set of conflict rules
+Loads every setting's default (roles/common/defaults/main/*.yml and
+roles/<role>/defaults/main.yml), then, with --deployment, that deployment's
+own settings on top (its group_vars/all/*.yml, the encrypted secrets.yml
+aside), as Ansible would, and runs a set of conflict rules
 against the result. Findings are printed with ANSI colour coding and
 categorised by severity. Exits 1 if any ERROR or CRITICAL findings exist
 so CI gates can block deployment of broken configurations.
 
 Usage:
-    python3 ci/conflict-check/check_conflicts.py
-    python3 ci/conflict-check/check_conflicts.py --vars-dir group_vars/all
-    python3 ci/conflict-check/check_conflicts.py --json
-    python3 ci/conflict-check/check_conflicts.py --vars-dir group_vars/all --json
+    python3 ci/conflict-check/check_conflicts.py                    (the defaults)
+    python3 ci/conflict-check/check_conflicts.py --deployment inventories/production
+    python3 ci/conflict-check/check_conflicts.py --deployment inventories/production --json
 """
 import argparse
 import glob
@@ -338,16 +339,22 @@ RULES = [
 # =============================================================================
 
 
-def load_vars(vars_dir):
-    """Load and merge all .yml files from vars_dir into a single dict.
+def load_vars(project_root, deployment):
+    """The defaults merged, then the deployment's own settings over them.
 
-    Files are loaded in sorted order so that variables defined in later
-    files (alphabetically) override earlier ones — consistent with how
-    Ansible loads group_vars/all/*.yml.
+    The defaults are the shared ones (roles/common, one file per subject)
+    and each role's own. A deployment's group_vars/all/*.yml load in sorted
+    order, as Ansible loads them, so a later file wins (settings.yml over
+    prompted.yml); its secrets.yml is encrypted and skipped.
     """
+    paths = sorted(glob.glob(os.path.join(project_root, "roles/common/defaults/main/*.yml")))
+    paths += sorted(glob.glob(os.path.join(project_root, "roles/*/defaults/main.yml")))
+    if deployment:
+        paths += [p for p in sorted(glob.glob(os.path.join(deployment, "group_vars/all/*.yml")))
+                  if os.path.basename(p) != "secrets.yml"]
     merged = {}
     loaded_files = []
-    for path in sorted(glob.glob(os.path.join(vars_dir, "*.yml"))):
+    for path in paths:
         try:
             with open(path) as f:
                 data = yaml.safe_load(f) or {}
@@ -391,27 +398,24 @@ def run_checks(vars_dict, rules):
     return findings
 
 
-def check_vault(project_root, findings):
-    """Check vault/secrets.yml encryption status and add a finding.
+def check_vault(deployment, findings):
+    """Check that the deployment's secrets.yml is encrypted.
 
-    A vault/secrets.yml that is NOT encrypted (does not start with
-    $ANSIBLE_VAULT) is a critical security issue — all secrets are exposed
-    in plaintext. If the file does not exist, that is informational: the
-    operator needs to create it from vault/secrets.yml.example.
+    A secrets file that is NOT encrypted (does not start with $ANSIBLE_VAULT)
+    is a critical security issue: every secret is exposed in plaintext. A
+    missing one is informational: the first run creates it.
     """
-    vault_path = os.path.join(project_root, "vault", "secrets.yml")
+    vault_path = os.path.join(deployment, "group_vars", "all", "secrets.yml")
 
     if not os.path.exists(vault_path):
         findings.append(
             {
                 "id": "VLT001",
                 "severity": "INFO",
-                "message": "vault/secrets.yml not found",
+                "message": f"{vault_path} not found",
                 "remediation": (
-                    "Create vault/secrets.yml from vault/secrets.yml.example and encrypt it:\n"
-                    "  cp vault/secrets.yml.example vault/secrets.yml\n"
-                    "  # Fill in real values\n"
-                    "  ansible-vault encrypt vault/secrets.yml"
+                    "The playbook's first run asks for the SMTP login and a vault\n"
+                    "password, and creates it encrypted."
                 ),
             }
         )
@@ -425,8 +429,8 @@ def check_vault(project_root, findings):
             {
                 "id": "VLT000",
                 "severity": "ERROR",
-                "message": f"Could not read vault/secrets.yml: {e}",
-                "remediation": "Check file permissions: ls -la vault/secrets.yml",
+                "message": f"Could not read {vault_path}: {e}",
+                "remediation": f"Check file permissions: ls -la {vault_path}",
             }
         )
         return
@@ -436,12 +440,12 @@ def check_vault(project_root, findings):
             {
                 "id": "VLT002",
                 "severity": "CRITICAL",
-                "message": "vault/secrets.yml is NOT encrypted (missing $ANSIBLE_VAULT header)",
+                "message": f"{vault_path} is NOT encrypted (missing $ANSIBLE_VAULT header)",
                 "remediation": (
-                    "vault/secrets.yml contains plaintext secrets. Encrypt it immediately:\n"
-                    "  ansible-vault encrypt vault/secrets.yml\n"
+                    "It contains plaintext secrets. Encrypt it immediately:\n"
+                    f"  ansible-vault encrypt {vault_path}\n"
                     "Then verify:\n"
-                    "  head -1 vault/secrets.yml  # Should show: $ANSIBLE_VAULT;1.1;AES256"
+                    f"  head -1 {vault_path}  # Should show: $ANSIBLE_VAULT;1.1;AES256"
                 ),
             }
         )
@@ -494,14 +498,15 @@ def main():
         epilog=__doc__,
     )
     parser.add_argument(
-        "--vars-dir",
-        default="group_vars/all",
-        help="Path to directory containing YAML variable files (default: group_vars/all)",
+        "--deployment",
+        default="",
+        help="A deployment's inventory directory (inventories/<name>), whose settings "
+        "are checked over the defaults, and whose secrets.yml must be encrypted",
     )
     parser.add_argument(
         "--project-root",
         default=".",
-        help="Path to project root for vault check (default: current directory)",
+        help="Path to the playbook's root, where the roles are (default: current directory)",
     )
     parser.add_argument(
         "--json",
@@ -512,15 +517,16 @@ def main():
 
     if not args.json:
         print(f"{BOLD}Configuration conflict check{RESET}")
-        print(f"Vars directory: {os.path.abspath(args.vars_dir)}")
+        print(f"Deployment: {os.path.abspath(args.deployment) if args.deployment else '(defaults only)'}")
 
-    vars_dict, loaded = load_vars(args.vars_dir)
+    vars_dict, loaded = load_vars(args.project_root, args.deployment)
 
     if not args.json and loaded:
         print(f"Loaded {len(loaded)} file(s): {', '.join(os.path.basename(p) for p in loaded)}")
 
     findings = run_checks(vars_dict, RULES)
-    check_vault(args.project_root, findings)
+    if args.deployment:
+        check_vault(args.deployment, findings)
     print_findings(findings, args.json)
 
     has_errors = any(f["severity"] in ("CRITICAL", "ERROR") for f in findings)

@@ -1,7 +1,8 @@
 ---
 # =============================================================================
 # Internal constants for the bunkerweb role (not user configuration — the
-# user-facing settings are bunkerweb_* in group_vars/all/).
+# settings, bunkerweb_*, have their defaults in the roles (roles/common)
+# and are changed in a deployment's settings.yml).
 # =============================================================================
 
 # --- Container images (Docker and Podman hosts) ----------------------------------

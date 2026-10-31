@@ -61,7 +61,7 @@
     that: base_vendor_policy_effective in ['auto', 'pinned']
     fail_msg: >-
       {{ base_vendor_policy_name }} must be "auto" or "pinned" (got
-      "{{ base_vendor_policy_effective }}"). See group_vars/all/advanced.yml .
+      "{{ base_vendor_policy_effective }}"). See settings.yml .
     quiet: true
 
 - name: Determine the pinned vendor package versions for {{ base_vendor_list_name }}
@@ -90,7 +90,7 @@
     that: base_vendor_missing | length == 0
     fail_msg: |
       {{ base_vendor_policy_name }} is "pinned", but {{ base_vendor_versions_name }}
-      (group_vars/all/advanced.yml) has no version for: {{ base_vendor_missing | join(', ') }}
+      (settings.yml) has no version for: {{ base_vendor_missing | join(', ') }}
 
       Pinned mode installs an exact version of every vendor package, so each
       one needs an entry, e.g.  {{ base_vendor_missing | first | default('<package>') }}: "1.2.3"  (always quoted).
@@ -365,11 +365,11 @@
       # Managed by Ansible ({{ base_vendor_list_name }} role, via roles/base/tasks/vendor_package.yml).
       {% if base_vendor_always_pinned | default({}) | length > 0 %}
       # ALWAYS PINNED: never upgraded automatically; the weekly check reports
-      # newer versions. See wazuh_agent_version in group_vars/all/advanced.yml .
+      # newer versions. See wazuh_agent_version in settings.yml .
       {% elif base_vendor_list_subdir == 'pinned-always/' %}
       # PINNED by {{ base_vendor_policy_name }} (not the global policy): never
       # upgraded automatically; the weekly check reports newer versions.
-      # Bump {{ base_vendor_versions_name }} in group_vars/all/advanced.yml .
+      # Bump {{ base_vendor_versions_name }} in settings.yml .
       {% elif base_vendor_list_subdir == 'auto/' %}
       # Upgraded daily because {{ base_vendor_policy_name }} is "auto" —
       # independent of vendor_packages_update_policy.

@@ -3,9 +3,9 @@
 # molecule/first_site/converge.yml — the real playbook, from the prompts'
 # answers
 #
-# Runs playbook.yml in the copy prepare.yml answered the prompts in, with the
-# z_saved.yml and the encrypted vault those answers wrote, and the vault
-# password chosen there. Its pre_tasks run as on every run (no prompt is
+# Runs playbook.yml on the deployment prepare.yml made (its hosts.yml is
+# Molecule's inventory), with the prompted.yml and the encrypted secrets.yml
+# the answers wrote there, and the vault password chosen there. Its pre_tasks run as on every run (no prompt is
 # left to ask); the roles are those a site needs (molecule.yml), and the
 # mail relay, which uses the SMTP login from the vault the prompts made. The base
 # role's alert helper is installed first, as the full playbook would.
@@ -14,10 +14,9 @@
 - name: Converge — the alert helper (base role)
   hosts: all
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
+  # Every setting's default (roles/common: no tasks).
+  roles:
+    - common
   tasks:
     - name: Install the alert helper (base role)
       ansible.builtin.include_role:
@@ -32,7 +31,7 @@
   hosts: localhost
   gather_facts: false
   vars:
-    _copy: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/repo"
+    _repo: "{{ playbook_dir }}/../.."
   tasks:
     - name: Run playbook.yml (users, firewall, projects, mail_relay)
       ansible.builtin.command:
@@ -40,12 +39,12 @@
           - ansible-playbook
           - playbook.yml
           - -i
-          - "{{ lookup('env', 'MOLECULE_INVENTORY_FILE') }}"
+          - "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/deployment"
           - --tags
           - users,firewall,projects,mail_relay
           - -e
           - "@{{ playbook_dir }}/tests/overrides.yml"
-        chdir: "{{ _copy }}"
+        chdir: "{{ _repo }}"
       environment:
         ANSIBLE_VAULT_PASSWORD_FILE: "{{ playbook_dir }}/vault-pass"
         ANSIBLE_FORCE_COLOR: "0"

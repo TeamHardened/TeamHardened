@@ -96,7 +96,7 @@
                compare the MD5 with rfxn's published one:
                  curl -s {{ maldet_tarball_url }}.md5 ; md5sum maldetect-current.tar.gz
             4. sha256sum maldetect-current.tar.gz  → set maldet_tarball_sha256
-               in group_vars/all/advanced.yml and re-run the playbook.
+               in settings.yml and re-run the playbook.
           Or set maldet_enabled: false (ClamAV keeps scanning).
 
           Original error: {{ ansible_failed_result.msg | default('n/a') }}

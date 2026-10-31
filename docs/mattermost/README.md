@@ -18,7 +18,7 @@ Security tool (fail2ban, AIDE, …)
 
 ### On this host (via Ansible)
 
-In `features.yml`:
+In the deployment's `settings.yml`:
 
 ```yaml
 webhook_enabled: true
@@ -30,7 +30,7 @@ webhook_targets:
     alert_level: all          # or warning / critical — see roles/webhook/README.md
 ```
 
-`vault_webhook_url_mattermost` is set in `vault/secrets.yml` — you generate
+`vault_webhook_url_mattermost` is set in `secrets.yml` — you generate
 the URL during Mattermost setup (step 5 below) and add it then.
 
 ---
@@ -40,7 +40,7 @@ the URL during Mattermost setup (step 5 below) and add it then.
 **1. Copy this directory into a git repo your server can clone.**
 
 The playbook manages Compose projects as git repos (see `projects`
-in `features.yml`). Create a private git repo, copy these files into it, and
+in the deployment's `settings.yml`). Create a private git repo, copy these files into it, and
 set the `repo:` URL in `projects`.
 
 **2. Create the environment file:**
@@ -63,7 +63,7 @@ use `http://100.x.x.x:8065` (the host's Tailscale IP).
 **3. Start the stack** by running the playbook: it clones the repository and runs the project as a systemd service (`project-mattermost`, on Docker and Podman alike), with auto-update and rollback:
 
 ```bash
-ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
+ansible-playbook playbook.yml -i inventories/production --ask-vault-pass
 ```
 
 The `.env` file is not in git: put it in the project directory on the server (`/srv/projects/mattermost/.env`) before this run.
@@ -85,10 +85,10 @@ Go to Main Menu → Integrations → Incoming Webhooks → Add Incoming Webhook.
 - **Channel:** #security-alerts
 - **Lock to this channel:** checked
 
-Copy the webhook URL. Add it to `vault/secrets.yml` on the Ansible controller:
+Copy the webhook URL. Add it to `secrets.yml` on the Ansible controller:
 
 ```bash
-ansible-vault edit vault/secrets.yml
+ansible-vault edit inventories/production/group_vars/all/secrets.yml
 ```
 
 ```yaml
@@ -110,7 +110,7 @@ ansible-playbook playbook.yml --tags webhook --ask-vault-pass
 ```bash
 curl -X POST -H 'Content-type: application/json' \
   --data '{"text": "Test alert from Ansible playbook"}' \
-  "$(ansible-vault view vault/secrets.yml | grep vault_webhook_url_mattermost | awk '{print $2}')"
+  "$(ansible-vault view inventories/production/group_vars/all/secrets.yml | grep vault_webhook_url_mattermost | awk '{print $2}')"
 ```
 
 ---
@@ -133,5 +133,5 @@ docs/mattermost/
   Never commit `.env`.
 - Mattermost logs are sent to stdout (`MM_LOGSETTINGS_ENABLEFILE: false`) and
   captured by Docker, which rotates them at `docker_log_max_size` ×
-  `docker_log_max_file` (`advanced.yml`).
+  `docker_log_max_file` (the deployment's `settings.yml`).
 - Both containers run with `no-new-privileges:true`.

@@ -38,7 +38,7 @@ The following are intentionally left out of the Packer build and applied during 
 - **Packer** ≥ 1.11: https://developer.hashicorp.com/packer/install
 - **Ansible**: `pip install ansible`
 - **Ansible collections**: `ansible-galaxy collection install -r requirements.yml`
-- **group_vars/all/quickstart.yml** configured: specifically `admin_users` (with real SSH public keys) and `admin_group`
+- **A deployment** (`inventories/production`, or `-var deployment=inventories/<name>`) whose `settings.yml` or `prompted.yml` holds `admin_users` (with real SSH public keys) and, if not the default, `admin_group`
 
 Platform-specific prerequisites:
 - **Linode**: Linode API token (scopes: Linodes:read_write, Images:read_write)
@@ -59,7 +59,7 @@ Platform-specific prerequisites:
 cp packer/vars/linode.pkrvars.hcl.example packer/vars/linode.pkrvars.hcl
 # Edit packer/vars/linode.pkrvars.hcl: set linode_token, region, image
 
-# 2. Ensure admin_users is configured in group_vars/all/quickstart.yml
+# 2. Ensure admin_users is in the deployment's settings.yml (or prompted.yml)
 
 # 3. Initialise Packer (downloads the Linode plugin)
 packer init packer/builds/linode.pkr.hcl
@@ -152,10 +152,11 @@ The golden image gives you a hardened baseline. Finish provisioning each node:
 
 1. **Launch a server** from the image/snapshot/template using your cloud provider's UI or API
 2. **Note the new server's IP address**
-3. **Update `inventory/hosts.ini`** with the new IP. Use port 22 until the full provisioning run completes:
-   ```ini
-   [servers]
-   192.168.1.10 ansible_port=22
+3. **Add the server to the deployment's `hosts.yml`**, on port 22 (the image's):
+   ```yaml
+   all:
+     hosts:
+       node1: {ansible_host: 192.168.1.10, ansible_port: 22}
    ```
 4. **Each admin enrolls first**, at their first login: the node opens an enrollment window a minute after it first boots (`ssh_totp_enroll_window_days`), and the server runs the TOTP setup itself, then asks superusers for their sudo password (see [TOTP enrollment](../roles/ssh/README.md#totp-enrollment)):
    ```bash
@@ -164,7 +165,7 @@ The golden image gives you a hardened baseline. Finish provisioning each node:
    Then **run the full playbook** as your admin account (this installs the container runtime, IDS, etc.):
    ```bash
    scripts/ansible-connect.py -l <node>
-   ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
+   ansible-playbook playbook.yml -i inventories/production --ask-vault-pass
    ```
 5. **Later runs** go through your own TOTP login on each node: see [Running the playbook after enrollment](../roles/ssh/README.md#running-the-playbook-after-enrollment).
 
@@ -172,15 +173,12 @@ The golden image gives you a hardened baseline. Finish provisioning each node:
 
 ## The SSH port note
 
-The golden image is built with `ssh_port=22` (standard port). Here is what happens step by step:
+The golden image is built with SSH on port 22, and a node launched from it listens there. The SSH port every role uses is the inventory's `ansible_port`, so the full provisioning run keeps 22. To move a node to another port afterwards:
 
-1. **Golden image**: SSH runs on port 22 (the build default)
-2. **After launch**: your new node is reachable on port 22
-3. **Full provisioning run**: the ssh role re-applies `ssh_port` from `group_vars/all/quickstart.yml`
-4. **After provisioning**: if you changed `ssh_port` from 22, SSH is now on the new port
-5. **Update inventory**: change `ansible_port` in `inventory/hosts.ini` to the new port for future runs
+1. `ansible-playbook change-ssh-port.yml -i inventories/production -l node1 -e new_ssh_port=2222 --ask-vault-pass`
+2. Set `ansible_port: 2222` for the node in `hosts.yml`.
 
-If `ssh_port: 22` in `group_vars/all/quickstart.yml`, nothing changes and you never need to update the port. Changing the port from the default is optional — it reduces SSH scan noise but does not stop a targeted attacker.
+Leaving 22 needs nothing. Changing the port from the default is optional — it reduces SSH scan noise but does not stop a targeted attacker.
 
 ---
 
@@ -204,12 +202,12 @@ The golden image never contains the `packer-build` user. It is a build artifact 
 
 ## Why no vault password is needed
 
-`packer/bootstrap.yml` has no `vars_files:` block — it does not load `vault/secrets.yml`. The bootstrap roles (`base`, `users`, `ssh`, `firewall`) do not use any vault variables:
+Packer runs `packer/bootstrap.yml` against an inventory of its own, so the deployment's encrypted `secrets.yml` is never read. It passes the deployment's `prompted.yml` and `settings.yml` (`var.deployment`, default `inventories/production`); every other setting comes from its default in the roles. The bootstrap roles (`base`, `users`, `ssh`, `firewall`) do not use any vault variables:
 
-- `base`: reads sysctl settings and package lists from `group_vars/all/*.yml`
-- `users`: reads `admin_users` and `admin_group` from `group_vars/all/quickstart.yml`
-- `ssh`: reads `ssh_port` and `admin_group` from `group_vars/all/quickstart.yml`
-- `firewall`: reads `ufw_allowed_ports` and `ssh_port` from `group_vars/all/quickstart.yml`
+- `base`: sysctl settings and package lists
+- `users`: `admin_users` and `admin_group`
+- `ssh`: `admin_group` (the port is always 22 in the build)
+- `firewall`: `ufw_allowed_ports`
 
 Secrets (SMTP credentials, API tokens, etc.) are only needed by feature roles (mail_relay, tailscale, cloudflared, bunkerweb) which run during the full provisioning run, not during the image build.
 
@@ -263,9 +261,9 @@ Old nodes keep running. New nodes are launched from the updated image. This is t
 
 **Symptom**: Packer fails mid-build with `Connection refused` or `Permission denied` after the ssh role runs.
 
-**Cause**: `bootstrap-user.sh` failed to add `packer-build` to the admin group before the ssh role deployed its `AllowGroups` directive. This can happen if `ADMIN_GROUP` does not match `admin_group` in `group_vars/all/quickstart.yml`.
+**Cause**: `bootstrap-user.sh` failed to add `packer-build` to the admin group before the ssh role deployed its `AllowGroups` directive. This can happen if `ADMIN_GROUP` does not match `admin_group` in `settings.yml`.
 
-**Fix**: Ensure `admin_group` in `group_vars/all/quickstart.yml` matches the `admin_group` variable in your `.pkrvars.hcl` file (default: `admins`).
+**Fix**: Ensure `admin_group` in `settings.yml` matches the `admin_group` variable in your `.pkrvars.hcl` file (default: `admins`).
 
 ### HTTP server unreachable (ISO builds)
 

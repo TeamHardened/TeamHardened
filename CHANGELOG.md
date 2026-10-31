@@ -4,6 +4,17 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-10-30
+
+- **A deployment is now its own directory** (`inventories/<name>/`), and the repository's `group_vars/all/` is gone:
+  - `hosts.yml` (replacing `inventory/hosts.ini`) lists the hosts. Its `ansible_port` is also the SSH port every role uses: `ssh_port` is no longer set separately. To move SSH, run `change-ssh-port.yml -e new_ssh_port=<port>`, then change `ansible_port`.
+  - `group_vars/all/settings.yml` holds only what the deployment changes.
+  - `group_vars/all/prompted.yml` holds the first run's answers (replacing `group_vars/all/z_saved.yml`). `settings.yml` wins over it.
+  - `group_vars/all/secrets.yml` holds the encrypted secrets (replacing `vault/secrets.yml`), loaded with the inventory.
+  - Every default moved into the roles, for now all in `roles/common/defaults/main/`, and every role depends on `common`. The names are unchanged; the regrouping and renames follow ([docs/design/settings-plan.md](docs/design/settings-plan.md)).
+  - Start with `cp -r inventories/example inventories/production`. `ansible.cfg` makes `inventories/production` the default inventory, and `inventories/*` other than the example are kept out of this repository's git.
+- **`ci/test-vault/` and `ci/vars/` are removed:** no run needs a vault file any more. `check_conflicts.py` checks the defaults, and with `--deployment inventories/<name>` that deployment's settings over them, and that its `secrets.yml` is encrypted.
+
 ## 2026-10-27
 
 - **A first website from the prompts alone.** On a Compose host with no projects, the first run offers a website served through the WAF. It asks for the site's host name, a Git repository with its Compose file, the project's name, upstream port and secrets, and whether it may connect out to HTTPS sites. The answers are saved to `z_saved.yml` as one `projects` entry and `bunkerweb_enabled: true`; pressing Enter at the first question declines, and it is not asked again. The playbook refuses a run where `features.yml` also sets them, since the saved values would silently win. [docs/wordpress](docs/wordpress/README.md) is a ready WordPress project for it.

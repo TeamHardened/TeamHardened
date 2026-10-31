@@ -38,7 +38,7 @@
       wireguard_enabled is false, but Ansible connects to this host through
       WireGuard ({{ ansible_host | default(inventory_hostname) }} is its
       wireguard_ip). Taking wg0 down now would cut this connection mid-run.
-      Point ansible_host in inventory/hosts.ini at the host's public or LAN
+      Point ansible_host in the inventory's hosts.yml at the host's public or LAN
       address (and make sure SSH is reachable there), then re-run.
     quiet: true
   when: wireguard_remove_conf.stat.exists

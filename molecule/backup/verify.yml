@@ -110,10 +110,9 @@
 - name: Verify — backup_enabled false stops and removes the backups
   hosts: all
   become: true
-  vars_files:
-    - ../../group_vars/all/quickstart.yml
-    - ../../group_vars/all/features.yml
-    - ../../group_vars/all/advanced.yml
+  # Every setting's default (roles/common: no tasks).
+  roles:
+    - common
   tasks:
     - name: Run the backup role with backup_enabled false
       ansible.builtin.include_role:

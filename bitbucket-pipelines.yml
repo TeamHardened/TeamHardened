@@ -255,7 +255,7 @@ pipelines:
     # -----------------------------------------------------------------------
     # Configuration conflict check
     #
-    # Loads group_vars/all/*.yml and runs the conflict detection rules in
+    # Loads every default (roles/common, roles/*/defaults) and runs the rules in
     # ci/conflict-check/check_conflicts.py . Exits 1 (fails CI) if any ERROR
     # or CRITICAL findings exist. WARNING and INFO are printed but do not fail
     # the step.
@@ -268,14 +268,14 @@ pipelines:
         condition:
           changesets:
             includePaths:
-              - "group_vars/**"
+              - "inventories/example/**"
               - "roles/**"
               - "playbook.yml"
               - "packer/**"
               - "ci/**"
         script:
           - pip install pyyaml
-          - python3 ci/conflict-check/check_conflicts.py --vars-dir group_vars/all
+          - python3 ci/conflict-check/check_conflicts.py
           # Exit code 1 if any ERROR or CRITICAL findings. The script prints
           # human-readable findings with remediation guidance to stdout.
 

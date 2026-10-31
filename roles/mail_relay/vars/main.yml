@@ -2,7 +2,8 @@
 # =============================================================================
 # Role-internal values for mail_relay. These are vendor/provider facts, not
 # settings: the user-facing choices (alert_smtp_provider, alert_smtp_host/
-# port/tls, mail_relay_* switches) live in group_vars/all/ .
+# port/tls, mail_relay_* switches) have their defaults in roles/common and
+# are changed in a deployment's settings.yml .
 # =============================================================================
 
 # -----------------------------------------------------------------------------

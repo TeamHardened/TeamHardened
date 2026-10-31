@@ -89,7 +89,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A single authentication factor is a single point of failure. SSH private keys can be stolen from developer laptops, exfiltrated from CI systems, or exposed in leaked backups. TOTP (time-based one-time passwords, compatible with Google Authenticator and Authy) adds a second factor that requires physical access to the admin's phone. With `AuthenticationMethods publickey,keyboard-interactive`, an attacker needs both the key file *and* the phone to log in — a realistic protection even against sophisticated adversaries.
 >
-> **Configurable:** `ssh_totp_enabled` — 🚨 turning it off leaves the key as the only factor. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L68 "§doc ssh.authentication"), [the setting](../../group_vars/all/advanced.yml#L876 "§doc ssh.settings").
+> **Configurable:** `ssh_totp_enabled` — 🚨 turning it off leaves the key as the only factor. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L68 "§doc ssh.authentication"), [the setting](../common/defaults/main/advanced.yml#L876 "§doc ssh.settings").
 >
 > [Read more 🡽](https://github.com/google/google-authenticator-libpam)
 
@@ -102,7 +102,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The window opens on the first playbook run that sees the admin without a secret, or on a newer `totp_reset` date in their `admin_users` entry. Only those admins get PAM's `nullok`, and sshd forces `totp-first-login` on them (no shell, command or forwarding). It closes as soon as they enroll, checked every minute; then every login needs key and code. If it runs out, the key alone is refused until a reset. Deleting your own secret opens nothing. The admin is emailed instructions when it opens and a notice when they enroll; the security list is told of every window, enrollment, reset and expiry. `sudo totp-enroll <admin>` is the assisted path, for an expired window or an admin who wants help: the superuser sees the QR code, so the admin must be the one scanning it, and every use is alerted naming who ran it.
 >
-> **Configurable:** `ssh_totp_enroll_window_days`, and `totp_reset` per admin ([quickstart.yml](../../group_vars/all/quickstart.yml#L45 "§doc users.admin-users")). **In the code:** [the windows](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync"), [the forced command](templates/sshd_config.j2#L551 "§doc ssh.enroll-match"), [nullok for the window only](templates/pam_sshd.j2#L59 "§doc ssh.pam-enroll"), [the active admins](tasks/totp.yml#L154 "§doc ssh.enroll-admins"), [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll").
+> **Configurable:** `ssh_totp_enroll_window_days`, and `totp_reset` per admin ([quickstart.yml](../common/defaults/main/quickstart.yml#L46 "§doc users.admin-users")). **In the code:** [the windows](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync"), [the forced command](templates/sshd_config.j2#L551 "§doc ssh.enroll-match"), [nullok for the window only](templates/pam_sshd.j2#L59 "§doc ssh.pam-enroll"), [the active admins](tasks/totp.yml#L154 "§doc ssh.enroll-admins"), [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll").
 
 </details>
 
@@ -113,7 +113,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The internet's background radiation of SSH scanners runs 24/7, trying millions of username/password combinations against any open port 22. With `PasswordAuthentication no`, these attempts fail instantly regardless of what password is tried — there is no password-based login path to attack. This makes fail2ban's job easier (it still catches persistent key-based probers) and eliminates the entire class of credential-guessing attacks.
 >
-> **Configurable:** `ssh_disable_password_authentication` — 🚨 turning it off re-opens password guessing. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L97 "§doc ssh.passwords"), [the setting](../../group_vars/all/advanced.yml#L876 "§doc ssh.settings").
+> **Configurable:** `ssh_disable_password_authentication` — 🚨 turning it off re-opens password guessing. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L97 "§doc ssh.passwords"), [the setting](../common/defaults/main/advanced.yml#L876 "§doc ssh.settings").
 >
 > [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
@@ -126,7 +126,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A direct root SSH login leaves no record of which human performed which action — the audit trail says "root did X" but not "Alice, who had root access, did X." Disabling root login (`PermitRootLogin no`) forces every admin to log in as their named account and use `sudo` to elevate. Every sudo invocation is logged with the original username, creating an attributable audit trail even after escalation.
 >
-> **Configurable:** `ssh_disable_root_login` — 🚨 turning it off allows root logins nobody can attribute. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L143 "§doc ssh.root-login"), [the setting](../../group_vars/all/advanced.yml#L876 "§doc ssh.settings").
+> **Configurable:** `ssh_disable_root_login` — 🚨 turning it off allows root logins nobody can attribute. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L143 "§doc ssh.root-login"), [the setting](../common/defaults/main/advanced.yml#L876 "§doc ssh.settings").
 >
 > [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
@@ -139,7 +139,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > RSA-2048 is considered safe today but requires much larger keys than elliptic-curve alternatives for equivalent security. DSA is limited to 1024 bits by its standard and is vulnerable to catastrophic key recovery if the random nonce is ever reused — a problem that has bitten real implementations. Ed25519 provides ~128-bit security with a 32-byte key and constant-time operations that resist timing attacks. The old key files are removed to prevent clients from accidentally negotiating the weaker algorithms.
 >
-> **Configurable:** `ssh_modern_host_keys_only` — 🚨 turning it off adds an RSA-3072 host key for legacy clients. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L30 "§doc ssh.host-keys"), [the setting](../../group_vars/all/advanced.yml#L876 "§doc ssh.settings").
+> **Configurable:** `ssh_modern_host_keys_only` — 🚨 turning it off adds an RSA-3072 host key for legacy clients. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L30 "§doc ssh.host-keys"), [the setting](../common/defaults/main/advanced.yml#L876 "§doc ssh.settings").
 >
 > [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
@@ -152,7 +152,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > CBC-mode ciphers like AES-128-CBC are vulnerable to padding oracle attacks (BEAST, Lucky13, POODLE) because the server's error response when decryption fails leaks information about the plaintext. AEAD ciphers (ChaCha20-Poly1305, AES-256-GCM) encrypt and authenticate in a single step with no padding to oracle. Similarly, MAC-then-Encrypt MACs (hmac-sha2-256 without -etm) authenticate plaintext, which leaks timing information; Encrypt-then-MAC (-etm variants) authenticate ciphertext, eliminating this leak entirely. Key exchange prefers the post-quantum hybrids described in [Post-quantum cryptography status](#post-quantum-cryptography-status) and drops 2048-bit Diffie-Hellman and the NIST-curve ECDH variants.
 >
-> **Configurable:** `ssh_restrict_algorithms` — 🚨 turning it off falls back to OpenSSH's broader built-in lists. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L326 "§doc ssh.crypto"), [the setting](../../group_vars/all/advanced.yml#L876 "§doc ssh.settings").
+> **Configurable:** `ssh_restrict_algorithms` — 🚨 turning it off falls back to OpenSSH's broader built-in lists. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L326 "§doc ssh.crypto"), [the setting](../common/defaults/main/advanced.yml#L876 "§doc ssh.settings").
 >
 > [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
@@ -165,7 +165,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > SSH agent forwarding lets a remote server ask your local SSH agent to sign authentication requests — useful for pivoting through bastion hosts. But if the server you connect to is compromised, its root user can use the forwarded agent socket to authenticate to any other server your key grants access to, for the duration of your connection. With `AllowAgentForwarding no`, the agent socket is never created on the remote side, eliminating this lateral movement path even on a fully-compromised host.
 >
-> **Configurable:** `ssh_disable_agent_forwarding` — ⚠️ prefer a `Match` block for one user over turning it off. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L238 "§doc ssh.forwarding"), [the setting](../../group_vars/all/advanced.yml#L876 "§doc ssh.settings").
+> **Configurable:** `ssh_disable_agent_forwarding` — ⚠️ prefer a `Match` block for one user over turning it off. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L238 "§doc ssh.forwarding"), [the setting](../common/defaults/main/advanced.yml#L876 "§doc ssh.settings").
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
@@ -187,7 +187,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >     IdentitiesOnly yes
 > ```
 >
-> **Configurable:** `ssh_rate_limiting_enabled` — ⚠️ turning it off falls back to OpenSSH's defaults (6 tries). **In the code:** [sshd_config.j2](templates/sshd_config.j2#L160 "§doc ssh.rate-limit"), [the setting](../../group_vars/all/advanced.yml#L876 "§doc ssh.settings").
+> **Configurable:** `ssh_rate_limiting_enabled` — ⚠️ turning it off falls back to OpenSSH's defaults (6 tries). **In the code:** [sshd_config.j2](templates/sshd_config.j2#L160 "§doc ssh.rate-limit"), [the setting](../common/defaults/main/advanced.yml#L876 "§doc ssh.settings").
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
@@ -200,7 +200,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Linux systems accumulate service accounts (www-data, postgres, nobody) that should never have SSH access. `AllowGroups admin` means that even if an attacker discovers a valid username for one of these accounts (via LDAP enumeration, a web app error, etc.) and somehow gets a key installed, the SSH daemon refuses the connection before authentication begins. Only accounts explicitly added to the `admin` group are reachable.
 >
-> **Configurable:** `ssh_allowgroups_enabled` — ⚠️ turning it off lets any account with a key try. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L216 "§doc ssh.allowgroups"), [the setting](../../group_vars/all/advanced.yml#L876 "§doc ssh.settings").
+> **Configurable:** `ssh_allowgroups_enabled` — ⚠️ turning it off lets any account with a key try. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L216 "§doc ssh.allowgroups"), [the setting](../common/defaults/main/advanced.yml#L876 "§doc ssh.settings").
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
@@ -213,7 +213,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Default SSH logging records that someone logged in but not *which key* they used. If you later discover that a developer's laptop was stolen and their key was used to access your server, you need to know which key it was to correlate the timeline. `LogLevel VERBOSE` adds the key fingerprint to every authentication event. Combined with `authorized_keys` management in this playbook, you can match the fingerprint to a named person.
 >
-> **Configurable:** `ssh_verbose_logging_enabled` — ⚠️ turning it off loses the key fingerprint of each login. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L450 "§doc ssh.logging"), [the setting](../../group_vars/all/advanced.yml#L876 "§doc ssh.settings").
+> **Configurable:** `ssh_verbose_logging_enabled` — ⚠️ turning it off loses the key fingerprint of each login. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L450 "§doc ssh.logging"), [the setting](../common/defaults/main/advanced.yml#L876 "§doc ssh.settings").
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
@@ -226,7 +226,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > In many jurisdictions, prosecuting unauthorized access requires demonstrating that the system was not publicly accessible and that the intruder was warned. A pre-login banner (displayed via `/etc/issue.net` before any credentials are entered) establishes both facts in the server's own log and in any session recording. It is a low-effort legal prerequisite for the cases where you need to involve law enforcement.
 >
-> **Configurable:** `ssh_login_banner_enabled` — ⚠️ turning it off removes the pre-login warning. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L473 "§doc ssh.misc"), [the setting](../../group_vars/all/advanced.yml#L876 "§doc ssh.settings").
+> **Configurable:** `ssh_login_banner_enabled` — ⚠️ turning it off removes the pre-login warning. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L473 "§doc ssh.misc"), [the setting](../common/defaults/main/advanced.yml#L876 "§doc ssh.settings").
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
@@ -311,9 +311,9 @@ The secret is `~/.google_authenticator` in the home directory from the account's
 Once the account Ansible connects as has enrolled, `ansible-playbook` cannot log in by itself: it tells ssh not to answer the code prompt, and the server refuses it (`Permission denied (keyboard-interactive)`). Log in to each host once yourself, and Ansible reuses that connection:
 
 ```bash
-scripts/ansible-connect.py -i inventory/hosts.ini        # asks for each host's code
-ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
-scripts/ansible-connect.py -i inventory/hosts.ini --close
+scripts/ansible-connect.py -i inventories/production        # asks for each host's code
+ansible-playbook playbook.yml -i inventories/production --ask-vault-pass
+scripts/ansible-connect.py -i inventories/production --close
 ```
 
 Ansible connects as your own admin account (your local user name, or `ANSIBLE_REMOTE_USER`), so your TOTP code opens the connection and your sudo password, which every run asks for, makes you root; there is no shared account. The script opens one SSH master connection per host, as Ansible would connect (the same address, port, user, key and options), with its socket where `ansible.cfg`'s `control_path` tells Ansible to look; every task then runs through it without a new login. The socket is yours alone and works only from this workstation; it closes by itself after an hour idle (`--persist`), or with `--close`. `--status` shows which are open, and `-l` limits it to some hosts, as with Ansible. With port knocking on, knock first. The very first run (`-k`) does not need it, because no one has enrolled yet. Turning TOTP off for Ansible instead would make its key a single-factor way in as root.
@@ -326,7 +326,7 @@ This role is tagged `bootstrap` and runs third, after `base` and `users` and bef
 
 Every setting and implementation detail is explained where it is set. Start with the settings, then read the template: each directive carries a comment on the attack it stops.
 
-- **Settings you change:** [the SSH port](../../group_vars/all/quickstart.yml#L29 "§doc ssh.port") (`quickstart.yml`; change it later with [change-ssh-port.yml](../../change-ssh-port.yml)), [the SSH settings and escape hatches](../../group_vars/all/advanced.yml#L876 "§doc ssh.settings") (`advanced.yml`), and the admin accounts and their keys in the [users](../users/README.md) role.
+- **Settings you change:** [the SSH port](../common/defaults/main/quickstart.yml#L29 "§doc ssh.port") (`quickstart.yml`; change it later with [change-ssh-port.yml](../../change-ssh-port.yml)), [the SSH settings and escape hatches](../common/defaults/main/advanced.yml#L876 "§doc ssh.settings") (`advanced.yml`), and the admin accounts and their keys in the [users](../users/README.md) role.
 - **The sshd configuration**, `templates/sshd_config.j2`: [host keys](templates/sshd_config.j2#L30 "§doc ssh.host-keys") · [key + TOTP authentication](templates/sshd_config.j2#L68 "§doc ssh.authentication") · [no password logins](templates/sshd_config.j2#L97 "§doc ssh.passwords") · [no root login](templates/sshd_config.j2#L143 "§doc ssh.root-login") · [rate limits](templates/sshd_config.j2#L160 "§doc ssh.rate-limit") · [AllowGroups](templates/sshd_config.j2#L216 "§doc ssh.allowgroups") · [forwarding and tunnels](templates/sshd_config.j2#L238 "§doc ssh.forwarding") · [cryptography](templates/sshd_config.j2#L326 "§doc ssh.crypto") · [logging](templates/sshd_config.j2#L450 "§doc ssh.logging") · [banner and the rest](templates/sshd_config.j2#L473 "§doc ssh.misc") · [Tailscale SSH](templates/sshd_config.j2#L536 "§doc ssh.tailscale")
 - **The PAM stack**, `templates/pam_sshd.j2`: [the TOTP step](templates/pam_sshd.j2#L17 "§doc ssh.pam-auth") · [account and session, per distribution](templates/pam_sshd.j2#L106 "§doc ssh.pam-session")
 - **The tasks**, `tasks/main.yml`: [cloud-image drop-ins removed](tasks/main.yml#L142 "§doc ssh.cloud-dropins") · [host keys replaced](tasks/main.yml#L176 "§doc ssh.host-key-tasks") · [what the installed sshd supports](tasks/main.yml#L328 "§doc ssh.feature-probe") · [the config deployed and validated](tasks/main.yml#L390 "§doc ssh.deploy-config") · [TOTP enrollment set up](tasks/main.yml#L366 "§doc ssh.totp-helper") · [the active admins](tasks/totp.yml#L154 "§doc ssh.enroll-admins")

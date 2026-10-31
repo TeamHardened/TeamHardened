@@ -23,7 +23,7 @@ The playbook is designed to provision any of the following distributions:
 | Rocky Linux 10 / AlmaLinux 10 | RHEL | SELinux | 2035 |
 | openSUSE Leap 16.0 | SUSE | SELinux | 2027 |
 
-**Release check:** `playbook.yml` pre_tasks ("Verify supported distribution") fail on any release not in this table, with upgrade/rebuild instructions, unless `allow_unsupported_distro: true` (`group_vars/all/advanced.yml`) downgrades it to a warning. When adding or dropping a release, update this table, the README table, that check's `_supported_releases` map, and the Molecule platforms together.
+**Release check:** `playbook.yml` pre_tasks ("Verify supported distribution") fail on any release not in this table, with upgrade/rebuild instructions, unless `allow_unsupported_distro: true` (`settings.yml`) downgrades it to a warning. When adding or dropping a release, update this table, the README table, that check's `_supported_releases` map, and the Molecule platforms together.
 
 **MAC strategy:** Roles detect the target OS family and apply SELinux hardening (RHEL/SUSE) or AppArmor hardening (Debian/Ubuntu) accordingly. No role should hardcode a specific MAC system. Use the `ansible_facts.os_family` and `ansible_facts.distribution` facts to branch where behavior differs between families.
 
@@ -41,23 +41,23 @@ ansible-galaxy collection install -r requirements.yml     # installs into ./coll
 . .venv/bin/activate
 
 # First run (fresh server on port 22), as the provider's account; without
-# vault/secrets.yml the prompts create it (add --ask-vault-pass once it exists)
-ansible-playbook playbook.yml -i inventory/hosts.ini -u root -k
+# secrets.yml the prompts create it (add --ask-vault-pass once it exists)
+ansible-playbook playbook.yml -i inventories/production -u root -k
 
 # Full provisioning run, as your own admin account (after it enrolled TOTP and set
 # a sudo password: open one TOTP-authenticated connection per host first, which
 # Ansible reuses; --close afterwards)
-scripts/ansible-connect.py -i inventory/hosts.ini
-ansible-playbook playbook.yml -i inventory/hosts.ini --ask-vault-pass
+scripts/ansible-connect.py -i inventories/production
+ansible-playbook playbook.yml -i inventories/production --ask-vault-pass
 
 # Change SSH port on an already-provisioned host (then update ansible_port in hosts.ini)
-ansible-playbook change-ssh-port.yml -i inventory/hosts.ini --ask-vault-pass
+ansible-playbook change-ssh-port.yml -i inventories/production -e new_ssh_port=2222 --ask-vault-pass
 
 # Run a single role
-ansible-playbook playbook.yml -i inventory/hosts.ini --tags <role_name> --ask-vault-pass
+ansible-playbook playbook.yml -i inventories/production --tags <role_name> --ask-vault-pass
 
 # Dry run (check mode)
-ansible-playbook playbook.yml -i inventory/hosts.ini --check --diff --ask-vault-pass
+ansible-playbook playbook.yml -i inventories/production --check --diff --ask-vault-pass
 
 # Lint
 ansible-lint playbook.yml
@@ -66,7 +66,7 @@ ansible-lint playbook.yml
 ansible-vault encrypt_string 'secret_value' --name 'var_name'
 
 # Edit the vault secrets file
-ansible-vault edit vault/secrets.yml
+ansible-vault edit inventories/production/group_vars/all/secrets.yml
 ```
 
 ## Architecture
@@ -90,14 +90,21 @@ host/
 ├── ansible.cfg           # inventory path, remote user, SSH key, pipelining
 ├── requirements.yml      # galaxy collections, exact pins (community.general, ansible.posix; community.docker for molecule)
 ├── ci/requirements.txt   # control-node toolchain, exact pins (ansible-core, ansible-lint, molecule)
-├── inventory/
-│   └── hosts.ini         # target hosts; ansible_port must match ssh_port in quickstart.yml
-├── group_vars/
-│   └── all/              # all user-facing configuration: quickstart.yml (required), features.yml (optional features), advanced.yml (safe defaults)
+├── inventories/
+│   ├── example/          # a deployment to copy: hosts.yml, group_vars/all/settings.yml
+│   └── <name>/           # each deployment (gitignored here; its own private repository)
+│       ├── hosts.yml     # hosts, how to reach them (ansible_port is the SSH port), per-host values
+│       └── group_vars/all/
+│           ├── settings.yml   # only what this deployment changes from the defaults
+│           ├── prompted.yml   # the first-run prompts' answers (generated)
+│           └── secrets.yml    # ansible-vault encrypted secrets (never plaintext)
 ├── vault/
-│   └── secrets.yml       # ansible-vault encrypted secrets (never plaintext)
+│   └── secrets.yml.example    # every secret the playbook can use, with placeholders
 └── roles/
+    ├── common/           # no tasks: defaults shared by several roles (defaults/main/<subject>.yml)
     └── <role>/
+        ├── defaults/main.yml  # this role's own settings, with why each default is what it is
+        ├── meta/main.yml # depends on common
         ├── tasks/main.yml
         ├── templates/    # Jinja2 (.j2) config files
         └── handlers/main.yml
@@ -105,7 +112,7 @@ host/
 
 ### Key Design Decisions
 
-**Variable organization:** All configuration lives in `group_vars/all/` — `quickstart.yml` (values every deployment must set), `features.yml` (optional features and their toggles), `advanced.yml` (tuning with safe defaults). Roles read variables from there; they do not define defaults that users are expected to change. Interactive first-run answers are saved to the gitignored `group_vars/all/z_saved.yml`.
+**Variable organization:** Every setting has its default in a role, beside the code that reads it: a role's own settings in its `defaults/main.yml`, settings read by several roles (or the playbook's pre_tasks) in the `common` role (`roles/common/defaults/main/`, one file per subject), which every role depends on (`meta/main.yml`). A deployment is an inventory directory (`inventories/<name>/`) whose `group_vars/all/settings.yml` holds only what it changes; Ansible ranks it above every role default. Interactive first-run answers are saved beside it in `prompted.yml`, which `settings.yml` overrides. The repository itself has no `group_vars/`: Ansible would rank it above the deployment's. See [docs/design/settings-plan.md](docs/design/settings-plan.md).
 
 **Template comments:** Jinja2 templates that generate security-sensitive config files (sshd_config, auditd rules, sysctl.conf , etc.) must include comments explaining each non-obvious setting and what attack it prevents.
 
@@ -115,7 +122,7 @@ host/
 
 **User roles:** `admin_users[]` entries have an optional `role` field: `superuser` (default, full sudo, which needs the password they set at first login) or `project-admin` (scoped sudo for assigned projects only: full control of each assigned project's own engine, `sudo -u ct-<project> podman|docker`, never the root-equivalent docker group). The `project_admins` field on `projects[]` entries assigns project-admins to specific projects. On production hosts, compose files are root-owned read-only to prevent privilege escalation. On dev hosts (`unsafe_dev_server=true` in inventory), project-admins get writable compose files — an intentional security relaxation that is flagged by Ansible warnings and a login banner.
 
-**Secrets:** Only vault-encrypted values go in `vault/secrets.yml`. Reference them as `{{ vault_<name> }}`. A `vault/secrets.yml.example` with placeholder values must be kept in sync.
+**Secrets:** Only vault-encrypted values go in a deployment's `group_vars/all/secrets.yml` (the first run creates it). Reference them as `{{ vault_<name> }}`. A `vault/secrets.yml.example` with placeholder values must be kept in sync.
 
 **Idempotency:** Every task must be idempotent. Prefer Ansible modules over `shell`/`command`; use `shell` only when no module exists, and add `changed_when` conditions.
 

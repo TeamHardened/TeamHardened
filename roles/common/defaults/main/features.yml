@@ -4,7 +4,7 @@
 # Leave a feature false and its entire config block is irrelevant.
 #
 # Fine-grained tuning for every feature lives in advanced.yml .
-# Secrets go in vault/secrets.yml .
+# Secrets go in secrets.yml .
 # =============================================================================
 
 # -----------------------------------------------------------------------------
@@ -324,7 +324,7 @@ host_projects: >-
 #
 # Restic encrypts client-side before data leaves the host. All supported
 # repository types: s3:, sftp:, b2:, rclone:, local path.
-# Repository passphrase goes in vault/secrets.yml — losing it is unrecoverable.
+# Repository passphrase goes in secrets.yml — losing it is unrecoverable.
 # See roles/backup/README.md for restore procedures.
 # Learn: roles/backup/README.md#encrypted-before-it-leaves
 # -----------------------------------------------------------------------------
@@ -333,7 +333,7 @@ backup_enabled: false
 backup_restic_repo: ""
   # Repository URI — choose one format below. Restic encrypts before data
   # leaves the host regardless of backend. Credentials for backends that
-  # require them go in vault/secrets.yml .
+  # require them go in secrets.yml .
   #
   # AWS S3 (proprietary):
   #   "s3:s3.amazonaws.com/my-bucket"
@@ -385,7 +385,7 @@ backup_sources:
 #
 # Get a Tailscale auth key at: https://login.tailscale.com/admin/settings/keys
 # For Headscale: generate a pre-auth key in the Headscale admin UI or CLI.
-# Set vault_tailscale_authkey in vault/secrets.yml .
+# Set vault_tailscale_authkey in secrets.yml .
 # Learn: roles/tailscale/README.md#the-coordination-server
 # -----------------------------------------------------------------------------
 tailscale_enabled: false
@@ -458,7 +458,7 @@ wireguard_admin_peers: []
 # cannot destroy evidence by deleting local logs.
 #
 # CA certificate (and optionally client cert/key for mTLS) go in
-# vault/secrets.yml . See advanced.yml for mTLS and queue options.
+# secrets.yml . See advanced.yml for mTLS and queue options.
 # Learn: roles/logging/README.md#a-copy-the-intruder-cannot-reach
 # -----------------------------------------------------------------------------
 syslog_remote_host: "" # e.g. "syslog.example.com" — leave blank to disable
@@ -480,7 +480,7 @@ alert_email_source: host
 #
 # Security alerts are posted to webhook URLs in addition to email. Both fire
 # simultaneously — enabling webhooks does not replace email.
-# Webhook URLs go in vault/secrets.yml as vault_webhook_url_*.
+# Webhook URLs go in secrets.yml as vault_webhook_url_*.
 #
 # Each entry: name, url, type (slack | discord | mattermost | generic), and
 # optionally alert_level — the lowest syslog severity this target receives:
@@ -542,7 +542,7 @@ sbom_scan_enabled: false
 # 127.0.0.1:<upstream_port>, Kubernetes projects name their Service in
 # kubernetes:. Docker hosts run the WAF on the host's network, Podman hosts
 # rootless as its own account, Kubernetes in the cluster. LE email and UI
-# credentials go in vault/secrets.yml .
+# credentials go in secrets.yml .
 # Learn: roles/bunkerweb/README.md#what-a-waf-does-that-a-firewall-cannot
 # -----------------------------------------------------------------------------
 bunkerweb_enabled: false
@@ -560,7 +560,7 @@ bunkerweb_enabled: false
 # webhook targets. Only that server may scrape the exporters: over
 # WireGuard/Tailscale when one is enabled, otherwise with TLS + a password
 # (vault_monitoring_scrape_password). Grafana's admin password is
-# vault_monitoring_grafana_admin_password (vault/secrets.yml).
+# vault_monitoring_grafana_admin_password (secrets.yml).
 # false removes the exporter from every host and stops the monitoring stack
 # (its data volumes are kept). Tuning (ports, retention, thresholds, excluded
 # units, S.M.A.R.T.) is in advanced.yml .
@@ -590,7 +590,7 @@ monitoring_enabled: false
 #
 # Rocky/AlmaLinux 10 serve RDP with gnome-remote-desktop through the GDM login
 # screen, and need vault_gui_rdp_username / vault_gui_rdp_password in
-# vault/secrets.yml for it. See roles/gui/README.md .
+# secrets.yml for it. See roles/gui/README.md .
 # Learn: roles/gui/README.md#should-a-server-have-a-desktop
 # -----------------------------------------------------------------------------
 gui_enabled: false
@@ -676,7 +676,7 @@ suricata_home_net: ""
 crowdsec_enabled: false
 
 # Enroll with CrowdSec Console for community blocklist + web dashboard.
-# Requires vault_crowdsec_enroll_key in vault/secrets.yml .
+# Requires vault_crowdsec_enroll_key in secrets.yml .
 # Register free at: https://app.crowdsec.net/
 # Proprietary SaaS — see NON_FOSS.md . Default: false (local-only, FOSS).
 crowdsec_enroll: false
@@ -728,7 +728,7 @@ falco_enabled: false
 # Prerequisites:
 #   - A running Wazuh manager (see docs/wazuh-server/)
 #   - wazuh_manager_host set below
-#   - vault_wazuh_agent_enrollment_password in vault/secrets.yml
+#   - vault_wazuh_agent_enrollment_password in secrets.yml
 #
 # Supported: Debian 13, Ubuntu 26.04 LTS, Rocky/AlmaLinux 10.
 # Not supported: openSUSE (no official package repository).
@@ -778,7 +778,7 @@ wazuh_manager_ca_cert: ""
 # BunkerWeb is configured automatically.
 #
 # Create a tunnel at: https://one.dash.cloudflare.com/ → Networks → Tunnels
-# Set vault_cloudflared_tunnel_token in vault/secrets.yml .
+# Set vault_cloudflared_tunnel_token in secrets.yml .
 # See roles/cloudflared/README.md for full setup instructions.
 # Learn: roles/cloudflared/README.md#a-door-opened-from-the-inside
 # -----------------------------------------------------------------------------

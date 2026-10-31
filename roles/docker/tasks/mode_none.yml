@@ -11,7 +11,7 @@
 #   - Development environments where automated orchestration is not desired
 #
 # To switch to a different mode later, update container_mode in
-# group_vars/all/quickstart.yml (or host_vars/<hostname>.yml) and re-run:
+# settings.yml (or host_vars/<hostname>.yml) and re-run:
 #   ansible-playbook playbook.yml --tags docker
 # =============================================================================
 

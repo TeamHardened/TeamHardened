@@ -1,8 +1,8 @@
 ---
 # =============================================================================
 # Internal constants for the monitoring_server role. Nothing here is meant to
-# be changed by operators — the user-facing settings are in group_vars/all/
-# (monitoring_* in features.yml and advanced.yml).
+# be changed by operators — the settings (monitoring_*) have their defaults
+# in roles/common and are changed in a deployment's settings.yml.
 # =============================================================================
 
 # --- Container images ----------------------------------------------------------

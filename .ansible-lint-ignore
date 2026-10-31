@@ -1,0 +1,7 @@
+# Rule exceptions for single files (ansible-lint reads this file by itself).
+# The common role holds every setting's default under the setting's own
+# name (server_hostname, backup_schedule, …), shared by all roles: prefixing
+# them with "settings_" would make every name longer and none clearer.
+roles/common/defaults/main/quickstart.yml var-naming[no-role-prefix]
+roles/common/defaults/main/features.yml var-naming[no-role-prefix]
+roles/common/defaults/main/advanced.yml var-naming[no-role-prefix]

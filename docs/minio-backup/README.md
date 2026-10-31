@@ -28,7 +28,7 @@ MinIO stores only ciphertext — the backup server never has access to plaintext
 
 ### On the backed-up host (via Ansible)
 
-Set in `features.yml`:
+Set in the deployment's `settings.yml`:
 
 ```yaml
 backup_enabled: true
@@ -38,7 +38,7 @@ backup_restic_repo: "s3:http://100.x.x.x:9000/restic-bucket"
 Use the backup server's Tailscale IP (`100.x.x.x`) so traffic is
 WireGuard-encrypted in transit. For LAN-only access, the LAN IP works too.
 
-Set in `vault/secrets.yml`:
+Set in `secrets.yml`:
 
 ```yaml
 vault_backup_aws_access_key_id: "restic-access-key-id"      # created in step 5
@@ -88,7 +88,7 @@ In the console:
   click **Create**. Copy both the Access Key and Secret Key — they are shown
   only once.
 
-Add the keys to `vault/secrets.yml` on the Ansible controller:
+Add the keys to `secrets.yml` on the Ansible controller:
 
 ```yaml
 vault_backup_aws_access_key_id: "ACCESS_KEY_SHOWN_ABOVE"
@@ -103,7 +103,7 @@ restic -r s3:http://100.x.x.x:9000/restic-bucket init
 ```
 
 Restic prompts for a repository password — store it in a password manager.
-Add it to `vault/secrets.yml` as `vault_backup_restic_password`.
+Add it to `secrets.yml` as `vault_backup_restic_password`.
 
 **7. Deploy the backup configuration:**
 
@@ -126,7 +126,7 @@ docs/minio-backup/
 ## Storage sizing
 
 Restic stores deduplicated, encrypted chunks. With default compression
-(`backup_compression: auto` in `advanced.yml`) expect roughly:
+(the default, `backup_compression: auto`) expect roughly:
 
 | Backup source      | Compressed ratio | Notes                          |
 |--------------------|-----------------|--------------------------------|
@@ -135,7 +135,7 @@ Restic stores deduplicated, encrypted chunks. With default compression
 | `/var/log`         | 5–10×           | Logs compress extremely well   |
 | Docker volumes     | Varies          | Depends on content type        |
 
-With 7 daily + 8 weekly snapshots (defaults in `advanced.yml`) and a 10 GB
+With 7 daily + 8 weekly snapshots (the defaults) and a 10 GB
 source, expect 15–30 GB of Restic repository storage.
 
 ---
