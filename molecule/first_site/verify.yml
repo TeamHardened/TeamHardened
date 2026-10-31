@@ -26,8 +26,24 @@
           - _saved.projects[0].waf.upstream_port == 20001
           - _saved.projects[0].egress_ports[0].port == 443
           - _saved.admin_users[0].name == 'opsadmin'
-          - _saved.server_hostname == 'site.molecule.test'
+          # The host name is the host's own, in hosts.yml (below), not a
+          # setting of every host.
+          - "'server_hostname' not in _saved"
         fail_msg: "{{ _saved | to_nice_yaml }}"
+
+    - name: Read the hosts.yml the first play wrote
+      ansible.builtin.set_fact:
+        _hosts: "{{ lookup('ansible.builtin.file', _deployment ~ '/hosts.yml') | from_yaml }}"
+
+    - name: Check the server it lists
+      ansible.builtin.assert:
+        that:
+          - _hosts.all.hosts | list == ['site']
+          - _hosts.all.hosts.site.ansible_host == 'site-debian13'
+          - _hosts.all.hosts.site.ansible_port == 22
+          - _hosts.all.hosts.site.server_hostname == 'site.molecule.test'
+          - lookup('ansible.builtin.file', _deployment ~ '/group_vars/all/settings.yml') is search('only what it changes')
+        fail_msg: "{{ _hosts | to_nice_yaml }}"
 
     - name: Read the vault file as written
       ansible.builtin.slurp:

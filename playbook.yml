@@ -4,12 +4,12 @@
 #
 # A deployment is one inventory directory (inventories/example/ shows one):
 # its hosts.yml, and group_vars/all/settings.yml with only what it changes
-# from the defaults (roles/common/defaults/main/). Start one with
-#   cp -r inventories/example inventories/production
+# from the defaults (roles/common/defaults/main/).
 #
 # FIRST RUN (fresh server on port 22 — use -k for password auth; no
 # --ask-vault-pass while its group_vars/all/secrets.yml does not exist: the
-# prompts create it):
+# prompts create it). With no deployment at -i yet, the first play below
+# asks for the server and creates it (hosts.yml, settings.yml):
 #   ansible-playbook playbook.yml -i inventories/production -u root -k
 #
 # SUBSEQUENT RUNS:
@@ -32,6 +32,42 @@
 #   ansible-vault edit inventories/production/group_vars/all/secrets.yml
 # (every secret there is: vault/secrets.yml.example).
 # =============================================================================
+
+# §doc playbook.new-deployment — A first run with no deployment yet
+# A junior admin's first run needs no files prepared in advance: when the
+# inventory given with -i (else ansible.cfg's inventories/production) does
+# not exist, this play asks for the one server, checks its SSH host key with
+# you, writes the deployment's hosts.yml and an empty settings.yml, and
+# reloads the inventory, so the next play provisions that server in the
+# same run. The first run's other prompts (the admin account, mail, the
+# vault) follow there, as on any deployment without answers yet.
+#
+# Settings files created now are read from the next run on: Ansible looks
+# for an inventory's group_vars when it starts. Nothing is lost, since this
+# run's answers are already in memory.
+- name: Create the deployment on a first run
+  hosts: localhost
+  gather_facts: false
+  become: false
+  tags: [always]
+  vars:
+    _deployment: "{{ ansible_inventory_sources | first }}"
+    _known_hosts: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh/known_hosts"
+  tasks:
+    - name: Check whether the deployment exists
+      ansible.builtin.stat:
+        path: "{{ _deployment }}"
+      register: _deployment_stat
+
+    # Only for one inventory source that does not exist and an inventory with
+    # no hosts: an existing deployment, a host list given with -i, or several
+    # sources are never touched.
+    - name: Create a new deployment
+      ansible.builtin.include_tasks: tasks/new-deployment.yml
+      when:
+        - ansible_inventory_sources | length == 1
+        - not _deployment_stat.stat.exists
+        - groups['all'] | length == 0
 
 - name: Provision Linux host server with Docker
   hosts: all
@@ -167,8 +203,9 @@
           changed_when: "'Repository' in zypper_refresh.stdout"
           when: ansible_facts.os_family == 'Suse'
 
-        # Detect whether the deployment has been set up. If all required placeholder
-        # values are still present, the operator has not yet customised its settings —
+        # Detect whether the deployment has been set up. If it was created by
+        # this run, or all required placeholder values are still present, the
+        # operator has not yet customised its settings —
         # show every prompt, including "confirm default" prompts for timezone, SMTP
         # provider, and container mode. If even one required placeholder has been
         # replaced with a real value, the operator has reviewed the settings and made
@@ -176,7 +213,9 @@
         # variables that are still explicitly unset or at a placeholder value.
         - name: Detect whether the deployment's settings are untouched
           ansible.builtin.set_fact:
-            _quickstart_untouched: "{{ server_hostname == 'server.example.com' }}"
+            _settings_untouched: >-
+              {{ server_hostname == 'server.example.com'
+                 or (hostvars['localhost']._deployment_created | default(false)) }}
 
         # server_hostname is used in the login banner, SMTP envelope, and TLS cert
         # SANs. Leaving it at the example value produces a server that announces
@@ -264,13 +303,13 @@
 
               Timezone [UTC]
           register: _timezone_input
-          when: server_timezone == "UTC" and _quickstart_untouched
+          when: server_timezone == "UTC" and _settings_untouched
 
         - name: Set server_timezone from prompt input
           ansible.builtin.set_fact:
             server_timezone: "{{ _timezone_input.user_input | trim }}"
           when:
-            - _quickstart_untouched
+            - _settings_untouched
             - server_timezone == "UTC"
             - _timezone_input.user_input | trim | length > 0
           # Only overwrite when the operator typed something — an empty response
@@ -284,7 +323,7 @@
               Use the Region/City format (e.g. "America/New_York") or "UTC".
               Full list: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones
           when:
-            - _quickstart_untouched
+            - _settings_untouched
             - _timezone_input is defined
             - _timezone_input.user_input | trim | length > 0
         # Only validate when the operator entered a non-empty value. UTC itself
@@ -380,13 +419,13 @@
 
               Enter provider [custom]
           register: _smtp_provider_input
-          when: mail_relay_provider == "custom" and _quickstart_untouched
+          when: mail_relay_provider == "custom" and _settings_untouched
 
         - name: Set mail_relay_provider from prompt input
           ansible.builtin.set_fact:
             mail_relay_provider: "{{ _smtp_provider_input.user_input | trim }}"
           when:
-            - _quickstart_untouched
+            - _settings_untouched
             - mail_relay_provider == "custom"
             - _smtp_provider_input.user_input | trim | length > 0
           # Empty response keeps the default "custom" — no update needed.
@@ -398,7 +437,7 @@
               "{{ mail_relay_provider }}" is not a valid provider.
               Must be one of: gmail, outlook, fastmail, protonmail, custom.
           when:
-            - _quickstart_untouched
+            - _settings_untouched
             - _smtp_provider_input is defined
 
         # Gate all three custom-provider prompts on a single flag evaluated once so
@@ -880,13 +919,13 @@
 
               Enter mode [compose]
           register: container_mode_input
-          when: container_mode == "compose" and _quickstart_untouched
+          when: container_mode == "compose" and _settings_untouched
 
         - name: Set container_mode from prompt input
           ansible.builtin.set_fact:
             container_mode: "{{ container_mode_input.user_input | trim }}"
           when:
-            - _quickstart_untouched
+            - _settings_untouched
             - container_mode == "compose"
             - container_mode_input.user_input | trim | length > 0
 
@@ -1751,5 +1790,28 @@
           - "Provisioning complete."
           - "Container mode: {{ container_mode }}"
           - "SSH port: {{ ssh_port }} (the inventory's ansible_port)"
-          - "Each admin must run: google-authenticator (on first login)"
+          - "Each admin's first SSH login sets up TOTP (it prints the steps)."
           - "============================================================"
+
+    # After a run that created the deployment (the first play), what to do
+    # next, with this deployment's own names: the admin's first login, then
+    # how every later run starts.
+    - name: Show the next steps for the new deployment
+      ansible.builtin.debug:
+        msg:
+          - "The deployment is in {{ _dir }}/ (hosts.yml, group_vars/all/)."
+          - "Keep it in a private git repository of its own, and the vault password in your password manager."
+          - "1. Log in once as {{ _admin }} to set up TOTP and your sudo password:"
+          - "     ssh -t -p {{ ansible_port | default(22) }} {{ _admin }}@{{ ansible_host | default(inventory_hostname) }}"
+          - "2. Every later run, as {{ _admin }}:"
+          - "     scripts/ansible-connect.py -i {{ _dir }}"
+          - "     ansible-playbook playbook.yml -i {{ _dir }} --ask-vault-pass"
+          - "     scripts/ansible-connect.py -i {{ _dir }} --close"
+          - "3. To change a default, add it to {{ _dir }}/group_vars/all/settings.yml ;"
+          - "   to add a server, copy its entry in {{ _dir }}/hosts.yml ."
+      vars:
+        _dir: "{{ inventory_dir | relpath(playbook_dir) }}"
+        _admin: "{{ admin_users | map(attribute='name') | first | default('<your admin name>') }}"
+      when: hostvars['localhost']._deployment_created | default(false)
+      run_once: true
+      tags: [always]

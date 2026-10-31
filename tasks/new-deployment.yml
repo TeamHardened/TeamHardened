@@ -1,0 +1,200 @@
+---
+# =============================================================================
+# The first play of playbook.yml, on a first run with no deployment yet
+# (playbook.yml, "Create the deployment on a first run"): asks for the one
+# server, checks its SSH host key with you, writes the deployment's
+# hosts.yml and settings.yml, and reloads the inventory. Runs on the control
+# machine; _deployment is the directory to create.
+# =============================================================================
+
+# A mistyped -i must not quietly start a second deployment: ask first.
+- name: Confirm creating a new deployment
+  ansible.builtin.pause:
+    prompt: |2
+
+      There is no deployment at {{ _deployment }} yet.
+
+      A deployment is one directory: hosts.yml lists your servers and how
+      to reach them, group_vars/all/settings.yml what you change from the
+      defaults. This run creates it for one server, then provisions it.
+      (Meant another deployment? Answer no and give its directory with -i.)
+
+      Create a new deployment there? [yes]
+  register: _create_answer
+
+- name: Stop unless the new deployment was confirmed
+  ansible.builtin.assert:
+    that: (_create_answer.user_input | trim | lower) in ['', 'y', 'yes']
+    fail_msg: >-
+      Nothing created. Run the playbook again with -i <the deployment's
+      directory>, or answer yes to create {{ _deployment }} .
+    quiet: true
+
+# The same question the main play asks while server_hostname is the
+# example placeholder; here it also names the host in hosts.yml.
+- name: Prompt for the server's host name
+  ansible.builtin.pause:
+    prompt: |2
+
+      The server's full host name (its FQDN, e.g. "web01.example.com"). It
+      appears in the login banner, alert emails and certificates.
+
+      Enter the server FQDN
+  register: _fqdn_answer
+
+- name: Prompt for the address Ansible connects to
+  ansible.builtin.pause:
+    prompt: |2
+
+      The address Ansible connects to: the IP address your provider gave you,
+      or a DNS name that already resolves to it.
+
+      Address [{{ _fqdn_answer.user_input | trim }}]
+  register: _address_answer
+
+- name: Prompt for the SSH port
+  ansible.builtin.pause:
+    prompt: |2
+
+      The SSH port the server listens on now: 22 on a fresh server. Moving it
+      later is one command (change-ssh-port.yml).
+
+      SSH port [22]
+  register: _port_answer
+
+- name: Record the answers
+  ansible.builtin.set_fact:
+    _new_fqdn: "{{ _fqdn_answer.user_input | trim | lower }}"
+    _new_address: "{{ (_address_answer.user_input | trim) or (_fqdn_answer.user_input | trim | lower) }}"
+    _new_port: "{{ (_port_answer.user_input | trim) or '22' }}"
+    # The host's name in the inventory: the host name's first label.
+    _new_name: "{{ (_fqdn_answer.user_input | trim | lower).split('.') | first | regex_replace('[^a-z0-9_-]', '-') }}"
+
+- name: Check the answers
+  ansible.builtin.assert:
+    that:
+      - _new_fqdn is match('^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$')
+      - _new_address is match('^[A-Za-z0-9.:-]+$')
+      - _new_port is match('^[0-9]+$')
+      - (_new_port | int) >= 1 and (_new_port | int) <= 65535
+    fail_msg: >-
+      "{{ _new_fqdn }}" must be a full host name with a dot (web01.example.com),
+      "{{ _new_address }}" an IP address or DNS name, and "{{ _new_port }}" a
+      port from 1 to 65535. Nothing was created; run the playbook again.
+    quiet: true
+
+# §doc playbook.host-key — The server's SSH host key, checked once
+# host_key_checking (ansible.cfg) makes SSH refuse a server whose key
+# it has not seen, and with -k Ansible cannot ask. Accepting the key
+# unseen would let anyone between you and the server (a hijacked
+# network, a poisoned DNS answer) pose as it and receive the root
+# password. So the key's fingerprint is shown here, to compare with the
+# one your provider's web console shows (or the server's own
+# `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`, run there), and
+# added to your known_hosts only once you confirm it matches.
+# Skipped when Ansible does not connect over SSH (a test container).
+- name: Check the server's SSH host key
+  when: lookup('ansible.builtin.config', 'DEFAULT_TRANSPORT') in ['ssh', 'smart']
+  vars:
+    _key_name: "{{ _new_address if _new_port == '22' else '[' ~ _new_address ~ ']:' ~ _new_port }}"
+  block:
+    - name: Look for the key in your known_hosts
+      ansible.builtin.command:
+        argv: [ssh-keygen, -F, "{{ _key_name }}", -f, "{{ _known_hosts }}"]
+      register: _known
+      changed_when: false
+      failed_when: false
+
+    - name: Fetch the server's Ed25519 host key
+      ansible.builtin.command:
+        argv: [ssh-keyscan, -T, "10", -t, ed25519, -p, "{{ _new_port }}", "{{ _new_address }}"]
+      register: _keyscan
+      changed_when: false
+      failed_when: false
+      when: _known.rc != 0
+
+    - name: Stop if the server did not answer
+      ansible.builtin.assert:
+        that: _keyscan.stdout | trim | length > 0
+        fail_msg: >-
+          No SSH server answered at {{ _new_address }} port {{ _new_port }}
+          ({{ _keyscan.stderr | trim | default('no reply', true) }}). Check the
+          address and the port, that the server is running, and that your
+          provider's firewall allows SSH. Nothing was created; run the
+          playbook again.
+        quiet: true
+      when: _known.rc != 0
+
+    - name: Compute its fingerprint
+      ansible.builtin.command:
+        argv: [ssh-keygen, -l, -f, /dev/stdin]
+        stdin: "{{ _keyscan.stdout }}"
+      register: _fingerprint
+      changed_when: false
+      when: _known.rc != 0
+
+    - name: Ask whether the fingerprint matches
+      ansible.builtin.pause:
+        prompt: |2
+
+          The server at {{ _new_address }} port {{ _new_port }} presents this host key:
+
+            {{ _fingerprint.stdout | trim }}
+
+          Compare it with the fingerprint your provider's console shows for the
+          server (or `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` run on it).
+          If they differ, something is intercepting the connection: answer no.
+
+          Does it match? (yes/no)
+      register: _fingerprint_answer
+      when: _known.rc != 0
+
+    - name: Stop unless the fingerprint was confirmed
+      ansible.builtin.assert:
+        that: (_fingerprint_answer.user_input | trim | lower) in ['y', 'yes']
+        fail_msg: >-
+          Nothing was created. Do not connect until you know why the
+          fingerprints differ.
+        quiet: true
+      when: _known.rc != 0
+
+    # A new workstation (a fresh WSL install) may have none yet.
+    - name: Create your ~/.ssh directory
+      ansible.builtin.file:
+        path: "{{ _known_hosts | dirname }}"
+        state: directory
+        mode: "0700"
+      when: _known.rc != 0
+
+    - name: Add the host key to your known_hosts
+      ansible.builtin.known_hosts:
+        path: "{{ _known_hosts }}"
+        name: "{{ _key_name }}"
+        key: "{{ _keyscan.stdout_lines | reject('match', '^#') | first }}"
+      when: _known.rc != 0
+
+- name: Create the deployment's group_vars directory
+  ansible.builtin.file:
+    path: "{{ _deployment }}/group_vars/all"
+    state: directory
+    mode: "0700"
+
+- name: Write the deployment's hosts.yml
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/templates/hosts.yml.j2"
+    dest: "{{ _deployment }}/hosts.yml"
+    mode: "0600"
+
+- name: Write an empty settings.yml, for what you change later
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/inventories/example/group_vars/all/settings.yml"
+    dest: "{{ _deployment }}/group_vars/all/settings.yml"
+    mode: "0600"
+    force: false
+
+- name: Remember that this run created the deployment
+  ansible.builtin.set_fact:
+    _deployment_created: true
+
+- name: Reload the inventory, with the new server in it
+  ansible.builtin.meta: refresh_inventory

@@ -40,8 +40,10 @@ ansible-galaxy collection install -r requirements.yml     # installs into ./coll
 # Activate the toolchain in each new shell before any command below
 . .venv/bin/activate
 
-# First run (fresh server on port 22), as the provider's account; without
-# secrets.yml the prompts create it (add --ask-vault-pass once it exists)
+# First run (fresh server on port 22), as the provider's account; without the
+# deployment directory the first play asks for the server and creates it
+# (hosts.yml, settings.yml); without secrets.yml the prompts create it (add
+# --ask-vault-pass once it exists)
 ansible-playbook playbook.yml -i inventories/production -u root -k
 
 # Full provisioning run, as your own admin account (after it enrolled TOTP and set

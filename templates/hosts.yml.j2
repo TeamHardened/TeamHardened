@@ -1,0 +1,27 @@
+---
+# =============================================================================
+# The hosts of this deployment: which exist, how to reach them, and what
+# differs between them. What they share is in group_vars/all/settings.yml .
+#
+# Written by the playbook's first run for one server; add more by copying
+# its entry (inventories/example/hosts.yml explains every field).
+# =============================================================================
+all:
+  hosts:
+    {{ _new_name }}:
+      ansible_host: {{ _new_address }} # the address Ansible connects to
+      # The SSH port, for Ansible and for the server alike (sshd listens on
+      # it, the firewall opens it). Move it with change-ssh-port.yml, then
+      # change it here.
+      ansible_port: {{ _new_port }}
+      # The host's name (login banner, alert emails, certificates).
+      server_hostname: {{ _new_fqdn }}
+
+      # A development server: project-admins may edit their projects'
+      # Compose files. Never on a production host (roles/users/README.md).
+      # unsafe_dev_server: true
+
+  # Groups give hosts different settings (group_vars/<group>/), and two
+  # names make the playbook act: monitoring_server and kube_control_plane
+  # (inventories/example/hosts.yml).
+  children: {}

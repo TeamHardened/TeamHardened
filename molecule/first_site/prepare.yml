@@ -78,33 +78,21 @@
       register: _wp_repo
       changed_when: "'committed' in _wp_repo.stdout"
 
-# The prompts, on a new deployment of the scenario's own, in its temporary
+# The prompts, with no deployment at all: the playbook's first play creates
+# it (hosts.yml, settings.yml) from the answers, in the scenario's temporary
 # directory (Molecule recreates its own inventory directory before every
-# step, which would lose the answers): its hosts.yml is Molecule's
-# inventory, and the files the answers write (group_vars/all/prompted.yml
-# and secrets.yml) land beside it, never in the working tree.
+# step, which would lose them), never in the working tree. The answers'
+# files (group_vars/all/prompted.yml and secrets.yml) land beside it.
 - name: Prepare — answer the first-run prompts
   hosts: localhost
   gather_facts: false
   vars:
     _deployment: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/deployment"
   tasks:
-    - name: Start from a new deployment, with no answers and no secrets
+    - name: Start with no deployment, no answers and no secrets
       ansible.builtin.file:
         path: "{{ _deployment }}"
         state: absent
-
-    - name: Create the deployment's directory
-      ansible.builtin.file:
-        path: "{{ _deployment }}"
-        state: directory
-        mode: "0700"
-
-    - name: List the deployment's hosts (Molecule's inventory)
-      ansible.builtin.copy:
-        src: "{{ lookup('env', 'MOLECULE_INVENTORY_FILE') }}"
-        dest: "{{ _deployment }}/hosts.yml"
-        mode: "0600"
 
     - name: Answer playbook.yml's prompts in a terminal
       ansible.builtin.command:

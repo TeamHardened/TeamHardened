@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run playbook.yml's first-run prompts as a person would, in a terminal.
 
-Usage: answer-prompts.py <repository> <inventory> <log>
+Usage: answer-prompts.py <repository> <deployment> <log>
 
 Runs `ansible-playbook playbook.yml --tags always` (the pre_tasks: checks,
 prompts and the saved answers, no role) in <repository> under a
@@ -21,7 +21,11 @@ import time
 
 # (pattern at the end of the prompt, answer). Enter ("") takes the default.
 ANSWERS = [
+    (r"Create a new deployment there\? \[yes\]", ""),
     (r"Enter the server FQDN", "site.molecule.test"),
+    # The container's name: Ansible reaches it through Docker (TRANSPORT).
+    (r"Address \[", "site-debian13"),
+    (r"SSH port \[22\]", ""),
     (r"Subject prefix \[", ""),
     (r"Timezone \[", ""),
     (r"Enter the SMTP From address|From address \[", "alerts@molecule.test"),
@@ -58,6 +62,10 @@ def main():
         os.environ["ANSIBLE_NOCOLOR"] = "1"
         # A first run has no vault password yet: the prompts choose it.
         os.environ.pop("ANSIBLE_VAULT_PASSWORD_FILE", None)
+        # The host the answers create is the test container, reached through
+        # Docker as root (a real first run: SSH with -u root -k).
+        os.environ["ANSIBLE_TRANSPORT"] = "community.docker.docker"
+        os.environ["ANSIBLE_REMOTE_USER"] = "root"
         os.execvp(argv[0], argv)
     out, pending, asked = "", "", []
     deadline = time.time() + 1800

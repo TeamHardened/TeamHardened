@@ -267,7 +267,7 @@ A host is bootstrapped exactly once — the very first time it is provisioned fr
 ```bash
 ansible-playbook playbook.yml -i inventories/production --tags bootstrap -u root -k
 ```
-`-u root -k` logs in as the provider's account with its password, because no admin account exists yet (Ansible then asks for a sudo password: press Enter for root, or give the provider account's). Port 22 must be reachable. After this run, update `ansible_port` in `hosts.yml` to match `ssh_port` from `settings.yml`, and each admin logs in once with `ssh -t` to set up TOTP and their sudo password ([TOTP enrollment](roles/ssh/README.md#totp-enrollment)).
+`-u root -k` logs in as the provider's account with its password, because no admin account exists yet (Ansible then asks for a sudo password: press Enter for root, or give the provider account's). The SSH port in `hosts.yml` (`ansible_port`, 22 on a fresh server) must be reachable; without the deployment directory, the run first asks for the server and creates it ([Quick start](README.md#quick-start)). To move SSH off port 22 later, use `change-ssh-port.yml`, then set the new `ansible_port`. After this run, each admin logs in once with `ssh -t` to set up TOTP and their sudo password ([TOTP enrollment](roles/ssh/README.md#totp-enrollment)).
 
 **Subsequent runs:**
 ```bash

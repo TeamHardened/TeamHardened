@@ -5,7 +5,10 @@
 # file, which loads after it and wins; to be asked again, delete its line
 # here. It holds email addresses and SSH keys: keep it out of public
 # repositories.
-{% if server_hostname != "server.example.com" %}
+{# Only when asked for (or saved before): a host name set in hosts.yml is
+   that host's, and saved here it would apply to every host. #}
+{% if server_hostname != "server.example.com"
+      and (server_hostname_input.user_input is defined or 'server_hostname' in _saved_raw | default({})) %}
 server_hostname: "{{ server_hostname }}"
 {% endif %}
 {% if server_timezone != "UTC" %}

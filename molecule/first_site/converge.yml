@@ -3,12 +3,14 @@
 # molecule/first_site/converge.yml — the real playbook, from the prompts'
 # answers
 #
-# Runs playbook.yml on the deployment prepare.yml made (its hosts.yml is
-# Molecule's inventory), with the prompted.yml and the encrypted secrets.yml
-# the answers wrote there, and the vault password chosen there. Its pre_tasks run as on every run (no prompt is
-# left to ask); the roles are those a site needs (molecule.yml), and the
-# mail relay, which uses the SMTP login from the vault the prompts made. The base
-# role's alert helper is installed first, as the full playbook would.
+# Runs playbook.yml on the deployment the prompts created in prepare.yml
+# (its hosts.yml written by the playbook's first play), with the
+# prompted.yml and the encrypted secrets.yml the answers wrote there, and
+# the vault password chosen there. Its pre_tasks run as on every run (no
+# prompt is left to ask); the roles are those a site needs (molecule.yml),
+# and the mail relay, which uses the SMTP login from the vault the prompts
+# made. The base role's alert helper is installed first, as the full
+# playbook would.
 # =============================================================================
 
 - name: Converge — the alert helper (base role)
@@ -47,6 +49,9 @@
         chdir: "{{ _repo }}"
       environment:
         ANSIBLE_VAULT_PASSWORD_FILE: "{{ playbook_dir }}/vault-pass"
+        # The deployment's host is the test container (answer-prompts.py).
+        ANSIBLE_TRANSPORT: community.docker.docker
+        ANSIBLE_REMOTE_USER: root
         ANSIBLE_FORCE_COLOR: "0"
         ANSIBLE_NOCOLOR: "1"
       register: _site_run

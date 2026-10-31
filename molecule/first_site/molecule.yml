@@ -3,12 +3,13 @@
 # molecule/first_site/molecule.yml — a first website from the prompts alone
 #
 # Proves that answering playbook.yml's first-run prompts is all a new host
-# needs to serve a WordPress site through the WAF: prepare.yml runs the real
-# playbook's prompts in a terminal (files/answer-prompts.py), as a person
-# would, on a new deployment in the scenario's temporary directory (no
-# prompted.yml, no secrets.yml); converge.yml then runs the real playbook
-# with the files the answers wrote there, and verify.yml
-# checks WordPress, its generated database password and the WAF.
+# needs to serve a WordPress site through the WAF, with no file prepared in
+# advance: prepare.yml runs the real playbook's prompts in a terminal
+# (files/answer-prompts.py), as a person would, with no deployment at all
+# (the first play creates it, in the scenario's temporary directory);
+# converge.yml then runs the real playbook with the files the answers wrote
+# there, and verify.yml checks them, WordPress, its generated database
+# password and the WAF.
 #
 # Test-only, and nothing about the site: the roles a site needs (users,
 # firewall, projects; the projects role runs the WAF) rather than every

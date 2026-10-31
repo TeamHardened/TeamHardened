@@ -93,15 +93,11 @@ The playbook refuses to run on any other release (including older releases of th
 
 **Configuration:** The playbook runs as-is for a sensible hardened baseline — interactive prompts collect any required values on first run. Better still, review and pre-configure the options for your situation: the goal is to understand each security measure and tailor it to your threat model.
 
-A deployment is one directory. Start yours from the example, and keep it in a private repository of its own (it names your servers and admins):
-
-```bash
-cp -r inventories/example inventories/production
-```
+A deployment is one directory, `inventories/production/` unless you name another with `-i`. You need not prepare it: when it does not exist yet, the first run [asks for your server](playbook.yml#L36 "§doc playbook.new-deployment") (its host name, address and SSH port), [shows you its SSH host key](tasks/new-deployment.yml#L86 "§doc playbook.host-key") to compare with your provider's console, and creates the directory before provisioning. Keep it in a private repository of its own (it names your servers and admins). [inventories/example/](inventories/example/hosts.yml) explains every field, for adding servers and groups later.
 
 | File in `inventories/production/` | What it holds |
 |---|---|
-| `hosts.yml` | Your servers: their addresses, the SSH port (`ansible_port`), groups, per-host values |
+| `hosts.yml` | Your servers: their addresses, the SSH port (`ansible_port`), host names, groups, per-host values (the first run writes it for one server) |
 | `group_vars/all/settings.yml` | Only what you change from the defaults: features (VPN, backups, WAF, monitoring), tuning |
 | `group_vars/all/prompted.yml` | The first run's answers (host name, admin accounts and SSH keys, the alert email and its relay), written by the playbook |
 | `group_vars/all/secrets.yml` | Encrypted secrets: the SMTP password, API tokens, VPN keys (the first run creates it) |
@@ -117,9 +113,10 @@ Every setting, its default and why it is set that way are in the roles: each rol
 
 # First run (fresh server, default SSH port 22), as the provider's account and its
 # password, since no admin account exists yet. At "BECOME password" press Enter
-# for root, or give that account's sudo password. No --ask-vault-pass yet:
-# without secrets.yml the prompts ask for the SMTP login and a new vault
-# password, and create the file, encrypted
+# for root, or give that account's sudo password. Without inventories/production
+# the prompts create it; without its secrets.yml they ask for the SMTP login and
+# a new vault password, and create the file, encrypted (so no --ask-vault-pass
+# yet). At the end the run prints your next steps
 ansible-playbook playbook.yml -i inventories/production -u root -k
 
 # Then each admin logs in once, to set up TOTP and (superusers) a sudo password
