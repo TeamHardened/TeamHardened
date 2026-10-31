@@ -1,0 +1,42 @@
+---
+# =============================================================================
+# crowdsec role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml . The
+# on/off switch and what other roles also read are shared settings, in
+# roles/common/defaults/main/detection.yml .
+# =============================================================================
+
+# Enroll with CrowdSec Console for community blocklist + web dashboard.
+# Requires vault_crowdsec_enroll_key in secrets.yml .
+# Register free at: https://app.crowdsec.net/
+# Proprietary SaaS — see NON_FOSS.md . Default: false (local-only, FOSS).
+crowdsec_enroll_enabled: false
+
+# §doc crowdsec.settings — CrowdSec's digest, API port and extra collections
+# =============================================================================
+# CrowdSec — collaborative intrusion prevention
+# (only active when crowdsec_enabled: true)
+# Learn: roles/crowdsec/README.md#local-api-port
+# =============================================================================
+
+# How often the digest timer reports new local-scenario bans, as one alert
+# (host-alert: email and chat). Tune upward for fewer messages during bot
+# surges; tune downward for faster reporting. Does not affect CrowdSec's ban
+# latency — the bouncer acts on each decision immediately.
+crowdsec_digest_interval_minutes: 60
+
+# Loopback port of CrowdSec's local API, which its firewall bouncer and cscli
+# talk to. Not CrowdSec's usual 8080: on a Podman host BunkerWeb listens on
+# 8080/8443, and web projects often publish 80xx ports. Pick another free port
+# if something on this host already listens on 127.0.0.1:6070.
+crowdsec_lapi_port: 6070
+
+# Additional CrowdSec collections to install beyond the defaults.
+# Find collections at: https://hub.crowdsec.net/
+# Example: ["crowdsecurity/postfix", "crowdsecurity/vsftpd"]
+crowdsec_extra_collections: []
+# =============================================================================
+# Falco — container and host runtime security monitoring
+# (only active when falco_enabled: true)
+# =============================================================================

@@ -110,90 +110,6 @@ longhorn_iscsi_port: 3260
 # third-party release in this project: v1.13.0 was published 2026-09-29.
 longhorn_chart_version: "1.13.0"
 
-# §doc sbom.settings — SBOM scan settings
-# =============================================================================
-# SBOM scanning — tuning
-# (only active when sbom_scan_enabled: true in features.yml)
-# Learn: roles/sbom_scan/README.md#alert-on-what-is-urgent-digest-the-rest
-# =============================================================================
-
-# Severity levels that trigger immediate email + webhook alert.
-sbom_scan_severity_alert: "CRITICAL,HIGH"
-
-# Severity level included in the weekly digest (lower urgency).
-sbom_scan_severity_digest: "MEDIUM"
-
-# Scan running workloads in addition to host OS packages.
-#   container_mode: compose  → every running container, one CycloneDX SBOM each,
-#                              scanned with trivy sbom. Podman: each project's
-#                              images are exported through its own account and
-#                              scanned as root (SBOMs named <project>__<container>);
-#                              Docker: docker ps --filter status=running. Stopped
-#                              containers and images none is using are skipped.
-#   container_mode: kubernetes → trivy k8s cluster; uses the Kubernetes API to
-#                              enumerate all running pods cluster-wide from the
-#                              control-plane node. Worker nodes skip cleanly (no
-#                              kubeconfig). No intermediate SBOM files are generated.
-# Set false on hosts where no container runtime is in use.
-sbom_scan_images_enabled: true
-
-# Directory where runtime SBOMs are written (root-only, mode 0750).
-sbom_scan_dir: /var/lib/sbom
-
-# Weekly scan schedule. Default: Monday 07:00 — after logwatch (06:00) and
-# AIDE (03:00) to avoid concurrent disk I/O.
-sbom_scan_schedule: "Mon *-*-* 07:00:00"
-
-# §doc crowdsec.settings — CrowdSec's digest, API port and extra collections
-# =============================================================================
-# CrowdSec — collaborative intrusion prevention
-# (only active when crowdsec_enabled: true in features.yml)
-# Learn: roles/crowdsec/README.md#local-api-port
-# =============================================================================
-
-# How often the digest timer reports new local-scenario bans, as one alert
-# (host-alert: email and chat). Tune upward for fewer messages during bot
-# surges; tune downward for faster reporting. Does not affect CrowdSec's ban
-# latency — the bouncer acts on each decision immediately.
-crowdsec_digest_interval_minutes: 60
-
-# Loopback port of CrowdSec's local API, which its firewall bouncer and cscli
-# talk to. Not CrowdSec's usual 8080: on a Podman host BunkerWeb listens on
-# 8080/8443, and web projects often publish 80xx ports. Pick another free port
-# if something on this host already listens on 127.0.0.1:6070.
-crowdsec_lapi_port: 6070
-
-# Additional CrowdSec collections to install beyond the defaults.
-# Find collections at: https://hub.crowdsec.net/
-# Example: ["crowdsecurity/postfix", "crowdsecurity/vsftpd"]
-crowdsec_extra_collections: []
-# =============================================================================
-# Falco — container and host runtime security monitoring
-# (only active when falco_enabled: true in features.yml)
-# =============================================================================
-
-# §doc falco.settings — Falco's priority threshold, digest and rule files
-# Learn: roles/falco/README.md#warnings-and-above
-# Minimum alert priority forwarded to syslog. Falco's default `debug` floods
-# the log channel with routine events. `warning` is recommended for production:
-# it includes anomalies (shell in container, sensitive file read, etc.) while
-# suppressing routine informational events.
-#
-# Options: debug | info | notice | warning | error | critical
-falco_min_priority: warning
-
-# How often Falco's new detections are emailed, as one alert (host-alert)
-# listing them. Chat (webhook role) gets each one as it happens.
-falco_digest_interval_minutes: 15
-
-# Additional Falco rule files to load alongside the default ruleset.
-# The default rules (/etc/falco/falco_rules.yaml, from the package) are always
-# loaded. Add site-specific overrides or suppressions here — see:
-#   https://falco.org/docs/rules/appending-rules/
-# These files are NOT managed by this playbook — create them manually.
-# Example: ["/etc/falco/falco_rules.local.yaml"]
-falco_custom_rules: []
-# =============================================================================
 # §doc users.settings — Users settings and escape hatches
 # Users role — escape hatches (default true = current hardened behavior)
 # Note: fixed-UID account creation and the account-suspension mechanism have
@@ -487,7 +403,6 @@ bunkerweb_k8s_storage_class: ""
 # The cluster's DNS domain (kubelet --cluster-domain).
 bunkerweb_k8s_cluster_domain: cluster.local
 
-
 # §doc mexp.settings — Exporter port, scrape password, S.M.A.R.T., alert thresholds
 # =============================================================================
 # Monitoring — node_exporter on every host (roles/monitoring_exporter/README.md)
@@ -627,41 +542,3 @@ monitoring_alert_bridge_port: 9095
 # are KEPT, so re-enabling picks up where it left off. true also deletes
 # those volumes — irreversible.
 monitoring_server_purge_data: false
-
-# §doc wazuh.settings — Ports, the agent's version, groups and extra directories
-# =============================================================================
-# Wazuh agent — advanced options
-# (only active when wazuh_agent_enabled: true in features.yml)
-# Learn: roles/wazuh_agent/README.md#version-pinned
-# =============================================================================
-
-# TCP port the agent uses to send events to the manager. Matches the manager's
-# ossec.conf <remote><port> — change only if you deviated from the default.
-wazuh_manager_port: 1514
-
-# TCP port the manager's authd daemon listens on for agent enrollment.
-# Must be reachable from each managed host on first playbook run.
-wazuh_manager_enrollment_port: 1515
-
-# Exact wazuh-agent version to install. MUST EQUAL your Wazuh manager's version
-# (the image tags in docs/wazuh-server/docker-compose.yml). Unlike the other vendor
-# packages, the agent is ALWAYS pinned, whatever vendor_packages_update_policy
-# says: Wazuh only supports agents that are the same version as, or older
-# than, the manager — an agent that auto-upgraded past the manager can stop
-# reporting, which silently blinds your SIEM. Upgrades therefore go
-# manager-first: (1) upgrade the manager, (2) set this to the same version,
-# (3) re-run the playbook (--tags wazuh_agent). The weekly vendor-package check
-# emails you when a newer agent exists, as a reminder to do exactly that.
-wazuh_agent_version: "4.14.8"
-
-# Wazuh agent groups — groups are created on the manager and control which
-# shared/agent.conf policies are pushed to this host. The manager must have
-# the group created before the agent can be assigned to it. Leave empty to
-# use the default group (which applies the manager's global agent.conf).
-# Example: ["linux", "web-server"]
-wazuh_agent_groups: []
-# Additional filesystem paths to include in File Integrity Monitoring (FIM).
-# Paths listed here are monitored in addition to the defaults (/etc, /usr/bin,
-# /usr/sbin, /bin, /sbin, /boot). Added as <directories check_all="yes"> entries.
-# Example: ["/opt/myapp/config", "/srv/data"]
-wazuh_fim_extra_dirs: []

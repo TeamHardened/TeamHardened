@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-10-31
 
+- **Detection settings live with their roles** (`crowdsec`, `falco`, `wazuh_agent`, `sbom_scan`); the on/off switches, the Wazuh manager's address and ports and Falco's alert threshold are in `roles/common/defaults/main/detection.yml`, and `wazuh_agent_version` with the other pins in `updates.yml`. Renamed: `crowdsec_enroll` → `crowdsec_enroll_enabled`, `falco_min_priority` → `falco_alert_min_priority`, `sbom_scan_severity_alert` → `sbom_scan_alert_severities`, `sbom_scan_severity_digest` → `sbom_scan_digest_severities`.
 - **Remote access settings live with their roles** (`tailscale`, `wireguard`, `knockd`, `cloudflared` each in its `defaults/main.yml`); the on/off switches and what the firewall or ssh role also reads (Tailscale's login server and `tailscale_ssh`, WireGuard's port and admin peers) are in `roles/common/defaults/main/access.yml`, and cloudflared's openSUSE pin with the other pins in `updates.yml`. Renamed: `port_knocking_seq_timeout` → `port_knocking_sequence_timeout_seconds`. Tailscale's switches keep the names of the `tailscale set` flags they set (`--ssh`, `--accept-routes`, …).
 - **The firewall's settings all start with `firewall_`**, and say "allowlist":
   - `ufw_allowed_ports` → `firewall_public_ports` (like each project's `public_ports`);

@@ -49,7 +49,7 @@ Trivy runs as root and reads every package and container on the server, so a mal
 >
 > The host SBOM is read from the package database. On a root Docker daemon each running container's image is read directly. On a Compose host each project's images live in that project account's private store (Podman's, or its own Docker daemon's), so each running container's image is exported through the account into a file only root can read and scanned as root; the account never runs Trivy. SBOMs are kept in `/var/lib/sbom`, rebuilt on every run, so a container that stopped no longer reports. Findings in a project's containers also reach that project's project-admins.
 >
-> **Configurable:** `sbom_scan_enabled`, `sbom_scan_images_enabled`, `sbom_scan_schedule`. **In the code:** [the overview](tasks/main.yml#L3 "§doc sbom.overview"), [the host](templates/cve-scan.sh.j2#L58 "§doc sbom.host"), [a root Docker daemon](templates/cve-scan.sh.j2#L316 "§doc sbom.docker"), [projects](templates/cve-scan.sh.j2#L390 "§doc sbom.podman"), [the settings](../common/defaults/main/advanced.yml#L113 "§doc sbom.settings").
+> **Configurable:** `sbom_scan_enabled`, `sbom_scan_images_enabled`, `sbom_scan_schedule`. **In the code:** [the overview](tasks/main.yml#L3 "§doc sbom.overview"), [the host](templates/cve-scan.sh.j2#L58 "§doc sbom.host"), [a root Docker daemon](templates/cve-scan.sh.j2#L316 "§doc sbom.docker"), [projects](templates/cve-scan.sh.j2#L390 "§doc sbom.podman"), [the settings](../common/defaults/main/the deployment's settings.yml#L113 "§doc sbom.settings").
 
 </details>
 
@@ -71,7 +71,7 @@ Trivy runs as root and reads every package and container on the server, so a mal
 >
 > Both are raised with `host-alert`, so they are logged, the full Trivy table is kept on the server, and the email carries a count and where to look. For the host and the cluster, a hash of the findings suppresses the alert while they are unchanged (the digest still lists them); container findings raise the alert on every weekly scan while they remain.
 >
-> **Configurable:** `sbom_scan_severity_alert`, `sbom_scan_severity_digest`. **In the code:** [alerts and digests](templates/cve-scan.sh.j2#L36 "§doc sbom.alerts").
+> **Configurable:** `sbom_scan_alert_severities`, `sbom_scan_digest_severities`. **In the code:** [alerts and digests](templates/cve-scan.sh.j2#L36 "§doc sbom.alerts").
 
 </details>
 
@@ -174,7 +174,7 @@ Aqua's repository keeps only its newest release: an older pin keeps working wher
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off](../common/defaults/main/features.yml#L392 "§doc sbom.enable-setting") (`features.yml`); [severities, schedule, Trivy pin](../common/defaults/main/advanced.yml#L113 "§doc sbom.settings") (`advanced.yml`).
+- **Settings you change:** [on or off](../common/defaults/main/the deployment's settings.yml#L392 "§doc sbom.enable-setting"); [severities, schedule, Trivy pin](../common/defaults/main/the deployment's settings.yml#L113 "§doc sbom.settings").
 - **Installation:** [Trivy, auto or pinned](tasks/install.yml#L2 "§doc sbom.install") · [the key check](tasks/install.yml#L62 "§doc sbom.key") · [the pin](vars/Debian.yml#L13 "§doc sbom.fingerprint") · [openSUSE](tasks/install.yml#L237 "§doc sbom.opensuse") · [what the role sets up](tasks/main.yml#L3 "§doc sbom.overview")
 - **The scan**, `templates/cve-scan.sh.j2`: [alerts and digests](templates/cve-scan.sh.j2#L36 "§doc sbom.alerts") · [the host](templates/cve-scan.sh.j2#L58 "§doc sbom.host") · [the cluster](templates/cve-scan.sh.j2#L167 "§doc sbom.k8s") · [a root Docker daemon](templates/cve-scan.sh.j2#L316 "§doc sbom.docker") · [projects](templates/cve-scan.sh.j2#L390 "§doc sbom.podman")
 

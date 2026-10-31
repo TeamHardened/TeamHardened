@@ -1,0 +1,122 @@
+---
+# Detection settings several roles read: each tool's on/off switch (the
+# playbook decides which roles run), the Wazuh manager's address and ports
+# (the firewall opens them) and Falco's alert threshold (the webhook role
+# filters by it). Each role's own settings are in its defaults/main.yml .
+
+# §doc sbom.enable-setting — CVE scanning on or off
+# -----------------------------------------------------------------------------
+# SBOM scanning and CVE alerting
+#
+# Generates a CycloneDX SBOM from installed OS packages and scans weekly for
+# CVEs using distro-specific OVAL data (eliminates false positives from
+# backported security fixes). CRITICAL/HIGH findings trigger immediate alerts.
+# Learn: roles/sbom_scan/README.md#a-software-bill-of-materials
+# -----------------------------------------------------------------------------
+sbom_scan_enabled: false
+
+# -----------------------------------------------------------------------------
+
+# §doc crowdsec.enable-setting — CrowdSec on or off, and the community blocklist
+# -----------------------------------------------------------------------------
+# CrowdSec — collaborative intrusion prevention
+#
+# A modern, crowdsourced-threat-intelligence successor to fail2ban. The local
+# agent watches log sources, detects attack patterns via behavioural scenarios,
+# and instructs a firewall bouncer to block offending IPs with iptables DROP
+# rules. Both CrowdSec and fail2ban (roles/ids) run simultaneously —
+# fail2ban uses simple thresholds; CrowdSec uses multi-source heuristics.
+#
+# Optionally enroll with CrowdSec's hosted Console (app.crowdsec.net) to
+# subscribe to the community blocklist — a crowd-sourced feed of known-bad IPs
+# reported by the global CrowdSec network. This optional cloud component is
+# proprietary SaaS (see NON_FOSS.md). Default: local-only, no cloud dependency.
+#
+# Supported: Debian 13, Ubuntu 26.04 LTS, Rocky/AlmaLinux 10.
+# Not supported: openSUSE (no official zypper repository available).
+# Learn: roles/crowdsec/README.md#detect-decide-enforce
+# -----------------------------------------------------------------------------
+crowdsec_enabled: false
+
+# §doc falco.enable-setting — Falco on or off
+# -----------------------------------------------------------------------------
+# Falco — container and host runtime security monitoring
+#
+# Falco (CNCF, Apache 2.0) uses an eBPF probe to monitor kernel system calls
+# in real time. It detects post-compromise behaviour that auditd and the
+# container runtime's own hardening cannot see from the outside:
+#
+#   - Shell spawned inside a running container
+#   - Sensitive file reads (/etc/shadow, SSH keys) by unexpected processes
+#   - Writes to directories that should be read-only (/etc, /usr)
+#   - Privilege escalation via setuid/setgid execution
+#   - Unexpected network connections opened by container processes
+#
+# Driver: modern_ebpf (CO-RE — no DKMS, no kernel headers required).
+# Requires kernel ≥ 5.8 — all four supported distributions qualify.
+#
+# Supported: Debian 13, Ubuntu 26.04 LTS, Rocky/AlmaLinux 10.
+# Not supported: openSUSE (no official zypper repository available;
+#   consider the Falco Helm chart for K8s nodes on openSUSE).
+# Learn: roles/falco/README.md#watching-system-calls
+# -----------------------------------------------------------------------------
+falco_enabled: false
+
+# §doc wazuh.enable-setting — The agent on or off, the manager and its certificate
+# -----------------------------------------------------------------------------
+# Wazuh HIDS/SIEM agent
+#
+# Wazuh (Apache 2.0) is a host-based intrusion detection and SIEM platform.
+# The agent runs on each provisioned host and streams security telemetry to a
+# central Wazuh manager for cross-host correlation:
+#
+#   - File Integrity Monitoring (FIM): detects changes to binaries, configs,
+#     and SSH keys in near-real-time via inotify
+#   - Authentication events: SSH logins, sudo, su, PAM failures — correlated
+#     across all hosts to detect credential stuffing and lateral movement
+#   - Syscall audit forwarding: forwards auditd events to the manager
+#     for long-term retention and compliance reporting
+#   - Software inventory: package list forwarded to manager for CVE matching
+#
+# This role installs the AGENT only. The server (Manager + Indexer + Dashboard)
+# runs as a Docker Compose stack on a dedicated monitoring_server or log_server
+# host — see docs/wazuh-server/ for setup instructions.
+#
+# Prerequisites:
+#   - A running Wazuh manager (see docs/wazuh-server/)
+#   - wazuh_manager_host set below
+#   - vault_wazuh_agent_enrollment_password in secrets.yml
+#
+# Supported: Debian 13, Ubuntu 26.04 LTS, Rocky/AlmaLinux 10.
+# Not supported: openSUSE (no official package repository).
+# Learn: roles/wazuh_agent/README.md#trusting-the-manager
+# -----------------------------------------------------------------------------
+wazuh_agent_enabled: false
+
+# IP or hostname of the Wazuh manager (required when wazuh_agent_enabled: true).
+# Tailscale or WireGuard IP strongly recommended — agent-manager traffic is
+# encrypted end-to-end and the manager is never reachable from the internet.
+# Set per-group in group_vars/monitoring_server/ or group_vars/log_server/ if
+# different host groups point at different managers.
+wazuh_manager_host: ""
+
+#   wazuh_manager_ca_cert: |
+#     -----BEGIN CERTIFICATE-----
+#     MIID...
+#     -----END CERTIFICATE-----
+
+# TCP port the agent uses to send events to the manager. Matches the manager's
+# ossec.conf <remote><port> — change only if you deviated from the default.
+wazuh_manager_port: 1514
+
+# TCP port the manager's authd daemon listens on for agent enrollment.
+# Must be reachable from each managed host on first playbook run.
+wazuh_manager_enrollment_port: 1515
+
+# Minimum alert priority forwarded to syslog. Falco's default `debug` floods
+# the log channel with routine events. `warning` is recommended for production:
+# it includes anomalies (shell in container, sensitive file read, etc.) while
+# suppressing routine informational events.
+#
+# Options: debug | info | notice | warning | error | critical
+falco_alert_min_priority: warning

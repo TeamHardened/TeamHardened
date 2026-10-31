@@ -1,0 +1,24 @@
+---
+# =============================================================================
+# falco role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml . The
+# on/off switch and what other roles also read are shared settings, in
+# roles/common/defaults/main/detection.yml .
+# =============================================================================
+
+# §doc falco.settings — The digest and rule files
+# Learn: roles/falco/README.md#warnings-and-above
+
+# How often Falco's new detections are emailed, as one alert (host-alert)
+# listing them. Chat (webhook role) gets each one as it happens.
+falco_digest_interval_minutes: 15
+
+# Additional Falco rule files to load alongside the default ruleset.
+# The default rules (/etc/falco/falco_rules.yaml, from the package) are always
+# loaded. Add site-specific overrides or suppressions here — see:
+#   https://falco.org/docs/rules/appending-rules/
+# These files are NOT managed by this playbook — create them manually.
+# Example: ["/etc/falco/falco_rules.local.yaml"]
+falco_custom_rules: []
+# =============================================================================

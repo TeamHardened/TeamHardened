@@ -25,7 +25,6 @@
 # -----------------------------------------------------------------------------
 tailscale_enabled: false
 
-
 # Coordination server URL; empty = Tailscale's hosted server.
 # e.g. "https://headscale.example.com"
 tailscale_login_server: ""
@@ -108,7 +107,6 @@ wireguard_admin_peers: []
 # Learn: roles/knockd/README.md#hidden-not-encrypted
 # -----------------------------------------------------------------------------
 port_knocking_enabled: false
-
 
 # §doc cloudflared.enable-setting — Cloudflare Tunnel on or off
 # -----------------------------------------------------------------------------

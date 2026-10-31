@@ -1,0 +1,42 @@
+---
+# =============================================================================
+# sbom_scan role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml . The
+# on/off switch and what other roles also read are shared settings, in
+# roles/common/defaults/main/detection.yml .
+# =============================================================================
+
+# §doc sbom.settings — SBOM scan settings
+# =============================================================================
+# SBOM scanning — tuning
+# (only active when sbom_scan_enabled: true)
+# Learn: roles/sbom_scan/README.md#alert-on-what-is-urgent-digest-the-rest
+# =============================================================================
+
+# Severity levels that trigger immediate email + webhook alert.
+sbom_scan_alert_severities: "CRITICAL,HIGH"
+
+# Severity level included in the weekly digest (lower urgency).
+sbom_scan_digest_severities: "MEDIUM"
+
+# Scan running workloads in addition to host OS packages.
+#   container_mode: compose  → every running container, one CycloneDX SBOM each,
+#                              scanned with trivy sbom. Podman: each project's
+#                              images are exported through its own account and
+#                              scanned as root (SBOMs named <project>__<container>);
+#                              Docker: docker ps --filter status=running. Stopped
+#                              containers and images none is using are skipped.
+#   container_mode: kubernetes → trivy k8s cluster; uses the Kubernetes API to
+#                              enumerate all running pods cluster-wide from the
+#                              control-plane node. Worker nodes skip cleanly (no
+#                              kubeconfig). No intermediate SBOM files are generated.
+# Set false on hosts where no container runtime is in use.
+sbom_scan_images_enabled: true
+
+# Directory where runtime SBOMs are written (root-only, mode 0750).
+sbom_scan_dir: /var/lib/sbom
+
+# Weekly scan schedule. Default: Monday 07:00 — after logwatch (06:00) and
+# AIDE (03:00) to avoid concurrent disk I/O.
+sbom_scan_schedule: "Mon *-*-* 07:00:00"

@@ -94,7 +94,7 @@
   <!-- Community blocklist (optional) -->
   <rect class="untrusted" x="550" y="230" width="170" height="72" rx="8"/>
   <text class="t-untrusted title" x="560" y="251">Community blocklist</text>
-  <text class="muted small" x="560" y="269">optional (crowdsec_enroll),</text>
+  <text class="muted small" x="560" y="269">optional (crowdsec_enroll_enabled),</text>
   <text class="muted small" x="560" y="284">CrowdSec's Console</text>
   <path class="line" d="M635 228 V178" marker-end="url(#arrow)"/>
   <!-- Bouncer and firewall -->

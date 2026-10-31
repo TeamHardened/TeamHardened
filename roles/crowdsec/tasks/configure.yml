@@ -125,7 +125,7 @@
 #   - Web dashboard for visualising decisions and alert history
 #
 # The community blocklist API is a proprietary SaaS service. See NON_FOSS.md
-# for the tradeoff discussion. Default: crowdsec_enroll: false (local-only).
+# for the tradeoff discussion. Default: crowdsec_enroll_enabled: false (local-only).
 # =============================================================================
 
 - name: Check CrowdSec Console enrollment status
@@ -134,13 +134,13 @@
   register: _crowdsec_console_status
   changed_when: false
   failed_when: false
-  when: crowdsec_enroll | bool
+  when: crowdsec_enroll_enabled | bool
 
 - name: Enroll with CrowdSec Console
   ansible.builtin.command:
     cmd: "cscli console enroll {{ vault_crowdsec_enroll_key }}"
   when:
-    - crowdsec_enroll | bool
+    - crowdsec_enroll_enabled | bool
     - "'Enrolled' not in (_crowdsec_console_status.stdout | default(''))"
   changed_when: true
   notify: Restart crowdsec

@@ -331,7 +331,7 @@ filter f_webhook_monitoring {
 filter f_webhook_falco {
     # Falco runtime security alerts from the modern_ebpf engine.
     # Falco writes to syslog with program "falco". Only events at or above
-    # falco_min_priority (default: warning) reach syslog — lower-priority
+    # falco_alert_min_priority (default: warning) reach syslog — lower-priority
     # events are filtered by Falco before they reach this point.
     program("falco");
 };

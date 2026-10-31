@@ -14,10 +14,10 @@
 {# §doc falco.priority — Only warnings and above #}
 # Falco's built-in rules span debug through emergency, and the package logs
 # from debug, which floods the logs with routine events. Only events at
-# falco_min_priority (advanced.yml) or above are reported:
+# falco_alert_min_priority (advanced.yml) or above are reported:
 #   warning  — DEFAULT: anomalies that may indicate post-compromise activity
 #   error / critical — quieter; notice / info / debug — noisier
-priority: {{ falco_min_priority }}
+priority: {{ falco_alert_min_priority }}
 
 {# §doc falco.output — Detections to syslog only #}
 # Detections go to syslog (program "falco"), from where the webhook role

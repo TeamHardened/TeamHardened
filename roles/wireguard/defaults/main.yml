@@ -14,7 +14,6 @@
 # Learn: roles/wireguard/README.md#only-the-tunnel-addresses
 # =============================================================================
 
-
 # CIDR for the WireGuard mesh subnet. All peers (servers and admin workstations)
 # get a unique IP from this range. Choose a /24 that does not overlap with:
 #   - Your LAN (commonly 192.168.x.x, 10.0.x.x, 172.16–31.x.x)

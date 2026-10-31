@@ -1,0 +1,37 @@
+---
+# =============================================================================
+# wazuh_agent role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml . The
+# on/off switch and what other roles also read are shared settings, in
+# roles/common/defaults/main/detection.yml .
+# =============================================================================
+
+# The certificate the manager's enrollment service (authd, port 1515)
+# presents, in PEM form (required when wazuh_agent_enabled: true). The agent
+# enrolls only with a manager that proves it holds this certificate's key and
+# whose certificate names wazuh_manager_host; without it, anyone on the path
+# could pose as the manager, collect the enrollment password and receive this
+# host's events. The manager needs a certificate made for that address:
+# docs/wazuh-server/README.md, step 6, which also prints it.
+# A certificate is public: it needs no Vault.
+wazuh_manager_ca_cert: ""
+
+# §doc wazuh.settings — The agent's groups and extra directories
+# =============================================================================
+# Wazuh agent — advanced options
+# (only active when wazuh_agent_enabled: true)
+# Learn: roles/wazuh_agent/README.md#version-pinned
+# =============================================================================
+
+# Wazuh agent groups — groups are created on the manager and control which
+# shared/agent.conf policies are pushed to this host. The manager must have
+# the group created before the agent can be assigned to it. Leave empty to
+# use the default group (which applies the manager's global agent.conf).
+# Example: ["linux", "web-server"]
+wazuh_agent_groups: []
+# Additional filesystem paths to include in File Integrity Monitoring (FIM).
+# Paths listed here are monitored in addition to the defaults (/etc, /usr/bin,
+# /usr/sbin, /bin, /sbin, /boot). Added as <directories check_all="yes"> entries.
+# Example: ["/opt/myapp/config", "/srv/data"]
+wazuh_fim_extra_dirs: []

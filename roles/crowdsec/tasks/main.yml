@@ -11,7 +11,7 @@
 #   - fail2ban  — reactive: bans IPs after N failures in a time window
 #   - CrowdSec  — proactive + reactive: bans IPs matching behavioural attack
 #                 patterns AND (optionally) pre-bans IPs from the community
-#                 blocklist (crowdsec_enroll: true) before they even probe you
+#                 blocklist (crowdsec_enroll_enabled: true) before they even probe you
 #
 # Components installed:
 #   crowdsec                          — security engine and local API (LAPI)
@@ -19,7 +19,7 @@
 #
 # LAPI binds to 127.0.0.1:<crowdsec_lapi_port> (loopback only, 6070). No new inbound firewall ports
 # are opened. The bouncer connects to LAPI locally — no internet access required
-# for local-only operation (crowdsec_enroll: false, the default).
+# for local-only operation (crowdsec_enroll_enabled: false, the default).
 # =============================================================================
 
 - name: Load OS-family-specific variables
@@ -44,16 +44,16 @@
   ansible.builtin.meta: end_role
   when: not (crowdsec_available | bool)
 
-- name: Validate vault_crowdsec_enroll_key is set when crowdsec_enroll is true
+- name: Validate vault_crowdsec_enroll_key is set when crowdsec_enroll_enabled is true
   ansible.builtin.assert:
     that:
       - vault_crowdsec_enroll_key is defined
       - vault_crowdsec_enroll_key | length > 0
     fail_msg: >-
-      crowdsec_enroll is true but vault_crowdsec_enroll_key is not set.
+      crowdsec_enroll_enabled is true but vault_crowdsec_enroll_key is not set.
       Add vault_crowdsec_enroll_key to secrets.yml (see
       vault/secrets.yml.example for instructions) and re-encrypt.
-  when: crowdsec_enroll | bool
+  when: crowdsec_enroll_enabled | bool
 
 - name: Install CrowdSec engine and firewall bouncer
   ansible.builtin.include_tasks: install.yml
