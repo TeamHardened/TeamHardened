@@ -16,29 +16,29 @@
 # failed_when: false — the package may simply not be installed on a
 # minimal cloud image, which is a success not a failure.
 #
-# base_remove_insecure_packages is an escape hatch for operators whose
-# environment has a genuine legacy dependency on one of these tools (e.g.
-# a decades-old backup system that only speaks rsh, or an internal NIS
-# domain that hasn't been migrated yet). Leave this true unless you have
-# a specific, understood reason to keep cleartext-credential tools installed.
+# base_insecure_packages_enabled: true is an escape hatch for operators
+# whose environment has a genuine legacy dependency on one of these tools
+# (e.g. a decades-old backup system that only speaks rsh, or an internal NIS
+# domain that hasn't been migrated yet). Leave it false unless you have a
+# specific, understood reason to keep cleartext-credential tools installed.
 # §doc base.remove-packages — Insecure packages removed
 - name: Remove insecure legacy packages
   ansible.builtin.package:
     name: "{{ base_remove_packages }}"
     state: absent
-  when: base_remove_insecure_packages | default(true) | bool
+  when: not base_insecure_packages_enabled | bool
 
 - name: Warn that insecure legacy package removal is disabled
   ansible.builtin.debug:
     msg: >-
-      🚨 DANGER: base_remove_insecure_packages is false — legacy packages
+      🚨 DANGER: base_insecure_packages_enabled is true — legacy packages
       such as telnet, ftp, rsh, and NIS are being left installed. These
       transmit credentials and data in plaintext over the network; anyone
       who can sniff traffic on the same segment (or a compromised
       intermediate host) can capture passwords sent through them. Only
       disable this if a specific legacy tool on this host genuinely
       requires one of these packages.
-  when: not (base_remove_insecure_packages | default(true) | bool)
+  when: base_insecure_packages_enabled | bool
 
 # Install tools that enable effective system diagnosis and administration.
 # Operational tools (lsof, net-tools, jq) are installed via the playbook

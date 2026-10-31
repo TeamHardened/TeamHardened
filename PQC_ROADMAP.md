@@ -105,7 +105,7 @@ safe unless BOTH are broken, so it is never weaker than the classical-only
 setup it replaces. Clients that know neither hybrid (OpenSSH < 9.0, older
 PuTTY or libssh versions) still negotiate `curve25519-sha256`. The role probes
 `sshd -T` and lists only the hybrids the installed sshd supports, so running on
-an older release with `allow_unsupported_distro: true` falls back to the
+an older release with `unsupported_distro_enabled: true` falls back to the
 classical list instead of failing `sshd -t`.
 
 Check what a connection negotiated with `ssh -v you@server true 2>&1 | grep 'kex: algorithm'`.

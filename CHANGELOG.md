@@ -4,6 +4,14 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-10-31
+
+- **The kernel's settings are one map in the kernel's own names**, `sysctl` (`kernel.sysrq: 176`), merged over `sysctl_defaults` (`roles/base/defaults/main.yml`); each change from the playbook's value warns on every run, a key the playbook does not set is added, and the Kubernetes keys `container_mode` sets are refused. `sysctl_hardening` → `sysctl_hardening_enabled` (the whole file, as before). With the defaults the file is unchanged.
+- **Base's other settings follow the naming rules**, in `roles/base/defaults/main.yml`, and the shared ones in `roles/common/defaults/main/` (`alerting.yml`, `updates.yml` with every version pin, `host.yml`). Renamed:
+  - `base_remove_insecure_packages: true` → `base_insecure_packages_enabled: false`, and `base_disable_unused_services: true` → `base_unused_services_enabled: false` (inverted: true is the escape hatch);
+  - `unattended_upgrades_reboot` → `unattended_upgrades_reboot_enabled`;
+  - `allow_unsupported_distro` → `unsupported_distro_enabled`;
+  - the release pins' `_checksum_` → `_sha256_` (`kube_bench_sha256_amd64`, `helm_sha256_arm64`, `protonmail_bridge_sha256_deb`, `cloudflared_suse_sha256_amd64`, …).
 ## 2026-10-30
 
 - **Backup retention is restic's own `forget` options**, `restic_forget` (`keep-daily: 14`, `keep-yearly: 3`, …), merged over `restic_forget_defaults` (`roles/backup/defaults/main.yml`); `--prune` is always given, and `prune` and `dry-run` are refused. `backup_keep_last`/`_daily`/`_weekly`/`_monthly` are gone. Renamed: `backup_include_container_volumes` → `backup_container_volumes_enabled`, `backup_stop_compose` → `backup_stop_projects_enabled`. The settings the projects role also reads (on or off, exclusions, compression, those two) are in `roles/common/defaults/main/backup.yml`. With the defaults, the prune runs with the same options as before.

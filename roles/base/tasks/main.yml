@@ -79,7 +79,7 @@
 
 - name: Apply kernel sysctl hardening
   ansible.builtin.include_tasks: sysctl.yml
-  when: sysctl_hardening | bool
+  when: sysctl_hardening_enabled | bool
   tags: sysctl
 
 # Before anything that raises alerts: every alert script calls host-alert.

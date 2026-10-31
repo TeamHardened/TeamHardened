@@ -80,7 +80,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Without exclusive key management, manually-added keys accumulate over time — ex-employees, temporary access grants, forgotten emergency keys. Ansible's `exclusive: true` on `authorized_key` tasks removes any key not present in the playbook before adding the current ones. Running the playbook after an employee leaves revokes their access within seconds, with no risk of missing a server they once touched.
 >
-> **Configurable:** `users_exclusive_authorized_keys` — 🚨 turning it off lets keys added outside the playbook, including a departed admin's, survive every run. **In the code:** [the task](tasks/main.yml#L339 "§doc users.keys"), [the setting](../common/defaults/main/advanced.yml#L675 "§doc users.settings").
+> **Configurable:** `users_exclusive_authorized_keys` — 🚨 turning it off lets keys added outside the playbook, including a departed admin's, survive every run. **In the code:** [the task](tasks/main.yml#L339 "§doc users.keys"), [the setting](../common/defaults/main/advanced.yml#L395 "§doc users.settings").
 
 </details>
 
@@ -102,7 +102,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A locked root password (`!` in `/etc/shadow`) means no password — not even a blank one — will authenticate as root via console, PAM, or any other mechanism that checks the password hash. All elevated operations must go through `sudo`, which logs the requesting user's name, the command run, and the timestamp. This creates an attributable audit trail even for root-level operations.
 >
-> **Configurable:** `users_lock_root_password` — 🚨 turning it off leaves whatever root password the image had as a way in that bypasses sudo's record. **In the code:** [the task](tasks/main.yml#L441 "§doc users.root-lock"), [the setting](../common/defaults/main/advanced.yml#L675 "§doc users.settings").
+> **Configurable:** `users_lock_root_password` — 🚨 turning it off leaves whatever root password the image had as a way in that bypasses sudo's record. **In the code:** [the task](tasks/main.yml#L441 "§doc users.root-lock"), [the setting](../common/defaults/main/advanced.yml#L395 "§doc users.settings").
 
 </details>
 
@@ -113,7 +113,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > `sudo` logs the command run, but not what it outputs or what was typed interactively. `log_input` and `log_output` in sudoers capture everything — including what a malicious insider typed in a privileged editor or shell. Logs go to `/var/log/sudo-io/<username>/` in a format that `sudoreplay` can replay as a terminal session. Combined with remote syslog forwarding, these logs survive even if the local host is compromised.
 >
-> **Configurable:** `users_sudo_session_logging_enabled` — ⚠️ turning it off keeps the command names but loses the session transcripts `sudoreplay` plays back; sudo access itself never depends on it. **In the code:** [the task](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers"), [the setting](../common/defaults/main/advanced.yml#L675 "§doc users.settings").
+> **Configurable:** `users_sudo_session_logging_enabled` — ⚠️ turning it off keeps the command names but loses the session transcripts `sudoreplay` plays back; sudo access itself never depends on it. **In the code:** [the task](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers"), [the setting](../common/defaults/main/advanced.yml#L395 "§doc users.settings").
 >
 > [Read more 🡽](https://www.sudo.ws/)
 
@@ -293,7 +293,7 @@ This role is tagged `bootstrap` and runs second, after `base` and before `ssh`: 
 
 ## Where it lives in the code
 
-- **Settings you change:** [admin_users and its fields](../common/defaults/main/quickstart.yml#L29 "§doc users.admin-users") (`quickstart.yml`), [the escape hatches and preserved groups](../common/defaults/main/advanced.yml#L675 "§doc users.settings") (`advanced.yml`), `project_admins` on each `projects` entry, and `unsafe_dev_server` in the inventory.
+- **Settings you change:** [admin_users and its fields](../common/defaults/main/quickstart.yml#L29 "§doc users.admin-users") (`quickstart.yml`), [the escape hatches and preserved groups](../common/defaults/main/advanced.yml#L395 "§doc users.settings") (`advanced.yml`), `project_admins` on each `projects` entry, and `unsafe_dev_server` in the inventory.
 - **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L51 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L123 "§doc users.roles") · [dev servers](tasks/main.yml#L164 "§doc users.dev-server") · [one group per project](tasks/main.yml#L184 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L339 "§doc users.keys") · [suspension](tasks/main.yml#L395 "§doc users.suspension") · [root password locked](tasks/main.yml#L441 "§doc users.root-lock") · [sudoers, validated](tasks/main.yml#L485 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L559 "§doc users.notifications") · [shell profile](tasks/main.yml#L588 "§doc users.profile")
 - **sudo**, `templates/sudoers_admins.j2`: [superusers and the session record](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers") · [project-admins](templates/sudoers_admins.j2#L90 "§doc users.sudo-projects")
 - **The dev-server banner**, [templates/admin_profile.j2](templates/admin_profile.j2#L38 "§doc users.dev-banner")

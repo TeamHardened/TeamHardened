@@ -1,0 +1,116 @@
+---
+# =============================================================================
+# base role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml .
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# §doc base.sysctl-setting — Kernel settings on or off
+# Kernel settings: sysctl, in the kernel's own names
+# Learn: roles/base/README.md#kernel-settings
+# -----------------------------------------------------------------------------
+
+# The kernel hardening file (/etc/sysctl.d/99-hardening.conf), as a whole. A
+# setting that conflicts with something you need is better changed alone,
+# in sysctl below; every key is explained, with the attack it stops, in
+# roles/base/templates/sysctl-hardening.conf.j2 .
+sysctl_hardening_enabled: true
+
+# Set only what you change, by the kernel's own key names (sysctl -a), merged
+# over sysctl_defaults below:
+#
+#   sysctl:
+#     kernel.sysrq: 176                # allow sync, remount read-only, reboot
+#     vm.swappiness: 10                # a key the defaults do not set
+#
+# A key not in the defaults is added at the end of the file. The keys a
+# Kubernetes node needs (forwarding, bridge filtering, overcommit) are set by
+# container_mode and refused here. Every change from the playbook's value is
+# a hardening setting turned down, and every run says so.
+sysctl: {}
+
+# The playbook's own values. Change them through sysctl above, not here.
+sysctl_defaults:
+  net.ipv4.icmp_echo_ignore_broadcasts: 1
+  net.ipv4.icmp_ignore_bogus_error_responses: 1
+  net.ipv4.conf.all.accept_redirects: 0
+  net.ipv4.conf.default.accept_redirects: 0
+  net.ipv6.conf.all.accept_redirects: 0
+  net.ipv6.conf.default.accept_redirects: 0
+  net.ipv4.conf.all.secure_redirects: 0
+  net.ipv4.conf.default.secure_redirects: 0
+  net.ipv4.conf.all.send_redirects: 0
+  net.ipv4.conf.default.send_redirects: 0
+  net.ipv4.conf.all.accept_source_route: 0
+  net.ipv4.conf.default.accept_source_route: 0
+  net.ipv6.conf.all.accept_source_route: 0
+  net.ipv6.conf.default.accept_source_route: 0
+  net.ipv4.conf.all.log_martians: 1
+  net.ipv4.conf.default.log_martians: 1
+  net.ipv4.conf.all.rp_filter: 1
+  net.ipv4.conf.default.rp_filter: 1
+  net.ipv4.tcp_syncookies: 1
+  net.ipv4.tcp_rfc1337: 1
+  kernel.randomize_va_space: 2
+  kernel.kptr_restrict: 1
+  kernel.dmesg_restrict: 1
+  kernel.perf_event_paranoid: 2
+  kernel.yama.ptrace_scope: 1
+  kernel.sysrq: 0
+  fs.suid_dumpable: 0
+  fs.protected_hardlinks: 1
+  fs.protected_symlinks: 1
+  kernel.unprivileged_bpf_disabled: 1
+  net.core.bpf_jit_harden: 2
+
+# -----------------------------------------------------------------------------
+# §doc base.settings — Base escape hatches
+# Base role — escape hatches (each default is the hardened behaviour)
+# Learn: roles/base/README.md#a-smaller-target
+# -----------------------------------------------------------------------------
+
+# Whether Ansible sets/enforces the configured server timezone. Escape hatch
+# for hosts where cloud-init or another tool already owns this setting.
+# Cosmetic only — affects log-timestamp correlation across hosts, not attack
+# surface.
+base_timezone_enforcement_enabled: true
+
+# Keep legacy cleartext-credential packages (telnet, ftp, rsh, NIS)
+# installed. 🚨 true leaves plaintext-credential tools installed and
+# exploitable — only for a specific legacy dependency on one of them; every
+# run warns.
+base_insecure_packages_enabled: false
+
+# Leave the services listed in base_disable_services (avahi, cups, rpcbind,
+# nfs-server, etc) running. 🚨 true leaves those listening network daemons
+# running, expanding remote attack surface; every run warns.
+base_unused_services_enabled: false
+
+# Whether to enforce the local password-quality policy (pwquality.conf) for
+# sudo/console/service-account passwords. Disabling allows trivially weak
+# local passwords — a direct compromise path for anyone reaching a password
+# prompt.
+pam_password_quality_enabled: true
+
+# -----------------------------------------------------------------------------
+# §doc base.updates-setting — Automatic updates
+# Unattended upgrades
+# Learn: roles/base/README.md#patching
+# -----------------------------------------------------------------------------
+
+# Whether to configure and run the distro's automatic security-patch
+# mechanism (unattended-upgrades / dnf-automatic / zypper timer). Disabling
+# leaves known CVEs unpatched until manual intervention.
+unattended_upgrades_enabled: true
+# Recipients of the update reports (unattended-upgrades, dnf-automatic,
+# openSUSE's patch script, vendor package updates): the security list, like
+# every other alert.
+unattended_upgrades_email: "{{ alert_email }}"
+unattended_upgrades_reboot_enabled: false # Enable only during maintenance windows
+# The reboot's time of day, in unattended-upgrades' own format
+# (Automatic-Reboot-Time). Debian and Ubuntu only: on Rocky, AlmaLinux and
+# openSUSE the playbook's update timers never reboot.
+unattended_upgrades_reboot_time: "04:00"
+
+# =============================================================================

@@ -1,0 +1,28 @@
+---
+# =============================================================================
+# base role — internal values (not settings: change the kernel's settings
+# through sysctl, defaults/main.yml)
+# =============================================================================
+
+# sysctl keys the playbook sets itself on a Kubernetes node (container_mode:
+# kubernetes, templates/sysctl-hardening.conf.j2): refused in sysctl.
+base_sysctl_owned_keys:
+  - net.ipv4.ip_forward
+  - net.ipv6.conf.all.forwarding
+  - net.bridge.bridge-nf-call-iptables
+  - net.bridge.bridge-nf-call-ip6tables
+  - vm.overcommit_memory
+  - vm.panic_on_oom
+
+# The values written to the hardening file: the playbook's sysctl_defaults
+# with the deployment's sysctl over them.
+base_sysctl_effective: "{{ sysctl_defaults | combine(sysctl | default({})) }}"
+
+# The keys this deployment changed from the playbook's value.
+base_sysctl_changed: >-
+  {%- set out = [] -%}
+  {%- for key, value in (sysctl | default({})).items()
+        if key in sysctl_defaults and value | string != sysctl_defaults[key] | string -%}
+    {%- set _ = out.append(key) -%}
+  {%- endfor -%}
+  {{ out }}

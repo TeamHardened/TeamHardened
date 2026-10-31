@@ -220,7 +220,7 @@
 #            into that release's notes (Cloudflare publishes no separate
 #            checksums file or signature for the raw binaries).
 #   pinned — cloudflared_suse_version, checked against
-#            cloudflared_suse_checksum_amd64/arm64 in advanced.yml.
+#            cloudflared_suse_sha256_amd64/arm64 in advanced.yml.
 # -----------------------------------------------------------------------------
 
 - name: Check installed cloudflared binary version (openSUSE Leap)
@@ -280,7 +280,7 @@
            | regex_search('(?m)^' ~ (asset | regex_escape) ~ ':[ \t]*[0-9a-fA-F]{64}[ \t\r]*$') | default('', true)
            | regex_replace('^[^:]*:', '') | trim | lower }}
       {%- else -%}
-        {{ (cloudflared_suse_checksum_amd64 if asset.endswith('amd64') else cloudflared_suse_checksum_arm64) | lower }}
+        {{ (cloudflared_suse_sha256_amd64 if asset.endswith('amd64') else cloudflared_suse_sha256_arm64) | lower }}
       {%- endif -%}
   when:
     - ansible_facts.os_family == 'Suse'
@@ -293,7 +293,7 @@
       SECURITY CHECK FAILED: no SHA256 for {{ _cloudflared_asset }} could be
       found {{ 'in the release notes of cloudflared ' ~ base_gh_version
       ~ ' (https://github.com/cloudflare/cloudflared/releases/tag/' ~ base_gh_version ~ ')'
-      if base_gh_source == 'latest' else 'in cloudflared_suse_checksum_amd64/arm64 (settings.yml)' }}.
+      if base_gh_source == 'latest' else 'in cloudflared_suse_sha256_amd64/arm64 (settings.yml)' }}.
       Nothing was installed — an unverified binary is never put in place.
       If Cloudflare changed its release-notes format, switch to
       standalone_tools_update_policy: pinned and pin a version + checksum.

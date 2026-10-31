@@ -26,7 +26,7 @@
 #      next to each package) is verified with gpgv against a keyring that
 #      contains ONLY that key. Both modes.
 #   3. pinned mode also checks the SHA256 committed in advanced.yml
-#      (protonmail_bridge_checksum_deb/_rpm) — a release you have not
+#      (protonmail_bridge_sha256_deb/_rpm) — a release you have not
 #      reviewed can never be installed, even if correctly signed.
 #   4. RPMs: the embedded RPM signature is verified by rpm/dnf/zypper too
 #      (the verified key is imported into the RPM database), so GPG checking
@@ -127,7 +127,7 @@
         protonmail-bridge-{{ base_gh_version }}-1.x86_64.rpm
       {%- endif -%}
     mail_relay_bridge_pinned_sha256: >-
-      {{ protonmail_bridge_checksum_deb if ansible_facts.os_family == 'Debian' else protonmail_bridge_checksum_rpm }}
+      {{ protonmail_bridge_sha256_deb if ansible_facts.os_family == 'Debian' else protonmail_bridge_sha256_rpm }}
   when: base_gh_needs_install | bool
 
 - name: Fail when the Proton Mail Bridge release has no package for this distribution

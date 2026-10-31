@@ -1,0 +1,19 @@
+---
+# Settings for the host as a whole, read by the playbook's own checks.
+
+# =============================================================================
+# Supported distributions — escape hatch
+# =============================================================================
+
+# The play stops before changing anything if the target is not one of the
+# supported releases (Debian 13, Ubuntu 26.04 LTS, Rocky Linux / AlmaLinux 10,
+# openSUSE Leap 16.0 — see "Supported Target Distributions" in README.md).
+# Package names, vendor repository paths and security defaults change between
+# releases, so on an untested release a role can fail part-way through or,
+# worse, silently skip a security control.
+#
+# Setting this to true downgrades that hard stop to a loud warning printed on
+# every run. Use it only as a temporary bridge (e.g. while preparing a
+# migration); the supported route is to upgrade the OS in place, or to build a
+# fresh host on a supported release and restore data with the backup role.
+unsupported_distro_enabled: false

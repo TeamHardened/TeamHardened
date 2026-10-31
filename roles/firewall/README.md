@@ -84,7 +84,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Docker and other services can bind to `0.0.0.0` and accidentally become internet-accessible if the firewall doesn't have explicit rules. This playbook derives UFW allow rules from the `public_ports` list in `projects[]` — the firewall configuration is the single source of truth for internet exposure, not the application's bind address. A service that binds to a public port not in this list stays unreachable.
 >
-> **Configurable:** `firewall_port_whitelist_enabled` — turning it off opens nothing new; it only withholds the ports you meant to open. **In the code:** [the task](tasks/main.yml#L334 "§doc firewall.allowed-ports"), [the setting](../common/defaults/main/advanced.yml#L222 "§doc firewall.settings").
+> **Configurable:** `firewall_port_whitelist_enabled` — turning it off opens nothing new; it only withholds the ports you meant to open. **In the code:** [the task](tasks/main.yml#L334 "§doc firewall.allowed-ports"), [the setting](../common/defaults/main/advanced.yml#L171 "§doc firewall.settings").
 
 </details>
 
@@ -95,7 +95,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Some inter-service ports (replication, cluster communication, admin APIs) should be accessible from sibling servers but not from the open internet. The `peer_ports` field in `projects[]` generates UFW rules that allow a given port from specific source IPs only. A database replication port open to a known peer is a very different risk profile from the same port open to `0.0.0.0`.
 >
-> **Configurable:** `firewall_peer_restrictions_enabled` — turning it off removes the access granted to peers; nothing becomes more exposed. **In the code:** [the task](tasks/main.yml#L455 "§doc firewall.cross-host"), [the setting](../common/defaults/main/advanced.yml#L222 "§doc firewall.settings").
+> **Configurable:** `firewall_peer_restrictions_enabled` — turning it off removes the access granted to peers; nothing becomes more exposed. **In the code:** [the task](tasks/main.yml#L455 "§doc firewall.cross-host"), [the setting](../common/defaults/main/advanced.yml#L171 "§doc firewall.settings").
 
 </details>
 
@@ -106,7 +106,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > For services on the host, a port in `ufw_blocked_ports` gets an explicit `DENY` rule (INPUT), so it stays closed even if something later adds an `ALLOW` for it, and `ufw status` shows the intent. Container ports are different: Docker rewrites a published port to the container before filtering, so it crosses `FORWARD`, never `INPUT`, and an INPUT `DENY` cannot touch it. There the list works by omission: add no route rule for a blocked host port, and the docker role's UFW-owned `DOCKER-USER` chain drops every published port without one (see [Container traffic and UFW](../docker/README.md#container-traffic-and-ufw), including the caveat for two host ports that share a container port).
 >
-> **Configurable:** `firewall_port_blocking_enabled` — turning it off removes the explicit DENY for host services; a blocked container port still gets no route rule. **In the code:** [the task](tasks/main.yml#L499 "§doc firewall.blocked"), [the setting](../common/defaults/main/advanced.yml#L222 "§doc firewall.settings").
+> **Configurable:** `firewall_port_blocking_enabled` — turning it off removes the explicit DENY for host services; a blocked container port still gets no route rule. **In the code:** [the task](tasks/main.yml#L499 "§doc firewall.blocked"), [the setting](../common/defaults/main/advanced.yml#L171 "§doc firewall.settings").
 
 </details>
 
@@ -135,7 +135,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > UFW logging writes a `[UFW BLOCK]` line to the kernel log for dropped packets (rate-limited to about 3 per minute at `low`). By itself this is just visibility. With the crowdsec role, its `crowdsecurity/iptables` collection reads these lines from `/var/log/kern.log` and bans scanners. Logging is set to "low" (only blocked traffic, not allowed traffic) to avoid filling disks during normal operation.
 >
-> **Configurable:** `firewall_logging_enabled` — turning it off changes nothing that is allowed or blocked, but removes the log lines CrowdSec and incident response read. **In the code:** [the task](tasks/main.yml#L627 "§doc firewall.logging"), [the setting](../common/defaults/main/advanced.yml#L222 "§doc firewall.settings").
+> **Configurable:** `firewall_logging_enabled` — turning it off changes nothing that is allowed or blocked, but removes the log lines CrowdSec and incident response read. **In the code:** [the task](tasks/main.yml#L627 "§doc firewall.logging"), [the setting](../common/defaults/main/advanced.yml#L171 "§doc firewall.settings").
 >
 > [Read more 🡽](https://ubuntu.com/server/docs/security-firewall)
 
@@ -218,7 +218,7 @@ Add it to `ufw_allowed_ports` ([quickstart.yml](../common/defaults/main/quicksta
 
 ### Turning on egress filtering
 
-Leave `egress_filtering_enabled` off until you know what the server must reach. Then turn it on, run the playbook, and watch the blocked-connection log (`/var/log/ufw-egress-block.log`, set up by the [logging role](../logging/README.md)) for a while: anything legitimate that shows up there needs an entry in `firewall_egress_allow` ([advanced.yml](../common/defaults/main/advanced.yml#L165 "§doc firewall.egress-settings")).
+Leave `egress_filtering_enabled` off until you know what the server must reach. Then turn it on, run the playbook, and watch the blocked-connection log (`/var/log/ufw-egress-block.log`, set up by the [logging role](../logging/README.md)) for a while: anything legitimate that shows up there needs an entry in `firewall_egress_allow` ([advanced.yml](../common/defaults/main/advanced.yml#L114 "§doc firewall.egress-settings")).
 
 ### Rule pruning
 
@@ -230,7 +230,7 @@ This role is tagged `bootstrap` and runs fourth, after `base`, `users` and `ssh`
 
 ## Where it lives in the code
 
-- **Settings you change:** [public ports](../common/defaults/main/quickstart.yml#L143 "§doc firewall.allowed-ports-setting") and [manual peer rules](../common/defaults/main/quickstart.yml#L157 "§doc firewall.cross-host-setting") (`quickstart.yml`); [egress filtering and blocked ports](../common/defaults/main/advanced.yml#L165 "§doc firewall.egress-settings"), [the escape hatches](../common/defaults/main/advanced.yml#L222 "§doc firewall.settings") and [pruning](../common/defaults/main/advanced.yml#L235 "§doc firewall.prune-setting") (`advanced.yml`); each project's `public_ports`, `peer_ports` and `egress_ports` in `projects` (`features.yml`).
+- **Settings you change:** [public ports](../common/defaults/main/quickstart.yml#L143 "§doc firewall.allowed-ports-setting") and [manual peer rules](../common/defaults/main/quickstart.yml#L157 "§doc firewall.cross-host-setting") (`quickstart.yml`); [egress filtering and blocked ports](../common/defaults/main/advanced.yml#L114 "§doc firewall.egress-settings"), [the escape hatches](../common/defaults/main/advanced.yml#L171 "§doc firewall.settings") and [pruning](../common/defaults/main/advanced.yml#L184 "§doc firewall.prune-setting") (`advanced.yml`); each project's `public_ports`, `peer_ports` and `egress_ports` in `projects` (`features.yml`).
 - **The tasks**, `tasks/main.yml`: [UFW installed](tasks/main.yml#L120 "§doc firewall.install") · [a clean baseline on the first run](tasks/main.yml#L182 "§doc firewall.reset") · [default policies](tasks/main.yml#L226 "§doc firewall.defaults") · [SSH rate limit](tasks/main.yml#L274 "§doc firewall.ssh-limit") · [public ports](tasks/main.yml#L334 "§doc firewall.allowed-ports") · [projects' public ports](tasks/main.yml#L412 "§doc firewall.public-ports") · [peer rules](tasks/main.yml#L455 "§doc firewall.cross-host") · [explicit DENY](tasks/main.yml#L499 "§doc firewall.blocked") · [UFW enabled](tasks/main.yml#L549 "§doc firewall.enable") · [firewalld masked](tasks/main.yml#L582 "§doc firewall.firewalld") · [logging](tasks/main.yml#L627 "§doc firewall.logging")
 - **Peers**, [tasks/cross_host_rules.yml](tasks/cross_host_rules.yml#L2 "§doc firewall.cross-host-gen"); **per-account rules** for the projects and the WAF, [tasks/owner_rules.yml](tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"); **pruning**, [tasks/prune.yml](tasks/prune.yml#L2 "§doc firewall.prune")
 - **Egress**, `tasks/egress.yml`: [the overview](tasks/egress.yml#L48 "§doc firewall.egress") · [rules per feature](tasks/egress.yml#L116 "§doc firewall.egress-auto") · [the mail relay](tasks/egress.yml#L152 "§doc firewall.egress-smtp") · [webhooks](tasks/egress.yml#L397 "§doc firewall.egress-webhook") · [shared rules merged](tasks/egress.yml#L605 "§doc firewall.egress-merge"); the mail relay's [provider ranges](filter_plugins/smtp_egress.py#L2 "§doc firewall.smtp-ranges"), [DNS-following rules](tasks/smtp_resolved.yml#L2 "§doc firewall.smtp-resolved") and [their refresh script](templates/smtp-egress-refresh.sh.j2#L2 "§doc firewall.smtp-refresh")

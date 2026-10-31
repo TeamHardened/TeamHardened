@@ -4,6 +4,31 @@
 # when this module is loaded — sysctl --system silently ignores missing keys,
 # so if the module is absent the settings take no effect and kube-proxy breaks.
 # Persisted in /etc/modules-load.d/ so the module loads on every reboot.
+# §doc base.sysctl-checks — sysctl checked
+# sysctl holds kernel keys and their values. The keys a Kubernetes node needs
+# are set by container_mode and refused here; a misspelt key is reported by
+# `sysctl --system` below, which fails the run.
+- name: Validate sysctl
+  ansible.builtin.assert:
+    that:
+      - sysctl is mapping
+      - sysctl.keys() | reject('match', '^[a-z0-9_]+(\\.[A-Za-z0-9_*@:-]+)+$') | list | length == 0
+      - sysctl.keys() | select('in', base_sysctl_owned_keys) | list | length == 0
+    fail_msg: >-
+      sysctl takes kernel keys (sysctl -a) and their values, as a map; the
+      keys a Kubernetes node needs ({{ base_sysctl_owned_keys | join(', ') }})
+      are set by container_mode. Got: {{ sysctl | to_json }}
+    quiet: true
+
+- name: Warn about each kernel hardening setting this deployment turned down
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  {{ item }} is {{ base_sysctl_effective[item] }} (sysctl; the
+      playbook's value is {{ sysctl_defaults[item] }}): a kernel hardening
+      setting is relaxed. What it protects against is explained beside it in
+      /etc/sysctl.d/99-hardening.conf (roles/base/templates/sysctl-hardening.conf.j2).
+  loop: "{{ base_sysctl_changed }}"
+
 - name: Ensure br_netfilter module is loaded (Kubernetes networking prerequisite)
   community.general.modprobe:
     name: br_netfilter

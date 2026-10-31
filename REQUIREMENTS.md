@@ -15,7 +15,7 @@ These cover the defaults: rootless Podman, the security tools that are on out of
 **Operating system:** one of the releases listed under
 [Target server distributions](README.md#target-server-distributions) (Debian 13,
 Ubuntu Server 26.04 LTS, Rocky Linux 10 / AlmaLinux 10, openSUSE Leap 16.0).
-The playbook stops on any other release unless `allow_unsupported_distro` is set.
+The playbook stops on any other release unless `unsupported_distro_enabled` is set.
 
 **CPU on Rocky Linux 10:** the x86_64 build of Rocky Linux 10 (like RHEL 10)
 requires an x86-64-v3 CPU (roughly Intel Haswell / AMD Excavator or newer, with

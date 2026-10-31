@@ -1,0 +1,176 @@
+---
+# Update policies and version pins, read by every role that installs from a
+# vendor or a release download. All the pins are here, in one place, so a
+# review of what versions a host runs reads one file.
+
+# §doc base.vendor-setting — Vendor package policy and pins
+# Vendor package updates (Docker, Tailscale, CrowdSec, Falco, cloudflared, Wazuh)
+# Learn: roles/base/README.md#choosing-auto-or-pinned
+# =============================================================================
+
+# Software installed from a VENDOR's own repository (download.docker.com,
+# pkgs.tailscale.com, packagecloud.io/crowdsec, ...) is invisible to the
+# distro security updaters above: unattended-upgrades only trusts the distro's
+# -security origin, dnf-automatic only applies packages that carry a security
+# advisory, and `zypper patch` only applies distro patches. Without this
+# mechanism, every vendor daemon stays at whatever version was current on the
+# day the host was provisioned — forever. Those daemons run as root and most
+# face the network, so a single unpatched CVE in one of them is a full host
+# compromise.
+#
+# The base role deploys /usr/local/sbin/vendor-package-update.sh plus systemd
+# timers, and each enabled vendor role registers its package names in
+# /etc/vendor-packages.d/<role>.list . Only the listed packages are ever
+# touched. See roles/base/README.md ("Vendor package updates") for details.
+# On openSUSE, Docker comes from the distribution repository (Docker publishes
+# no x86_64/aarch64 SLES packages), so it is a normal distro package there:
+# patched by `zypper patch`, not by this mechanism, and needs no pin.
+#
+#   auto   (default) — listed packages are upgraded daily (vendor_packages_update_schedule)
+#                      and an email lists each upgrade (old → new version).
+#                      Failures are emailed too. Closes the CVE window
+#                      automatically. Docker's daemon.json sets
+#                      "live-restore": true, so a Docker engine upgrade does
+#                      NOT stop your running containers.
+#   pinned           — every vendor package is installed at the exact version
+#                      in vendor_package_versions below and held (apt-mark
+#                      hold / dnf versionlock / zypper addlock). Nothing
+#                      upgrades on its own, and a NEW host gets the same
+#                      version as the old ones, so a freshly published
+#                      malicious or broken release cannot arrive until you
+#                      deliberately bump the pin. A weekly job
+#                      (vendor_packages_check_schedule) emails you when newer
+#                      versions exist.
+#
+# ⚠️  TRADEOFF: `pinned` trades supply-chain protection for patch latency —
+# security fixes reach this host only when YOU bump the pin and re-run the
+# playbook. Choose it only if someone reads the weekly "updates available"
+# email and acts on it (e.g. a change-window process). Switching back to
+# `auto` releases the holds on the next playbook run.
+vendor_packages_update_policy: auto
+
+# Exact versions for vendor_packages_update_policy: pinned (ignored in auto).
+# Keys are package names, values are the UPSTREAM version string — always
+# QUOTED, otherwise YAML reads 1.10 as the number 1.1. Every package of every
+# enabled vendor role needs an entry, or the play stops and tells you which
+# one is missing.
+#
+# Easiest way to fill this in: on a host that already has the packages, run
+#   sudo /usr/local/sbin/vendor-package-update.sh report
+# and paste its output here. To see which versions a repository offers:
+#   Debian/Ubuntu: apt-cache policy <pkg>      RHEL: dnf list --showduplicates <pkg>
+#   openSUSE:      zypper search -s <pkg>
+#
+# To BUMP a pin: change the version here, run the playbook (or just the
+# affected role, e.g. --tags docker), and the role unlocks, upgrades, and
+# re-locks the package. Downgrades are refused on purpose — see the base README.
+vendor_package_versions: {}
+# Example (illustrative versions — use the `report` output for real ones):
+# vendor_package_versions:
+#   docker-ce: "29.8.1"
+#   docker-ce-cli: "29.8.1"
+#   containerd.io: "2.1.4"
+#   docker-buildx-plugin: "0.29.1"
+#   docker-compose-plugin: "2.40.0"
+#   tailscale: "1.88.3"
+
+# systemd OnCalendar expressions. A random delay of up to one hour is added
+# to the update run so a fleet of hosts does not restart the same daemons
+# (and hit the same vendor mirror) at the same moment. Pick an update time
+# when a brief daemon restart is acceptable (Tailscale reconnects, CrowdSec
+# reloads its bouncer). The check runs weekly and only sends mail when a newer
+# version exists for a pinned package.
+vendor_packages_update_schedule: "*-*-* 04:30:00"
+vendor_packages_check_schedule: "Mon *-*-* 07:30:00"
+
+# =============================================================================
+# §doc base.standalone-setting — Standalone tools policy and pins
+# Standalone tools (Trivy, kube-bench, Proton Mail Bridge, cloudflared on openSUSE)
+# Learn: roles/base/README.md#choosing-auto-or-pinned
+# =============================================================================
+
+# Tools this playbook installs OUTSIDE the distro and the vendor-package
+# mechanism above: Trivy (from Aqua's repository; on openSUSE the distro's
+# own trivy package, which this policy does not affect), and binaries downloaded
+# from the vendors' GitHub releases — kube-bench, Proton Mail Bridge, and
+# cloudflared on openSUSE (Cloudflare has no zypper repository). Independent
+# of vendor_packages_update_policy.
+#
+#   auto   (default) — stay current automatically:
+#            Trivy:  upgraded daily by vendor-package-update.timer, and each
+#                    upgrade is emailed (it joins the vendor package updater).
+#            GitHub tools: on EACH PLAYBOOK RUN the newest release is looked
+#                    up via the GitHub API, downloaded, and verified against
+#                    what the vendor publishes for that release before it is
+#                    installed — kube-bench: its checksums.txt asset;
+#                    Proton Mail Bridge: Proton's GPG signature (pinned key
+#                    fingerprint); cloudflared: the SHA256 list in the release
+#                    notes. Nothing is installed if verification fails; if
+#                    GitHub is unreachable the installed version is kept.
+#   pinned           — install exactly the versions below and never move them:
+#            Trivy:  installed at trivy_version and held (apt-mark hold /
+#                    dnf versionlock); a weekly email lists
+#                    newer versions.
+#            GitHub tools: the pinned version, verified against the SHA256
+#                    committed below; each run prints a ⚠️ notice when a newer
+#                    release exists.
+#
+# WHY pinned exists — a real incident: on 2026-03-19 attackers with stolen
+# credentials pushed malicious Trivy v0.69.4 through Aqua Security's own
+# release pipeline — including the very deb/rpm repository the sbom_scan role
+# uses — and later poisoned Docker Hub images 0.69.5/0.69.6 (CVE-2026-33634,
+# GHSA-69fq-xp46-6x23). The packages were properly signed: a correctly
+# signed, correctly checksummed release can still be malicious when the
+# vendor itself is compromised. Only "don't install what you haven't
+# reviewed" stops that.
+#
+# ⚠️  TRADEOFF: pinned trades that protection for patch latency — fixes for
+# these tools' own CVEs reach the host only when YOU bump a pin. Choose it
+# only if someone acts on the "newer version" notices.
+standalone_tools_update_policy: auto
+
+# --- Pins (used when standalone_tools_update_policy: pinned) -----------------
+# Versions are always QUOTED (YAML reads 1.10 as 1.1). The GitHub tools also
+# need the SHA256 of the exact release asset; in auto mode these pins are the
+# fallback when GitHub cannot be reached on a host's first install.
+#
+# To BUMP a pin: read the release notes, then update the version AND its
+# checksum(s) and re-run the playbook (or --tags <role>). Where the checksums
+# come from is noted per tool; each role's README has copy-paste commands.
+# Downgrades are refused on purpose (raise the pin instead, or uninstall by
+# hand to roll back).
+
+# Trivy — upstream version in Aqua's apt/rpm repository (no checksum needed:
+# the repository's signing key is fingerprint-verified and every package is
+# GPG-checked). ⚠️ Aqua's repository keeps ONLY the newest release, so a NEW
+# host cannot install an older pin — bump it after reviewing the newest one.
+# 0.75.0: latest release on 2026-10-04, published 2026-10-01, well after the
+# malicious 0.69.4 (CVE-2026-33634). Never pin 0.69.4.
+trivy_version: "0.75.0"
+
+# kube-bench (only with kube_bench_enabled: true on Kubernetes nodes).
+# Checksums: kube-bench_0.16.0_checksums.txt from the v0.16.0 GitHub release
+#   curl -sL https://github.com/aquasecurity/kube-bench/releases/download/v0.16.0/kube-bench_0.16.0_checksums.txt | grep linux_
+kube_bench_version: "0.16.0"
+kube_bench_sha256_amd64: "82dbc7e598740dc9344d41f8ad0b8210d57c4c00bdb2c5f1d8a69a2b98baddcf"
+kube_bench_sha256_arm64: "64500561f5fcaa3f86fe951ed26bbfc28f7bbf3d2eac13843abfd2924955d10b"
+
+# Helm (only with bunkerweb_enabled on container_mode: kubernetes; installed
+# on the first kube_control_plane host). Checksums: the .sha256sum files
+# next to each archive:
+#   curl -sL https://get.helm.sh/helm-v3.21.4-linux-amd64.tar.gz.sha256sum
+helm_version: "3.21.4"
+helm_sha256_amd64: "61f88ab166748cb19604d7884cb100ae9ccb13804ddeb98e08af167eacbb6a14"
+helm_sha256_arm64: "b54c04b4e0b2540bbdc08c17a121dab70e9a2ed0de5705528fec68a5fd3b85a7"
+
+# §doc mail.bridge-pins — Bridge version pins
+# Learn: roles/mail_relay/README.md#bridge-updates-and-package-verification
+# Proton Mail Bridge (only with mail_relay_provider: protonmail; amd64 only).
+# Proton publishes GPG signatures, not checksum files. These are the sha256sum
+# of the v3.27.0 packages downloaded 2026-10-04 after verifying their
+# detached .sig against Proton's key D51E64D3E63EDC3EEF7864CEE2C75D68E6234B07;
+# they equal the asset digests GitHub reports for the release. The signature
+# is checked on every install as well (both modes).
+protonmail_bridge_version: "3.27.0"
+protonmail_bridge_sha256_deb: "4ae1f9a38392379a08ab6cfb61b44078a339f55d1d366bbba0a0d9acf901e900" # protonmail-bridge_3.27.0-1_amd64.deb
+protonmail_bridge_sha256_rpm: "edfdf032eadd2bc6c6a49279e5c2e6921d5955ea9d4f013b99094ce7cb73a08d" # protonmail-bridge-3.27.0-1.x86_64.rpm

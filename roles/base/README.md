@@ -18,7 +18,7 @@ Every installed program and every running service is something an attacker can t
 
 ![What the kernel settings change](diagrams/kernel.svg)
 
-The Linux kernel has hundreds of switches (*sysctls*) whose defaults favour compatibility over safety. This role turns about thirty of them towards safety, in three groups. **Local exploits** become harder to aim: an attacker who can already run a program cannot easily learn where the kernel's code and data are in memory, inspect other processes, or load programs into the kernel. **Network tricks** are refused: forged source addresses, redirections from other machines and floods of half-open connections. **Leaks and misuse** are blocked: a crashing program cannot write its memory (possibly holding keys and passwords) to disk.
+The Linux kernel has hundreds of switches (*sysctls*) whose defaults favour compatibility over safety. This role turns about thirty of them towards safety, in three groups. **Local exploits** become harder to aim: an attacker who can already run a program cannot easily learn where the kernel's code and data are in memory, inspect other processes, or load programs into the kernel. **Network tricks** are refused: forged source addresses, redirections from other machines and floods of half-open connections. **Leaks and misuse** are blocked: a crashing program cannot write its memory (possibly holding keys and passwords) to disk. Each can be changed on its own, by the kernel's own name, in `sysctl` (`kernel.sysrq: 176`); every run warns about each one a deployment turns down.
 
 ### Patching
 
@@ -56,10 +56,10 @@ Many roles find things worth telling a person about: a scan finding, a failed ba
 | Cleartext-password tools | [removed](tasks/packages.yml#L24 "§doc base.remove-packages") |
 | Unneeded network services | [stopped and disabled](tasks/services.yml#L19 "§doc base.services") |
 | Malware staged in shared memory | [/dev/shm mounted noexec,nosuid,nodev](tasks/mounts.yml#L24 "§doc base.shm") |
-| Kernel exploits | [memory and exploit mitigation](templates/sysctl-hardening.conf.j2#L96 "§doc base.sysctl-kernel"), [BPF restrictions](templates/sysctl-hardening.conf.j2#L179 "§doc base.sysctl-bpf") |
-| Spoofing, redirects, floods | [ICMP](templates/sysctl-hardening.conf.j2#L10 "§doc base.sysctl-icmp"), [routing](templates/sysctl-hardening.conf.j2#L27 "§doc base.sysctl-routing") and [TCP](templates/sysctl-hardening.conf.j2#L79 "§doc base.sysctl-tcp") settings |
-| Secrets written to disk by a crash | [core dumps off in three layers](tasks/sysctl.yml#L47 "§doc base.core-dumps") |
-| Link tricks in shared directories | [protected hard and symbolic links](templates/sysctl-hardening.conf.j2#L146 "§doc base.sysctl-fs") |
+| Kernel exploits | [memory and exploit mitigation](templates/sysctl-hardening.conf.j2#L108 "§doc base.sysctl-kernel"), [BPF restrictions](templates/sysctl-hardening.conf.j2#L191 "§doc base.sysctl-bpf") |
+| Spoofing, redirects, floods | [ICMP](templates/sysctl-hardening.conf.j2#L22 "§doc base.sysctl-icmp"), [routing](templates/sysctl-hardening.conf.j2#L39 "§doc base.sysctl-routing") and [TCP](templates/sysctl-hardening.conf.j2#L91 "§doc base.sysctl-tcp") settings |
+| Secrets written to disk by a crash | [core dumps off in three layers](tasks/sysctl.yml#L72 "§doc base.core-dumps") |
+| Link tricks in shared directories | [protected hard and symbolic links](templates/sysctl-hardening.conf.j2#L158 "§doc base.sysctl-fs") |
 | Weak local passwords | [password quality rules](tasks/pam.yml#L28 "§doc base.pwquality") |
 | Known vulnerabilities left unpatched | [daily security updates](tasks/unattended_upgrades.yml#L2 "§doc base.updates"), [vendor package updates](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates"), [standalone tools checked each run](tasks/github_release.yml#L2 "§doc base.github-release") |
 | An alert lost, or a report readable in a mailbox | [host-alert](templates/host-alert.j2#L6 "§doc base.host-alert"): logged first, report kept on the server, only a summary mailed |
@@ -77,7 +77,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Daylight saving time transitions create a 1-hour window where log timestamps repeat (fall-back) or skip (spring-forward). If you are correlating logs from multiple servers during a security incident and they use different timezones, events appear out of order or missing. Keeping all servers in UTC eliminates these gaps and makes cross-host forensic timelines unambiguous.
 >
-> **Configurable:** `base_timezone_enforcement_enabled` — turn it off only where cloud-init or an image already owns the timezone. **In the code:** [the task](tasks/main.yml#L59 "§doc base.timezone"), [the setting](../common/defaults/main/advanced.yml#L418 "§doc base.settings").
+> **Configurable:** `base_timezone_enforcement_enabled` — turn it off only where cloud-init or an image already owns the timezone. **In the code:** [the task](tasks/main.yml#L59 "§doc base.timezone"), [the setting](defaults/main.yml#L68 "§doc base.settings").
 
 </details>
 
@@ -88,7 +88,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Legacy protocols like telnet, FTP, and rsh were designed before encryption was standard — they send your username, password, and all data in plaintext that anyone on the same network can read with a packet sniffer. There is no situation on a modern server where these should be installed. Removing the packages prevents them from being accidentally started or exploited via a vulnerability in a daemon you didn't know was there.
 >
-> **Configurable:** `base_remove_insecure_packages` — turning it off leaves cleartext-password tools installed. **In the code:** [the task](tasks/packages.yml#L24 "§doc base.remove-packages"), [the setting](../common/defaults/main/advanced.yml#L418 "§doc base.settings").
+> **Configurable:** `base_insecure_packages_enabled` — 🚨 `true` leaves cleartext-password tools installed. **In the code:** [the task](tasks/packages.yml#L24 "§doc base.remove-packages"), [the setting](defaults/main.yml#L68 "§doc base.settings").
 
 </details>
 
@@ -275,7 +275,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Every running service is a potential attack surface — an unpatched vulnerability in a daemon you don't need is just as dangerous as one you do. The `base` role stops and disables services like Bluetooth, CUPS (printing), and avahi (mDNS discovery) that have no place on a headless server. Fewer running processes means fewer things that can be exploited.
 >
-> **Configurable:** `base_disable_unused_services` — turning it off leaves those listening daemons running. **In the code:** [the task](tasks/services.yml#L19 "§doc base.services"), [the setting](../common/defaults/main/advanced.yml#L418 "§doc base.settings").
+> **Configurable:** `base_unused_services_enabled` — 🚨 `true` leaves those listening daemons running. **In the code:** [the task](tasks/services.yml#L19 "§doc base.services"), [the setting](defaults/main.yml#L68 "§doc base.settings").
 
 </details>
 
@@ -286,7 +286,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > While SSH password authentication is disabled, local passwords still matter — for sudo prompts, console access, and service accounts. The `pam_pwquality` module enforces a minimum of 12 characters with mixed case, digits, and symbols; rejects passwords containing the username; checks against a dictionary of common words; and requires 8 different characters from any previous password. This prevents trivially-guessable passwords on accounts that have local shell access.
 >
-> **Configurable:** `pam_password_quality_enabled` — turning it off allows trivially weak local passwords. **In the code:** [the task](tasks/pam.yml#L28 "§doc base.pwquality"), [the setting](../common/defaults/main/advanced.yml#L418 "§doc base.settings").
+> **Configurable:** `pam_password_quality_enabled` — turning it off allows trivially weak local passwords. **In the code:** [the task](tasks/pam.yml#L28 "§doc base.pwquality"), [the setting](defaults/main.yml#L68 "§doc base.settings").
 >
 > [Read more 🡽](https://github.com/libpwquality/libpwquality)
 
@@ -299,7 +299,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The time between a CVE being published and an attacker having a working exploit is shrinking — sometimes measured in hours. Waiting for a weekly patch window leaves systems exposed. This playbook enables unattended-upgrades (Debian/Ubuntu), dnf-automatic (RHEL), or a zypper-based systemd timer (openSUSE) to apply security advisories daily, with email confirmation of what was patched. Only security packages are updated automatically; major version changes require a manual run.
 >
-> **Configurable:** `unattended_upgrades_enabled` — turning it off leaves known vulnerabilities open until someone patches by hand. **In the code:** [the task](tasks/unattended_upgrades.yml#L2 "§doc base.updates"), [the setting](../common/defaults/main/advanced.yml#L447 "§doc base.updates-setting").
+> **Configurable:** `unattended_upgrades_enabled` — turning it off leaves known vulnerabilities open until someone patches by hand. **In the code:** [the task](tasks/unattended_upgrades.yml#L2 "§doc base.updates"), [the setting](defaults/main.yml#L97 "§doc base.updates-setting").
 >
 > [Read more 🡽](https://wiki.debian.org/UnattendedUpgrades)
 
@@ -312,7 +312,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Software installed from a vendor's own repository is invisible to unattended-upgrades, dnf-automatic and `zypper patch`, which only apply the distro's own security updates. Left alone, these root-level, mostly network-facing daemons would keep the version they had on provisioning day, so every CVE published afterwards would stay exploitable on this host. Under the default `auto` policy a daily timer upgrades exactly the packages the vendor roles registered in `/etc/vendor-packages.d/` and emails what changed (`old → new`); failures are emailed too. Under `pinned`, every vendor package is installed at a reviewed version and held, so a freshly published malicious or broken release cannot reach your hosts until you bump the pin, and a weekly email lists what you are missing. The Wazuh agent is always pinned because it must never be newer than the Wazuh manager. How to switch policies and bump a pin is under [Running it](#running-it).
 >
-> **Configurable:** `vendor_packages_update_policy` — `auto` (default) or `pinned`; see [Choosing auto or pinned](#choosing-auto-or-pinned). **In the code:** [the task](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates"), [the setting](../common/defaults/main/advanced.yml#L464 "§doc base.vendor-setting").
+> **Configurable:** `vendor_packages_update_policy` — `auto` (default) or `pinned`; see [Choosing auto or pinned](#choosing-auto-or-pinned). **In the code:** [the task](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates"), [the setting](../common/defaults/main/updates.yml#L6 "§doc base.vendor-setting").
 
 </details>
 
@@ -323,7 +323,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > `host-alert` logs each alert on syslog facility `local3`, with its report line by line (up to `alert_report_max_lines`), saves the full report to `/var/lib/host-alert/reports/<id>.txt` (root only, for `alert_report_keep_days`), and checks what scripts pass it so a report cannot add mail headers or recipients. Alerts go to the security list unless they name project admins. Tools that write their own email (logwatch, dnf-automatic) hand it to `host-alert --message`. A full disk (`alert_disk_threshold_percent` of space or inodes on the paths in `alert_disk_paths`) and a failed syslog-ng are mailed directly with `--direct`, since they can stop the normal path.
 >
-> **Configurable:** `alert_report_max_lines`, `alert_report_keep_days`, `alert_disk_threshold_percent`, `alert_disk_repeat_hours`, `alert_disk_paths`. **In the code:** [host-alert](templates/host-alert.j2#L6 "§doc base.host-alert"), [the disk check](templates/disk-space-alert.sh.j2#L6 "§doc base.disk-alert"), [the failure alert](templates/service-failure-alert.sh.j2#L6 "§doc base.failure-alert"), [the settings](../common/defaults/main/advanced.yml#L27 "§doc base.alert-settings").
+> **Configurable:** `alert_report_max_lines`, `alert_report_keep_days`, `alert_disk_threshold_percent`, `alert_disk_repeat_hours`, `alert_disk_paths`. **In the code:** [host-alert](templates/host-alert.j2#L6 "§doc base.host-alert"), [the disk check](templates/disk-space-alert.sh.j2#L6 "§doc base.disk-alert"), [the failure alert](templates/service-failure-alert.sh.j2#L6 "§doc base.failure-alert"), [the settings](../common/defaults/main/alerting.yml#L5 "§doc base.alert-settings").
 
 </details>
 
@@ -341,7 +341,7 @@ Nothing changes. Docker manages reverse-path filtering on its own bridge interfa
 <details>
 <summary><strong>Kubernetes</strong> — forwarding and bridge filtering for pod networking</summary>
 
-A node must forward packets between interfaces and let iptables see bridged pod traffic, or pods cannot reach each other or Services. On `container_mode: kubernetes` the role [turns IP forwarding on and loads br_netfilter](templates/sysctl-hardening.conf.j2#L208 "§doc base.sysctl-k8s"), and lets the kubelet over-commit memory as it expects.
+A node must forward packets between interfaces and let iptables see bridged pod traffic, or pods cannot reach each other or Services. On `container_mode: kubernetes` the role [turns IP forwarding on and loads br_netfilter](templates/sysctl-hardening.conf.j2#L220 "§doc base.sysctl-k8s"), and lets the kubelet over-commit memory as it expects.
 
 </details>
 
@@ -407,7 +407,7 @@ Every email subject starts with `alert_email_subject_prefix`. *Vendor packages u
 ### Pinning, and raising a pin
 
 1. On a host that runs the packages, print the installed versions: `sudo /usr/local/sbin/vendor-package-update.sh report`.
-2. Paste the output into `vendor_package_versions` and set `vendor_packages_update_policy: pinned` ([advanced.yml](../common/defaults/main/advanced.yml#L464 "§doc base.vendor-setting")). Quote every version, so YAML does not read `1.10` as `1.1`.
+2. Paste the output into `vendor_package_versions` and set `vendor_packages_update_policy: pinned` ([advanced.yml](../common/defaults/main/updates.yml#L6 "§doc base.vendor-setting")). Quote every version, so YAML does not read `1.10` as `1.1`.
 3. Run the playbook. Each vendor role installs the exact version and holds it.
 
 To raise a pin, change the version and run the playbook (or just that role, `--tags docker`): the hold is released, the new version installed and held again. A pin lower than the installed version stops the run instead of downgrading a security daemon. To go back to `auto`, set the policy and run the playbook; the holds are released.
@@ -424,19 +424,19 @@ journalctl -u vendor-package-update.service            # past runs
 
 ## Where it lives in the code
 
-- **Settings you change:** [hostname and timezone](../common/defaults/main/quickstart.yml#L17 "§doc base.identity-setting") (`quickstart.yml`); [kernel settings on or off](../common/defaults/main/advanced.yml#L407 "§doc base.sysctl-setting"), [the escape hatches](../common/defaults/main/advanced.yml#L418 "§doc base.settings"), [automatic updates and reboots](../common/defaults/main/advanced.yml#L447 "§doc base.updates-setting"), [the vendor package policy and pins](../common/defaults/main/advanced.yml#L464 "§doc base.vendor-setting") and [the standalone tools policy and pins](../common/defaults/main/advanced.yml#L545 "§doc base.standalone-setting") (`advanced.yml`).
-- **The tasks:** [hostname](tasks/main.yml#L32 "§doc base.identity") · [timezone](tasks/main.yml#L59 "§doc base.timezone") · [insecure packages](tasks/packages.yml#L24 "§doc base.remove-packages") · [essential packages](tasks/packages.yml#L47 "§doc base.packages") · [kernel settings](tasks/sysctl.yml#L31 "§doc base.sysctl") · [core dumps](tasks/sysctl.yml#L47 "§doc base.core-dumps") · [unused services](tasks/services.yml#L19 "§doc base.services") · [/dev/shm](tasks/mounts.yml#L24 "§doc base.shm") · [password quality](tasks/pam.yml#L28 "§doc base.pwquality") · [banners](tasks/banner.yml#L29 "§doc base.banners")
-- **The kernel settings**, `templates/sysctl-hardening.conf.j2`, each with the attack it stops: [ICMP](templates/sysctl-hardening.conf.j2#L10 "§doc base.sysctl-icmp") · [routing](templates/sysctl-hardening.conf.j2#L27 "§doc base.sysctl-routing") · [TCP](templates/sysctl-hardening.conf.j2#L79 "§doc base.sysctl-tcp") · [kernel memory](templates/sysctl-hardening.conf.j2#L96 "§doc base.sysctl-kernel") · [filesystem](templates/sysctl-hardening.conf.j2#L146 "§doc base.sysctl-fs") · [BPF](templates/sysctl-hardening.conf.j2#L179 "§doc base.sysctl-bpf") · [Kubernetes](templates/sysctl-hardening.conf.j2#L208 "§doc base.sysctl-k8s")
+- **Settings you change:** [hostname and timezone](../common/defaults/main/quickstart.yml#L17 "§doc base.identity-setting") (shared); [the kernel settings, `sysctl`](defaults/main.yml#L9 "§doc base.sysctl-setting") ([checked](tasks/sysctl.yml#L7 "§doc base.sysctl-checks")), [the escape hatches](defaults/main.yml#L68 "§doc base.settings") and [automatic updates and reboots](defaults/main.yml#L97 "§doc base.updates-setting") (`defaults/main.yml`); [the vendor package policy and pins](../common/defaults/main/updates.yml#L6 "§doc base.vendor-setting") and [the standalone tools policy and pins](../common/defaults/main/updates.yml#L87 "§doc base.standalone-setting") (shared, `roles/common`).
+- **The tasks:** [hostname](tasks/main.yml#L32 "§doc base.identity") · [timezone](tasks/main.yml#L59 "§doc base.timezone") · [insecure packages](tasks/packages.yml#L24 "§doc base.remove-packages") · [essential packages](tasks/packages.yml#L47 "§doc base.packages") · [kernel settings](tasks/sysctl.yml#L56 "§doc base.sysctl") · [core dumps](tasks/sysctl.yml#L72 "§doc base.core-dumps") · [unused services](tasks/services.yml#L19 "§doc base.services") · [/dev/shm](tasks/mounts.yml#L24 "§doc base.shm") · [password quality](tasks/pam.yml#L28 "§doc base.pwquality") · [banners](tasks/banner.yml#L29 "§doc base.banners")
+- **The kernel settings**, `templates/sysctl-hardening.conf.j2`, each with the attack it stops: [ICMP](templates/sysctl-hardening.conf.j2#L22 "§doc base.sysctl-icmp") · [routing](templates/sysctl-hardening.conf.j2#L39 "§doc base.sysctl-routing") · [TCP](templates/sysctl-hardening.conf.j2#L91 "§doc base.sysctl-tcp") · [kernel memory](templates/sysctl-hardening.conf.j2#L108 "§doc base.sysctl-kernel") · [filesystem](templates/sysctl-hardening.conf.j2#L158 "§doc base.sysctl-fs") · [BPF](templates/sysctl-hardening.conf.j2#L191 "§doc base.sysctl-bpf") · [Kubernetes](templates/sysctl-hardening.conf.j2#L220 "§doc base.sysctl-k8s")
 - **Updates:** [distribution updaters](tasks/unattended_upgrades.yml#L2 "§doc base.updates") · [config files kept](templates/50unattended-upgrades.j2#L60 "§doc base.updates-conffiles") · [vendor updates](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates") · [the vendor update script](templates/vendor-package-update.sh.j2#L2 "§doc base.vendor-script") · [how a role installs a vendor package](tasks/vendor_package.yml#L2 "§doc base.vendor-package") · [vendor apt repositories](tasks/apt_vendor_repo.yml#L2 "§doc base.apt-vendor-repo") · [standalone tools](tasks/github_release.yml#L2 "§doc base.github-release")
-- **Alerts:** [host-alert](templates/host-alert.j2#L6 "§doc base.host-alert") · [disk space](templates/disk-space-alert.sh.j2#L6 "§doc base.disk-alert") · [a failed service](templates/service-failure-alert.sh.j2#L6 "§doc base.failure-alert") · [the settings](../common/defaults/main/advanced.yml#L27 "§doc base.alert-settings")
+- **Alerts:** [host-alert](templates/host-alert.j2#L6 "§doc base.host-alert") · [disk space](templates/disk-space-alert.sh.j2#L6 "§doc base.disk-alert") · [a failed service](templates/service-failure-alert.sh.j2#L6 "§doc base.failure-alert") · [the settings](../common/defaults/main/alerting.yml#L5 "§doc base.alert-settings")
 - **Per distribution**, package and service names: `vars/Debian.yml`, `vars/RedHat.yml`, `vars/Suse.yml`.
 
 ## Trade-offs
 
 - **Automatic updates can break things**, and `auto` installs vendor releases nobody reviewed; `pinned` trades that for patch latency (see [Choosing auto or pinned](#choosing-auto-or-pinned)).
-- **Reboots are yours to schedule.** Kernel fixes need a reboot; `unattended_upgrades_reboot` is off by default.
+- **Reboots are yours to schedule.** Kernel fixes need a reboot; `unattended_upgrades_reboot_enabled` is off by default.
 - **`/tmp` is left alone.** Making it `noexec` needs its own partition or tmpfs, set up when the server is installed.
-- **The escape hatches** each print a warning on every run while turned off; what each gives up is in its measure entry above.
+- **The escape hatches** each print a warning on every run while turned away from their hardened value; what each gives up is in its measure entry above.
 
 ## Going further
 

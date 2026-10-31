@@ -35,6 +35,8 @@ Why the shared role: a role's defaults are visible only when that role is in the
 
 The rule in CLAUDE.md ("roles … do not define defaults that users are expected to change") is reversed: the defaults live in the roles, and a deployment changes them in its own directory.
 
+One exception, by subject: every version pin and update policy is in `roles/common/defaults/main/updates.yml`, even a pin only one role reads (Helm's, for the WAF on Kubernetes). Reviewing which versions a host runs, and bumping them, then reads one file.
+
 **A deployment becomes one directory**, which Ansible already reads as a unit: the inventory file, with `group_vars/` and `host_vars/` beside it.
 
 ```

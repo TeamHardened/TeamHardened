@@ -23,7 +23,7 @@ The playbook is designed to provision any of the following distributions:
 | Rocky Linux 10 / AlmaLinux 10 | RHEL | SELinux | 2035 |
 | openSUSE Leap 16.0 | SUSE | SELinux | 2027 |
 
-**Release check:** `playbook.yml` pre_tasks ("Verify supported distribution") fail on any release not in this table, with upgrade/rebuild instructions, unless `allow_unsupported_distro: true` (`settings.yml`) downgrades it to a warning. When adding or dropping a release, update this table, the README table, that check's `_supported_releases` map, and the Molecule platforms together.
+**Release check:** `playbook.yml` pre_tasks ("Verify supported distribution") fail on any release not in this table, with upgrade/rebuild instructions, unless `unsupported_distro_enabled: true` (`settings.yml`) downgrades it to a warning. When adding or dropping a release, update this table, the README table, that check's `_supported_releases` map, and the Molecule platforms together.
 
 **MAC strategy:** Roles detect the target OS family and apply SELinux hardening (RHEL/SUSE) or AppArmor hardening (Debian/Ubuntu) accordingly. No role should hardcode a specific MAC system. Use the `ansible_facts.os_family` and `ansible_facts.distribution` facts to branch where behavior differs between families.
 

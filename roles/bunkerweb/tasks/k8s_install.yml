@@ -172,7 +172,7 @@
   ansible.builtin.get_url:
     url: "https://get.helm.sh/helm-v{{ helm_version }}-linux-{{ _bunkerweb_k8s_arch }}.tar.gz"
     dest: "{{ bunkerweb_k8s_dir }}/helm-v{{ helm_version }}.tar.gz"
-    checksum: "sha256:{{ {'amd64': helm_checksum_amd64, 'arm64': helm_checksum_arm64}[_bunkerweb_k8s_arch] }}"
+    checksum: "sha256:{{ {'amd64': helm_sha256_amd64, 'arm64': helm_sha256_arm64}[_bunkerweb_k8s_arch] }}"
     owner: root
     group: root
     mode: "0600"

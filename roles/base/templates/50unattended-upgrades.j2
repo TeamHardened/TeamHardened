@@ -36,7 +36,7 @@ Unattended-Upgrade::Mail "";
 // Reduces the risk of disk space exhaustion during a single long operation.
 Unattended-Upgrade::MinimalSteps "true";
 
-{% if unattended_upgrades_reboot | bool %}
+{% if unattended_upgrades_reboot_enabled | bool %}
 // Reboot automatically after applying updates that require a restart
 // (kernel upgrades, glibc, etc.). The reboot is scheduled at {{ unattended_upgrades_reboot_time }}.
 // Enable only if this host has an acceptable maintenance window at that time.
@@ -45,7 +45,7 @@ Unattended-Upgrade::MinimalSteps "true";
 Unattended-Upgrade::Automatic-Reboot "true";
 Unattended-Upgrade::Automatic-Reboot-Time "{{ unattended_upgrades_reboot_time }}";
 {% else %}
-// Automatic reboot is disabled (unattended_upgrades_reboot: false in all.yml).
+// Automatic reboot is disabled (unattended_upgrades_reboot_enabled: false in all.yml).
 // After kernel or glibc updates, a reboot is required before the new version
 // is active. Check for pending reboots with:
 //   cat /var/run/reboot-required

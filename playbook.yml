@@ -99,7 +99,7 @@
               AlmaLinux: ["10"]
               openSUSE Leap: ["16.0"]
 
-        # Fail closed on anything else. allow_unsupported_distro
+        # Fail closed on anything else. unsupported_distro_enabled
         # (settings.yml) is an escape hatch for operators who
         # accept the risk, e.g. while planning a migration off an old release.
         - name: Verify supported distribution
@@ -128,24 +128,24 @@
                    (see roles/backup/README.md).
 
               To proceed anyway at your own risk, set
-              allow_unsupported_distro: true in settings.yml
-              (or pass -e allow_unsupported_distro=true).
-          when: not (allow_unsupported_distro | default(false) | bool)
+              unsupported_distro_enabled: true in settings.yml
+              (or pass -e unsupported_distro_enabled=true).
+          when: not (unsupported_distro_enabled | default(false) | bool)
 
         - name: Warn that this distribution release is unsupported
           ansible.builtin.debug:
             msg: >-
               ⚠️  WARNING: {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}
-              is NOT a supported release, and allow_unsupported_distro is true —
+              is NOT a supported release, and unsupported_distro_enabled is true —
               continuing anyway. Package installs may fail part-way, and some
               security controls may be skipped or misconfigured without any
               error. Supported releases: Debian 13, Ubuntu 26.04 LTS,
               Rocky Linux / AlmaLinux 10, openSUSE Leap 16.0. Upgrade the OS,
               or rebuild on a supported release and restore data with the
-              backup role, then set allow_unsupported_distro back to false.
+              backup role, then set unsupported_distro_enabled back to false.
           when:
             - not (_distro_supported | bool)
-            - allow_unsupported_distro | default(false) | bool
+            - unsupported_distro_enabled | default(false) | bool
 
         # Update the package cache so subsequent package tasks use current metadata.
         # Each family uses a different package manager; all three are safe to run

@@ -50,7 +50,7 @@ Expand (▶) sections below to read what each does and why it matters.
 
 Each row is the newest long-term release of its distribution. Support EOL is the end of free security updates; the bracketed date is the paid or community extension (Debian LTS, Ubuntu Pro). Sources: [Debian LTS schedule 🡽](https://wiki.debian.org/LTS), [Ubuntu release cycle 🡽](https://ubuntu.com/about/release-cycle), [Rocky Linux downloads 🡽](https://rockylinux.org/download) (planned EOL), [AlmaLinux release notes 🡽](https://wiki.almalinux.org/release-notes/).
 
-The playbook refuses to run on any other release (including older releases of these distributions) and explains how to upgrade or rebuild. To run anyway at your own risk, set `allow_unsupported_distro: true` in `settings.yml` — every run then prints a warning instead of stopping.
+The playbook refuses to run on any other release (including older releases of these distributions) and explains how to upgrade or rebuild. To run anyway at your own risk, set `unsupported_distro_enabled: true` in `settings.yml` — every run then prints a warning instead of stopping.
 
 **Ubuntu** is the easiest starting point — it has the largest community, and the most third-party documentation.
 

@@ -86,7 +86,7 @@ Enrolled in CrowdSec's Console, a server also receives addresses that other Crow
 >
 > On a Compose host BunkerWeb holds 8080, and web projects often publish 80xx ports. The port is set in `.local` files next to CrowdSec's own configuration, which CrowdSec merges over it and package upgrades leave alone. Loopback only: nothing outside the server can reach it.
 >
-> **Configurable:** `crowdsec_lapi_port`. **In the code:** [the override](tasks/install.yml#L306 "§doc crowdsec.lapi-port"), [the settings](../common/defaults/main/advanced.yml#L357 "§doc crowdsec.settings").
+> **Configurable:** `crowdsec_lapi_port`. **In the code:** [the override](tasks/install.yml#L306 "§doc crowdsec.lapi-port"), [the settings](../common/defaults/main/advanced.yml#L306 "§doc crowdsec.settings").
 
 </details>
 
@@ -225,7 +225,7 @@ CrowdSec's packages come from its own repository, which distribution updates nev
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off, and the community blocklist](../common/defaults/main/features.yml#L582 "§doc crowdsec.enable-setting") (`features.yml`); [the digest, the API port and extra collections](../common/defaults/main/advanced.yml#L357 "§doc crowdsec.settings") (`advanced.yml`).
+- **Settings you change:** [on or off, and the community blocklist](../common/defaults/main/features.yml#L582 "§doc crowdsec.enable-setting") (`features.yml`); [the digest, the API port and extra collections](../common/defaults/main/advanced.yml#L306 "§doc crowdsec.settings") (`advanced.yml`).
 - **Installation**, `tasks/install.yml`: [what the role sets up](tasks/main.yml#L2 "§doc crowdsec.overview") · [the key check](tasks/install.yml#L96 "§doc crowdsec.key") · [the pin](vars/Debian.yml#L29 "§doc crowdsec.fingerprint") · [the RHEL pins](vars/RedHat.yml#L31 "§doc crowdsec.fingerprint-rpm") · [the API port](tasks/install.yml#L306 "§doc crowdsec.lapi-port") · [the bouncer's key](tasks/install.yml#L337 "§doc crowdsec.bouncer-key") · [the bouncer](tasks/install.yml#L377 "§doc crowdsec.bouncer")
 - **What it reads**, `templates/acquis.yaml.j2` and `tasks/configure.yml`: [SSH](templates/acquis.yaml.j2#L11 "§doc crowdsec.source-ssh") · [the firewall](templates/acquis.yaml.j2#L23 "§doc crowdsec.source-ufw") · [the WAF](templates/acquis.yaml.j2#L38 "§doc crowdsec.source-waf") · [the WAF's account](tasks/configure.yml#L6 "§doc crowdsec.waf-account") · [the collections](tasks/configure.yml#L89 "§doc crowdsec.collections") · [enrollment](tasks/configure.yml#L118 "§doc crowdsec.enroll")
 - **Reporting:** [the ban digest](templates/crowdsec-digest.sh.j2#L5 "§doc crowdsec.digest")

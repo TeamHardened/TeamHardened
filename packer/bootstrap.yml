@@ -61,20 +61,20 @@
           Supported releases: Debian 13, Ubuntu 26.04 LTS, Rocky Linux 10,
           AlmaLinux 10, openSUSE Leap 16.0. Pick a supported base image
           (linode_image / hcloud_base_image / ISO URL) and rebuild.
-          (allow_unsupported_distro: true in the deployment's settings.yml
+          (unsupported_distro_enabled: true in the deployment's settings.yml
           bypasses this at your own risk.)
-      when: not (allow_unsupported_distro | default(false) | bool)
+      when: not (unsupported_distro_enabled | default(false) | bool)
 
     - name: Warn that this base image release is unsupported
       ansible.builtin.debug:
         msg: >-
           ⚠️  WARNING: building a golden image from unsupported
           {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }} because
-          allow_unsupported_distro is true. Supported releases: Debian 13,
+          unsupported_distro_enabled is true. Supported releases: Debian 13,
           Ubuntu 26.04 LTS, Rocky Linux / AlmaLinux 10, openSUSE Leap 16.0.
       when:
         - not (_distro_supported | bool)
-        - allow_unsupported_distro | default(false) | bool
+        - unsupported_distro_enabled | default(false) | bool
 
     # Update the package cache so subsequent package tasks use current metadata.
     # Each family uses a different package manager; the when: guards ensure only

@@ -48,7 +48,7 @@
 #          for that release (kube-bench_<version>_checksums.txt, a release
 #          asset). A mismatch fails the task and nothing is installed.
 #   pinned — install exactly kube_bench_version, verified against the
-#          per-architecture kube_bench_checksum_amd64/arm64 values committed in
+#          per-architecture kube_bench_sha256_amd64/arm64 values committed in
 #          advanced.yml. A newer release only prints a ⚠️ notice.
 #
 #   THREAT: a scanner that runs monthly as root is as dangerous as any daemon
@@ -155,7 +155,7 @@
     checksum: >-
       {{ 'sha256:' ~ security_scanning_kb_base_url ~ '/kube-bench_' ~ base_gh_version ~ '_checksums.txt'
          if base_gh_source == 'latest'
-         else 'sha256:' ~ (kube_bench_checksum_amd64 if security_scanning_kb_arch == 'amd64' else kube_bench_checksum_arm64) }}
+         else 'sha256:' ~ (kube_bench_sha256_amd64 if security_scanning_kb_arch == 'amd64' else kube_bench_sha256_arm64) }}
     mode: "0600"
     owner: root
     group: root

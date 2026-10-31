@@ -1,3 +1,15 @@
+{#- Each key below is written by line(), from base_sysctl_effective: the
+    playbook's sysctl_defaults with the deployment's sysctl over them
+    (defaults/main.yml). A value the deployment changed carries a ⚠️ line
+    naming the playbook's default. -#}
+{%- macro line(key) -%}
+{%- set out = [] -%}
+{%- if key in base_sysctl_changed -%}
+{%- set _ = out.append('# ⚠️  Changed by this deployment (sysctl); the playbook\'s default: ' ~ sysctl_defaults[key]) -%}
+{%- endif -%}
+{%- set _ = out.append(key ~ ' = ' ~ base_sysctl_effective[key]) -%}
+{{ out | join('\n') }}
+{%- endmacro -%}
 # =============================================================================
 # Kernel hardening — managed by Ansible (base role)
 # Manual edits will be overwritten on next playbook run.
@@ -17,12 +29,12 @@
 # address with the victim's IP as the spoofed source. Every host on the subnet
 # replies to the victim, amplifying the traffic by N×. Ignoring broadcast pings
 # removes this host from any potential Smurf reflector pool.
-net.ipv4.icmp_echo_ignore_broadcasts = 1
+{{ line('net.ipv4.icmp_echo_ignore_broadcasts') }}
 
 # Suppress bogus ICMP error responses from misbehaving routers.
 # Certain malformed ICMP packets trigger unnecessary kernel log spam. Ignoring
 # them keeps logs clean and focused on genuine events.
-net.ipv4.icmp_ignore_bogus_error_responses = 1
+{{ line('net.ipv4.icmp_ignore_bogus_error_responses') }}
 
 {# §doc base.sysctl-routing — Routing and spoofing #}
 # =============================================================================
@@ -32,37 +44,37 @@ net.ipv4.icmp_ignore_bogus_error_responses = 1
 # Disable ICMP redirect acceptance. An attacker on the local network can send
 # forged ICMP redirect messages to instruct this host to route traffic through
 # a host they control (man-in-the-middle). Setting to 0 ignores all redirects.
-net.ipv4.conf.all.accept_redirects = 0
-net.ipv4.conf.default.accept_redirects = 0
-net.ipv6.conf.all.accept_redirects = 0
-net.ipv6.conf.default.accept_redirects = 0
+{{ line('net.ipv4.conf.all.accept_redirects') }}
+{{ line('net.ipv4.conf.default.accept_redirects') }}
+{{ line('net.ipv6.conf.all.accept_redirects') }}
+{{ line('net.ipv6.conf.default.accept_redirects') }}
 
 # Disable "secure" ICMP redirect acceptance even from gateways in the routing
 # table. Even trusted gateways can be compromised; no redirect is safe to accept.
-net.ipv4.conf.all.secure_redirects = 0
-net.ipv4.conf.default.secure_redirects = 0
+{{ line('net.ipv4.conf.all.secure_redirects') }}
+{{ line('net.ipv4.conf.default.secure_redirects') }}
 
 # Do not send ICMP redirect messages. This host is not a router. Sending
 # redirects could expose internal network topology to an attacker or confuse
 # the routing tables of legitimate neighbours.
-net.ipv4.conf.all.send_redirects = 0
-net.ipv4.conf.default.send_redirects = 0
+{{ line('net.ipv4.conf.all.send_redirects') }}
+{{ line('net.ipv4.conf.default.send_redirects') }}
 
 # Reject source-routed packets. IP source routing lets the sender specify the
 # exact path the packet takes through the network, bypassing routing controls
 # and enabling traffic interception. This option has been exploited historically
 # to map internal network topology and probe behind NAT boundaries.
-net.ipv4.conf.all.accept_source_route = 0
-net.ipv4.conf.default.accept_source_route = 0
-net.ipv6.conf.all.accept_source_route = 0
-net.ipv6.conf.default.accept_source_route = 0
+{{ line('net.ipv4.conf.all.accept_source_route') }}
+{{ line('net.ipv4.conf.default.accept_source_route') }}
+{{ line('net.ipv6.conf.all.accept_source_route') }}
+{{ line('net.ipv6.conf.default.accept_source_route') }}
 
 # Log packets with impossible ("martian") source addresses.
 # Martian packets — e.g. packets arriving on the external interface with a
 # source of 127.0.0.1 — indicate IP spoofing or severe network misconfiguration.
 # Logging them provides evidence for intrusion detection (CrowdSec, remote syslog).
-net.ipv4.conf.all.log_martians = 1
-net.ipv4.conf.default.log_martians = 1
+{{ line('net.ipv4.conf.all.log_martians') }}
+{{ line('net.ipv4.conf.default.log_martians') }}
 
 # Strict reverse-path filtering: drop packets whose source IP is not reachable
 # via the interface they arrived on. This prevents IP spoofing (an attacker
@@ -73,8 +85,8 @@ net.ipv4.conf.default.log_martians = 1
 # NOTE: Docker manages rp_filter on its own virtual bridge interfaces. The
 # effective value per interface is MAX(all, <interface>), so Docker can set
 # its bridges to 0 independently. Container networking is not affected.
-net.ipv4.conf.all.rp_filter = 1
-net.ipv4.conf.default.rp_filter = 1
+{{ line('net.ipv4.conf.all.rp_filter') }}
+{{ line('net.ipv4.conf.default.rp_filter') }}
 
 {# §doc base.sysctl-tcp — TCP and SYN floods #}
 # =============================================================================
@@ -86,12 +98,12 @@ net.ipv4.conf.default.rp_filter = 1
 # preventing legitimate connections. SYN cookies encode connection state
 # cryptographically in the initial SYN-ACK, so the server needs no backlog
 # entry for half-open connections — the queue cannot be exhausted.
-net.ipv4.tcp_syncookies = 1
+{{ line('net.ipv4.tcp_syncookies') }}
 
 # Protect against TIME_WAIT assassination attacks (RFC 1337). Without this,
 # a spoofed RST packet in the TIME_WAIT state can prematurely terminate a
 # connection, allowing an attacker to hijack long-lived TCP sessions.
-net.ipv4.tcp_rfc1337 = 1
+{{ line('net.ipv4.tcp_rfc1337') }}
 
 {# §doc base.sysctl-kernel — Kernel memory and exploit mitigation #}
 # =============================================================================
@@ -104,7 +116,7 @@ net.ipv4.tcp_rfc1337 = 1
 # known address. With full ASLR, the attacker must also leak a pointer before
 # they can control execution — a significant added hurdle.
 #   0 = disabled  |  1 = partial (stack + VDSO)  |  2 = full (including heap)
-kernel.randomize_va_space = 2
+{{ line('kernel.randomize_va_space') }}
 
 # Restrict access to kernel symbol addresses (/proc/kallsyms).
 # Kernel pointer values reveal the layout of kernel memory, which is essential
@@ -112,20 +124,20 @@ kernel.randomize_va_space = 2
 # escalation exploits. Hiding them from unprivileged users breaks the
 # information-gathering phase of many kernel exploits.
 #   0 = world-readable  |  1 = hidden from non-root  |  2 = hidden from all
-kernel.kptr_restrict = 1
+{{ line('kernel.kptr_restrict') }}
 
 # Restrict read access to the kernel log ring buffer (dmesg).
 # dmesg output often contains kernel pointer values, hardware details, and
 # boot-time messages useful for fingerprinting or exploiting the kernel.
 # 1 = only root can read dmesg (applies to /proc/kmsg and /dev/kmsg as well).
-kernel.dmesg_restrict = 1
+{{ line('kernel.dmesg_restrict') }}
 
 # Restrict unprivileged access to performance counters (perf_event_open).
 # Performance counter data enables Spectre-class side-channel attacks and can
 # leak kernel address information via timing measurements.
 #   -1 = no restriction  |  1 = restrict kernel profiling  |  2 = CAP_SYS_ADMIN required
 #    3 = deny all without CAP_SYS_ADMIN
-kernel.perf_event_paranoid = 2
+{{ line('kernel.perf_event_paranoid') }}
 
 # Restrict ptrace() to parent processes only. Without restriction, any process
 # running as the same user can attach a debugger to any other process, read its
@@ -134,14 +146,14 @@ kernel.perf_event_paranoid = 2
 # attacker could use ptrace to dump memory from other services running as the
 # same user (e.g. an SSH agent, a database connection pool).
 #   0 = no restriction  |  1 = parent-only (recommended)  |  2 = CAP_SYS_PTRACE  |  3 = deny all
-kernel.yama.ptrace_scope = 1
+{{ line('kernel.yama.ptrace_scope') }}
 
 # Disable the magic SysRq key. On a remote server with no physical console
 # access, SysRq provides no legitimate operational value. It allows anyone with
 # access to /proc/sysrq-trigger (or the physical keyboard) to trigger low-level
 # actions — instant reboot, kill all processes, sync filesystems — that bypass
 # normal access controls and authentication entirely.
-kernel.sysrq = 0
+{{ line('kernel.sysrq') }}
 
 {# §doc base.sysctl-fs — Links and core dumps #}
 # =============================================================================
@@ -153,7 +165,7 @@ kernel.sysrq = 0
 # authentication tokens, private keys — written to a world-readable file on
 # disk where any user can read them. Disabling SUID core dumps eliminates
 # this information disclosure path.
-fs.suid_dumpable = 0
+{{ line('fs.suid_dumpable') }}
 
 # Prevent users from creating hard links to files they do not own.
 # A hard link to a SUID binary in a world-writable directory (e.g. /tmp)
@@ -166,7 +178,7 @@ fs.suid_dumpable = 0
 # (e.g. "open that path"). Because both steps reference the same path name,
 # swapping what the path points to — via a hard link or symlink — causes the
 # program to operate on a different file than it inspected.
-fs.protected_hardlinks = 1
+{{ line('fs.protected_hardlinks') }}
 
 # Prevent following symlinks in sticky/world-writable directories when the
 # link owner differs from the directory owner or the process following it.
@@ -174,7 +186,7 @@ fs.protected_hardlinks = 1
 # to a sensitive target (e.g. /etc/shadow) between a privileged program's
 # stat() check and its subsequent open(), causing the program to open the
 # attacker's chosen file instead of the intended one.
-fs.protected_symlinks = 1
+{{ line('fs.protected_symlinks') }}
 
 {# §doc base.sysctl-bpf — BPF #}
 # =============================================================================
@@ -191,7 +203,7 @@ fs.protected_symlinks = 1
 #
 # Requires Linux kernel 4.14+. Silently ignored on older kernels.
 # All four supported distributions ship kernels ≥5.14.
-kernel.unprivileged_bpf_disabled = 1
+{{ line('kernel.unprivileged_bpf_disabled') }}
 
 # Harden the BPF JIT (Just-In-Time) compiler against JIT-spraying attacks.
 # The JIT compiler translates BPF bytecode into native machine code for
@@ -202,7 +214,7 @@ kernel.unprivileged_bpf_disabled = 1
 # to all BPF programs — both privileged and unprivileged.
 # Compatible with Cilium and Falco — both run privileged and are unaffected.
 #   0 = no hardening  |  1 = unprivileged only  |  2 = all BPF (recommended)
-net.core.bpf_jit_harden = 2
+{{ line('net.core.bpf_jit_harden') }}
 
 {% if container_mode | default('none') == 'kubernetes' %}
 {# §doc base.sysctl-k8s — Kubernetes node requirements #}
@@ -234,4 +246,14 @@ net.bridge.bridge-nf-call-ip6tables = 1
 # memory pressure rather than crashing the node — kubelet evicts pods first.
 vm.overcommit_memory = 1
 vm.panic_on_oom = 0
+{% endif %}
+{% set _added = sysctl | default({}) | dict2items | rejectattr('key', 'in', sysctl_defaults.keys() | list) | list %}
+{% if _added | length > 0 %}
+
+# =============================================================================
+# Added by this deployment (sysctl keys the playbook does not set)
+# =============================================================================
+{%   for item in _added %}
+{{ item.key }} = {{ item.value }}
+{%   endfor %}
 {% endif %}
