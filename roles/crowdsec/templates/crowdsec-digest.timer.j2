@@ -5,7 +5,7 @@ Description=CrowdSec ban digest timer
 # Check for new CrowdSec bans every N minutes. This interval controls how
 # quickly a ban is reported (email and chat) after CrowdSec decides it; the
 # ban itself applies at once. Tune crowdsec_digest_interval_minutes in
-# advanced.yml.
+# defaults/main.yml.
 OnUnitActiveSec={{ crowdsec_digest_interval_minutes }}m
 OnBootSec={{ crowdsec_digest_interval_minutes }}m
 

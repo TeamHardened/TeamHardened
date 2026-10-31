@@ -319,7 +319,7 @@
           be downloaded or validated, and no ranges exist from an earlier run.
           Without them every alert email would be blocked. Re-run when the
           controller can reach the provider's list, or add a manual
-          'smtp_relay' entry to firewall_egress_allowlist (advanced.yml).
+          'smtp_relay' entry to firewall_egress_allowlist (roles/common/defaults/main/firewall.yml).
       when:
         - firewall_smtp_ranges_failed | default(false)
         - firewall_smtp_egress_prefixes | length == 0

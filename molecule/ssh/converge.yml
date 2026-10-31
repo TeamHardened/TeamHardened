@@ -30,7 +30,7 @@
 
     # Required unconditionally by the users role's project-admin notification
     # helper script, even when no project-admins are configured. Normally
-    # always set via quickstart.yml's mandatory prompts in a real deployment.
+    # always set by the first run's prompts in a real deployment.
     alert_email_from: molecule-test@example.com
     alert_email_subject_prefix: "[molecule-test]"
     admin_users:

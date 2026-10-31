@@ -1,6 +1,6 @@
 # Settings: structure, names and example profiles
 
-**Status:** decided (2026-10-30, [Decisions](#decisions)); being built in the order below.
+**Status:** decided (2026-10-30, [Decisions](#decisions)); steps 1 and 2 of the [order of work](#order-of-work) built (2026-10-31): every default is in its role or in `roles/common/defaults/main/<subject>.yml`, and the three interim files are gone. Next: the example profiles (step 3).
 
 How a deployment's settings are organised, named and shared, with three goals:
 - a new admin can find every setting for one subject in one place;

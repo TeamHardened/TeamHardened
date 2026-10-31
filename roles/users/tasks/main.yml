@@ -332,7 +332,7 @@
 # takes effect immediately on the next playbook run without requiring the
 # operator to manually edit the remote authorized_keys file.
 #
-# users_exclusive_authorized_keys (default: true) gates only the exclusive
+# users_unmanaged_keys_enabled (default: false) gates only the exclusive
 # flag, split across two mutually-exclusive tasks so the key is always
 # installed either way — disabling this can never accidentally leave an
 # admin with no key at all, it only stops the removal of stale/foreign keys.
@@ -346,7 +346,7 @@
   loop: "{{ users_active_users }}"
   loop_control:
     label: "{{ item.name }}"
-  when: users_exclusive_authorized_keys | default(true) | bool
+  when: not (users_unmanaged_keys_enabled | bool)
 
 - name: Install SSH authorized keys for active admins (non-exclusive)
   ansible.posix.authorized_key:
@@ -357,18 +357,18 @@
   loop: "{{ users_active_users }}"
   loop_control:
     label: "{{ item.name }}"
-  when: not (users_exclusive_authorized_keys | default(true) | bool)
+  when: users_unmanaged_keys_enabled | bool
 
 - name: "🚨 DANGER: exclusive authorized_keys management is disabled"
   ansible.builtin.debug:
     msg:
-      - "🚨 DANGER: users_exclusive_authorized_keys is FALSE on {{ inventory_hostname }}."
+      - "🚨 DANGER: users_unmanaged_keys_enabled is TRUE on {{ inventory_hostname }}."
       - "SSH keys added manually, by other tooling, or left over from a"
       - "former admin will NOT be removed by this playbook anymore."
       - "Offboarding an admin or rotating a compromised key will no longer"
       - "fully revoke SSH access — any out-of-band key left in an admin's"
       - "authorized_keys file keeps working indefinitely."
-  when: not (users_exclusive_authorized_keys | default(true) | bool)
+  when: users_unmanaged_keys_enabled | bool
 
 # =============================================================================
 # Suspended accounts
@@ -433,7 +433,7 @@
 # which is logged. Direct root login via password is then impossible even if
 # PermitRootLogin were accidentally re-enabled in sshd_config.
 #
-# users_lock_root_password (default: true) — disabling this leaves whatever
+# users_root_password_enabled (default: false) — true leaves whatever
 # root password was set outside this playbook (image default, blank, or
 # reused across hosts) valid for direct authentication.
 # =============================================================================
@@ -443,18 +443,18 @@
   ansible.builtin.user:
     name: root
     password_lock: true
-  when: users_lock_root_password | default(true) | bool
+  when: not (users_root_password_enabled | bool)
 
 - name: "🚨 DANGER: root password lock is disabled"
   ansible.builtin.debug:
     msg:
-      - "🚨 DANGER: users_lock_root_password is FALSE on {{ inventory_hostname }}."
+      - "🚨 DANGER: users_root_password_enabled is TRUE on {{ inventory_hostname }}."
       - "root's password (set outside this playbook) remains valid for"
       - "direct authentication. Anyone who obtains or guesses it can gain"
       - "full root access through a path that completely bypasses sudo —"
       - "no command logging, no I/O session capture, no attribution to a"
       - "named admin."
-  when: not (users_lock_root_password | default(true) | bool)
+  when: users_root_password_enabled | bool
 
 # =============================================================================
 # Sudo configuration

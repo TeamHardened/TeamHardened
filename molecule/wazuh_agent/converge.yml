@@ -4,7 +4,7 @@
 # wazuh_agent, pointed at the manager container
 #
 # The manager's address and its enrollment certificate are read from the
-# manager, as an operator would (features.yml: wazuh_manager_host,
+# manager, as an operator would (settings.yml: wazuh_manager_host,
 # wazuh_manager_ca_cert). Egress filtering is on, so the agents reach the
 # manager only through the firewall role's wazuh_agent rules.
 # =============================================================================

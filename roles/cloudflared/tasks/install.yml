@@ -220,7 +220,7 @@
 #            into that release's notes (Cloudflare publishes no separate
 #            checksums file or signature for the raw binaries).
 #   pinned — cloudflared_suse_version, checked against
-#            cloudflared_suse_sha256_amd64/arm64 in advanced.yml.
+#            cloudflared_suse_sha256_amd64/arm64 in roles/common/defaults/main/updates.yml.
 # -----------------------------------------------------------------------------
 
 - name: Check installed cloudflared binary version (openSUSE Leap)
@@ -264,7 +264,7 @@
 #   latest → parsed from the release notes line "<asset>: <64 hex digits>".
 #            Missing or malformed → empty → the assert below stops the play;
 #            an unverified binary is never installed.
-#   pinned → the value committed in advanced.yml.
+#   pinned → the value committed in roles/common/defaults/main/updates.yml.
 # Single backslashes (\t, \r) on purpose: inside a {{ }} expression in a
 # folded scalar ansible-core does not unescape "\\", so "[ \\t]" would match
 # a backslash or the letter t instead of a tab, and a CRLF release body would

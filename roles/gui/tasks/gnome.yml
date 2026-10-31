@@ -120,7 +120,7 @@
 # -----------------------------------------------------------------------------
 # GDM 47 has no AllowRoot option any more. The users role locks root's
 # password, so root cannot authenticate anyway; this PAM rule makes the
-# refusal explicit (and survives users_lock_root_password: false), matching
+# refusal explicit (and survives users_root_password_enabled: true), matching
 # xrdp's AllowRootLogin=false. Inserted at the top so it is evaluated before
 # any rule that could end the auth stack early.
 - name: Refuse root logins at the GDM login screen (PAM)

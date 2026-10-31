@@ -34,7 +34,7 @@
       alert_email_from: alerts@molecule.test
       alert_email: ops@molecule.test
       container_mode: none
-      # Compose hosts default to podman (features.yml); this scenario tests
+      # Compose hosts default to podman (container_runtime); this scenario tests
       # the Docker runtime.
       port_knocking_enabled: false
       tailscale_enabled: false

@@ -218,7 +218,7 @@ Run from the project root. Configuration is in `.yamllint.yml`.
 **What the output looks like:**
 
 ```
-./roles/common/defaults/main/features.yml
+./roles/common/defaults/main/host.yml
   45:1  warning  missing document start "---"  (document-start)
 
 ./roles/ssh/tasks/main.yml

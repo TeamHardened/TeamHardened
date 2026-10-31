@@ -12,7 +12,7 @@ This plan lets a project-admin tune their own sites in their own Compose file, w
 
 | Step | Where | What happens |
 |---|---|---|
-| A site is declared | `projects[].waf` in `group_vars` ([features.yml](../../roles/common/defaults/main/features.yml)) | `server_names`, `upstream_port` and an optional `settings` map of BunkerWeb setting names to values |
+| A site is declared | `projects[].waf` in `group_vars` ([projects.yml](../../roles/common/defaults/main/projects.yml)) | `server_names`, `upstream_port` and an optional `settings` map of BunkerWeb setting names to values |
 | It is checked | [the site checks](../../roles/bunkerweb/tasks/sites.yml#L42 "§doc bw.site-checks") | host names well-formed and unique, upstream ports unique and unprivileged, setting names `A-Z0-9_`, values on one line |
 | It becomes BunkerWeb settings | the WAF's [Compose file](../../roles/bunkerweb/templates/waf-compose.yml.j2#L97 "§doc bw.compose-sites") (Compose hosts), the Helm values (Kubernetes) | multisite: `<first host name>_SERVER_NAME`, `_REVERSE_PROXY_HOST`, and each `settings` entry as `<first host name>_<NAME>`, in the scheduler's environment |
 | Every site shares the global settings | [the global settings](../../roles/bunkerweb/vars/main.yml#L90 "§doc bw.global-settings"), from `bunkerweb_settings` in advanced.yml (BunkerWeb's own names and values) | ModSecurity with the OWASP Core Rule Set at paranoia level 1, bad-behaviour bans, the JavaScript antibot challenge, `2r/s` rate limit, `GET POST HEAD`, 10 MB bodies, country blocks, CrowdSec |

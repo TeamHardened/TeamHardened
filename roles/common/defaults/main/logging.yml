@@ -13,7 +13,7 @@
 # cannot destroy evidence by deleting local logs.
 #
 # CA certificate (and optionally client cert/key for mTLS) go in
-# secrets.yml . See advanced.yml for mTLS and queue options.
+# secrets.yml . mTLS and the disk queue are in roles/logging/defaults/main.yml .
 # Learn: roles/logging/README.md#a-copy-the-intruder-cannot-reach
 # -----------------------------------------------------------------------------
 syslog_remote_host: "" # e.g. "syslog.example.com" — leave blank to disable

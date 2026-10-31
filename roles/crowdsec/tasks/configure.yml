@@ -99,7 +99,7 @@
 #   bunkerity/bunkerweb     BunkerWeb's log format, plus crowdsecurity/nginx's
 #                           HTTP scenarios
 #   crowdsecurity/http-cve  exploit attempts for known CVEs
-# plus crowdsec_extra_collections (advanced.yml).
+# plus crowdsec_extra_collections (defaults/main.yml).
 # =============================================================================
 
 - name: Install CrowdSec collections

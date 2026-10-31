@@ -10,7 +10,7 @@
 #   auto   — the newest release; its SHA256 is read from the "SHA256
 #            Checksums" list Cloudflare publishes in that release's notes.
 #   pinned — cloudflared_suse_version, verified against the per-architecture
-#            cloudflared_suse_sha256_amd64/arm64 values in advanced.yml.
+#            cloudflared_suse_sha256_amd64/arm64 values in roles/common/defaults/main/updates.yml.
 # The download is checked BEFORE it replaces the installed binary; a
 # mismatch fails the play and leaves the old binary in place. See
 # tasks/install.yml ("openSUSE Leap — binary installation").

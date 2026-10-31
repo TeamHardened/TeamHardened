@@ -144,7 +144,7 @@ ansible-playbook playbook.yml -i inventories/production --tags <role_name> --ask
 
 ## Architecture
 
-`playbook.yml` runs the roles below top to bottom on every host. The first four are tagged `bootstrap`: they are safe on a fresh server still listening on port 22, and they put admin accounts, key + TOTP SSH and the default-deny firewall in place before anything else runs. Roles marked `*` are off by default (a feature flag in `settings.yml` or `advanced.yml`). Most of them still run when off (the remote-access roles, webhook, gui, backup and the monitoring roles), to remove themselves from a host that had them.
+`playbook.yml` runs the roles below top to bottom on every host. The first four are tagged `bootstrap`: they are safe on a fresh server still listening on port 22, and they put admin accounts, key + TOTP SSH and the default-deny firewall in place before anything else runs. Roles marked `*` are off by default (a feature flag in `settings.yml` or `settings.yml`). Most of them still run when off (the remote-access roles, webhook, gui, backup and the monitoring roles), to remove themselves from a host that had them.
 
 ![The order playbook.yml runs its roles](docs/diagrams/playbook-order.svg)
 

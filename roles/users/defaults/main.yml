@@ -1,14 +1,14 @@
 ---
 # =============================================================================
-# ADVANCED — safe defaults for all tuning parameters.
+# users role — settings and their defaults
 #
-# You do NOT need to edit this file for a standard deployment. Change values
-# here only when you have a specific reason to deviate from the defaults.
-# Each setting documents why it exists and what it controls.
+# Change any of them in your deployment's group_vars/all/settings.yml .
+# The administrators themselves (admin_users) are in
+# roles/common/defaults/main/users.yml .
 # =============================================================================
 
 # §doc users.settings — Users settings and escape hatches
-# Users role — escape hatches (default true = current hardened behavior)
+# Users role — escape hatches (each default is the hardened behaviour)
 # Note: fixed-UID account creation and the account-suspension mechanism have
 # NO toggle here — see roles/users/README.md for why (disabling either would
 # delete the admin-access model or silently defeat an operator's explicit
@@ -16,8 +16,8 @@
 # Learn: roles/users/README.md#access-that-follows-the-configuration
 # =============================================================================
 
-users_exclusive_authorized_keys: true # prevents keys added outside Ansible's control from persisting
-users_lock_root_password: true # prevents root password brute-force/reuse
+users_unmanaged_keys_enabled: false # true: keys added outside Ansible's control persist
+users_root_password_enabled: false # true: root's own password stays usable (brute force, reuse)
 users_sudo_session_logging_enabled: true # sudo I/O session recording for forensics
 
 # Supplementary groups an admin may keep although this playbook does not grant
@@ -26,7 +26,8 @@ users_sudo_session_logging_enabled: true # sudo I/O session recording for forens
 # demotion or removal from a project revokes the old groups on the next run.
 # Any other group is removed too — including one added by hand with
 # `usermod -aG` or by a package — unless it is named here (applies to every
-# admin) or in that admin's own preserved_groups list (quickstart.yml).
+# admin) or in that admin's own preserved_groups list (admin_users, in
+# roles/common/defaults/main/users.yml).
 # A listed group is only KEPT, never granted: add the admin to it once by
 # hand. Playbook-managed groups (admin_group, projects_group, sudo,
 # wheel, docker, project-*) are rejected here — they follow the role.

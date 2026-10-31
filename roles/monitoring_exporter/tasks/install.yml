@@ -15,7 +15,7 @@
 # node_exporter anchors it (^(?:...)$). Mount, device, scope, slice and
 # automount units are node_exporter's own default exclusions: thousands of
 # them come and go and none is a "service that should be running".
-# monitoring_excluded_services (advanced.yml) adds shell-style globs; each
+# monitoring_excluded_services (roles/common/defaults/main/monitoring.yml) adds shell-style globs; each
 # is translated here — "*" → ".*", "?" → ".", every other character matched
 # literally — and only safe characters are accepted, so a glob can never
 # inject regex syntax or break the unit's ExecStart quoting.

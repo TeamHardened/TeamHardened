@@ -252,7 +252,7 @@ Wazuh releases Manager, Indexer, and Dashboard as matching versions — all thre
 3. `docker compose up -d`
 4. Set `wazuh_agent_version` in `settings.yml` to the same version, then run `ansible-playbook playbook.yml --tags wazuh_agent --ask-vault-pass` . The playbook pins and holds the agent at exactly this version, so it never auto-updates past the manager; the weekly vendor-package check emails you when a newer agent exists, as a reminder to upgrade the server first.
 
-**Upgrading from 4.9.x:** the defaults moved from 4.9.2 to 4.14.8. If your manager still runs 4.9.x, either upgrade it first (steps above), or keep `wazuh_agent_version: "4.9.2"` in `advanced.yml` until you do. The playbook refuses to downgrade an agent that is newer than the pin, and stops with instructions instead.
+**Upgrading from 4.9.x:** the defaults moved from 4.9.2 to 4.14.8. If your manager still runs 4.9.x, either upgrade it first (steps above), or keep `wazuh_agent_version: "4.9.2"` in `settings.yml` until you do. The playbook refuses to downgrade an agent that is newer than the pin, and stops with instructions instead.
 
 ---
 

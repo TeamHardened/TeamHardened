@@ -103,7 +103,7 @@
 
 {% endif %}
 {% if wazuh_fim_extra_dirs | length > 0 %}
-    <!-- Additional directories from wazuh_fim_extra_dirs in advanced.yml -->
+    <!-- Additional directories from wazuh_fim_extra_dirs in defaults/main.yml -->
 {% for dir in wazuh_fim_extra_dirs %}
     <directories check_all="yes">{{ dir }}</directories>
 {% endfor %}

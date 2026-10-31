@@ -63,7 +63,7 @@
       syslog_remote_host: ""
       firewall_egress_enabled: false
       bunkerweb_enabled: true
-      # The defaults (advanced.yml), with no Let's Encrypt (the test names do
+      # The defaults (waf.yml in roles/common), with no Let's Encrypt (the test names do
       # not resolve publicly), and no antibot challenge or rate limit, so
       # plain curl requests pass. No bad-behaviour bans either: the tests
       # send many attack probes from the hosts themselves, which would get

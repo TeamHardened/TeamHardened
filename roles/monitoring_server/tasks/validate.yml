@@ -61,7 +61,7 @@
       - monitoring_server_internal_subnet != monitoring_server_scrape_subnet
     fail_msg: >-
       monitoring_server_internal_subnet and monitoring_server_scrape_subnet
-      (advanced.yml) must be two different IPv4 networks written as
+      (roles/common/defaults/main/monitoring.yml) must be two different IPv4 networks written as
       a.b.c.0/16 to a.b.c.0/28 (got {{ item | to_json }}).
     quiet: true
   loop:

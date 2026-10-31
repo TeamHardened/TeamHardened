@@ -7,7 +7,7 @@
 # with gui_rdp_public_enabled: false: those roles already let everything on
 # tailscale0 / wg0 through, so RDP needs no rule of its own there.
 #
-# gui_rdp_allowed_sources (advanced.yml) narrows the RDP rule to listed
+# gui_rdp_allowed_sources (defaults/main.yml) narrows the RDP rule to listed
 # addresses/networks, e.g. an office range or a jump host. Empty (the
 # default) keeps the rule open to any source, exactly as before the variable
 # existed; ['any'] below is UFW's own spelling of "any source".

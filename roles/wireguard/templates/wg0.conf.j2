@@ -50,7 +50,7 @@ Endpoint   = {{ hostvars[host].ansible_host | default(hostvars[host].inventory_h
 # Admin peer: {{ peer.name }}
 # ---------------------------------------------------------------------------
 # Admin workstations are not in the Ansible inventory. Public key supplied
-# manually in wireguard_admin_peers in features.yml.
+# manually in wireguard_admin_peers in roles/common/defaults/main/access.yml.
 [Peer]
 PublicKey  = {{ peer.public_key }}
 AllowedIPs = {{ peer.wireguard_ip }}/32

@@ -99,5 +99,5 @@
   <text class="ink title" x="40" y="552">post_tasks</text>
   <text class="ink" x="40" y="574" font-size="13">prune stale firewall rules, check logrotate, print a summary</text>
   <!-- Key -->
-  <text class="muted small" x="24" y="620" text-anchor="start">* off by default: a feature flag in features.yml or advanced.yml</text>
+  <text class="muted small" x="24" y="620" text-anchor="start">* off by default: a switch in roles/common/defaults/main/, set in settings.yml</text>
 </svg>

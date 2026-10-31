@@ -26,7 +26,7 @@
 #   kubeadm-bootstrapped clusters but NOT for k3s, RKE2, or managed clusters
 #   (EKS/GKE/AKS) where binaries are in different paths.
 #
-#   For non-kubeadm clusters, set kube_bench_benchmark in advanced.yml:
+#   For non-kubeadm clusters, set kube_bench_benchmark in defaults/main.yml:
 #     k3s:  kube_bench_benchmark: "k3s-cis-1.7"
 #     RKE2: kube_bench_benchmark: "rke2-cis-1.24"
 #   Run `kube-bench run --help` for the full list of --benchmark profiles.
@@ -49,7 +49,7 @@
 #          asset). A mismatch fails the task and nothing is installed.
 #   pinned — install exactly kube_bench_version, verified against the
 #          per-architecture kube_bench_sha256_amd64/arm64 values committed in
-#          advanced.yml. A newer release only prints a ⚠️ notice.
+#          roles/common/defaults/main/updates.yml. A newer release only prints a ⚠️ notice.
 #
 #   THREAT: a scanner that runs monthly as root is as dangerous as any daemon
 #   if its binary is swapped — see the Trivy incident (CVE-2026-33634) in
@@ -143,7 +143,7 @@
 
 # The checksum decides what is trusted:
 #   pinned (or auto falling back to the pin) → the sha256 committed in
-#     advanced.yml for this architecture;
+#     roles/common/defaults/main/updates.yml for this architecture;
 #   auto (latest release) → get_url downloads Aqua's published
 #     kube-bench_<version>_checksums.txt and uses the line for this exact
 #     archive name. get_url verifies BEFORE moving the file into place, so a

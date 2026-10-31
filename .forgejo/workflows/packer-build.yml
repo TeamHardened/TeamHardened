@@ -63,8 +63,8 @@ on:
       #   settings change would create unnecessary cloud spend and image
       #   churn for changes that have no effect on what is baked.
       #
-      #   The one exception — if ssh_port or another bootstrap-phase variable
-      #   changes in quickstart.yml in a way that needs to be reflected in the
+      #   The one exception — if a bootstrap-phase setting (the SSH port, say)
+      #   changes in a deployment in a way that needs to be reflected in the
       #   image, trigger a manual build via workflow_dispatch.
       - "packer/**"
       - "roles/base/**"

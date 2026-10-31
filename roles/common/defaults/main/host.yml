@@ -1,5 +1,30 @@
 ---
-# Settings for the host as a whole, read by the playbook's own checks.
+# Settings for the host as a whole: its name and timezone, what it runs
+# containers with, and the playbook's own checks.
+
+# §doc base.identity-setting — Hostname and timezone
+# Server identity
+# Learn: roles/base/README.md#utc-timezone-enforcement
+# -----------------------------------------------------------------------------
+server_hostname: "server.example.com" # ← CHANGE THIS
+
+# UTC is strongly recommended for servers — DST transitions create 1-hour log
+# gaps that break cross-host forensic timelines. Only change for compliance
+# requirements (e.g. "America/New_York").
+server_timezone: "UTC"
+
+# -----------------------------------------------------------------------------
+# Container mode
+#
+# Set this to avoid an interactive prompt on every playbook run.
+#   compose    — Compose projects with auto-update and systemd services, on
+#                rootless Podman by default (container_runtime, projects.yml)
+#   kubernetes — Kubernetes node (host prerequisites only; bootstrap separately)
+#   none       — Docker CE only; no orchestration
+#
+# For CI/CD: ansible-playbook playbook.yml -e container_mode=compose
+# -----------------------------------------------------------------------------
+container_mode: compose # compose | kubernetes | none
 
 # =============================================================================
 # Supported distributions — escape hatch

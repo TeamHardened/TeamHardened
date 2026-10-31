@@ -14,7 +14,7 @@
 {# §doc falco.priority — Only warnings and above #}
 # Falco's built-in rules span debug through emergency, and the package logs
 # from debug, which floods the logs with routine events. Only events at
-# falco_alert_min_priority (advanced.yml) or above are reported:
+# falco_alert_min_priority (roles/common/defaults/main/detection.yml) or above are reported:
 #   warning  — DEFAULT: anomalies that may indicate post-compromise activity
 #   error / critical — quieter; notice / info / debug — noisier
 priority: {{ falco_alert_min_priority }}
@@ -39,7 +39,7 @@ log_stderr: true
 # falcoctl-artifact-follow), then falco_rules.local.yaml and the files in
 # rules.d, which are yours: add rules and exceptions there, and upgrades
 # leave them alone. Lists in config.d files are appended to the package's,
-# so only extra files from falco_custom_rules (advanced.yml) are listed.
+# so only extra files from falco_custom_rules (defaults/main.yml) are listed.
 {% if falco_custom_rules | length > 0 %}
 rules_files:
 {%   for rule_file in falco_custom_rules %}

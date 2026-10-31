@@ -99,7 +99,7 @@
          if firewall_smtp_refresh.rc == 4 else 'the refresh script failed' }}.
       Without a rule every alert email would be blocked. Fix name resolution
       on the host and re-run, or add a manual 'smtp_relay' entry with the
-      server's IP to firewall_egress_allowlist (advanced.yml).
+      server's IP to firewall_egress_allowlist (roles/common/defaults/main/firewall.yml).
       Script output: {{ firewall_smtp_refresh.stdout }} {{ firewall_smtp_refresh.stderr }}
   when: firewall_smtp_refresh.rc | default(0) not in [0, 3]
 

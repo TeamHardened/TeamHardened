@@ -17,7 +17,7 @@
 #   controls the host.
 #
 # WHEN ENABLED, this file limits that risk:
-#   - The tarball must match maldet_tarball_sha256 (advanced.yml). Whenever
+#   - The tarball must match maldet_tarball_sha256 (defaults/main.yml). Whenever
 #     rfxn publishes a new "current" tarball the checksum stops matching and
 #     the install FAILS LOUDLY — on purpose: it forces a human to review the
 #     new release and bump the checksum deliberately, instead of silently

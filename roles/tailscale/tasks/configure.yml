@@ -91,7 +91,7 @@
   # and any CI/CD pipeline that captures stdout. Treat auth keys like passwords.
   #
   # --login-server: only included when tailscale_login_server is set in
-  # features.yml . Omitting it uses Tailscale's default coordination server
+  # roles/common/defaults/main/access.yml . Omitting it uses Tailscale's default coordination server
   # (login.tailscale.com). Setting it to a Headscale URL routes all coordination
   # traffic through the self-hosted server instead — the Tailscale client and
   # WireGuard protocol are unchanged; only the coordination backend differs.

@@ -2,7 +2,7 @@
 # =============================================================================
 # tasks/smart.yml — S.M.A.R.T. disk health via the textfile collector
 #
-# Gated on monitoring_smart_enabled (advanced.yml). A small reviewed script
+# Gated on monitoring_smart_enabled (defaults/main.yml). A small reviewed script
 # (files/node-exporter-smartmon.py, stdlib Python only) reads smartctl's JSON
 # output and writes smartmon.prom atomically; an hourly root timer runs it.
 # Written for this role instead of vendoring the community

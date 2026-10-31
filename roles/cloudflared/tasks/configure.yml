@@ -74,7 +74,7 @@
 # DEFENCE: the role's unit runs it as a systemd DynamicUser (throw-away
 # unprivileged UID, no capabilities) inside a sandbox: read-only file system,
 # no device, kernel, namespace or raw-socket access, seccomp system-call
-# allow-list. cloudflared_icmp_proxy_enabled (advanced.yml) relaxes one /proc
+# allow-list. cloudflared_icmp_proxy_enabled (defaults/main.yml) relaxes one /proc
 # restriction for the ICMP proxy. Every setting is explained in the template.
 # -----------------------------------------------------------------------------
 

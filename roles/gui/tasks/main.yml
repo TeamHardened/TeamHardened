@@ -140,7 +140,7 @@
       guess passwords (rate-limited by UFW{{ ' and fail2ban' if gui_stack == 'xfce' and gui_rdp_fail2ban_enabled | bool else '' }}).
       Prefer a VPN (tailscale_enabled or wireguard_enabled) or an SSH tunnel and keep
       gui_rdp_public_enabled: false. To open the port anyway, also set
-      gui_rdp_password_only_accepted: true (advanced.yml), and narrow it with
+      gui_rdp_password_only_accepted: true (defaults/main.yml), and narrow it with
       gui_rdp_allowed_sources.
     quiet: true
   when: gui_enabled | bool

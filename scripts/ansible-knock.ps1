@@ -24,25 +24,57 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent $ScriptDir
 
 # ---------------------------------------------------------------------------
-# Read configuration from group_vars
+# Read configuration from the deployment
+#
+# As in ansible-knock.sh: the deployment is the inventory passed with
+# -i/--inventory (else inventories\production); the knock sequence and the
+# server's address come from its group_vars\all\prompted.yml and
+# settings.yml (settings.yml wins), the address falling back to the first
+# ansible_host in its hosts.yml.
 # ---------------------------------------------------------------------------
 
+$Deployment = Join-Path $RepoRoot "inventories\production"
+for ($i = 0; $i -lt $args.Count; $i++) {
+    if ($args[$i] -in @('-i', '--inventory') -and $i + 1 -lt $args.Count) {
+        $Deployment = $args[$i + 1]
+    } elseif ($args[$i] -match '^--inventory=(.+)$') {
+        $Deployment = $Matches[1]
+    }
+}
+if (-not [System.IO.Path]::IsPathRooted($Deployment)) {
+    $Deployment = Join-Path $RepoRoot $Deployment
+}
+if (Test-Path $Deployment -PathType Leaf) { $Deployment = Split-Path -Parent $Deployment }
+
+# The settings files, lowest precedence first: a later value replaces an
+# earlier one.
+$SettingsFiles = @("prompted.yml", "settings.yml") |
+    ForEach-Object { Join-Path $Deployment "group_vars\all\$_" } |
+    Where-Object { Test-Path $_ }
+
 if (-not $env:KNOCK_HOST) {
-    $quickstartFiles = Get-ChildItem -Path "$RepoRoot\group_vars\all\*.yml" -ErrorAction SilentlyContinue
     $hostname = $null
-    foreach ($file in $quickstartFiles) {
+    foreach ($file in $SettingsFiles) {
         foreach ($line in (Get-Content $file)) {
-            if ($line -match '^\s*server_hostname:\s*"?([^"#]+)"?' -and $line -notmatch 'server\.example\.com') {
-                $hostname = $Matches[1].Trim()
+            if ($line -match '^server_hostname:\s*"?([^"#\s]+)"?') {
+                $hostname = $Matches[1]
+            }
+        }
+    }
+    $hostsFile = Join-Path $Deployment "hosts.yml"
+    if (-not $hostname -and (Test-Path $hostsFile)) {
+        foreach ($line in (Get-Content $hostsFile)) {
+            if ($line -match '^\s+ansible_host:\s*"?([^"#\s]+)"?') {
+                $hostname = $Matches[1]
                 break
             }
         }
-        if ($hostname) { break }
     }
     if (-not $hostname) {
         Write-Error @"
-Could not determine server_hostname from group_vars\all\quickstart.yml .
-Set server_hostname in quickstart.yml, or set the environment variable:
+Could not determine the server's address from $Deployment .
+Set server_hostname in its settings.yml, ansible_host in its hosts.yml,
+or the environment variable:
   `$env:KNOCK_HOST = "your-server.example.com"
 "@
         exit 1
@@ -53,30 +85,35 @@ Set server_hostname in quickstart.yml, or set the environment variable:
 }
 
 if (-not $env:KNOCK_SEQUENCE) {
-    # Parse port_knocking_sequence from YAML using a simple regex approach
-    # (avoids requiring a Python/YAML dependency in PowerShell).
-    $inSequence = $false
+    # Parse port_knocking_sequence with a simple regex (no YAML module needed
+    # in PowerShell): a block list of ports, or a flow list [7000, 8000].
     $ports = @()
-    $allFiles = Get-ChildItem -Path "$RepoRoot\group_vars\all\*.yml" -ErrorAction SilentlyContinue
-    foreach ($file in $allFiles) {
+    foreach ($file in $SettingsFiles) {
+        $inSequence = $false
+        $found = @()
         foreach ($line in (Get-Content $file)) {
-            if ($line -match '^\s*port_knocking_sequence:') {
+            if ($line -match '^port_knocking_sequence:\s*\[([^\]]*)\]') {
+                $found = @($Matches[1] -split '[,\s]+' | Where-Object { $_ -match '^\d+$' })
+                continue
+            }
+            if ($line -match '^port_knocking_sequence:') {
                 $inSequence = $true
                 continue
             }
             if ($inSequence) {
                 if ($line -match '^\s*-\s*(\d+)') {
-                    $ports += $Matches[1]
+                    $found += $Matches[1]
                 } elseif ($line -match '^\S') {
                     $inSequence = $false
                 }
             }
         }
+        if ($found.Count -gt 0) { $ports = $found }
     }
     if ($ports.Count -eq 0) {
         Write-Error @"
-Could not read port_knocking_sequence from group_vars\all\features.yml .
-Set port_knocking_sequence there, or set the environment variable:
+Could not read port_knocking_sequence from $Deployment\group_vars\all\settings.yml .
+Set it there, or set the environment variable:
   `$env:KNOCK_SEQUENCE = "7000 8000 9000"
 "@
         exit 1

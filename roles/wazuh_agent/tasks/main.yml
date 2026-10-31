@@ -15,8 +15,8 @@
 #   - vault_wazuh_agent_enrollment_password in secrets.yml
 #
 # To enable:
-#   wazuh_agent_enabled: true          # features.yml
-#   wazuh_manager_host: "100.x.x.x"   # features.yml (Tailscale/WireGuard IP preferred)
+#   wazuh_agent_enabled: true          # roles/common/defaults/main/detection.yml
+#   wazuh_manager_host: "100.x.x.x"   # roles/common/defaults/main/detection.yml (Tailscale/WireGuard IP preferred)
 # =============================================================================
 
 - name: Load OS-family-specific package variables

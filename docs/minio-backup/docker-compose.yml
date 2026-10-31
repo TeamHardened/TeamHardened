@@ -9,8 +9,8 @@
 # Access via SSH tunnel or Tailscale.
 #
 # Prerequisites on the backed-up host (via Ansible):
-#   - backup_enabled: true in features.yml
-#   - backup_restic_repo: "s3:http://MINIO_HOST:9000/restic-bucket" in features.yml
+#   - backup_enabled: true in settings.yml
+#   - backup_restic_repo: "s3:http://MINIO_HOST:9000/restic-bucket" in settings.yml
 #   - vault_backup_aws_access_key_id / vault_backup_aws_secret_access_key in vault/secrets.yml
 #
 # Usage:

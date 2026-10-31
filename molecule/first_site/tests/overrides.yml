@@ -1,6 +1,6 @@
 ---
 # Test-only (molecule/first_site/molecule.yml): what a container cannot do.
-# The defaults (advanced.yml) without Let's Encrypt, the JavaScript
+# The defaults (waf.yml in roles/common) without Let's Encrypt, the JavaScript
 # challenge, rate limits or bad-behaviour bans.
 bunkerweb_settings:
   AUTO_LETS_ENCRYPT: "no"

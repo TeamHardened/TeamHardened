@@ -77,7 +77,7 @@ Never the private key. If they offer to send you both, something has gone wrong 
 git checkout -b admin/add-newadmin
 ```
 
-In the deployment's `group_vars/all/settings.yml`, add an entry under `admin_users` and update the UID registry comment block above it. (After a first run, the first admin is in `prompted.yml`: move the `admin_users` list into `settings.yml`, which wins, and add to it there. [The defaults](roles/common/defaults/main/quickstart.yml) explain every field.)
+In the deployment's `group_vars/all/settings.yml`, add an entry under `admin_users` and update the UID registry comment block above it. (After a first run, the first admin is in `prompted.yml`: move the `admin_users` list into `settings.yml`, which wins, and add to it there. [The defaults](roles/common/defaults/main/users.yml) explain every field.)
 
 ```yaml
 # UID  | Name              | Status    | Added      | Departed
@@ -98,7 +98,7 @@ admin_users:
     ssh_public_key: "ssh-ed25519 AAAA... newadmin@workstation"  # paste real key here
 ```
 
-UIDs must be unique and must never be reused, even after an admin leaves. The UID registry is the source of truth for which UIDs are taken. See the note on `admin_users` in [the defaults](roles/common/defaults/main/quickstart.yml) for why.
+UIDs must be unique and must never be reused, even after an admin leaves. The UID registry is the source of truth for which UIDs are taken. See the note on `admin_users` in [the defaults](roles/common/defaults/main/users.yml) for why.
 
 ### Step 3 — run the conflict checker locally
 
@@ -267,7 +267,7 @@ A host is bootstrapped exactly once — the very first time it is provisioned fr
 ```bash
 ansible-playbook playbook.yml -i inventories/production --tags bootstrap -u root -k
 ```
-`-u root -k` logs in as the provider's account with its password, because no admin account exists yet (Ansible then asks for a sudo password: press Enter for root, or give the provider account's). Port 22 must be reachable. After this run, update `ansible_port` in `hosts.yml` to match `ssh_port` from `quickstart.yml`, and each admin logs in once with `ssh -t` to set up TOTP and their sudo password ([TOTP enrollment](roles/ssh/README.md#totp-enrollment)).
+`-u root -k` logs in as the provider's account with its password, because no admin account exists yet (Ansible then asks for a sudo password: press Enter for root, or give the provider account's). Port 22 must be reachable. After this run, update `ansible_port` in `hosts.yml` to match `ssh_port` from `settings.yml`, and each admin logs in once with `ssh -t` to set up TOTP and their sudo password ([TOTP enrollment](roles/ssh/README.md#totp-enrollment)).
 
 **Subsequent runs:**
 ```bash

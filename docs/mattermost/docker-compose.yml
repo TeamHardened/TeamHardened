@@ -7,7 +7,7 @@
 # incoming webhook URL generated in Mattermost's integration settings.
 #
 # Prerequisites on this host (via Ansible):
-#   - webhook_enabled: true in features.yml
+#   - webhook_enabled: true in settings.yml
 #   - A mattermost entry in webhook_targets pointing to vault_webhook_url_mattermost
 #   - vault_webhook_url_mattermost set in vault/secrets.yml (after setup below)
 #

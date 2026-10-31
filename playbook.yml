@@ -167,14 +167,14 @@
           changed_when: "'Repository' in zypper_refresh.stdout"
           when: ansible_facts.os_family == 'Suse'
 
-        # Detect whether quickstart.yml has been edited. If all required placeholder
-        # values are still present, the operator has not yet customised the file —
+        # Detect whether the deployment has been set up. If all required placeholder
+        # values are still present, the operator has not yet customised its settings —
         # show every prompt, including "confirm default" prompts for timezone, SMTP
         # provider, and container mode. If even one required placeholder has been
-        # replaced with a real value, the operator has reviewed the file and made
+        # replaced with a real value, the operator has reviewed the settings and made
         # deliberate choices; suppress the confirmatory prompts and only prompt for
         # variables that are still explicitly unset or at a placeholder value.
-        - name: Detect whether quickstart.yml is untouched
+        - name: Detect whether the deployment's settings are untouched
           ansible.builtin.set_fact:
             _quickstart_untouched: "{{ server_hostname == 'server.example.com' }}"
 
@@ -402,7 +402,7 @@
             - _smtp_provider_input is defined
 
         # Gate all three custom-provider prompts on a single flag evaluated once so
-        # re-runs after the user has filled in quickstart.yml do not re-prompt.
+        # re-runs after the user has filled in settings.yml do not re-prompt.
         # Triggers when: provider is custom AND host is still blank (not yet configured).
         - name: Set custom SMTP setup flag
           ansible.builtin.set_fact:
@@ -581,7 +581,8 @@
         # Collect the set of active admin users still carrying the example key so
         # the remaining tasks have a stable list to loop over.
         #
-        # The shipped example keys (quickstart.yml , MULTI_ADMIN.md) are
+        # The shipped example keys (roles/common/defaults/main/users.yml ,
+        # MULTI_ADMIN.md) are
         # deliberately truncated: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... admin1@workstation".
         # A real key's base64 body never contains "." , so "key type, then
         # base64 ending in ..." identifies every example key and nothing else.
@@ -851,9 +852,9 @@
             msg: >-
               WARNING: no alert destination is configured. Security findings from
               fail2ban, AIDE, ClamAV, and other tools will only appear in local
-              logs. Configure at least one of: admin_users[].email (quickstart.yml),
-              webhook_enabled + webhook_targets (features.yml), or syslog_remote_host
-              (features.yml).
+              logs. Configure at least one of: admin_users[].email (roles/common/defaults/main/users.yml),
+              webhook_enabled + webhook_targets (roles/common/defaults/main/logging.yml), or syslog_remote_host
+              (roles/common/defaults/main/logging.yml).
           when:
             - alert_email | length == 0
             - not webhook_enabled | bool or webhook_targets | length == 0
@@ -1556,7 +1557,8 @@
     # -------------------------------------------------------------------------
     # 19. Security scanning — AIDE, Lynis, rkhunter, chkrootkit, ClamAV,
     #    maldet (opt-in), Logwatch, kube-bench (kubernetes mode only). Scheduled scans
-    #    with email alerts on findings. Per-tool enable flags in advanced.yml .
+    #    with email alerts on findings. Per-tool switches in
+    #    roles/common/defaults/main/scanning.yml .
     #    Enabled by default.
     # -------------------------------------------------------------------------
     - role: security_scanning

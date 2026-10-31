@@ -20,7 +20,7 @@ bunkerweb_enabled: false
 
 # §doc bw.settings — WAF tuning
 # BunkerWeb WAF — advanced options
-# (only active when bunkerweb_enabled: true in features.yml)
+# (only active when bunkerweb_enabled: true in roles/common/defaults/main/waf.yml)
 # Learn: roles/bunkerweb/README.md#walkthrough-a-visitor-loads-a-website
 # =============================================================================
 
@@ -30,7 +30,7 @@ bunkerweb_enabled: false
 # The WAF's settings for every site, in BunkerWeb's own names and values:
 # any setting of BunkerWeb's settings reference
 # (https://docs.bunkerweb.io/latest/features/) can be added, written as its
-# documentation writes it. A site's waf.settings (features.yml) override
+# documentation writes it. A site's waf.settings (projects.yml) override
 # these for that site; a project's own Compose labels tune what is left
 # (roles/projects/README.md, "WAF settings from the project's labels").
 #

@@ -1,31 +1,8 @@
 ---
-# =============================================================================
-# QUICK START — edit this file before your first playbook run.
-#
-# Every variable here either has a placeholder that will break things if left
-# unchanged, or has a safe default with a first-run gotcha attached to it.
-#
-# Optional features live in features.yml .
-# Tuning parameters with safe defaults live in advanced.yml .
-# Passwords, tokens, and keys belong in secrets.yml .
-#
-# Ansible loads all .yml files from this directory automatically — the split
-# is transparent to the playbook runtime.
-# =============================================================================
+# The administrators, read by most roles (accounts, SSH keys, alert
+# addresses, sudo). The users role's own escape hatches are in
+# roles/users/defaults/main.yml .
 
-# -----------------------------------------------------------------------------
-# §doc base.identity-setting — Hostname and timezone
-# Server identity
-# Learn: roles/base/README.md#utc-timezone-enforcement
-# -----------------------------------------------------------------------------
-server_hostname: "server.example.com" # ← CHANGE THIS
-
-# UTC is strongly recommended for servers — DST transitions create 1-hour log
-# gaps that break cross-host forensic timelines. Only change for compliance
-# requirements (e.g. "America/New_York").
-server_timezone: "UTC"
-
-# -----------------------------------------------------------------------------
 # §doc users.admin-users — Admin accounts and their fields
 # Administrator accounts
 #
@@ -77,7 +54,8 @@ server_timezone: "UTC"
 # preserved_groups — optional list of extra groups this admin was added to
 #   outside the playbook (e.g. [systemd-journal]) that must survive playbook
 #   runs. The playbook sets every admin's groups exactly by role and removes
-#   any other group; see users_preserved_groups in advanced.yml .
+#   any other group; see users_preserved_groups in
+#   roles/users/defaults/main.yml .
 #
 # ssh_public_key — paste the full contents of ~/.ssh/id_ed25519.pub (or the
 #   equivalent for your key type). Valid key types:
@@ -125,18 +103,3 @@ admin_users: # ← CHANGE THIS
 #   suspended: "2026-04-01"
 #   email: "former-admin@example.com"
 #   ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... former@workstation"
-
-# -----------------------------------------------------------------------------
-# Container mode
-#
-# Set this to avoid an interactive prompt on every playbook run.
-#   compose    — Compose projects with auto-update and systemd services, on
-#                rootless Podman by default (container_runtime, features.yml)
-#   kubernetes — Kubernetes node (host prerequisites only; bootstrap separately)
-#   none       — Docker CE only; no orchestration
-#
-# For CI/CD: ansible-playbook playbook.yml -e container_mode=compose
-# -----------------------------------------------------------------------------
-container_mode: compose # compose | kubernetes | none
-
-# -----------------------------------------------------------------------------

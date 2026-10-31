@@ -27,8 +27,8 @@
         | reject('match', '^[0-9]{4}-[0-9]{2}-[0-9]{2}$') | list | length == 0
     fail_msg: >-
       ssh_totp_enroll_window_days must be a whole number of days, 1 or more
-      (advanced.yml), and every totp_reset in admin_users a quoted date,
-      "YYYY-MM-DD" (quickstart.yml).
+      (roles/common/defaults/main/users.yml), and every totp_reset in admin_users a quoted date,
+      "YYYY-MM-DD" (roles/common/defaults/main/users.yml).
     quiet: true
 
 # Deploy the TOTP setup script to a system-wide location. Placing it in
