@@ -14,7 +14,9 @@
 #   2. playbook.yml runs it (a "- role: <name>" entry)
 #   3. README.md links to it (roles/<name>/README.md or a [<name>](...) link)
 #   and, the other way round, that every "- role:" in playbook.yml has a
-#   roles/<name>/ directory.
+#   roles/<name>/ directory. A role with no tasks/main.yml (roles/common,
+#   the defaults every role shares through its meta dependency) is never
+#   run or listed itself: it only needs its README.
 #
 # USAGE:
 #   bash ci/check-role-parity.sh            # run from the repository root
@@ -30,6 +32,8 @@ echo "Checking roles/ against README files, playbook.yml and README.md ..."
 for dir in roles/*/; do
   role=$(basename "$dir")
   [[ -f "${dir}README.md" ]] || problem "roles/${role}: no README.md"
+  # Defaults only (no tasks): pulled in by the roles that depend on it.
+  [[ -f "${dir}tasks/main.yml" ]] || continue
   grep -Eq "^[[:space:]]*-[[:space:]]+role:[[:space:]]+[\"']?${role}[\"']?[[:space:]]*$" playbook.yml \
     || problem "roles/${role}: not run by playbook.yml (no '- role: ${role}')"
   grep -Fq "roles/${role}/README.md" README.md || grep -Fq "[${role}](" README.md \
