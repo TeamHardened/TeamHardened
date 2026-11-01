@@ -60,6 +60,26 @@
 #       controller: the site served through the node's port 80 from a second
 #       container, attacks blocked, no ClusterRole or API tokens, the
 #       NetworkPolicies, unprivileged components, the UI over port-forward.
+#     - The knockd scenario knocks from a third container on Debian 13 and
+#       Rocky 10 servers: SSH stays closed until the sequence arrives, opens for
+#       the knocking address only and closes itself after the auto-close window,
+#       and a rule left open by a killed knockd is deleted when it starts again.
+#     - The wazuh_agent scenario enrolls Debian 13 and Rocky 10 agents with a
+#       real Wazuh manager through default-deny egress, and proves enrollment is
+#       refused without the manager's certificate or the right password.
+#     - The wireguard scenario builds a real mesh of Debian 13, Rocky 10 and an
+#       admin workstation: pings and connections over the tunnel, the physical
+#       address stays closed, and turning WireGuard off deletes tunnel and key.
+#       Needs the wireguard kernel module on the machine running the containers
+#       (they share its kernel).
+#     - The tailscale scenario enrolls Debian 13 and Rocky 10 nodes on a
+#       Headscale tailnet: a direct path through egress filtering, a port open
+#       over tailscale0 and not on the physical address, and turning Tailscale
+#       off logs the node out and deletes its key.
+#     - The backup scenario runs real Restic backups of a Podman and a Docker
+#       host's volumes to a local repository: a restore compared with the
+#       original, the retention policy, the failure and stale-backup alerts, and
+#       turning backups off.
 #
 # DOCKER IMAGES:
 #   geerlingguy/docker-*-ansible images are purpose-built for Ansible testing

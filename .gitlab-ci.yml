@@ -9,7 +9,8 @@
 #                                     packer-validate, gitleaks)
 #   config-validate.yml -> validate stage (conflict-check, packer-fmt-check)
 #   molecule.yml       -> test stage (molecule tests for ssh, firewall, mail_relay, ids, gui, docker_root,
-#     webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site and security_scanning roles)
+#     webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site,
+#     bunkerweb_k8s, security_scanning, knockd, wazuh_agent, wireguard, tailscale and backup roles)
 #   security-scan.yml  -> scan stage (trivy CVE scan, collections audit)
 #   packer-build.yml   -> build stage (Linode and Hetzner golden image builds)
 #
@@ -356,6 +357,31 @@ packer-fmt-check:
 #       would: its prompts answered in a terminal create the deployment and
 #       vault, then the hardened WordPress sample is provisioned behind the
 #       WAF on Debian 13, installed and claimed, HTTP redirected to HTTPS.
+#     - The bunkerweb_k8s scenario runs a single-node k3s cluster with UFW
+#       active and installs BunkerWeb from its Helm chart without the Ingress
+#       controller: the site served through the node's port 80 from a second
+#       container, attacks blocked, no ClusterRole or API tokens, the
+#       NetworkPolicies, unprivileged components, the UI over port-forward.
+#     - The knockd scenario knocks from a third container on Debian 13 and
+#       Rocky 10 servers: SSH stays closed until the sequence arrives, opens for
+#       the knocking address only and closes itself after the auto-close window,
+#       and a rule left open by a killed knockd is deleted when it starts again.
+#     - The wazuh_agent scenario enrolls Debian 13 and Rocky 10 agents with a
+#       real Wazuh manager through default-deny egress, and proves enrollment is
+#       refused without the manager's certificate or the right password.
+#     - The wireguard scenario builds a real mesh of Debian 13, Rocky 10 and an
+#       admin workstation: pings and connections over the tunnel, the physical
+#       address stays closed, and turning WireGuard off deletes tunnel and key.
+#       Needs the wireguard kernel module on the machine running the containers
+#       (they share its kernel).
+#     - The tailscale scenario enrolls Debian 13 and Rocky 10 nodes on a
+#       Headscale tailnet: a direct path through egress filtering, a port open
+#       over tailscale0 and not on the physical address, and turning Tailscale
+#       off logs the node out and deletes its key.
+#     - The backup scenario runs real Restic backups of a Podman and a Docker
+#       host's volumes to a local repository: a restore compared with the
+#       original, the retention policy, the failure and stale-backup alerts, and
+#       turning backups off.
 #
 # DOCKER IMAGES:
 #   geerlingguy/docker-*-ansible images are purpose-built for Ansible testing
@@ -372,12 +398,15 @@ packer-fmt-check:
 #   self-hosted runner with `concurrent` above 1 runs several of them on the
 #   same machine at once. The heavy scenarios are ids (Suricata takes about
 #   0.5 GB of RAM in each of its three containers) and gui (a ~680 MB GNOME
-#   install in one Rocky Linux 10 container). Give a self-hosted runner about
+#   install in one Rocky Linux 10 container), and bunkerweb_k8s (about 3 GB
+#   for k3s, its images and BunkerWeb). Give a self-hosted runner about
 #   8 GB of RAM, or set `concurrent = 1` in its config.toml .
 # =============================================================================
 
 # ---------------------------------------------------------------------------
-# Job: molecule tests (ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site and security_scanning roles)
+# Job: molecule tests (ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter,
+# monitoring_server, projects_podman, projects_docker, honeypot, first_site, bunkerweb_k8s,
+# security_scanning, knockd, wazuh_agent, wireguard, tailscale and backup roles)
 # ---------------------------------------------------------------------------
 molecule:
   stage: test
@@ -395,7 +424,7 @@ molecule:
     - docker:29.8.2-dind
   parallel:
     matrix:
-      - ROLE: [ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site, security_scanning]
+      - ROLE: [ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site, bunkerweb_k8s, security_scanning, knockd, wazuh_agent, wireguard, tailscale, backup]
   before_script:
     - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml

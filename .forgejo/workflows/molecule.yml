@@ -26,7 +26,8 @@
 # molecule.yml — Molecule role testing on every PR and main push
 #
 # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker_root,
-#   webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site, security_scanning) against Debian 13,
+#   webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site, bunkerweb_k8s,
+#   security_scanning, knockd, wazuh_agent, wireguard, tailscale, backup) against Debian 13,
 # Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker containers with
 # systemd.
 #
@@ -76,6 +77,31 @@
 #       would: its prompts answered in a terminal create the deployment and
 #       vault, then the hardened WordPress sample is provisioned behind the
 #       WAF on Debian 13, installed and claimed, HTTP redirected to HTTPS.
+#     - The bunkerweb_k8s scenario runs a single-node k3s cluster with UFW
+#       active and installs BunkerWeb from its Helm chart without the Ingress
+#       controller: the site served through the node's port 80 from a second
+#       container, attacks blocked, no ClusterRole or API tokens, the
+#       NetworkPolicies, unprivileged components, the UI over port-forward.
+#     - The knockd scenario knocks from a third container on Debian 13 and
+#       Rocky 10 servers: SSH stays closed until the sequence arrives, opens for
+#       the knocking address only and closes itself after the auto-close window,
+#       and a rule left open by a killed knockd is deleted when it starts again.
+#     - The wazuh_agent scenario enrolls Debian 13 and Rocky 10 agents with a
+#       real Wazuh manager through default-deny egress, and proves enrollment is
+#       refused without the manager's certificate or the right password.
+#     - The wireguard scenario builds a real mesh of Debian 13, Rocky 10 and an
+#       admin workstation: pings and connections over the tunnel, the physical
+#       address stays closed, and turning WireGuard off deletes tunnel and key.
+#       Needs the wireguard kernel module on the machine running the containers
+#       (they share its kernel).
+#     - The tailscale scenario enrolls Debian 13 and Rocky 10 nodes on a
+#       Headscale tailnet: a direct path through egress filtering, a port open
+#       over tailscale0 and not on the physical address, and turning Tailscale
+#       off logs the node out and deletes its key.
+#     - The backup scenario runs real Restic backups of a Podman and a Docker
+#       host's volumes to a local repository: a restore compared with the
+#       original, the retention policy, the failure and stale-backup alerts, and
+#       turning backups off.
 #
 # DOCKER IMAGES:
 #   geerlingguy/docker-*-ansible images are purpose-built for Ansible testing
@@ -91,7 +117,8 @@
 #   self-hosted act_runner runs several jobs on the same machine at once when
 #   its `capacity` setting is above 1. The heavy scenarios are ids (Suricata
 #   takes about 0.5 GB of RAM in each of its three containers) and gui (a
-#   ~680 MB GNOME install in one Rocky Linux 10 container). Give the runner
+#   ~680 MB GNOME install in one Rocky Linux 10 container), and bunkerweb_k8s
+#   (about 3 GB for k3s, its images and BunkerWeb). Give the runner
 #   host about 8 GB of RAM, or set `capacity: 1` in the runner's config.yaml
 #   so the scenarios run one after another.
 # =============================================================================
@@ -113,7 +140,7 @@ jobs:
       # Run all matrix entries even if one fails — see all failures at once
       fail-fast: false
       matrix:
-        role: [ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site, security_scanning]
+        role: [ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site, bunkerweb_k8s, security_scanning, knockd, wazuh_agent, wireguard, tailscale, backup]
     steps:
       - name: Check out repository
         uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
