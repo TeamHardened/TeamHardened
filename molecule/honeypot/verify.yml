@@ -274,8 +274,7 @@
             name: projects
             tasks_from: validate
           vars:
-            container_mode: compose
-            container_runtime: "{{ 'podman' if ansible_facts.os_family == 'Debian' else 'docker' }}"
+            container_platform: "{{ 'podman' if ansible_facts.os_family == 'Debian' else 'docker' }}"
             firewall_public_ports: []
             host_projects:
               - { name: one, repo: "file:///srv/cowrie", public_ports: [{ port: 22 }] }

@@ -6,7 +6,7 @@
 
 Where a host needs Docker's root daemon, this role installs it from a verified source, sets the daemon's safer defaults, and makes the firewall, not Docker, decide which container ports the internet can reach.
 
-**Assumes:** [least privilege](../../README.md#principle-of-least-privilege) and [attack surfaces](../../README.md#attack-surfaces). **Builds on:** the [firewall](../firewall/README.md) role (UFW, which this role hands container traffic to) and the [users](../users/README.md) role (who may use Docker). It runs on Kubernetes nodes, with `container_mode: none` (Docker CE for containers you manage yourself) and on the monitoring server. Compose projects never run on it: the [projects](../projects/README.md) role runs them rootless, on Podman or on one rootless Docker daemon per project, and uses this role's verified installation for the latter.
+**Assumes:** [least privilege](../../README.md#principle-of-least-privilege) and [attack surfaces](../../README.md#attack-surfaces). **Builds on:** the [firewall](../firewall/README.md) role (UFW, which this role hands container traffic to) and the [users](../users/README.md) role (who may use Docker). It runs on Kubernetes nodes, with `container_platform: docker_root` (Docker CE for containers you manage yourself) and on the monitoring server. Compose projects never run on it: the [projects](../projects/README.md) role runs them rootless, on Podman or on one rootless Docker daemon per project, and uses this role's verified installation for the latter.
 
 ## Concepts
 
@@ -76,7 +76,7 @@ A few daemon settings close common escape routes for every container at once, wh
 
 > **UFW owns `DOCKER-USER`: a published port is reachable only with a route rule, and the decision survives restarts in any order.**
 >
-> The role writes a block at the end of UFW's `after.rules` and `after6.rules` that declares and fills `DOCKER-USER`; UFW loads it at boot and on every reload, and Docker leaves its contents alone. In the chain, replies pass; a new connection to a published port (conntrack state `DNAT`) goes to UFW's route rules and is otherwise logged as `[UFW DOCKER BLOCK]` and dropped; traffic between containers is left to Docker's own isolation; a container's new outbound connection meets the allow-list. Compared with the upstream [ufw-docker 🡽](https://github.com/chaifeng/ufw-docker) design, private source addresses get no free pass (on a cloud network every neighbour would reach every port), and container-to-container traffic is not accepted (that would bypass `icc: false`). The order of starts does not matter: at boot UFW creates the chain before Docker starts; a Docker restart leaves it untouched; a UFW reload replaces its contents without duplicates; `ufw disable` leaves published ports **unreachable**, failing closed. In `container_mode: kubernetes` Docker writes no firewall rules and the block is removed: the cluster network plugin's policies govern pod traffic.
+> The role writes a block at the end of UFW's `after.rules` and `after6.rules` that declares and fills `DOCKER-USER`; UFW loads it at boot and on every reload, and Docker leaves its contents alone. In the chain, replies pass; a new connection to a published port (conntrack state `DNAT`) goes to UFW's route rules and is otherwise logged as `[UFW DOCKER BLOCK]` and dropped; traffic between containers is left to Docker's own isolation; a container's new outbound connection meets the allow-list. Compared with the upstream [ufw-docker 🡽](https://github.com/chaifeng/ufw-docker) design, private source addresses get no free pass (on a cloud network every neighbour would reach every port), and container-to-container traffic is not accepted (that would bypass `icc: false`). The order of starts does not matter: at boot UFW creates the chain before Docker starts; a Docker restart leaves it untouched; a UFW reload replaces its contents without duplicates; `ufw disable` leaves published ports **unreachable**, failing closed. In `container_platform: kubernetes` Docker writes no firewall rules and the block is removed: the cluster network plugin's policies govern pod traffic.
 >
 > **In the code:** [the overview](tasks/ufw_docker.yml#L2 "§doc docker.ufw"), [the rules](templates/ufw-docker-after.rules.j2#L25 "§doc docker.after-rules").
 
@@ -95,7 +95,7 @@ A few daemon settings close common escape routes for every container at once, wh
 
 ## On your runtime
 
-With `container_mode: none` this role installs and hardens Docker and nothing more: you run the containers. On Kubernetes nodes ([mode notes](tasks/mode_kubernetes.yml#L2 "§doc docker.k8s")) it prepares containerd and leaves the firewall to the cluster. On the monitoring server it is the daemon the [monitoring_server](../monitoring_server/README.md) stack runs on. On every other Compose host the root daemon is stopped and masked ([projects](../projects/README.md#docker-engine)).
+With `container_platform: docker_root` this role installs and hardens Docker and nothing more: you run the containers. On Kubernetes nodes ([mode notes](tasks/mode_kubernetes.yml#L2 "§doc docker.k8s")) it prepares containerd and leaves the firewall to the cluster. On the monitoring server it is the daemon the [monitoring_server](../monitoring_server/README.md) stack runs on. On every other Compose host the root daemon is stopped and masked ([projects](../projects/README.md#docker-engine)).
 
 ## Check it yourself
 
@@ -157,7 +157,7 @@ Docker's packages come from Docker's repository, which the distribution's update
 
 ## Where it lives in the code
 
-- **Settings you change:** `container_mode`; [the Docker settings](defaults/main.yml#L10 "§doc docker.settings").
+- **Settings you change:** [`container_platform`](../common/defaults/main/host.yml#L16 "§doc projects.platform-setting"); [the Docker settings](defaults/main.yml#L10 "§doc docker.settings").
 - **Installation**: [overview](tasks/main.yml#L2 "§doc docker.install") · [Docker CE from a verified repository](tasks/install.yml#L2 "§doc docker.install-tasks") · [the key check](tasks/install.yml#L83 "§doc docker.key") · [daemon.json](tasks/main.yml#L39 "§doc docker.daemon-deploy") · [the docker group](tasks/main.yml#L125 "§doc docker.group"); [the daemon settings](templates/daemon.json.j2#L1 "§doc docker.daemon"); the pins: [Debian, Ubuntu](vars/Debian.yml#L35 "§doc docker.fingerprint-debian") · [Rocky, AlmaLinux](vars/RedHat.yml#L34 "§doc docker.fingerprint-redhat")
 - **The firewall**: [UFW owns DOCKER-USER](tasks/ufw_docker.yml#L2 "§doc docker.ufw") · [the allow-list](tasks/ufw_docker.yml#L85 "§doc docker.egress") · [the rules](templates/ufw-docker-after.rules.j2#L25 "§doc docker.after-rules")
 - **Modes**: [Kubernetes nodes](tasks/mode_kubernetes.yml#L2 "§doc docker.k8s")
@@ -166,7 +166,7 @@ Docker's packages come from Docker's repository, which the distribution's update
 
 - **The `docker` group is root.** Anyone in it can take over the server; there is no finer Docker permission.
 - **One allow-list for all containers**: Docker's firewall cannot tell containers apart.
-- **Route rules are yours to add** on a `container_mode: none` host; the playbook does not read your containers.
+- **Route rules are yours to add** on a `container_platform: docker_root` host; the playbook does not read your containers.
 - **Route rules name container ports**, so one rule may admit several published ports that map to the same container port.
 - **`no-new-privileges` breaks images that need setuid tools**; relaxing it applies to every container.
 - **The daemon's socket uses file permissions only** (no TCP, no TLS). If you ever enable Docker's TCP TLS, use short-lived certificates ([PQC_ROADMAP.md](../../PQC_ROADMAP.md)).

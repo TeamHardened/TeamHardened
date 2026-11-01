@@ -236,7 +236,7 @@ CrowdSec's packages come from its own repository, which distribution updates nev
 - **Installation**, `tasks/install.yml`: [what the role sets up](tasks/main.yml#L2 "§doc crowdsec.overview") · [the key check](tasks/install.yml#L96 "§doc crowdsec.key") · [the pin](vars/Debian.yml#L29 "§doc crowdsec.fingerprint") · [the RHEL pins](vars/RedHat.yml#L31 "§doc crowdsec.fingerprint-rpm") · [the API port](tasks/install.yml#L306 "§doc crowdsec.lapi-port") · [the bouncer's key](tasks/install.yml#L337 "§doc crowdsec.bouncer-key") · [the bouncer](tasks/install.yml#L377 "§doc crowdsec.bouncer")
 - **What it reads**, `templates/acquis.yaml.j2` and `tasks/configure.yml`: [SSH](templates/acquis.yaml.j2#L11 "§doc crowdsec.source-ssh") · [the firewall](templates/acquis.yaml.j2#L23 "§doc crowdsec.source-ufw") · [the WAF](templates/acquis.yaml.j2#L38 "§doc crowdsec.source-waf") · [the WAF's account](tasks/configure.yml#L6 "§doc crowdsec.waf-account") · [the collections](tasks/configure.yml#L89 "§doc crowdsec.collections") · [enrollment](tasks/configure.yml#L118 "§doc crowdsec.enroll")
 - **Reporting:** [the ban digest](templates/crowdsec-digest.sh.j2#L5 "§doc crowdsec.digest")
-- **Tests:** the [podman](../../molecule/README.md#moleculepodman--rootless-podman-projects-and-the-bunkerweb-waf-users--firewall--projects--crowdsec-roles) scenario bans an address from WAF lines and checks the bouncer's set.
+- **Tests:** the [projects_podman](../../molecule/README.md#moleculeprojects_podman--rootless-podman-projects-and-the-bunkerweb-waf-users--firewall--projects--crowdsec-roles) scenario bans an address from WAF lines and checks the bouncer's set.
 
 ## Trade-offs
 

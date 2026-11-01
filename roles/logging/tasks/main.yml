@@ -41,7 +41,7 @@
   ansible.builtin.include_tasks: egress_alert.yml
   when: >-
     firewall_egress_enabled | default(false) | bool
-    or container_mode | default('none') == 'compose'
+    or container_platform | default('docker_root') in ['podman', 'docker']
 
 # Every alert raised with host-alert is emailed from here, after syslog-ng
 # has recorded it (and forwarded it, with a remote collector).

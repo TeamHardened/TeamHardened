@@ -1,8 +1,8 @@
 ---
 # =============================================================================
-# molecule/docker/verify.yml — UFW owns DOCKER-USER, on Debian and Rocky
+# molecule/docker_root/verify.yml — UFW owns DOCKER-USER, on Debian and Rocky
 #
-# A container_mode: none host: the playbook installs and hardens Docker, the
+# A container_platform: docker_root host: the playbook installs and hardens Docker, the
 # admin runs the containers. So the test starts them by hand (docker compose
 # in /srv/webtest) and adds the one route rule that publishes them.
 #
@@ -44,7 +44,7 @@
       changed_when: false
 
     # Nothing is published until an admin says so: the playbook adds no
-    # route rule on a container_mode: none host.
+    # route rule on a container_platform: docker_root host.
     - name: Assert UFW is active, routed deny, and no route rule exists yet
       ansible.builtin.assert:
         that:

@@ -21,7 +21,7 @@
 #   suricata_rules  — ids_enabled + suricata_enabled: true
 #   wireguard       — wireguard_enabled: true
 #   tailscale       — tailscale_enabled: true
-#   kubernetes      — container_mode: kubernetes (per inventory peer)
+#   kubernetes      — container_platform: kubernetes (per inventory peer)
 #   longhorn        — k8s_storage_enabled: true (per inventory peer)
 #
 # docker_user entries in firewall_egress_allowlist are intentionally skipped here —
@@ -558,7 +558,7 @@
 #   UDP 8472  — VXLAN overlay for Flannel/Cilium VXLAN mode (CNI-dependent)
 # Rules are scoped to inventory peer IPs. Calico BGP (TCP 179) or Cilium
 # WireGuard (UDP 51871) can be added manually to firewall_egress_allowlist if used.
-- name: Collect Kubernetes egress rules per inventory peer (container_mode=kubernetes)
+- name: Collect Kubernetes egress rules per inventory peer (container_platform=kubernetes)
   ansible.builtin.set_fact:
     firewall_egress_candidates: >-
       {{ firewall_egress_candidates + [{'proto': item.1.proto, 'port': item.1.port | string,
@@ -574,7 +574,7 @@
   loop_control:
     label: "{{ item.1.comment }} → {{ item.0 }}"
   when:
-    - container_mode == 'kubernetes'
+    - container_platform == 'kubernetes'
     - (firewall_egress_allowlist | selectattr('process', 'equalto', 'kubernetes') | list | length) == 0
 
 # Longhorn requires:

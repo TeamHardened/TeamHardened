@@ -135,9 +135,9 @@ The volumes in each project account's home, `/var/lib/project-accounts/<account>
 </details>
 
 <details>
-<summary><strong>A root Docker daemon</strong> (<code>container_mode: none</code>, the monitoring server) — named volumes</summary>
+<summary><strong>A root Docker daemon</strong> (<code>container_platform: docker_root</code>, the monitoring server) — named volumes</summary>
 
-On the monitoring server, `/var/lib/docker/volumes` as well. With `container_mode: none` the containers are yours: add their data to `backup_sources`, and stop them around the backup yourself if they need it.
+On the monitoring server, `/var/lib/docker/volumes` as well. With `container_platform: docker_root` the containers are yours: add their data to `backup_sources`, and stop them around the backup yourself if they need it.
 
 </details>
 

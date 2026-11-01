@@ -151,7 +151,7 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 
 ## On your runtime
 
-The stack needs Docker: on the monitoring server `container_runtime` resolves to `docker` by itself, while the other hosts can run Podman. It can share a host with `projects`.
+The stack needs Docker: the monitoring server gets a root Docker daemon for it whichever engine its `container_platform` (`podman` or `docker`) picks for its projects, so the other hosts, and its own projects, can run on Podman.
 
 ## Check it yourself
 

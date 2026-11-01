@@ -1,6 +1,6 @@
 ---
 # OpenCanary, a tripwire honeypot, as a project of this playbook (Podman:
-# the default container_runtime). The same as docker-compose.yml, plus pasta
+# the default projects_engine). The same as docker-compose.yml, plus pasta
 # networking: on Podman a container behind a Compose network sees Podman's
 # gateway address instead of the intruder's. (Rootless Docker keeps it.) See ../README.md for the projects
 # entry that runs it, on the VPN interfaces only by default.

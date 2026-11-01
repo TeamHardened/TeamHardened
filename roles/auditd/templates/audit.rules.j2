@@ -420,7 +420,7 @@
 ## =============================================================================
 ## Section 12: Container runtime activity
 ##
-## The rules in this section differ by container orchestration mode because
+## The rules in this section differ by container_platform because
 ## the privileged interface — the socket that grants root-equivalent access to
 ## every container on the host — is different depending on which runtime is
 ## the primary one. Kubernetes nodes use containerd directly (via the CRI);
@@ -435,12 +435,12 @@
 ## docker.sock/containerd.sock (that's determined by group membership and
 ## filesystem permissions elsewhere), it only removes the record of who used
 ## that access. Default true: this socket is the single most valuable
-## privileged interface on a container host. The container_mode branch below
+## privileged interface on a container host. The container_platform branch below
 ## (which rule set is rendered) is independent of whether monitoring is on.
 {# §doc auditd.rules-docker — The root Docker daemon #}
 {% macro root_docker_rules() -%}
-## --- Root Docker daemon (docker_rootful: container_mode none, the monitoring
-##     server's stack) --------------------------------------------------------
+## --- Root Docker daemon (docker_rootful: container_platform docker_root, the
+##     monitoring server's stack) ---------------------------------------------
 ##
 ## Docker's threat model is layered. On this host we monitor:
 ##   1. The Docker socket (/var/run/docker.sock) — anyone with access to this
@@ -464,9 +464,9 @@
 -w /etc/docker/          -p wa   -k docker-config
 {%- endmacro %}
 {% if auditd_container_runtime_monitoring_enabled | default(true) %}
-{% if container_mode | default('compose') == 'kubernetes' %}
+{% if container_platform | default('podman') == 'kubernetes' %}
 {# §doc auditd.rules-k8s — Kubernetes nodes #}
-## --- Kubernetes node (container_mode: kubernetes) ----------------------------
+## --- Kubernetes node (container_platform: kubernetes) ----------------------------
 ##
 ## On Kubernetes nodes, kubelet talks to containerd via the CRI socket, not the
 ## Docker daemon. The attack surfaces differ from a Compose host:
@@ -527,12 +527,12 @@
 -w /var/run/docker.sock  -p rwxa -k docker-socket
 -w /usr/bin/docker       -p x    -k docker
 
-{% elif container_mode | default('compose') == 'compose' %}
+{% elif container_platform | default('podman') in ['podman', 'docker'] %}
 {# §doc auditd.rules-projects — Compose hosts: rootless projects #}
 ## --- Compose host: rootless projects (projects role) --------------------------
 ##
 ## Every project runs as its own account, on rootless Podman or its own
-## rootless dockerd (container_runtime): no project's engine is root, and no
+## rootless dockerd (projects_engine): no project's engine is root, and no
 ## socket here grants root. What would let an attacker break that isolation,
 ## or run code as root, is:
 ##
@@ -567,7 +567,7 @@
 -w /etc/subuid                 -p wa -k projects-subids
 -w /etc/subgid                 -p wa -k projects-subids
 -w /var/lib/container-images/  -p wa -k projects-images
-{%   if container_runtime | default('podman') == 'podman' %}
+{%   if projects_engine | default('podman') == 'podman' %}
 -w /etc/containers/            -p wa -k podman-config
 -a always,exit -F path=/usr/bin/podman -F perm=x -F auid>=1000 -F auid!=unset -k projects-admin
 {%   else %}

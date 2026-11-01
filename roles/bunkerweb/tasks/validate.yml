@@ -73,7 +73,7 @@
   ansible.builtin.assert:
     that: >-
       not (bunkerweb_ui_remote_access | bool)
-      or (bunkerweb_ui_enabled | bool and container_mode != 'kubernetes'
+      or (bunkerweb_ui_enabled | bool and container_platform != 'kubernetes'
           and (tailscale_enabled | default(false) | bool or wireguard_enabled | default(false) | bool))
     fail_msg: >-
       bunkerweb_ui_remote_access opens the admin UI to a VPN, so it needs

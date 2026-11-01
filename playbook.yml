@@ -213,7 +213,7 @@
         # this run, or all required placeholder values are still present, the
         # operator has not yet customised its settings —
         # show every prompt, including "confirm default" prompts for timezone, SMTP
-        # provider, and container mode. If even one required placeholder has been
+        # provider, and container platform. If even one required placeholder has been
         # replaced with a real value, the operator has reviewed the settings and made
         # deliberate choices; suppress the confirmatory prompts and only prompt for
         # variables that are still explicitly unset or at a placeholder value.
@@ -905,50 +905,47 @@
             - not webhook_enabled | bool or webhook_targets | length == 0
             - syslog_remote_host | length == 0
 
-        # container_mode controls which container orchestration layer is configured.
-        # Prompt when still at the default "compose" so the operator makes an
-        # explicit choice. Press Enter to accept compose, or type another mode.
-        - name: Prompt for container_mode if still set to default
+        # container_platform decides what runs this host's containers
+        # (roles/common/defaults/main/host.yml). Ask while it is still at the
+        # default, so the operator makes an explicit choice; Enter keeps
+        # podman.
+        - name: Prompt for container_platform if still set to default
           ansible.builtin.pause:
             prompt: |2
 
-              container_mode is set to "compose". Confirm this or choose another.
+              What runs this host's containers?
 
-                compose    — Compose projects with auto-update and rollback, on rootless
-                             Podman (container_runtime in settings.yml)
-                kubernetes — Kubernetes node (configures host prerequisites; cluster
-                             bootstrap is performed separately via kubeadm or similar)
-                none       — Docker CE installed only; no orchestration configured
+                podman      — Compose projects, rootless Podman: each project its own
+                              unprivileged account (the default)
+                docker      — the same, on rootless Docker: one dockerd per project
+                              account, for stacks that need Docker's own engine
+                kubernetes  — a Kubernetes node (host prerequisites; you bootstrap the
+                              cluster separately with kubeadm or similar)
+                docker_root — the hardened root Docker daemon only, for containers you
+                              run by hand; no projects
 
-              To suppress this prompt, set container_mode in settings.yml
-              or pass it on the command line: -e container_mode=compose
+              To skip this question, set container_platform in settings.yml
+              or pass it on the command line: -e container_platform=podman
 
-              Enter mode [compose]
-          register: container_mode_input
-          when: container_mode == "compose" and _settings_untouched
+              Enter platform [podman]
+          register: container_platform_input
+          when: container_platform == 'podman' and _settings_untouched
 
-        - name: Set container_mode from prompt input
+        - name: Set container_platform from prompt input
           ansible.builtin.set_fact:
-            container_mode: "{{ container_mode_input.user_input | trim }}"
+            container_platform: "{{ container_platform_input.user_input | trim }}"
           when:
             - _settings_untouched
-            - container_mode == "compose"
-            - container_mode_input.user_input | trim | length > 0
+            - container_platform == 'podman'
+            - container_platform_input.user_input | trim | length > 0
 
-        # Fail loudly on invalid input rather than silently running the wrong mode.
-        - name: Validate container_mode value
+        # Fail loudly on invalid input rather than silently running the wrong platform.
+        - name: Validate container_platform value
           ansible.builtin.assert:
-            that: container_mode in ['compose', 'kubernetes', 'none']
+            that: container_platform in ['podman', 'docker', 'kubernetes', 'docker_root']
             fail_msg: >-
-              container_mode must be one of: compose, kubernetes, none.
-              Got: '{{ container_mode }}'
-
-        - name: Validate container_runtime value
-          ansible.builtin.assert:
-            that: container_runtime in ['docker', 'podman']
-            fail_msg: >-
-              container_runtime (settings.yml) must be docker or
-              podman. Got: '{{ container_runtime }}'
+              container_platform must be one of: podman, docker, kubernetes,
+              docker_root. Got: '{{ container_platform }}'
 
         # Detect when the Ansible controller's IP is not covered by fail2ban_ignoreip.
         # SSH_CONNECTION contains "src_ip src_port dst_ip dst_port" — the first field
@@ -1086,7 +1083,7 @@
         - name: Decide whether to offer a first website
           ansible.builtin.set_fact:
             _website_offer: >-
-              {{ container_mode == 'compose' and projects | length == 0
+              {{ container_platform in ['podman', 'docker'] and projects | length == 0
                  and not (website_prompt_declined | default(false) | bool) }}
 
         - name: Prompt for a first website's host name
@@ -1593,7 +1590,7 @@
 
     # -------------------------------------------------------------------------
     # 11. The ROOT Docker daemon, hardened, where one is still needed
-    #    (docker_rootful): Kubernetes nodes, container_mode: none, the
+    #    (docker_rootful): Kubernetes nodes, container_platform: docker_root, the
     #    monitoring server's stack. Projects never run on it.
     # -------------------------------------------------------------------------
     - role: docker
@@ -1601,15 +1598,15 @@
       when: docker_rootful | bool
 
     # -------------------------------------------------------------------------
-    # 11b. Compose projects, rootless (container_mode: compose): every
-    #    projects entry runs as its own unprivileged account with its own UID
-    #    range and egress rules, on Podman or rootless Docker
-    #    (container_runtime); one separate account pulls all images. Needs
+    # 11b. Compose projects, rootless (container_platform: podman or
+    #    docker): every projects entry runs as its own unprivileged account
+    #    with its own UID range and egress rules, on Podman or rootless
+    #    Docker; one separate account pulls all images. Needs
     #    the firewall role (its UFW block) — see roles/projects/README.md .
     # -------------------------------------------------------------------------
     - role: projects
       tags: [projects]
-      when: container_mode == 'compose'
+      when: container_platform in ['podman', 'docker']
 
     # -------------------------------------------------------------------------
     # 12. Storage — replicated block storage for Kubernetes workloads.
@@ -1740,7 +1737,7 @@
       # first kube_control_plane host).
       when: >-
         bunkerweb_active | bool
-        and container_mode == 'kubernetes'
+        and container_platform == 'kubernetes'
 
     # -------------------------------------------------------------------------
     # 23. Monitoring exporter — Prometheus node_exporter for the monitoring
@@ -1882,7 +1879,7 @@
         msg:
           - "============================================================"
           - "Provisioning complete."
-          - "Container mode: {{ container_mode }}"
+          - "Container platform: {{ container_platform }}"
           - "SSH port: {{ ssh_port }} (the inventory's ansible_port)"
           - "Each admin's first SSH login sets up TOTP (it prints the steps)."
           - "============================================================"

@@ -89,7 +89,7 @@ locals {
   # These override variables that differ between a normal playbook run and a
   # Packer build:
   #   ssh_port=22        — builds always use 22 (cloud default); real value applied later
-  #   container_mode=none — no orchestration is configured in the golden image
+  #   container_platform=docker_root — the golden image runs no containers yet
   #   server_hostname=golden-image — placeholder hostname for the build VM
   #   @prompted.yml, @settings.yml — the deployment's own settings (those
   #                        that exist), so the bootstrap roles have its
@@ -101,7 +101,7 @@ locals {
   ]
   ansible_extra_arguments = concat([
     "-e", "ssh_port=22",
-    "-e", "container_mode=none",
+    "-e", "container_platform=docker_root",
     "-e", "server_hostname=golden-image",
   ], flatten([for f in local.deployment_settings : ["-e", "@${f}"]]))
 }

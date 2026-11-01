@@ -106,16 +106,16 @@
 
 - name: Configure kube-bench CIS Kubernetes Benchmark scanner
   ansible.builtin.include_tasks: kubebench.yml
-  when: kube_bench_enabled | bool and container_mode == 'kubernetes'
+  when: kube_bench_enabled | bool and container_platform == 'kubernetes'
 
 - name: Note that kube-bench is skipped (not a Kubernetes node)
   ansible.builtin.debug:
     msg: >-
-      kube_bench_enabled is true but container_mode is "{{ container_mode }}"
+      kube_bench_enabled is true but container_platform is "{{ container_platform }}"
       (not "kubernetes"). kube-bench checks Kubernetes node configuration and
       is only applicable on Kubernetes nodes. To enable, set
-      container_mode: kubernetes in settings.yml .
-  when: kube_bench_enabled | bool and container_mode != 'kubernetes'
+      container_platform: kubernetes in settings.yml .
+  when: kube_bench_enabled | bool and container_platform != 'kubernetes'
 
 # Schedule the weekly rootkit scan only when at least one rootkit scanner
 # is enabled — no point scheduling a script that would run nothing.

@@ -12,7 +12,7 @@
 #
 # WHAT IS OMITTED vs playbook.yml:
 #   - the deployment's secrets.yml    (no vault vars required for bootstrap)
-#   - container_mode prompt           (passed as -e container_mode=none via
+#   - container_platform prompt       (passed as -e container_platform=docker_root via
 #                                      extra_arguments in common.pkr.hcl)
 #   - all non-bootstrap roles         (Docker, auditd, IDS, etc. run later
 #                                      via the full provisioning run on live nodes)
@@ -20,7 +20,7 @@
 # HOW THIS IS INVOKED:
 #   Packer's ansible provisioner calls this play and passes:
 #     -e ssh_port=22
-#     -e container_mode=none
+#     -e container_platform=docker_root
 #     -e server_hostname=golden-image
 #     -e @<deployment>/group_vars/all/prompted.yml   (each that exists;
 #     -e @<deployment>/group_vars/all/settings.yml    common.pkr.hcl)
@@ -96,14 +96,14 @@
       changed_when: "'Repository' in zypper_refresh.stdout"
       when: ansible_facts.os_family == 'Suse'
 
-    # container_mode is passed by Packer as -e container_mode=none.
+    # container_platform is passed by Packer as -e container_platform=docker_root.
     # The assert below ensures it was actually passed and has a valid value.
-    - name: Validate container_mode value
+    - name: Validate container_platform value
       ansible.builtin.assert:
-        that: container_mode in ['compose', 'kubernetes', 'none']
+        that: container_platform in ['podman', 'docker', 'kubernetes', 'docker_root']
         fail_msg: >-
-          container_mode must be one of: compose, kubernetes, none.
-          Got: '{{ container_mode }}'
+          container_platform must be one of: podman, docker, kubernetes,
+          docker_root. Got: '{{ container_platform }}'
 
   roles:
     # -------------------------------------------------------------------------

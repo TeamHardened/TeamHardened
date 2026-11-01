@@ -14,7 +14,7 @@ docker_packages:
   - containerd.io
   - docker-buildx-plugin
   - docker-compose-plugin # Installed for all modes; compose plugin is ~15 MB
-                              # and avoids a re-run if container_mode changes later
+                              # and avoids a re-run if container_platform changes later
 
 docker_old_packages:
   - docker
@@ -61,7 +61,7 @@ docker_gpg_staging_path: /var/cache/repo-signing-keys/docker.gpg
 # for repositories whose .sources entry names it in Signed-By:.
 docker_gpg_path: "/etc/apt/keyrings/docker.gpg"
 
-# Rootless mode (projects role, container_runtime: docker): RootlessKit and
+# Rootless mode (projects role, container_platform: docker): RootlessKit and
 # dockerd-rootless.sh, which run one unprivileged daemon per project account.
 docker_rootless_packages:
   - docker-ce-rootless-extras

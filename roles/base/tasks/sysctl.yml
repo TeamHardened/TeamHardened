@@ -6,7 +6,7 @@
 # Persisted in /etc/modules-load.d/ so the module loads on every reboot.
 # §doc base.sysctl-checks — sysctl checked
 # sysctl holds kernel keys and their values. The keys a Kubernetes node needs
-# are set by container_mode and refused here; a misspelt key is reported by
+# are set by container_platform and refused here; a misspelt key is reported by
 # `sysctl --system` below, which fails the run.
 - name: Validate sysctl
   ansible.builtin.assert:
@@ -17,7 +17,7 @@
     fail_msg: >-
       sysctl takes kernel keys (sysctl -a) and their values, as a map; the
       keys a Kubernetes node needs ({{ base_sysctl_owned_keys | join(', ') }})
-      are set by container_mode. Got: {{ sysctl | to_json }}
+      are set by container_platform. Got: {{ sysctl | to_json }}
     quiet: true
 
 - name: Warn about each kernel hardening setting this deployment turned down
@@ -34,7 +34,7 @@
     name: br_netfilter
     state: present
     persistent: present
-  when: container_mode | default('none') == 'kubernetes'
+  when: container_platform | default('docker_root') == 'kubernetes'
 
 # /etc/sysctl.d/ is the admin drop-in directory that `sysctl --system` and
 # systemd-sysctl read at boot, but on EL10 no package creates it any more

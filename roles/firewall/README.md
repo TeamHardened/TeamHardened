@@ -145,7 +145,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 
 > **Limits what external destinations containers can reach.**
 >
-> On Compose hosts every project account has its own outbound rules, on either engine, always on, whatever `firewall_egress_enabled` says (see the [projects role](../projects/README.md#firewall)). On a root Docker daemon (`container_mode: none`, the monitoring server) it works as follows. Its containers run with outbound network access by default, and their traffic crosses `FORWARD`, so UFW's outbound policy (OUTPUT) does not apply to them. With `firewall_egress_enabled: true`, the `process: docker_user` entries form an allow-list in the docker role's block in `/etc/ufw/after.rules`: new container connections to anything else are logged and dropped, and UFW restores the list at every boot. A web application container that only needs to reach an SMTP relay should not be able to connect to arbitrary internet addresses. Details: [Container egress](../docker/README.md#container-egress-mode-a--mode-b).
+> On Compose hosts every project account has its own outbound rules, on either engine, always on, whatever `firewall_egress_enabled` says (see the [projects role](../projects/README.md#firewall)). On a root Docker daemon (`container_platform: docker_root`, the monitoring server) it works as follows. Its containers run with outbound network access by default, and their traffic crosses `FORWARD`, so UFW's outbound policy (OUTPUT) does not apply to them. With `firewall_egress_enabled: true`, the `process: docker_user` entries form an allow-list in the docker role's block in `/etc/ufw/after.rules`: new container connections to anything else are logged and dropped, and UFW restores the list at every boot. A web application container that only needs to reach an SMTP relay should not be able to connect to arbitrary internet addresses. Details: [Container egress](../docker/README.md#container-egress-mode-a--mode-b).
 
 </details>
 
@@ -174,7 +174,7 @@ A rootless project publishes a port as an ordinary socket of its own account, so
 </details>
 
 <details>
-<summary><strong>A root Docker daemon</strong> (<code>container_mode: none</code>, the monitoring server) — rewritten before the firewall sees it; opened by route rules</summary>
+<summary><strong>A root Docker daemon</strong> (<code>container_platform: docker_root</code>, the monitoring server) — rewritten before the firewall sees it; opened by route rules</summary>
 
 Docker rewrites a published port's destination to the container's address before the firewall looks, so the traffic crosses the FORWARD path and INPUT rules never see it. The docker role therefore makes UFW the owner of Docker's `DOCKER-USER` chain, and a published port opens only with a route rule you add; a port in `firewall_blocked_ports` simply gets none. With egress filtering, containers may reach only the `process: docker_user` destinations. Details: [Container traffic and UFW](../docker/README.md#container-traffic-and-ufw).
 

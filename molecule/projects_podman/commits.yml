@@ -1,6 +1,6 @@
 ---
 # =============================================================================
-# molecule/podman/commits.yml — new commits: refused, rolled back, applied,
+# molecule/projects_podman/commits.yml — new commits: refused, rolled back, applied,
 # and backed up first (included by the podman and projects_docker side
 # effects, with `engine` set to podman or docker)
 #
@@ -472,7 +472,7 @@
 
 # ---- 12. plain, a site without labels -------------------------------------------
 - name: A site without labels, beside one with them
-  when: engine == 'podman'          # plain is a project of the podman scenario only
+  when: engine == 'podman'          # plain is a project of the projects_podman scenario only
   block:
     - name: Commit to plain, update it, and probe it with webtest's labels in force
       ansible.builtin.shell: |

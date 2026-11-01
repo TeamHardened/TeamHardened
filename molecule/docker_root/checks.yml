@@ -1,6 +1,6 @@
 ---
 # =============================================================================
-# molecule/docker/checks.yml — the traffic checks, repeated after every
+# molecule/docker_root/checks.yml — the traffic checks, repeated after every
 # reload / restart in verify.yml . `phase` names the step for messages.
 # Runs on host A; `peer` / `peer_ip` / `my_ip` are set by verify.yml .
 # =============================================================================

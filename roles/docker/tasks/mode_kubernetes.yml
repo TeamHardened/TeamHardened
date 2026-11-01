@@ -1,7 +1,7 @@
 ---
 # §doc docker.k8s — Kubernetes nodes
 # =============================================================================
-# Container mode: kubernetes
+# container_platform: kubernetes
 #
 # Configures this host as a Kubernetes node. This task file handles the
 # Docker/containerd layer only — it does NOT bootstrap a Kubernetes cluster.
@@ -10,7 +10,7 @@
 #
 # What this mode does:
 #   1. Confirms Docker daemon is configured with iptables=false (daemon.json.j2
-#      renders this automatically when container_mode=kubernetes). This hands
+#      renders this automatically when container_platform=kubernetes). This hands
 #      iptables ownership to the CNI plugin, which must manage all pod
 #      networking rules. Concurrent Docker iptables management causes rule
 #      conflicts and silent packet drops.
@@ -28,12 +28,12 @@
 #   - Apply default-deny NetworkPolicy to all workload namespaces
 #   - Label namespaces with pod-security.kubernetes.io/enforce: restricted
 #
-# IMPORTANT: Switching FROM kubernetes mode to compose or none is not
+# IMPORTANT: Switching FROM kubernetes to another container_platform is not
 # automated. You must drain and remove the node from the cluster first:
 #   kubectl drain <node> --ignore-daemonsets --delete-emptydir-data
 #   kubectl delete node <node>
 #   kubeadm reset
-# Then update container_mode and re-run with --tags docker.
+# Then update container_platform and re-run with --tags docker.
 # =============================================================================
 
 # Verify that containerd is running. On all supported distributions, Docker CE
@@ -58,7 +58,7 @@
   ansible.builtin.debug:
     msg:
       - "=================================================================="
-      - "container_mode: kubernetes — host prerequisites applied."
+      - "container_platform: kubernetes — host prerequisites applied."
       - ""
       - "Docker daemon: iptables=false (CNI plugin owns iptables)"
       - "containerd: enabled and running (Kubernetes CRI)"

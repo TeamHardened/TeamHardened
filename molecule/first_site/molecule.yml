@@ -36,14 +36,14 @@ platforms:
     pre_build_image: true
     privileged: true
     cgroupns_mode: private
-    # Mask systemd's binfmt_misc handling (molecule/podman/molecule.yml).
+    # Mask systemd's binfmt_misc handling (molecule/projects_podman/molecule.yml).
     command: >-
       /bin/sh -c 'umount /sys/fs/cgroup
       && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
       && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
       && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
       && exec /lib/systemd/systemd'
-    # Disk-backed, for the accounts' image stores (molecule/podman/molecule.yml).
+    # Disk-backed, for the accounts' image stores (molecule/projects_podman/molecule.yml).
     volumes:
       - /var/lib/project-accounts
 

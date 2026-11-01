@@ -1,6 +1,6 @@
 ---
 # =============================================================================
-# molecule/podman/verify.yml — isolation of rootless Podman projects
+# molecule/projects_podman/verify.yml — isolation of rootless Podman projects
 #
 # Each host serves the other HTTP listeners on tcp/4443 (in webtest's
 # egress_ports) and tcp/4444 (in nobody's). Every check runs on both hosts,

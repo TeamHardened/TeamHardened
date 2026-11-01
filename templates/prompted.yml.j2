@@ -48,8 +48,8 @@ projects:
 {{ (projects if _website_prompted | default(false) | bool else _saved_raw.projects)
    | to_nice_yaml(indent=2, width=4096) | indent(2, first=True) -}}
 {% endif %}
-{% if container_mode is defined %}
-container_mode: "{{ container_mode }}"
+{% if container_platform is defined %}
+container_platform: "{{ container_platform }}"
 {% endif %}
 {% set _active = admin_users | rejectattr('suspended', 'string') | list %}
 {% if _active | rejectattr('name', 'match', '^(admin\d+|former-admin)$') | list | length > 0

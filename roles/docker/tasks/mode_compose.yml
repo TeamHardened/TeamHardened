@@ -1,6 +1,6 @@
 ---
 # =============================================================================
-# Docker mode: compose — the root daemon on a Compose host
+# container_platform: podman or docker — the root daemon on a Compose host
 #
 # Compose projects never run on the root daemon: the projects role runs each
 # one rootless, as its own account (Podman or rootless Docker). The docker

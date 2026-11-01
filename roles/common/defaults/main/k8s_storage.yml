@@ -10,7 +10,7 @@
 # =============================================================================
 
 # Enable replicated storage. Requires at least 2 inventory hosts and
-# container_mode: kubernetes.
+# container_platform: kubernetes.
 k8s_storage_enabled: false
 
 # --- Longhorn ----------------------------------------------------------------

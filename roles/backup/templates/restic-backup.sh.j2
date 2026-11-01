@@ -79,9 +79,9 @@ SOURCES=(
 {% for src in backup_sources %}
     {{ src | quote }}
 {% endfor %}
-{% if backup_container_volumes_enabled | default(true) | bool and container_mode | default('none') == 'compose' %}
+{% if backup_container_volumes_enabled | default(true) | bool and container_platform | default('docker_root') in ['podman', 'docker'] %}
     {{ projects_accounts_home | quote }}/*/{{ projects_secrets_subdir | default('project-secrets') }}
-{%   if container_runtime | default('podman') == 'podman' %}
+{%   if projects_engine | default('podman') == 'podman' %}
     {{ projects_accounts_home | quote }}/*/.local/share/containers/storage/volumes
 {%   else %}
     {{ projects_accounts_home | quote }}/*/.local/share/docker/volumes

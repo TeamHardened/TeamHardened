@@ -35,7 +35,7 @@ ANSWERS = [
     (r"Enter the Unix username for uid=", "opsadmin"),
     (r"Paste the full contents of your \.pub file below", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINY9gjOlPyLG7RwPzaordBJz87EeL9dzwFC5XjTLZQB2 opsadmin@molecule"),
     (r"to disable email alerts for this account", "opsadmin@molecule.test"),
-    (r"Enter mode \[compose\]", ""),
+    (r"Enter platform \[podman\]", ""),
     (r"fail2ban_ignoreip \[", "skip"),
     (r"or Enter to skip", "blog.molecule.test"),
     # Enter: the WordPress sample, then the name the host name suggests.

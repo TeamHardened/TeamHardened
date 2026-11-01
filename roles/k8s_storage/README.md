@@ -6,7 +6,7 @@
 
 Prepares each Kubernetes node for [Longhorn 🡽](https://longhorn.io/), which keeps a copy of every volume on several nodes so a pod's data survives losing one of them; Longhorn itself is then installed from its Helm chart.
 
-**Assumes:** `container_mode: kubernetes` and at least two nodes. **Builds on:** the [base](../base/README.md) role, whose disabled services it keeps disabled, and [WireGuard](../wireguard/README.md) or [Tailscale](../tailscale/README.md) for a private network between the nodes. Off by default (`k8s_storage_enabled`).
+**Assumes:** `container_platform: kubernetes` and at least two nodes. **Builds on:** the [base](../base/README.md) role, whose disabled services it keeps disabled, and [WireGuard](../wireguard/README.md) or [Tailscale](../tailscale/README.md) for a private network between the nodes. Off by default (`k8s_storage_enabled`).
 
 ## Concepts
 

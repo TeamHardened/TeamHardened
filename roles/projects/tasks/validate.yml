@@ -4,21 +4,14 @@
 # projects role — configuration checks that need no host state
 # =============================================================================
 
-- name: Require container_mode compose
+- name: Require a Compose host
   ansible.builtin.assert:
-    that: container_mode == 'compose'
+    that: container_platform in ['podman', 'docker']
     fail_msg: >-
-      The projects role runs Compose projects only (got container_mode:
-      {{ container_mode }}). Kubernetes nodes run their workloads in the
-      cluster; container_mode: none runs no projects.
-    quiet: true
-
-- name: Require a known engine
-  ansible.builtin.assert:
-    that: container_runtime in ['podman', 'docker']
-    fail_msg: >-
-      container_runtime (settings.yml) must be podman or docker
-      (both rootless). Got: '{{ container_runtime }}'
+      The projects role runs Compose projects only, on container_platform
+      podman or docker (both rootless). Got: '{{ container_platform }}'.
+      Kubernetes nodes run their workloads in the cluster;
+      container_platform: docker_root runs no projects.
     quiet: true
 
 # Each engine keeps its images and named volumes in its own store in the
@@ -35,13 +28,13 @@
 - name: Refuse to change the engine under existing projects
   ansible.builtin.assert:
     that: >-
-      _current.settings.engine | default(container_runtime) == container_runtime
+      _current.settings.engine | default(projects_engine) == projects_engine
       or _current.projects | default({}) | length == 0
     fail_msg: >-
       This host's projects run on {{ _current.settings.engine | default('') }},
-      but container_runtime is now {{ container_runtime }}. Their volumes
+      but container_platform is now {{ container_platform }}. Their volumes
       would stay behind in the old engine's store. Either set
-      container_runtime back, or move them: back up each project's data the
+      container_platform back, or move them: back up each project's data the
       application's own way (a database dump), remove the projects from
       projects and run the playbook (this deletes their accounts and
       volumes), then switch the engine, add them back, run the playbook and
@@ -261,4 +254,4 @@
   when:
     - _projects_docker_unit.status.ActiveState | default('inactive') == 'active'
     - not (docker_rootful | default(false) | bool)
-    - container_runtime == 'podman'
+    - container_platform == 'podman'

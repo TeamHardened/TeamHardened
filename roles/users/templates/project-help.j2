@@ -12,7 +12,7 @@
 #   project-help            the guide
 #   project-help --login    one line naming your projects (the login hint)
 
-ENGINE={{ container_runtime | default('podman') }}
+ENGINE={{ projects_engine | default('podman') }}
 PROJECTS_DIR={{ projects_dir | default('/srv/projects') | quote }}
 # Placeholder: this playbook's public repository, once it is published.
 DOCS=https://github.com/your-org/host-playbook
@@ -91,12 +91,12 @@ c "sudo -u ct-$P $ENGINE ps" "its containers"
 c "sudo -u ct-$P $ENGINE exec -it CONTAINER sh" "a shell in one container"
 c "sudo -u ct-$P $ENGINE volume ls" "its volumes (its data)"
 c "sudo -u ct-$P $ENGINE stats --no-stream" "CPU and memory per container"
-{% if container_runtime | default('podman') == 'podman' %}
+{% if projects_engine | default('podman') == 'podman' %}
 c "sudo -u ct-$P podman secret create NAME FILE" "a secret, kept out of the repository"
 {% endif %}
 printf '  %sCONTAINER: a name from ps above, <project>-<service>-1. Logs are in the\n' "$D"
 printf '  system journal: use project-logs, not %s logs.%s\n' "$ENGINE" "$N"
-{% if bunkerweb_active | default(false) | bool and container_mode | default('none') == 'compose' %}
+{% if bunkerweb_active | default(false) | bool and container_platform | default('docker_root') in ['podman', 'docker'] %}
 
 # Your projects behind the WAF, with their host names (projects.json, which
 # everyone may read).

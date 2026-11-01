@@ -97,7 +97,7 @@ Defaults:{{ username }}    log_host
     such as the admin's own home. always_set_home: the docker CLI finds the
     account's own socket through ~/.docker (projects role, dockerd.yml). #}
 
-# `sudo -u ct-<project> {{ container_runtime | default('podman') }} ...` (ps, exec, inspect, ...)
+# `sudo -u ct-<project> {{ projects_engine | default('podman') }} ...` (ps, exec, inspect, ...)
 # for assigned projects, starting/stopping the project unit,
 # `sudo project-logs <project>` for its container logs (they are in
 # the system journal; the helper shows that project's entries only and
@@ -113,12 +113,12 @@ Defaults>ct-{{ project.name }}    runcwd=~, always_set_home
 {%   endif -%}
 {%   for username in project.project_admins | default([]) -%}
 {%     if username in _pa_names %}
-{{ username }}    ALL=(ct-{{ project.name }}) NOPASSWD: /usr/bin/{{ container_runtime | default('podman') }}
+{{ username }}    ALL=(ct-{{ project.name }}) NOPASSWD: /usr/bin/{{ projects_engine | default('podman') }}
 {{ username }}    ALL=(root) NOPASSWD: /usr/bin/systemctl start project-{{ project.name }}.service, /usr/bin/systemctl stop project-{{ project.name }}.service, /usr/bin/systemctl restart project-{{ project.name }}.service, /usr/local/sbin/project-logs {{ project.name }}, /usr/local/sbin/project-logs {{ project.name }} *
 {%       if project.update_enabled | default(true) | bool %}
 {{ username }}    ALL=(root) NOPASSWD: /usr/local/sbin/projectctl update {{ project.name }}
 {%       endif %}
-{%       if project.waf is defined and bunkerweb_active | default(false) | bool and container_mode | default('none') == 'compose' %}
+{%       if project.waf is defined and bunkerweb_active | default(false) | bool and container_platform | default('docker_root') in ['podman', 'docker'] %}
 {{ username }}    ALL=(root) NOPASSWD: /usr/local/sbin/waf-log {{ project.name }}, /usr/local/sbin/waf-log {{ project.name }} *
 {%       endif %}
 {%     endif -%}

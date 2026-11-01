@@ -31,7 +31,7 @@
       alert_email: ops@molecule.test
       alert_email_subject_prefix: "[MOLECULE]"
       alert_email_ops: ""
-      container_mode: compose
+      container_platform: podman
       port_knocking_enabled: false
       tailscale_enabled: false
       cloudflared_enabled: false

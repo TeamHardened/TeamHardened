@@ -1,6 +1,6 @@
 ---
-# Settings for the host as a whole: its name and timezone, what it runs
-# containers with, and the playbook's own checks.
+# Settings for the host as a whole: its name and timezone, what runs its
+# containers, and the playbook's own checks.
 
 # §doc base.identity-setting — Hostname and timezone
 # Server identity
@@ -13,18 +13,43 @@ server_hostname: "server.example.com" # ← CHANGE THIS
 # requirements (e.g. "America/New_York").
 server_timezone: "UTC"
 
-# -----------------------------------------------------------------------------
-# Container mode
+# §doc projects.platform-setting — What runs this host's containers
+# Container platform: what runs this host's containers
 #
-# Set this to avoid an interactive prompt on every playbook run.
-#   compose    — Compose projects with auto-update and systemd services, on
-#                rootless Podman by default (container_runtime, projects.yml)
-#   kubernetes — Kubernetes node (host prerequisites only; bootstrap separately)
-#   none       — Docker CE only; no orchestration
+# One setting, four choices. The first two run Compose projects (the
+# projects entries with a repo), rootless, the same way
+# (roles/projects/README.md): each entry is its own unprivileged account
+# (ct-<name>) with its own UID range, its own outbound rules and images
+# pulled and checked by a separate account, so a container escape lands in
+# an account that owns only its project.
 #
-# For CI/CD: ansible-playbook playbook.yml -e container_mode=compose
+#   podman      — rootless Podman (default). No daemon: ~20-35 MB per
+#                 project.
+#   docker      — rootless Docker: one dockerd per project account, run by
+#                 that account. For Compose files or tooling that need
+#                 Docker's own engine. Costs about 110-230 MB of RAM per
+#                 project, always (REQUIREMENTS.md, "What each project
+#                 costs"). Not the root Docker daemon: no account here can
+#                 reach a root engine.
+#   kubernetes  — a Kubernetes node: the host prerequisites, a hardened root
+#                 Docker/containerd for the kubelet, and the WAF installed
+#                 into the cluster; you bootstrap the cluster (kubeadm or
+#                 similar) and deploy its workloads yourself.
+#   docker_root — the hardened root Docker daemon only, for containers you
+#                 run by hand; no projects, no WAF. Anyone in the docker
+#                 group is root on the host (roles/docker/README.md).
+#
+# On podman and docker, Compose files need small changes for rootless
+# operation (ports below 1024, no host networking or privileged
+# containers): see "Writing Compose files for a rootless host" in
+# roles/projects/README.md . A host runs the WAF exactly when it runs a
+# projects entry with a waf: section.
+#
+# Set it here to skip the first run's question about it. For CI/CD:
+# ansible-playbook playbook.yml -e container_platform=podman
+# Learn: roles/projects/README.md#why-rootless
 # -----------------------------------------------------------------------------
-container_mode: compose # compose | kubernetes | none
+container_platform: podman # podman | docker | kubernetes | docker_root
 
 # =============================================================================
 # Supported distributions — escape hatch

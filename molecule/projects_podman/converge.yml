@@ -1,7 +1,7 @@
 ---
 # =============================================================================
-# molecule/podman/converge.yml — users + firewall + projects roles,
-# container_runtime: podman, two projects
+# molecule/projects_podman/converge.yml — users + firewall + projects roles,
+# container_platform: podman, two projects
 #
 # The real defaults (roles/common and each role's own) are loaded; only what the test needs is
 # overridden (as role parameters, which take precedence over the defaults):
@@ -30,8 +30,7 @@
       alert_email: ops@molecule.test
       alert_email_subject_prefix: "[MOLECULE]"
       alert_email_ops: ""
-      container_mode: compose
-      container_runtime: podman
+      container_platform: podman
       admin_group: admins
       admin_users:
         - name: opsadmin

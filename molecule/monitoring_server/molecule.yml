@@ -30,7 +30,7 @@
 # privileged: true + a private cgroup namespace let systemd run as PID 1
 # (the recipe from molecule/ssh/molecule.yml). /var/lib/docker of the
 # monitoring server is an anonymous Docker volume, not a tmpfs as in
-# molecule/docker: the three images unpack to ~1.5 GB, which would sit in
+# molecule/docker_root: the three images unpack to ~1.5 GB, which would sit in
 # RAM on a tmpfs. (overlay2 needs a non-overlay file system underneath; a
 # volume is one.) `molecule destroy` leaves that anonymous volume behind
 # (~1.5 GB); on a workstation remove it afterwards with

@@ -13,7 +13,7 @@
   register: _crowdsec_podman_projects
   when: &crowdsec_waf_on_compose
     - bunkerweb_active | bool
-    - container_mode == 'compose'
+    - container_platform in ['podman', 'docker']
 
 - name: Note the WAF's account (BunkerWeb on a Compose host)
   ansible.builtin.set_fact:
@@ -37,7 +37,7 @@
       {{ host_projects | default([]) | selectattr('crowdsec', 'defined')
          | selectattr('crowdsec', 'in', ['cowrie', 'opencanary'])
          | map('dict2items') | map('selectattr', 'key', 'in', ['name', 'crowdsec']) | map('items2dict') | list
-         if container_mode == 'compose' else [] }}
+         if container_platform in ['podman', 'docker'] else [] }}
 
 - name: Look up the source projects' accounts
   ansible.builtin.getent:
@@ -111,7 +111,7 @@
   loop: >-
     {{ ['crowdsecurity/linux', 'crowdsecurity/sshd', 'crowdsecurity/iptables']
        + (['bunkerity/bunkerweb', 'crowdsecurity/http-cve']
-          if bunkerweb_active | bool and container_mode != 'kubernetes' else [])
+          if bunkerweb_active | bool and container_platform != 'kubernetes' else [])
        + crowdsec_extra_collections }}
   notify: Restart crowdsec
 

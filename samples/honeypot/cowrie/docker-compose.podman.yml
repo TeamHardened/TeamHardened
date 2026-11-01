@@ -1,6 +1,6 @@
 ---
 # Cowrie, an SSH honeypot, as a project of this playbook (Podman: the
-# default container_runtime). The same as docker-compose.yml, plus pasta
+# default projects_engine). The same as docker-compose.yml, plus pasta
 # networking: on Podman a container behind a Compose network sees Podman's
 # gateway address instead of the attacker's, and bans and alerts need the
 # real one. (Rootless Docker keeps it already.) See ../README.md for the projects entry

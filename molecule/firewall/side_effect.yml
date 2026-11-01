@@ -19,7 +19,7 @@
   vars:
     ssh_port: 22
     admin_group: admins
-    container_mode: none
+    container_platform: docker_root
     server_hostname: molecule-test
     server_timezone: UTC
     # 8443 is gone from the list (converge.yml opened it).

@@ -25,9 +25,9 @@
 {%- endfor -%}
 {{ {
   'settings': {
-    'engine': container_runtime,
-    'engine_cli': projects_engine_cli[container_runtime],
-    'engine_socket': projects_engine_socket[container_runtime],
+    'engine': projects_engine,
+    'engine_cli': projects_engine_cli[projects_engine],
+    'engine_socket': projects_engine_socket[projects_engine],
     'projects_dir': projects_dir,
     'images_dir': projects_images_dir,
     'auth_dir': projects_auth_dir,
@@ -48,7 +48,7 @@
       'compression': backup_compression | default('auto'),
       'excludes': backup_excludes | default([]),
       'stop': backup_stop_projects_enabled | default(false) | bool,
-      'volumes_dir': (projects_volumes_subdir[container_runtime]
+      'volumes_dir': (projects_volumes_subdir[projects_engine]
                       if backup_container_volumes_enabled | default(true) | bool else '')
     }
   },

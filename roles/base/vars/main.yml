@@ -4,7 +4,7 @@
 # through sysctl, defaults/main.yml)
 # =============================================================================
 
-# sysctl keys the playbook sets itself on a Kubernetes node (container_mode:
+# sysctl keys the playbook sets itself on a Kubernetes node (container_platform:
 # kubernetes, templates/sysctl-hardening.conf.j2): refused in sysctl.
 base_sysctl_owned_keys:
   - net.ipv4.ip_forward

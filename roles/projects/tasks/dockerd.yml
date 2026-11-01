@@ -1,7 +1,7 @@
 ---
 # §doc projects.dockerd — Rootless Docker: one daemon per account
 # =============================================================================
-# projects role — each account's own rootless dockerd (container_runtime:
+# projects role — each account's own rootless dockerd (container_platform:
 # docker). Everything here is root-owned inside the account's home: the
 # account runs its daemon but cannot change how it runs (its unit, its
 # daemon.json, which socket its CLI talks to).

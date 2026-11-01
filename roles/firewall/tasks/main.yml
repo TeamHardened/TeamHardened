@@ -98,7 +98,7 @@
           {%- for e in p[kind] | default([]) if e.proto | default('tcp') in ['tcp', 'any'] -%}
             {%- if e.port | int == _ssh | int -%}
               {%- set _ = out.append(p.name ~ ' ' ~ kind ~ ' ' ~ e.port) -%}
-            {%- elif kind == 'public_ports' and container_mode | default('compose') == 'compose'
+            {%- elif kind == 'public_ports' and container_platform | default('podman') in ['podman', 'docker']
                   and e.port | int < 1024
                   and e.port | int + projects_low_port_offset | default(8000) | int == _ssh | int -%}
               {%- set _ = out.append(p.name ~ ' public_ports ' ~ e.port ~ ' (redirected to ' ~ _ssh ~ ')') -%}

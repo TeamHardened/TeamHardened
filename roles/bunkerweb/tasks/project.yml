@@ -1,6 +1,6 @@
 ---
 # =============================================================================
-# BunkerWeb on a Compose host (container_runtime: podman or docker, both
+# BunkerWeb on a Compose host (container_platform: podman or docker, both
 # rootless)
 #
 # Called by the projects role (roles/projects/tasks/waf.yml) BEFORE it inspects
@@ -24,7 +24,7 @@
 - name: Validate the database and UI settings and render the WAF project
   ansible.builtin.include_tasks: settings.yml
   vars:
-    bunkerweb_runtime: "{{ container_runtime }}"
+    bunkerweb_runtime: "{{ projects_engine }}"
     bunkerweb_dir: "{{ bunkerweb_project_dir }}"
     bunkerweb_group: "{{ bunkerweb_project_account }}"
 

@@ -1,7 +1,7 @@
 ---
 # =============================================================================
 # projects role — internal constants (not user configuration; tuning lives in
-# settings.yml, "Projects"). container_runtime picks the
+# settings.yml, "Projects"). container_platform picks the
 # engine: podman, or docker (rootless, one daemon per project account).
 # =============================================================================
 

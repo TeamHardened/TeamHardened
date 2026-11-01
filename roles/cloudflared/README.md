@@ -222,7 +222,7 @@ After a suspected leak or when someone with dashboard access leaves: regenerate 
 - **Installation:** [what the role sets up](tasks/main.yml#L2 "§doc cloudflared.overview") · [the key check](tasks/install.yml#L105 "§doc cloudflared.key") · [the pin](vars/Debian.yml#L27 "§doc cloudflared.fingerprint") · [openSUSE](tasks/install.yml#L272 "§doc cloudflared.suse")
 - **The connector:** [the token file](tasks/configure.yml#L43 "§doc cloudflared.token") · [the status check](tasks/configure.yml#L125 "§doc cloudflared.status") · `templates/cloudflared.service.j2`: [account and sandbox](templates/cloudflared.service.j2#L54 "§doc cloudflared.sandbox") · [the credential](templates/cloudflared.service.j2#L70 "§doc cloudflared.credential") · [system calls](templates/cloudflared.service.j2#L175 "§doc cloudflared.syscalls") · [turning it off](tasks/main.yml#L76 "§doc cloudflared.disable")
 - **Elsewhere:** [the egress rules](../firewall/tasks/egress.yml#L528 "§doc firewall.egress-cloudflared") · [BunkerWeb's real-address setting](../bunkerweb/templates/waf-compose.yml.j2#L134 "§doc bw.compose-cloudflare")
-- **Tests:** the [docker scenario](../../molecule/README.md#moleculedocker--the-root-docker-daemon-and-ufw-firewall--logging--docker-roles) reaches Cloudflare's tunnel endpoint through egress filtering. The connector itself is not tested: a tunnel needs a Cloudflare account.
+- **Tests:** the [docker_root scenario](../../molecule/README.md#moleculedocker_root--the-root-docker-daemon-and-ufw-firewall--logging--docker-roles) reaches Cloudflare's tunnel endpoint through egress filtering. The connector itself is not tested: a tunnel needs a Cloudflare account.
 
 ## Trade-offs
 

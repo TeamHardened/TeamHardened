@@ -155,7 +155,7 @@ kube_bench_version: "0.16.0"
 kube_bench_sha256_amd64: "82dbc7e598740dc9344d41f8ad0b8210d57c4c00bdb2c5f1d8a69a2b98baddcf"
 kube_bench_sha256_arm64: "64500561f5fcaa3f86fe951ed26bbfc28f7bbf3d2eac13843abfd2924955d10b"
 
-# Helm (only for the WAF on container_mode: kubernetes; installed
+# Helm (only for the WAF on container_platform: kubernetes; installed
 # on the first kube_control_plane host). Checksums: the .sha256sum files
 # next to each archive:
 #   curl -sL https://get.helm.sh/helm-v3.21.4-linux-amd64.tar.gz.sha256sum

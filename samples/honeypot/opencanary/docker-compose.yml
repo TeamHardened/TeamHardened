@@ -1,6 +1,6 @@
 ---
 # OpenCanary, a tripwire honeypot, as a project of this playbook (rootless
-# Docker: container_runtime: docker). On Podman use docker-compose.podman.yml,
+# Docker: container_platform: docker). On Podman use docker-compose.podman.yml,
 # the same file with pasta networking. See ../README.md for the projects
 # entry that runs it, on the VPN interfaces only by default.
 #

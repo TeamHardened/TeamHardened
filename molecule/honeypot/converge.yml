@@ -5,7 +5,7 @@
 #
 # The real defaults (roles/common and each role's own) are loaded; only what the test needs is
 # overridden (as role parameters, which take precedence over the defaults):
-#   container_runtime — podman on Debian, docker on Rocky
+#   container_platform — podman on Debian, docker on Rocky
 #   ssh_port: 2200 — the real sshd is off 22, which Cowrie takes
 #   projects — the two entries as the guide shows them: Cowrie public with a
 #       daily digest, OpenCanary on the "lan" interface only with immediate
@@ -31,8 +31,7 @@
       alert_email: ops@molecule.test
       alert_email_subject_prefix: "[MOLECULE]"
       alert_email_ops: ""
-      container_mode: compose
-      container_runtime: "{{ 'podman' if ansible_facts.os_family == 'Debian' else 'docker' }}"
+      container_platform: "{{ 'podman' if ansible_facts.os_family == 'Debian' else 'docker' }}"
       admin_group: admins
       admin_users:
         - name: opsadmin

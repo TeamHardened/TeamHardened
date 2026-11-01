@@ -1,6 +1,6 @@
 ---
 # Cowrie, an SSH honeypot, as a project of this playbook (rootless Docker:
-# container_runtime: docker). On Podman use docker-compose.podman.yml, the
+# container_platform: docker). On Podman use docker-compose.podman.yml, the
 # same file with pasta networking. See ../README.md for the projects entry
 # that runs it, and why every setting below is set the way it is.
 #

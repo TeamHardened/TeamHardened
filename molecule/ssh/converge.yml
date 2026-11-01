@@ -22,7 +22,7 @@
     # --- Identity ---
     server_hostname: molecule-test
     server_timezone: UTC
-    container_mode: none
+    container_platform: docker_root
 
     # --- Admin accounts ---
     admin_group: admins

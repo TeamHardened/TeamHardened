@@ -12,7 +12,7 @@
 # Monitoring server — Prometheus, Alertmanager and Grafana
 # (roles/monitoring_server/README.md). Only on hosts in the
 # [monitoring_server] inventory group, and only when monitoring_enabled: true.
-# That host needs container_mode: compose. The Grafana admin password is
+# That host needs container_platform podman or docker. The Grafana admin password is
 # vault_monitoring_grafana_admin_password (secrets.yml).
 # Learn: roles/monitoring_server/README.md#a-target-worth-protecting
 # =============================================================================

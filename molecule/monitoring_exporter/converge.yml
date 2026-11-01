@@ -20,7 +20,7 @@
   vars:
     test_vars: &test_vars
       server_hostname: "{{ inventory_hostname }}.molecule.test"
-      container_mode: none
+      container_platform: docker_root
       firewall_egress_enabled: false
       syslog_remote_host: ""
       firewall_public_ports:

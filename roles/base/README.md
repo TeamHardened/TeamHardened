@@ -355,7 +355,7 @@ Nothing changes. Docker manages reverse-path filtering on its own bridge interfa
 <details>
 <summary><strong>Kubernetes</strong> — forwarding and bridge filtering for pod networking</summary>
 
-A node must forward packets between interfaces and let iptables see bridged pod traffic, or pods cannot reach each other or Services. On `container_mode: kubernetes` the role [turns IP forwarding on and loads br_netfilter](templates/sysctl-hardening.conf.j2#L220 "§doc base.sysctl-k8s"), and lets the kubelet over-commit memory as it expects.
+A node must forward packets between interfaces and let iptables see bridged pod traffic, or pods cannot reach each other or Services. On `container_platform: kubernetes` the role [turns IP forwarding on and loads br_netfilter](templates/sysctl-hardening.conf.j2#L220 "§doc base.sysctl-k8s"), and lets the kubelet over-commit memory as it expects.
 
 </details>
 

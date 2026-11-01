@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Purpose
 
-An open source Ansible playbook to provision a Linux host server for containers: Compose projects run rootless (Podman by default, or one rootless Docker daemon per project), Kubernetes nodes, or a hardened root Docker daemon for containers managed by hand (`container_mode: none`). Goals in priority order:
+An open source Ansible playbook to provision a Linux host server for containers: Compose projects run rootless (Podman by default, or one rootless Docker daemon per project), Kubernetes nodes, or a hardened root Docker daemon for containers managed by hand (`container_platform: docker_root`). Goals in priority order:
 
 1. **Security hardening** — defense-in-depth using well-understood Linux primitives
 2. **Ease of maintenance** — clear variable names, sensible defaults, minimal manual steps after first run
@@ -136,8 +136,8 @@ Roles should be narrow in scope. Each role owns one concern:
 - `users` — admin accounts (superuser and project-admin roles), SSH public keys, sudo configuration (unrestricted for superusers, scoped per-project for project-admins), shell environment, per-project group management, project-admin notification infrastructure
 - `ssh` — sshd_config hardening, mandatory TOTP/2FA
 - `firewall` — UFW rules (deny by default, allow only SSH initially)
-- `docker` — Docker CE from a verified repository, the hardened root daemon (daemon.json , UFW owns DOCKER-USER) where one is needed: Kubernetes nodes, `container_mode: none`, the monitoring server (`docker_rootful`)
-- `projects` — every Compose host's projects, rootless, on `container_runtime: podman` (default) or `docker` (one rootless dockerd per account): one unprivileged account and UID range per project, a pull-only account for images, ID-checked image hand-over, per-account egress and the low-port redirect in UFW's before.rules
+- `docker` — Docker CE from a verified repository, the hardened root daemon (daemon.json , UFW owns DOCKER-USER) where one is needed: Kubernetes nodes, `container_platform: docker_root`, the monitoring server (`docker_rootful`)
+- `projects` — every Compose host's projects, rootless, on `container_platform: podman` (default) or `docker` (one rootless dockerd per account): one unprivileged account and UID range per project, a pull-only account for images, ID-checked image hand-over, per-account egress and the low-port redirect in UFW's before.rules
 - `auditd` — syscall audit rules
 - `mail_relay` — Postfix send-only "null client" (no listener, no local delivery), disk-queued alert delivery over verified TLS
 - Additional hardening roles as needed (fail2ban, unattended-upgrades, mac, etc.)

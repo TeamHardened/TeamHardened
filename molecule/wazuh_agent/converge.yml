@@ -35,7 +35,7 @@
       server_hostname: "{{ inventory_hostname }}.molecule.test"
       alert_email_from: alerts@molecule.test
       alert_email: ops@molecule.test
-      container_mode: none
+      container_platform: docker_root
       port_knocking_enabled: false
       tailscale_enabled: false
       cloudflared_enabled: false

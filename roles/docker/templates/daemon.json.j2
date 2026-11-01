@@ -64,6 +64,6 @@
     causes rule conflicts and dropped pod traffic.
     All other modes: iptables=true so Docker can set up port-forwarding NAT rules.
   #}
-  "iptables": {{ (container_mode != 'kubernetes') | lower }}
+  "iptables": {{ (container_platform != 'kubernetes') | lower }}
 
 }

@@ -9,7 +9,7 @@
 
 # §doc projects.settings — Project settings, on either engine
 # =============================================================================
-# Projects, on either engine (container_runtime: podman or docker)
+# Projects, on either engine (container_platform: podman or docker)
 # The update interval and the settings other roles also read are in
 # roles/common/defaults/main/projects.yml .
 # Learn: roles/projects/README.md#user-namespaces

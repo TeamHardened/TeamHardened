@@ -114,7 +114,7 @@ Images are exported through each project account's own engine (Podman, or the ac
 </details>
 
 <details>
-<summary><strong>A root Docker daemon</strong> (<code>container_mode: none</code>, the monitoring server) — each running container's image</summary>
+<summary><strong>A root Docker daemon</strong> (<code>container_platform: docker_root</code>, the monitoring server) — each running container's image</summary>
 
 Trivy reads each running container's image from the root daemon. On the monitoring server, whose projects run rootless, both are scanned.
 

@@ -1,6 +1,6 @@
 ---
 # =============================================================================
-# Docker mode: none
+# container_platform: docker_root
 # Docker CE is installed and the daemon is hardened, but no orchestration
 # layer (Swarm or Compose) is configured.
 #
@@ -10,7 +10,7 @@
 #   - Hosts where orchestration will be configured manually
 #   - Development environments where automated orchestration is not desired
 #
-# To switch to a different mode later, update container_mode in
+# To switch to a different platform later, update container_platform in
 # settings.yml (or host_vars/<hostname>.yml) and re-run:
 #   ansible-playbook playbook.yml --tags docker
 # =============================================================================
@@ -18,8 +18,9 @@
 - name: Confirm Docker is running in standalone mode
   ansible.builtin.debug:
     msg: >-
-      Docker is installed in 'none' mode — no orchestration is configured.
+      Docker is installed for container_platform: docker_root — no
+      orchestration is configured.
       The daemon is running and hardened; you run the containers, and open
       their published ports with UFW route rules (roles/docker/README.md).
-      For rootless projects run by the playbook, set container_mode to
-      'compose' (no root daemon then) and re-run the playbook.
+      For rootless projects run by the playbook, set container_platform to
+      podman or docker (no root daemon then) and re-run the playbook.

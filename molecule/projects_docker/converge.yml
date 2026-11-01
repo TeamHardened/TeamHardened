@@ -1,7 +1,7 @@
 ---
 # =============================================================================
 # molecule/projects_docker/converge.yml — users + firewall + projects roles,
-# container_runtime: docker (rootless), two projects
+# container_platform: docker (rootless), two projects
 #
 # The real defaults (roles/common and each role's own) are loaded; only what the test needs is
 # overridden (as role parameters, which take precedence over the defaults):
@@ -37,8 +37,7 @@
       alert_email: ops@molecule.test
       alert_email_subject_prefix: "[MOLECULE]"
       alert_email_ops: ""
-      container_mode: compose
-      container_runtime: docker
+      container_platform: docker
       admin_group: admins
       admin_users:
         - name: opsadmin

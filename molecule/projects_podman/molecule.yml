@@ -1,6 +1,6 @@
 ---
 # =============================================================================
-# molecule/podman/molecule.yml — rootless Podman projects (projects role)
+# molecule/projects_podman/molecule.yml — rootless Podman projects (projects role)
 #
 # Runs rootless Podman inside the Debian 13 and Rocky Linux 10 test
 # containers, converges the users, firewall and projects roles with two
@@ -31,7 +31,7 @@
 # Needs internet access (packages, busybox/alpine and BunkerWeb images, the
 # pinned docker-compose binary on Rocky) and ~4 GB of free disk.
 # Run from the project root:
-#   molecule test -s podman
+#   molecule test -s projects_podman
 # =============================================================================
 
 dependency:
@@ -98,7 +98,7 @@ provisioner:
         ansible_python_interpreter: /usr/bin/python3
   env:
     ANSIBLE_FORCE_COLOR: "1"
-    # See molecule/docker/molecule.yml: a stray top-level fact fails here.
+    # See molecule/docker_root/molecule.yml: a stray top-level fact fails here.
     ANSIBLE_INJECT_FACT_VARS: "False"
 
 verifier:

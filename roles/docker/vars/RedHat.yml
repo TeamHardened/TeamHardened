@@ -51,7 +51,7 @@ docker_gpg_download_path: /var/cache/repo-signing-keys/docker.asc
 # local file so dnf never imports a key straight from the network.
 docker_gpg_path: /etc/pki/rpm-gpg/RPM-GPG-KEY-docker-ce
 
-# Rootless mode (projects role, container_runtime: docker): RootlessKit and
+# Rootless mode (projects role, container_platform: docker): RootlessKit and
 # dockerd-rootless.sh, which run one unprivileged daemon per project account.
 docker_rootless_packages:
   - docker-ce-rootless-extras

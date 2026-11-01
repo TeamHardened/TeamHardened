@@ -29,7 +29,7 @@ bunkerweb_images:
     image: "bunkerity/bunkerweb-ui:1.6.15"
   mariadb:
     image: "mariadb:11.8"
-  # Redis: Kubernetes only (container_mode: kubernetes), where several
+  # Redis: Kubernetes only (container_platform: kubernetes), where several
   # BunkerWeb pods share bans, rate-limit counters and sessions through it.
   redis:
     image: "redis:8.10.2-alpine"
@@ -47,7 +47,7 @@ bunkerweb_project_account: ct-bunkerweb
 # Docker: RootlessKit's gateway address, which the WAF account's daemon maps
 # to the host's loopback (projects role, host_loopback); 10.0.2.2 is
 # RootlessKit's fixed default.
-bunkerweb_upstream_host: "{{ '10.0.2.2' if container_runtime | default('podman') == 'docker' else '127.0.0.1' }}"
+bunkerweb_upstream_host: "{{ '10.0.2.2' if projects_engine | default('podman') == 'docker' else '127.0.0.1' }}"
 
 # BunkerWeb's container user (nginx); in the user namespace of the WAF's
 # account, an unprivileged subordinate ID on the host.
@@ -58,7 +58,7 @@ bunkerweb_container_uid: 101
 bunkerweb_http_port: 8080
 bunkerweb_https_port: 8443
 
-# --- Kubernetes (container_mode: kubernetes) ------------------------------------
+# --- Kubernetes (container_platform: kubernetes) ------------------------------------
 #
 # BunkerWeb's official Helm chart, installed from a local copy of the
 # archive whose SHA-256 is recorded here, so a chart re-uploaded under the

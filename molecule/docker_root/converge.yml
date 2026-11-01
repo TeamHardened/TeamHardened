@@ -1,10 +1,10 @@
 ---
 # =============================================================================
-# molecule/docker/converge.yml — firewall + logging + docker roles: the ROOT
-# Docker daemon of a container_mode: none host, with container egress
+# molecule/docker_root/converge.yml — firewall + logging + docker roles: the ROOT
+# Docker daemon of a container_platform: docker_root host, with container egress
 # filtering on (Mode B). Projects never run on a root daemon (they run
-# rootless: molecule/podman, molecule/projects_docker); here containers are
-# started by hand, as on a real `none` host (verify.yml).
+# rootless: molecule/projects_podman, molecule/projects_docker); here containers are
+# started by hand, as on a real `docker_root` host (verify.yml).
 #
 # The real defaults (roles/common and each role's own) are loaded; only what the test needs is
 # overridden (as role parameters, which take precedence over the defaults):
@@ -33,9 +33,7 @@
       server_hostname: "{{ inventory_hostname }}.molecule.test"
       alert_email_from: alerts@molecule.test
       alert_email: ops@molecule.test
-      container_mode: none
-      # Compose hosts default to podman (container_runtime); this scenario tests
-      # the Docker runtime.
+      container_platform: docker_root
       port_knocking_enabled: false
       tailscale_enabled: false
       cloudflared_enabled: false

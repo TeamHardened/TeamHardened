@@ -12,7 +12,7 @@
 #     stack if it was ever deployed (tasks/remove.yml); data volumes are kept
 #     unless monitoring_server_data_purge_enabled is true. A no-op elsewhere.
 #   - this host IS an active monitoring server:
-#     1. Checks prerequisites: container_mode compose, Docker present,
+#     1. Checks prerequisites: a Compose host, Docker present,
 #        passwords, network settings (tasks/validate.yml)
 #     2. Builds the scrape target list from the records the
 #        monitoring_exporter role left on the controller (tasks/targets.yml)

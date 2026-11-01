@@ -4,7 +4,7 @@
 # Role: k8s_storage — replicated block storage for Kubernetes workloads
 #
 # Backend: Longhorn. Block storage prerequisites only; requires
-# container_mode: kubernetes. Installs open-iscsi and enables iscsid. The
+# container_platform: kubernetes. Installs open-iscsi and enables iscsid. The
 # Longhorn Helm chart is applied separately after cluster bootstrap — this
 # role only satisfies node prerequisites.
 # =============================================================================

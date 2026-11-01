@@ -2,32 +2,8 @@
 # Project settings several roles read (backup, firewall, bunkerweb, users,
 # sbom_scan, …). The projects role's own settings are in
 # roles/projects/defaults/main.yml, the root Docker daemon's in
-# roles/docker/defaults/main.yml .
-
-# §doc projects.engine-setting — The engine that runs Compose projects
-# The engine for Compose projects (container_mode: compose). Both are
-# rootless, and run the same way (roles/projects/README.md): each projects
-# entry is its own unprivileged account (ct-<name>) with its own UID range,
-# its own outbound rules and images pulled and checked by a separate
-# account, so a container escape lands in an account that owns only its
-# project.
-#
-#   podman — rootless Podman (default). No daemon: ~20-35 MB per project.
-#   docker — rootless Docker: one dockerd per project account, run by that
-#            account. For Compose files or tooling that need Docker's own
-#            engine. Costs about 110-230 MB of RAM per project, always
-#            (REQUIREMENTS.md, "What each project costs").
-#
-# Either way, Compose files need small changes for rootless operation
-# (ports below 1024, no host networking or privileged containers): see
-# "Writing Compose files for a rootless host" in roles/projects/README.md .
-# The WAF's sites are the projects entries with a waf: section; a host
-# runs the WAF exactly when it has one.
-# Learn: roles/projects/README.md#why-rootless
-# -----------------------------------------------------------------------------
-container_runtime: podman
-
-# -----------------------------------------------------------------------------
+# roles/docker/defaults/main.yml . What runs them is container_platform
+# (host.yml).
 
 # §doc projects.projects-setting — Projects, on Podman, Docker and Kubernetes
 # Projects: the applications this deployment runs, on any runtime
@@ -35,12 +11,13 @@ container_runtime: podman
 # One list for rootless Podman, Docker and Kubernetes, so moving a project
 # between them, or from one server to a cluster, means adding a section to
 # its entry, not rewriting it under another name. Each host runs the
-# entries meant for its container_mode (host_projects, below):
-#   compose     — entries with a repo (a Git repository, cloned, or a
+# entries meant for its container_platform (host.yml; host_projects,
+# below):
+#   podman, docker — entries with a repo (a Git repository, cloned, or a
 #                 hardened sample shipped with this playbook, copied), run
 #                 as the systemd service project-<name>, on rootless
-#                 Podman or Docker (container_runtime above), with
-#                 auto-update and health-check rollback
+#                 Podman or Docker, with auto-update and health-check
+#                 rollback
 #   kubernetes  — entries with a kubernetes: section, describing a Service
 #                 your cluster runs (the playbook deploys no workloads): its
 #                 waf: is served by the cluster's BunkerWeb, its CVE findings
@@ -103,7 +80,7 @@ projects_dir: /srv/projects
 
 projects: []
 # - name: my-app                       # also the Compose project and unit name
-#   # --- Compose hosts (container_mode: compose) ---
+#   # --- Compose hosts (container_platform: podman or docker) ---
 #   repo: "https://github.com/your-org/my-app.git"
 #                                      # or a sample shipped with this playbook, by its
 #                                      # path: samples/wordpress (copied, and updated with
@@ -117,7 +94,7 @@ projects: []
 #                                      # ignored (this host's WAF serves the project).
 #   update_enabled: true               # include in periodic auto-update cycle
 #   rollback_wait_seconds: 30          # seconds to wait before health check
-#   # --- Kubernetes nodes (container_mode: kubernetes) ---
+#   # --- Kubernetes nodes (container_platform: kubernetes) ---
 #   kubernetes:                        # the Service your cluster runs for it
 #     namespace: my-app
 #     service: my-app
@@ -140,7 +117,7 @@ projects: []
 #   exposed_to_attackers: false        # true for a honeypot: warned when it shares a host
 #   crowdsec: cowrie                   # a honeypot's events feed CrowdSec bans
 #   log_alerts: {mode: immediate, source_field: src_host}   # alerts from its JSON events
-#   build_network: true                # container_runtime: podman only — false runs the RUN
+#   build_network: true                # container_platform: podman only — false runs the RUN
 #                                      # steps of `build:` services with no network at all
 #   waf:                               # serve it through the WAF, which this host then runs.
 #     server_names: [app.example.com]
@@ -175,7 +152,7 @@ projects: []
 # Companion service examples — complete Docker Compose files, .env templates,
 # and setup guides are in samples/ for each service listed below
 # (samples/README.md). They are written for Docker: on a host that runs one,
-# set container_runtime: docker (host_vars), or adapt the stack for Podman
+# set container_platform: docker (host_vars), or adapt the stack for Podman
 # first (roles/projects/README.md, "Writing Compose files for a rootless
 # host").
 #
@@ -324,8 +301,8 @@ projects: []
 # -----------------------------------------------------------------------------
 
 # How often (minutes) the auto-update timer runs, on Podman and Docker hosts
-# alike. Pulls new images and rolls back if health checks fail. Only active
-# when container_mode: compose.
+# alike. Pulls new images and rolls back if health checks fail. Only on
+# Compose hosts (container_platform: podman or docker).
 projects_update_interval_minutes: 60
 
 # Home directories of the project, builder and pull accounts. Each holds that

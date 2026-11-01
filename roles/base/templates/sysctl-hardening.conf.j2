@@ -216,12 +216,12 @@
 #   0 = no hardening  |  1 = unprivileged only  |  2 = all BPF (recommended)
 {{ line('net.core.bpf_jit_harden') }}
 
-{% if container_mode | default('none') == 'kubernetes' %}
+{% if container_platform | default('docker_root') == 'kubernetes' %}
 {# §doc base.sysctl-k8s — Kubernetes node requirements #}
 # =============================================================================
 # Kubernetes node requirements
 # These settings are required for pod networking and kubelet operation.
-# They are applied only when container_mode: kubernetes.
+# They are applied only when container_platform: kubernetes.
 # =============================================================================
 
 # Enable IP forwarding between interfaces. Without this the kernel drops all
@@ -235,7 +235,7 @@ net.ipv6.conf.all.forwarding = 1
 # Without br_netfilter loaded AND these flags set, bridged pod traffic bypasses
 # iptables entirely and Service ClusterIPs are unreachable from pods on the
 # same node. The br_netfilter module is loaded by the base role's sysctl.yml
-# when container_mode: kubernetes.
+# when container_platform: kubernetes.
 net.bridge.bridge-nf-call-iptables = 1
 net.bridge.bridge-nf-call-ip6tables = 1
 

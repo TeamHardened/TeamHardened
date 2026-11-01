@@ -109,7 +109,7 @@ provisioner:
         ansible_python_interpreter: /usr/bin/python3
   env:
     ANSIBLE_FORCE_COLOR: "1"
-    # See molecule/docker/molecule.yml: a stray top-level fact fails here.
+    # See molecule/docker_root/molecule.yml: a stray top-level fact fails here.
     ANSIBLE_INJECT_FACT_VARS: "False"
 
 verifier:

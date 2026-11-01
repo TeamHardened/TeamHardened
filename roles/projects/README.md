@@ -6,7 +6,7 @@
 
 Every project runs its containers as its own unprivileged account, on rootless Podman or rootless Docker, so a project that is broken into cannot reach the other projects, their data or the host's root account.
 
-**Assumes:** [least privilege](../../README.md#principle-of-least-privilege) and [attack surfaces](../../README.md#attack-surfaces). **Builds on:** the [users](../users/README.md) role (project-admins), the [firewall](../firewall/README.md) role (where each project's outgoing traffic is limited) and the [base](../base/README.md) role (alerts). It runs every `container_mode: compose` host's projects; `container_runtime` picks the engine, `podman` (the default) or `docker`. The [docker](../docker/README.md) role installs a root Docker daemon only where one is needed: Kubernetes nodes, `container_mode: none` and the monitoring server's own stack.
+**Assumes:** [least privilege](../../README.md#principle-of-least-privilege) and [attack surfaces](../../README.md#attack-surfaces). **Builds on:** the [users](../users/README.md) role (project-admins), the [firewall](../firewall/README.md) role (where each project's outgoing traffic is limited) and the [base](../base/README.md) role (alerts). It runs the projects of every Compose host, the hosts whose `container_platform` is `podman` (the default) or `docker`: the engine it picks. The [docker](../docker/README.md) role installs a root Docker daemon only where one is needed: Kubernetes nodes, `container_platform: docker_root` and the monitoring server's own stack.
 
 ## Concepts
 
@@ -89,7 +89,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > Docker CE and its rootless extras come from Docker's repository (Leap: the distribution's packages), with the signing key checked as for the root daemon. The packages also start a root `dockerd`; the role stops and masks it, because a root socket next to rootless projects would undo them. Each account gets a user unit, `docker.service`, that starts `dockerd-rootless.sh` under the account's user manager, with **pasta** networking, which keeps clients' addresses on all four distributions. Its `daemon.json` sends logs to the journal, adds `no-new-privileges`, turns off traffic between containers on the default bridge and Docker's userland proxy, and gives the bridges their own ranges (`projects_docker_bridge`, `projects_docker_address_pool`) so they never collide with a network the host uses. Docker's own iptables rules stay on: in rootless mode they live in the account's network namespace, not the host's. Project accounts' daemons run always; `ct-pull`'s and the builders' run only while they pull or build.
 >
-> **Configurable:** `container_runtime`, `projects_docker_bridge`, `projects_docker_address_pool`, `projects_docker_registry_mirrors`. **In the code:** [the packages, and no root daemon](tasks/install.yml#L11 "§doc projects.docker-engine"), [each account's daemon](tasks/dockerd.yml#L2 "§doc projects.dockerd"), [its unit](templates/dockerd-user.service.j2#L8 "§doc projects.dockerd-unit").
+> **Configurable:** `container_platform`, `projects_docker_bridge`, `projects_docker_address_pool`, `projects_docker_registry_mirrors`. **In the code:** [the packages, and no root daemon](tasks/install.yml#L11 "§doc projects.docker-engine"), [each account's daemon](tasks/dockerd.yml#L2 "§doc projects.dockerd"), [its unit](templates/dockerd-user.service.j2#L8 "§doc projects.dockerd-unit").
 
 </details>
 
@@ -115,7 +115,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > Two settings narrow it further. `egress_dns: false` takes DNS away too (it can carry data out), so with no `egress_ports` the account sends nothing at all. `public_ports[].interfaces` opens a port, and its redirect, on the listed interfaces alone (a VPN's `wg0` or `tailscale0`, or a LAN interface), so it is invisible from the internet. A public port may belong to one project only, counting the WAF's and `firewall_public_ports`, and never be the SSH port: both are refused.
 >
-> **Configurable:** `projects[].egress_ports`, `egress_dns`, `public_ports` (and their `interfaces`), `peer_ports`, `projects_low_port_offset`. **In the code:** [no port claimed twice](tasks/validate.yml#L55 "§doc projects.port-claims"), [the firewall data](tasks/firewall.yml#L2 "§doc projects.firewall"), [the rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"), [no low ports in Compose files](tasks/inspect.yml#L120 "§doc projects.no-low-ports").
+> **Configurable:** `projects[].egress_ports`, `egress_dns`, `public_ports` (and their `interfaces`), `peer_ports`, `projects_low_port_offset`. **In the code:** [no port claimed twice](tasks/validate.yml#L48 "§doc projects.port-claims"), [the firewall data](tasks/firewall.yml#L2 "§doc projects.firewall"), [the rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"), [no low ports in Compose files](tasks/inspect.yml#L120 "§doc projects.no-low-ports").
 
 </details>
 
@@ -194,7 +194,7 @@ Because each project's traffic leaves the server as that project's account, the 
 
 ## On your runtime
 
-This role **is** the runtime of every Compose host, on either engine. On Kubernetes nodes, `projects` entries with a `kubernetes:` section describe what the cluster runs (its firewall rules and WAF sites); `container_mode: none` runs no projects.
+This role **is** the runtime of every Compose host, on either engine. On Kubernetes nodes, `projects` entries with a `kubernetes:` section describe what the cluster runs (its firewall rules and WAF sites); `container_platform: docker_root` runs no projects.
 
 ## Check it yourself
 
@@ -311,17 +311,17 @@ Removing an entry from `projects` and running the playbook stops the project and
 
 ### Changing a host's engine
 
-A project's entry is the same on both engines, and so are its account, directory (`projects_dir/<name>`), service (`project-<name>`) and groups. Its images and volumes are not: each engine keeps its own store. The playbook therefore refuses to change `container_runtime` while the host has projects. To move them:
+A project's entry is the same on both engines, and so are its account, directory (`projects_dir/<name>`), service (`project-<name>`) and groups. Its images and volumes are not: each engine keeps its own store. The playbook therefore refuses to change `container_platform` while the host has projects. To move them:
 
 1. Back up each project's data the application's own way (a database dump, an export from its admin page).
 2. Remove the projects from `projects` and run the playbook: their accounts are deleted, volumes included.
-3. Set `container_runtime`, add the projects back, run the playbook, and restore the data.
+3. Set `container_platform`, add the projects back, run the playbook, and restore the data.
 
 A fresh host with the other engine, with the data restored there, works the same way and keeps the old host running until the new one is ready.
 
 ## Where it lives in the code
 
-- **Settings you change:** [`projects`, the same on every runtime](../common/defaults/main/projects.yml#L32 "§doc projects.projects-setting") and [`container_runtime`](../common/defaults/main/projects.yml#L7 "§doc projects.engine-setting"); [the project settings](defaults/main.yml#L10 "§doc projects.settings").
+- **Settings you change:** [`projects`, the same on every runtime](../common/defaults/main/projects.yml#L8 "§doc projects.projects-setting") and [`container_platform`](../common/defaults/main/host.yml#L16 "§doc projects.platform-setting"); [the project settings](defaults/main.yml#L10 "§doc projects.settings").
 - **The tasks:** [settings checked](tasks/validate.yml#L2 "§doc projects.validate") · [Compose files checked](tasks/inspect.yml#L2 "§doc projects.inspect") · [the accounts](tasks/accounts.yml#L2 "§doc projects.accounts") · [ID ranges](tasks/accounts.yml#L170 "§doc projects.subids") · [private homes](tasks/accounts.yml#L65 "§doc projects.homes") · [short names](tasks/install.yml#L164 "§doc projects.short-names") · [Docker CE, and no root daemon](tasks/install.yml#L11 "§doc projects.docker-engine") · [each account's dockerd](tasks/dockerd.yml#L2 "§doc projects.dockerd") · [firewall data](tasks/firewall.yml#L2 "§doc projects.firewall") · [the update timer](tasks/services.yml#L27 "§doc projects.update-timer") · [removing a project](tasks/remove.yml#L2 "§doc projects.remove")
 - **projectctl** (`files/projectctl.py`): [overview](files/projectctl.py#L5 "§doc projects.helper") · [the override](files/projectctl.py#L376 "§doc projects.override") · [image supply](files/projectctl.py#L432 "§doc projects.image-supply") · [the ID check](files/projectctl.py#L445 "§doc projects.hand-over") · [what cleanup keeps](files/projectctl.py#L1304 "§doc projects.cleanup") · [updates and rollback](files/projectctl.py#L1345 "§doc projects.update"); [the log helper](files/project-logs.py#L5 "§doc projects.logs"); [host-wide Podman settings](templates/containers-hardening.conf.j2#L3 "§doc projects.containers-conf"); [a rootless dockerd's unit](templates/dockerd-user.service.j2#L8 "§doc projects.dockerd-unit")
 - **Elsewhere:** [the firewall rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules") (firewall role), [project-admins' sudo](../users/templates/sudoers_admins.j2#L90 "§doc users.sudo-projects") (users role), [the projects' audit rules](../auditd/templates/audit.rules.j2#L531 "§doc auditd.rules-projects") (auditd role).

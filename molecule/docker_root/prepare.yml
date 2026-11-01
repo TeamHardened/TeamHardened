@@ -1,10 +1,10 @@
 ---
 # =============================================================================
-# molecule/docker/prepare.yml — packages and the test Compose file
+# molecule/docker_root/prepare.yml — packages and the test Compose file
 #
 #   * refresh package caches and load the netfilter modules UFW needs
 #   * write the test Compose file, which verify.yml starts by hand, as an
-#     admin of a container_mode: none host would
+#     admin of a container_platform: docker_root host would
 # =============================================================================
 
 - name: Prepare — packages and the test project

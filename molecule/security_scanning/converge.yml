@@ -20,7 +20,7 @@
       alert_email: ops@molecule.test
       alert_email_ops: ""
       alert_email_subject_prefix: "[MOLECULE]"
-      container_mode: none
+      container_platform: docker_root
       security_scanning_enabled: true
       clamav_enabled: false
       maldet_enabled: false

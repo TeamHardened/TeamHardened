@@ -52,7 +52,7 @@ rootkit_scan_schedule: "Sun *-*-* 02:30:00" # rkhunter + chkrootkit: weekly
 malware_scan_schedule: "Sun *-*-* 04:00:00" # ClamAV (+ maldet if enabled): weekly
 lynis_scan_schedule: "*-*-01 05:00:00" # Lynis: monthly on the 1st
 
-# kube-bench CIS Kubernetes Benchmark (container_mode: kubernetes only).
+# kube-bench CIS Kubernetes Benchmark (container_platform: kubernetes only).
 # Off by default — only applies to Kubernetes nodes.
 kube_bench_enabled: false
 

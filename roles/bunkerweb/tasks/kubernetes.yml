@@ -1,6 +1,6 @@
 ---
 # =============================================================================
-# bunkerweb role — the WAF in a Kubernetes cluster (container_mode: kubernetes)
+# bunkerweb role — the WAF in a Kubernetes cluster (container_platform: kubernetes)
 #
 # BunkerWeb's Helm chart WITHOUT its Ingress controller: the controller
 # watches Secrets in every namespace and cannot run with less, so a
@@ -17,7 +17,7 @@
   ansible.builtin.assert:
     that: groups['kube_control_plane'] | default([]) | length > 0
     fail_msg: >-
-      The WAF on container_mode: kubernetes is installed from the
+      The WAF on container_platform: kubernetes is installed from the
       first host of the inventory group [kube_control_plane] (see
       the inventory's hosts.yml), which has the cluster-admin kubeconfig. Add your
       control-plane nodes to that group.

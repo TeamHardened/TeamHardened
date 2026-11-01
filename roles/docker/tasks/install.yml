@@ -3,8 +3,8 @@
 # =============================================================================
 # Docker CE packages, from Docker's repository with its signing key checked
 # against a pinned fingerprint (openSUSE: the distribution's packages).
-# Included by main.yml for the root daemon (Kubernetes nodes, container_mode:
-# none, the monitoring server), and by the projects role for rootless Docker
+# Included by main.yml for the root daemon (Kubernetes nodes,
+# container_platform: docker_root, the monitoring server), and by the projects role for rootless Docker
 # (docker_install_rootless: true adds the rootless extras: RootlessKit and
 # dockerd-rootless.sh). It installs and configures no daemon.
 # =============================================================================
@@ -292,7 +292,7 @@
 # =============================================================================
 # Install Docker CE
 # The docker-compose-plugin is installed for all modes (not just compose) to
-# avoid requiring a re-run if container_mode changes later. It is a small package.
+# avoid requiring a re-run if container_platform changes later. It is a small package.
 #
 # Installed through the base role's shared vendor_package.yml, which applies
 # vendor_packages_update_policy: "auto" installs the latest release and lets

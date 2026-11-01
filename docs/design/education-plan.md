@@ -170,7 +170,7 @@ The 11 Mermaid diagrams in the READMEs and docs/remote-access.md were redrawn in
 ## 9. Keeping it accurate
 
 - **CI: links, anchors and diagrams** (done, `ci/check-doc-links.py`). Fails on any broken in-repo link, image or `#anchor` in Markdown, and on any diagram without `role="img"`, a title and a description, with a script or an external load, or shown by no README. The `Learn:` pointers in `group_vars/` are YAML comments; the skeleton check (below) covers them.
-- **CI: skeleton** (done, `ci/check-readme-skeleton.py`). Each role README has the skeleton's level-2 sections and no others, in order: 1–3 and 5–8 always, section 4 whenever its role reads `container_runtime` or `container_mode`, and 9 optionally. Roles that read neither may keep section 4 to say what does or does not differ (cloudflared, Falco and the IDS do differ in what they see). Every `§doc` settings section in `group_vars/all/` has exactly one `Learn:` pointer whose anchor resolves.
+- **CI: skeleton** (done, `ci/check-readme-skeleton.py`). Each role README has the skeleton's level-2 sections and no others, in order: 1–3 and 5–8 always, section 4 whenever its role reads `container_platform`, and 9 optionally. Roles that read neither may keep section 4 to say what does or does not differ (cloudflared, Falco and the IDS do differ in what they see). Every `§doc` settings section in `group_vars/all/` has exactly one `Learn:` pointer whose anchor resolves.
 - **READMEs name their sources.** A concept or walkthrough step names the variable and role it depends on, so a reviewer of a code change can grep for the text it affects.
 - **Review rule:** a change to a default, a runtime or a port updates the README sections that mention it in the same commit, as `CLAUDE.md` asks for today.
 

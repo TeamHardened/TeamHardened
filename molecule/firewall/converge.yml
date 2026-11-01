@@ -19,7 +19,7 @@
     # --- SSH port (22 = default; tests the SSH-is-allowed assertion) ---
     ssh_port: 22
     admin_group: admins
-    container_mode: none
+    container_platform: docker_root
     server_hostname: molecule-test
     server_timezone: UTC
 

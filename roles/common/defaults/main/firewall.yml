@@ -54,13 +54,13 @@ firewall_ssh_public_enabled: true
 #   process: wireguard       — wireguard_enabled: true  (udp/wireguard_port → any)
 #   process: tailscale       — tailscale_enabled: true  (udp from 41641, udp/3478, tcp/443, the login server)
 #   process: cloudflared     — cloudflared_enabled: true  (tcp+udp/7844 → any)
-#   process: kubernetes      — container_mode: kubernetes (per inventory peer)
+#   process: kubernetes      — container_platform: kubernetes (per inventory peer)
 #   process: longhorn        — k8s_storage_enabled: true     (per inventory peer)
 #
 # Container egress is declared per-project via egress_ports on each
 # projects entry: each project account's own rules, always
-# on (projects role). Containers on a ROOT Docker daemon (container_mode:
-# none, the monitoring server) get process: docker_user entries below; the
+# on (projects role). Containers on a ROOT Docker daemon (container_platform:
+# docker_root, the monitoring server) get process: docker_user entries below; the
 # docker role writes them into its UFW-owned DOCKER-USER block in
 # /etc/ufw/after.rules, so UFW restores it at boot. A docker_user entry with
 # port: "any" turns that filtering off (Mode A).

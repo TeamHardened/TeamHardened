@@ -1,6 +1,6 @@
 ---
 # =============================================================================
-# molecule/podman/prepare.yml — test-only container adjustments and the two
+# molecule/projects_podman/prepare.yml — test-only container adjustments and the two
 # test Compose projects (local git repositories, cloned by the projects role)
 # =============================================================================
 

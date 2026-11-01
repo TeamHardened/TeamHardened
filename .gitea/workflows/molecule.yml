@@ -27,8 +27,8 @@
 #
 # molecule.yml — Molecule role testing on every PR and main push
 #
-# Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker,
-#   webhook, monitoring_exporter, monitoring_server, podman, security_scanning) against Debian 13,
+# Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker_root,
+#   webhook, monitoring_exporter, monitoring_server, projects_podman, security_scanning) against Debian 13,
 # Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker containers with
 # systemd.
 #
@@ -51,7 +51,7 @@
 #     - The gui scenario covers the Rocky Linux 10 remote desktop
 #       (gnome-remote-desktop): real NLA logins with right/wrong credentials,
 #       TLS, the UFW rule, and the removal path that deletes the secrets.
-#     - The docker scenario runs Docker inside the Debian 13 and Rocky 10
+#     - The docker_root scenario runs Docker inside the Debian 13 and Rocky 10
 #       containers and proves UFW owns Docker's DOCKER-USER chain: published
 #       ports need a UFW route rule, blocked ports stay shut, containers reach
 #       only allowed egress ports, across UFW/Docker restarts and boot order.
@@ -63,7 +63,7 @@
 #       Grafana in Docker inside a Debian 13 container and proves the
 #       hardening, the self and remote TLS scrapes, and that a failed unit
 #       on a Rocky 10 host arrives as an email and as webhook posts.
-#     - The podman scenario runs rootless Podman projects on Debian 13 and
+#     - The projects_podman scenario runs rootless Podman projects on Debian 13 and
 #       Rocky 10 and proves the isolation: one account and UID range per
 #       project, no registry egress for projects, ID-checked image hand-off,
 #       the 443 -> 8443 redirect, per-project egress, scoped project-admin
@@ -105,7 +105,7 @@ jobs:
       # Run all matrix entries even if one fails — see all failures at once
       fail-fast: false
       matrix:
-        role: [ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server, podman, security_scanning]
+        role: [ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman, security_scanning]
     steps:
       - name: Check out repository
         uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

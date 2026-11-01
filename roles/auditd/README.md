@@ -183,9 +183,9 @@ The measures are applied in the order listed. Expand each to read what it does a
 
 > **On Compose hosts watches docker.sock and config; on K8s nodes watches containerd.sock, cluster PKI, and etcd data.**
 >
-> The privileged interface for each container mode is different. On a Compose host, `docker.sock` grants root-equivalent access to every container. On a Kubernetes node, `containerd.sock` is the equivalent, and `/etc/kubernetes/` holds the cluster's TLS certificates and kubeconfigs — modification of which is equivalent to full cluster takeover. The audit rules are rendered at deploy time to match the actual container mode, watching the right paths without generating noise from paths that don't exist.
+> The privileged interface for each container platform is different. On a Compose host, `docker.sock` grants root-equivalent access to every container. On a Kubernetes node, `containerd.sock` is the equivalent, and `/etc/kubernetes/` holds the cluster's TLS certificates and kubeconfigs — modification of which is equivalent to full cluster takeover. The audit rules are rendered at deploy time to match the actual container mode, watching the right paths without generating noise from paths that don't exist.
 >
-> **Toggle:** [`auditd_container_runtime_monitoring_enabled`](defaults/main.yml#L9 "§doc auditd.settings") (default `true`). It is independent of `container_mode` — that setting controls which rules are rendered (Kubernetes vs. Compose paths), this flag controls whether they are rendered at all. Disabling it does not change who has access to the runtime socket, only whether use of that access is recorded. A ⚠️  WARNING is printed during the Ansible run if disabled.
+> **Toggle:** [`auditd_container_runtime_monitoring_enabled`](defaults/main.yml#L9 "§doc auditd.settings") (default `true`). It is independent of `container_platform` — that setting controls which rules are rendered (Kubernetes vs. Compose paths), this flag controls whether they are rendered at all. Disabling it does not change who has access to the runtime socket, only whether use of that access is recorded. A ⚠️  WARNING is printed during the Ansible run if disabled.
 >
 > **In the code:** [the rules](templates/audit.rules.j2#L419 "§doc auditd.rules-containers").
 >
@@ -210,7 +210,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 
 ## On your runtime
 
-The rules for the container runtime follow `container_mode`:
+The rules for the container runtime follow `container_platform`:
 
 <details>
 <summary><strong>Compose hosts</strong> (Podman or Docker, rootless) — project files, ID ranges, the engine's configuration, and the engine run by people</summary>
@@ -220,7 +220,7 @@ Rootless projects have no root daemon and no socket that grants root. What could
 </details>
 
 <details>
-<summary><strong>A root Docker daemon</strong> (<code>container_mode: none</code>, the monitoring server) — the Docker socket, binary, data and configuration</summary>
+<summary><strong>A root Docker daemon</strong> (<code>container_platform: docker_root</code>, the monitoring server) — the Docker socket, binary, data and configuration</summary>
 
 Anyone who can use the Docker socket is effectively root, so every access to it is recorded, as are runs of the `docker` binary and direct writes to `/var/lib/docker` and `/etc/docker` ([the rules](templates/audit.rules.j2#L440 "§doc auditd.rules-docker")).
 

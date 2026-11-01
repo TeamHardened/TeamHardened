@@ -75,7 +75,7 @@
     <directories check_all="yes" realtime="yes">/etc/sudoers</directories>
 
 {# §doc wazuh.fim-k8s — Kubernetes node files watched #}
-{% if container_mode | default('compose') == 'kubernetes' %}
+{% if container_platform | default('podman') == 'kubernetes' %}
     <!-- Kubernetes node: realtime FIM for cluster PKI and container runtime
          config. These paths are the Kubernetes equivalents of /etc/ssh —
          modification represents immediate cluster-wide compromise risk.

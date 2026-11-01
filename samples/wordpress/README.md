@@ -6,7 +6,7 @@ A host can make a container safe to run (its own unprivileged account, the WAF i
 
 ## What you need
 
-- A host this playbook provisions, with `container_mode: compose` (the default).
+- A host this playbook provisions, with `container_platform: podman` (the default) or `docker`.
 - A DNS name for the site (`blog.example.com`), with an **A record pointing at the host's public address**. Let's Encrypt checks it before it issues the certificate.
 - A superuser in `admin_users` with an email: they become the site's administrator.
 
@@ -30,7 +30,7 @@ A host can make a container safe to run (its own unprivileged account, the WAF i
 
 2. **Log in.** The run ends by naming the file with your password. Read it with `sudo cat`, keep it in your password manager, and log in at `https://blog.example.com/wp-admin/` with your own user name.
 
-To use another sample or your own repository instead, replace the entry ([the entry, explained](../../roles/common/defaults/main/projects.yml#L158 "§doc projects.wordpress-sample")).
+To use another sample or your own repository instead, replace the entry ([the entry, explained](../../roles/common/defaults/main/projects.yml#L135 "§doc projects.wordpress-sample")).
 
 ## Why it is installed for you
 

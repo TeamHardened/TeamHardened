@@ -20,14 +20,14 @@ sbom_scan_alert_severities: "CRITICAL,HIGH"
 # Severity level included in the weekly digest (lower urgency).
 sbom_scan_digest_severities: "MEDIUM"
 
-# Scan running workloads in addition to host OS packages.
-#   container_mode: compose  → every running container, one CycloneDX SBOM each,
+# Scan running workloads in addition to host OS packages, by container_platform:
+#   podman, docker           → every running container, one CycloneDX SBOM each,
 #                              scanned with trivy sbom. Podman: each project's
 #                              images are exported through its own account and
 #                              scanned as root (SBOMs named <project>__<container>);
 #                              Docker: docker ps --filter status=running. Stopped
 #                              containers and images none is using are skipped.
-#   container_mode: kubernetes → trivy k8s cluster; uses the Kubernetes API to
+#   kubernetes               → trivy k8s cluster; uses the Kubernetes API to
 #                              enumerate all running pods cluster-wide from the
 #                              control-plane node. Worker nodes skip cleanly (no
 #                              kubeconfig). No intermediate SBOM files are generated.

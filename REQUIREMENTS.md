@@ -47,7 +47,7 @@ ClamAV is why the minimum is 2 GB: with `clamav_enabled: false` (settings.yml), 
 
 ## What each project costs
 
-Every project runs as its own account with its own user manager, on the engine `container_runtime` picks. What the engine adds per project, on top of the project's own containers (*measured*):
+Every project runs as its own account with its own user manager, on the engine `container_platform` picks. What the engine adds per project, on top of the project's own containers (*measured*):
 
 | | Rootless Podman (default) | Rootless Docker |
 |---|---|---|
@@ -62,7 +62,7 @@ The containers themselves cost what they cost on any engine: a database is a dat
 
 Accounts share no image layers. An image is stored once in the pull account's download cache and once in each project that runs it, plus the previous generation of every updated image (`projects_rollback_generations`, kept for rollback); a builder keeps its project's current builds. An update briefly needs room for one hand-over archive of the image's size. So ten projects that use the same 200 MB base image store it eleven times, about 2.2 GB, and up to twice that across an update. Named volumes (your data) live in each account's home under `projects_accounts_home`.
 
-A root Docker daemon (`container_mode: none`, Kubernetes nodes) takes ~60–120 MB (estimate) and keeps container logs in its own files: budget ~300 MB per container at `max-size: 50m, max-file: 5`.
+A root Docker daemon (`container_platform: docker_root`, Kubernetes nodes) takes ~60–120 MB (estimate) and keeps container logs in its own files: budget ~300 MB per container at `max-size: 50m, max-file: 5`.
 
 ---
 
@@ -86,8 +86,8 @@ Memory marked *measured* was measured as above; the disk figures are estimates.
 | `gui_enabled: true` | ~100–300 MB per active RDP session (estimate) | ~300 MB–1 GB | Negligible while no session is connected; budget **4 GB RAM** with a desktop. |
 | `monitoring_enabled: true` | ~15–30 MB per host (node_exporter, estimate) | negligible | The S.M.A.R.T. timer runs briefly once an hour. |
 | monitoring server (`[monitoring_server]` host) | ~0.7–1.5 GB (Prometheus, Alertmanager, Grafana; container limits 1 GB / 128 MB / 512 MB) | images ~1.5 GB, plus ~5–10 MB of metrics per host per day at the 30 s default (10 hosts × 30 days ≈ 2–3 GB, capped by `monitoring_prometheus_retention_size`) | See [roles/monitoring_server/README.md](roles/monitoring_server/README.md#retention-and-disk-sizing). Any host in the group, also one that runs projects: add this row to its budget. |
-| `k8s_storage_enabled: true` | ~50 MB (estimate) | your data × the Longhorn replica count | Requires `container_mode: kubernetes`. |
-| `container_mode: kubernetes` | ~50–100 MB per node for kubelet and kube-proxy (estimate) | negligible | Three or more nodes for a fault-tolerant control plane. |
+| `k8s_storage_enabled: true` | ~50 MB (estimate) | your data × the Longhorn replica count | Requires `container_platform: kubernetes`. |
+| `container_platform: kubernetes` | ~50–100 MB per node for kubelet and kube-proxy (estimate) | negligible | Three or more nodes for a fault-tolerant control plane. |
 
 ---
 

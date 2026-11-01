@@ -29,7 +29,7 @@ Some 300 settings sit in three files, sorted by how likely they are to change ra
 
 ## A. Defaults in the roles, the deployment's choices in its own directory
 
-**Each setting's default lives beside the code that reads it.** The 210 settings read by a single role go in that role's `defaults/main.yml`, with the comments that explain them, unchanged in substance. The 87 read by several roles, or by the playbook's pre_tasks, go in a shared role, `common`, one file per subject (`roles/common/defaults/main/identity.yml`, `alerting.yml`, `projects.yml`, …). Examples: the host's identity, the administrators, alerting, `container_mode` (read by 15 roles), `projects` (14) and `backup_excludes` (`backup` and `projects`). Every role lists `common` as a dependency in its `meta/main.yml`. Role defaults have the lowest precedence in Ansible, so anything a deployment sets wins.
+**Each setting's default lives beside the code that reads it.** The 210 settings read by a single role go in that role's `defaults/main.yml`, with the comments that explain them, unchanged in substance. The 87 read by several roles, or by the playbook's pre_tasks, go in a shared role, `common`, one file per subject (`roles/common/defaults/main/identity.yml`, `alerting.yml`, `projects.yml`, …). Examples: the host's identity, the administrators, alerting, `container_platform` (read by 15 roles), `projects` (14) and `backup_excludes` (`backup` and `projects`). Every role lists `common` as a dependency in its `meta/main.yml`. Role defaults have the lowest precedence in Ansible, so anything a deployment sets wins.
 
 Why the shared role: a role's defaults are visible only when that role is in the play. A setting read by two roles would otherwise be undefined in a test, or a `--tags` run, that runs only one of them. Tested 2026-10-30: a dependency role's defaults are visible in the pre_tasks and in other roles, the inventory's `group_vars` win over them, and a vault-encrypted `secrets.yml` among the inventory's `group_vars` loads by itself. Decided with D1: each role's own `defaults/` for its own settings, and `common` only for shared ones.
 
@@ -91,7 +91,7 @@ Lists stay lists where items are naturally records: `admin_users`, `projects`, t
 | `ansible_host`, `ansible_port` (the SSH port; `ssh_port` disappears) | administrators, alert recipients, the mail relay |
 | the host's name (`server_hostname`, defaulting to the inventory name) | features and their tuning |
 | the groups: `[monitoring_server]`, `[kube_control_plane]`, groups of your own | projects (by group: each group runs its own) |
-| `container_mode`, where hosts differ | the firewall's policy |
+| `container_platform`, where hosts differ | the firewall's policy |
 | `wireguard_ip`, `unsafe_dev_server` | |
 
 **`hosts.ini` becomes `hosts.yml`.** YAML is the language every other file uses, and it holds host variables without hundred-character lines. `change-ssh-port.yml` takes the new port as `-e new_ssh_port=2222` and says which `ansible_port` to write afterwards, as it already does.

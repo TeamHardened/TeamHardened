@@ -3,20 +3,20 @@
 # tasks/validate.yml — prerequisites, checked before anything is changed
 # =============================================================================
 
-# The stack runs as a Docker Compose project. container_mode none would mean
+# The stack runs as a Docker Compose project. container_platform docker_root would mean
 # no Compose plugin and no ufw-docker integration (published ports and
 # container egress are governed by the docker role's DOCKER-USER block);
 # kubernetes hands the data plane to a CNI plugin.
 # §doc mon.validate — Prerequisites checked
-- name: Require container_mode compose on the monitoring server
+- name: Require a Compose host on the monitoring server
   ansible.builtin.assert:
     that:
-      - container_mode == 'compose'
+      - container_platform in ['podman', 'docker']
     fail_msg: >-
       {{ inventory_hostname }} is in the [monitoring_server] inventory group
       and monitoring_enabled is true, so it runs Prometheus, Alertmanager
-      and Grafana as Docker Compose containers — but container_mode is
-      "{{ container_mode }}". Set container_mode: compose for this host
+      and Grafana as Docker Compose containers — but container_platform is
+      "{{ container_platform }}". Set container_platform: podman (or docker) for this host
       (e.g. in host_vars/{{ inventory_hostname }}.yml or
       group_vars/monitoring_server/), or move the monitoring server role to
       a host that runs Compose. See roles/monitoring_server/README.md .

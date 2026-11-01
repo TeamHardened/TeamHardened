@@ -1,7 +1,7 @@
 ---
 # =============================================================================
 # molecule/projects_docker/side_effect.yml — updates, rollback, cleanup,
-# removal: the podman scenario's, with Docker as the engine
+# removal: the projects_podman scenario's, with Docker as the engine
 # =============================================================================
 
 - name: Side effect — failing and successful updates
@@ -153,7 +153,7 @@
         _a: "{{ after3.stdout | from_json }}"
 
     - name: New commits — refused, rolled back, applied, backed up first
-      ansible.builtin.include_tasks: ../podman/commits.yml
+      ansible.builtin.include_tasks: ../projects_podman/commits.yml
       vars:
         engine: docker
 

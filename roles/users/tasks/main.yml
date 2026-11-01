@@ -136,7 +136,7 @@
 - name: Build list of projects with project_admins
   ansible.builtin.set_fact:
     users_projects_with_admins: >-
-      {{ (host_projects | default([]) if container_mode | default('compose') == 'compose' else [])
+      {{ (host_projects | default([]) if container_platform | default('podman') in ['podman', 'docker'] else [])
          | selectattr('project_admins', 'defined')
          | rejectattr('project_admins', 'equalto', [])
          | list }}

@@ -5,13 +5,19 @@
 
 # Where a ROOT Docker daemon is still needed (derived; do not set it):
 # Kubernetes nodes (the kubelet's containerd and Docker for builds),
-# container_mode: none (Docker CE for containers you manage yourself), and
-# the monitoring server, whose stack runs on it (docs/design/podman-plan.md,
-# phase 3). Projects never run on it.
+# container_platform: docker_root (Docker CE for containers you manage
+# yourself), and the monitoring server, whose stack runs on it
+# (docs/design/podman-plan.md, phase 3). Projects never run on it.
 docker_rootful: >-
-  {{ container_mode in ['kubernetes', 'none']
+  {{ container_platform in ['kubernetes', 'docker_root']
      or ((monitoring_enabled | default(false) | bool)
          and inventory_hostname in (groups['monitoring_server'] | default([]))) }}
+
+# The rootless engine of this host's Compose projects (derived; do not set
+# it): container_platform on a Compose host (podman or docker), 'none' on
+# other hosts, which run no projects.
+projects_engine: >-
+  {{ container_platform if container_platform in ['podman', 'docker'] else 'none' }}
 
 # The entries this host runs (derived; do not set it): on Compose hosts those
 # with a repo (a Git URL, or a sample in this playbook), on Kubernetes nodes
@@ -19,8 +25,8 @@ docker_rootful: >-
 host_projects: >-
   {%- set out = [] -%}
   {%- for p in projects
-        if (container_mode == 'compose' and p.repo is defined)
-        or (container_mode == 'kubernetes' and p.kubernetes is defined) -%}
+        if (container_platform in ['podman', 'docker'] and p.repo is defined)
+        or (container_platform == 'kubernetes' and p.kubernetes is defined) -%}
     {%- set _ = out.append(p) -%}
   {%- endfor -%}
   {{ out }}
@@ -29,5 +35,5 @@ host_projects: >-
 # the host runs a projects entry with a waf: section. A host with none opens
 # no web port and spends no memory on it.
 bunkerweb_active: >-
-  {{ container_mode in ['compose', 'kubernetes']
+  {{ container_platform != 'docker_root'
      and (host_projects | selectattr('waf', 'defined') | list | length > 0) }}

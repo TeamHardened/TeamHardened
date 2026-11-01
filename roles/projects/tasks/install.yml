@@ -3,9 +3,9 @@
 # projects role — the engine, docker-compose, host-wide engine settings
 # =============================================================================
 
-- name: Install the rootless helpers (engine {{ container_runtime }})
+- name: Install the rootless helpers (engine {{ projects_engine }})
   ansible.builtin.package:
-    name: "{{ projects_packages[container_runtime][ansible_facts.os_family] }}"
+    name: "{{ projects_packages[projects_engine][ansible_facts.os_family] }}"
     state: present
 
 # §doc projects.docker-engine — Rootless Docker: Docker CE, and no root daemon
@@ -22,7 +22,7 @@
     tasks_from: install.yml
   vars:
     docker_install_rootless: true
-  when: container_runtime == 'docker'
+  when: container_platform == 'docker'
 
 - name: Stop and mask the root Docker daemon (Docker engine)
   ansible.builtin.systemd:
@@ -33,7 +33,7 @@
   loop: [docker.socket, docker.service, containerd.service]
   failed_when: false
   when:
-    - container_runtime == 'docker'
+    - container_platform == 'docker'
     - not (docker_rootful | default(false) | bool)
   # failed_when: false — containerd.service is not installed on openSUSE
   # (its docker package runs containerd under dockerd).
@@ -64,7 +64,7 @@
   register: _projects_rootful_leftovers
   changed_when: _projects_rootful_leftovers.stdout | length > 0
   when:
-    - container_runtime == 'docker'
+    - container_platform == 'docker'
     - not (docker_rootful | default(false) | bool)
 
 - name: Install docker-compose from the distribution (Debian/Ubuntu)
@@ -72,7 +72,7 @@
     name: "{{ projects_compose_package[ansible_facts.distribution] | default(projects_compose_package['Debian']) }}"
     state: present
     install_recommends: false
-  when: container_runtime == 'podman' and ansible_facts.os_family == 'Debian'
+  when: container_platform == 'podman' and ansible_facts.os_family == 'Debian'
   # install_recommends: false — Ubuntu's docker-compose-v2 recommends
   # docker.io, which would install and START the Docker engine: a root-
   # equivalent daemon this role exists to avoid.
@@ -93,7 +93,7 @@
   retries: 3
   delay: 10
   until: _projects_compose_download is succeeded
-  when: container_runtime == 'podman' and ansible_facts.os_family in ['RedHat', 'Suse']
+  when: container_platform == 'podman' and ansible_facts.os_family in ['RedHat', 'Suse']
   # timeout/retries: GitHub's release CDN occasionally stalls; the default
   # 10-second timeout failed a test run.
 
@@ -101,7 +101,7 @@
   ansible.builtin.set_fact:
     projects_compose_bin: >-
       {{ projects_docker_compose_bin_path[ansible_facts.os_family]
-         if container_runtime == 'docker'
+         if container_platform == 'docker'
          else projects_compose_bin_path[ansible_facts.distribution]
               | default(projects_compose_bin_path[ansible_facts.os_family]) }}
 
@@ -150,7 +150,7 @@
   loop:
     - /etc/containers/containers.conf.d
     - /etc/containers/registries.conf.d
-  when: container_runtime == 'podman'
+  when: container_platform == 'podman'
 
 - name: Deploy host-wide Podman settings
   ansible.builtin.template:
@@ -159,7 +159,7 @@
     owner: root
     group: root
     mode: "0644"
-  when: container_runtime == 'podman'
+  when: container_platform == 'podman'
 
 # §doc projects.short-names — Short names on Docker Hub only
 # Docker resolves a short image name ("nginx:1.27") on Docker Hub only
@@ -181,7 +181,7 @@
     owner: root
     group: root
     mode: "0644"
-  when: container_runtime == 'podman'
+  when: container_platform == 'podman'
 
 - name: Deploy the projectctl helpers
   ansible.builtin.copy:

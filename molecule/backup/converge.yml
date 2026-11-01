@@ -13,8 +13,7 @@
       alert_email: ops@molecule.test
       alert_email_ops: ""
       alert_email_subject_prefix: "[MOLECULE]"
-      container_mode: compose
-      container_runtime: "{{ 'podman' if inventory_hostname == 'backup-debian13' else 'docker' }}"
+      container_platform: "{{ 'podman' if inventory_hostname == 'backup-debian13' else 'docker' }}"
       backup_enabled: true
       backup_restic_repo: /srv/restic-repo
       vault_backup_restic_password: "molecule-restic-password-0123"

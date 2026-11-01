@@ -227,7 +227,7 @@
           'HOME=' ~ projects_accounts_home ~ '/' ~ item.name,
           'XDG_RUNTIME_DIR=/run/user/' ~ ansible_facts.getent_passwd[item.name][1],
           'PATH=/usr/local/bin:/usr/bin:/bin']
-         + (['podman', 'unshare'] if container_runtime == 'podman' else ['rootlesskit', '--net=host'])
+         + (['podman', 'unshare'] if container_platform == 'podman' else ['rootlesskit', '--net=host'])
          + ['cat', '/proc/self/uid_map'] }}
     chdir: /
   register: _projects_uidmap
@@ -263,7 +263,7 @@
   loop: "{{ projects_running }}"
   loop_control:
     label: "{{ item.account }}"
-  when: container_runtime == 'podman'
+  when: container_platform == 'podman'
   # docker-compose drives the account's containers through this socket
   # (/run/user/<uid>/podman/podman.sock, mode 0660, the account's own group).
   # Falco's container plugin reads it for container metadata. ct-pull and
@@ -271,7 +271,7 @@
 
 - name: Set up each account's rootless Docker daemon (Docker engine)
   ansible.builtin.include_tasks: dockerd.yml
-  when: container_runtime == 'docker'
+  when: container_platform == 'docker'
 
 # Internal projects (the WAF) are left out: their directory is rendered by
 # Ansible, root:<account> 0750, and needs no ACL.

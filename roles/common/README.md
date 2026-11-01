@@ -12,7 +12,7 @@ Every setting the playbook has needs a safe default and an explanation, kept whe
 
 Ansible decides which value a variable has by where it was set. A role's **defaults** rank lowest. Anything a deployment sets in its inventory (`inventories/<name>/hosts.yml`, `group_vars/`, `host_vars/`) ranks above them, so a deployment changes a default by setting the same name, and only what it changes.
 
-A setting read by one role keeps its default in that role's own `defaults/main.yml`, beside the code that uses it. A setting read by several roles, or by the playbook's own checks before any role runs, keeps its default here, in `defaults/main/`. Examples are the host's name, the administrators, the alert email and `container_mode`. A role's defaults exist only while that role is in the play; this role is in every play, because every role depends on it. So a test, a `--tags` run or another playbook that runs one role still has every shared setting.
+A setting read by one role keeps its default in that role's own `defaults/main.yml`, beside the code that uses it. A setting read by several roles, or by the playbook's own checks before any role runs, keeps its default here, in `defaults/main/`. Examples are the host's name, the administrators, the alert email and `container_platform`. A role's defaults exist only while that role is in the play; this role is in every play, because every role depends on it. So a test, a `--tags` run or another playbook that runs one role still has every shared setting.
 
 The design, and why the repository itself has no `group_vars/`, is in [docs/design/settings-plan.md](../../docs/design/settings-plan.md).
 
@@ -27,7 +27,7 @@ The design, and why the repository itself has no `group_vars/`, is in [docs/desi
 
 ## On your runtime
 
-Nothing here depends on the runtime: the defaults are the same on every host. `container_mode` and `container_runtime`, set here, are what the other roles branch on.
+Nothing here depends on the runtime: the defaults are the same on every host. `container_platform`, set here, is what the other roles branch on.
 
 ## Check it yourself
 
@@ -35,7 +35,7 @@ What your deployment sets for a host (the values that win over the defaults), an
 
 ```bash
 ansible-inventory -i inventories/production --host server1
-grep -rn "^container_mode:" roles/*/defaults/
+grep -rn "^container_platform:" roles/*/defaults/
 ```
 
 The first lists only the deployment's own values: a setting it doesn't mention has its default.

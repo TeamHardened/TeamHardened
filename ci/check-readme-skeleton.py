@@ -22,7 +22,7 @@
 #        [On your runtime], Check it yourself, Running it,
 #        Where it lives in the code, Trade-offs, [Going further]
 #      and nothing else. "On your runtime" is required when any file of the
-#      role other than its README reads container_runtime or container_mode;
+#      role other than its README reads container_platform;
 #      other roles may keep one to say what does (not) differ.
 #   2. In the role defaults (roles/common/defaults/main/*.yml and
 #      roles/<role>/defaults/main.yml), the comment block of every "§doc" settings
@@ -55,7 +55,7 @@ SKELETON = ['In one sentence', 'Concepts', 'How this project hardens it', RUNTIM
             'Check it yourself', 'Running it', 'Where it lives in the code', 'Trade-offs',
             'Going further']
 OPTIONAL = {'Going further'}
-RUNTIME_VARS = re.compile(r'\bcontainer_(?:runtime|mode)\b')
+RUNTIME_VARS = re.compile(r'\bcontainer_platform\b')
 LEARN = re.compile(r'^# Learn: (\S+)\s*$')
 MARKER = re.compile(r'§doc [a-z0-9]')
 
@@ -86,7 +86,7 @@ def check_readme(readme, problems):
     got = [t for _, t in headings]
     missing = [h for h in want if h not in got and h not in OPTIONAL]
     for h in missing:
-        why = ' (the role reads container_runtime or container_mode)' if h == RUNTIME else ''
+        why = ' (the role reads container_platform)' if h == RUNTIME else ''
         problems.append(f'{readme}:1: missing section "## {h}"{why}')
     for n, t in headings:
         if t not in SKELETON:

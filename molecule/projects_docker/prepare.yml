@@ -2,7 +2,7 @@
 # =============================================================================
 # molecule/projects_docker/prepare.yml — test-only container adjustments and
 # the two test Compose projects (local git repositories, cloned by the
-# projects role); the podman scenario's, without the WAF's database
+# projects role); the projects_podman scenario's, without the WAF's database
 # =============================================================================
 
 - name: Prepare — container adjustments and test projects

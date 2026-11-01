@@ -81,7 +81,7 @@ provisioner:
   env:
     ANSIBLE_FORCE_COLOR: "1"
     # As every scenario: a top-level fact variable fails instead of
-    # breaking in ansible-core 2.24 (see molecule/docker/molecule.yml).
+    # breaking in ansible-core 2.24 (see molecule/docker_root/molecule.yml).
     ANSIBLE_INJECT_FACT_VARS: "False"
 
 verifier:

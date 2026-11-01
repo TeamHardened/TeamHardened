@@ -26,7 +26,7 @@ sysctl_hardening_enabled: true
 #
 # A key not in the defaults is added at the end of the file. The keys a
 # Kubernetes node needs (forwarding, bridge filtering, overcommit) are set by
-# container_mode and refused here. Every change from the playbook's value is
+# container_platform and refused here. Every change from the playbook's value is
 # a hardening setting turned down, and every run says so.
 sysctl: {}
 

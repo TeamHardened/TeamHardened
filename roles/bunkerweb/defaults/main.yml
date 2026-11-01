@@ -37,7 +37,7 @@ bunkerweb_ui_workers: 1
 
 # §doc bw.k8s-settings — Kubernetes options
 # Learn: roles/bunkerweb/README.md#kubernetes
-# Kubernetes (container_mode: kubernetes) — BunkerWeb in the cluster, from
+# Kubernetes (container_platform: kubernetes) — BunkerWeb in the cluster, from
 # its Helm chart, installed from the first host of the kube_control_plane
 # inventory group. Sites: the projects entries with waf: and kubernetes:
 # sections (roles/common/defaults/main/projects.yml). Needs

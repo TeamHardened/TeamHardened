@@ -25,12 +25,12 @@
         state: present
 
     # Test-only: systemd makes / shared at boot on a real host
-    # (molecule/podman/prepare.yml).
+    # (molecule/projects_podman/prepare.yml).
     - name: Make / a shared mount (test container only)
       ansible.builtin.command: mount --make-rshared /
       changed_when: false
 
-    # Test-only: Docker Hub's anonymous pull limit (molecule/podman/prepare.yml).
+    # Test-only: Docker Hub's anonymous pull limit (molecule/projects_podman/prepare.yml).
     - name: Create the registries drop-in directory (before Podman is installed)
       ansible.builtin.file:
         path: /etc/containers/registries.conf.d

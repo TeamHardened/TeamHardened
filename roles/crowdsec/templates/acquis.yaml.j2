@@ -36,7 +36,7 @@ labels:
   type: syslog
 
 {# §doc crowdsec.source-waf — BunkerWeb's log #}
-{% if bunkerweb_active | bool and container_mode != 'kubernetes' %}
+{% if bunkerweb_active | bool and container_platform != 'kubernetes' %}
 ---
 # BunkerWeb's access and error log
 # BunkerWeb logs each request with the site's host name and a request ID in

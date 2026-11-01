@@ -57,7 +57,7 @@
 #   - `ufw disable`: published ports become UNREACHABLE (DOCKER-USER still
 #     drops DNATed traffic, and the route rules are gone). Fail-closed.
 #
-# Skipped for container_mode: kubernetes (daemon.json sets iptables: false
+# Skipped for container_platform: kubernetes (daemon.json sets iptables: false
 # there; the CNI plugin owns the data plane) — the block is removed instead.
 # =============================================================================
 
@@ -175,7 +175,7 @@
                 template_vars={'ufw_docker_family': item.family,
                                'ufw_docker_egress_restricted': docker_egress_restricted,
                                'ufw_docker_egress_rules': docker_egress_rules}) }}
-    state: "{{ 'absent' if container_mode == 'kubernetes' else 'present' }}"
+    state: "{{ 'absent' if container_platform == 'kubernetes' else 'present' }}"
     owner: root
     group: root
     mode: "0640"
@@ -195,6 +195,6 @@
   changed_when: true
   when: docker_ufw_after_block is changed
 
-# A container_mode switch to kubernetes removes the block above; the
+# A container_platform switch to kubernetes removes the block above; the
 # DOCKER-USER chain itself then belongs to nothing (dockerd runs with
 # iptables: false) and disappears at the next reboot.

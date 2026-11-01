@@ -1,9 +1,9 @@
 ---
 # =============================================================================
 # molecule/projects_docker/molecule.yml — rootless Docker projects (projects
-# role, container_runtime: docker)
+# role, container_platform: docker)
 #
-# The podman scenario's checks with Docker as the engine: inside the Debian 13
+# The projects_podman scenario's checks with Docker as the engine: inside the Debian 13
 # and Rocky Linux 10 test containers, each project account runs its own
 # rootless dockerd. Converges users, firewall and projects with two Compose
 # projects (one behind the BunkerWeb WAF, with an egress port and a `build:`
@@ -90,7 +90,7 @@ provisioner:
         ansible_python_interpreter: /usr/bin/python3
   env:
     ANSIBLE_FORCE_COLOR: "1"
-    # See molecule/docker/molecule.yml: a stray top-level fact fails here.
+    # See molecule/docker_root/molecule.yml: a stray top-level fact fails here.
     ANSIBLE_INJECT_FACT_VARS: "False"
 
 verifier:

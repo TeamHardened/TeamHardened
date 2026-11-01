@@ -2,8 +2,8 @@
 # =============================================================================
 # molecule.yml — Molecule role testing on every PR and main push
 #
-# Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker,
-#   webhook, monitoring_exporter, monitoring_server, podman, bunkerweb_k8s,
+# Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker_root,
+#   webhook, monitoring_exporter, monitoring_server, projects_podman, bunkerweb_k8s,
 #   security_scanning, knockd, wazuh_agent, wireguard, tailscale, backup) against Debian 13,
 # Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker containers with
 # systemd.
@@ -27,7 +27,7 @@
 #     - The gui scenario covers the Rocky Linux 10 remote desktop
 #       (gnome-remote-desktop): real NLA logins with right/wrong credentials,
 #       TLS, the UFW rule, and the removal path that deletes the secrets.
-#     - The docker scenario runs Docker inside the Debian 13 and Rocky 10
+#     - The docker_root scenario runs Docker inside the Debian 13 and Rocky 10
 #       containers and proves UFW owns Docker's DOCKER-USER chain: published
 #       ports need a UFW route rule, blocked ports stay shut, containers reach
 #       only allowed egress ports, across UFW/Docker restarts and boot order.
@@ -39,7 +39,7 @@
 #       Grafana in Docker inside a Debian 13 container and proves the
 #       hardening, the self and remote TLS scrapes, and that a failed unit
 #       on a Rocky 10 host arrives as an email and as webhook posts.
-#     - The podman scenario runs rootless Podman projects on Debian 13 and
+#     - The projects_podman scenario runs rootless Podman projects on Debian 13 and
 #       Rocky 10 and proves the isolation: one account and UID range per
 #       project, no registry egress for projects, ID-checked image hand-off,
 #       the 443 -> 8443 redirect, per-project egress, scoped project-admin
@@ -85,7 +85,7 @@ jobs:
       # Run all matrix entries even if one fails — see all failures at once
       fail-fast: false
       matrix:
-        role: [ssh, firewall, mail_relay, ids, gui, docker, webhook, monitoring_exporter, monitoring_server, podman, bunkerweb_k8s, security_scanning, knockd, wazuh_agent, wireguard, tailscale, backup]
+        role: [ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman, bunkerweb_k8s, security_scanning, knockd, wazuh_agent, wireguard, tailscale, backup]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

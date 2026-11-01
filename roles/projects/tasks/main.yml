@@ -2,7 +2,7 @@
 # =============================================================================
 # Role: projects — rootless Compose projects, one unprivileged account per
 # project, on Podman or on one rootless Docker daemon per account
-# (container_runtime: podman | docker)
+# (container_platform: podman | docker)
 #
 # Design and decisions: docs/design/podman-plan.md and
 # docs/design/rootless-docker-plan.md . In short:

@@ -1,6 +1,6 @@
 ---
 # =============================================================================
-# molecule/podman/side_effect.yml — updates, rollback, cleanup, removal
+# molecule/projects_podman/side_effect.yml — updates, rollback, cleanup, removal
 #
 # Each host's /srv/webtest repository gets new commits, and
 # `projectctl update webtest` runs as the timer would:

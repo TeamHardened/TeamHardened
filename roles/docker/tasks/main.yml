@@ -2,7 +2,7 @@
 # §doc docker.install — Installing Docker
 # =============================================================================
 # Role: docker — the ROOT Docker daemon, hardened, where one is still needed
-# (docker_rootful: Kubernetes nodes, container_mode: none, the monitoring
+# (docker_rootful: Kubernetes nodes, container_platform: docker_root, the monitoring
 # server). Compose projects run rootless instead (projects role).
 #
 # Supported distributions:
@@ -11,11 +11,11 @@
 #   openSUSE Leap 16.0           (ansible_facts.os_family: Suse)
 #
 # After installing Docker CE (common to all modes), this role delegates to a
-# mode-specific sub-task file controlled by the container_mode variable:
-#   mode_compose.yml    — the monitoring server's daemon (projects run rootless,
-#                         projects role)
-#   mode_kubernetes.yml — configure host as a Kubernetes node (prereqs only)
-#   mode_none.yml       — no orchestration; Docker only
+# mode-specific sub-task file chosen by container_platform:
+#   mode_compose.yml     — podman or docker: the monitoring server's daemon
+#                          (projects run rootless, projects role)
+#   mode_kubernetes.yml  — configure host as a Kubernetes node (prereqs only)
+#   mode_docker_root.yml — no orchestration; Docker only
 # =============================================================================
 
 - name: Install Docker CE
@@ -132,11 +132,12 @@
 
 # =============================================================================
 # Mode-specific configuration
-# Dispatch to the appropriate sub-task file based on container_mode.
-# If container_mode is not in [compose, kubernetes, none], Ansible will
+# Dispatch to the appropriate sub-task file based on container_platform.
+# If container_platform is not one of the four values, Ansible will
 # fail here with a "file not found" error — a second safety net after the
 # assert in playbook.yml's pre_tasks.
 # =============================================================================
 
-- name: "Configure container orchestration mode: {{ container_mode }}"
-  ansible.builtin.include_tasks: "mode_{{ container_mode }}.yml"
+- name: "Configure the root daemon for container_platform: {{ container_platform }}"
+  ansible.builtin.include_tasks: >-
+    mode_{{ 'compose' if container_platform in ['podman', 'docker'] else container_platform }}.yml

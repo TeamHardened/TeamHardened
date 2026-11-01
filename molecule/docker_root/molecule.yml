@@ -1,9 +1,9 @@
 ---
 # =============================================================================
-# molecule/docker/molecule.yml — the root Docker daemon and UFW (docker role)
+# molecule/docker_root/molecule.yml — the root Docker daemon and UFW (docker role)
 #
 # Runs Docker inside the test containers ("Docker in Docker") on Debian 13
-# and Rocky Linux 10 as a container_mode: none host: the firewall, logging
+# and Rocky Linux 10 as a container_platform: docker_root host: the firewall, logging
 # and docker roles with container egress filtering on (Mode B), then
 # containers started by hand. It proves that UFW owns the DOCKER-USER chain:
 # a published port stays shut until an admin adds a UFW route rule,
@@ -11,7 +11,7 @@
 # container can reach only the allowed egress port, and all of it survives
 # `ufw reload`, Docker and UFW restarts in either order (a boot replays UFW
 # then Docker). The two hosts act as each other's "internet" for the egress
-# and inbound tests. Projects run rootless instead: molecule/podman and
+# and inbound tests. Projects run rootless instead: molecule/projects_podman and
 # molecule/projects_docker.
 #
 # privileged: true + a private cgroup namespace let systemd run as PID 1 and
@@ -22,7 +22,7 @@
 #
 # Needs internet access (Docker CE packages, the busybox image).
 # Run from the project root:
-#   molecule test -s docker
+#   molecule test -s docker_root
 # =============================================================================
 
 dependency:

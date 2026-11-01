@@ -18,7 +18,7 @@ The dashboard and API are bound to `127.0.0.1` — access them through an SSH tu
 
 ## Prerequisites
 
-**Container runtime.** This stack is written for Docker Compose (`docker compose`) on a root Docker daemon. If this machine is provisioned by this playbook, it runs Compose projects rootless (on Podman by default, or Docker), so either first adapt the stack as [Writing Compose files for a rootless host](../../roles/projects/README.md#writing-compose-files-for-a-rootless-host) describes (ports below 1024, host networking and kernel tuning are what usually need changes), or give the machine `container_mode: none` (in `host_vars/<host>.yml`) and run the stack yourself on the root daemon that mode installs, opening its ports with UFW route rules ([docker](../../roles/docker/README.md#published-ports)).
+**Container runtime.** This stack is written for Docker Compose (`docker compose`) on a root Docker daemon. If this machine is provisioned by this playbook, it runs Compose projects rootless (on Podman by default, or Docker), so either first adapt the stack as [Writing Compose files for a rootless host](../../roles/projects/README.md#writing-compose-files-for-a-rootless-host) describes (ports below 1024, host networking and kernel tuning are what usually need changes), or give the machine `container_platform: docker_root` (in `host_vars/<host>.yml`) and run the stack yourself on the root daemon that mode installs, opening its ports with UFW route rules ([docker](../../roles/docker/README.md#published-ports)).
 
 ### On the Wazuh server
 
@@ -192,7 +192,7 @@ Create a per-group override so the stack is deployed as a Compose project, on Do
 
 ```yaml
 # group_vars/monitoring_server/overrides.yml
-container_runtime: docker   # the stack is written for Docker (see Prerequisites)
+container_platform: docker   # the stack is written for Docker (see Prerequisites)
 projects:
   - name: wazuh-server
     repo: "https://github.com/YOUR-ORG/wazuh-server-compose.git"

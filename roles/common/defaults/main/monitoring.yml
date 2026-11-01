@@ -12,7 +12,7 @@
 # systemd units and S.M.A.R.T. disk health. The host(s) in the
 # [monitoring_server] inventory group (required when this is true) run
 # Prometheus, Alertmanager and Grafana as hardened containers (that host
-# needs container_mode: compose) and send alerts by email and to your
+# needs container_platform podman or docker) and send alerts by email and to your
 # webhook targets. Only that server may scrape the exporters: over
 # WireGuard/Tailscale when one is enabled, otherwise with TLS + a password
 # (vault_monitoring_scrape_password). Grafana's admin password is

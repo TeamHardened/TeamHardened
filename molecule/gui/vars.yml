@@ -6,7 +6,7 @@
 # --- Firewall role (same minimal baseline as molecule/firewall) ---
 ssh_port: 22
 admin_group: admins
-container_mode: none
+container_platform: docker_root
 server_hostname: molecule-gui
 server_timezone: UTC
 firewall_public_ports:

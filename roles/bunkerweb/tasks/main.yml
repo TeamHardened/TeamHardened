@@ -9,7 +9,7 @@
 # Sites come from projects[].waf (never from container labels). On Compose
 # hosts the projects role runs the WAF as its own rootless project (it
 # includes tasks/project.yml); the playbook runs this file only on Kubernetes
-# nodes (container_mode: kubernetes, sites from the projects with a
+# nodes (container_platform: kubernetes, sites from the projects with a
 # kubernetes: section).
 #
 # Kubernetes (on the first kube_control_plane host):
@@ -26,16 +26,17 @@
 
 - name: Install the WAF into the Kubernetes cluster
   ansible.builtin.include_tasks: kubernetes.yml
-  when: container_mode == 'kubernetes'
+  when: container_platform == 'kubernetes'
 
 # On Compose hosts the projects role runs the WAF as its own rootless
 # project and includes tasks/project.yml itself; the playbook runs this role
 # only for Kubernetes.
 - name: Require Kubernetes when this role runs on its own
   ansible.builtin.assert:
-    that: container_mode == 'kubernetes'
+    that: container_platform == 'kubernetes'
     fail_msg: >-
       The bunkerweb role on its own installs the WAF into a Kubernetes cluster.
-      On Compose hosts the projects role runs it (container_mode: compose);
-      container_mode: none has no WAF. Current value: '{{ container_mode }}'.
+      On Compose hosts (container_platform: podman or docker) the projects
+      role runs it; container_platform: docker_root has no WAF. Current
+      value: '{{ container_platform }}'.
     quiet: true
