@@ -35,7 +35,7 @@ cp -r inventories/profiles/low-maintenance inventories/production
 ansible-playbook playbook.yml -i inventories/production -u root -k
 ```
 
-The first run asks for your server (its host name, address and SSH port), checks its SSH host key with you, and writes `hosts.yml`; then come the questions every first run asks (your admin account, the alert email and its relay, an optional first website). It ends with your next steps.
+The first run asks for your server (its host name, address and SSH port), checks its SSH host key with you, and writes `hosts.yml`; then come the questions every first run asks (your admin account, the alert email and its relay, the host name of its [WordPress site](../../../samples/wordpress/README.md)). It ends with your next steps.
 
 ## After the first run
 

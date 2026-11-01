@@ -1,0 +1,75 @@
+---
+# =============================================================================
+# projects role — finish what a sample project cannot do by itself
+# (samples/<sample>/; projects entries with sample:)
+# =============================================================================
+
+# §doc projects.wordpress-install — WordPress's installer, completed at once
+# A new WordPress site lets whoever opens it first create its admin
+# account, and bots look for fresh installs to take them over within
+# minutes. So the playbook completes the installer as soon as the site
+# runs, before the first run ends: samples/wordpress/install.php, run
+# inside the wordpress container as the project's own account (projectctl
+# exec), calls WordPress's own wp_install(). The admin account is the first
+# superuser's name and email; its password is the project's generated
+# secret admin_password, readable by root only (the message below says
+# where). The script does nothing on a site already installed, so it runs
+# on every playbook run, and it waits (exit 3) while the entrypoint is
+# still copying WordPress into its volume.
+# A loop, not rejectattr('role', ...): role and suspended are optional, and
+# rejectattr fails on an entry without the attribute.
+- name: Find the WordPress admin (the first superuser with an email)
+  ansible.builtin.set_fact:
+    _projects_wp_admin: >-
+      {%- set ns = namespace(admin={}) -%}
+      {%- for u in admin_users | default([])
+            if not ns.admin
+            and (u.suspended | default(none)) is not string
+            and u.role | default('superuser') != 'project-admin'
+            and (u.email | default('')) is string and (u.email | default('')) | length > 0 -%}
+        {%- set ns.admin = u -%}
+      {%- endfor -%}
+      {{ ns.admin }}
+
+# Without one the site would wait, unclaimed, for its first visitor.
+- name: Require a superuser with an email for the WordPress admin
+  ansible.builtin.assert:
+    that: _projects_wp_admin.email | default('') | length > 0
+    fail_msg: >-
+      The WordPress sample's admin account is the first active superuser
+      with an email in admin_users, and none has one. Give one an email, or
+      remove the WordPress entry from projects (prompted.yml).
+    quiet: true
+
+- name: Complete the WordPress installer
+  ansible.builtin.command:
+    argv:
+      - "{{ projects_helper }}"
+      - exec
+      - "{{ item.name }}"
+      - wordpress
+      - php
+      - /usr/local/share/wordpress-sample/install.php
+      - "{{ item.waf.server_names | first }}"
+      - "{{ _projects_wp_admin.name }}"
+      - "{{ _projects_wp_admin.email }}"
+  register: _projects_wp_install
+  until: _projects_wp_install.stdout is search('installed')
+  retries: 30
+  delay: 10
+  changed_when: _projects_wp_install.stdout is match('installed')
+  loop: "{{ projects_running | selectattr('sample', 'equalto', 'wordpress') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Say how to log in to each new WordPress site
+  ansible.builtin.debug:
+    msg: >-
+      WordPress is installed at https://{{ item.item.waf.server_names | first }}/wp-admin/ :
+      log in as {{ item.cmd[-2] }} with the password in
+      {{ projects_accounts_home }}/{{ item.item.account }}/{{ projects_secrets_subdir }}/admin_password
+      (sudo cat it). Keep it in your password manager; WordPress keeps only
+      its hash.
+  loop: "{{ _projects_wp_install.results | default([]) | selectattr('changed', 'defined') | selectattr('changed') | list }}"
+  loop_control:
+    label: "{{ item.item.name | default('') }}"

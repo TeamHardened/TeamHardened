@@ -23,7 +23,6 @@
     firewall_egress_enabled: false
     tailscale_enabled: false
     cloudflared_enabled: false
-    bunkerweb_enabled: false
     webhook_enabled: false
     ids_enabled: false
     k8s_storage_enabled: false

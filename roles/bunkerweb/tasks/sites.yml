@@ -26,16 +26,6 @@
       {%- endfor -%}
       {{ out }}
 
-- name: Require at least one WAF site
-  ansible.builtin.assert:
-    that: bunkerweb_sites | length > 0
-    fail_msg: >-
-      bunkerweb_enabled needs at least one projects entry with a waf:
-      section (server_names, upstream_port). The WAF's sites come from the
-      inventory, not from bunkerweb_server_names or container labels — see
-      roles/bunkerweb/README.md ("Sites").
-    quiet: true
-
 # Host names become nginx server names and environment variable names
 # (<name>_SETTING), so they are checked strictly. Upstream ports must be
 # unique, unprivileged, and not the WAF's own ports.

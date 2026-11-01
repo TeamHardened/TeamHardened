@@ -1,10 +1,10 @@
 # host
 
-An open-source Ansible playbook that provisions a Linux server for running containers (rootless Podman by default, or Docker or Kubernetes) with a comprehensive, layered security posture. Written for administrators working to understand every measure they deploy more than just run a script. Any proprietary tooling it integrates with is clearly marked, alongside open-source alternatives.
+An open-source Ansible playbook that provisions a security hardened Linux server for hosting containers (rootless Podman, Docker or Kubernetes) with a comprehensive, layered security posture. Designed for administrators hoping to understand every measure they deploy more than follow a script. Any proprietary tooling it integrates with is clearly marked, alongside open-source alternatives.
 
 **Design goals, in priority order:**
 1. **Security hardening** — defense-in-depth using well-understood Linux primitives
-2. **Ease of maintenance** — clear variable names, sensible defaults, minimal manual steps after first run
+2. **Ease of maintenance** — clear design, sensible defaults, minimal manual steps
 3. **Education** — every security measure explains *why* it exists and *what threat* it mitigates
 
 ## What this playbook does to your server
@@ -53,7 +53,7 @@ The [diagram style guide](docs/diagrams/README.md) explains how to draw one.
 Expand (▶) sections below to read what each does and why it matters.
 
 
-## Target server distributions
+## Requirements
 
 | Distribution | Family | MAC | Support EOL |
 |---|---|---|---|
@@ -68,9 +68,15 @@ The playbook refuses to run on any other release (including older releases of th
 
 **Ubuntu** is the easiest starting point — it has the largest community, and the most third-party documentation.
 
-**How big a server?** With the defaults, at least 2 cores, 2 GB of RAM and 10 GB of disk; 4 GB of RAM and 20 GB of disk leave room for a few projects. [REQUIREMENTS.md](REQUIREMENTS.md) has the details: what the scheduled scans need at their peak, what each project costs on rootless Podman (~20–35 MB) and on rootless Docker (~110–230 MB, for its own daemon), and the optional features that cost the most (the WAF, Suricata, CrowdSec, Falco, the monitoring server). It also lists what the machine you run Ansible from needs.
+**Server size**, estimated from the figures measured in [REQUIREMENTS.md](REQUIREMENTS.md), which also lists what the machine you run Ansible from needs:
 
-## Quick start
+| Configuration | CPU | RAM | Disk |
+|---|---|---|---|
+| Quick start: the defaults, with the WordPress site and its WAF on rootless Podman | 2 cores | 4 GB (3 GB at the least) | 20 GB, plus the site's data |
+| Every feature on, at its peak: also the WAF's UI, Suricata, CrowdSec, Falco, CVE scans, backups, Wazuh, a Cloudflare tunnel, both honeypots and a remote desktop session | 4 cores | 6 GB | 30 GB, plus your data and any local backup repository |
+| Rootless Docker instead of Podman | | add 0.2 GB for the first project and 0.1–0.15 GB for each further one (the WAF is one) | |
+| A Kubernetes node | | add 0.15–0.3 GB, plus your Kubernetes distribution's own needs | add your data × the Longhorn replica count |
+| The monitoring server | add 1 core | add 0.7–1.5 GB | add 1.5 GB, plus 2–3 GB of metrics per 10 hosts kept 30 days |
 
 <details>
 <summary><strong>Install prerequisites on Windows (within WSL), Mac, or Linux</strong></summary>
@@ -105,6 +111,8 @@ The playbook refuses to run on any other release (including older releases of th
 </details>
 <br>
 
+## Quick start
+
 **Configuration:** The playbook runs as-is for a sensible hardened baseline — interactive prompts collect any required values on first run. Better still, review and pre-configure the options for your situation: the goal is to understand each security measure and tailor it to your threat model.
 
 A deployment is one directory, `inventories/production/` unless you name another with `-i`. You need not prepare it: when it does not exist yet, the first run [asks for your server](playbook.yml#L36 "§doc playbook.new-deployment") (its host name, address and SSH port), [shows you its SSH host key](tasks/new-deployment.yml#L107 "§doc playbook.host-key") to compare with your provider's console, and creates the directory before provisioning. Keep it in a private repository of its own (it names your servers and admins). [inventories/example/](inventories/example/hosts.yml) explains every field, for adding servers and groups later.
@@ -127,7 +135,7 @@ A deployment is one directory, `inventories/production/` unless you name another
 Every setting, its default and why it is set that way are in the roles: each role's `defaults/main.yml`, and for settings several roles share, [roles/common/defaults/main/](roles/common/defaults/main/). A value in your `settings.yml` wins over all of them.
 
 
-**A first website, from the prompts alone:** on a host with no projects, the first run also offers a website served through the WAF with a free certificate. Give it the site's host name (its DNS already pointing at the server) and a Git repository with its Compose file. [docs/wordpress](docs/wordpress/README.md) is a ready WordPress project to copy into one.
+**A first website, from the prompts alone:** on a host with no projects, the first run offers a website behind the WAF, with a free certificate. Give it the site's host name (its DNS already pointing at the server), then press Enter for the [hardened WordPress sample](samples/wordpress/README.md), or give a Git repository with a Compose file of your own. For the sample, the playbook completes WordPress's installer itself, so no visitor can claim the site first. The profiles above start with the same sample: their first run asks for its host name.
 
 ```bash
 # Activate the Ansible virtual environment (once per terminal — see prerequisites above)
@@ -218,7 +226,7 @@ Companion service guides (Docker Compose stacks for management services referenc
 > | | Rootless Podman (default) | Rootless Docker | Kubernetes |
 > |---|---|---|---|
 > | **Settings** | `container_mode: compose` (default) | `container_mode: compose`, `container_runtime: docker` | `container_mode: kubernetes` |
-> | **Projects** (`projects[]`) | entries with a `repo`: the Compose file, run as `project-<name>` with auto-update and health-check rollback | the same entries, files and services | entries with a `kubernetes:` section: a Service your cluster runs, served by the WAF, its CVE findings sent to its project-admins; cluster bootstrap (kubeadm, k3s, RKE2) is separate |
+> | **Projects** (`projects[]`) | entries with a `repo` or a `sample`: the Compose file, run as `project-<name>` with auto-update and health-check rollback | the same entries, files and services | entries with a `kubernetes:` section: a Service your cluster runs, served by the WAF, its CVE findings sent to its project-admins; cluster bootstrap (kubeadm, k3s, RKE2) is separate |
 > | **Isolation** | [one unprivileged account per project](roles/projects/README.md#separate-accounts), its own UID range and outbound rules; images pulled and verified by a separate account | the same accounts, ranges, rules and images, each account with [its own daemon](roles/projects/README.md#docker-engine) | containerd on each node; pods isolated by the cluster's policies |
 > | **Published ports** | ordinary sockets: open only when listed in `public_ports` or `peer_ports` | the same | hostPorts and NodePorts bypass the host firewall |
 > | **Memory**, engine per project | ~20–35 MB | ~110–230 MB, for its daemon ([REQUIREMENTS.md](REQUIREMENTS.md#what-each-project-costs)) | the cluster's own components on each node |

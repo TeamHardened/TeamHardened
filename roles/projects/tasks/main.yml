@@ -34,7 +34,7 @@
 
 - name: Render the BunkerWeb WAF project
   ansible.builtin.include_tasks: waf.yml
-  when: bunkerweb_enabled | default(false) | bool
+  when: bunkerweb_active | bool
 
 - name: Inspect each project's Compose file
   ansible.builtin.include_tasks: inspect.yml
@@ -52,6 +52,10 @@
 
 - name: Deploy the project services, update and cleanup timers
   ansible.builtin.include_tasks: services.yml
+
+- name: Complete the setup of sample projects (WordPress's installer)
+  ansible.builtin.include_tasks: samples.yml
+  when: projects_running | selectattr('sample', 'equalto', 'wordpress') | list | length > 0
 
 - name: Deploy the log alerts of projects that ask for them
   ansible.builtin.include_tasks: log_alerts.yml

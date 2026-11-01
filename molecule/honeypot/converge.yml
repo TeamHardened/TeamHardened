@@ -50,7 +50,6 @@
       gui_x11_forwarding_enabled: false
       syslog_remote_host: ""
       firewall_egress_enabled: false
-      bunkerweb_enabled: false
       crowdsec_enabled: true
       projects_docker_registry_mirrors: ["https://mirror.gcr.io"]
       firewall_public_ports:

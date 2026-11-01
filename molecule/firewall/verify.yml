@@ -108,9 +108,9 @@
           '80/tcp' not in ufw_numbered.stdout
           and ' 80 ' not in ufw_numbered.stdout
         fail_msg: >-
-          Port 80 is open in UFW but bunkerweb_enabled is false in this scenario.
-          An unexpected port is open. Port 80 should only be opened by the BunkerWeb
-          role when bunkerweb_enabled: true. This suggests either a rule was added
+          Port 80 is open in UFW but no project in this scenario has a waf:
+          section. An unexpected port is open. Port 80 should only be opened for
+          the WAF, which runs only for a project with a waf: section. This suggests either a rule was added
           outside the expected code path, or a feature flag is not being respected.
           An unexpected open port expands the attack surface without a corresponding
           service to justify it.
@@ -121,9 +121,9 @@
           '443/tcp' not in ufw_numbered.stdout
           and ' 443 ' not in ufw_numbered.stdout
         fail_msg: >-
-          Port 443 is open in UFW but bunkerweb_enabled is false in this scenario.
-          An unexpected port is open. Port 443 should only be opened by the BunkerWeb
-          role when bunkerweb_enabled: true. This suggests either a rule was added
+          Port 443 is open in UFW but no project in this scenario has a waf:
+          section. An unexpected port is open. Port 443 should only be opened for
+          the WAF, which runs only for a project with a waf: section. This suggests either a rule was added
           outside the expected code path, or a feature flag is not being respected.
           An unexpected open port expands the attack surface without a corresponding
           service to justify it.

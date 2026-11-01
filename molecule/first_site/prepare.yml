@@ -1,10 +1,10 @@
 ---
 # =============================================================================
-# molecule/first_site/prepare.yml — the container, the WordPress repository,
-# and the first-run prompts answered as a person would
+# molecule/first_site/prepare.yml — the container, and the first-run
+# prompts answered as a person would
 # =============================================================================
 
-- name: Prepare — container adjustments and the WordPress repository
+- name: Prepare — container adjustments
   hosts: all
   become: true
   tasks:
@@ -48,35 +48,6 @@
 
           [[registry.mirror]]
           location = "mirror.gcr.io"
-
-    # The repository an admin would make from docs/wordpress/, unchanged:
-    # its files, committed on main.
-    - name: Create the WordPress repository directory
-      ansible.builtin.file:
-        path: /srv/wordpress
-        state: directory
-        mode: "0755"
-
-    - name: Copy docs/wordpress into it
-      ansible.builtin.copy:
-        src: "{{ item }}"
-        dest: /srv/wordpress/
-        mode: "0644"
-      loop:
-        - ../../docs/wordpress/docker-compose.yml
-        - ../../docs/wordpress/.gitignore
-
-    - name: Commit it on main
-      ansible.builtin.shell: |
-        set -e
-        cd /srv/wordpress
-        [ -d .git ] && exit 0
-        git init -q -b main
-        git add -A
-        git -c user.name=molecule -c user.email=molecule@molecule.test commit -q -m "WordPress from docs/wordpress"
-        echo committed
-      register: _wp_repo
-      changed_when: "'committed' in _wp_repo.stdout"
 
 # The prompts, with no deployment at all: the playbook's first play creates
 # it (hosts.yml, settings.yml) from the answers, in the scenario's temporary

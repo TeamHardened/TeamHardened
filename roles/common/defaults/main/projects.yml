@@ -21,8 +21,8 @@
 # Either way, Compose files need small changes for rootless operation
 # (ports below 1024, no host networking or privileged containers): see
 # "Writing Compose files for a rootless host" in roles/projects/README.md .
-# With bunkerweb_enabled, the WAF's sites are the projects entries with a
-# waf: section.
+# The WAF's sites are the projects entries with a waf: section; a host
+# runs the WAF exactly when it has one.
 # Learn: roles/projects/README.md#why-rootless
 # -----------------------------------------------------------------------------
 container_runtime: podman
@@ -36,10 +36,11 @@ container_runtime: podman
 # between them, or from one server to a cluster, means adding a section to
 # its entry, not rewriting it under another name. Each host runs the
 # entries meant for its container_mode (host_projects, below):
-#   compose     — entries with a repo: the Compose file is cloned and run as
-#                 the systemd service project-<name>, on rootless Podman or
-#                 Docker (container_runtime above), with auto-update and
-#                 health-check rollback
+#   compose     — entries with a repo (a Git repository, cloned, or a
+#                 hardened sample shipped with this playbook, copied), run
+#                 as the systemd service project-<name>, on rootless
+#                 Podman or Docker (container_runtime above), with
+#                 auto-update and health-check rollback
 #   kubernetes  — entries with a kubernetes: section, describing a Service
 #                 your cluster runs (the playbook deploys no workloads): its
 #                 waf: is served by the cluster's BunkerWeb, its CVE findings
@@ -104,6 +105,9 @@ projects: []
 # - name: my-app                       # also the Compose project and unit name
 #   # --- Compose hosts (container_mode: compose) ---
 #   repo: "https://github.com/your-org/my-app.git"
+#                                      # or a sample shipped with this playbook, by its
+#                                      # path: samples/wordpress (copied, and updated with
+#                                      # each newer playbook; see the WordPress sample below)
 #   branch: main
 #   compose_file: docker-compose.yml   # relative to project dir; default: docker-compose.yml.
 #                                      # A list is merged by Compose in order, e.g.
@@ -138,7 +142,7 @@ projects: []
 #   log_alerts: {mode: immediate, source_field: src_host}   # alerts from its JSON events
 #   build_network: true                # container_runtime: podman only — false runs the RUN
 #                                      # steps of `build:` services with no network at all
-#   waf:                               # bunkerweb_enabled only: serve it through the WAF.
+#   waf:                               # serve it through the WAF, which this host then runs.
 #     server_names: [app.example.com]
 #     upstream_port: 20001             # Compose: publish it as "127.0.0.1:20001:<port>"
 #                                      # (loopback only). Kubernetes: the WAF reaches the
@@ -151,6 +155,23 @@ projects: []
 #       CUSTOM_CONF_MODSEC_CRS_PARANOIA: 'SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=2"'
 #                                      # See roles/bunkerweb/README.md ("Sites").
 #
+# §doc projects.wordpress-sample — The WordPress sample, ready to copy
+# A hardened WordPress site, the first project of the example profiles
+# (inventories/profiles/) and the first run's offer on a host with none:
+#   - name: wordpress
+#     repo: samples/wordpress
+#     secrets: [db_password, admin_password]
+#     egress_ports: [{port: 443, proto: tcp, dest: any, comment: HTTPS}]
+#     waf: {server_names: [blog.example.org], upstream_port: 20001}
+# WordPress and MariaDB from samples/wordpress/, hardened (each measure
+# explained in its files), served through the WAF. The playbook completes
+# WordPress's installer before anyone can reach the site, so it is never
+# left for the first visitor to claim: the admin is the first superuser,
+# with a generated password (sudo cat the file the run names). Replace it
+# with another sample or a repository of your own (a Git URL in repo:),
+# or remove it.
+# Learn: samples/wordpress/README.md#why-it-is-installed-for-you
+
 # Companion service examples — complete Docker Compose files, .env templates,
 # and setup guides are in docs/ for each service listed below. They are
 # written for Docker: on a host that runs one, set container_runtime: docker

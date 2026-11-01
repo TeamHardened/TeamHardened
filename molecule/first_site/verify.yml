@@ -14,14 +14,14 @@
       ansible.builtin.set_fact:
         _saved: "{{ lookup('ansible.builtin.file', _deployment ~ '/group_vars/all/prompted.yml') | from_yaml }}"
 
-    - name: Check the saved website
+    # No WAF switch: the entry's waf: section is what runs the WAF.
+    - name: Check the saved website, the WordPress sample
       ansible.builtin.assert:
         that:
-          - _saved.bunkerweb_enabled | bool
           - _saved.projects | length == 1
           - _saved.projects[0].name == 'blog'
-          - _saved.projects[0].repo == 'file:///srv/wordpress'
-          - _saved.projects[0].secrets == ['db_password']
+          - _saved.projects[0].repo == 'samples/wordpress'
+          - _saved.projects[0].secrets == ['db_password', 'admin_password']
           - _saved.projects[0].waf.server_names == ['blog.molecule.test']
           - _saved.projects[0].waf.upstream_port == 20001
           - _saved.projects[0].egress_ports[0].port == 443
@@ -137,65 +137,131 @@
         that: _seen_secret.stdout == (_secret.content | b64decode)
         quiet: true
 
-    # BunkerWeb generates its configuration after it starts, and WordPress
-    # waits for MariaDB's first initialisation: wait until the WAF serves
-    # WordPress's installer (which it shows only once it reached its database).
-    - name: Wait until the WAF serves WordPress's installer
-      ansible.builtin.uri:
-        url: "http://{{ ansible_facts.default_ipv4.address }}/wp-admin/install.php"
-        headers:
-          Host: blog.molecule.test
-        return_content: true
-        status_code: [200, 403, 404, 500, 502, 503]
-      register: _installer
-      # BunkerWeb answers "Generating..." until its configuration is ready.
-      until: _installer.status == 200 and 'WordPress &rsaquo; Installation' in (_installer.content | default(''))
-      retries: 60
-      delay: 5
-
-    - name: Check WordPress reached its database
-      ansible.builtin.assert:
-        that: "'Error establishing a database connection' not in _installer.content"
-        quiet: true
-
-    # Installing writes to the database and the volume, through the WAF:
-    # the site a new admin would have after the browser's installer.
-    - name: Install WordPress through the WAF
-      ansible.builtin.uri:
-        url: "http://{{ ansible_facts.default_ipv4.address }}/wp-admin/install.php?step=2"
-        method: POST
-        headers:
-          Host: blog.molecule.test
-        body_format: form-urlencoded
-        body:
-          weblog_title: Molecule first site
-          user_name: siteadmin
-          admin_password: Molecule-Site-Pass-81
-          admin_password2: Molecule-Site-Pass-81
-          pw_weak: "1"
-          admin_email: opsadmin@molecule.test
-          blog_public: "0"
-          language: ""
-        return_content: true
-        # The installer calls the site's own address (to test pretty
-        # permalinks), which does not resolve in the test: it waits for that.
-        timeout: 180
-      register: _install
-      changed_when: "'Success' in _install.content"
-
-    - name: Read the installed site's front page
+    # BunkerWeb generates its configuration after it starts: wait until it
+    # serves the site. The playbook completed WordPress's installer, so the
+    # front page is the installed site's, titled with its host name, and its
+    # address is https://<host> (the WAF ends TLS): every link uses it.
+    - name: Wait until the WAF serves the installed site
       ansible.builtin.uri:
         url: "http://{{ ansible_facts.default_ipv4.address }}/"
         headers:
           Host: blog.molecule.test
         return_content: true
+        follow_redirects: none
+        status_code: [200, 301, 302, 403, 404, 500, 502, 503]
       register: _front
+      until: >-
+        _front.status == 200
+        and '<title>blog.molecule.test</title>' in (_front.content | default(''))
+        and 'href="https://blog.molecule.test/' in (_front.content | default(''))
+      retries: 60
+      delay: 5
 
-    - name: Check the site is installed and served through the WAF
+    - name: Read the installer's page
+      ansible.builtin.uri:
+        url: "http://{{ ansible_facts.default_ipv4.address }}/wp-admin/install.php"
+        headers:
+          Host: blog.molecule.test
+        return_content: true
+      register: _installer
+
+    # The point of completing the installer: no visitor can claim the site.
+    - name: Check the installer no longer offers the site to anyone
       ansible.builtin.assert:
         that:
-          - "'Molecule first site' in _front.content"
-        fail_msg: "{{ _front.content[:600] }}"
+          - "'Already Installed' in _installer.content"
+          - "'Error establishing a database connection' not in _front.content"
+        fail_msg: "{{ _installer.content[:600] }}"
+
+    - name: Read the generated admin password's file
+      ansible.builtin.stat:
+        path: /var/lib/project-accounts/ct-blog/project-secrets/admin_password
+      register: _admin_secret
+
+    - name: Check it is private to the project's account
+      ansible.builtin.assert:
+        that:
+          - _admin_secret.stat.pw_name == 'ct-blog'
+          - _admin_secret.stat.mode == '0644'
+        quiet: true
+
+    # The first superuser logs in with it: checked by WordPress itself.
+    - name: Log in as the first superuser with the generated password
+      ansible.builtin.shell: |
+        set -e
+        cd /tmp
+        sudo -u ct-blog XDG_RUNTIME_DIR=/run/user/$(id -u ct-blog) \
+          podman exec blog-wordpress-1 php -r '
+            $_SERVER["HTTP_HOST"] = "blog.molecule.test";
+            require "/var/www/html/wp-load.php";
+            $u = wp_authenticate("opsadmin", trim(file_get_contents("/run/secrets/admin_password")));
+            echo is_wp_error($u) ? "refused" : (user_can($u, "manage_options") ? "admin" : "not admin");'
+      register: _login
+      changed_when: false
+
+    - name: Check the first superuser is the site's admin
+      ansible.builtin.assert:
+        that: _login.stdout == 'admin'
+        fail_msg: "{{ _login.stdout }} {{ _login.stderr }}"
+
+    # The sample's own hardening (samples/wordpress/), through the WAF.
+    - name: Request XML-RPC, the user list, and a PHP file in uploads
+      ansible.builtin.uri:
+        url: "http://{{ ansible_facts.default_ipv4.address }}{{ item }}"
+        headers:
+          Host: blog.molecule.test
+        status_code: [200, 301, 302, 401, 403, 404]
+        follow_redirects: none
+      loop: [/xmlrpc.php, "/?rest_route=/wp/v2/users", "/?author=1"]
+      register: _hardened
+
+    - name: Put a PHP file in uploads, as a plugin bug would
+      ansible.builtin.shell: |
+        set -e
+        cd /tmp
+        sudo -u ct-blog XDG_RUNTIME_DIR=/run/user/$(id -u ct-blog) \
+          podman exec -u www-data blog-wordpress-1 sh -c \
+          'mkdir -p /var/www/html/wp-content/uploads && echo "<?php echo 'probe-php-ran';" > /var/www/html/wp-content/uploads/probe.php'
+      changed_when: true
+
+    - name: Request the uploaded PHP file
+      ansible.builtin.uri:
+        url: "http://{{ ansible_facts.default_ipv4.address }}/wp-content/uploads/probe.php"
+        headers:
+          Host: blog.molecule.test
+        status_code: [200, 403, 404]
+        return_content: true
+      register: _probe
+
+    - name: Check the sample refuses each, and names no PHP version
+      ansible.builtin.assert:
+        that:
+          - _hardened.results[0].status == 403            # XML-RPC
+          - _hardened.results[1].status in [401, 404]     # no user list for visitors
+          # ?author=1 sent home, not to /author/<the admin's name>/
+          - _hardened.results[2].status == 301 and 'author' not in _hardened.results[2].location
+          - _probe.status == 403 and 'probe-php-ran' not in _probe.content
+          - "'x_powered_by' not in _front"
+        fail_msg: "{{ _hardened.results | map(attribute='status') | list }} probe {{ _probe.status }}"
+
+    - name: Read the containers' capabilities and read-only state
+      ansible.builtin.shell: |
+        set -e
+        cd /tmp
+        for c in blog-wordpress-1 blog-db-1; do
+          sudo -u ct-blog XDG_RUNTIME_DIR=/run/user/$(id -u ct-blog) \
+            podman inspect -f '{{ '{{' }}.Name{{ '}}' }} {{ '{{' }}.HostConfig.ReadonlyRootfs{{ '}}' }} {{ '{{' }}.EffectiveCaps{{ '}}' }}' "$c"
+        done
+      register: _caps
+      changed_when: false
+
+    - name: Check each runs with only the capabilities it needs, the database read-only
+      ansible.builtin.assert:
+        that:
+          - _caps.stdout_lines[0] is search('blog-wordpress-1 false')
+          - _caps.stdout_lines[1] is search('blog-db-1 true')
+          - _caps.stdout is not search('CAP_NET_RAW|CAP_SYS_CHROOT|CAP_MKNOD|CAP_AUDIT_WRITE')
+        fail_msg: "{{ _caps.stdout_lines }}"
 
     - name: Check the WAF still refuses an attack on the site
       ansible.builtin.uri:

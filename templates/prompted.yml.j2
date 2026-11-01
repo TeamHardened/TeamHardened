@@ -44,7 +44,6 @@ website_prompt_declined: true
 {# The first website the prompts set up (playbook.yml, "A first website"),
    carried forward from this file when this run asked nothing about it. A
    projects list in settings.yml replaces it. #}
-bunkerweb_enabled: true
 projects:
 {{ (projects if _website_prompted | default(false) | bool else _saved_raw.projects)
    | to_nice_yaml(indent=2, width=4096) | indent(2, first=True) -}}

@@ -21,6 +21,22 @@ crowdsec_enabled: true
 # for tampering.
 clamav_enabled: false
 
+# The website: the hardened WordPress sample (samples/wordpress/), behind
+# the WAF, installed and claimed for you by the first run. The first run
+# also asks for its host name and writes it here in place of
+# www.example.com; point its DNS at the server first. Replace the entry
+# with another sample or a repository of your own (a Git URL in repo:),
+# or remove it for a host without a website.
+projects:
+  - name: wordpress
+    repo: samples/wordpress
+    secrets: [db_password, admin_password]
+    egress_ports:
+      - {port: 443, proto: tcp, dest: any, comment: "HTTPS: WordPress updates, plugins, themes"}
+    waf:
+      server_names: [www.example.com]   # ← the first run asks for yours
+      upstream_port: 20001
+
 # -----------------------------------------------------------------------------
 # After the first run (README, "After the first run")
 # -----------------------------------------------------------------------------

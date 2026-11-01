@@ -61,10 +61,72 @@
     version: "{{ item.branch | default('main') }}"
     force: false
     update: false
-  loop: "{{ host_projects }}"
+  loop: "{{ host_projects | selectattr('repo', 'match', projects_repo_url_re) | list }}"
   loop_control:
     label: "{{ item.name }}"
   when: host_projects | length > 0
+
+# §doc projects.samples — Sample projects, copied from the playbook
+# A projects entry whose repo is a path, not a Git URL (repo:
+# samples/wordpress), runs a hardened sample project shipped with this
+# playbook. Its files are copied on every run, so a
+# newer playbook brings a newer sample; there is no checkout, so the update
+# timer only updates its images. Owner, group and modes are the ones the
+# next task sets on every project, so a second run changes nothing; a
+# project-admin's Compose file is root:root 0644 here too (production).
+- name: List the files of each sample project
+  ansible.builtin.set_fact:
+    _projects_sample_files: >-
+      {%- set out = [] -%}
+      {%- for p in host_projects if p.repo is not match(projects_repo_url_re) -%}
+        {%- set grp = ('project-' ~ p.name) if p.name in _scoped else projects_group -%}
+        {#- The project directory itself: closed to "other" (below). -#}
+        {%- set _ = out.append({'project': p.name, 'path': '', 'src': '', 'state': 'directory', 'group': grp, 'mode': '2770'}) -%}
+        {%- set compose = [p.compose_file | default('docker-compose.yml')] if (p.compose_file | default('docker-compose.yml')) is string else p.compose_file -%}
+        {%- for f in lookup('community.general.filetree', _playbook_root ~ '/' ~ p.repo, wantlist=True) -%}
+          {%- set protected = f.path in compose and p.name in _scoped and not (unsafe_dev_server | default(false) | bool) -%}
+          {%- set _ = out.append({'project': p.name, 'path': f.path, 'src': f.src | default(''), 'state': f.state,
+                                  'group': 'root' if protected else grp,
+                                  'mode': ('2775' if f.state == 'directory' else '0644' if protected else 'u=rwX,g=rwX,o=rX')}) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+  vars:
+    _playbook_root: "{{ (role_path ~ '/../..') | realpath }}"
+    _scoped: >-
+      {{ host_projects | selectattr('project_admins', 'defined') | rejectattr('project_admins', 'equalto', [])
+         | map(attribute='name') | list }}
+
+- name: Create each sample project's directories
+  ansible.builtin.file:
+    path: "{{ projects_dir }}/{{ item.project }}{{ ('/' ~ item.path) if item.path else '' }}"
+    state: directory
+    owner: root
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop: "{{ _projects_sample_files | selectattr('state', 'equalto', 'directory') | list }}"
+  loop_control:
+    label: "{{ item.project }}/{{ item.path }}"
+
+- name: Copy each sample project's files
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ projects_dir }}/{{ item.project }}/{{ item.path }}"
+    owner: root
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop: "{{ _projects_sample_files | selectattr('state', 'equalto', 'file') | list }}"
+  loop_control:
+    label: "{{ item.project }}/{{ item.path }}"
+  register: _projects_sample_copy
+
+# A changed sample file (a newer playbook) takes effect when its project
+# restarts (services.yml): Compose sees a changed definition, and PHP and
+# Apache read their settings files only at start.
+- name: Note the sample projects whose files changed
+  ansible.builtin.set_fact:
+    projects_samples_changed: >-
+      {{ _projects_sample_copy.results | default([]) | selectattr('changed') | map(attribute='item.project') | unique | list }}
 
 # Defensively compute users_projects_with_admins if not already set by the users
 # role (e.g. when running --tags projects without --tags users). The users_

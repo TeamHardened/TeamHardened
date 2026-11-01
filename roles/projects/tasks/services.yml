@@ -123,14 +123,18 @@
 - name: Enable and start each project
   ansible.builtin.systemd:
     name: "project-{{ item.name }}.service"
-    state: "{{ 'restarted' if item.name in projects_dockerd_restarted | default([]) else 'started' }}"
+    state: >-
+      {{ 'restarted' if item.name in (projects_dockerd_restarted | default([]) + projects_samples_changed | default([]))
+         else 'started' }}
     enabled: true
   loop: "{{ projects_running }}"
   loop_control:
     label: "{{ item.name }}"
+  register: _projects_started
   # Docker engine: a project whose daemon was restarted (its configuration
   # changed, dockerd.yml) lost its containers with it; restarting the unit
-  # runs `projectctl start`, which brings them back.
+  # runs `projectctl start`, which brings them back. A sample project whose
+  # files changed (project_repos.yml) restarts to read them.
 
 # `state: started` also accepts a unit that is "activating" — a start still
 # in progress, or a failed start waiting for its automatic retry
@@ -163,14 +167,19 @@
 # A changed WAF setting (a new site, a new upstream) is in the scheduler's
 # environment; `projectctl start` runs `compose up`, which recreates
 # exactly the containers whose configuration changed. (Image changes are the
-# update timer's job, with health checks and rollback.)
+# update timer's job, with health checks and rollback.) Not when this run
+# started the WAF: it read the new settings as it started, and recreating
+# its scheduler during its first start could interrupt the database's
+# setup, which BunkerWeb never repairs (found in testing, with an external
+# database).
 - name: Apply changed WAF settings
   ansible.builtin.command:
     argv: ["{{ projects_helper }}", start, bunkerweb]
   changed_when: true
   when:
-    - bunkerweb_enabled | default(false) | bool
+    - bunkerweb_active | bool
     - bunkerweb_project_files_changed | default(false) | bool
+    - "'bunkerweb' not in (_projects_started.results | default([]) | selectattr('changed') | map(attribute='item.name') | list)"
 
 # §doc projects.waf-detection-only — A site that only logs, warned about
 # MODSECURITY_SEC_RULE_ENGINE: DetectionOnly makes ModSecurity log what it
@@ -187,7 +196,7 @@
   loop: "{{ projects_running | selectattr('waf', 'defined') | rejectattr('waf', 'equalto', {}) | list }}"
   loop_control:
     label: "{{ item.name }}"
-  when: bunkerweb_enabled | default(false) | bool
+  when: bunkerweb_active | bool
 
 - name: Warn about sites whose WAF only logs (DetectionOnly)
   ansible.builtin.debug:

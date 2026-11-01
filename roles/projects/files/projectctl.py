@@ -32,6 +32,11 @@
 #   projectctl stop <project>           stop (shutdown, systemd unit)
 #   projectctl update [<project> ...]   pull/build, update, roll back
 #   projectctl gc                       remove images no project needs
+#   projectctl exec <project> <service> <command...>
+#                                       run a command in a running service,
+#                                       as the project's account (the
+#                                       playbook completes a sample's setup
+#                                       with it, e.g. WordPress's installer)
 #
 # Python standard library only, -I (isolated mode): no user site-packages or
 # environment variables can change which modules this root program loads.
@@ -1657,6 +1662,17 @@ def cmd_subid_ensure(account):
         print("allocated %d-%d" % (start, end))
 
 
+def cmd_exec(name, svc, argv):
+    """Run argv inside the project's running service `svc`, as the
+    project's own account, and exit with its status. The account could run
+    this itself; root only switches to it, as for every other command."""
+    project(name)
+    res = compose(name, "exec", "-T", svc, *argv, check=False)
+    sys.stdout.write(res.stdout or "")
+    sys.stderr.write(res.stderr or "")
+    sys.exit(res.returncode)
+
+
 def main(argv):
     if os.geteuid() != 0:
         raise SystemExit("projectctl must run as root")
@@ -1674,8 +1690,11 @@ def main(argv):
         cmd_update(args)
     elif cmd == "gc" and not args:
         cmd_gc()
+    elif cmd == "exec" and len(args) >= 3:
+        cmd_exec(args[0], args[1], args[2:])
     else:
-        raise SystemExit("usage: projectctl {start NAME|stop NAME|update [NAME...]|gc|subid-ensure ACCOUNT}")
+        raise SystemExit("usage: projectctl {start NAME|stop NAME|update [NAME...]|gc"
+                         "|subid-ensure ACCOUNT|exec NAME SERVICE COMMAND...}")
 
 
 if __name__ == "__main__":

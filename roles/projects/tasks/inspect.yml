@@ -93,6 +93,7 @@
           'compose_file': ([r.item.compose_file | default('docker-compose.yml')]
                            if (r.item.compose_file | default('docker-compose.yml')) is string else r.item.compose_file),
           'repo': r.item.repo | default(''),
+          'sample': '' if (r.item.repo | default('')) is match(projects_repo_url_re) else (r.item.repo | default('') | basename),
           'branch': r.item.branch | default('main'),
           'update_enabled': r.item.update_enabled | default(true) | bool,
           'rollback_wait_seconds': r.item.rollback_wait_seconds | default(30) | int,

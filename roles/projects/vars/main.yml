@@ -45,6 +45,11 @@ projects_engine_socket:
 # home (accounts.yml, "Generated secrets"); backed up with its volumes.
 projects_secrets_subdir: project-secrets
 
+# A projects entry's repo is a Git repository when it matches this (cloned),
+# else a sample shipped with this playbook, by its path (samples/<name>,
+# copied: project_repos.yml).
+projects_repo_url_re: '^(https://|ssh://|git@|file:///)'
+
 projects_volumes_subdir:
   podman: .local/share/containers/storage/volumes
   docker: .local/share/docker/volumes

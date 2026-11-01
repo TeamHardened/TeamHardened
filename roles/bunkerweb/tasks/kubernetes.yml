@@ -17,7 +17,7 @@
   ansible.builtin.assert:
     that: groups['kube_control_plane'] | default([]) | length > 0
     fail_msg: >-
-      bunkerweb_enabled on container_mode: kubernetes installs the WAF from the
+      The WAF on container_mode: kubernetes is installed from the
       first host of the inventory group [kube_control_plane] (see
       the inventory's hosts.yml), which has the cluster-admin kubeconfig. Add your
       control-plane nodes to that group.

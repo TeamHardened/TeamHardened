@@ -29,7 +29,6 @@
       firewall_egress_enabled: false
       firewall_public_ports:
         - { port: "22", proto: tcp, comment: "SSH" }
-      bunkerweb_enabled: true
       # One project, described for the cluster: its waf: is served by the
       # cluster's BunkerWeb, as on a Compose host.
       projects:

@@ -139,7 +139,7 @@ def main(argv):
     except (OSError, ValueError):
         fail("no projects on this host")
     if WAF_PROJECT not in projects:
-        fail("this host runs no WAF (bunkerweb_enabled)")
+        fail("this host runs no WAF (no projects entry has a waf: section)")
     p = projects.get(opts["name"])
     if p is None:
         fail("unknown project: %s" % opts["name"])

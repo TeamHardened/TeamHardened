@@ -123,7 +123,7 @@ port_knocking_enabled: false
 # tunnel (dashboard: Tunnels → your tunnel → Routes → Add route). This
 # playbook only installs the connector and keeps the token safe.
 #
-# With bunkerweb_enabled: true, point every web hostname at
+# With the WAF (a project's waf: section), point every web hostname at
 # http://localhost:80 (BunkerWeb) so the WAF inspects it. A hostname pointed
 # straight at a container port BYPASSES the WAF. Real-IP passthrough for
 # BunkerWeb is configured automatically.

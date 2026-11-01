@@ -34,13 +34,11 @@
 - name: Validate the WAF's Kubernetes sites
   ansible.builtin.assert:
     that:
-      - bunkerweb_k8s_site_list | length > 0
       - bunkerweb_k8s_site_list | rejectattr('server_names', 'defined') | list | length == 0
     fail_msg: >-
-      bunkerweb_enabled on Kubernetes needs at least one projects entry
-      with a waf: section (server_names) and a kubernetes:
-      section (namespace, service, port). See roles/bunkerweb/README.md
-      ("Kubernetes").
+      Each WAF site on Kubernetes is a projects entry with a waf: section
+      (server_names) and a kubernetes: section (namespace, service, port).
+      See roles/bunkerweb/README.md ("Kubernetes").
     quiet: true
 
 - name: Validate each Kubernetes site

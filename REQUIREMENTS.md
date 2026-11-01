@@ -7,12 +7,12 @@ How much CPU, memory and disk a server needs: the base, what each project adds o
 | | Minimum | Recommended |
 |---|---|---|
 | **CPU** | 2 cores | 4 cores |
-| **RAM** | 2 GB (1 GB with `clamav_enabled: false`) | 4 GB, plus what your projects need |
-| **Disk** | 10 GB | 20 GB, plus your projects' images and data |
+| **RAM** | 3 GB; 2 GB with no website, 1 GB also with `clamav_enabled: false` | 4 GB, plus what your other projects need |
+| **Disk** | 15 GB; 10 GB with no website | 20 GB, plus your projects' images and data |
 
-These cover the defaults: rootless Podman, the security tools that are on out of the box (AIDE, rkhunter, chkrootkit, Lynis, Logwatch, ClamAV, fail2ban, Samhain, auditd, syslog-ng, Postfix) and a handful of small projects. Add [what each project costs](#what-each-project-costs) and the [optional features](#options-that-significantly-increase-requirements) you turn on.
+These cover the defaults: rootless Podman, the security tools that are on out of the box (AIDE, rkhunter, chkrootkit, Lynis, Logwatch, ClamAV, fail2ban, Samhain, auditd, syslog-ng, Postfix), and the WordPress sample the profiles start with, with its WAF (~0.6–0.7 GB of memory, ~4–6 GB of images, estimates from the WAF's figures below). Add [what each project costs](#what-each-project-costs) and the [optional features](#options-that-significantly-increase-requirements) you turn on.
 
-**Operating system:** one of the [supported releases](README.md#target-server-distributions)
+**Operating system:** one of the [supported releases](README.md#requirements)
 (Debian 13, Ubuntu Server 26.04 LTS, Rocky Linux 10 / AlmaLinux 10, openSUSE Leap 16.0).
 The playbook stops on any other release unless `unsupported_distro_enabled` is set.
 
@@ -53,7 +53,7 @@ Every project runs as its own account with its own user manager, on the engine `
 |---|---|---|
 | **Engine, per project** | **~20–35 MB**: the account's user manager (~5 MB), pasta networking (~12–15 MB), and ~1–3 MB per container (conmon, port and DNS helpers) | **~110–145 MB** while several projects run (their daemons share program code); about **200–230 MB** for the first one, which shares nothing: dockerd, containerd, RootlessKit and pasta, plus a containerd shim of ~4–15 MB per container |
 | **Pull and builder accounts** | ~5 MB each, idle; the engine only while they pull or build | ~4 MB each, idle; their own daemon (~200 MB) only while they pull or build |
-| **The WAF** (`bunkerweb_enabled`) | its containers (below) | its containers plus one more daemon |
+| **The WAF** (a project with a `waf:` section) | its containers (below) | its containers plus one more daemon |
 | **Ten projects, engine only** | ~0.2–0.35 GB | ~1.1–1.5 GB |
 
 The containers themselves cost what they cost on any engine: a database is a database. Their output goes to the systemd journal, which journald caps.
@@ -72,7 +72,7 @@ Memory marked *measured* was measured as above; the disk figures are estimates.
 
 | Option | Additional RAM | Additional disk | Notes |
 |---|---|---|---|
-| `bunkerweb_enabled: true` (SQLite) | **~280–310 MB** *measured*: BunkerWeb ~150–220 MB, its scheduler ~90–140 MB | ~1–2 GB of images, stored twice (pull account and WAF account) | On rootless Docker, add one daemon (~140 MB). |
+| The WAF, with SQLite (a project with a `waf:` section) | **~280–310 MB** *measured*: BunkerWeb ~150–220 MB, its scheduler ~90–140 MB | ~1–2 GB of images, stored twice (pull account and WAF account) | On rootless Docker, add one daemon (~140 MB). |
 | `bunkerweb_database: mariadb` | **+~550–680 MB** *measured* | +~0.5 GB of images, the database | MariaDB with its default buffer sizes. |
 | `bunkerweb_ui_enabled: true` | **+~130 MB** *measured*, with one worker process | +~0.3 GB of images | `bunkerweb_ui_workers` (settings.yml, 1); the UI's own default, one worker per CPU, took ~820 MB on a 20-CPU host. |
 | Honeypots ([docs/honeypot/](docs/honeypot/README.md), as projects) | **~90 MB** *measured* for Cowrie (~73 MB, plus its pasta networking) and **~60 MB** for OpenCanary on Podman; on rootless Docker, one daemon each (~140 MB) | Cowrie ~0.3 GB of images plus its session logs (30 days); OpenCanary ~1.2 GB of images; both stored twice (pull account and project account) | A log alerts helper runs once a minute, briefly. |

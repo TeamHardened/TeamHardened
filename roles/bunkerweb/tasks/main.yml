@@ -18,7 +18,7 @@
 # =============================================================================
 
 # NOTE: enablement is gated at the play level (playbook.yml: `when:
-# bunkerweb_enabled`), so with bunkerweb_enabled: false no task in this role runs —
+# bunkerweb_active`: on, with a site), so without one no task in this role runs —
 # even with --tags bunkerweb. Do not add a `meta: end_host` self-skip here:
 # end_host ends the WHOLE play for the host, silently skipping every
 # later role and post_tasks, not just this role. CI rejects it

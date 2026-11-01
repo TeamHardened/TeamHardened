@@ -8,6 +8,9 @@
 *.retry
 .facts_cache/
 
+# Scratchpad
+.scratch/
+
 # Monitoring CA private key, issued certificates and scrape targets, written
 # on the controller by the monitoring_exporter role (monitoring_pki_dir)
 monitoring-pki/

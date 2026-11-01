@@ -38,11 +38,9 @@ ANSWERS = [
     (r"Enter mode \[compose\]", ""),
     (r"fail2ban_ignoreip \[", "skip"),
     (r"or Enter to skip", "blog.molecule.test"),
-    (r"Repository URL", "file:///srv/wordpress"),
+    # Enter: the WordPress sample, then the name the host name suggests.
+    (r"Repository URL", ""),
     (r"Project name \[", ""),
-    (r"Upstream port \[", ""),
-    (r"Secrets \[", ""),
-    (r"Allow outbound HTTPS", ""),
     (r"SMTP login \[", ""),
     (r"SMTP password", "molecule-smtp-password"),
     (r"Vault password \(again\)", "molecule-vault-password"),

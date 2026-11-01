@@ -70,7 +70,7 @@
   vars:
     _waf_projects: >-
       {{ (projects_running | selectattr('waf', 'defined') | rejectattr('waf', 'equalto', {})
-          | map(attribute='name') | list) if bunkerweb_enabled | default(false) | bool else [] }}
+          | map(attribute='name') | list) if bunkerweb_active | bool else [] }}
 
 - name: Disable lingering for removed accounts
   ansible.builtin.command:
@@ -122,9 +122,10 @@
   when: _projects_stale_accounts | length > 0 or _projects_stale_units | length > 0
 
 # The WAF's rendered settings and secrets (bunkerweb role) once the WAF is
-# switched off. Its account, volumes and unit go with the steps above.
-- name: Remove the WAF project directory when the WAF is disabled
+# switched off, or has no site left to serve. Its account, volumes and unit
+# go with the steps above.
+- name: Remove the WAF project directory when the WAF no longer runs
   ansible.builtin.file:
     path: /etc/projects/bunkerweb
     state: absent
-  when: not (bunkerweb_enabled | default(false) | bool)
+  when: not (bunkerweb_active | bool)

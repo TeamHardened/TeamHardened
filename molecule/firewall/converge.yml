@@ -8,7 +8,7 @@
 # egress rules). One extra test port (8443) is opened here and taken out of
 # the configuration again by side_effect.yml to exercise rule pruning.
 #
-# Individual scenario variations (e.g. bunkerweb_enabled: true) can be tested
+# Individual scenario variations (e.g. a project with a waf: section) can be tested
 # by adding separate molecule scenarios when that feature coverage is needed.
 # =============================================================================
 
@@ -40,7 +40,6 @@
     # All optional features are disabled to test the minimum baseline.
     tailscale_enabled: false
     cloudflared_enabled: false
-    bunkerweb_enabled: false
     webhook_enabled: false
     ids_enabled: false
     k8s_storage_enabled: false

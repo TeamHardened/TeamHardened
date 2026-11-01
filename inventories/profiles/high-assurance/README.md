@@ -48,7 +48,7 @@ cp -r inventories/profiles/high-assurance inventories/production
 ansible-playbook playbook.yml -i inventories/production -u root -k
 ```
 
-The first run asks for your server, checks its SSH host key with you, asks for its WireGuard address (10.100.0.1 by default), writes `hosts.yml`, and asks the questions every first run asks; paste the hardware key's public key (`sk-ssh-ed25519@openssh.com …`) as the admin's. It ends with your next steps: each admin logs in once to set up TOTP.
+The first run asks for your server, checks its SSH host key with you, asks for its WireGuard address (10.100.0.1 by default), writes `hosts.yml`, and asks the questions every first run asks, with the host name of its [WordPress site](../../../samples/wordpress/README.md); paste the hardware key's public key (`sk-ssh-ed25519@openssh.com …`) as the admin's. It ends with your next steps: each admin logs in once to set up TOTP.
 
 ## After the first run
 

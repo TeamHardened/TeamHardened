@@ -1,0 +1,133 @@
+---
+# WordPress behind this playbook's WAF — a hardened sample project
+#
+# The playbook deploys this directory itself, the first project of the
+# example profiles and the first run's offer, as the projects entry:
+#
+#   projects:
+#     - name: wordpress
+#       repo: samples/wordpress         # these files, from the playbook
+#       secrets: [db_password, admin_password]   # generated on the host
+#       egress_ports:                   # WordPress updates, plugins, themes
+#         - { port: 443, proto: tcp, dest: any, comment: "HTTPS" }
+#       waf:
+#         server_names: [blog.example.com]
+#         upstream_port: 20001          # as published below
+#
+# The host makes it safe to run (its own unprivileged account, the WAF in
+# front, no route around it); this file makes the application itself
+# harder to abuse once someone reaches it. Each measure says what it stops.
+# The same file runs on any Docker or Podman host (README.md, "Running it
+# elsewhere").
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # MariaDB — WordPress's database. No published port: only WordPress, on
+  # the project's own network, reaches it.
+  # ---------------------------------------------------------------------------
+  db:
+    image: mariadb:11.8          # the LTS series, supported until 2028
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD_FILE: /run/secrets/db_password
+      # Nothing needs the root password: a random one, never stored.
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+      # The local "healthcheck" account the health check below uses.
+      MARIADB_MYSQL_LOCALHOST_USER: "1"
+    secrets: [db_password]
+    volumes:
+      - db_data:/var/lib/mysql
+    # A container starts with a dozen Linux capabilities it mostly never
+    # uses; each is something an attacker inside it could use too. MariaDB's
+    # entrypoint needs only to hand the data directory to the mysql user
+    # (CHOWN, DAC_OVERRIDE, FOWNER) and drop to it (SETUID, SETGID).
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    # The image itself read-only: a compromised database cannot replace a
+    # program or library in it. It writes only its data (the volume), its
+    # socket and temporary files (memory, emptied on restart).
+    read_only: true
+    tmpfs: [/run/mysqld, /tmp]
+    # Caps on memory and processes: a runaway query or a fork bomb stops
+    # here, not at the host's other projects.
+    mem_limit: 512m
+    pids_limit: 200
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ---------------------------------------------------------------------------
+  # WordPress (Apache and PHP)
+  # ---------------------------------------------------------------------------
+  wordpress:
+    image: wordpress:7-apache    # every 7.x release, as the host's updates pull it
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD_FILE: /run/secrets/db_password
+      # Added to wp-config.php:
+      # - DISALLOW_FILE_EDIT removes the theme and plugin editors, so a
+      #   stolen admin login cannot be turned into PHP code on the server
+      #   from the dashboard.
+      # - FORCE_SSL_ADMIN keeps logins and the dashboard on HTTPS.
+      WORDPRESS_CONFIG_EXTRA: |
+        define('DISALLOW_FILE_EDIT', true);
+        define('FORCE_SSL_ADMIN', true);
+    # db_password for the database; admin_password for the first account,
+    # which install.php sets when the playbook completes the installer.
+    secrets: [db_password, admin_password]
+    ports:
+      # Loopback only: the WAF is the way in (the projects entry's
+      # waf.upstream_port). Never "20001:80", which would publish it to
+      # every interface.
+      - "127.0.0.1:20001:80"
+    volumes:
+      - wp_data:/var/www/html
+      # Read-only from this directory, so WordPress itself cannot change
+      # them: PHP, Apache and WordPress settings that close common holes
+      # (each file says which).
+      - ./php/hardening.ini:/usr/local/etc/php/conf.d/zz-hardening.ini:ro
+      - ./apache/hardening.conf:/etc/apache2/conf-enabled/zz-hardening.conf:ro
+      - ./mu-plugins/hardening.php:/var/www/html/wp-content/mu-plugins/hardening.php:ro
+      # Outside the web root: the playbook runs it, no visitor can.
+      - ./install.php:/usr/local/share/wordpress-sample/install.php:ro
+    # Apache starts as root to bind port 80, then runs PHP as www-data
+    # (SETUID, SETGID, NET_BIND_SERVICE); the entrypoint copies WordPress
+    # into the volume on first start and hands it to www-data (CHOWN,
+    # DAC_OVERRIDE, FOWNER). Nothing else.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, NET_BIND_SERVICE]
+    mem_limit: 512m
+    pids_limit: 200
+    # Apache answering at all: a release that cannot start is rolled back
+    # by the host's update timer instead of left serving errors.
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 80) ? 0 : 1);"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+# On this playbook's hosts the projects entry's secrets: generates both,
+# and the host's files replace the ones named here. Elsewhere, put a random
+# password in each file (and never commit them: .gitignore).
+secrets:
+  db_password:
+    file: ./db_password.txt
+  admin_password:
+    file: ./admin_password.txt
+
+volumes:
+  db_data:
+  wp_data:

@@ -1077,12 +1077,12 @@
         # §doc playbook.website-prompts — A first website, from the prompts
         # A first website: while this Compose host has no projects (and the
         # question was not declined), ask for one site served through the
-        # BunkerWeb WAF. The answers become one projects entry and
-        # bunkerweb_enabled: true, saved to prompted.yml like the others; the
-        # entry's secrets are generated on the host (projects role), the
+        # BunkerWeb WAF. Its source is the hardened WordPress sample
+        # (samples/wordpress/) unless a Git repository is given. The answers
+        # become one projects entry, saved to prompted.yml like the others;
+        # the entry's secrets are generated on the host (projects role), the
         # WAF's database password too, and Let's Encrypt's contact is the
         # first superuser's email, so nothing else needs setting.
-        # docs/wordpress/ is a ready Compose project for it.
         - name: Decide whether to offer a first website
           ansible.builtin.set_fact:
             _website_offer: >-
@@ -1095,8 +1095,8 @@
 
               This host runs no projects yet. It can serve a website now, through
               the BunkerWeb web application firewall (WAF), with a free Let's
-              Encrypt certificate: a WordPress site from docs/wordpress/, or any
-              Compose project in a Git repository of yours.
+              Encrypt certificate: the hardened WordPress sample (samples/wordpress/),
+              or any Compose project in a Git repository of yours.
 
               Before you answer, point the site's DNS name (an A record) at this
               server's public address: Let's Encrypt checks it.
@@ -1127,14 +1127,23 @@
           ansible.builtin.pause:
             prompt: |2
 
-              The Git repository with the site's Compose file (docker-compose.yml at
-              its top), as an https:// URL this host can clone. For WordPress: copy
-              docs/wordpress/ into a new repository of yours (docs/wordpress/README.md).
+              The site's Compose project: Enter for the hardened WordPress sample,
+              which the playbook installs for you (samples/wordpress/README.md), or
+              the https:// URL of a Git repository of yours with a Compose file
+              (docker-compose.yml at its top) that this host can clone.
 
-              Repository URL
+              Repository URL [the WordPress sample]
           register: _website_repo_input
           when: _website_offer | bool and _website_host | length > 0
 
+        - name: Set the first website's source
+          ansible.builtin.set_fact:
+            _website_repo: "{{ _website_repo_input.user_input | default('') | trim }}"
+          when: _website_offer | bool and _website_host | length > 0
+
+        # The sample fixes its own port and secrets, and needs HTTPS out for
+        # WordPress's updates: only its name is asked. A repository of yours
+        # is asked all four.
         - name: Prompt for the first website's project name, port and secrets
           ansible.builtin.pause:
             prompt: |2
@@ -1143,28 +1152,7 @@
 
               {{ item.ask }} [{{ item.default }}]
           register: _website_more_input
-          loop:
-            - text: >-
-                The project's name: its service is project-<name>, its account
-                ct-<name> (a-z, 0-9 and -, starting with a letter).
-              ask: Project name
-              default: "{{ _website_name_default }}"
-            - text: >-
-                The port its Compose file publishes on 127.0.0.1, where only the
-                WAF reaches it (docs/wordpress publishes "127.0.0.1:20001:80").
-              ask: Upstream port
-              default: "20001"
-            - text: >-
-                Secrets its Compose file expects, generated at random on the host
-                (names separated by spaces; docs/wordpress needs db_password).
-                "none" for none.
-              ask: Secrets
-              default: db_password
-            - text: >-
-                May it connect out to HTTPS sites (WordPress updates, plugins
-                and themes)? Without it, only the WAF and DNS reach it.
-              ask: Allow outbound HTTPS (yes/no)
-              default: "yes"
+          loop: "{{ _website_questions[:1] if _website_repo | default('') | length == 0 else _website_questions }}"
           loop_control:
             label: "{{ item.ask }}"
           vars:
@@ -1172,6 +1160,27 @@
               {{ (_website_host | regex_replace('^www\.', '')).split('.') | first
                  | regex_replace('[^a-z0-9-]', '-') | regex_replace('^[^a-z]+', '') | truncate(23, true, '')
                  | default('site', true) }}
+            _website_questions:
+              - text: >-
+                  The project's name: its service is project-<name>, its account
+                  ct-<name> (a-z, 0-9 and -, starting with a letter).
+                ask: Project name
+                default: "{{ _website_name_default }}"
+              - text: >-
+                  The port its Compose file publishes on 127.0.0.1, where only the
+                  WAF reaches it (the WordPress sample publishes "127.0.0.1:20001:80").
+                ask: Upstream port
+                default: "20001"
+              - text: >-
+                  Secrets its Compose file expects, generated at random on the host
+                  (names separated by spaces). "none" for none.
+                ask: Secrets
+                default: db_password
+              - text: >-
+                  May it connect out to HTTPS sites (updates, plugins, APIs)?
+                  Without it, only the WAF and DNS reach it.
+                ask: Allow outbound HTTPS (yes/no)
+                default: "yes"
           when: _website_offer | bool and _website_host | length > 0
 
         - name: Build the first website's projects entry
@@ -1180,19 +1189,23 @@
               {%- set a = _website_more_input.results | map(attribute='user_input') | map('trim') | list -%}
               {%- set d = _website_more_input.results | map(attribute='item.default') | list -%}
               {%- set v = [] -%}
-              {%- for i in range(4) -%}{%- set _ = v.append(a[i] if a[i] | length > 0 else d[i]) -%}{%- endfor -%}
-              {%- set secrets = [] if v[2] | lower == 'none' else v[2].split() -%}
-              {{ {'name': v[0], 'repo': _website_repo_input.user_input | trim, 'branch': 'main',
-                  'secrets': secrets,
-                  'egress_ports': ([{'port': 443, 'proto': 'tcp', 'dest': 'any', 'comment': 'HTTPS: updates, plugins, themes'}]
-                                   if v[3] | lower in ['y', 'yes'] else []),
+              {%- for i in range(a | length) -%}{%- set _ = v.append(a[i] if a[i] | length > 0 else d[i]) -%}{%- endfor -%}
+              {%- set https = [{'port': 443, 'proto': 'tcp', 'dest': 'any', 'comment': 'HTTPS: updates, plugins, themes'}] -%}
+              {%- if _website_repo | length == 0 -%}
+              {{ {'name': v[0], 'repo': 'samples/wordpress', 'secrets': ['db_password', 'admin_password'],
+                  'egress_ports': https, 'waf': {'server_names': [_website_host], 'upstream_port': 20001}} }}
+              {%- else -%}
+              {{ {'name': v[0], 'repo': _website_repo, 'branch': 'main',
+                  'secrets': [] if v[2] | lower == 'none' else v[2].split(),
+                  'egress_ports': https if v[3] | lower in ['y', 'yes'] else [],
                   'waf': {'server_names': [_website_host], 'upstream_port': v[1] | int}} }}
+              {%- endif -%}
           when: _website_offer | bool and _website_host | length > 0
 
         - name: Validate the first website's answers
           ansible.builtin.assert:
             that:
-              - _website_project.repo is match('^(https://|ssh://|git@|file:///)\S+$')
+              - _website_project.repo is match('^(https://|ssh://|git@|file:///)\S+$') or _website_project.repo == 'samples/wordpress'
               - _website_project.name is match('^[a-z][a-z0-9-]{0,22}$')
               - _website_project.waf.upstream_port | int > 1023 and _website_project.waf.upstream_port | int < 65536
               - _website_project.secrets | reject('match', '^[a-z][a-z0-9_]{0,62}$') | list | length == 0
@@ -1208,9 +1221,83 @@
         - name: Use the first website's answers
           ansible.builtin.set_fact:
             projects: "{{ [_website_project] }}"
-            bunkerweb_enabled: true
             _website_prompted: true
           when: _website_offer | bool and _website_host | length > 0
+
+        # §doc playbook.website-placeholder — A profile's website: its host name
+        # The example profiles (inventories/profiles/) start with the WordPress
+        # sample, under the placeholder host name www.example.com. Its real
+        # name is asked once and written into the deployment's settings.yml in
+        # place of the placeholder: settings.yml outranks prompted.yml, so an
+        # answer saved there could not replace it, and the entry stays in one
+        # place, readable and editable.
+        - name: Find a website still named www.example.com
+          ansible.builtin.set_fact:
+            _website_placeholder: >-
+              {%- set ns = namespace(found=false) -%}
+              {%- for p in projects if p.waf is defined -%}
+                {%- if 'www.example.com' in (p.waf.server_names | default([])) -%}{%- set ns.found = true -%}{%- endif -%}
+              {%- endfor -%}
+              {{ ns.found }}
+
+        - name: Prompt for the website's host name
+          ansible.builtin.pause:
+            prompt: |2
+
+              The website in settings.yml (projects) is still named www.example.com,
+              the profile's placeholder. Point the site's DNS name (an A record) at
+              this server's public address first: Let's Encrypt checks it.
+
+              The answer replaces www.example.com in group_vars/all/settings.yml .
+
+              The site's host name (e.g. blog.your-domain.org)
+          register: _website_placeholder_input
+          when: _website_placeholder | bool
+
+        - name: Validate the website's host name
+          ansible.builtin.assert:
+            that:
+              - _website_real_host is match('^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$')
+              - _website_real_host != 'www.example.com'
+            fail_msg: >-
+              '{{ _website_real_host }}' is not a host name of yours (e.g.
+              blog.your-domain.org). Run the playbook again to answer again, or
+              set server_names in settings.yml yourself.
+            quiet: true
+          vars:
+            _website_real_host: "{{ _website_placeholder_input.user_input | default('') | trim | lower }}"
+          when: _website_placeholder | bool
+
+        - name: Write the website's host name into settings.yml
+          ansible.builtin.replace:
+            path: "{{ inventory_dir }}/group_vars/all/settings.yml"
+            # The placeholder's own "← the first run asks" note goes with it.
+            regexp: '^(\s*server_names:.*)\bwww\.example\.com\b(.*?)(\s*# ← the first run asks for yours)?$'
+            replace: '\g<1>{{ _website_placeholder_input.user_input | trim | lower }}\g<2>'
+          register: _website_placeholder_written
+          delegate_to: localhost
+          run_once: true
+          become: false
+          when: _website_placeholder | bool
+
+        - name: Require the placeholder to be in settings.yml
+          ansible.builtin.assert:
+            that: _website_placeholder_written is changed
+            fail_msg: >-
+              www.example.com is a projects entry's server_names, but not on a
+              server_names line of {{ inventory_dir }}/group_vars/all/settings.yml ,
+              so it cannot be replaced there. Set the site's host name where
+              that entry is.
+            quiet: true
+          when: _website_placeholder | bool
+
+        - name: Use the website's host name in this run
+          ansible.builtin.set_fact:
+            projects: >-
+              {{ projects | to_json
+                 | replace('"www.example.com"', '"' ~ (_website_placeholder_input.user_input | trim | lower) ~ '"')
+                 | from_json }}
+          when: _website_placeholder | bool
 
         # The answers saved by earlier runs, carried forward when this run
         # asks nothing new about them (prompted.yml.j2).
@@ -1641,7 +1728,8 @@
     #    Must run after docker (stack requires dockerd), firewall (UFW must be
     #    active), tailscale (for conditional tailscale0 interface rule), and
     #    mail_relay (for Let's Encrypt expiry notifications).
-    #    Skipped when bunkerweb_enabled: false (default).
+    #    Runs when the host has a site to serve: a project with a waf:
+    #    section (bunkerweb_active).
     # -------------------------------------------------------------------------
     - role: bunkerweb
       tags: [bunkerweb, waf]
@@ -1651,7 +1739,7 @@
       # Kubernetes nodes it installs the WAF into the cluster (from the
       # first kube_control_plane host).
       when: >-
-        bunkerweb_enabled | bool
+        bunkerweb_active | bool
         and container_mode == 'kubernetes'
 
     # -------------------------------------------------------------------------

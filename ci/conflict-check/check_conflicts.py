@@ -75,6 +75,12 @@ SEVERITY_COLOUR = {
 # WARNING and INFO are informational — they appear in output but do not fail CI.
 # =============================================================================
 
+def _waf_sites(v):
+    """Whether any projects entry has a waf: section: the WAF runs exactly then."""
+    projects = v.get("projects")
+    return isinstance(projects, list) and any(isinstance(p, dict) and p.get("waf") for p in projects)
+
+
 RULES = [
     # -------------------------------------------------------------------------
     # WAF001 — cloudflared without BunkerWeb
@@ -89,32 +95,12 @@ RULES = [
     {
         "id": "WAF001",
         "severity": "ERROR",
-        "check": lambda v: v.get("cloudflared_enabled") and not v.get("bunkerweb_enabled"),
-        "message": "cloudflared_enabled: true but bunkerweb_enabled: false",
+        "check": lambda v: v.get("cloudflared_enabled") and not _waf_sites(v),
+        "message": "cloudflared_enabled: true but no projects entry has a waf: section",
         "remediation": (
             "Traffic tunnelled through Cloudflare arrives at containers with no WAF "
-            "inspection. Either enable bunkerweb_enabled: true in settings.yml, or "
+            "inspection. Give the projects cloudflared publishes a waf: section, or "
             "add your own application-layer security before enabling cloudflared."
-        ),
-    },
-    # -------------------------------------------------------------------------
-    # WAF002 — BunkerWeb enabled but no site to protect
-    #
-    # Sites come from the waf: section of projects entries. BunkerWeb is an
-    # NGINX-based reverse proxy. Without hostnames to proxy,
-    # it cannot generate Let's Encrypt certificates, configure virtual hosts,
-    # or apply WAF rules. The stack will start but handle no traffic.
-    # -------------------------------------------------------------------------
-    {
-        "id": "WAF002",
-        "severity": "ERROR",
-        "check": lambda v: v.get("bunkerweb_enabled") and not any(
-            isinstance(p, dict) and p.get("waf") for p in (v.get("projects") or [])
-            if isinstance(v.get("projects"), list)),
-        "message": "bunkerweb_enabled: true but no projects entry has a waf: section",
-        "remediation": (
-            "BunkerWeb is enabled but has no hostnames to proxy. Give at least one "
-            "projects entry a waf: section with its server_names (settings.yml)."
         ),
     },
     # -------------------------------------------------------------------------
@@ -287,7 +273,7 @@ RULES = [
         "severity": "WARNING",
         "check": lambda v: (
             v.get("cloudflared_enabled")
-            and v.get("bunkerweb_enabled")
+            and _waf_sites(v)
             and str((v.get("bunkerweb_settings") or {}).get("AUTO_LETS_ENCRYPT", "yes")).lower()
             in ("yes", "true")
         ),

@@ -39,7 +39,7 @@ cp -r inventories/profiles/small-business inventories/production
 ansible-playbook playbook.yml -i inventories/production -u root -k
 ```
 
-The first run asks for your server, checks its SSH host key with you, writes `hosts.yml`, and asks the questions every first run asks (your admin account, the alert email and its relay, an optional first website). It ends with your next steps: each admin logs in once to set up TOTP.
+The first run asks for your server, checks its SSH host key with you, writes `hosts.yml`, and asks the questions every first run asks (your admin account, the alert email and its relay, the host name of its [WordPress site](../../../samples/wordpress/README.md)). It ends with your next steps: each admin logs in once to set up TOTP.
 
 ## After the first run
 

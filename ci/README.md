@@ -125,9 +125,9 @@ Run from the project root. With `--deployment`, it also checks that the deployme
 **What the output looks like:**
 
 ```
-[ERROR] WAF001: cloudflared_enabled: true but bunkerweb_enabled: false
+[ERROR] WAF001: cloudflared_enabled: true but no projects entry has a waf: section
   Traffic tunnelled through Cloudflare arrives at containers with no WAF
-  inspection. Either enable bunkerweb_enabled: true in settings.yml, or
+  inspection. Give the projects cloudflared publishes a waf: section, or
   add your own application-layer security before enabling cloudflared.
 
 [WARNING] SSH001: ssh_port is 22 (the default port)

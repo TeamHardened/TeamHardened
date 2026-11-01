@@ -96,7 +96,7 @@ c "sudo -u ct-$P podman secret create NAME FILE" "a secret, kept out of the repo
 {% endif %}
 printf '  %sCONTAINER: a name from ps above, <project>-<service>-1. Logs are in the\n' "$D"
 printf '  system journal: use project-logs, not %s logs.%s\n' "$ENGINE" "$N"
-{% if bunkerweb_enabled | default(false) | bool and container_mode | default('none') == 'compose' %}
+{% if bunkerweb_active | default(false) | bool and container_mode | default('none') == 'compose' %}
 
 # Your projects behind the WAF, with their host names (projects.json, which
 # everyone may read).
