@@ -70,6 +70,16 @@
   hosts: all
   become: true
   tasks:
+    # Test-only: the site's name resolves to this host, so HTTPS requests
+    # carry it (SNI) and the WAF answers with the site's certificate (a
+    # self-signed one here: tests/overrides.yml).
+    - name: Resolve the site's name to this host (test only)
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        line: "{{ ansible_facts.default_ipv4.address }} blog.molecule.test"
+        # Docker bind-mounts /etc/hosts into the container: it can only be
+        # written in place, not replaced.
+        unsafe_writes: true
     # The vault's SMTP login reached the mail relay: the file the prompts
     # wrote is one the real roles can use.
     - name: Read the mail relay's SMTP login
@@ -143,9 +153,8 @@
     # address is https://<host> (the WAF ends TLS): every link uses it.
     - name: Wait until the WAF serves the installed site
       ansible.builtin.uri:
-        url: "http://{{ ansible_facts.default_ipv4.address }}/"
-        headers:
-          Host: blog.molecule.test
+        url: "https://blog.molecule.test/"
+        validate_certs: false
         return_content: true
         follow_redirects: none
         status_code: [200, 301, 302, 403, 404, 500, 502, 503]
@@ -157,11 +166,26 @@
       retries: 60
       delay: 5
 
+    # The sample's bunkerweb.REDIRECT_HTTP_TO_HTTPS label: plain HTTP on
+    # port 80 is sent to HTTPS, path and all.
+    - name: Request the site over plain HTTP
+      ansible.builtin.uri:
+        url: "http://blog.molecule.test/wp-login.php"
+        follow_redirects: none
+        status_code: [200, 301, 302, 307, 308]
+      register: _plain
+
+    - name: Check plain HTTP is redirected to HTTPS
+      ansible.builtin.assert:
+        that:
+          - _plain.status in [301, 302, 307, 308]
+          - _plain.location | default('') == 'https://blog.molecule.test/wp-login.php'
+        fail_msg: "{{ _plain.status }} {{ _plain.location | default('') }}"
+
     - name: Read the installer's page
       ansible.builtin.uri:
-        url: "http://{{ ansible_facts.default_ipv4.address }}/wp-admin/install.php"
-        headers:
-          Host: blog.molecule.test
+        url: "https://blog.molecule.test/wp-admin/install.php"
+        validate_certs: false
         return_content: true
       register: _installer
 
@@ -207,9 +231,8 @@
     # The sample's own hardening (samples/wordpress/), through the WAF.
     - name: Request XML-RPC, the user list, and a PHP file in uploads
       ansible.builtin.uri:
-        url: "http://{{ ansible_facts.default_ipv4.address }}{{ item }}"
-        headers:
-          Host: blog.molecule.test
+        url: "https://blog.molecule.test{{ item }}"
+        validate_certs: false
         status_code: [200, 301, 302, 401, 403, 404]
         follow_redirects: none
       loop: [/xmlrpc.php, "/?rest_route=/wp/v2/users", "/?author=1"]
@@ -226,9 +249,8 @@
 
     - name: Request the uploaded PHP file
       ansible.builtin.uri:
-        url: "http://{{ ansible_facts.default_ipv4.address }}/wp-content/uploads/probe.php"
-        headers:
-          Host: blog.molecule.test
+        url: "https://blog.molecule.test/wp-content/uploads/probe.php"
+        validate_certs: false
         status_code: [200, 403, 404]
         return_content: true
       register: _probe
@@ -265,9 +287,8 @@
 
     - name: Check the WAF still refuses an attack on the site
       ansible.builtin.uri:
-        url: "http://{{ ansible_facts.default_ipv4.address }}/?s=<script>alert(1)</script>"
-        headers:
-          Host: blog.molecule.test
+        url: "https://blog.molecule.test/?s=<script>alert(1)</script>"
+        validate_certs: false
         status_code: 403
 
     - name: Check nothing but the WAF reaches WordPress's upstream

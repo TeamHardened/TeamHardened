@@ -46,6 +46,7 @@ So the playbook completes the installer as soon as the site runs, before the fir
 | [docker-compose.yml](docker-compose.yml) | the database's image read-only | a compromised database replacing its own programs |
 | [docker-compose.yml](docker-compose.yml) | memory and process limits | a runaway request or a fork bomb starving the host's other projects |
 | [docker-compose.yml](docker-compose.yml) | no theme or plugin editor (`DISALLOW_FILE_EDIT`), admin only over HTTPS | a stolen admin login being turned into PHP code from the dashboard |
+| [docker-compose.yml](docker-compose.yml) | plain HTTP redirected to HTTPS, by the WAF (a label) | logins and session cookies read or changed on the network |
 | [apache/hardening.conf](apache/hardening.conf) | no PHP runs from `wp-content/uploads` | an uploaded `photo.php` being run: the most common way into a WordPress site |
 | [apache/hardening.conf](apache/hardening.conf) | XML-RPC refused | hundreds of password guesses per request, and pingback attacks on others |
 | [apache/hardening.conf](apache/hardening.conf), [php/hardening.ini](php/hardening.ini) | no version numbers, no errors in pages | scanners learning which known vulnerabilities to try |

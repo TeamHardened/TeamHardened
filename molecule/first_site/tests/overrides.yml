@@ -1,9 +1,13 @@
 ---
 # Test-only (molecule/first_site/molecule.yml): what a container cannot do.
-# The defaults (waf.yml in roles/common) without Let's Encrypt, the JavaScript
-# challenge, rate limits or bad-behaviour bans.
+# The defaults (waf.yml in roles/common) with a self-signed certificate in
+# place of Let's Encrypt, and without the JavaScript challenge, rate limits
+# or bad-behaviour bans.
 bunkerweb_settings:
   AUTO_LETS_ENCRYPT: "no"
+  # A certificate without Let's Encrypt, so the site is served over HTTPS
+  # (the WordPress sample redirects plain HTTP there).
+  GENERATE_SELF_SIGNED_SSL: "yes"
   USE_MODSECURITY: "yes"
   USE_MODSECURITY_CRS: "yes"
   CUSTOM_CONF_MODSEC_CRS_PARANOIA: 'SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=1"'

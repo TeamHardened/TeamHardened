@@ -705,6 +705,9 @@ WAF_SETTINGS = [
                          r"|same-origin|strict-origin|strict-origin-when-cross-origin|unsafe-url", None),
     (r"X_FRAME_OPTIONS", r"DENY|SAMEORIGIN", None),
     (r"STRICT_TRANSPORT_SECURITY", r"max-age=[0-9]{1,9}(; includeSubDomains(; preload)?)?", None),
+    # Every plain-HTTP request sent to HTTPS, certificate or not. Only "yes":
+    # a label can make its site stricter here, never weaker.
+    (r"REDIRECT_HTTP_TO_HTTPS", r"yes", None),
     (r"USE_CORS|CORS_ALLOW_CREDENTIALS", YESNO, None),
     (r"CORS_ALLOW_ORIGIN", r"\*|self|\^?https?://([A-Za-z0-9*:()|?-]|\\\.)+\$?", None),
     (r"CORS_ALLOW_METHODS", r"\*|[A-Z]{3,7}(, ?[A-Z]{3,7}){0,9}", None),
