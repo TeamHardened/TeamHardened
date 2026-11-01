@@ -65,12 +65,12 @@ projects:
 # firewall_ssh_public_enabled: false
 
 # 3. Logs copied, over mutual TLS, to a collector of your own on another
-#    machine (docs/syslog-collector): this server can send it logs but has
+#    machine (samples/syslog-collector): this server can send it logs but has
 #    no login there to erase them. The certificates go in secrets.yml:
 # syslog_remote_host: "logs.example.com"
 # syslog_mtls_enabled: true
 
-# 4. A Wazuh manager you run (docs/wazuh-server), for file integrity and
+# 4. A Wazuh manager you run (samples/wazuh-server), for file integrity and
 #    log analysis across hosts; the enrollment password goes in secrets.yml:
 # wazuh_agent_enabled: true
 # wazuh_manager_host: "10.100.0.10"

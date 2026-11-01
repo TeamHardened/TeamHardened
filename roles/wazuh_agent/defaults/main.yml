@@ -13,7 +13,7 @@
 # whose certificate names wazuh_manager_host; without it, anyone on the path
 # could pose as the manager, collect the enrollment password and receive this
 # host's events. The manager needs a certificate made for that address:
-# docs/wazuh-server/README.md, step 6, which also prints it.
+# samples/wazuh-server/README.md, step 6, which also prints it.
 # A certificate is public: it needs no Vault.
 wazuh_manager_ca_cert: ""
 

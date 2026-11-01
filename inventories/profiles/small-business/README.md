@@ -48,5 +48,5 @@ Each step is a commented block in `settings.yml`: add the secret it names to `se
 1. **Tailscale.** Create an auth key in your tailnet's admin console (`vault_tailscale_authkey`) and turn Tailscale on. Install Tailscale on each admin's computer.
 2. **SSH only over Tailscale.** Set `ansible_host` in `hosts.yml` to the server's Tailscale address, check that you can log in through it, then close the public port. The playbook refuses to close it while your own run still comes in over the public address. Keep your provider's web console login at hand: it is the way back in if Tailscale ever fails.
 3. **Backups**, then the monthly restore test: restore a few files into a scratch directory and compare them ([roles/backup/README.md](../../../roles/backup/README.md)). A backup never restored is a hope, not a backup.
-4. **Remote logs**, to a collector you run on another machine ([docs/syslog-collector](../../../docs/syslog-collector/README.md)).
+4. **Remote logs**, to a collector you run on another machine ([samples/syslog-collector](../../../samples/syslog-collector/README.md)).
 5. **Monitoring**: one host in a `[monitoring_server]` group runs Prometheus, Alertmanager and Grafana for all ([roles/monitoring_server/README.md](../../../roles/monitoring_server/README.md)).

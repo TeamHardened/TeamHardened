@@ -8,7 +8,7 @@
 # =============================================================================
 
 # Which machine emails the alerts: "host" (this server, default) or
-# "collector" (the remote collector, docs/syslog-collector/; needs
+# "collector" (the remote collector, samples/syslog-collector/; needs
 # syslog_remote_host). With "collector" this server only records and
 # forwards its alerts, so an intruder with root here cannot stop an alert
 # that already reached the collector from being emailed. Alerts about a

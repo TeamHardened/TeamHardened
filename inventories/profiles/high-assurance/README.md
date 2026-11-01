@@ -56,6 +56,6 @@ Each step is a commented block in `settings.yml`: add the secret it names to `se
 
 1. **Admin workstations in WireGuard**, each with its own key and address ([roles/wireguard/README.md](../../../roles/wireguard/README.md)).
 2. **SSH only over WireGuard.** Set `ansible_host` in `hosts.yml` to the server's `wireguard_ip`, check that you can log in through the tunnel, then close the public port. The playbook refuses while your own run comes in over the public address. Keep your provider's web console login at hand: it is the way back in if WireGuard fails.
-3. **Remote logs**, over mutual TLS, to a collector on another machine ([docs/syslog-collector](../../../docs/syslog-collector/README.md)).
-4. **Wazuh**, with a manager you run ([docs/wazuh-server](../../../docs/wazuh-server/README.md)).
+3. **Remote logs**, over mutual TLS, to a collector on another machine ([samples/syslog-collector](../../../samples/syslog-collector/README.md)).
+4. **Wazuh**, with a manager you run ([samples/wazuh-server](../../../samples/wazuh-server/README.md)).
 5. **Append-only backups** (above), then a restore test each month.

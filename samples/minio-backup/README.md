@@ -116,7 +116,7 @@ ansible-playbook playbook.yml --tags backup --ask-vault-pass
 ## Directory structure
 
 ```
-docs/minio-backup/
+samples/minio-backup/
 ├── docker-compose.yml    # MinIO stack
 └── .env.example          # Copy to .env, set root credentials
 ```

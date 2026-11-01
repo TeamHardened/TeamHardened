@@ -5,7 +5,7 @@ A honeypot is a service nobody legitimate uses, so everyone who connects to it i
 - **[Cowrie](cowrie/)**, an SSH honeypot, **on the internet**: it accepts logins with guessed passwords and records what attackers type. Its visitors get banned from the real services (CrowdSec), and a daily digest shows what came in.
 - **[OpenCanary](opencanary/)**, a **tripwire on your VPN or LAN**: a few services an intruder's port scan looks for (FTP, a web login page, MySQL, Redis, RDP). Nothing legitimate ever connects, so every touch raises an alert at once.
 
-Why they are built the way they are: [docs/design/honeypot-plan.md](../design/honeypot-plan.md).
+Why they are built the way they are: [docs/design/honeypot-plan.md](../../docs/design/honeypot-plan.md).
 
 ---
 

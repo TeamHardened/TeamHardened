@@ -6,7 +6,7 @@
 
 The Wazuh agent sends this server's security logs, file changes and software inventory to a Wazuh manager on another machine, which correlates them across all your servers and keeps the evidence where an intruder on this one cannot erase it.
 
-**Assumes:** a Wazuh manager, deployed from [docs/wazuh-server](../../docs/wazuh-server/README.md) on its own server. **Builds on:** [logging](../logging/README.md) and [auditd](../auditd/README.md), whose logs it reads, and the [firewall](../firewall/README.md), which opens its two ports under egress filtering. Off by default (`wazuh_agent_enabled`). Not on openSUSE, which Wazuh publishes no repository for.
+**Assumes:** a Wazuh manager, deployed from [samples/wazuh-server](../../samples/wazuh-server/README.md) on its own server. **Builds on:** [logging](../logging/README.md) and [auditd](../auditd/README.md), whose logs it reads, and the [firewall](../firewall/README.md), which opens its two ports under egress filtering. Off by default (`wazuh_agent_enabled`). Not on openSUSE, which Wazuh publishes no repository for.
 
 ## Concepts
 
@@ -15,7 +15,7 @@ The Wazuh agent sends this server's security logs, file changes and software inv
 <details>
 <summary>What the Wazuh agent sends, and to whom</summary>
 
-On this server the Wazuh agent collects three things: logs (SSH, sudo, packages, kernel, syslog and auditd), file integrity changes (system configuration and binaries, with SSH, sudo and PAM files reported at once), and a weekly inventory of packages, ports and processes. The agent only collects and sends; active response is off, so it takes no orders from the manager. First it enrolls with the manager on port 1515 over TLS: it checks the manager's certificate first and only then sends the enrollment password. Then it sends its events on port 1514, encrypted with the key it received. The manager runs on its own server (docs/wazuh-server), correlates every host, matches CVEs against the inventory, and keeps the evidence off this host. Through a Tailscale or WireGuard address the manager is never on the internet; egress filtering opens ports 1514 and 1515 to it.
+On this server the Wazuh agent collects three things: logs (SSH, sudo, packages, kernel, syslog and auditd), file integrity changes (system configuration and binaries, with SSH, sudo and PAM files reported at once), and a weekly inventory of packages, ports and processes. The agent only collects and sends; active response is off, so it takes no orders from the manager. First it enrolls with the manager on port 1515 over TLS: it checks the manager's certificate first and only then sends the enrollment password. Then it sends its events on port 1514, encrypted with the key it received. The manager runs on its own server (samples/wazuh-server), correlates every host, matches CVEs against the inventory, and keeps the evidence off this host. Through a Tailscale or WireGuard address the manager is never on the internet; egress filtering opens ports 1514 and 1515 to it.
 
 </details>
 
@@ -41,7 +41,7 @@ An agent sends everything to whatever it believes is its manager. Before it rece
 | A changed system file or new access rule | [file integrity monitoring](templates/ossec.conf.j2#L54 "§doc wazuh.fim"), [and on Kubernetes nodes the cluster's credentials](templates/ossec.conf.j2#L77 "§doc wazuh.fim-k8s") |
 | A known vulnerability in an installed package | [the inventory](templates/ossec.conf.j2#L139 "§doc wazuh.inventory"), matched by the manager |
 | Someone posing as the manager | [its certificate pinned](tasks/configure.yml#L13 "§doc wazuh.manager-cert"), and [required](tasks/main.yml#L53 "§doc wazuh.ca-required") |
-| A rogue agent enrolling | [the enrollment password](tasks/configure.yml#L72 "§doc wazuh.password"), which the manager [must require](../../docs/wazuh-server/README.md) |
+| A rogue agent enrolling | [the enrollment password](tasks/configure.yml#L72 "§doc wazuh.password"), which the manager [must require](../../samples/wazuh-server/README.md) |
 | The manager running commands on this server | [active response off](templates/ossec.conf.j2#L125 "§doc wazuh.active-response") |
 | An agent cut off by egress filtering | [its two ports opened to the manager](../firewall/tasks/egress.yml#L371 "§doc firewall.egress-wazuh") |
 | An agent newer than the manager going silent | [the agent pinned to the manager's version](tasks/install.yml#L207 "§doc wazuh.version") |
@@ -54,7 +54,7 @@ An agent sends everything to whatever it believes is its manager. Before it rece
 
 > **The agent enrolls only with a manager whose certificate matches `wazuh_manager_ca_cert`, and only with the password.**
 >
-> At its first start the agent connects to the manager's authd (port 1515) over TLS, checks the certificate against `/var/ossec/etc/manager-ca.pem` and that it names `wazuh_manager_host`, then sends the password from `authd.pass` and receives its ID and key (`client.keys`). Later starts reuse the key. The certificate the manager makes for itself names only its container's host name, so the manager needs one made for its address ([step 6](../../docs/wazuh-server/README.md)). The role stops before changing anything when the certificate is missing or does not name `wazuh_manager_host`; otherwise the agent would only log "Unable to verify server certificate" and retry forever.
+> At its first start the agent connects to the manager's authd (port 1515) over TLS, checks the certificate against `/var/ossec/etc/manager-ca.pem` and that it names `wazuh_manager_host`, then sends the password from `authd.pass` and receives its ID and key (`client.keys`). Later starts reuse the key. The certificate the manager makes for itself names only its container's host name, so the manager needs one made for its address ([step 6](../../samples/wazuh-server/README.md)). The role stops before changing anything when the certificate is missing or does not name `wazuh_manager_host`; otherwise the agent would only log "Unable to verify server certificate" and retry forever.
 >
 > **Configurable:** `wazuh_manager_host`, `wazuh_manager_ca_cert`, `vault_wazuh_agent_enrollment_password`, `wazuh_agent_groups`. **In the code:** [the enrollment settings](templates/ossec.conf.j2#L7 "§doc wazuh.enrollment"), [the certificate](tasks/configure.yml#L13 "§doc wazuh.manager-cert"), [the password](tasks/configure.yml#L72 "§doc wazuh.password").
 
@@ -178,7 +178,7 @@ The agent watches the server itself, so it works the same with Podman, Docker or
 
 ### Enabling
 
-1. Deploy the manager ([docs/wazuh-server](../../docs/wazuh-server/README.md)), including requiring the enrollment password.
+1. Deploy the manager ([samples/wazuh-server](../../samples/wazuh-server/README.md)), including requiring the enrollment password.
 2. Set [`wazuh_agent_enabled: true`](../common/defaults/main/detection.yml#L65 "§doc wazuh.enable-setting"), `wazuh_manager_host` (a Tailscale or WireGuard address keeps the manager off the internet) and `wazuh_manager_ca_cert`.
 3. Add `vault_wazuh_agent_enrollment_password` to `secrets.yml` ([example](../../vault/secrets.yml.example)), the same as on the manager.
 4. Run the playbook with `--tags wazuh_agent`.
@@ -189,7 +189,7 @@ Manager first: upgrade it, then set [`wazuh_agent_version`](defaults/main.yml#L2
 
 ### When the manager's certificate or address changes
 
-The manager keeps `sslmanager.cert` in its `wazuh-manager-etc` volume, valid for ten years. Agents that are already enrolled keep working when it changes (they use their key), but no new agent enrolls until `wazuh_manager_ca_cert` holds the new one. A new manager address needs a new certificate that names it ([step 6](../../docs/wazuh-server/README.md)).
+The manager keeps `sslmanager.cert` in its `wazuh-manager-etc` volume, valid for ten years. Agents that are already enrolled keep working when it changes (they use their key), but no new agent enrolls until `wazuh_manager_ca_cert` holds the new one. A new manager address needs a new certificate that names it ([step 6](../../samples/wazuh-server/README.md)).
 
 ### Removing the agent
 
@@ -221,4 +221,4 @@ docker exec wazuh-manager /var/ossec/bin/manage_agents -r <agent-id>   # on the 
 
 - [Wazuh documentation 🡽](https://documentation.wazuh.com/): rules, file integrity and vulnerability detection.
 - [Agent enrollment 🡽](https://documentation.wazuh.com/current/user-manual/agent/agent-enrollment/index.html): the options behind the certificate and password checks.
-- [docs/wazuh-server](../../docs/wazuh-server/README.md): the manager this role enrolls with.
+- [samples/wazuh-server](../../samples/wazuh-server/README.md): the manager this role enrolls with.

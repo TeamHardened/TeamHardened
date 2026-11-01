@@ -84,7 +84,7 @@
 
     - name: Copy the guide's honeypot projects, as shipped
       ansible.builtin.copy:
-        src: "../../docs/honeypot/{{ item }}/"
+        src: "../../samples/honeypot/{{ item }}/"
         dest: "/srv/{{ item }}/"
         mode: "0644"
         directory_mode: "0755"

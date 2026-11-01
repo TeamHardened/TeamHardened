@@ -22,7 +22,7 @@
     fail_msg: >-
       alert_email_source is {{ alert_email_source | default('host') | to_json }}.
       Use "host" (this server emails its alerts) or "collector" (the remote
-      collector does, docs/syslog-collector/README.md); "collector" also
+      collector does, samples/syslog-collector/README.md); "collector" also
       needs syslog_remote_host, or the alerts would reach no one.
     quiet: true
 

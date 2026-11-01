@@ -118,7 +118,7 @@ curl -X POST -H 'Content-type: application/json' \
 ## Directory structure
 
 ```
-docs/mattermost/
+samples/mattermost/
 ├── docker-compose.yml    # Mattermost Team Edition + PostgreSQL
 └── .env.example          # Copy to .env, set passwords and site URL
 ```

@@ -2,7 +2,7 @@
 # =============================================================================
 # molecule/wazuh_agent/molecule.yml — the wazuh_agent role against a real manager
 #
-# A Wazuh manager container (docs/wazuh-server's image, configured as its
+# A Wazuh manager container (samples/wazuh-server's image, configured as its
 # README says) and two agents, Debian 13 and Rocky Linux 10, converging the
 # firewall role with egress filtering and the wazuh_agent role. The verify
 # playbook checks that both agents enroll and report through default-deny
@@ -23,7 +23,7 @@ driver:
   name: docker
 
 platforms:
-  # The Wazuh manager from docs/wazuh-server (same image and version, without
+  # The Wazuh manager from samples/wazuh-server (same image and version, without
   # the indexer and dashboard, which enrollment and events do not need). Its
   # own init (s6) runs the manager's daemons; prepare configures it as the
   # README says.

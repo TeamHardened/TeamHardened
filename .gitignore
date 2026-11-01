@@ -34,7 +34,7 @@ monitoring-pki/
 
 # Docker Compose environment files (contain real passwords — never commit)
 docs/*/.env
-docs/wazuh-server/config/certs/
+samples/wazuh-server/config/certs/
 
 # Control-node toolchain (built from ci/requirements.txt and requirements.yml)
 .venv/
@@ -44,12 +44,12 @@ collections/
 __pycache__/
 *.pyc
 
-# Collector example (docs/syslog-collector/): certificates, SMTP password
+# Collector example (samples/syslog-collector/): certificates, SMTP password
 # and local settings stay on the log server.
-docs/syslog-collector/tls/
-docs/syslog-collector/smtp-password
-docs/syslog-collector/alert-mail.conf
-docs/syslog-collector/.env
+samples/syslog-collector/tls/
+samples/syslog-collector/smtp-password
+samples/syslog-collector/alert-mail.conf
+samples/syslog-collector/.env
 
 # WireGuard client configs for admin workstations (wireguard role); each admin
 # pastes their private key into theirs

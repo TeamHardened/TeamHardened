@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 320" width="980" role="img" aria-labelledby="title desc">
   <title id="title">What the Wazuh agent sends, and to whom</title>
-  <desc id="desc">On this server the Wazuh agent collects three things: logs (SSH, sudo, packages, kernel, syslog and auditd), file integrity changes (system configuration and binaries, with SSH, sudo and PAM files reported at once), and a weekly inventory of packages, ports and processes. The agent only collects and sends; active response is off, so it takes no orders from the manager. First it enrolls with the manager on port 1515 over TLS: it checks the manager's certificate first and only then sends the enrollment password. Then it sends its events on port 1514, encrypted with the key it received. The manager runs on its own server (docs/wazuh-server), correlates every host, matches CVEs against the inventory, and keeps the evidence off this host. Through a Tailscale or WireGuard address the manager is never on the internet; egress filtering opens ports 1514 and 1515 to it.</desc>
+  <desc id="desc">On this server the Wazuh agent collects three things: logs (SSH, sudo, packages, kernel, syslog and auditd), file integrity changes (system configuration and binaries, with SSH, sudo and PAM files reported at once), and a weekly inventory of packages, ports and processes. The agent only collects and sends; active response is off, so it takes no orders from the manager. First it enrolls with the manager on port 1515 over TLS: it checks the manager's certificate first and only then sends the enrollment password. Then it sends its events on port 1514, encrypted with the key it received. The manager runs on its own server (samples/wazuh-server), correlates every host, matches CVEs against the inventory, and keeps the evidence off this host. Through a Tailscale or WireGuard address the manager is never on the internet; egress filtering opens ports 1514 and 1515 to it.</desc>
   <style>
     /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
     .panel { fill: #f8fafc; stroke: #d0d7de; }
@@ -95,7 +95,7 @@
   <rect class="control" x="760" y="80" width="200" height="130" rx="8"/>
   <text class="t-control title" x="770" y="101">Wazuh manager</text>
   <text class="muted small" x="770" y="119">on its own server</text>
-  <text class="muted small" x="770" y="137">(docs/wazuh-server)</text>
+  <text class="muted small" x="770" y="137">(samples/wazuh-server)</text>
   <text class="muted small" x="770" y="160">correlates every host,</text>
   <text class="muted small" x="770" y="175">matches CVEs, keeps</text>
   <text class="muted small" x="770" y="190">the evidence off this host</text>

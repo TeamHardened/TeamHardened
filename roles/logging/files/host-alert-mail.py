@@ -2,7 +2,7 @@
 # Managed by Ansible — do not edit manually.
 # Role: logging | File: host-alert-mail.py
 # Deployed to: /usr/local/sbin/host-alert-mail (and used unchanged by the
-# collector example, docs/syslog-collector/)
+# collector example, samples/syslog-collector/)
 #
 # §doc logging.alert-mailer — The alert mailer
 # Emails the alerts syslog-ng collects in /var/log/host-alerts.log .

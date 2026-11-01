@@ -55,7 +55,7 @@
       firewall_public_ports:
         - { port: "2200", proto: tcp, comment: "SSH" }
       projects:
-        # As docs/honeypot/README.md shows them.
+        # As samples/honeypot/README.md shows them.
         - name: cowrie
           repo: "file:///srv/cowrie"
           branch: main

@@ -55,7 +55,7 @@
       {{ wazuh_manager_host }} (wazuh_manager_host), so the agent would refuse
       to enroll ({{ wazuh_agent_cert_name.stdout | default('') | trim }}). Give the
       manager a certificate for that address and paste it into
-      wazuh_manager_ca_cert: docs/wazuh-server/README.md, step 6.
+      wazuh_manager_ca_cert: samples/wazuh-server/README.md, step 6.
   when: not ansible_check_mode
 
 - name: Deploy Wazuh agent configuration (ossec.conf)

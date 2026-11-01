@@ -351,7 +351,7 @@ Not covered: BunkerWeb's external database (engine-neutral, covered by `molecule
 
 ### `molecule/honeypot/` — Cowrie and OpenCanary as projects (users + firewall + projects + crowdsec roles)
 
-The [honeypot guide](../docs/honeypot/README.md)'s two Compose projects, from local git copies of `docs/honeypot/`, on Debian 13 (Podman) and Rocky Linux 10 (rootless Docker). Each host sits on two networks: `hp-public` (172.30.10.0/24) stands for the internet, `hp-lan` (172.30.20.0/24) for a VPN or LAN, and each host attacks the other. Cowrie takes public port 22 (the real sshd moves to 2200) with a daily digest; OpenCanary is open on the lan interface only, with immediate alerts; both have no egress and no DNS, and CrowdSec reads both. `prepare.yml` is the `projects_docker` scenario's, plus an SSH client. Docker Hub is reached through `mirror.gcr.io`. Needs internet access (Docker CE packages, the Cowrie, OpenCanary and busybox images; OpenCanary's is about 1.2 GB).
+The [honeypot guide](../samples/honeypot/README.md)'s two Compose projects, from local git copies of `samples/honeypot/`, on Debian 13 (Podman) and Rocky Linux 10 (rootless Docker). Each host sits on two networks: `hp-public` (172.30.10.0/24) stands for the internet, `hp-lan` (172.30.20.0/24) for a VPN or LAN, and each host attacks the other. Cowrie takes public port 22 (the real sshd moves to 2200) with a daily digest; OpenCanary is open on the lan interface only, with immediate alerts; both have no egress and no DNS, and CrowdSec reads both. `prepare.yml` is the `projects_docker` scenario's, plus an SSH client. Docker Hub is reached through `mirror.gcr.io`. Needs internet access (Docker CE packages, the Cowrie, OpenCanary and busybox images; OpenCanary's is about 1.2 GB).
 
 | Assertion | Why it matters |
 |---|---|
@@ -504,7 +504,7 @@ Converges the firewall and knockd roles with port knocking on Debian 13 and Rock
 
 ### `molecule/wazuh_agent/` — enrollment with a real manager (firewall + wazuh_agent roles)
 
-A Wazuh manager container from [docs/wazuh-server](../docs/wazuh-server/README.md) (same image and version, without the indexer and dashboard) and two agents, Debian 13 and Rocky Linux 10. Prepare sets the manager up as its README says: the enrollment password, and `use_password`. Converge reads the manager's address and enrollment certificate, as an operator would, and runs the `firewall` role with egress filtering on, then `wazuh_agent`. Needs internet access (the Wazuh packages, the manager image).
+A Wazuh manager container from [samples/wazuh-server](../samples/wazuh-server/README.md) (same image and version, without the indexer and dashboard) and two agents, Debian 13 and Rocky Linux 10. Prepare sets the manager up as its README says: the enrollment password, and `use_password`. Converge reads the manager's address and enrollment certificate, as an operator would, and runs the `firewall` role with egress filtering on, then `wazuh_agent`. Needs internet access (the Wazuh packages, the manager image).
 
 | Assertion | Why it matters |
 |---|---|

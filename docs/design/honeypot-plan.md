@@ -1,6 +1,6 @@
 # Plan: honeypots as included projects (Cowrie and OpenCanary)
 
-**Status:** built (2026-10-23): H1–H8 and O1–O4 in section 6, all as recommended. The guide is [docs/honeypot/](../honeypot/README.md); the general features are in the projects, firewall and crowdsec roles; `molecule/honeypot/` tests both honeypots on both engines.
+**Status:** built (2026-10-23): H1–H8 and O1–O4 in section 6, all as recommended. The guide is [docs/honeypot/](../../samples/honeypot/README.md); the general features are in the projects, firewall and crowdsec roles; `molecule/honeypot/` tests both honeypots on both engines.
 
 ## 1. Why
 

@@ -51,7 +51,7 @@ projects:
 # backup_enabled: true
 # backup_restic_repo: "s3:https://s3.example.com/my-bucket/server1"
 
-# 4. Logs copied to a collector of your own (docs/syslog-collector), so an
+# 4. Logs copied to a collector of your own (samples/syslog-collector), so an
 #    intruder cannot erase the record; its CA certificate goes in
 #    secrets.yml (vault_syslog_ca_cert):
 # syslog_remote_host: "logs.example.com"

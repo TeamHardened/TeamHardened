@@ -4,7 +4,7 @@
 # and package caches on the agents
 # =============================================================================
 
-- name: Prepare — the Wazuh manager (docs/wazuh-server/README.md, step 5)
+- name: Prepare — the Wazuh manager (samples/wazuh-server/README.md, step 5)
   hosts: wazuh_manager
   gather_facts: false
   tasks:

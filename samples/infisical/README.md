@@ -168,7 +168,7 @@ only lookup expressions, and needs no vault password):
 ---
 # Secrets sourced from Infisical at runtime via the infisical CLI wrapper.
 # Run the playbook with: infisical run -- ansible-playbook playbook.yml ...
-# See docs/infisical/README.md for setup.
+# See samples/infisical/README.md for setup.
 
 vault_mail_relay_smtp_user:     "{{ lookup('env', 'VAULT_MAIL_RELAY_SMTP_USER') }}"
 vault_mail_relay_smtp_password: "{{ lookup('env', 'VAULT_MAIL_RELAY_SMTP_PASSWORD') }}"
@@ -219,7 +219,7 @@ script.
 ## Directory structure
 
 ```
-docs/infisical/
+samples/infisical/
 ├── docker-compose.yml    # Infisical + PostgreSQL + Redis
 └── .env.example          # Copy to .env, generate ENCRYPTION_KEY / AUTH_SECRET
 ```

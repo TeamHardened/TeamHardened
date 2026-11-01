@@ -189,7 +189,7 @@ Set [`syslog_remote_host`](../common/defaults/main/logging.yml#L7 "§doc logging
 
 ### Who sends the alert email
 
-By default this server does. To let the remote collector send it instead, set up its mailer ([docs/syslog-collector/](../../docs/syslog-collector/README.md#emailing-alerts-from-the-collector)), then set [`alert_email_source: collector`](../common/defaults/main/logging.yml#L22 "§doc logging.alert-source") and run the playbook. The server keeps its alert log and still mails a full disk or a failed syslog-ng itself.
+By default this server does. To let the remote collector send it instead, set up its mailer ([samples/syslog-collector/](../../samples/syslog-collector/README.md#emailing-alerts-from-the-collector)), then set [`alert_email_source: collector`](../common/defaults/main/logging.yml#L22 "§doc logging.alert-source") and run the playbook. The server keeps its alert log and still mails a full disk or a failed syslog-ng itself.
 
 ### When something goes wrong
 
@@ -217,4 +217,4 @@ By default this server does. To let the remote collector send it instead, set up
 
 - [syslog-ng documentation 🡽](https://syslog-ng.github.io/): sources, filters, TLS and disk buffers.
 - [RFC 5425 🡽](https://www.rfc-editor.org/rfc/rfc5425): syslog over TLS.
-- [docs/syslog-collector/](../../docs/syslog-collector/): a collector to run on another server.
+- [samples/syslog-collector/](../../samples/syslog-collector/): a collector to run on another server.

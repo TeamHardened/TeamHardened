@@ -192,15 +192,7 @@ The order keeps a first run safe. Bootstrap puts admin accounts, key + TOTP SSH 
 | [molecule/](molecule/README.md) | Molecule test scenarios, one or more per role that can be tested in containers (ssh, firewall, knockd, tailscale, wireguard, mail_relay, webhook, ids, docker, podman, wazuh_agent, security_scanning, gui, backup, bunkerweb, monitoring_exporter, monitoring_server), on Debian 13, Ubuntu 26.04 or Rocky Linux 10 depending on the scenario |
 | [sbom/](sbom/README.md) | SBOM (Software Bill of Materials) and VEX (Vulnerability Exploitability eXchange) for CVE scan false-positive suppression |
 
-Companion service guides (Docker Compose stacks for management services referenced in the settings; on a host provisioned by this playbook, each guide says how to run it there, since Compose hosts default to rootless Podman):
-
-- [syslog-collector](docs/syslog-collector/README.md) — receives TLS-encrypted syslog from provisioned hosts on a separate log server, so logs survive a host compromise
-- [minio-backup](docs/minio-backup/README.md) — S3-compatible MinIO backend on a separate machine for Restic-encrypted backups
-- [sftp-backup](docs/sftp-backup/README.md) — SFTP backend on a separate machine as an alternative Restic backup destination
-- [wazuh-server](docs/wazuh-server/README.md) — Wazuh manager, indexer, and dashboard that receives telemetry from the `wazuh_agent` role for cross-host SIEM correlation
-- [mattermost](docs/mattermost/README.md) — self-hosted Slack alternative wired into the webhook alert pipeline, for teams that don't want alerts in a third-party chat service
-- [infisical](docs/infisical/README.md) — self-hosted secrets manager, an alternative to sharing the ansible-vault password directly among admins
-- [honeypot](docs/honeypot/README.md) — Cowrie (an SSH honeypot on the internet) and OpenCanary (a tripwire on the VPN) as projects of this playbook, that send nothing out, feed CrowdSec bans and raise alerts
+**Sample projects** to start from are in [samples/](samples/README.md): the hardened WordPress site the profiles start with, honeypots, and the companion servers the settings refer to (a syslog collector, backup targets, a Wazuh server, chat, a secrets manager). Each one's README says where it runs and how it is hardened.
 
 > [!IMPORTANT]
 > **Deployed service security is your responsibility**

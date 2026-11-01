@@ -83,7 +83,7 @@ container_runtime: podman
 #                      can carry data out). With no egress_ports, it then
 #                      sends nothing at all: a honeypot.
 #
-# For honeypots (docs/honeypot/), and any project whose log should alert:
+# For honeypots (samples/honeypot/), and any project whose log should alert:
 #   exposed_to_attackers — true: every run warns while it shares this host
 #                      with other projects (a host of its own is safer)
 #   crowdsec         — cowrie | opencanary: CrowdSec reads its account's
@@ -173,14 +173,15 @@ projects: []
 # Learn: samples/wordpress/README.md#why-it-is-installed-for-you
 
 # Companion service examples — complete Docker Compose files, .env templates,
-# and setup guides are in docs/ for each service listed below. They are
-# written for Docker: on a host that runs one, set container_runtime: docker
-# (host_vars), or adapt the stack for Podman first (roles/projects/README.md,
-# "Writing Compose files for a Podman host").
+# and setup guides are in samples/ for each service listed below
+# (samples/README.md). They are written for Docker: on a host that runs one,
+# set container_runtime: docker (host_vars), or adapt the stack for Podman
+# first (roles/projects/README.md, "Writing Compose files for a rootless
+# host").
 #
 # ---------------------------------------------------------------------------
 # Mattermost — self-hosted Slack alternative for webhook alerts (AGPL-3.0)
-# See docs/mattermost/ for the full compose file and setup guide.
+# See samples/mattermost/ for the full compose file and setup guide.
 # ---------------------------------------------------------------------------
 # - name: mattermost
 #   repo: "https://github.com/YOUR-ORG/mattermost-compose.git"
@@ -203,7 +204,7 @@ projects: []
 #
 # ---------------------------------------------------------------------------
 # MinIO — S3-compatible object storage as a Restic backup backend (AGPL-3.0)
-# See docs/minio-backup/ for the full compose file and setup guide.
+# See samples/minio-backup/ for the full compose file and setup guide.
 # ---------------------------------------------------------------------------
 # - name: minio-backup
 #   repo: "https://github.com/YOUR-ORG/minio-backup-compose.git"
@@ -221,7 +222,7 @@ projects: []
 #
 # ---------------------------------------------------------------------------
 # SFTP server — SSH file transfer as a Restic backup backend
-# See docs/sftp-backup/ for the full compose file and setup guide.
+# See samples/sftp-backup/ for the full compose file and setup guide.
 # ---------------------------------------------------------------------------
 # - name: sftp-backup
 #   repo: "https://github.com/YOUR-ORG/sftp-backup-compose.git"
@@ -239,7 +240,7 @@ projects: []
 #
 # ---------------------------------------------------------------------------
 # Remote syslog collector — receives TLS syslog (RFC 5425) from this host
-# See docs/syslog-collector/ for the full compose file and setup guide.
+# See samples/syslog-collector/ for the full compose file and setup guide.
 # ---------------------------------------------------------------------------
 # - name: syslog-collector
 #   repo: "https://github.com/YOUR-ORG/syslog-collector-compose.git"
@@ -264,10 +265,10 @@ projects: []
 #
 # ---------------------------------------------------------------------------
 # Infisical — self-hosted secrets manager; replaces ansible-vault for teams
-# and CI pipelines. MIT licence. See docs/infisical/ for the full compose
+# and CI pipelines. MIT licence. See samples/infisical/ for the full compose
 # file, Ansible integration guide, and migration steps from ansible-vault .
 # Teams with more complex requirements (dynamic credentials, HSM backends)
-# should evaluate HashiCorp Vault instead — see docs/infisical/README.md .
+# should evaluate HashiCorp Vault instead — see samples/infisical/README.md .
 # ---------------------------------------------------------------------------
 # - name: infisical
 #   repo: "https://github.com/YOUR-ORG/infisical-compose.git"

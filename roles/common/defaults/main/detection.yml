@@ -80,10 +80,10 @@ falco_enabled: false
 #
 # This role installs the AGENT only. The server (Manager + Indexer + Dashboard)
 # runs as a Docker Compose stack on a dedicated monitoring_server or log_server
-# host — see docs/wazuh-server/ for setup instructions.
+# host — see samples/wazuh-server/ for setup instructions.
 #
 # Prerequisites:
-#   - A running Wazuh manager (see docs/wazuh-server/)
+#   - A running Wazuh manager (see samples/wazuh-server/)
 #   - wazuh_manager_host set below
 #   - vault_wazuh_agent_enrollment_password in secrets.yml
 #

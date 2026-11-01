@@ -9,7 +9,7 @@
 # correlation and alerting.
 #
 # Prerequisites:
-#   - A running Wazuh manager — see docs/wazuh-server/ for the Docker Compose
+#   - A running Wazuh manager — see samples/wazuh-server/ for the Docker Compose
 #     reference deployment on a dedicated monitoring_server or log_server host.
 #   - wazuh_manager_host set in settings.yml (or per-group override)
 #   - vault_wazuh_agent_enrollment_password in secrets.yml
@@ -46,7 +46,7 @@
     fail_msg: >-
       wazuh_agent_enabled is true but wazuh_manager_host is empty.
       Set wazuh_manager_host in settings.yml (or per-group override)
-      to the IP or hostname of your Wazuh manager (docs/wazuh-server/).
+      to the IP or hostname of your Wazuh manager (samples/wazuh-server/).
       Using a Tailscale or WireGuard IP is recommended — traffic is encrypted
       end-to-end and the manager is never reachable from the public internet.
 
@@ -60,7 +60,7 @@
       PEM certificate. The agent verifies the manager's enrollment service
       with it, so that nobody else can pose as the manager. Give the manager
       a certificate for wazuh_manager_host and print it
-      (docs/wazuh-server/README.md, step 6), then set it in
+      (samples/wazuh-server/README.md, step 6), then set it in
       settings.yml.
 
 - name: Validate vault_wazuh_agent_enrollment_password is set
@@ -73,7 +73,7 @@
       This is the pre-shared password that authd uses to authenticate agents
       during enrollment (port 1515 on the Wazuh manager).
       Generate a strong random password: openssl rand -base64 32
-      Set the same password on the manager — see docs/wazuh-server/README.md.
+      Set the same password on the manager — see samples/wazuh-server/README.md.
 
 - name: Install Wazuh agent
   ansible.builtin.include_tasks: install.yml

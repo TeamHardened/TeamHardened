@@ -1,7 +1,7 @@
 ---
 # =============================================================================
 # molecule/honeypot/molecule.yml — the honeypot companion projects
-# (docs/honeypot/) and the project features they need
+# (samples/honeypot/) and the project features they need
 #
 # Debian 13 runs both honeypots on Podman, Rocky Linux 10 on rootless Docker,
 # each from the Compose files the guide ships (copied into local git

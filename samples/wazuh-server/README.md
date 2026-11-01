@@ -8,7 +8,7 @@ Managed hosts (via Ansible)          Wazuh server (this stack)
 wazuh-agent :1514 ────────────────→  wazuh.manager  (rules, correlation)
 wazuh-agent :1515 ────────────────→  wazuh.manager  (agent enrollment)
                                      wazuh.indexer  (OpenSearch — event store)
-                                     wazuh.dashboard :443 ──→ SSH tunnel
+                                     wazuh.dashboard :8443 ──→ SSH tunnel
                                                                ──→ browser
 ```
 
@@ -125,7 +125,7 @@ The certificate lives in the `wazuh-manager-etc` volume and is valid for ten yea
 
 ```bash
 # Open an SSH tunnel to the Wazuh server
-ssh -L 8443:localhost:443 admin@wazuh-server
+ssh -L 8443:localhost:8443 admin@wazuh-server
 
 # In your browser:
 # https://localhost:8443
@@ -156,7 +156,7 @@ A healthy agent shows `Status: Active`.
 ## Directory structure
 
 ```
-docs/wazuh-server/
+samples/wazuh-server/
 ├── docker-compose.yml           # Main three-service stack
 ├── generate-certs.yml           # Certificate generator (run once before main stack)
 ├── .env.example                 # Copy to .env, fill in passwords
@@ -258,7 +258,7 @@ Wazuh releases Manager, Indexer, and Dashboard as matching versions — all thre
 
 ## Security notes
 
-- **Dashboard** is bound to `127.0.0.1:443` — reachable only via SSH tunnel. Never expose the dashboard port directly to the internet.
+- **Dashboard** is bound to `127.0.0.1:8443` — reachable only via SSH tunnel. Port 8443 rather than 443, so the stack also runs as a project of this playbook, whose unprivileged accounts can't bind ports below 1024. Never expose the dashboard port directly to the internet.
 - **API** (port 55000) is also bound to `127.0.0.1` — same rationale.
 - **Agent ports** (1514/1515) must be reachable from managed hosts. If using Tailscale or WireGuard, bind these to the VPN interface instead of `0.0.0.0` — agents connect via Tailscale IPs, and the ports are never reachable from the public internet.
 - The **enrollment password** (`authd.pass`) is the credential that allows new agents to register. If it leaks, an attacker could enroll a rogue agent. Rotate it by updating `secrets.yml`, re-running the playbook, and updating `authd.pass` on the manager.

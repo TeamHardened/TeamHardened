@@ -114,7 +114,7 @@ ansible-playbook playbook.yml --tags backup --ask-vault-pass
 ## Directory structure
 
 ```
-docs/sftp-backup/
+samples/sftp-backup/
 ├── docker-compose.yml        # atmoz/sftp stack
 └── authorized_keys.example   # Copy to authorized_keys, paste public key(s)
 ```

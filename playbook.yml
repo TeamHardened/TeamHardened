@@ -1679,7 +1679,7 @@
     #    authentication logs, syscall audit events, and software inventory
     #    to a central Wazuh manager for cross-host correlation and long-term
     #    retention. The server stack (Manager + Indexer + Dashboard) runs
-    #    separately — see docs/wazuh-server/. Skipped when
+    #    separately — see samples/wazuh-server/. Skipped when
     #    wazuh_agent_enabled: false (default).
     # -------------------------------------------------------------------------
     - role: wazuh_agent
