@@ -28,7 +28,7 @@
 # molecule.yml — Molecule role testing on every PR and main push
 #
 # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker_root,
-#   webhook, monitoring_exporter, monitoring_server, projects_podman, security_scanning) against Debian 13,
+#   webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site, security_scanning) against Debian 13,
 # Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker containers with
 # systemd.
 #
@@ -68,6 +68,16 @@
 #       project, no registry egress for projects, ID-checked image hand-off,
 #       the 443 -> 8443 redirect, per-project egress, scoped project-admin
 #       sudo, rollback of a failed update, image cleanup and project removal.
+#     - The projects_docker scenario runs the same projects and checks on
+#       rootless Docker: one dockerd per project account, none of them root.
+#     - The honeypot scenario runs the honeypot sample's Cowrie and OpenCanary
+#       as projects (Podman on Debian 13, rootless Docker on Rocky 10), each
+#       host attacking the other: nothing sent out, CrowdSec bans and alerts
+#       raised from their events.
+#     - The first_site scenario runs playbook.yml from nothing, as a new admin
+#       would: its prompts answered in a terminal create the deployment and
+#       vault, then the hardened WordPress sample is provisioned behind the
+#       WAF on Debian 13, installed and claimed, HTTP redirected to HTTPS.
 #
 # DOCKER IMAGES:
 #   geerlingguy/docker-*-ansible images are purpose-built for Ansible testing
@@ -105,7 +115,7 @@ jobs:
       # Run all matrix entries even if one fails — see all failures at once
       fail-fast: false
       matrix:
-        role: [ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman, security_scanning]
+        role: [ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site, security_scanning]
     steps:
       - name: Check out repository
         uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

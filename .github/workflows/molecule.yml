@@ -3,7 +3,8 @@
 # molecule.yml — Molecule role testing on every PR and main push
 #
 # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker_root,
-#   webhook, monitoring_exporter, monitoring_server, projects_podman, bunkerweb_k8s,
+#   webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker,
+#   honeypot, first_site, bunkerweb_k8s,
 #   security_scanning, knockd, wazuh_agent, wireguard, tailscale, backup) against Debian 13,
 # Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker containers with
 # systemd.
@@ -44,6 +45,16 @@
 #       project, no registry egress for projects, ID-checked image hand-off,
 #       the 443 -> 8443 redirect, per-project egress, scoped project-admin
 #       sudo, rollback of a failed update, image cleanup and project removal.
+#     - The projects_docker scenario runs the same projects and checks on
+#       rootless Docker: one dockerd per project account, none of them root.
+#     - The honeypot scenario runs the honeypot sample's Cowrie and OpenCanary
+#       as projects (Podman on Debian 13, rootless Docker on Rocky 10), each
+#       host attacking the other: nothing sent out, CrowdSec bans and alerts
+#       raised from their events.
+#     - The first_site scenario runs playbook.yml from nothing, as a new admin
+#       would: its prompts answered in a terminal create the deployment and
+#       vault, then the hardened WordPress sample is provisioned behind the
+#       WAF on Debian 13, installed and claimed, HTTP redirected to HTTPS.
 #     - The bunkerweb_k8s scenario runs a single-node k3s cluster with UFW
 #       active and installs BunkerWeb from its Helm chart without the Ingress
 #       controller: the site served through the node's port 80 from a second
@@ -85,7 +96,7 @@ jobs:
       # Run all matrix entries even if one fails — see all failures at once
       fail-fast: false
       matrix:
-        role: [ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman, bunkerweb_k8s, security_scanning, knockd, wazuh_agent, wireguard, tailscale, backup]
+        role: [ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site, bunkerweb_k8s, security_scanning, knockd, wazuh_agent, wireguard, tailscale, backup]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

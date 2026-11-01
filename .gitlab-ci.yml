@@ -9,7 +9,7 @@
 #                                     packer-validate, gitleaks)
 #   config-validate.yml -> validate stage (conflict-check, packer-fmt-check)
 #   molecule.yml       -> test stage (molecule tests for ssh, firewall, mail_relay, ids, gui, docker_root,
-#     webhook, monitoring_exporter, monitoring_server, projects_podman and security_scanning roles)
+#     webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site and security_scanning roles)
 #   security-scan.yml  -> scan stage (trivy CVE scan, collections audit)
 #   packer-build.yml   -> build stage (Linode and Hetzner golden image builds)
 #
@@ -346,6 +346,16 @@ packer-fmt-check:
 #       project, no registry egress for projects, ID-checked image hand-off,
 #       the 443 -> 8443 redirect, per-project egress, scoped project-admin
 #       sudo, rollback of a failed update, image cleanup and project removal.
+#     - The projects_docker scenario runs the same projects and checks on
+#       rootless Docker: one dockerd per project account, none of them root.
+#     - The honeypot scenario runs the honeypot sample's Cowrie and OpenCanary
+#       as projects (Podman on Debian 13, rootless Docker on Rocky 10), each
+#       host attacking the other: nothing sent out, CrowdSec bans and alerts
+#       raised from their events.
+#     - The first_site scenario runs playbook.yml from nothing, as a new admin
+#       would: its prompts answered in a terminal create the deployment and
+#       vault, then the hardened WordPress sample is provisioned behind the
+#       WAF on Debian 13, installed and claimed, HTTP redirected to HTTPS.
 #
 # DOCKER IMAGES:
 #   geerlingguy/docker-*-ansible images are purpose-built for Ansible testing
@@ -367,7 +377,7 @@ packer-fmt-check:
 # =============================================================================
 
 # ---------------------------------------------------------------------------
-# Job: molecule tests (ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman and security_scanning roles)
+# Job: molecule tests (ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site and security_scanning roles)
 # ---------------------------------------------------------------------------
 molecule:
   stage: test
@@ -385,7 +395,7 @@ molecule:
     - docker:29.8.2-dind
   parallel:
     matrix:
-      - ROLE: [ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman, security_scanning]
+      - ROLE: [ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site, security_scanning]
   before_script:
     - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml

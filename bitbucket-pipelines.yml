@@ -10,7 +10,7 @@
 #                        packer-validate, gitleaks secret scan)
 #   config-validate.yml→ default pipeline (conflict-check, packer-fmt-check)
 #   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall, mail_relay, ids, gui, docker_root,
-#     webhook, monitoring_exporter, monitoring_server, projects_podman, security_scanning)
+#     webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site, security_scanning)
 #   security-scan.yml  → branches: main pipeline (Trivy CVE scan, collections audit)
 #   packer-build.yml   → custom pipeline (manual Packer golden image builds)
 #
@@ -273,7 +273,7 @@ pipelines:
     # MOLECULE ROLE TESTS (from molecule.yml)
     #
     # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server,
-    # security_scanning, podman) against
+    # projects_podman, projects_docker, honeypot, first_site, security_scanning) against
     # Debian 13, Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker
     # containers with systemd.
     #
@@ -316,6 +316,16 @@ pipelines:
     #       project, no registry egress for projects, ID-checked image hand-off,
     #       the 443 -> 8443 redirect, per-project egress, scoped project-admin
     #       sudo, rollback of a failed update, image cleanup and project removal.
+    #     - The projects_docker scenario runs the same projects and checks on
+    #       rootless Docker: one dockerd per project account, none of them root.
+    #     - The honeypot scenario runs the honeypot sample's Cowrie and OpenCanary
+    #       as projects (Podman on Debian 13, rootless Docker on Rocky 10), each
+    #       host attacking the other: nothing sent out, CrowdSec bans and alerts
+    #       raised from their events.
+    #     - The first_site scenario runs playbook.yml from nothing, as a new admin
+    #       would: its prompts answered in a terminal create the deployment and
+    #       vault, then the hardened WordPress sample is provisioned behind the
+    #       WAF on Debian 13, installed and claimed, HTTP redirected to HTTPS.
     #
     # parallel: runs all roles simultaneously — equivalent to GitHub Actions'
     # strategy: matrix with fail-fast: false . Each parallel step gets its own
@@ -477,7 +487,7 @@ pipelines:
             image: python:3.14.8-slim
             # 8 GB step with the docker-large service: two systemd
             # containers each run rootless Podman projects (nested
-            # containers, image stores on tmpfs).
+            # containers, image stores on disk-backed volumes).
             size: 2x
             caches:
               - pip
@@ -488,6 +498,54 @@ pipelines:
               - pip install -r ci/requirements.txt
               - ansible-galaxy collection install -r requirements.yml
               - ANSIBLE_FORCE_COLOR=1 molecule test -s projects_podman
+
+        - step:
+            name: "Molecule: projects_docker"
+            image: python:3.14.8-slim
+            # 8 GB step with the docker-large service: two systemd
+            # containers, each project account with its own rootless dockerd.
+            size: 2x
+            caches:
+              - pip
+              - docker
+            services:
+              - docker-large
+            script:
+              - pip install -r ci/requirements.txt
+              - ansible-galaxy collection install -r requirements.yml
+              - ANSIBLE_FORCE_COLOR=1 molecule test -s projects_docker
+
+        - step:
+            name: "Molecule: honeypot"
+            image: python:3.14.8-slim
+            # 8 GB step with the docker-large service: two systemd
+            # containers running Cowrie and OpenCanary as rootless projects.
+            size: 2x
+            caches:
+              - pip
+              - docker
+            services:
+              - docker-large
+            script:
+              - pip install -r ci/requirements.txt
+              - ansible-galaxy collection install -r requirements.yml
+              - ANSIBLE_FORCE_COLOR=1 molecule test -s honeypot
+
+        - step:
+            name: "Molecule: first_site"
+            image: python:3.14.8-slim
+            # 8 GB step with the docker-large service: one systemd container
+            # running the whole playbook (WordPress, MariaDB and the WAF).
+            size: 2x
+            caches:
+              - pip
+              - docker
+            services:
+              - docker-large
+            script:
+              - pip install -r ci/requirements.txt
+              - ansible-galaxy collection install -r requirements.yml
+              - ANSIBLE_FORCE_COLOR=1 molecule test -s first_site
 
         - step:
             name: "Molecule: security_scanning"
