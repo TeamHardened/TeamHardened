@@ -18,7 +18,7 @@ Traffic from the internet meets four nested layers on its way in: the network ed
 
 ![What this playbook adds to a server: six layers](docs/diagrams/layer-map.svg)
 
-Most Linux servers run whatever their installer left on, accept logins in whatever way they were set up, and keeps no record anyone could trust after a break-in. This playbook hardens a server wrapping it in layers. Anything arriving from the internet meets them from the outside in, and each layer assumes the one before it might fail:
+Most Linux servers run whatever their installer left on, accept logins in whatever way they were set up, and keep no record anyone could trust after a break-in. This playbook hardens a server by wrapping it in layers. Anything arriving from the internet meets them from the outside in, and each layer assumes the one before it might fail:
 
 - **Network edge** — decides what may reach the server at all. A [firewall](roles/firewall/README.md) that denies everything not explicitly allowed, and optionally [port knocking](roles/knockd/README.md), a VPN ([Tailscale](roles/tailscale/README.md) or [WireGuard](roles/wireguard/README.md)), an outbound [Cloudflare tunnel](roles/cloudflared/README.md) and a [web application firewall](roles/bunkerweb/README.md).
 - **Access** — decides who may log in and records what they do. Named [admin accounts](roles/users/README.md) and [SSH](roles/ssh/README.md) with a key *and* a one-time code; every root command is recorded.
@@ -27,7 +27,7 @@ Most Linux servers run whatever their installer left on, accept logins in whatev
 - **Detection** — watches the inner layers for what got through: the [audit log](roles/auditd/README.md), [intrusion detection](roles/ids/README.md), [integrity and malware scans](roles/security_scanning/README.md), and optionally [Falco](roles/falco/README.md), [CrowdSec](roles/crowdsec/README.md) and a [Wazuh agent](roles/wazuh_agent/README.md).
 - **Response and recovery** — makes sure a person finds out and can recover: alerts by [email](roles/mail_relay/README.md) and [webhook](roles/webhook/README.md), [logs copied off the server](roles/logging/README.md), [monitoring](roles/monitoring_exporter/README.md) and [backups](roles/backup/README.md).
 
-Ansible playbooks describe how the server *should* be and changes only what differs, so running the playbook on an existing server is safe and puts back anything that drifted. Every setting has a safe default, kept in the roles beside the code that uses it. Your deployment is a directory of its own (`inventories/<name>/`) whose `settings.yml` holds only what you change, so updating the playbook never touches your choices.
+Ansible playbooks describe how the server *should* be and change only what differs, so running the playbook on an existing server is safe and puts back anything that drifted. Every setting has a safe default, kept in the roles beside the code that uses it. Your deployment is a directory of its own (`inventories/<name>/`) whose `settings.yml` holds only what you change, so updating the playbook never touches your choices.
 
 **Reading the diagrams.** Every diagram in this project uses the same colours:
 
