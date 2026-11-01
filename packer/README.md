@@ -33,6 +33,10 @@ The following are intentionally left out of the Packer build and applied during 
 
 ---
 
+## How the files are laid out
+
+Packer reads either one file or every `.pkr.hcl` in one directory, so each platform is a directory: `packer/builds/<platform>/` holds its `build.pkr.hcl`, its `variables.pkr.hcl`, and `common.pkr.hcl`, a copy of the variables every platform shares. They're copies, not links, so a Windows checkout gets them too. Edit `packer/variables/common.pkr.hcl`, never a copy, then refresh the copies with `for d in packer/builds/*/; do cp packer/variables/common.pkr.hcl "$d"; done`; `ci/check-packer.sh` fails until they match. Always give Packer the directory, as the commands below do. `packer/vars/<platform>.pkrvars.hcl.example` is the values file to copy and fill in, and `sh ci/check-packer.sh` validates every platform, as CI does.
+
 ## Prerequisites
 
 - **Packer** ≥ 1.11: https://developer.hashicorp.com/packer/install
@@ -62,10 +66,10 @@ cp packer/vars/linode.pkrvars.hcl.example packer/vars/linode.pkrvars.hcl
 # 2. Ensure admin_users is in the deployment's settings.yml (or prompted.yml)
 
 # 3. Initialise Packer (downloads the Linode plugin)
-packer init packer/builds/linode.pkr.hcl
+packer init packer/builds/linode/
 
 # 4. Build the image
-packer build -var-file=packer/vars/linode.pkrvars.hcl packer/builds/linode.pkr.hcl
+packer build -var-file=packer/vars/linode.pkrvars.hcl packer/builds/linode/
 
 # 5. Note the image label in the output — find it in Linode Cloud Manager → Images
 ```
@@ -76,8 +80,8 @@ packer build -var-file=packer/vars/linode.pkrvars.hcl packer/builds/linode.pkr.h
 cp packer/vars/hetzner.pkrvars.hcl.example packer/vars/hetzner.pkrvars.hcl
 # Edit: set hcloud_token, location, server_type
 
-packer init packer/builds/hetzner.pkr.hcl
-packer build -var-file=packer/vars/hetzner.pkrvars.hcl packer/builds/hetzner.pkr.hcl
+packer init packer/builds/hetzner/
+packer build -var-file=packer/vars/hetzner.pkrvars.hcl packer/builds/hetzner/
 # Note the snapshot name in the output — visible in Hetzner Cloud Console → Images (Snapshots)
 ```
 
@@ -86,15 +90,15 @@ packer build -var-file=packer/vars/hetzner.pkrvars.hcl packer/builds/hetzner.pkr
 Additional prerequisites:
 - Download the OS ISO to your Proxmox server's ISO storage, or provide a URL in `proxmox_iso_url`
 - The machine running Packer must be reachable from the Proxmox build VM on ports 8080–8090 (HTTP preseed server)
-- Customize the `boot_command` in `packer/builds/proxmox.pkr.hcl` for your chosen OS
+- Customize the `boot_command` in `packer/builds/proxmox/` for your chosen OS
 
 ```bash
 cp packer/vars/proxmox.pkrvars.hcl.example packer/vars/proxmox.pkrvars.hcl
 # Edit: proxmox_api_url, proxmox_username, proxmox_password, proxmox_node,
 #        proxmox_storage_pool, proxmox_iso_url, proxmox_iso_checksum
 
-packer init packer/builds/proxmox.pkr.hcl
-packer build -var-file=packer/vars/proxmox.pkrvars.hcl packer/builds/proxmox.pkr.hcl
+packer init packer/builds/proxmox/
+packer build -var-file=packer/vars/proxmox.pkrvars.hcl packer/builds/proxmox/
 # The result is a VM template in Proxmox — clone it to create new nodes
 ```
 
@@ -102,15 +106,15 @@ packer build -var-file=packer/vars/proxmox.pkrvars.hcl packer/builds/proxmox.pkr
 
 Additional prerequisites:
 - Packer must be running on a machine in the same network as your ESXi hosts
-- Customize `boot_command` in `packer/builds/vsphere.pkr.hcl` for your chosen OS
+- Customize `boot_command` in `packer/builds/vsphere/` for your chosen OS
 
 ```bash
 cp packer/vars/vsphere.pkrvars.hcl.example packer/vars/vsphere.pkrvars.hcl
 # Edit: vsphere_server, vsphere_username, vsphere_password, vsphere_datacenter,
 #        vsphere_cluster, vsphere_datastore, vsphere_iso_url, vsphere_iso_checksum
 
-packer init packer/builds/vsphere.pkr.hcl
-packer build -var-file=packer/vars/vsphere.pkrvars.hcl packer/builds/vsphere.pkr.hcl
+packer init packer/builds/vsphere/
+packer build -var-file=packer/vars/vsphere.pkrvars.hcl packer/builds/vsphere/
 # The result is a vSphere VM template — clone to create new VMs
 ```
 
@@ -118,14 +122,14 @@ packer build -var-file=packer/vars/vsphere.pkrvars.hcl packer/builds/vsphere.pkr
 
 Additional prerequisites:
 - VirtualBox installed on the build machine
-- Customize `boot_command` in `packer/builds/virtualbox.pkr.hcl`
+- Customize `boot_command` in `packer/builds/virtualbox/`
 
 ```bash
 cp packer/vars/virtualbox.pkrvars.hcl.example packer/vars/virtualbox.pkrvars.hcl
 # Edit: vbox_iso_url, vbox_iso_checksum
 
-packer init packer/builds/virtualbox.pkr.hcl
-packer build -var-file=packer/vars/virtualbox.pkrvars.hcl packer/builds/virtualbox.pkr.hcl
+packer init packer/builds/virtualbox/
+packer build -var-file=packer/vars/virtualbox.pkrvars.hcl packer/builds/virtualbox/
 # Result: OVF/OVA in packer/output-virtualbox/
 ```
 
@@ -135,13 +139,14 @@ Additional prerequisites:
 - Windows host with Hyper-V role enabled
 - An external virtual switch with internet access
 - Run PowerShell as Administrator
-- Customize `boot_command` in `packer/builds/hyperv.pkr.hcl`
+- Customize `boot_command` in `packer/builds/hyperv/`
 
 ```powershell
 Copy-Item packer\vars\hyperv.pkrvars.hcl.example packer\vars\hyperv.pkrvars.hcl
 # Edit: hyperv_iso_url, hyperv_iso_checksum, hyperv_switch_name
 
-packer build -var-file=packer/vars/hyperv.pkrvars.hcl packer/builds/hyperv.pkr.hcl
+packer init packer/builds/hyperv/
+packer build -var-file=packer/vars/hyperv.pkrvars.hcl packer/builds/hyperv/
 ```
 
 ---
@@ -238,7 +243,7 @@ When bootstrap roles change (new sysctl settings, package list changes, SSH hard
 packer build \
   -var-file=packer/vars/linode.pkrvars.hcl \
   -var "image_tag=$(git rev-parse --short HEAD)" \
-  packer/builds/linode.pkr.hcl
+  packer/builds/linode/
 ```
 
 Old nodes keep running. New nodes are launched from the updated image. This is the standard immutable infrastructure pattern: update the image, replace nodes incrementally rather than patching in place.

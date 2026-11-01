@@ -7,15 +7,15 @@
 # USAGE:
 #   cp packer/vars/vsphere.pkrvars.hcl.example packer/vars/vsphere.pkrvars.hcl
 #   # edit packer/vars/vsphere.pkrvars.hcl with your values
-#   packer init packer/builds/vsphere.pkr.hcl
-#   packer build -var-file=packer/vars/vsphere.pkrvars.hcl packer/builds/vsphere.pkr.hcl
+#   packer init packer/builds/vsphere/
+#   packer build -var-file=packer/vars/vsphere.pkrvars.hcl packer/builds/vsphere/
 # =============================================================================
 
 # vCenter Server FQDN or IP address (the VCSA endpoint, not an ESXi host).
 vsphere_server = "vcenter.example.com"
 
 # vCenter username. A dedicated service account is strongly recommended.
-# See packer/variables/vsphere.pkr.hcl for required permissions.
+# See packer/builds/vsphere/variables.pkr.hcl for required permissions.
 vsphere_username = "packer@vsphere.local"
 
 # vCenter password. Can also be set via the VSPHERE_PASSWORD env var:

@@ -11,8 +11,8 @@
 # USAGE:
 #   cp packer/vars/virtualbox.pkrvars.hcl.example packer/vars/virtualbox.pkrvars.hcl
 #   # edit packer/vars/virtualbox.pkrvars.hcl with your values
-#   packer init packer/builds/virtualbox.pkr.hcl
-#   packer build -var-file=packer/vars/virtualbox.pkrvars.hcl packer/builds/virtualbox.pkr.hcl
+#   packer init packer/builds/virtualbox/
+#   packer build -var-file=packer/vars/virtualbox.pkrvars.hcl packer/builds/virtualbox/
 # =============================================================================
 
 # ISO URL. Can be an https:// URL (Packer downloads it) or a file:// URL for

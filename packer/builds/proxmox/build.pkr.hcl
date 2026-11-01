@@ -1,5 +1,5 @@
 # =============================================================================
-# proxmox.pkr.hcl — Packer build definition for Proxmox VE
+# builds/proxmox/build.pkr.hcl — Packer build definition for Proxmox VE
 #
 # Creates a Proxmox VM template with the bootstrap Ansible roles pre-applied.
 # Nodes cloned from this template skip straight to the full provisioning run.
@@ -26,14 +26,20 @@
 #   signalling and accurate IP reporting in the Proxmox UI.
 #
 # USAGE:
-#   packer init packer/builds/proxmox.pkr.hcl
-#   packer build -var-file=packer/vars/proxmox.pkrvars.hcl packer/builds/proxmox.pkr.hcl
+#   packer init packer/builds/proxmox/
+#   packer build -var-file=packer/vars/proxmox.pkrvars.hcl packer/builds/proxmox/
 # =============================================================================
 
 packer {
   required_plugins {
-    proxmox = {
+    # The ansible provisioner is a plugin of its own since Packer 1.10.
+    ansible = {
       version = ">= 1.1.0"
+      source  = "github.com/hashicorp/ansible"
+    }
+    proxmox = {
+      # 1.2.0: the boot_iso block below.
+      version = ">= 1.2.0"
       source  = "github.com/hashicorp/proxmox"
     }
   }
@@ -70,7 +76,7 @@ source "proxmox-iso" "bootstrap" {
     storage_pool = var.proxmox_storage_pool
     disk_size    = var.proxmox_disk_size
     # raw format: no snapshot/copy-on-write overhead; best performance on LVM
-    format       = "raw"
+    format = "raw"
   }
 
   # ---- Network ----
@@ -80,16 +86,21 @@ source "proxmox-iso" "bootstrap" {
   }
 
   # ---- ISO ----
-  iso_url          = var.proxmox_iso_url
-  iso_checksum     = var.proxmox_iso_checksum
-  iso_storage_pool = var.proxmox_iso_storage
-  unmount_iso      = true
+  # The installer ISO, attached as an IDE CD-ROM (as Proxmox attaches one by
+  # default), checked against its checksum, and detached once installed.
+  boot_iso {
+    type             = "ide"
+    iso_url          = var.proxmox_iso_url
+    iso_checksum     = var.proxmox_iso_checksum
+    iso_storage_pool = var.proxmox_iso_storage
+    unmount          = true
+  }
 
   # ---- HTTP server (preseed/kickstart) ----
   # Packer serves files from this directory via a temporary HTTP server.
   # boot_command below instructs the installer to fetch the preseed from
   # http://{{ .HTTPIP }}:{{ .HTTPPort }}/<filename>
-  http_directory = "${path.root}/../packer/http"
+  http_directory = "${path.root}/../../http"
   http_port_min  = 8080
   http_port_max  = 8090
 
@@ -111,7 +122,7 @@ source "proxmox-iso" "bootstrap" {
   #     " inst.ks=http://{{ .HTTPIP }}:{{ .HTTPPort }}/rocky10-ks.cfg<wait>",
   #     "<F10><wait>"
   #   ]
-  boot_wait    = "10s"
+  boot_wait = "10s"
   boot_command = [
     # TODO: Replace with OS-specific boot commands.
     # See packer/http/ for preseed/kickstart files.
@@ -120,14 +131,14 @@ source "proxmox-iso" "bootstrap" {
 
   # ---- Communicator ----
   communicator = "ssh"
-  ssh_username  = "root"
+  ssh_username = "root"
   # NOTE: The root password here must match the password set in the
   # preseed/kickstart file. For production use, consider ssh_private_key_file
   # instead: inject a temporary public key via the preseed late_command and
   # reference its private key here.
-  ssh_password  = "packer"
-  ssh_port      = 22
-  ssh_timeout   = "20m"
+  ssh_password = "packer"
+  ssh_port     = 22
+  ssh_timeout  = "20m"
 
   # ---- Template ----
   template_name        = var.proxmox_template_name
@@ -146,7 +157,7 @@ build {
 
   # Step 1: Create the packer-build user BEFORE Ansible runs.
   provisioner "shell" {
-    script = "${path.root}/../packer/scripts/bootstrap-user.sh"
+    script = "${path.root}/../../scripts/bootstrap-user.sh"
     environment_vars = [
       "BUILD_PUBLIC_KEY=${build.SSHPublicKey}",
       "ADMIN_GROUP=${var.admin_group}",
@@ -155,7 +166,7 @@ build {
 
   # Step 2: Run the bootstrap Ansible play.
   provisioner "ansible" {
-    playbook_file = "${path.root}/../packer/bootstrap.yml"
+    playbook_file = "${path.root}/../../bootstrap.yml"
     user          = var.build_username
     ansible_env_vars = [
       "ANSIBLE_CONFIG=${local.ansible_project_root}/ansible.cfg",
@@ -187,7 +198,7 @@ build {
 
   # Step 4: Sysprep — clean the image before the template snapshot.
   provisioner "shell" {
-    script          = "${path.root}/../packer/scripts/sysprep.sh"
+    script          = "${path.root}/../../scripts/sysprep.sh"
     execute_command = "sudo bash '{{ .Path }}'"
   }
 }

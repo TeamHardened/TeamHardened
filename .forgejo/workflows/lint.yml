@@ -181,7 +181,7 @@ jobs:
   # attempting to authenticate against any cloud provider.
   #
   # Platforms validated: linode, hetzner, proxmox, vsphere, virtualbox, hyperv
-  # (matching packer/builds/*.pkr.hcl)
+  # (matching packer/builds/*/)
   #
   # NOTE: hashicorp/setup-packer is replaced with manual install because
   # third-party marketplace actions may not be available on self-hosted runners.
@@ -204,63 +204,10 @@ jobs:
           rm /tmp/packer.zip
           packer version
 
-      - name: Packer init — Linode plugin
-        run: packer init packer/builds/linode.pkr.hcl
-
-      - name: Packer validate — Linode
-        run: |
-          packer validate \
-            -var "linode_token=ci-placeholder" \
-            -var "os_family=debian" \
-            packer/builds/linode.pkr.hcl
-
-      - name: Packer init — Hetzner plugin
-        run: packer init packer/builds/hetzner.pkr.hcl
-
-      - name: Packer validate — Hetzner
-        run: |
-          packer validate \
-            -var "hcloud_token=ci-placeholder" \
-            -var "os_family=debian" \
-            packer/builds/hetzner.pkr.hcl
-
-      - name: Packer init — Proxmox plugin
-        run: packer init packer/builds/proxmox.pkr.hcl
-
-      - name: Packer validate — Proxmox
-        run: |
-          packer validate \
-            -var "proxmox_password=ci-placeholder" \
-            -var "os_family=debian" \
-            packer/builds/proxmox.pkr.hcl
-
-      - name: Packer init — vSphere plugin
-        run: packer init packer/builds/vsphere.pkr.hcl
-
-      - name: Packer validate — vSphere
-        run: |
-          packer validate \
-            -var "vsphere_password=ci-placeholder" \
-            -var "os_family=debian" \
-            packer/builds/vsphere.pkr.hcl
-
-      - name: Packer init — VirtualBox plugin
-        run: packer init packer/builds/virtualbox.pkr.hcl
-
-      - name: Packer validate — VirtualBox
-        run: |
-          packer validate \
-            -var "os_family=debian" \
-            packer/builds/virtualbox.pkr.hcl
-
-      - name: Packer init — Hyper-V plugin
-        run: packer init packer/builds/hyperv.pkr.hcl
-
-      - name: Packer validate — Hyper-V
-        run: |
-          packer validate \
-            -var "os_family=debian" \
-            packer/builds/hyperv.pkr.hcl
+      # Formatting, then init and validate for every platform and OS family
+      # (ci/check-packer.sh explains what it checks).
+      - name: Packer fmt and validate — every platform
+        run: sh ci/check-packer.sh
 
   # ===========================================================================
   # Job 5: secret-scan

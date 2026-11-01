@@ -8,8 +8,8 @@
 # USAGE:
 #   cp packer/vars/linode.pkrvars.hcl.example packer/vars/linode.pkrvars.hcl
 #   # edit packer/vars/linode.pkrvars.hcl with your values
-#   packer init packer/builds/linode.pkr.hcl
-#   packer build -var-file=packer/vars/linode.pkrvars.hcl packer/builds/linode.pkr.hcl
+#   packer init packer/builds/linode/
+#   packer build -var-file=packer/vars/linode.pkrvars.hcl packer/builds/linode/
 # =============================================================================
 
 # Your Linode Personal Access Token.

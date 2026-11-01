@@ -1,5 +1,5 @@
 # =============================================================================
-# vsphere.pkr.hcl — Packer build definition for VMware vSphere
+# builds/vsphere/build.pkr.hcl — Packer build definition for VMware vSphere
 #
 # Creates a vSphere VM template with the bootstrap Ansible roles pre-applied.
 # Nodes cloned from this template skip straight to the full provisioning run.
@@ -23,12 +23,17 @@
 #   instantly cloned with right-click → Clone → Clone to Virtual Machine.
 #
 # USAGE:
-#   packer init packer/builds/vsphere.pkr.hcl
-#   packer build -var-file=packer/vars/vsphere.pkrvars.hcl packer/builds/vsphere.pkr.hcl
+#   packer init packer/builds/vsphere/
+#   packer build -var-file=packer/vars/vsphere.pkrvars.hcl packer/builds/vsphere/
 # =============================================================================
 
 packer {
   required_plugins {
+    # The ansible provisioner is a plugin of its own since Packer 1.10.
+    ansible = {
+      version = ">= 1.1.0"
+      source  = "github.com/hashicorp/ansible"
+    }
     vsphere = {
       version = ">= 1.2.0"
       source  = "github.com/hashicorp/vsphere"
@@ -84,16 +89,16 @@ source "vsphere-iso" "bootstrap" {
   # iso_paths = ["[datastore1] ISOs/debian-13-amd64-netinst.iso"]
 
   # ---- HTTP server (preseed/kickstart) ----
-  http_directory = "${path.root}/../packer/http"
+  http_directory = "${path.root}/../../http"
   http_port_min  = 8080
   http_port_max  = 8090
 
   # ---- Boot sequence ----
-  # NOTE: boot_command is OS-specific. See packer/builds/proxmox.pkr.hcl
+  # NOTE: boot_command is OS-specific. See packer/builds/proxmox/
   # for Debian 13 and Rocky Linux 10 examples.
   # WARNING: If the VM cannot reach Packer's HTTP server, use cd_files instead.
   # See: https://developer.hashicorp.com/packer/plugins/builders/vsphere/vsphere-iso#cd-configuration
-  boot_wait    = "10s"
+  boot_wait = "10s"
   boot_command = [
     # TODO: Replace with OS-specific boot commands.
     # See packer/http/ for preseed/kickstart files.
@@ -101,10 +106,10 @@ source "vsphere-iso" "bootstrap" {
 
   # ---- Communicator ----
   communicator = "ssh"
-  ssh_username  = "root"
-  ssh_password  = "packer"
-  ssh_port      = 22
-  ssh_timeout   = "20m"
+  ssh_username = "root"
+  ssh_password = "packer"
+  ssh_port     = 22
+  ssh_timeout  = "20m"
 
   # ---- Template conversion ----
   # Convert the finished VM to a vSphere template. Templates are read-only
@@ -125,7 +130,7 @@ build {
 
   # Step 1: Create the packer-build user BEFORE Ansible runs.
   provisioner "shell" {
-    script = "${path.root}/../packer/scripts/bootstrap-user.sh"
+    script = "${path.root}/../../scripts/bootstrap-user.sh"
     environment_vars = [
       "BUILD_PUBLIC_KEY=${build.SSHPublicKey}",
       "ADMIN_GROUP=${var.admin_group}",
@@ -134,7 +139,7 @@ build {
 
   # Step 2: Run the bootstrap Ansible play.
   provisioner "ansible" {
-    playbook_file = "${path.root}/../packer/bootstrap.yml"
+    playbook_file = "${path.root}/../../bootstrap.yml"
     user          = var.build_username
     ansible_env_vars = [
       "ANSIBLE_CONFIG=${local.ansible_project_root}/ansible.cfg",
@@ -168,7 +173,7 @@ build {
 
   # Step 4: Sysprep — clean the image before template conversion.
   provisioner "shell" {
-    script          = "${path.root}/../packer/scripts/sysprep.sh"
+    script          = "${path.root}/../../scripts/sysprep.sh"
     execute_command = "sudo bash '{{ .Path }}'"
   }
 }

@@ -7,8 +7,8 @@
 # USAGE:
 #   cp packer/vars/hetzner.pkrvars.hcl.example packer/vars/hetzner.pkrvars.hcl
 #   # edit packer/vars/hetzner.pkrvars.hcl with your values
-#   packer init packer/builds/hetzner.pkr.hcl
-#   packer build -var-file=packer/vars/hetzner.pkrvars.hcl packer/builds/hetzner.pkr.hcl
+#   packer init packer/builds/hetzner/
+#   packer build -var-file=packer/vars/hetzner.pkrvars.hcl packer/builds/hetzner/
 # =============================================================================
 
 # Hetzner Cloud API Token with Read/Write permissions.

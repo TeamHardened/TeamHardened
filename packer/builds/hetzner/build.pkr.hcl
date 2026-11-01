@@ -1,5 +1,5 @@
 # =============================================================================
-# hetzner.pkr.hcl — Packer build definition for Hetzner Cloud
+# builds/hetzner/build.pkr.hcl — Packer build definition for Hetzner Cloud
 #
 # Creates a Hetzner Cloud snapshot (golden image) with the bootstrap Ansible
 # roles pre-applied. Nodes launched from this snapshot skip straight to the
@@ -18,12 +18,17 @@
 #   build on cx22 costs less than €0.01. Snapshots are billed at €0.0119/GB/month.
 #
 # USAGE:
-#   packer init packer/builds/hetzner.pkr.hcl
-#   packer build -var-file=packer/vars/hetzner.pkrvars.hcl packer/builds/hetzner.pkr.hcl
+#   packer init packer/builds/hetzner/
+#   packer build -var-file=packer/vars/hetzner.pkrvars.hcl packer/builds/hetzner/
 # =============================================================================
 
 packer {
   required_plugins {
+    # The ansible provisioner is a plugin of its own since Packer 1.10.
+    ansible = {
+      version = ">= 1.1.0"
+      source  = "github.com/hashicorp/ansible"
+    }
     hcloud = {
       version = ">= 1.4.0"
       source  = "github.com/hetznercloud/hcloud"
@@ -52,9 +57,9 @@ source "hcloud" "bootstrap" {
 
   # Communicator: SSH as root (Hetzner base images use root SSH by default).
   communicator = "ssh"
-  ssh_username  = "root"
-  ssh_port      = 22
-  ssh_timeout   = "10m"
+  ssh_username = "root"
+  ssh_port     = 22
+  ssh_timeout  = "10m"
 }
 
 build {
@@ -66,7 +71,7 @@ build {
   # and if packer-build is not in that group before the reload, Packer's
   # SSH session will be rejected. See bootstrap-user.sh for full explanation.
   provisioner "shell" {
-    script = "${path.root}/../packer/scripts/bootstrap-user.sh"
+    script = "${path.root}/../../scripts/bootstrap-user.sh"
     environment_vars = [
       "BUILD_PUBLIC_KEY=${build.SSHPublicKey}",
       "ADMIN_GROUP=${var.admin_group}",
@@ -75,7 +80,7 @@ build {
 
   # Step 2: Run the bootstrap Ansible play (base, users, ssh, firewall roles).
   provisioner "ansible" {
-    playbook_file = "${path.root}/../packer/bootstrap.yml"
+    playbook_file = "${path.root}/../../bootstrap.yml"
     user          = var.build_username
     ansible_env_vars = [
       "ANSIBLE_CONFIG=${local.ansible_project_root}/ansible.cfg",
@@ -87,7 +92,7 @@ build {
 
   # Step 3: Sysprep — clean the image before the snapshot is taken.
   provisioner "shell" {
-    script          = "${path.root}/../packer/scripts/sysprep.sh"
+    script          = "${path.root}/../../scripts/sysprep.sh"
     execute_command = "sudo bash '{{ .Path }}'"
   }
 }

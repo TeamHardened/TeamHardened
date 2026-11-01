@@ -1,5 +1,5 @@
 # =============================================================================
-# hyperv.pkr.hcl — Hyper-V-specific Packer variable declarations
+# builds/hyperv/variables.pkr.hcl — Hyper-V-specific Packer variable declarations
 #
 # NOTE: Hyper-V builds require a Windows host with Hyper-V enabled.
 #       The hyperv-iso builder is built into Packer — no plugin is required.

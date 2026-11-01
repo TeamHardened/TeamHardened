@@ -133,14 +133,14 @@ jobs:
         run: ansible-galaxy collection install -r requirements.yml
 
       - name: Packer init (download Linode plugin)
-        run: packer init packer/builds/linode.pkr.hcl
+        run: packer init packer/builds/linode/
 
       - name: Packer validate
         run: |
           packer validate \
             -var "linode_token=${LINODE_TOKEN}" \
             -var "os_family=debian" \
-            packer/builds/linode.pkr.hcl
+            packer/builds/linode/
         # Note: validate checks HCL syntax and variable bindings but does not
         # create any cloud resources — safe to run without credentials in PRs
         # (LINODE_TOKEN would be empty for fork PRs, causing validate to fail
@@ -154,7 +154,7 @@ jobs:
             -var "os_family=debian" \
             -var "linode_image=linode/debian13" \
             -var "linode_region=us-east" \
-            packer/builds/linode.pkr.hcl
+            packer/builds/linode/
 
   # ===========================================================================
   # Hetzner Cloud golden image build
@@ -195,14 +195,14 @@ jobs:
         run: ansible-galaxy collection install -r requirements.yml
 
       - name: Packer init (download Hetzner plugin)
-        run: packer init packer/builds/hetzner.pkr.hcl
+        run: packer init packer/builds/hetzner/
 
       - name: Packer validate
         run: |
           packer validate \
             -var "hcloud_token=${HCLOUD_TOKEN}" \
             -var "os_family=debian" \
-            packer/builds/hetzner.pkr.hcl
+            packer/builds/hetzner/
 
       - name: Packer build
         run: |
@@ -212,4 +212,4 @@ jobs:
             -var "os_family=debian" \
             -var "hcloud_base_image=debian-13" \
             -var "hcloud_location=nbg1" \
-            packer/builds/hetzner.pkr.hcl
+            packer/builds/hetzner/

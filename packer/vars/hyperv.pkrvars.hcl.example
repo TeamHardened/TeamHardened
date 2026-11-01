@@ -12,7 +12,7 @@
 # USAGE (from Administrator PowerShell):
 #   Copy-Item packer\vars\hyperv.pkrvars.hcl.example packer\vars\hyperv.pkrvars.hcl
 #   # Edit packer\vars\hyperv.pkrvars.hcl
-#   packer build -var-file=packer/vars/hyperv.pkrvars.hcl packer/builds/hyperv.pkr.hcl
+#   packer build -var-file=packer/vars/hyperv.pkrvars.hcl packer/builds/hyperv/
 # =============================================================================
 
 # ISO URL.

@@ -128,7 +128,7 @@ jobs:
           packer version
 
       - name: Check Packer HCL formatting
-        run: packer fmt --check --diff packer/
+        run: packer fmt -check -diff -recursive packer/
         # --check: exit non-zero if any file needs formatting (CI gate)
         # --diff:  print the diff so the developer knows what to fix
-        # Fix locally with: packer fmt packer/
+        # Fix locally with: packer fmt -recursive packer/

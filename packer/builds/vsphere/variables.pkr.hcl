@@ -1,5 +1,5 @@
 # =============================================================================
-# vsphere.pkr.hcl — VMware vSphere-specific Packer variable declarations
+# builds/vsphere/variables.pkr.hcl — VMware vSphere-specific Packer variable declarations
 # =============================================================================
 
 # vCenter Server hostname or IP address.

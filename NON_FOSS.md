@@ -62,8 +62,8 @@ Used as Packer build targets and as deployment destinations. None are required �
 
 | Provider | Used in | Nature |
 |---|---|---|
-| **Linode / Akamai** | `packer/builds/linode.pkr.hcl`, `packer-build.yml` | Proprietary IaaS; requires paid account |
-| **Hetzner Cloud** | `packer/builds/hetzner.pkr.hcl`, `packer-build.yml` | Proprietary IaaS; requires paid account |
+| **Linode / Akamai** | `packer/builds/linode/`, `packer-build.yml` | Proprietary IaaS; requires paid account |
+| **Hetzner Cloud** | `packer/builds/hetzner/`, `packer-build.yml` | Proprietary IaaS; requires paid account |
 | **AWS S3** | `roles/backup/` — Restic repository backend | Proprietary object storage; requires paid account; [MinIO 🡽](https://min.io/) (AGPL) is a self-hosted S3-compatible alternative |
 | **Backblaze B2** | `roles/backup/` — Restic repository backend | Proprietary object storage; requires paid account |
 | **Wasabi** | `roles/backup/README.md` — Restic repository backend | Proprietary S3-compatible storage; [MinIO 🡽](https://min.io/) as above |
@@ -78,8 +78,8 @@ Used only as Packer build targets for golden image creation. The playbook itself
 
 | Tool | Used in | Nature | FOSS alternative |
 |---|---|---|---|
-| **VMware vSphere / ESXi** | `packer/builds/vsphere.pkr.hcl` | Proprietary; commercial license required for production use | [Proxmox VE 🡽](https://www.proxmox.com/) (AGPL) |
-| **Hyper-V** | `packer/builds/hyperv.pkr.hcl` | Proprietary; requires a Windows Server license | [Proxmox VE 🡽](https://www.proxmox.com/) (AGPL), [KVM/QEMU 🡽](https://www.qemu.org/) |
+| **VMware vSphere / ESXi** | `packer/builds/vsphere/` | Proprietary; commercial license required for production use | [Proxmox VE 🡽](https://www.proxmox.com/) (AGPL) |
+| **Hyper-V** | `packer/builds/hyperv/` | Proprietary; requires a Windows Server license | [Proxmox VE 🡽](https://www.proxmox.com/) (AGPL), [KVM/QEMU 🡽](https://www.qemu.org/) |
 
 ---
 
@@ -97,8 +97,8 @@ Files affected: the entire `packer/` directory and references in `REQUIREMENTS.m
 
 The Proxmox VE hypervisor is licensed under the AGPL and is fully FOSS. The enterprise APT repository (`pve-enterprise`) — which provides faster access to updates and security patches — requires a paid subscription. The free community repository (`pve-no-subscription`) is available without payment but lags behind on updates and is not recommended for production by Proxmox.
 
-This affects `packer/builds/proxmox.pkr.hcl` only if the Packer build VM is running on a Proxmox host with the enterprise repository.
+This affects `packer/builds/proxmox/` only if the Packer build VM is running on a Proxmox host with the enterprise repository.
 
 ### VirtualBox (GPL core, proprietary Extension Pack)
 
-VirtualBox itself is GPL-licensed (FOSS). The VirtualBox Extension Pack — which adds USB 2.0/3.0, RDP, and disk encryption support — is proprietary and free for personal use only; commercial use requires a license. The Packer VirtualBox build in `packer/builds/virtualbox.pkr.hcl` does not use the Extension Pack.
+VirtualBox itself is GPL-licensed (FOSS). The VirtualBox Extension Pack — which adds USB 2.0/3.0, RDP, and disk encryption support — is proprietary and free for personal use only; commercial use requires a license. The Packer VirtualBox build in `packer/builds/virtualbox/` does not use the Extension Pack.

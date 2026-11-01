@@ -1,5 +1,5 @@
 # =============================================================================
-# linode.pkr.hcl — Packer build definition for Linode
+# builds/linode/build.pkr.hcl — Packer build definition for Linode
 #
 # Creates a private Linode Image (golden image) with the bootstrap Ansible
 # roles pre-applied. Nodes launched from this image skip straight to the
@@ -21,12 +21,17 @@
 #     Linode Cloud Manager → Images → (image) → Clone
 #
 # USAGE:
-#   packer init packer/builds/linode.pkr.hcl
-#   packer build -var-file=packer/vars/linode.pkrvars.hcl packer/builds/linode.pkr.hcl
+#   packer init packer/builds/linode/
+#   packer build -var-file=packer/vars/linode.pkrvars.hcl packer/builds/linode/
 # =============================================================================
 
 packer {
   required_plugins {
+    # The ansible provisioner is a plugin of its own since Packer 1.10.
+    ansible = {
+      version = ">= 1.1.0"
+      source  = "github.com/hashicorp/ansible"
+    }
     linode = {
       version = ">= 1.0.0"
       source  = "github.com/linode/linode"
@@ -53,9 +58,9 @@ source "linode" "bootstrap" {
   # The bootstrap-user.sh provisioner creates packer-build before the ansible
   # provisioner runs. The ansible provisioner then connects as packer-build.
   communicator = "ssh"
-  ssh_username  = "root"
-  ssh_port      = 22
-  ssh_timeout   = "10m"
+  ssh_username = "root"
+  ssh_port     = 22
+  ssh_timeout  = "10m"
 }
 
 build {
@@ -67,7 +72,7 @@ build {
   # and if packer-build is not in that group before the reload, Packer's
   # SSH session will be rejected. See bootstrap-user.sh for full explanation.
   provisioner "shell" {
-    script = "${path.root}/../packer/scripts/bootstrap-user.sh"
+    script = "${path.root}/../../scripts/bootstrap-user.sh"
     environment_vars = [
       # build.SSHPublicKey is the ephemeral public key Packer generated for
       # this build. bootstrap-user.sh writes it to packer-build's authorized_keys.
@@ -81,7 +86,7 @@ build {
   # to the project's ansible.cfg so Packer uses the same configuration as a
   # normal provisioning run.
   provisioner "ansible" {
-    playbook_file = "${path.root}/../packer/bootstrap.yml"
+    playbook_file = "${path.root}/../../bootstrap.yml"
     user          = var.build_username
     ansible_env_vars = [
       "ANSIBLE_CONFIG=${local.ansible_project_root}/ansible.cfg",
@@ -97,7 +102,7 @@ build {
   # but shell provisioners reconnect from scratch using the source block's
   # ssh_username = "root").
   provisioner "shell" {
-    script          = "${path.root}/../packer/scripts/sysprep.sh"
+    script          = "${path.root}/../../scripts/sysprep.sh"
     execute_command = "sudo bash '{{ .Path }}'"
   }
 }

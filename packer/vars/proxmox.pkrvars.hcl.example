@@ -7,8 +7,8 @@
 # USAGE:
 #   cp packer/vars/proxmox.pkrvars.hcl.example packer/vars/proxmox.pkrvars.hcl
 #   # edit packer/vars/proxmox.pkrvars.hcl with your values
-#   packer init packer/builds/proxmox.pkr.hcl
-#   packer build -var-file=packer/vars/proxmox.pkrvars.hcl packer/builds/proxmox.pkr.hcl
+#   packer init packer/builds/proxmox/
+#   packer build -var-file=packer/vars/proxmox.pkrvars.hcl packer/builds/proxmox/
 # =============================================================================
 
 # Proxmox VE API URL.
@@ -18,7 +18,7 @@ proxmox_api_url = "https://proxmox.lan:8006/api2/json"
 
 # Proxmox API username in user@realm format.
 # Recommended: create a dedicated API user with minimal permissions.
-# See packer/variables/proxmox.pkr.hcl for required permission list.
+# See packer/builds/proxmox/variables.pkr.hcl for required permission list.
 # In Proxmox UI: Datacenter → Permissions → Users → Add User
 proxmox_username = "packer@pve"
 

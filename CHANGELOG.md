@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-11-01
+
+- **Packer builds run from a directory per platform**, `packer/builds/<platform>/`. Run them as `packer build -var-file=packer/vars/<platform>.pkrvars.hcl packer/builds/<platform>/`, not on a single `.pkr.hcl` file. Until now none of the six builds could run as documented: each build's variables were in another directory, its script paths pointed one level off, and the Ansible provisioner (a plugin of its own since Packer 1.10) was never required. The Hyper-V build also lacked its plugin, and Proxmox now uses the `boot_iso` block (plugin 1.2.0 or newer). Each platform directory holds a copy of the shared `packer/variables/common.pkr.hcl` (edit that one). `sh ci/check-packer.sh` checks that the copies match it, checks formatting (now recursively, so the build files are covered) and validates every platform for every OS family. CI runs it in all five systems.
+
 ## 2026-10-31
 
 - **Three example profiles**, complete deployments to copy before a first run: `inventories/profiles/low-maintenance`, `small-business` and `high-assurance`, each with a README saying whom it suits, what it protects against, what it costs, what it leaves out, and the steps after the first run. The first run now also creates `hosts.yml` in a directory that holds settings but no hosts (a copied profile), keeping those settings, and asks for the server's WireGuard address when they turn WireGuard on. `ci/check-profiles.py` checks that the example deployments name only existing settings, with their defaults' types.

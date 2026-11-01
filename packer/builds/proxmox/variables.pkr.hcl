@@ -1,5 +1,5 @@
 # =============================================================================
-# proxmox.pkr.hcl — Proxmox VE-specific Packer variable declarations
+# builds/proxmox/variables.pkr.hcl — Proxmox VE-specific Packer variable declarations
 # =============================================================================
 
 # Proxmox VE API URL.

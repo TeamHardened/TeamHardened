@@ -1,5 +1,5 @@
 # =============================================================================
-# virtualbox.pkr.hcl — VirtualBox-specific Packer variable declarations
+# builds/virtualbox/variables.pkr.hcl — VirtualBox-specific Packer variable declarations
 # =============================================================================
 
 # URL to the OS ISO file.

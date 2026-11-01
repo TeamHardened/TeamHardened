@@ -2,8 +2,15 @@
 # common.pkr.hcl — shared Packer variable declarations and locals
 #
 # These variables and locals are consumed by all platform build files.
-# Platform-specific variable files (linode.pkr.hcl, hetzner.pkr.hcl, etc.)
-# declare additional variables used only by their respective builders.
+# Each platform's variables.pkr.hcl (packer/builds/<platform>/) declares the
+# variables only its builder uses.
+#
+# Edit this file, packer/variables/common.pkr.hcl, never a copy. Packer reads
+# one directory per build, so each packer/builds/<platform>/ holds an
+# identical copy (copies, not links: a Windows checkout turns a link into a
+# text file). Refresh them after an edit, and ci/check-packer.sh fails until
+# they match:
+#   for d in packer/builds/*/; do cp packer/variables/common.pkr.hcl "$d"; done
 # =============================================================================
 
 # The deployment whose settings the image is built with (its admin
@@ -64,10 +71,11 @@ variable "admin_group" {
 locals {
   # Absolute path to the Ansible project root (the directory containing
   # playbook.yml, ansible.cfg, roles/, inventories/, etc.).
-  # abspath resolves packer/../ to the real on-disk path so Ansible can find
-  # its config file and roles regardless of the working directory from
-  # which packer build is invoked.
-  ansible_project_root = abspath("${path.root}/..")
+  # path.root is the platform's directory (packer/builds/<platform>/), so
+  # three levels up; abspath resolves it to the real on-disk path so Ansible
+  # can find its config file and roles regardless of the working directory
+  # from which packer build is invoked.
+  ansible_project_root = abspath("${path.root}/../../..")
 
   # Timestamp in a sortable format, used as the default image tag when
   # var.image_tag is not set.

@@ -179,46 +179,14 @@ pipelines:
     # passwords). Packer validates the variable types and HCL structure
     # without attempting to authenticate against any cloud provider.
     #
-    # Uses parallel: to validate all platforms simultaneously — equivalent
-    # to GitHub Actions' matrix strategy.
+    # Formatting, then init and validate for every platform and OS family
+    # (ci/check-packer.sh explains what it checks).
     # -----------------------------------------------------------------------
-    - parallel:
-        - step:
-            name: packer validate — Linode
-            image: hashicorp/packer:1.16.1
-            script:
-              - packer init packer/builds/linode.pkr.hcl
-              - packer validate -var "linode_token=ci-placeholder" -var "os_family=debian" packer/builds/linode.pkr.hcl
-        - step:
-            name: packer validate — Hetzner
-            image: hashicorp/packer:1.16.1
-            script:
-              - packer init packer/builds/hetzner.pkr.hcl
-              - packer validate -var "hcloud_token=ci-placeholder" -var "os_family=debian" packer/builds/hetzner.pkr.hcl
-        - step:
-            name: packer validate — Proxmox
-            image: hashicorp/packer:1.16.1
-            script:
-              - packer init packer/builds/proxmox.pkr.hcl
-              - packer validate -var "proxmox_password=ci-placeholder" -var "os_family=debian" packer/builds/proxmox.pkr.hcl
-        - step:
-            name: packer validate — vSphere
-            image: hashicorp/packer:1.16.1
-            script:
-              - packer init packer/builds/vsphere.pkr.hcl
-              - packer validate -var "vsphere_password=ci-placeholder" -var "os_family=debian" packer/builds/vsphere.pkr.hcl
-        - step:
-            name: packer validate — VirtualBox
-            image: hashicorp/packer:1.16.1
-            script:
-              - packer init packer/builds/virtualbox.pkr.hcl
-              - packer validate -var "os_family=debian" packer/builds/virtualbox.pkr.hcl
-        - step:
-            name: packer validate — Hyper-V
-            image: hashicorp/packer:1.16.1
-            script:
-              - packer init packer/builds/hyperv.pkr.hcl
-              - packer validate -var "os_family=debian" packer/builds/hyperv.pkr.hcl
+    - step:
+        name: packer fmt and validate — every platform
+        image: hashicorp/packer:1.16.1
+        script:
+          - sh ci/check-packer.sh
 
     # -----------------------------------------------------------------------
     # gitleaks secret scan
@@ -287,7 +255,7 @@ pipelines:
     # `packer fmt --check` exits non-zero if any HCL file needs formatting.
     # `--diff` prints the diff so the developer can see exactly what needs to
     # change without running packer fmt locally.
-    # Fix locally with: packer fmt packer/
+    # Fix locally with: packer fmt -recursive packer/
     # -----------------------------------------------------------------------
     - step:
         name: packer fmt check
@@ -299,7 +267,7 @@ pipelines:
         script:
           # --check: exit non-zero if any file needs formatting (CI gate)
           # --diff:  print the diff so the developer knows what to fix
-          - packer fmt --check --diff packer/
+          - packer fmt -check -diff -recursive packer/
 
     # =========================================================================
     # MOLECULE ROLE TESTS (from molecule.yml)
@@ -861,15 +829,15 @@ pipelines:
             - ansible-galaxy collection install -r requirements.yml
 
             # Packer init downloads the Linode plugin
-            - packer init packer/builds/linode.pkr.hcl
+            - packer init packer/builds/linode/
 
             # Validate before building — catches HCL errors before spending
             # cloud resources
-            - packer validate -var "linode_token=${LINODE_TOKEN}" -var "os_family=debian" packer/builds/linode.pkr.hcl
+            - packer validate -var "linode_token=${LINODE_TOKEN}" -var "os_family=debian" packer/builds/linode/
 
             # Build the golden image
             - packer build -var "linode_token=${LINODE_TOKEN}" -var "image_tag=${BITBUCKET_COMMIT}" -var "os_family=debian" -var "linode_image=linode/debian13"
-              -var "linode_region=us-east" packer/builds/linode.pkr.hcl
+              -var "linode_region=us-east" packer/builds/linode/
 
     packer-build-hetzner:
       - step:
@@ -890,14 +858,14 @@ pipelines:
             - ansible-galaxy collection install -r requirements.yml
 
             # Packer init downloads the Hetzner plugin
-            - packer init packer/builds/hetzner.pkr.hcl
+            - packer init packer/builds/hetzner/
 
             # Validate before building
-            - packer validate -var "hcloud_token=${HCLOUD_TOKEN}" -var "os_family=debian" packer/builds/hetzner.pkr.hcl
+            - packer validate -var "hcloud_token=${HCLOUD_TOKEN}" -var "os_family=debian" packer/builds/hetzner/
 
             # Build the golden image
             - packer build -var "hcloud_token=${HCLOUD_TOKEN}" -var "image_tag=${BITBUCKET_COMMIT}" -var "os_family=debian" -var "hcloud_base_image=debian-13"
-              -var "hcloud_location=nbg1" packer/builds/hetzner.pkr.hcl
+              -var "hcloud_location=nbg1" packer/builds/hetzner/
 
     packer-build-all:
       - parallel:
@@ -914,10 +882,10 @@ pipelines:
                 - packer version
                 - pip install -r ci/requirements.txt
                 - ansible-galaxy collection install -r requirements.yml
-                - packer init packer/builds/linode.pkr.hcl
-                - packer validate -var "linode_token=${LINODE_TOKEN}" -var "os_family=debian" packer/builds/linode.pkr.hcl
+                - packer init packer/builds/linode/
+                - packer validate -var "linode_token=${LINODE_TOKEN}" -var "os_family=debian" packer/builds/linode/
                 - packer build -var "linode_token=${LINODE_TOKEN}" -var "image_tag=${BITBUCKET_COMMIT}" -var "os_family=debian" -var
-                  "linode_image=linode/debian13" -var "linode_region=us-east" packer/builds/linode.pkr.hcl
+                  "linode_image=linode/debian13" -var "linode_region=us-east" packer/builds/linode/
 
           - step:
               name: Build Hetzner snapshot
@@ -932,7 +900,7 @@ pipelines:
                 - packer version
                 - pip install -r ci/requirements.txt
                 - ansible-galaxy collection install -r requirements.yml
-                - packer init packer/builds/hetzner.pkr.hcl
-                - packer validate -var "hcloud_token=${HCLOUD_TOKEN}" -var "os_family=debian" packer/builds/hetzner.pkr.hcl
+                - packer init packer/builds/hetzner/
+                - packer validate -var "hcloud_token=${HCLOUD_TOKEN}" -var "os_family=debian" packer/builds/hetzner/
                 - packer build -var "hcloud_token=${HCLOUD_TOKEN}" -var "image_tag=${BITBUCKET_COMMIT}" -var "os_family=debian" -var
-                  "hcloud_base_image=debian-13" -var "hcloud_location=nbg1" packer/builds/hetzner.pkr.hcl
+                  "hcloud_base_image=debian-13" -var "hcloud_location=nbg1" packer/builds/hetzner/

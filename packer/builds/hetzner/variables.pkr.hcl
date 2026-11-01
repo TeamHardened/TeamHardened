@@ -1,5 +1,5 @@
 # =============================================================================
-# hetzner.pkr.hcl — Hetzner Cloud-specific Packer variable declarations
+# builds/hetzner/variables.pkr.hcl — Hetzner Cloud-specific Packer variable declarations
 # =============================================================================
 
 # Hetzner Cloud API Token.

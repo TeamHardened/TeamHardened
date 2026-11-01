@@ -1,5 +1,5 @@
 # =============================================================================
-# hyperv.pkr.hcl — Packer build definition for Hyper-V
+# builds/hyperv/build.pkr.hcl — Packer build definition for Hyper-V
 #
 # Creates a Hyper-V VM with the bootstrap Ansible roles pre-applied.
 # This is local-only and requires a Windows host with Hyper-V enabled.
@@ -30,10 +30,24 @@
 #   No additional driver installation is required.
 #
 # USAGE (from PowerShell as Administrator):
-#   packer build -var-file=packer/vars/hyperv.pkrvars.hcl packer/builds/hyperv.pkr.hcl
+#   packer build -var-file=packer/vars/hyperv.pkrvars.hcl packer/builds/hyperv/
 # =============================================================================
 
-# NOTE: No packer {} plugin block required — hyperv-iso is a built-in source.
+# hyperv-iso is a plugin of its own since Packer 1.10, as is the ansible
+# provisioner.
+packer {
+  required_plugins {
+    # The ansible provisioner is a plugin of its own since Packer 1.10.
+    ansible = {
+      version = ">= 1.1.0"
+      source  = "github.com/hashicorp/ansible"
+    }
+    hyperv = {
+      version = ">= 1.1.0"
+      source  = "github.com/hashicorp/hyperv"
+    }
+  }
+}
 
 source "hyperv-iso" "bootstrap" {
   iso_url      = var.hyperv_iso_url
@@ -53,34 +67,34 @@ source "hyperv-iso" "bootstrap" {
   generation = var.hyperv_generation
 
   # UEFI Secure Boot: verifies bootloader and kernel signatures.
-  enable_secure_boot    = var.hyperv_enable_secure_boot
-  secure_boot_template  = var.hyperv_secure_boot_template
+  enable_secure_boot   = var.hyperv_enable_secure_boot
+  secure_boot_template = var.hyperv_secure_boot_template
 
   # ---- HTTP server (preseed/kickstart) ----
-  http_directory = "${path.root}/../packer/http"
+  http_directory = "${path.root}/../../http"
   http_port_min  = 8080
   http_port_max  = 8090
 
   # ---- Boot sequence ----
-  # NOTE: boot_command is OS-specific. See packer/builds/proxmox.pkr.hcl for
+  # NOTE: boot_command is OS-specific. See packer/builds/proxmox/ for
   # Debian 13 and Rocky Linux 10 examples.
   # NOTE: Generation 2 VMs use a UEFI boot menu. The boot_command may differ
   # from BIOS-based VMs (e.g. no <esc> for GRUB, use <wait> timings that match
   # the UEFI shell startup).
-  boot_wait    = "5s"
+  boot_wait = "5s"
   boot_command = [
     # TODO: Replace with OS-specific boot commands.
     # See packer/http/ for preseed/kickstart files.
-    # See packer/builds/proxmox.pkr.hcl comments for examples.
+    # See packer/builds/proxmox/ comments for examples.
     # NOTE: Adjust wait times for Hyper-V's UEFI startup sequence.
   ]
 
   # ---- Communicator ----
   communicator = "ssh"
-  ssh_username  = "root"
-  ssh_password  = "packer"
-  ssh_port      = 22
-  ssh_timeout   = "20m"
+  ssh_username = "root"
+  ssh_password = "packer"
+  ssh_port     = 22
+  ssh_timeout  = "20m"
 
   # Shutdown command after provisioning.
   shutdown_command = "sudo systemctl poweroff"
@@ -92,7 +106,7 @@ build {
 
   # Step 1: Create the packer-build user BEFORE Ansible runs.
   provisioner "shell" {
-    script = "${path.root}/../packer/scripts/bootstrap-user.sh"
+    script = "${path.root}/../../scripts/bootstrap-user.sh"
     environment_vars = [
       "BUILD_PUBLIC_KEY=${build.SSHPublicKey}",
       "ADMIN_GROUP=${var.admin_group}",
@@ -101,7 +115,7 @@ build {
 
   # Step 2: Run the bootstrap Ansible play.
   provisioner "ansible" {
-    playbook_file = "${path.root}/../packer/bootstrap.yml"
+    playbook_file = "${path.root}/../../bootstrap.yml"
     user          = var.build_username
     ansible_env_vars = [
       "ANSIBLE_CONFIG=${local.ansible_project_root}/ansible.cfg",
@@ -113,7 +127,7 @@ build {
 
   # Step 3: Sysprep — clean the image before export.
   provisioner "shell" {
-    script          = "${path.root}/../packer/scripts/sysprep.sh"
+    script          = "${path.root}/../../scripts/sysprep.sh"
     execute_command = "sudo bash '{{ .Path }}'"
   }
 }

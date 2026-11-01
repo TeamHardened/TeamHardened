@@ -195,30 +195,15 @@ shellcheck:
 # attempting to authenticate against any cloud provider.
 #
 # Platforms validated: linode, hetzner, proxmox, vsphere, virtualbox, hyperv
-# (matching packer/builds/*.pkr.hcl)
+# (matching packer/builds/*/)
 # ---------------------------------------------------------------------------
 packer-validate:
   stage: lint
   image: hashicorp/packer:1.16.1
   script:
-    # Linode
-    - packer init packer/builds/linode.pkr.hcl
-    - packer validate -var "linode_token=ci-placeholder" -var "os_family=debian" packer/builds/linode.pkr.hcl
-    # Hetzner
-    - packer init packer/builds/hetzner.pkr.hcl
-    - packer validate -var "hcloud_token=ci-placeholder" -var "os_family=debian" packer/builds/hetzner.pkr.hcl
-    # Proxmox
-    - packer init packer/builds/proxmox.pkr.hcl
-    - packer validate -var "proxmox_password=ci-placeholder" -var "os_family=debian" packer/builds/proxmox.pkr.hcl
-    # vSphere
-    - packer init packer/builds/vsphere.pkr.hcl
-    - packer validate -var "vsphere_password=ci-placeholder" -var "os_family=debian" packer/builds/vsphere.pkr.hcl
-    # VirtualBox
-    - packer init packer/builds/virtualbox.pkr.hcl
-    - packer validate -var "os_family=debian" packer/builds/virtualbox.pkr.hcl
-    # Hyper-V
-    - packer init packer/builds/hyperv.pkr.hcl
-    - packer validate -var "os_family=debian" packer/builds/hyperv.pkr.hcl
+    # Formatting, then init and validate for every platform and OS family
+    # (ci/check-packer.sh explains what it checks).
+    - sh ci/check-packer.sh
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
@@ -308,10 +293,10 @@ packer-fmt-check:
   stage: validate
   image: hashicorp/packer:1.16.1
   script:
-    - packer fmt --check --diff packer/
+    - packer fmt -check -diff -recursive packer/
     # --check: exit non-zero if any file needs formatting (CI gate)
     # --diff:  print the diff so the developer knows what to fix
-    # Fix locally with: packer fmt packer/
+    # Fix locally with: packer fmt -recursive packer/
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
@@ -629,12 +614,12 @@ build-linode:
     - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml
   script:
-    - packer init packer/builds/linode.pkr.hcl
+    - packer init packer/builds/linode/
     # validate checks HCL syntax and variable bindings but does not
     # create any cloud resources
-    - packer validate -var "linode_token=${LINODE_TOKEN}" -var "os_family=debian" packer/builds/linode.pkr.hcl
+    - packer validate -var "linode_token=${LINODE_TOKEN}" -var "os_family=debian" packer/builds/linode/
     - packer build -var "linode_token=${LINODE_TOKEN}" -var "image_tag=${CI_COMMIT_SHA}" -var "os_family=debian" -var "linode_image=linode/debian13" -var
-      "linode_region=us-east" packer/builds/linode.pkr.hcl
+      "linode_region=us-east" packer/builds/linode/
   rules:
     # Only build on push to main when bootstrap-related files change
     - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
@@ -671,10 +656,10 @@ build-hetzner:
     - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml
   script:
-    - packer init packer/builds/hetzner.pkr.hcl
-    - packer validate -var "hcloud_token=${HCLOUD_TOKEN}" -var "os_family=debian" packer/builds/hetzner.pkr.hcl
+    - packer init packer/builds/hetzner/
+    - packer validate -var "hcloud_token=${HCLOUD_TOKEN}" -var "os_family=debian" packer/builds/hetzner/
     - packer build -var "hcloud_token=${HCLOUD_TOKEN}" -var "image_tag=${CI_COMMIT_SHA}" -var "os_family=debian" -var "hcloud_base_image=debian-13" -var
-      "hcloud_location=nbg1" packer/builds/hetzner.pkr.hcl
+      "hcloud_location=nbg1" packer/builds/hetzner/
   rules:
     # Only build on push to main when bootstrap-related files change
     - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'

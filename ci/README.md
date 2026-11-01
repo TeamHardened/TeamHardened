@@ -91,12 +91,8 @@ yamllint .
 # 4. Shell script analysis
 shellcheck packer/scripts/*.sh
 
-# 5. Packer HCL formatting
-packer fmt --check --diff packer/
-
-# 6. Packer syntax validation (one per platform)
-packer init packer/builds/linode.pkr.hcl
-packer validate -var "linode_token=placeholder" packer/builds/linode.pkr.hcl
+# 5-6. Packer formatting, then validation of every platform and OS family
+sh ci/check-packer.sh
 
 # 7. Secret scan (full git history)
 gitleaks detect --config .gitleaks.toml --source .
@@ -261,37 +257,23 @@ rm -f /home/*/.bash_history 2>/dev/null || true
 
 ### 5. Packer HCL formatting and validation
 
-**Two separate checks:**
-
-**Formatting check** — verifies all `.pkr.hcl` files are formatted to Packer's canonical style:
-
 ```bash
-packer fmt --check --diff packer/
+sh ci/check-packer.sh
 ```
 
-`--check` exits with code 1 if any file needs reformatting. `--diff` shows you exactly what would change. To fix automatically:
+It checks that every `.pkr.hcl` file under `packer/` is in Packer's canonical style (`packer fmt -check -recursive`), then runs `packer init` and `packer validate` for each platform (`packer/builds/<platform>/`), once per OS family (`debian`, `ubuntu`, `rhel`, `suse`). Validation uses the platform's example var file, with placeholders for what an example can't hold: the API token or password, and the ISO's checksum. It creates no cloud resource and logs in nowhere. CI runs the same script. To fix the formatting:
 
 ```bash
-packer fmt packer/
+packer fmt -recursive packer/
 ```
 
-**Syntax validation** — verifies the HCL syntax and variable bindings without creating any cloud resources:
+Packer reads one file, or every `.pkr.hcl` in one directory. So each platform is a directory holding its `build.pkr.hcl`, its `variables.pkr.hcl`, and a copy of the shared `packer/variables/common.pkr.hcl`. Run Packer on the directory, never on one file in it. Edit the shared file there, never a copy, then refresh the copies; the script fails until they match:
 
 ```bash
-# Download the plugin first (only needed once per build file)
-packer init packer/builds/linode.pkr.hcl
-
-# Validate with a placeholder value for the API token
-packer validate \
-  -var "linode_token=placeholder" \
-  -var "os_family=debian" \
-  packer/builds/linode.pkr.hcl
+for d in packer/builds/*/; do cp packer/variables/common.pkr.hcl "$d"; done
 ```
 
-Replace `linode` with whichever platform you edited (`hetzner`, `proxmox`, `vsphere`, `virtualbox`, `hyperv`). Each platform needs its own sensitive variable substituted:
-
-| Platform | Variable to placeholder |
-|---|---|
+---|---|
 | `linode` | `linode_token` |
 | `hetzner` | `hcloud_token` |
 | `proxmox` | `proxmox_password` |

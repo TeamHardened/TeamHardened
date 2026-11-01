@@ -1,5 +1,5 @@
 # =============================================================================
-# linode.pkr.hcl — Linode-specific Packer variable declarations
+# builds/linode/variables.pkr.hcl — Linode-specific Packer variable declarations
 # =============================================================================
 
 # Linode Personal Access Token.
