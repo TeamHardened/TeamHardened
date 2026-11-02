@@ -90,6 +90,10 @@ build {
     user          = var.build_username
     ansible_env_vars = [
       "ANSIBLE_CONFIG=${local.ansible_project_root}/ansible.cfg",
+      # packer/bootstrap.yml is outside the repository root, where Ansible
+      # finds roles/ by itself (a roles_path in ansible.cfg would point
+      # Molecule's scenarios at their own directory instead).
+      "ANSIBLE_ROLES_PATH=${local.ansible_project_root}/roles",
       "ANSIBLE_BECOME_ASK_PASS=False",
       "ANSIBLE_FORCE_COLOR=1",
     ]
