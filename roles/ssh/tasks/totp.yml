@@ -159,13 +159,14 @@
     group: root
     mode: "0600"
     # One active admin per line: name, email, totp_reset (- when unset),
-    # tab-separated. Same active test as the users role: a missing or false
-    # `suspended` is active. Suspended admins are left out, so their state
-    # is dropped and they never hold a window.
+    # role (superuser or project-admin), tab-separated. Same active test as
+    # the users role: a missing or false `suspended` is active. Suspended
+    # admins are left out, so their state is dropped and they never hold a
+    # window. The role tells the sync who must have a sudo password.
     content: |
       {% for u in (admin_users | rejectattr('suspended', 'defined') | list)
                   + (admin_users | selectattr('suspended', 'defined') | rejectattr('suspended') | list) %}
-      {{ u.name }}	{{ u.email | default('-', true) }}	{{ u.totp_reset | default('-', true) }}
+      {{ u.name }}	{{ u.email | default('-', true) }}	{{ u.totp_reset | default('-', true) }}	{{ u.role | default('superuser', true) }}
       {% endfor %}
 
 # sshd_config Includes this file (sshd -t fails on a missing Include), so it

@@ -131,7 +131,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 
 > **The playbook never sets or knows a password; a superuser sets their own first one with `set-sudo-password`, offered right after their TOTP setup.**
 >
-> sudo asks superusers for their password, the speed bump against a stolen session. A password the playbook handed out would be known to whoever set it, so accounts are created without one. The one sudo rule a superuser can use without a password runs `/usr/local/sbin/set-first-password`, which changes only the caller's own account, only while it has no password at all, and only to one that meets the host's [password standard](../base/README.md#password-standards) (`pwscore`). sudo does not I/O-log it, since its input is the password. `set-sudo-password` shows the rules in plain words (written from the same settings as the check), says why a password was refused, and asks for another until one is accepted or the admin skips with an empty one. A check that cannot run at all (a broken `pwquality.conf`) is reported as the server's fault, not the password's. Later changes are `passwd`, which asks for the current one. Each first password raises a notice to the security list; every run lists superusers who have none yet, and their every login reminds them.
+> sudo asks superusers for their password, the speed bump against a stolen session. A password the playbook handed out would be known to whoever set it, so accounts are created without one. The one sudo rule a superuser can use without a password runs `/usr/local/sbin/set-first-password`, which changes only the caller's own account, only while it has no password at all, and only to one that meets the host's [password standard](../base/README.md#password-standards) (`pwscore`). sudo does not I/O-log it, since its input is the password. `set-sudo-password` shows the rules in plain words (written from the same settings as the check), says why a password was refused, and asks for another until one is accepted. The password is required, not offered: until a superuser has one, every SSH login (key + code) can only choose it, through the ssh role's forced first-login command, and sudo, Ansible as them, and every other command wait. A check that cannot run at all (a broken `pwquality.conf`) is reported as the server's fault, not the password's, and alerted to the security list. Later changes are `passwd`, which asks for the current one. Each first password raises a notice to the security list; every run lists superusers who have none yet, and their every login reminds them.
 >
 > **In the code:** [the helper](templates/set-first-password.j2#L6 "§doc users.first-password"), [the tasks](tasks/main.yml#L495 "§doc users.first-password-tasks").
 
@@ -270,7 +270,7 @@ Every interactive login of an admin who manages projects prints one line: `Proje
 
 ### A forgotten sudo password
 
-Another superuser clears it, and the admin sets a new one with `set-sudo-password`:
+Another superuser clears it; the admin's next SSH login (`ssh -t`) then asks for a new one, and allows nothing else until it is set:
 
 ```bash
 sudo usermod -p '!' <admin>

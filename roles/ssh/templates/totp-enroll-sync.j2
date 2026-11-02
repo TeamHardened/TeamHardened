@@ -15,8 +15,15 @@
 #   expired   the window closed unused; key-only logins are refused until
 #             a new totp_reset date or `sudo totp-enroll <admin>`
 #
+# A superuser who has TOTP but no sudo password yet gets the same forced
+# command (after key + code): every SSH login can only choose the password,
+# until one is set (set-first-password runs this sync then). A superuser
+# without one cannot use sudo, so a shell would only invite working around
+# it.
+#
 # Input: /etc/totp-enroll/admins, written by the playbook, one active admin
-# per line: name, email (or -), totp_reset date (or -), tab-separated.
+# per line: name, email (or -), totp_reset date (or -), role (superuser or
+# project-admin), tab-separated.
 # State: /var/lib/totp-enroll/<admin> (root, 0600), key=value lines.
 # Output: /etc/security/totp-pending (pam_listfile: these admins get nullok)
 # and /etc/ssh/sshd_totp_pending.conf (their forced command). The two always
@@ -112,12 +119,13 @@ secret, if any, no longer works. If this was not arranged, log in and check
 fi
 
 # --- 1. Reconcile with the playbook's list of active admins ------------------
-declare -A active=()
+declare -A active=() superuser=()
 if [ -f "$ADMINS" ]; then
-  while IFS=$'\t' read -r u email reset; do
+  while IFS=$'\t' read -r u email reset role; do
     [[ $u =~ $NAME_RE ]] || continue
     getent passwd "$u" > /dev/null || continue
     active[$u]=1
+    [ "${role:-superuser}" = project-admin ] || superuser[$u]=1
     [ "$email" = - ] && email=""
     [ "$reset" = - ] && reset=""
     f=$STATE_DIR/$u
@@ -221,7 +229,18 @@ install_if_changed() {
 
 list_of() { [ $# -gt 0 ] && printf '%s\n' "$@" | sort -u; return 0; }
 
+# Enrolled superusers without a sudo password: no password at all is '!',
+# '!!', '*' or empty (a locked real hash starts with '!' and is longer).
+needs_password=()
+for u in "${!superuser[@]}"; do
+  f=$STATE_DIR/$u
+  [ "$(field "$f" state)" = enrolled ] || continue
+  case "$(getent shadow "$u" | cut -d: -f2)" in
+    ''|'!'|'!!'|'*'|'!*') needs_password+=("$u") ;;
+  esac
+done
 new_list=$(list_of "${pending[@]}")
+forced_list=$(list_of "${pending[@]}" "${needs_password[@]}")
 old_list=$(cat "$PAM_LIST" 2>/dev/null || true)
 # Step 1: PAM keeps only admins in both lists (removals take effect first).
 both=$(comm -12 <(printf '%s\n' "$old_list" | sed '/^$/d' | sort -u) \
@@ -230,10 +249,11 @@ install_if_changed "$both" "$PAM_LIST" 0644 || true
 
 # Step 2: sshd's forced command for the new list.
 block="# Managed by totp-enroll-sync — do not edit. Admins inside their TOTP
-# enrollment window: a key-only login may only run setup-totp.sh."
-if [ -n "$new_list" ]; then
+# enrollment window (a key-only login may only run setup-totp.sh), and
+# superusers without a sudo password (key + code may only choose one)."
+if [ -n "$forced_list" ]; then
   block="$block
-Match User $(printf '%s' "$new_list" | paste -sd, -)
+Match User $(printf '%s' "$forced_list" | paste -sd, -)
     ForceCommand $FIRST_LOGIN
     AllowTcpForwarding no
     AllowAgentForwarding no

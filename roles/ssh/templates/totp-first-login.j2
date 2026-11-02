@@ -3,26 +3,48 @@
 # Role: ssh | Template: totp-first-login.j2
 # Deployed to: /usr/local/sbin/totp-first-login
 #
-# sshd's forced command for admins inside their TOTP enrollment window
-# (/etc/ssh/sshd_totp_pending.conf). Their key-only login runs this instead
-# of a shell or the command they asked for: it enrolls them with
-# setup-totp.sh, asks a superuser to choose their own sudo password
-# (set-sudo-password, users role), then the session ends. Their next login
-# needs key + code.
+# sshd's forced command (/etc/ssh/sshd_totp_pending.conf) for two kinds of
+# login, which run this instead of a shell or the command they asked for:
+#   - an admin inside their TOTP enrollment window (key alone): it enrolls
+#     them with setup-totp.sh, then asks a superuser for their sudo password;
+#   - a superuser who has TOTP but no sudo password yet (key + code): it
+#     asks for the password.
+# A superuser's sudo password is required, not offered: until one is set,
+# every SSH login ends up here (set-sudo-password, users role, has no way to
+# skip it). The session then ends; the next login is an ordinary one.
 set -euo pipefail
 
 secret="$(getent passwd "$(id -un)" | cut -d: -f6)/.google_authenticator"
 
+# Superusers without a sudo password (project-admins need none: the check
+# fails for them, and nothing is asked).
+needs_password() {
+  [ -x /usr/local/bin/set-sudo-password ] &&
+    [ "$(sudo -n /usr/local/sbin/set-first-password --check 2> /dev/null)" = unset ]
+}
+
+if [ ! -t 0 ] || [ ! -t 1 ]; then
+  if [ -e "$secret" ] && needs_password; then
+    echo "$(id -un) has to choose a sudo password before anything else on this server."
+  else
+    echo "$(id -un) has to set up TOTP before anything else on this server."
+  fi
+  echo "Log in interactively, with a terminal:  ssh -t $(id -un)@$(hostname -f 2>/dev/null || hostname)"
+  exit 1
+fi
+
 if [ -e "$secret" ]; then
+  if needs_password; then
+    echo "Welcome back, $(id -un). You have no sudo password yet, and you need"
+    echo "one before anything else here: sudo, and Ansible as you, use it."
+    /usr/local/bin/set-sudo-password
+    echo
+    echo "Log in again now: your next login is an ordinary one."
+    exit 0
+  fi
   echo "TOTP is already set up for $(id -un). The server finishes within a"
   echo "minute; then log in again, with your SSH key and a code from the app."
   exit 0
-fi
-
-if [ ! -t 0 ] || [ ! -t 1 ]; then
-  echo "$(id -un) has to set up TOTP before anything else on this server."
-  echo "Log in interactively, with a terminal:  ssh -t $(id -un)@$(hostname -f 2>/dev/null || hostname)"
-  exit 1
 fi
 
 echo "Welcome, $(id -un). Logins on this server need your SSH key and a"
@@ -31,8 +53,8 @@ echo "Set it up now; until you do, this is all your key can do here."
 /usr/local/sbin/setup-totp.sh
 # Superusers also need a sudo password, which nobody has set for them (the
 # users role); project-admins need none, and this does nothing for them.
-if [ -x /usr/local/bin/set-sudo-password ]; then
-  /usr/local/bin/set-sudo-password --if-needed || true
+if needs_password; then
+  /usr/local/bin/set-sudo-password || true
 fi
 echo
 echo "Log in again now, with your SSH key and the code from the app."

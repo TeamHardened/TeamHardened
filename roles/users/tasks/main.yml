@@ -531,10 +531,10 @@
     _no_password: "{{ users_superusers | map(attribute='name') | select('in', _unset) | list }}"
   ansible.builtin.debug:
     msg: >-
-      No sudo password yet for {{ _no_password | join(', ') }}: each logs in
-      (key + TOTP) and runs set-sudo-password, which the first login after
-      TOTP setup also offers. Until then they cannot use sudo, and Ansible
-      cannot become root as them (-K).
+      No sudo password yet for {{ _no_password | join(', ') }}: each must
+      choose one at their next SSH login (key + TOTP, ssh -t), which can do
+      nothing else until they do. Until then they cannot use sudo, and
+      Ansible cannot become root as them (-K).
   when: _no_password | length > 0
 
 - name: "⚠️  WARNING: sudo I/O session logging is disabled"

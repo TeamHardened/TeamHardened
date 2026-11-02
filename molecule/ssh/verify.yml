@@ -523,11 +523,51 @@
       ansible.builtin.assert:
         that:
           - >-
-            totp_after_enroll.stdout_lines == ['testadmin: enrolled', 'pam=[]', '0']
+            totp_after_enroll.stdout_lines == ['testadmin: enrolled', 'pam=[]', '1']
         fail_msg: >-
           After testadmin enrolled, totp-enroll-sync should mark them enrolled and
-          empty both lists, so the key alone no longer gets in. Got
-          {{ totp_after_enroll.stdout_lines }}.
+          empty the PAM list, so the key alone no longer gets in, but keep them
+          in sshd's forced-command list: a superuser without a sudo password
+          can only choose one. Got {{ totp_after_enroll.stdout_lines }}.
+
+    # A superuser's sudo password is required: with TOTP but without one,
+    # key + code reach only the password dialog (here without a terminal,
+    # so it says what to do and ends).
+    - name: Log in as testadmin (key + code) before they have a sudo password
+      ansible.builtin.command:
+        argv: *ssh_login_argv
+        stdin: ""
+      # The previous time step's code (inside the module's WINDOW_SIZE): the
+      # login after this one uses the current code, which DISALLOW_REUSE
+      # would refuse a second time.
+      environment:
+        <<: *ssh_login_env
+        TOTP_OFFSET: "-1"
+      register: ssh_login_no_password
+      changed_when: false
+      failed_when: false
+
+    # As set-first-password would; the first-password tests below clear it
+    # again.
+    - name: Give testadmin a sudo password, then sync
+      ansible.builtin.shell: |
+        printf 'testadmin:%s\n' 'temporary lantern 42' | chpasswd
+        /usr/local/sbin/totp-enroll-sync > /dev/null
+        grep -c '^Match' /etc/ssh/sshd_totp_pending.conf || true
+      register: totp_after_password
+      changed_when: true
+
+    - name: Assert a missing sudo password allows nothing else, and its end lifts that
+      ansible.builtin.assert:
+        that:
+          - "'has to choose a sudo password' in ssh_login_no_password.stdout"
+          - totp_after_password.stdout == '0'
+        fail_msg: >-
+          Expected testadmin's login (key + code) without a sudo password to
+          reach only the password dialog, and the forced command to go once a
+          password exists. Got {{ ssh_login_no_password.stdout_lines }}
+          {{ ssh_login_no_password.stderr_lines[-3:] }}; forced blocks after:
+          {{ totp_after_password.stdout }}.
 
     - name: Log in as testadmin over SSH (key + correct TOTP code)
       ansible.builtin.command:
@@ -685,12 +725,19 @@
     # the password, so sudo must not I/O-log it.
     # -------------------------------------------------------------------------
 
+    # Cleared as for a forgotten one (README: A forgotten sudo password).
+    - name: Clear testadmin's sudo password
+      ansible.builtin.shell: |
+        usermod -p '!' testadmin
+        /usr/local/sbin/totp-enroll-sync > /dev/null
+      changed_when: true
+
     - name: Try a weak first sudo password, then a strong one
       ansible.builtin.shell: |
         state() { getent shadow testadmin | cut -d: -f2 | cut -c1-3; }
         echo "check=$(su - testadmin -c 'sudo -n /usr/local/sbin/set-first-password --check')"
         # A weak one is refused with the reason and asked again; an empty
-        # one then skips.
+        # one is no way out either; only the end of input stops it.
         printf 'abc\nabc\n\n' | su - testadmin -c set-sudo-password > /tmp/molecule-weak.out 2>&1
         echo "weak=$? shadow=$(state)"
         # A passphrase: the nist standard asks for length, not a mix.
@@ -699,6 +746,7 @@
         echo "sudo=$(su - testadmin -c "printf 'quiet lantern orbit 7\n' | sudo -S -k -p '' id -u" 2>/dev/null)"
         printf 'An0ther-Passw0rd!\n' | su - testadmin -c 'sudo -n /usr/local/sbin/set-first-password' > /dev/null 2>&1
         echo "again=$?"
+        echo "forced=$(grep -c '^Match' /etc/ssh/sshd_totp_pending.conf || true)"
       register: first_password
       changed_when: true
 
@@ -738,11 +786,14 @@
           - "first_password_weak.stdout is search('At least 8 characters')"
           - "first_password_weak.stdout is search('Not accepted: .*(short|simplistic|DIFFERENT)')"
           - "first_password_weak.stdout is search('does not meet the rules')"
-          - "first_password_weak.stdout is search('Skipped: you have no sudo password yet')"
+          - "first_password_weak.stdout is search('A sudo password is required')"
+          - "first_password_weak.stdout is search('No sudo password set')"
+          - first_password.stdout_lines[5] == 'forced=0'
         fail_msg: >-
           Expected: no password at first; a weak one refused with the rules and
-          the reason, then skipped with an empty one (the account still without
-          one: {{ first_password_weak.stdout_lines }});
+          the reason, an empty one not accepted either, the account still without
+          one at the end of input ({{ first_password_weak.stdout_lines }});
+          the forced password dialog at SSH login lifted once it is set;
           a strong one accepted, after which sudo works with it; a
           second first-password refused; set-first-password never I/O-logged
           (no TSID in its sudo.log line, while ordinary sudo commands have one),
