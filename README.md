@@ -167,6 +167,12 @@ ansible-playbook playbook.yml -i inventories/production --check --diff --ask-vau
 ansible-playbook playbook.yml -i inventories/production --tags <role_name> --ask-vault-pass
 ```
 
+**Or create the servers from golden images:** [packer/](packer/README.md) builds an image with the bootstrap roles already applied, and [launch.yml](roles/launch/README.md) creates the servers you list in `hosts.yml` from it, on Linode, Hetzner Cloud, Proxmox VE or vSphere. Each new server is hardened from its first boot, so the first run above becomes each admin's first login and the full run.
+
+```bash
+ansible-playbook launch.yml -i inventories/production --ask-vault-pass
+```
+
 **Updating a host you provisioned earlier:** after pulling a newer version of this repository, read [CHANGELOG.md](CHANGELOG.md) from the date of your last run. Entries marked ⚠️ need action before you run the playbook again.
 
 ## Architecture
@@ -186,8 +192,8 @@ The order keeps a first run safe. Bootstrap puts admin accounts, key + TOTP SSH 
 
 | Directory | Purpose |
 |---|---|
-| roles/ | Playbook roles (in order run) — [base](#kernel--system-hardening), [users](#user-and-account-management), [ssh](#ssh-hardening), [firewall](#firewall), [knockd](#vpn-and-private-access), [tailscale](#vpn-and-private-access), [cloudflared](#vpn-and-private-access), [wireguard](#vpn-and-private-access), [auditd](#audit-logging), [logging](#logging-and-alerting), [docker](#container-and-deployed-service-security), [k8s_storage](#kubernetes-storage), [mail_relay](#logging-and-alerting), [webhook](#logging-and-alerting), [crowdsec](#intrusion-detection), [ids](#intrusion-detection), [falco](#runtime-security), [wazuh_agent](#host-intrusion-detection-and-siem-agent), [security_scanning](#file-integrity-and-malware-detection), [gui](#remote-graphical-access), [backup](#backups), [bunkerweb](#web-application-firewall), [monitoring_exporter](#host-monitoring), [monitoring_server](#host-monitoring), [sbom_scan](#container-and-deployed-service-security) |
-| [packer/](packer/README.md) | Golden image builds — pre-baked bootstrap hardening for Linode, Hetzner, Proxmox, vSphere, VirtualBox, and Hyper-V |
+| roles/ | Playbook roles (in order run) — [base](#kernel--system-hardening), [users](#user-and-account-management), [ssh](#ssh-hardening), [firewall](#firewall), [knockd](#vpn-and-private-access), [tailscale](#vpn-and-private-access), [cloudflared](#vpn-and-private-access), [wireguard](#vpn-and-private-access), [auditd](#audit-logging), [logging](#logging-and-alerting), [docker](#container-and-deployed-service-security), [k8s_storage](#kubernetes-storage), [mail_relay](#logging-and-alerting), [webhook](#logging-and-alerting), [crowdsec](#intrusion-detection), [ids](#intrusion-detection), [falco](#runtime-security), [wazuh_agent](#host-intrusion-detection-and-siem-agent), [security_scanning](#file-integrity-and-malware-detection), [gui](#remote-graphical-access), [backup](#backups), [bunkerweb](#web-application-firewall), [monitoring_exporter](#host-monitoring), [monitoring_server](#host-monitoring), [sbom_scan](#container-and-deployed-service-security); and [launch](roles/launch/README.md), which `launch.yml` runs before them, to create servers from the golden images |
+| [packer/](packer/README.md) | Golden image builds — pre-baked bootstrap hardening for Linode, Hetzner, Proxmox, vSphere, VirtualBox, and Hyper-V; `launch.yml` creates servers from them on the first four |
 | [ci/](ci/README.md) | CI pipeline helpers — conflict checker, pip requirements, lint configuration |
 | [molecule/](molecule/README.md) | Molecule test scenarios, one or more per role that can be tested in containers (ssh, firewall, knockd, tailscale, wireguard, mail_relay, webhook, ids, docker_root, projects_podman, wazuh_agent, security_scanning, gui, backup, bunkerweb, monitoring_exporter, monitoring_server), on Debian 13, Ubuntu 26.04 or Rocky Linux 10 depending on the scenario |
 | [sbom/](sbom/README.md) | SBOM (Software Bill of Materials) and VEX (Vulnerability Exploitability eXchange) for CVE scan false-positive suppression |

@@ -141,6 +141,15 @@ machine or a machine with hypervisor access. VirtualBox and Hyper-V builds run
 locally and require enough RAM to run the VM during the build (2 GB minimum
 allocated to the build VM, so 3+ GB free on the host).
 
+### Creating servers (optional — launch.yml)
+
+Required only to create servers from the golden images with `launch.yml`
+([roles/launch/README.md](roles/launch/README.md)): the platforms' Python
+libraries, `pip install -r ci/requirements-launch.txt` in the same virtual
+environment (a few MB; the collections come with `requirements.yml`), and an
+API token or account for the platform (Linode, Hetzner Cloud, Proxmox VE or
+vSphere).
+
 ### CI/CD testing tools (optional — for local test runs)
 
 Required only to run the CI checks locally. GitHub Actions runs these

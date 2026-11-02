@@ -1,0 +1,24 @@
+---
+# Proxmox VE allows two VMs with one name; launch.yml treats the name as the
+# VM's identity, and refuses to guess between two.
+- name: Look for a Proxmox VM named {{ inventory_hostname }}
+  community.proxmox.proxmox_vm_info:
+    name: "{{ inventory_hostname }}"
+    type: qemu
+    network: true
+  register: _launch_pve_found
+
+- name: Refuse two VMs with this name
+  ansible.builtin.assert:
+    that: _launch_pve_found.proxmox_vms | length < 2
+    fail_msg: >-
+      {{ inventory_hostname }}: Proxmox has {{ _launch_pve_found.proxmox_vms | length }} VMs of
+      this name (IDs {{ _launch_pve_found.proxmox_vms | map(attribute='vmid') | join(', ') }}).
+      Rename or delete all but one.
+
+- name: Note whether it exists, and its address
+  ansible.builtin.set_fact:
+    _launch_found: "{{ _launch_pve_found.proxmox_vms | length > 0 }}"
+    _launch_address: "{{ _launch_pve_address }}"
+  vars:
+    _launch_pve_vm: "{{ _launch_pve_found.proxmox_vms | first | default({}) }}"

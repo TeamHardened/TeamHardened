@@ -1,0 +1,27 @@
+---
+# §doc launch.linode-root — A root password nobody knows
+# Linode will not create a server from an image without a root password or a
+# root SSH key. A key would stay in root's authorized_keys; a password lives
+# only in the shadow file and the Lish console. So: 40 random characters,
+# generated here, sent once, never printed or saved (the module keeps it out
+# of its output). Nobody can use it, and the full playbook run locks root's
+# password again (roles/users, "Root password locked").
+- name: Create the Linode from the golden image
+  linode.cloud.instance:
+    api_token: "{{ launch_linode_token }}"
+    label: "{{ inventory_hostname }}"
+    type: "{{ launch_linode_type }}"
+    region: "{{ launch_linode_region }}"
+    image: "{{ _launch_image }}"
+    root_pass: "{{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}"
+    private_ip: "{{ launch_linode_private_ip | bool }}"
+    firewall_id: "{{ launch_linode_firewall_id | int if launch_linode_firewall_id | int > 0 else omit }}"
+    tags: "{{ launch_linode_tags }}"
+    booted: true
+    wait: true
+    state: present
+  register: _launch_linode
+
+- name: Note the new Linode's address
+  ansible.builtin.set_fact:
+    _launch_address: "{{ _launch_linode.instance.ipv4 | reject('match', '^192\\.168\\.') | first }}"

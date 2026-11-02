@@ -13,7 +13,7 @@
 # WHAT IT CHECKS:
 #   Each top-level key in those defaults must appear as a whole word in
 #   at least one code file outside the defaults (roles/, playbook.yml,
-#   change-ssh-port.yml, templates/, tasks/; *.yml, *.yaml, *.j2, *.sh, *.py), or
+#   change-ssh-port.yml, launch.yml, templates/, tasks/; *.yml, *.yaml, *.j2, *.sh, *.py), or
 #   inside a "{{ ... }}" expression of another default (a setting
 #   that only feeds another setting is still used). READMEs and molecule/
 #   do not count: they describe or set variables, they do not
@@ -49,7 +49,7 @@ def allowed(key):
 
 
 def code_files():
-    paths = ['playbook.yml', 'change-ssh-port.yml']
+    paths = ['playbook.yml', 'change-ssh-port.yml', 'launch.yml']
     for top in ('roles', 'templates', 'tasks'):
         for root, _dirs, files in os.walk(top):
             # Not the defaults themselves: a setting's own definition is

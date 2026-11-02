@@ -1,0 +1,6 @@
+---
+# {{ ansible_managed }}
+# Written by launch.yml (roles/launch): how to reach {{ inventory_hostname }},
+# created on {{ launch_platform }}. It ranks above hosts.yml, so set the
+# address here, not there; delete this file when the server is deleted.
+ansible_host: {{ _launch_address }}

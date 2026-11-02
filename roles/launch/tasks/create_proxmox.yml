@@ -1,0 +1,43 @@
+---
+# The template's VM ID is the image (Packer's artifact ID). The clone takes
+# the next free VM ID, which Proxmox hands out per request: clone one host at
+# a time, so two clones never ask for it before either has taken it.
+- name: Clone the Proxmox VM from the golden template
+  community.proxmox.proxmox_kvm:
+    node: "{{ launch_proxmox_node }}"
+    vmid: "{{ _launch_image | int }}"
+    clone: "{{ _launch_image }}"
+    name: "{{ inventory_hostname }}"
+    full: "{{ launch_proxmox_full_clone | bool }}"
+    storage: "{{ launch_proxmox_storage if launch_proxmox_storage | length > 0 else omit }}"
+    # Copying a full clone's disks can take minutes.
+    timeout: 900
+    state: present
+  throttle: 1
+
+- name: Start the VM
+  community.proxmox.proxmox_kvm:
+    node: "{{ launch_proxmox_node }}"
+    name: "{{ inventory_hostname }}"
+    state: started
+
+# Proxmox learns the address from the QEMU guest agent the template has
+# (packer/builds/proxmox: qemu_agent), once the VM has booted and taken a
+# DHCP lease.
+- name: Wait for the guest agent to report the VM's address
+  community.proxmox.proxmox_vm_info:
+    name: "{{ inventory_hostname }}"
+    type: qemu
+    network: true
+  register: _launch_pve_new
+  until: _launch_pve_address | length > 0
+  retries: "{{ (launch_ssh_timeout_seconds | int / 10) | int }}"
+  delay: 10
+  vars:
+    _launch_pve_vm: "{{ (_launch_pve_new.proxmox_vms | default([]) | first | default({})) }}"
+
+- name: Note the new VM's address
+  ansible.builtin.set_fact:
+    _launch_address: "{{ _launch_pve_address }}"
+  vars:
+    _launch_pve_vm: "{{ _launch_pve_new.proxmox_vms | first }}"

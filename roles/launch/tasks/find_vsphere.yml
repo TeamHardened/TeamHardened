@@ -1,0 +1,18 @@
+---
+- name: Look for a vSphere VM named {{ inventory_hostname }}
+  vmware.vmware.vm_info:
+    datacenter: "{{ launch_vsphere_datacenter }}"
+    name: "{{ inventory_hostname }}"
+  register: _launch_vsphere_found
+
+- name: Refuse two VMs with this name
+  ansible.builtin.assert:
+    that: _launch_vsphere_found.vms | length < 2
+    fail_msg: >-
+      {{ inventory_hostname }}: vSphere has {{ _launch_vsphere_found.vms | length }} VMs of this
+      name in {{ launch_vsphere_datacenter }}. Rename or delete all but one.
+
+- name: Note whether it exists, and its address
+  ansible.builtin.set_fact:
+    _launch_found: "{{ _launch_vsphere_found.vms | length > 0 }}"
+    _launch_address: "{{ (_launch_vsphere_found.vms | first | default({})).ipv4 | default('', true) }}"

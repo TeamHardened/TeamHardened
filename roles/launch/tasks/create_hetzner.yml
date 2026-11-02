@@ -1,0 +1,58 @@
+---
+# §doc launch.hetzner-key — An SSH key, so no root password is emailed
+# A Hetzner server created without an SSH key gets a root password, which
+# Hetzner emails in plain text: a credential sitting in a mailbox. With a key
+# there is no password. The key is the first superuser's (public, so nothing
+# secret is uploaded), registered once in the Hetzner project; cloud-init puts
+# it in root's authorized_keys at first boot, where it is useless (sshd
+# refuses root: PermitRootLogin no), and the user data below deletes it.
+- name: Require a superuser with an SSH key
+  ansible.builtin.assert:
+    that: _launch_key | length > 0
+    fail_msg: >-
+      {{ inventory_hostname }}: Hetzner needs an SSH key at creation (see above), and no active
+      superuser in admin_users has an ssh_public_key.
+
+- name: Look up the SSH keys in the Hetzner project
+  hetzner.hcloud.ssh_key_info:
+  register: _launch_hcloud_keys
+
+# Hetzner refuses the same key twice, under any name: use it if it is there.
+- name: Register the first superuser's SSH key with Hetzner
+  hetzner.hcloud.ssh_key:
+    name: "launch-{{ _launch_key_owner.name }}"
+    public_key: "{{ _launch_key }}"
+    state: present
+  when: _launch_hcloud_key_name | length == 0
+  # One host at a time: two hosts registering the same key at once would
+  # collide.
+  throttle: 1
+  vars:
+    _launch_hcloud_key_name: &key_name >-
+      {{ _launch_hcloud_keys.hcloud_ssh_key_info
+         | selectattr('public_key', 'match', '^' ~ (_launch_key | regex_escape) ~ '( |$)')
+         | map(attribute='name') | first | default('') }}
+
+- name: Create the Hetzner server from the golden image
+  hetzner.hcloud.server:
+    name: "{{ inventory_hostname }}"
+    server_type: "{{ launch_hetzner_server_type }}"
+    location: "{{ launch_hetzner_location }}"
+    image: "{{ _launch_image }}"
+    ssh_keys: ["{{ _launch_hcloud_key_name if _launch_hcloud_key_name | length > 0 else 'launch-' ~ _launch_key_owner.name }}"]
+    firewalls: "{{ launch_hetzner_firewalls }}"
+    labels: "{{ launch_hetzner_labels }}"
+    # runcmd runs at the end of the first boot, after cloud-init installed
+    # the key: see the comment at the top.
+    user_data: |
+      #cloud-config
+      runcmd:
+        - [rm, -f, /root/.ssh/authorized_keys]
+    state: present
+  register: _launch_hcloud
+  vars:
+    _launch_hcloud_key_name: *key_name
+
+- name: Note the new server's address
+  ansible.builtin.set_fact:
+    _launch_address: "{{ _launch_hcloud.hcloud_server.ipv4_address }}"

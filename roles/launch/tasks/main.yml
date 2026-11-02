@@ -1,0 +1,138 @@
+---
+# =============================================================================
+# launch role — create this host from a golden image, if it does not exist
+#
+# Runs on the control machine (launch.yml: connection: local), once per
+# inventory host. Each platform has two task files: find_<platform>.yml looks
+# the server up by the host's name and sets _launch_found and
+# _launch_address; create_<platform>.yml creates it and sets _launch_address.
+# Between the two, one question lists every server about to be created.
+# =============================================================================
+
+# A host without launch_platform is a server that already exists (or one
+# created by hand): launch.yml leaves it alone.
+- name: Skip hosts that launch.yml does not create
+  ansible.builtin.meta: end_role
+  when: launch_platform | length == 0
+
+# §doc launch.validate — Settings checked before any API call
+- name: Check the launch settings
+  ansible.builtin.assert:
+    that:
+      - launch_platform in _launch_builders
+      # A server name becomes the host name (cloud-init, the login banner):
+      # letters, digits and inner hyphens, as DNS allows.
+      - inventory_hostname is match('^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$')
+      - _launch_image | length > 0
+      - _missing | length == 0
+    fail_msg: >-
+      {% if launch_platform not in _launch_builders %}{{ inventory_hostname }}: launch_platform is
+      '{{ launch_platform }}'; use linode, hetzner, proxmox or vsphere.
+      {% elif inventory_hostname is not match('^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$') %}{{ inventory_hostname }}:
+      the server is named after the host, so the host name may hold only letters, digits and inner
+      hyphens (at most 63).
+      {% elif _launch_image | length == 0 %}{{ inventory_hostname }}: no image to create it from.
+      Build one (packer/README.md), which records it in {{ inventory_dir }}/.packer-manifest.json ,
+      or set launch_image.
+      {% else %}{{ inventory_hostname }}: set {{ _missing | join(', ') }} (roles/launch/defaults/main.yml
+      says what each one is).{% endif %}
+  vars:
+    _required:
+      linode: [launch_linode_token, launch_linode_region, launch_linode_type]
+      hetzner: [launch_hetzner_token, launch_hetzner_location, launch_hetzner_server_type]
+      proxmox: [launch_proxmox_api_host, launch_proxmox_api_user, launch_proxmox_api_token_id,
+                launch_proxmox_api_token_secret, launch_proxmox_node]
+      vsphere: [launch_vsphere_hostname, launch_vsphere_username, launch_vsphere_password,
+                launch_vsphere_datacenter]
+    _missing: >-
+      {%- set ns = namespace(names=[]) -%}
+      {%- for v in _required[launch_platform] | default([])
+            if lookup('ansible.builtin.vars', v) | string | length == 0 -%}
+        {%- set ns.names = ns.names + [v] -%}
+      {%- endfor -%}
+      {{ ns.names }}
+
+# A fact, so the question below can list every host's image (hostvars has
+# facts, not role vars).
+- name: Note the image this host is created from
+  ansible.builtin.set_fact:
+    _launch_image_id: "{{ _launch_image }}"
+
+- name: Find the server on {{ launch_platform }}
+  ansible.builtin.include_tasks: "find_{{ launch_platform }}.yml"
+
+# §doc launch.confirm — One question before anything is created
+# One question for all hosts, after every lookup, so it lists exactly the
+# servers this run would create (and pay for).
+- name: Ask before creating servers
+  ansible.builtin.pause:
+    prompt: |-
+
+      These servers do not exist yet and will be created:
+      {% for h in _to_create %}
+        {{ h }}  on {{ hostvars[h].launch_platform }}, from image {{ hostvars[h]._launch_image_id }}
+      {% endfor %}
+
+      Create them? Type yes to continue
+  register: _launch_answer
+  run_once: true
+  when:
+    - launch_confirm | bool
+    - _to_create | length > 0
+  vars:
+    # Hosts without launch_platform stopped the role before the lookup.
+    _to_create: >-
+      {{ ansible_play_hosts | map('extract', hostvars) | selectattr('_launch_found', 'defined')
+         | rejectattr('_launch_found') | map(attribute='inventory_hostname') | list }}
+
+- name: Stop unless the answer was yes
+  ansible.builtin.fail:
+    msg: Nothing was created (the answer was not yes).
+  when:
+    - _launch_answer is not skipped
+    - (_launch_answer.user_input | default('')) | trim | lower != 'yes'
+
+- name: Create the server on {{ launch_platform }}
+  ansible.builtin.include_tasks: "create_{{ launch_platform }}.yml"
+  when: not _launch_found
+
+# §doc launch.record — The address, in the deployment's host_vars
+# The address goes into a file of its own rather than into hosts.yml, which
+# is yours: host_vars/<host>/ in the inventory directory is read on every
+# run, and ranks above hosts.yml, so ansible_host here is the one Ansible
+# uses. Delete the file when the server is deleted.
+- name: Create the host's host_vars directory
+  ansible.builtin.file:
+    path: "{{ inventory_dir }}/host_vars/{{ inventory_hostname }}"
+    state: directory
+    mode: "0755"
+
+- name: Record the server's address in the deployment
+  ansible.builtin.template:
+    src: launched.yml.j2
+    dest: "{{ inventory_dir }}/host_vars/{{ inventory_hostname }}/launched.yml"
+    mode: "0644"
+
+# The golden image's sshd listens on 22 (packer/README.md, "The SSH port
+# note"). OpenSSH in the banner tells sshd apart from a provider's
+# placeholder or a half-booted VM. Only for a server created now: one found
+# may be provisioned already, with SSH moved or behind port knocking.
+- name: Wait for SSH on the new server
+  ansible.builtin.wait_for:
+    host: "{{ _launch_address }}"
+    port: 22
+    search_regex: OpenSSH
+    timeout: "{{ launch_ssh_timeout_seconds | int }}"
+  when: not _launch_found
+
+- name: Show the next steps
+  ansible.builtin.debug:
+    msg: "{{ _existing if _launch_found else _created }}"
+  vars:
+    _existing:
+      - "{{ inventory_hostname }} already exists on {{ launch_platform }}, at {{ _launch_address }}: nothing was created."
+    _created:
+      - "{{ inventory_hostname }} is up at {{ _launch_address }} (recorded in {{ inventory_dir }}/host_vars/{{ inventory_hostname }}/launched.yml)."
+      - "Next: each admin logs in once, which enrolls TOTP and asks superusers for a sudo password:  ssh -t <name>@{{ _launch_address }}"
+      - "Then the full run, as your admin account:  scripts/ansible-connect.py -i {{ inventory_dir }} -l {{ inventory_hostname }}"
+      - "and  ansible-playbook playbook.yml -i {{ inventory_dir }} -l {{ inventory_hostname }} --ask-vault-pass"

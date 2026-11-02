@@ -1,0 +1,17 @@
+---
+# Linode labels are unique per account, so the label is the server's name.
+- name: Look for a Linode labelled {{ inventory_hostname }}
+  linode.cloud.instance_list:
+    api_token: "{{ launch_linode_token }}"
+    filters:
+      - name: label
+        values: ["{{ inventory_hostname }}"]
+  register: _launch_linode_found
+
+- name: Note whether it exists, and its address
+  ansible.builtin.set_fact:
+    _launch_found: "{{ _launch_linode_found.instances | length > 0 }}"
+    # The public IPv4 address: Linode's private addresses are 192.168.128.0/17.
+    _launch_address: >-
+      {{ (_launch_linode_found.instances | first | default({})).ipv4 | default([])
+         | reject('match', '^192\.168\.') | first | default('') }}

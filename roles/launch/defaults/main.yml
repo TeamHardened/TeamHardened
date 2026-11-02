@@ -1,0 +1,160 @@
+---
+# =============================================================================
+# launch role — settings and their defaults
+#
+# launch.yml creates servers from the golden images Packer built (packer/),
+# one per host that has launch_platform set. Set launch_platform on the host
+# in the deployment's hosts.yml (it decides which hosts are created), the
+# platform's account and placement in group_vars/all/settings.yml , and its
+# API secret in secrets.yml (vault).
+# =============================================================================
+
+# §doc launch.settings — Which hosts are created, and from which image
+# =============================================================================
+# What to create
+# Learn: roles/launch/README.md#a-server-from-a-golden-image
+# =============================================================================
+
+# Where this host is created: linode, hetzner, proxmox or vsphere. Empty: the
+# host is not launch.yml's to create (a server that already exists). Set it
+# per host (or per group) in hosts.yml, never for all hosts in settings.yml:
+# every host with a launch_platform that the platform does not have under its
+# name is created, and paid for.
+launch_platform: ""
+
+# The image to create the host from: a Linode image ID (private/12345), a
+# Hetzner snapshot ID, a Proxmox template's VM ID, or a vSphere template's
+# name. Empty: the newest image Packer built for launch_platform, from the
+# deployment's .packer-manifest.json (each build in packer/builds/ adds to it).
+launch_image: ""
+
+# Ask before creating anything. Creating a cloud server costs money from the
+# first hour, and a typo in hosts.yml would create a server nobody wanted.
+# false is for unattended runs (CI) that have already been reviewed.
+launch_confirm: true
+
+# How long to wait for the new server to answer on SSH (port 22, the golden
+# image's) before giving up. The first boot of a cloud server, or a clone of
+# a large Proxmox/vSphere template, can take several minutes.
+launch_ssh_timeout_seconds: 600
+
+# §doc launch.linode — Linode
+# =============================================================================
+# Linode (launch_platform: linode)
+# Learn: roles/launch/README.md#the-platforms
+# =============================================================================
+
+# API token (Linodes: Read/Write) from Cloud Manager → API Tokens, in the vault.
+launch_linode_token: "{{ vault_linode_token | default('') }}"
+
+# The data centre (us-east, eu-central, …: `linode-cli regions list`). A
+# private image can be used in every region, whichever one it was built in.
+launch_linode_region: ""
+
+# The plan (g6-standard-2 is 4 GB, the recommended size: see
+# REQUIREMENTS.md). `linode-cli linodes types` lists them.
+launch_linode_type: ""
+
+# A private address (192.168.128.0/17) for traffic between Linodes in the same
+# region, which does not leave the data centre.
+launch_linode_private_ip: false
+
+# A Cloud Firewall's ID to attach (0: none). The host's own UFW is the
+# firewall this playbook relies on; a Cloud Firewall in front of it filters
+# before traffic reaches the server, so a flood of blocked packets never
+# costs the server anything.
+launch_linode_firewall_id: 0
+
+# Tags shown in Cloud Manager, for finding and billing the servers.
+launch_linode_tags: []
+
+# §doc launch.hetzner — Hetzner Cloud
+# =============================================================================
+# Hetzner Cloud (launch_platform: hetzner)
+# Learn: roles/launch/README.md#the-platforms
+# =============================================================================
+
+# API token (Read & Write) from the project's Security → API tokens, in the vault.
+launch_hetzner_token: "{{ vault_hcloud_token | default('') }}"
+
+# The location (fsn1, nbg1, hel1, ash, hil, sin: `hcloud location list`).
+# Snapshots can be used in every location.
+launch_hetzner_location: ""
+
+# The server type (`hcloud server-type list`; 4 GB of memory is the
+# recommended size: see REQUIREMENTS.md).
+launch_hetzner_server_type: ""
+
+# Hetzner Cloud Firewalls to attach, by name (see launch_linode_firewall_id
+# for why one in front of UFW helps).
+launch_hetzner_firewalls: []
+
+# Labels shown in the Hetzner Console, as a dict (role: web).
+launch_hetzner_labels: {}
+
+# §doc launch.proxmox — Proxmox VE
+# =============================================================================
+# Proxmox VE (launch_platform: proxmox)
+# Learn: roles/launch/README.md#the-platforms
+# =============================================================================
+
+# The Proxmox VE API: the host name of a cluster node, and its port.
+launch_proxmox_api_host: ""
+launch_proxmox_api_port: 8006
+
+# An API token, not a password: Datacenter → Permissions → API Tokens. The
+# token's user (launch@pve) and its ID (the part after the "!": launch), and
+# the secret in the vault. Give it only what cloning needs: VM.Audit (to
+# find VMs by name), VM.Clone on the template, VM.Allocate where the clones
+# go, Datastore.AllocateSpace on their storage, SDN.Use on their bridge,
+# VM.PowerMgmt, and VM.GuestAgent.Audit (VM.Monitor before Proxmox VE 9) to
+# read the address from the guest agent.
+launch_proxmox_api_user: ""
+launch_proxmox_api_token_id: ""
+launch_proxmox_api_token_secret: "{{ vault_proxmox_token_secret | default('') }}"
+
+# Verify the API's TLS certificate. Proxmox starts with a self-signed one:
+# give its CA here (launch_proxmox_ca_path, the cluster's
+# /etc/pve/pve-root-ca.pem copied to your machine) rather than turning
+# verification off, which would send the token to whoever answers.
+launch_proxmox_validate_certs: true
+launch_proxmox_ca_path: ""
+
+# The node the clones are created on, and their disk storage (empty: the
+# template's own).
+launch_proxmox_node: ""
+launch_proxmox_storage: ""
+
+# A full clone copies the template's disks; a linked clone (false) shares
+# them, starts faster and takes less space, but every clone breaks if the
+# template is deleted or its storage fails.
+launch_proxmox_full_clone: true
+
+# §doc launch.vsphere — vSphere
+# =============================================================================
+# vSphere (launch_platform: vsphere)
+# Learn: roles/launch/README.md#the-platforms
+# =============================================================================
+
+# vCenter's host name, and an account that may deploy from the template
+# (the password in the vault).
+launch_vsphere_hostname: ""
+launch_vsphere_port: 443
+launch_vsphere_username: ""
+launch_vsphere_password: "{{ vault_vsphere_password | default('') }}"
+
+# Verify vCenter's TLS certificate (its CA in your machine's trust store).
+# false sends the password to whoever answers.
+launch_vsphere_validate_certs: true
+
+# Where the VMs go: the datacenter, then a cluster (empty: any host the
+# datacenter offers), a datastore (empty: the template's), and a VM folder
+# (empty: the datacenter's top folder).
+launch_vsphere_datacenter: ""
+launch_vsphere_cluster: ""
+launch_vsphere_datastore: ""
+launch_vsphere_folder: ""
+
+# The folder Packer put the template in (vsphere_folder in the Packer
+# variables, Templates by default).
+launch_vsphere_template_folder: Templates

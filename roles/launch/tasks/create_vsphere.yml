@@ -1,0 +1,28 @@
+---
+# The template's name is the image (Packer's artifact ID); Packer filed it in
+# launch_vsphere_template_folder.
+- name: Deploy the vSphere VM from the golden template
+  vmware.vmware.deploy_folder_template:
+    datacenter: "{{ launch_vsphere_datacenter }}"
+    template_name: "{{ _launch_image }}"
+    template_folder: "{{ launch_vsphere_template_folder }}"
+    vm_name: "{{ inventory_hostname }}"
+    vm_folder: "{{ launch_vsphere_folder if launch_vsphere_folder | length > 0 else omit }}"
+    cluster: "{{ launch_vsphere_cluster if launch_vsphere_cluster | length > 0 else omit }}"
+    datastore: "{{ launch_vsphere_datastore if launch_vsphere_datastore | length > 0 else omit }}"
+    power_on_after_deploy: true
+
+# vCenter learns the address from open-vm-tools, which the template has
+# (packer/builds/vsphere), once the VM has booted and taken a DHCP lease.
+- name: Wait for VMware Tools to report the VM's address
+  vmware.vmware.vm_info:
+    datacenter: "{{ launch_vsphere_datacenter }}"
+    name: "{{ inventory_hostname }}"
+  register: _launch_vsphere_new
+  until: (_launch_vsphere_new.vms | default([]) | first | default({})).ipv4 | default('', true) | length > 0
+  retries: "{{ (launch_ssh_timeout_seconds | int / 10) | int }}"
+  delay: 10
+
+- name: Note the new VM's address
+  ansible.builtin.set_fact:
+    _launch_address: "{{ (_launch_vsphere_new.vms | first).ipv4 }}"

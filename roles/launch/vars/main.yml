@@ -1,0 +1,50 @@
+---
+# Derived values: not settings (change the defaults/main.yml settings they
+# come from instead).
+
+# The builder_type Packer records in .packer-manifest.json for each platform's
+# build (packer/builds/<platform>/build.pkr.hcl).
+_launch_builders:
+  linode: linode
+  hetzner: hcloud
+  proxmox: proxmox-iso
+  vsphere: vsphere-iso
+
+# §doc launch.image — The newest golden image
+# The image this host is created from: launch_image, or the artifact ID of the
+# newest build for its platform in the deployment's .packer-manifest.json
+# (a dotfile: Ansible reads every other file in an inventory directory as
+# inventory, and would warn about this one on every run).
+_launch_manifest: >-
+  {{ lookup('ansible.builtin.file', inventory_dir ~ '/.packer-manifest.json', errors='ignore') or '{}' }}
+_launch_image: >-
+  {{ launch_image | string if launch_image | string | length > 0 else
+     ((_launch_manifest | from_json).builds | default([])
+      | selectattr('builder_type', 'equalto', _launch_builders[launch_platform] | default(''))
+      | sort(attribute='build_time') | map(attribute='artifact_id') | list | last | default('')) }}
+
+# The first active superuser with an SSH key: Hetzner installs that key for
+# root at creation (tasks/find_hetzner.yml says why). Its type and base64
+# part identify it whatever comment follows.
+_launch_key_owner: >-
+  {%- set ns = namespace(admin={}) -%}
+  {%- for u in admin_users | default([])
+        if not ns.admin
+        and (u.suspended | default(none)) is not string
+        and u.role | default('superuser') != 'project-admin'
+        and (u.ssh_public_key | default('')) | length > 0 -%}
+    {%- set ns.admin = u -%}
+  {%- endfor -%}
+  {{ ns.admin }}
+_launch_key: "{{ (_launch_key_owner.ssh_public_key | default('')).split()[:2] | join(' ') }}"
+
+# A Proxmox VM's IPv4 address (_launch_pve_vm: one VM from proxmox_vm_info
+# with network: true), as the QEMU guest agent reports it: the first one
+# not on the loopback interface and not link-local. Empty while the agent is
+# not running yet (the module then gives an error text, not a list).
+_launch_pve_address: >-
+  {{ ((_launch_pve_vm.network | default([])) if (_launch_pve_vm.network | default([])) is not string else [])
+     | rejectattr('name', 'equalto', 'lo') | selectattr('ip-addresses', 'defined')
+     | map(attribute='ip-addresses') | flatten
+     | selectattr('ip-address-type', 'equalto', 'ipv4') | map(attribute='ip-address')
+     | reject('match', '^(127|169\\.254)\\.') | first | default('') }}

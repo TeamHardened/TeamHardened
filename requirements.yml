@@ -16,3 +16,13 @@ collections:
     version: "2.2.2"
   - name: community.docker # not used by the roles; required by molecule's docker driver (molecule/)
     version: "5.4.0"
+  # launch.yml only (roles/launch): the platforms' APIs, called from the
+  # control machine. Their Python libraries are in ci/requirements-launch.txt .
+  - name: linode.cloud # instance, instance_list
+    version: "0.51.0"
+  - name: hetzner.hcloud # server, server_info, ssh_key, ssh_key_info
+    version: "7.2.0"
+  - name: community.proxmox # proxmox_kvm, proxmox_vm_info
+    version: "2.1.0"
+  - name: vmware.vmware # deploy_folder_template, vm_info
+    version: "2.12.0"

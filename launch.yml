@@ -1,0 +1,61 @@
+---
+# =============================================================================
+# launch.yml — create the deployment's servers from the golden images
+#
+# WHY A SEPARATE PLAYBOOK:
+# Packer (packer/) builds an image; this creates servers from it. It talks to
+# the platforms' APIs from your machine, and never logs in to the servers,
+# which do not exist until it has run. playbook.yml then provisions them, as
+# any other host.
+#
+# WHAT IT DOES, for each host in the inventory with launch_platform set:
+#   1. looks the server up on its platform by the host's name;
+#   2. after one question listing the servers that do not exist yet, creates
+#      each from the newest golden image (.packer-manifest.json) and starts it;
+#   3. records its address in host_vars/<host>/launched.yml ;
+#   4. waits until its SSH answers.
+# A server that exists is left as it is, also when a newer image exists:
+# replace it deliberately (delete it, then run this again).
+#
+# USAGE (from the repository root, after `pip install -r ci/requirements-launch.txt`):
+#   ansible-playbook launch.yml -i inventories/production --ask-vault-pass
+#   ansible-playbook launch.yml -i inventories/production -l node2 --ask-vault-pass
+# Press Enter at "BECOME password": nothing runs as root.
+# Then each admin's first login and the full run, as it prints. See
+# roles/launch/README.md .
+# =============================================================================
+
+- name: Create servers from the golden images
+  hosts: all
+  # The servers may not exist yet: every task runs here, on the control
+  # machine, with the Python that runs Ansible (the virtual environment that
+  # has the platforms' libraries).
+  connection: local
+  gather_facts: false
+  # Nothing here needs root: without this, ansible.cfg's become = True would
+  # run every task under sudo on your own machine. (ansible.cfg still asks
+  # for a BECOME password before the play starts: press Enter.)
+  become: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  # How each platform's modules reach its API, set once for all its tasks.
+  # Linode's modules have no group: they take launch_linode_token themselves.
+  module_defaults:
+    group/hetzner.hcloud.all:
+      api_token: "{{ launch_hetzner_token }}"
+    group/community.proxmox.proxmox:
+      api_host: "{{ launch_proxmox_api_host }}"
+      api_port: "{{ launch_proxmox_api_port | int }}"
+      api_user: "{{ launch_proxmox_api_user }}"
+      api_token_id: "{{ launch_proxmox_api_token_id }}"
+      api_token_secret: "{{ launch_proxmox_api_token_secret }}"
+      validate_certs: "{{ launch_proxmox_validate_certs | bool }}"
+      ca_path: "{{ launch_proxmox_ca_path if launch_proxmox_ca_path | length > 0 else omit }}"
+    group/vmware.vmware.vmware:
+      hostname: "{{ launch_vsphere_hostname }}"
+      port: "{{ launch_vsphere_port | int }}"
+      username: "{{ launch_vsphere_username }}"
+      password: "{{ launch_vsphere_password }}"
+      validate_certs: "{{ launch_vsphere_validate_certs | bool }}"
+  roles:
+    - role: launch

@@ -176,4 +176,13 @@ build {
     script          = "${path.root}/../../scripts/sysprep.sh"
     execute_command = "sudo bash '{{ .Path }}'"
   }
+
+  # Record the image in the deployment, for launch.yml (roles/launch): each
+  # build appends its image's ID to this file, and launch.yml creates
+  # servers from the newest one. A dotfile, so Ansible does not read it as
+  # inventory.
+  post-processor "manifest" {
+    output     = "${local.ansible_project_root}/${var.deployment}/.packer-manifest.json"
+    strip_path = true
+  }
 }

@@ -151,28 +151,36 @@ packer build -var-file=packer/vars/hyperv.pkrvars.hcl packer/builds/hyperv/
 
 ---
 
-## After launching a node from the image
+## Creating servers from the image
 
-The golden image gives you a hardened baseline. Finish provisioning each node:
+Each build records its image's ID in the deployment's `.packer-manifest.json` (Packer's `manifest` post-processor, at the end of every `build.pkr.hcl`; a dotfile, so Ansible does not read it as inventory). Keep it in the deployment's repository with the rest.
 
-1. **Launch a server** from the image/snapshot/template using your cloud provider's UI or API
-2. **Note the new server's IP address**
-3. **Add the server to the deployment's `hosts.yml`**, on port 22 (the image's):
-   ```yaml
-   all:
-     hosts:
-       node1: {ansible_host: 192.168.1.10, ansible_port: 22}
-   ```
-4. **Each admin enrolls first**, at their first login: the node opens an enrollment window a minute after it first boots (`ssh_totp_enroll_window_days`), and the server runs the TOTP setup itself, then asks superusers for their sudo password (see [TOTP enrollment](../roles/ssh/README.md#totp-enrollment)):
+**On Linode, Hetzner, Proxmox or vSphere**, list the servers in the deployment's `hosts.yml` with a `launch_platform`, and let [launch.yml](../roles/launch/README.md) create them from the newest image and note their addresses:
+
+```bash
+ansible-playbook launch.yml -i inventories/production --ask-vault-pass
+```
+
+**On VirtualBox or Hyper-V**, or by hand anywhere, launch a server from the image, template or export in the platform's UI or API, and add it to `hosts.yml` on port 22 (the image's):
+
+```yaml
+all:
+  hosts:
+    node1: {ansible_host: 192.168.1.10, ansible_port: 22}
+```
+
+Then, either way:
+
+1. **Each admin enrolls first**, at their first login: the node opens an enrollment window a minute after it first boots (`ssh_totp_enroll_window_days`), and the server runs the TOTP setup itself, then asks superusers for their sudo password (see [TOTP enrollment](../roles/ssh/README.md#totp-enrollment)):
    ```bash
    ssh -t admin1@192.168.1.10
    ```
-   Then **run the full playbook** as your admin account (this installs the container runtime, IDS, etc.):
+2. **Run the full playbook** as your admin account (this installs the container runtime, IDS, etc.):
    ```bash
    scripts/ansible-connect.py -l <node>
    ansible-playbook playbook.yml -i inventories/production --ask-vault-pass
    ```
-5. **Later runs** go through your own TOTP login on each node: see [Running the playbook after enrollment](../roles/ssh/README.md#running-the-playbook-after-enrollment).
+3. **Later runs** go through your own TOTP login on each node: see [Running the playbook after enrollment](../roles/ssh/README.md#running-the-playbook-after-enrollment).
 
 ---
 
@@ -246,7 +254,7 @@ packer build \
   packer/builds/linode/
 ```
 
-Old nodes keep running. New nodes are launched from the updated image. This is the standard immutable infrastructure pattern: update the image, replace nodes incrementally rather than patching in place.
+Old nodes keep running. New nodes are launched from the updated image (`launch.yml` uses the newest one in `.packer-manifest.json`, and never touches a server that exists). This is the standard immutable infrastructure pattern: update the image, replace nodes incrementally rather than patching in place.
 
 ---
 

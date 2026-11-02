@@ -1,0 +1,6 @@
+---
+# The defaults of the settings several roles share come from the common role
+# (roles/common): admin_users, whose first superuser's key Hetzner needs.
+# This role's own settings are in its defaults/main.yml .
+dependencies:
+  - role: common

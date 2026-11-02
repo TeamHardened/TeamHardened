@@ -52,6 +52,11 @@ ansible-playbook playbook.yml -i inventories/production -u root -k
 scripts/ansible-connect.py -i inventories/production
 ansible-playbook playbook.yml -i inventories/production --ask-vault-pass
 
+# Create the hosts that have launch_platform (hosts.yml) on Linode, Hetzner, Proxmox
+# or vSphere, from the newest golden image Packer recorded in the deployment
+# (pip install -r ci/requirements-launch.txt first; press Enter at BECOME password)
+ansible-playbook launch.yml -i inventories/production --ask-vault-pass
+
 # Change SSH port on an already-provisioned host (then update ansible_port in hosts.ini)
 ansible-playbook change-ssh-port.yml -i inventories/production -e new_ssh_port=2222 --ask-vault-pass
 
@@ -89,9 +94,11 @@ The bootstrap tag covers only the first 4 roles to avoid locking yourself out be
 ```
 host/
 ├── playbook.yml          # top-level play, defines role order
+├── launch.yml            # creates servers from the golden images (launch role), before playbook.yml
 ├── ansible.cfg           # inventory path, remote user, SSH key, pipelining
 ├── requirements.yml      # galaxy collections, exact pins (community.general, ansible.posix; community.docker for molecule)
 ├── ci/requirements.txt   # control-node toolchain, exact pins (ansible-core, ansible-lint, molecule)
+├── ci/requirements-launch.txt # the platforms' Python libraries, for launch.yml only
 ├── inventories/
 │   ├── example/          # a deployment to copy: hosts.yml, group_vars/all/settings.yml
 │   └── <name>/           # each deployment (gitignored here; its own private repository)
@@ -139,6 +146,7 @@ Roles should be narrow in scope. Each role owns one concern:
 - `docker` — Docker CE from a verified repository, the hardened root daemon (daemon.json , UFW owns DOCKER-USER) where one is needed: Kubernetes nodes, `container_platform: docker_root`, the monitoring server (`docker_rootful`)
 - `projects` — every Compose host's projects, rootless, on `container_platform: podman` (default) or `docker` (one rootless dockerd per account): one unprivileged account and UID range per project, a pull-only account for images, ID-checked image hand-over, per-account egress and the low-port redirect in UFW's before.rules
 - `auditd` — syscall audit rules
+- `launch` — run by `launch.yml`, not `playbook.yml`: creates the hosts with `launch_platform` on Linode, Hetzner, Proxmox or vSphere from the newest golden image in the deployment's `.packer-manifest.json`, after one confirmation; records each address in `host_vars/<host>/launched.yml`; never changes or deletes an existing server
 - `mail_relay` — Postfix send-only "null client" (no listener, no local delivery), disk-queued alert delivery over verified TLS
 - Additional hardening roles as needed (fail2ban, unattended-upgrades, mac, etc.)
 

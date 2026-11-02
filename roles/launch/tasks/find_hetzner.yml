@@ -1,0 +1,10 @@
+---
+- name: Look for a Hetzner server named {{ inventory_hostname }}
+  hetzner.hcloud.server_info:
+    name: "{{ inventory_hostname }}"
+  register: _launch_hcloud_found
+
+- name: Note whether it exists, and its address
+  ansible.builtin.set_fact:
+    _launch_found: "{{ _launch_hcloud_found.hcloud_server_info | length > 0 }}"
+    _launch_address: "{{ (_launch_hcloud_found.hcloud_server_info | first | default({})).ipv4_address | default('') }}"
