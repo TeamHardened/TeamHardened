@@ -13,12 +13,16 @@
     # Copying a full clone's disks can take minutes.
     timeout: 900
     state: present
+  register: _launch_pve_clone
   throttle: 1
 
+# By the clone's VM ID: the VM's name reaches the cluster's resource list
+# only some seconds after the clone finishes, so looking it up by name at
+# once can fail ("does not exist in cluster").
 - name: Start the VM
   community.proxmox.proxmox_kvm:
     node: "{{ launch_proxmox_node }}"
-    name: "{{ inventory_hostname }}"
+    vmid: "{{ _launch_pve_clone.vmid }}"
     state: started
 
 # Proxmox learns the address from the QEMU guest agent the template has
