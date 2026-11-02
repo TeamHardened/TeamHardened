@@ -61,6 +61,11 @@ source "proxmox-iso" "bootstrap" {
   cores  = var.proxmox_cores
   memory = var.proxmox_memory
 
+  # Emulated CPU for a nested lab (see the variable); qemu64 is a CPU model
+  # QEMU's emulator supports in full.
+  disable_kvm = var.proxmox_disable_kvm
+  cpu_type    = var.proxmox_disable_kvm ? "qemu64" : null
+
   # os = "l26" tells Proxmox this is a Linux 2.6+ kernel — enables virtio
   # balloon, paravirtual clocksource, and other optimizations.
   os = "l26"
@@ -77,6 +82,10 @@ source "proxmox-iso" "bootstrap" {
     disk_size    = var.proxmox_disk_size
     # raw format: no snapshot/copy-on-write overhead; best performance on LVM
     format = "raw"
+    # Pass the guest's discards (fstrim) to the storage, so blocks it frees
+    # are freed in a thin pool too: sysprep.sh trims instead of writing
+    # zeros, and the template takes only what it uses.
+    discard = true
   }
 
   # ---- Network ----
@@ -88,11 +97,15 @@ source "proxmox-iso" "bootstrap" {
   # ---- ISO ----
   # The installer ISO, attached as an IDE CD-ROM (as Proxmox attaches one by
   # default), checked against its checksum, and detached once installed.
+  # The Proxmox node downloads it into iso_storage_pool and checks it
+  # (iso_download_pve), so the ISO is not downloaded here (into
+  # downloaded_iso_path/ in the current directory) and uploaded again.
   boot_iso {
     type             = "ide"
     iso_url          = var.proxmox_iso_url
     iso_checksum     = var.proxmox_iso_checksum
     iso_storage_pool = var.proxmox_iso_storage
+    iso_download_pve = true
     unmount          = true
   }
 
@@ -105,29 +118,24 @@ source "proxmox-iso" "bootstrap" {
   http_port_max  = 8090
 
   # ---- Boot sequence ----
-  # NOTE: boot_command is highly OS-specific. The commands below are a
-  # PLACEHOLDER — you must customize them for your chosen OS and boot loader.
-  #
-  # Debian 13 example (GRUB menu → advanced options → preseed URL):
-  #   boot_command = [
-  #     "<esc><wait>",
-  #     "auto url=http://{{ .HTTPIP }}:{{ .HTTPPort }}/debian13-preseed.cfg<enter>"
-  #   ]
-  #
-  # Rocky Linux 10 example:
-  #   boot_command = [
-  #     "<up><wait>",
-  #     "e<wait>",
-  #     "<down><down><end>",
-  #     " inst.ks=http://{{ .HTTPIP }}:{{ .HTTPPort }}/rocky10-ks.cfg<wait>",
-  #     "<F10><wait>"
-  #   ]
+  # Keys typed at the installer's boot menu, so it installs unattended from
+  # the preseed/kickstart Packer serves (http://{{ .HTTPIP }}:{{ .HTTPPort }}/).
+  # Chosen by os_family; only Debian 13 is written (and tested) so far. For
+  # the others, write the sequence their installer needs here, from the
+  # files in packer/http/:
+  #   Rocky Linux 10: "<up><wait>", "e<wait>", "<down><down><end>",
+  #     " inst.ks=http://{{ .HTTPIP }}:{{ .HTTPPort }}/rocky10-ks.cfg<wait>", "<F10><wait>"
+  # Debian 13 (BIOS, isolinux): Esc leaves the graphical menu for the boot:
+  # prompt; "auto" installs with the preseed, asking nothing. The host name
+  # is given here too: "auto" sets up the network before it reads the
+  # preseed, so the preseed's netcfg answers come too late.
   boot_wait = "10s"
-  boot_command = [
-    # TODO: Replace with OS-specific boot commands.
-    # See packer/http/ for preseed/kickstart files.
-    # See comments above for Debian 13 and Rocky Linux 10 examples.
-  ]
+  boot_command = lookup({
+    debian = [
+      "<esc><wait>",
+      "auto url=http://{{ .HTTPIP }}:{{ .HTTPPort }}/debian13-preseed.cfg hostname=golden-image domain=localdomain<enter>",
+    ]
+  }, var.os_family, [])
 
   # ---- Communicator ----
   communicator = "ssh"
@@ -138,7 +146,9 @@ source "proxmox-iso" "bootstrap" {
   # reference its private key here.
   ssh_password = "packer"
   ssh_port     = 22
-  ssh_timeout  = "20m"
+  # The whole OS install happens before SSH answers: much longer with an
+  # emulated CPU (proxmox_disable_kvm).
+  ssh_timeout = var.proxmox_disable_kvm ? "90m" : "20m"
 
   # ---- Template ----
   template_name        = var.proxmox_template_name

@@ -16,11 +16,13 @@
 #   Or using openssl:
 #     openssl passwd -6 'packer'
 #
-#   The hash is build-time only — the ubuntu user is deleted by sysprep.sh
-#   before the snapshot is taken. Never reuse this password on a real server.
+#   Never reuse this password on a real server.
 #
-# SECURITY NOTE: This password is TEMPORARY. sysprep.sh removes the ubuntu
-# user and all build credentials before the snapshot is created.
+# WARNING — UNFINISHED: no build has a boot_command for Ubuntu yet, and
+# sysprep.sh does NOT delete the ubuntu user below: an image built from this
+# file as it is would keep that account, its password and its sudo rights.
+# Rework it as debian13-preseed.cfg was (root only, with a build password the
+# bootstrap roles lock and sysprep.sh removes) before using it.
 #
 # REFERENCE: https://ubuntu.com/server/docs/install/autoinstall-reference
 # =============================================================================

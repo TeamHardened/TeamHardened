@@ -80,3 +80,7 @@ proxmox_disk_size = "20G"
 # OS family — affects Ansible variable loading.
 # Options: debian | rhel | ubuntu | suse
 os_family = "debian"
+
+# Only for a Proxmox VE that itself runs in a VM without dependable nested
+# virtualisation (a test lab): emulate the build VM's CPU instead of KVM.
+# proxmox_disable_kvm = true

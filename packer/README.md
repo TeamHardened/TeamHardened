@@ -90,9 +90,10 @@ packer build -var-file=packer/vars/hetzner.pkrvars.hcl packer/builds/hetzner/
 ### Proxmox VE
 
 Additional prerequisites:
-- Download the OS ISO to your Proxmox server's ISO storage, or provide a URL in `proxmox_iso_url`
+- An ISO URL the Proxmox node can download (`proxmox_iso_url`, with its `proxmox_iso_checksum`): the node fetches and checks it into `proxmox_iso_storage` itself
 - The machine running Packer must be reachable from the Proxmox build VM on ports 8080–8090 (HTTP preseed server)
-- Customize the `boot_command` in `packer/builds/proxmox/` for your chosen OS
+- **Debian 13** builds unattended as it is (its boot command is in `packer/builds/proxmox/`). For Rocky Linux, Ubuntu or openSUSE, write the boot command first (`os_family` picks it); until then the build waits at the installer's menu
+- A Proxmox VE that itself runs in a VM without dependable nested virtualisation (a test lab) needs `proxmox_disable_kvm = true`: the build VM's CPU is emulated, an install takes about 25 minutes and the whole build about an hour
 
 ```bash
 cp packer/vars/proxmox.pkrvars.hcl.example packer/vars/proxmox.pkrvars.hcl
@@ -108,7 +109,7 @@ packer build -var-file=packer/vars/proxmox.pkrvars.hcl packer/builds/proxmox/
 
 Additional prerequisites:
 - Packer must be running on a machine in the same network as your ESXi hosts
-- Customize `boot_command` in `packer/builds/vsphere/` for your chosen OS
+- Write the `boot_command` in `packer/builds/vsphere/` for your OS first: none is written yet, so the build waits at the installer's menu (`packer/builds/proxmox/` has Debian 13's)
 
 ```bash
 cp packer/vars/vsphere.pkrvars.hcl.example packer/vars/vsphere.pkrvars.hcl
@@ -124,7 +125,7 @@ packer build -var-file=packer/vars/vsphere.pkrvars.hcl packer/builds/vsphere/
 
 Additional prerequisites:
 - VirtualBox installed on the build machine
-- Customize `boot_command` in `packer/builds/virtualbox/`
+- Write the `boot_command` in `packer/builds/virtualbox/` for your OS first: none is written yet, so the build waits at the installer's menu (`packer/builds/proxmox/` has Debian 13's)
 
 ```bash
 cp packer/vars/virtualbox.pkrvars.hcl.example packer/vars/virtualbox.pkrvars.hcl
@@ -141,7 +142,7 @@ Additional prerequisites:
 - Windows host with Hyper-V role enabled
 - An external virtual switch with internet access
 - Run PowerShell as Administrator
-- Customize `boot_command` in `packer/builds/hyperv/`
+- Write the `boot_command` in `packer/builds/hyperv/` for your OS first: none is written yet, so the build waits at the installer's menu (`packer/builds/proxmox/` has Debian 13's)
 
 ```powershell
 Copy-Item packer\vars\hyperv.pkrvars.hcl.example packer\vars\hyperv.pkrvars.hcl

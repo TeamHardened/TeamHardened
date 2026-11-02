@@ -23,12 +23,37 @@ echo "==> [1/9] Removing packer-build sudoers entry"
 # sudoers rule can be picked up if the username is re-created on a live node.
 rm -f /etc/sudoers.d/packer-build
 
+echo "==> [1/9] Removing root's build password"
+# ISO builds log in as root with the installer's build-time password
+# (packer/http/). The users role locked it, but a locked password is still
+# there to unlock; '*' is no password at all. Root is reached only through
+# an admin's sudo.
+usermod -p '*' root
+
 echo "==> [2/9] Removing SSH host keys"
 # Delete all SSH host keys. On first boot, cloud-init or the SSH service's
 # sshd-keygen unit will regenerate them. Each server MUST have unique host keys
 # — sharing keys across all nodes booted from the same image would allow any
 # one of them to impersonate the others (man-in-the-middle via known host key).
 rm -f /etc/ssh/ssh_host_*
+# Something must make new ones at first boot, or sshd does not start and the
+# node cannot be reached: cloud-init does on cloud images, sshd-keygen on
+# RHEL, but a Debian or Ubuntu installed from an ISO has neither. This unit
+# runs ssh-keygen -A before sshd whenever a host key is missing.
+cat > /etc/systemd/system/ssh-host-keys.service <<'UNIT'
+[Unit]
+Description=Generate missing SSH host keys
+Before=ssh.service sshd.service
+ConditionPathExists=!/etc/ssh/ssh_host_ed25519_key
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/ssh-keygen -A
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl enable ssh-host-keys.service
 
 echo "==> [2/9] Resetting TOTP enrollment state"
 # The ssh role opened an enrollment window for every admin during the build
@@ -107,8 +132,18 @@ echo "==> [8/9] Zeroing free space for better compression"
 # ratios. The 2>/dev/null silences the "No space left on device" error which
 # is the expected termination condition — we intentionally fill the disk.
 # The || true prevents set -e from aborting the script on that expected error.
-dd if=/dev/zero of=/EMPTY bs=1M 2>/dev/null || true
-rm -f /EMPTY
+#
+# On thin storage (Proxmox LVM-thin, vSphere thin disks) zeros would instead
+# allocate every block: the template would take its disk's full size, and a
+# full pool stops the VM mid-write. Where the disk accepts discard, fstrim
+# hands the free blocks back (they then read as zeros), which is all the
+# zeros were for; only a disk without discard is filled with zeros.
+if fstrim -v / 2>/dev/null; then
+  fstrim -av 2>/dev/null || true
+else
+  dd if=/dev/zero of=/EMPTY bs=1M 2>/dev/null || true
+  rm -f /EMPTY
+fi
 
 # Sync to flush the write buffer before the snapshot is taken.
 sync

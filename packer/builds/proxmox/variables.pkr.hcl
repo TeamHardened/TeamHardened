@@ -125,3 +125,13 @@ variable "proxmox_disk_size" {
   description = "Disk size for the build VM. Becomes the template disk size. Format: 20G, 40G, etc."
   default     = "20G"
 }
+
+# Run the build VM without KVM, with QEMU emulating the CPU (much slower).
+# Only for Proxmox VE that itself runs in a VM without dependable nested
+# virtualisation (a test lab in a VM in a VM), where KVM can stop the build
+# VM with "internal-error". A Proxmox VE on hardware never needs it.
+variable "proxmox_disable_kvm" {
+  type        = bool
+  description = "Emulate the build VM's CPU instead of using KVM: only for a nested Proxmox VE without dependable nested virtualisation."
+  default     = false
+}
