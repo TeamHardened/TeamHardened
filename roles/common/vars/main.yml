@@ -37,3 +37,91 @@ host_projects: >-
 bunkerweb_active: >-
   {{ container_platform != 'docker_root'
      and (host_projects | selectattr('waf', 'defined') | list | length > 0) }}
+
+# The password rules of each standard (password_standard), as pwquality.conf
+# settings (derived; do not set them: choose a standard, and change single
+# rules with password_rules). roles/common/defaults/main/passwords.yml says
+# which edition of each standard these follow. A negative *credit means "at
+# least that many of this kind" (dcredit digits, ucredit upper case, lcredit
+# lower case, ocredit other characters); minclass the number of kinds.
+password_standards:
+  nist:
+    minlen: "{{ 8 if console_totp_enabled | bool else 15 }}"
+    maxrepeat: 3
+    maxsequence: 4
+    dictcheck: 1
+    usercheck: 1
+  pci_dss:
+    minlen: 12
+    dcredit: -1
+    minclass: 2
+    dictcheck: 1
+    usercheck: 1
+  cis:
+    minlen: 14
+    minclass: 4
+    difok: 2
+    maxrepeat: 3
+    maxsequence: 3
+    dictcheck: 1
+    usercheck: 1
+    enforce_for_root: 1
+  stig:
+    minlen: 15
+    dcredit: -1
+    ucredit: -1
+    lcredit: -1
+    ocredit: -1
+    minclass: 4
+    difok: 8
+    maxrepeat: 3
+    maxclassrepeat: 4
+    dictcheck: 1
+    usercheck: 1
+    enforce_for_root: 1
+
+# The rules in force (derived): the standard's, with password_rules over them.
+password_rules_effective: >-
+  {{ password_standards[password_standard] | default({}) | combine(password_rules) }}
+
+# The same rules in plain words (derived), for whoever chooses a password:
+# set-sudo-password shows them, and they are what the check enforces.
+password_rules_description: >-
+  {%- set r = password_rules_effective -%}
+  {%- set kinds = {'dcredit': 'digit', 'ucredit': 'upper-case letter', 'lcredit': 'lower-case letter', 'ocredit': 'symbol'} -%}
+  {%- set required = [] -%}
+  {%- for k, word in kinds.items() if (r[k] | default(0) | int) < 0 -%}
+    {%- set _ = required.append(word) -%}
+  {%- endfor -%}
+  {%- set out = ['At least ' ~ (r.minlen | default(9) | int) ~ ' characters.'] -%}
+  {%- if required -%}
+    {%- set _ = out.append('At least one ' ~ required | join(', one ') ~ '.') -%}
+  {%- endif -%}
+  {%- if (r.minclass | default(0) | int) > required | length -%}
+    {%- set _ = out.append('Characters of at least ' ~ (r.minclass | int) ~ ' of these kinds: lower case, upper case, digits, symbols.') -%}
+  {%- endif -%}
+  {%- if not required and (r.minclass | default(0) | int) == 0 -%}
+    {%- set _ = out.append('Any characters, spaces too: a passphrase of a few words is ideal.') -%}
+  {%- endif -%}
+  {%- if (r.maxrepeat | default(0) | int) > 0 -%}
+    {%- set _ = out.append('No character more than ' ~ (r.maxrepeat | int) ~ ' times in a row.') -%}
+  {%- endif -%}
+  {%- if (r.maxsequence | default(0) | int) > 0 -%}
+    {%- set n = r.maxsequence | int + 1 -%}
+    {%- set _ = out.append('No run of more than ' ~ (r.maxsequence | int) ~ ' sequential characters ('
+                           ~ 'abcdefghijk'[:n] ~ ' or ' ~ '1234567890'[:n] ~ ' is too long).') -%}
+  {%- endif -%}
+  {%- if (r.maxclassrepeat | default(0) | int) > 0 -%}
+    {%- set _ = out.append('No more than ' ~ (r.maxclassrepeat | int) ~ ' characters of one kind in a row (a word of '
+                           ~ (r.maxclassrepeat | int + 1) ~ ' lower-case letters is too many).') -%}
+  {%- endif -%}
+  {%- if (r.dictcheck | default(1) | int) > 0 -%}
+    {%- set _ = out.append('Not a dictionary word or a common password.') -%}
+  {%- endif -%}
+  {%- if (r.usercheck | default(1) | int) > 0 -%}
+    {%- set _ = out.append('Not containing your user name.') -%}
+  {%- endif -%}
+  {%- if (r.difok | default(1) | int) > 1 -%}
+    {%- set _ = out.append('When you change it: at least ' ~ (r.difok | int) ~ ' characters different from the old one.') -%}
+  {%- endif -%}
+  {{ out }}

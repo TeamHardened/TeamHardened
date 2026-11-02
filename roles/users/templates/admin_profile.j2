@@ -34,6 +34,20 @@ if id -Gn 2>/dev/null | grep -qw "{{ admin_group }}"; then
         *i*) [ -t 1 ] && [ -x /usr/local/bin/project-help ] && /usr/local/bin/project-help --login ;;
     esac
 
+    # A superuser who skipped (or could not finish) choosing a sudo password
+    # at their first login is reminded at every interactive login until they
+    # do: without one, sudo, and Ansible as them, cannot become root. The
+    # check is the one sudo rule they have without a password.
+    case $- in
+        *i*)
+            if [ -t 1 ] && [ -x /usr/local/bin/set-sudo-password ] \
+                && [ "$(sudo -n /usr/local/sbin/set-first-password --check 2>/dev/null)" = unset ]; then
+                printf '\nYou have no sudo password yet, so you cannot use sudo here, and Ansible\n'
+                printf 'cannot run as you. Choose one now:  set-sudo-password\n\n'
+            fi
+            ;;
+    esac
+
 fi
 {# §doc users.dev-banner — The dev-server login banner #}
 {% if unsafe_dev_server | default(false) | bool %}

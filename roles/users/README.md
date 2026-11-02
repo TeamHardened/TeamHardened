@@ -131,7 +131,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 
 > **The playbook never sets or knows a password; a superuser sets their own first one with `set-sudo-password`, offered right after their TOTP setup.**
 >
-> sudo asks superusers for their password, the speed bump against a stolen session. A password the playbook handed out would be known to whoever set it, so accounts are created without one. The one sudo rule a superuser can use without a password runs `/usr/local/sbin/set-first-password`, which changes only the caller's own account, only while it has no password at all, and only to one the host's password policy accepts (`pwscore`). sudo does not I/O-log it, since its input is the password. Later changes are `passwd`, which asks for the current one. Each first password raises a notice to the security list, and every run lists superusers who have none yet.
+> sudo asks superusers for their password, the speed bump against a stolen session. A password the playbook handed out would be known to whoever set it, so accounts are created without one. The one sudo rule a superuser can use without a password runs `/usr/local/sbin/set-first-password`, which changes only the caller's own account, only while it has no password at all, and only to one that meets the host's [password standard](../base/README.md#password-standards) (`pwscore`). sudo does not I/O-log it, since its input is the password. `set-sudo-password` shows the rules in plain words (written from the same settings as the check), says why a password was refused, and asks for another until one is accepted or the admin skips with an empty one. A check that cannot run at all (a broken `pwquality.conf`) is reported as the server's fault, not the password's. Later changes are `passwd`, which asks for the current one. Each first password raises a notice to the security list; every run lists superusers who have none yet, and their every login reminds them.
 >
 > **In the code:** [the helper](templates/set-first-password.j2#L6 "§doc users.first-password"), [the tasks](tasks/main.yml#L495 "§doc users.first-password-tasks").
 
@@ -276,6 +276,10 @@ Another superuser clears it, and the admin sets a new one with `set-sudo-passwor
 sudo usermod -p '!' <admin>
 ```
 
+### A new password when the rules change
+
+A password is checked when it is set, so changing the rules (`password_standard`, `password_rules`, or a newer edition of a standard in a playbook update) leaves older passwords as they were. At the end of the next full run, every superuser whose password is older than the change [has it expired](tasks/renew_passwords.yml#L10 "§doc users.renew") and is emailed why. Their next login over SSH (with a terminal: `ssh -t`), at the console, or with `sudo`, asks for the current password and then a new one that meets the new rules. Until they choose it, Ansible cannot become root as them, and `scripts/ansible-connect.py` says to log in with `ssh -t` first.
+
 ### Suspending an admin who leaves
 
 Add a `suspended` date to their entry and run the playbook:
@@ -301,15 +305,16 @@ This role is tagged `bootstrap` and runs second, after `base` and before `ssh`: 
 ## Where it lives in the code
 
 - **Settings you change:** [admin_users and its fields](../common/defaults/main/users.yml#L6 "§doc users.admin-users"), [the escape hatches and preserved groups](defaults/main.yml#L10 "§doc users.settings"), `project_admins` on each `projects` entry, and `unsafe_dev_server` in the inventory.
-- **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L51 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L123 "§doc users.roles") · [dev servers](tasks/main.yml#L164 "§doc users.dev-server") · [one group per project](tasks/main.yml#L184 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L339 "§doc users.keys") · [suspension](tasks/main.yml#L395 "§doc users.suspension") · [root password locked](tasks/main.yml#L441 "§doc users.root-lock") · [sudoers, validated](tasks/main.yml#L485 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L559 "§doc users.notifications") · [shell profile](tasks/main.yml#L588 "§doc users.profile")
+- **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L51 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L123 "§doc users.roles") · [dev servers](tasks/main.yml#L164 "§doc users.dev-server") · [one group per project](tasks/main.yml#L184 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L339 "§doc users.keys") · [suspension](tasks/main.yml#L395 "§doc users.suspension") · [root password locked](tasks/main.yml#L441 "§doc users.root-lock") · [sudoers, validated](tasks/main.yml#L485 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L559 "§doc users.notifications") · [shell profile](tasks/main.yml#L588 "§doc users.profile") · [new passwords after the rules change](tasks/renew_passwords.yml#L10 "§doc users.renew"), run last by [playbook.yml](../../playbook.yml)
 - **sudo**, `templates/sudoers_admins.j2`: [superusers and the session record](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers") · [project-admins](templates/sudoers_admins.j2#L90 "§doc users.sudo-projects")
-- **The dev-server banner**, [templates/admin_profile.j2](templates/admin_profile.j2#L38 "§doc users.dev-banner")
+- **The dev-server banner**, [templates/admin_profile.j2](templates/admin_profile.j2#L52 "§doc users.dev-banner")
 
 ## Trade-offs
 
 - **Exact group membership removes groups added by hand.** List the ones to keep (see [Keeping a group added by hand](#keeping-a-group-added-by-hand)).
 - **Revocation reaches new sessions.** Processes of a session that was open during the run keep the old groups until logout.
 - **Dev servers trade isolation for convenience** for project-admins; never on a host with production data.
+- **Any change to the password rules asks for new passwords,** looser ones included: the role cannot tell a stricter rule set from a looser one. The comparison is by day, so a password set on the day the rules changed is kept.
 - **The escape hatches** (`users_unmanaged_keys_enabled`, `users_root_password_enabled`, `users_sudo_session_logging_enabled`) each print a warning on every run while relaxed (the first two turned on, the last off); what each gives up is in its measure entry above.
 
 ## Going further

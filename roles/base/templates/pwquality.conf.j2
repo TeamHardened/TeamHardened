@@ -2,56 +2,41 @@
 # Managed by Ansible (base role). Manual edits will be overwritten.
 #
 # These rules are enforced when any local password is set or changed via
-# passwd, chpasswd, or a PAM-authenticated password change dialog.
-# They do NOT restrict SSH public-key or TOTP authentication — only
-# password-based operations (sudo prompts, console logins, chpasswd).
+# passwd, chpasswd, set-sudo-password, or a forced change at login. They do
+# NOT restrict SSH public-key or TOTP authentication — only password-based
+# operations (sudo prompts, console logins, chpasswd).
 #
-# Policy rationale: NIST SP 800-63B / CIS Benchmark Level 1 alignment.
+# Standard: {{ password_standard }} (password_standard; which edition each
+# follows is in roles/common/defaults/main/passwords.yml){% if password_rules %},
+# with this deployment's own changes: {{ password_rules | to_json }}{% endif %}.
+# Console TOTP is {{ 'on' if console_totp_enabled | bool else 'off' }} (console_totp_enabled).
+#
+# In words, as set-sudo-password shows them:
+{% for line in password_rules_description %}
+#   {{ line }}
+{% endfor %}
+{% set why = {
+  'minlen': 'Minimum length. Length is what makes a password hard to guess; NIST SP 800-63B asks for 15 characters for a password used alone, 8 when it is always one of two factors.',
+  'dcredit': 'Negative: at least this many digits.',
+  'ucredit': 'Negative: at least this many upper-case letters.',
+  'lcredit': 'Negative: at least this many lower-case letters.',
+  'ocredit': 'Negative: at least this many other characters (symbols, spaces).',
+  'minclass': 'Characters of at least this many kinds (lower case, upper case, digits, others).',
+  'maxrepeat': 'No character more than this many times in a row ("aaaa"): a repeated character adds almost nothing to a password.',
+  'maxsequence': 'No monotonic run longer than this ("abcde", "12345"): the first thing guessing tools try.',
+  'maxclassrepeat': 'No more than this many characters of one kind in a row.',
+  'difok': 'A new password must differ from the old one in at least this many characters, so "Password1!" does not become "Password2!".',
+  'dictcheck': 'Refuse dictionary words and common passwords (cracklib\'s wordlist): a password on a list is guessed in seconds, whatever its length.',
+  'usercheck': 'Refuse a password containing the user name, forwards or backwards.',
+  'enforce_for_root': 'Apply the rules when root sets a password too.',
+} %}
+{% for key, value in password_rules_effective | dictsort if not (key == 'enforce_for_root' and value | int == 0) %}
 
-# Minimum password length. NIST SP 800-63B recommends ≥8; CIS Level 1 sets 14.
-# 12 is a pragmatic compromise that balances security against usability for
-# infrequent password operations (most admin activity uses SSH keys).
-minlen = 12
-
-# Require at least one digit. Negative values mean "at least N of this class"
-# rather than "reduce strength requirement by N" (the original credit model).
-dcredit = -1
-
-# Require at least one uppercase letter.
-ucredit = -1
-
-# Require at least one lowercase letter.
-lcredit = -1
-
-# Require at least one special character (non-alphanumeric).
-# Prevents all-alphabetic and all-numeric passwords from meeting the length floor.
-ocredit = -1
-
-# Reject passwords that are too similar to the previous password.
-# difok = 8: at least 8 characters must differ from the old password,
-# preventing trivial rotations like "Password1!" → "Password2!".
-difok = 8
-
-# Maximum consecutive repeated characters (e.g. "aaabbb").
-# 3 consecutive identical characters drastically reduces entropy.
-maxrepeat = 3
-
-# Maximum consecutive characters of the same class (e.g. "AAAAAA").
-# Prevents passwords like "AAAAAA12!" that meet character requirements
-# but have very low effective entropy.
-maxclassrepeat = 4
-
-# Reject passwords that contain the username (forward or backward).
-# "alice123" and "ecila123" both fail this check.
-reject_username = 1
-
-# Check against a dictionary of common words. Requires cracklib to be
-# installed. A password like "Password123!" meets all character-class rules
-# but is in every wordlist and crackable in milliseconds. Dictionary checking
-# catches these near-trivially-guessable passwords.
-dictcheck = 1
-
-# Minimum number of distinct character classes (digits, upper, lower, special).
-# Combined with dcredit/ucredit/lcredit/ocredit, this prevents single-class
-# passwords even if they meet the individual credit requirements through loopholes.
-minclass = 3
+# {{ why[key] | default('Set by this deployment (password_rules); see man pwquality.conf.') | wordwrap(76) | replace('\n', '\n# ') }}
+{# enforce_for_root is a bare flag: no value. #}
+{% if key == 'enforce_for_root' %}
+{{ key }}
+{% else %}
+{{ key }} = {{ value }}
+{% endif %}
+{% endfor %}

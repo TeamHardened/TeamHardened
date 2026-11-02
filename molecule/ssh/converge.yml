@@ -53,6 +53,10 @@
       ClientAliveInterval: 120
       Subsystem: sftp internal-sftp
 
+    # Console logins ask for the TOTP code too (verify.yml logs in at the
+    # console); with it, the nist standard asks for 8 characters.
+    console_totp_enabled: true
+
     # GUI-related SSH variables
     gui_x11_forwarding_enabled: false
 
@@ -70,6 +74,15 @@
       ansible.builtin.slurp:
         src: /root/molecule_testadmin_key.pub
       register: _testadmin_pubkey
+
+    # The password rules the playbook writes (base role), not the
+    # distribution's defaults: verify.yml sets first passwords against them.
+    - name: Write the password rules (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: pam.yml
+      vars:
+        base_pwquality_conf: /etc/security/pwquality.conf
 
   roles:
     # users role must run first — creates admin_group and testadmin account.

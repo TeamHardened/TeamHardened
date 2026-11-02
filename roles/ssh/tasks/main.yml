@@ -501,6 +501,50 @@
     mode: "0644"
   notify: Restart sshd
 
+# §doc ssh.console-totp — TOTP at the console (console_totp_enabled)
+# The console login (login(1): the provider's web console, a hypervisor's VM
+# console, a serial line) checks the password alone by default. With
+# console_totp_enabled it also asks for the TOTP code, with the same lines
+# as sshd's stack (pam_sshd.j2): admins still in their enrollment window
+# (/etc/security/totp-pending) pass without one, everyone else needs it.
+# They go after the password check, so a wrong password is refused before
+# the code is asked. No restart: login reads its PAM stack at every login.
+# Every account that logs in at the console then needs a TOTP secret,
+# root included.
+- name: Find the console login's PAM stack
+  ansible.builtin.stat:
+    path: /etc/pam.d/login
+  register: _ssh_pam_login
+
+# openSUSE can ship it only in /usr/lib/pam.d (/etc/pam.d overrides it):
+# the TOTP lines must go into a full copy, never an otherwise empty file,
+# which would refuse every console login.
+- name: Copy the vendor console login stack where it can be changed
+  ansible.builtin.copy:
+    src: /usr/lib/pam.d/login
+    dest: /etc/pam.d/login
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - console_totp_enabled | bool
+    - not _ssh_pam_login.stat.exists
+
+- name: "{{ 'Ask for the TOTP code at the console' if console_totp_enabled | bool else 'Remove the TOTP step from the console login' }}"
+  ansible.builtin.blockinfile:
+    path: /etc/pam.d/login
+    marker: "# {mark} ANSIBLE MANAGED: TOTP at the console (ssh role, console_totp_enabled)"
+    insertafter: '^(@include\s+common-auth|auth\s+(substack|include)\s+(system-auth|common-auth))\s*$'
+    block: |
+      auth    [success=2 default=ignore]    pam_listfile.so item=user sense=deny file=/etc/security/totp-pending onerr=succeed
+      auth    required                      pam_google_authenticator.so nullok
+      auth    [success=1 default=ignore]    pam_permit.so
+      auth    required                      pam_google_authenticator.so
+      auth    required                      pam_permit.so
+    state: "{{ 'present' if console_totp_enabled | bool else 'absent' }}"
+  when: console_totp_enabled | bool or _ssh_pam_login.stat.exists
+
 # =============================================================================
 # Service management
 # =============================================================================

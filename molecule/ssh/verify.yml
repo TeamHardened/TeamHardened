@@ -689,15 +689,23 @@
       ansible.builtin.shell: |
         state() { getent shadow testadmin | cut -d: -f2 | cut -c1-3; }
         echo "check=$(su - testadmin -c 'sudo -n /usr/local/sbin/set-first-password --check')"
-        printf 'abc\nabc\n' | su - testadmin -c set-sudo-password > /dev/null 2>&1
+        # A weak one is refused with the reason and asked again; an empty
+        # one then skips.
+        printf 'abc\nabc\n\n' | su - testadmin -c set-sudo-password > /tmp/molecule-weak.out 2>&1
         echo "weak=$? shadow=$(state)"
-        printf 'Correct-H0rse-Battery\nCorrect-H0rse-Battery\n' | su - testadmin -c set-sudo-password > /dev/null 2>&1
+        # A passphrase: the nist standard asks for length, not a mix.
+        printf 'quiet lantern orbit 7\nquiet lantern orbit 7\n' | su - testadmin -c set-sudo-password > /dev/null 2>&1
         echo "strong=$? check=$(su - testadmin -c 'sudo -n /usr/local/sbin/set-first-password --check')"
-        echo "sudo=$(su - testadmin -c "printf 'Correct-H0rse-Battery\n' | sudo -S -k -p '' id -u" 2>/dev/null)"
+        echo "sudo=$(su - testadmin -c "printf 'quiet lantern orbit 7\n' | sudo -S -k -p '' id -u" 2>/dev/null)"
         printf 'An0ther-Passw0rd!\n' | su - testadmin -c 'sudo -n /usr/local/sbin/set-first-password' > /dev/null 2>&1
         echo "again=$?"
       register: first_password
       changed_when: true
+
+    - name: Read what the admin was told about the weak password
+      ansible.builtin.command: cat /tmp/molecule-weak.out
+      register: first_password_weak
+      changed_when: false
 
     - name: Read the sudo log lines of these commands
       # RHEL's sudo wraps long entries onto indented lines: join them first.
@@ -727,13 +735,209 @@
           - "'TSID=' not in first_password_log.stdout_lines[0]"
           - "'TSID=' in first_password_log.stdout_lines[1]"
           - first_password_alert.stdout == '1'
+          - "first_password_weak.stdout is search('At least 8 characters')"
+          - "first_password_weak.stdout is search('Not accepted: .*(short|simplistic|DIFFERENT)')"
+          - "first_password_weak.stdout is search('does not meet the rules')"
+          - "first_password_weak.stdout is search('Skipped: you have no sudo password yet')"
         fail_msg: >-
-          Expected: no password at first; a weak one refused (the account still
-          without one); a strong one accepted, after which sudo works with it; a
+          Expected: no password at first; a weak one refused with the rules and
+          the reason, then skipped with an empty one (the account still without
+          one: {{ first_password_weak.stdout_lines }});
+          a strong one accepted, after which sudo works with it; a
           second first-password refused; set-first-password never I/O-logged
           (no TSID in its sudo.log line, while ordinary sudo commands have one),
           and one alert. Got {{ first_password.stdout_lines }}, sudo.log
           {{ first_password_log.stdout_lines }}, alerts {{ first_password_alert.stdout }}.
+
+    # -------------------------------------------------------------------------
+    # TOTP at the console (console_totp_enabled, ssh role): login(1), as on a
+    # provider's web console, asks for the password, then the TOTP code; a
+    # wrong code is refused.
+    # -------------------------------------------------------------------------
+
+    - name: Install a console login driver
+      ansible.builtin.copy:
+        dest: /root/molecule_console_login.py
+        mode: "0700"
+        content: |
+          #!/usr/bin/python3
+          # Logs in as testadmin with login(1) on a pseudo-terminal, as at a
+          # console: the password, then the TOTP code (argument: TOTP_OFFSET
+          # in time steps; 0 is the right code). Prints the conversation. The
+          # shell is asked to print CONSOLE-$((40+2)): only a shell turns it
+          # into CONSOLE-42 (the terminal echoes the typed text as it is).
+          import os, pty, select, subprocess, sys, time
+          offset = sys.argv[1]
+          if offset == "0":
+              # A fresh time step: the module refuses a code used before.
+              time.sleep(30 - time.time() % 30 + 1)
+          code = subprocess.run(["/root/molecule_totp_askpass"], capture_output=True, text=True,
+                                env=dict(os.environ, TOTP_OFFSET=offset)).stdout.strip()
+          pid, fd = pty.fork()
+          if pid == 0:
+              os.execvp("login", ["login", "testadmin"])
+          out, sent, code_at = b"", set(), 0.0
+          end = time.time() + 45
+          while time.time() < end:
+              if "code" in sent and "shell" not in sent and time.time() - code_at > 4:
+                  os.write(fd, b"echo CONSOLE-$((40+2)) $(id -un); exit\n")
+                  sent.add("shell")
+              r, _, _ = select.select([fd], [], [], 1)
+              if not r:
+                  continue
+              try:
+                  chunk = os.read(fd, 4096)
+              except OSError:
+                  break
+              if not chunk:
+                  break
+              out += chunk
+              low = out.decode(errors="replace").lower()
+              if "password:" in low and "pw" not in sent:
+                  os.write(fd, b"quiet lantern orbit 7\n")
+                  sent.add("pw")
+              elif "verification code" in low and "code" not in sent:
+                  os.write(fd, code.encode() + b"\n")
+                  sent.add("code")
+                  code_at = time.time()
+          print(out.decode(errors="replace"))
+
+    # sudo totp-enroll (above) gave testadmin a new random secret: the fixed
+    # one again, so the driver can compute the code.
+    - name: Give testadmin the fixed test secret again
+      ansible.builtin.shell: |
+        set -e
+        su - testadmin -c 'chmod 0600 ~/.google_authenticator &&
+          sed -i "1s/.*/JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP/" ~/.google_authenticator &&
+          chmod 0400 ~/.google_authenticator'
+      changed_when: true
+
+    - name: Log in at the console with the password and the right code
+      ansible.builtin.command: /root/molecule_console_login.py 0
+      register: console_good
+      changed_when: false
+
+    - name: Log in at the console with the password and a wrong code
+      ansible.builtin.command: /root/molecule_console_login.py 5
+      register: console_bad
+      changed_when: false
+
+    - name: Count the TOTP lines in the console login's PAM stack
+      ansible.builtin.command: grep -c pam_google_authenticator /etc/pam.d/login
+      register: console_pam
+      changed_when: false
+
+    - name: Assert the console asks for the password, then the TOTP code
+      ansible.builtin.assert:
+        that:
+          - console_pam.stdout == '2'
+          - "'Verification code' in console_good.stdout"
+          - "'CONSOLE-42 testadmin' in console_good.stdout"
+          - "'CONSOLE-42' not in console_bad.stdout"
+        fail_msg: >-
+          Expected the console login to take the password and then the TOTP
+          code, and to refuse a wrong code. PAM lines: {{ console_pam.stdout }}.
+          Right code: {{ console_good.stdout_lines[-8:] }}. Wrong code:
+          {{ console_bad.stdout_lines[-8:] }}.
+
+    # -------------------------------------------------------------------------
+    # A broken password check (an unknown setting in pwquality.conf makes the
+    # library refuse every password) is reported as the server's fault, not
+    # the admin's; and the base role refuses to write such a setting.
+    # -------------------------------------------------------------------------
+
+    - name: Break the password check, try a first password, then repair it
+      ansible.builtin.shell: |
+        useradd -M -s /usr/sbin/nologin pwprobe
+        cp /etc/security/pwquality.conf /root/pwquality.conf.bak
+        echo 'no_such_setting = 1' >> /etc/security/pwquality.conf
+        printf 'quiet lantern orbit 7\n' | SUDO_USER=pwprobe /usr/local/sbin/set-first-password 2>&1
+        echo "broken=$?"
+        cp /root/pwquality.conf.bak /etc/security/pwquality.conf
+        printf 'quiet lantern orbit 7\n' | SUDO_USER=pwprobe /usr/local/sbin/set-first-password > /dev/null 2>&1
+        echo "repaired=$?"
+        userdel pwprobe
+      register: broken_check
+      changed_when: true
+
+    - name: Write a rule the password library does not know
+      block:
+        - name: Run the base role's password rules with an unknown rule
+          ansible.builtin.include_role:
+            name: base
+            tasks_from: pam.yml
+          vars: &molecule_rules_vars
+            base_pwquality_conf: /etc/security/pwquality.conf
+            console_totp_enabled: true
+            password_rules: {no_such_setting: 1}
+
+        - name: Note that it was written
+          ansible.builtin.set_fact:
+            bad_rule_refused: false
+      rescue:
+        - name: Note that it was refused
+          ansible.builtin.set_fact:
+            bad_rule_refused: true
+
+    - name: Write the password rules again, without it
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: pam.yml
+      vars:
+        <<: *molecule_rules_vars
+        password_rules: {}
+
+    - name: Assert a broken check is reported as such, and refused when written
+      ansible.builtin.assert:
+        that:
+          - "'broken=4' in broken_check.stdout"
+          - "'not about your password' in broken_check.stdout"
+          - "'repaired=0' in broken_check.stdout"
+          - bad_rule_refused
+        fail_msg: >-
+          Expected set-first-password to say the check itself fails (exit 4)
+          while pwquality.conf holds an unknown setting, to work again once it
+          is repaired, and the base role to stop on such a rule. Got
+          {{ broken_check.stdout_lines }}; refused: {{ bad_rule_refused }}.
+
+    # -------------------------------------------------------------------------
+    # Renewal: when the rules change, a password set before expires at the end
+    # of the run (users role, renew_passwords.yml); sudo then insists on a new
+    # one, and the admin is emailed why.
+    # -------------------------------------------------------------------------
+
+    - name: Make the rules newer than testadmin's password
+      ansible.builtin.shell: >-
+        sed -i "s/^since=.*/since=$(date -u -d tomorrow +%F)/" /etc/security/pwquality-rules
+      changed_when: true
+
+    - name: Ask for new passwords where the rules changed
+      ansible.builtin.include_role:
+        name: users
+        tasks_from: renew_passwords.yml
+      vars:
+        console_totp_enabled: true
+        admin_users:
+          - name: testadmin
+            email: testadmin@example.com
+
+    - name: Read testadmin's password state, the alert and what sudo says
+      ansible.builtin.shell: |
+        echo "lastchg=$(getent shadow testadmin | cut -d: -f3)"
+        echo "alert=$(grep -c '^ALERT .*--to testadmin@example.com --subject New sudo password needed for testadmin' /var/log/molecule-host-alert.log)"
+        echo "sudo: $(su - testadmin -c "printf 'quiet lantern orbit 7\n' | sudo -S -k -p '' id -u" 2>&1 | tr '\n' ' ')"
+      register: renewal
+      changed_when: false
+
+    - name: Assert an older password expires, with an email, and sudo asks for a new one
+      ansible.builtin.assert:
+        that:
+          - "'lastchg=0' in renewal.stdout"
+          - "'alert=1' in renewal.stdout"
+          - "renewal.stdout is search('sudo: .*(change your password|password is expired)')"
+        fail_msg: >-
+          Expected testadmin's password to expire (lastchg 0), one email to
+          testadmin, and sudo to demand a new password. Got {{ renewal.stdout_lines }}.
 
 # A keyword the playbook sets itself is refused before anything changes.
 - name: Verify — sshd_config refuses a keyword the playbook sets itself

@@ -55,7 +55,22 @@ Choose `pinned` only if someone reads that email and acts on it. The Wazuh agent
 
 ### The rest of the baseline
 
-Every server uses UTC, so logs from several servers line up during an incident, with no daylight-saving gaps. Local passwords (used by `sudo`) must be strong. Login banners warn that the system is private before anyone logs in, which some jurisdictions require before unauthorized access can be prosecuted.
+Every server uses UTC, so logs from several servers line up during an incident, with no daylight-saving gaps. Local passwords (used by `sudo` and the console) must meet a password standard (below). Login banners warn that the system is private before anyone logs in, which some jurisdictions require before unauthorized access can be prosecuted.
+
+### Password standards
+
+Admins log in over SSH with a key and a TOTP code, never a password. They still have one: `sudo` asks for it before acting as root, and the console (a provider's web console, a hypervisor's VM console) takes it at login. A password standard decides what a new one must look like. Standards disagree, because they were written for different situations, so you choose one (`password_standard`):
+
+| Standard | What it asks | For |
+|---|---|---|
+| `nist` (default), [NIST SP 800-63B 🡽](https://pages.nist.gov/800-63-4/sp800-63b.html) | Length, no required mix: 15 characters, or 8 when the password is always one of two factors | Everyone without a stricter obligation |
+| `pci_dss`, [PCI DSS 🡽](https://www.pcisecuritystandards.org/) | 12 characters, with letters and digits | Servers that handle payment cards |
+| `cis`, [CIS Benchmarks 🡽](https://www.cisecurity.org/cis-benchmarks) | 14 characters from all four kinds (lower case, upper case, digits, symbols) | Organisations audited against CIS |
+| `stig`, [DISA STIG 🡽](https://public.cyber.mil/stigs/) | 15 characters with one of each kind, and no 5 of one kind in a row | US Department of Defense systems |
+
+NIST is the default because it is the one built on how passwords are actually broken. Required mixes of character kinds make people write predictable passwords (`Summer2026!`), while length is what makes guessing slow: a passphrase of four ordinary words beats a short jumble, and is easier to remember. NIST asks for 15 characters when the password is used alone, and 8 when it is always one of two factors. Here it is a second factor for `sudo` (after key and TOTP), but alone at the console, so it is 15 unless the console asks for the TOTP code too (`console_totp_enabled`, the [ssh role](../ssh/README.md#totp-at-the-console)). Every standard also refuses dictionary words, common passwords and the user's own name.
+
+A password is checked only when it is set. When the rules change (another standard, a newer edition of one, your own `password_rules`), passwords set before still follow the old rules. So the role notes the day the rules changed, and the [users role](../users/README.md#a-new-password-when-the-rules-change) asks every admin whose password is older for a new one.
 
 ### One way to raise an alert
 
@@ -74,7 +89,7 @@ Many roles find things worth telling a person about: a scan finding, a failed ba
 | Spoofing, redirects, floods | [ICMP](templates/sysctl-hardening.conf.j2#L22 "§doc base.sysctl-icmp"), [routing](templates/sysctl-hardening.conf.j2#L39 "§doc base.sysctl-routing") and [TCP](templates/sysctl-hardening.conf.j2#L91 "§doc base.sysctl-tcp") settings |
 | Secrets written to disk by a crash | [core dumps off in three layers](tasks/sysctl.yml#L72 "§doc base.core-dumps") |
 | Link tricks in shared directories | [protected hard and symbolic links](templates/sysctl-hardening.conf.j2#L158 "§doc base.sysctl-fs") |
-| Weak local passwords | [password quality rules](tasks/pam.yml#L28 "§doc base.pwquality") |
+| Weak local passwords | [password rules from a standard](tasks/pam.yml#L37 "§doc base.pwquality"), [checked as written](tasks/pam.yml#L61 "§doc base.pwquality-check") |
 | Known vulnerabilities left unpatched | [daily security updates](tasks/unattended_upgrades.yml#L2 "§doc base.updates"), [vendor package updates](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates"), [standalone tools checked each run](tasks/github_release.yml#L2 "§doc base.github-release") |
 | An alert lost, or a report readable in a mailbox | [host-alert](templates/host-alert.j2#L6 "§doc base.host-alert"): logged first, report kept on the server, only a summary mailed |
 | A full disk silently stopping logging and alerts | [a disk space check](templates/disk-space-alert.sh.j2#L6 "§doc base.disk-alert") that mails directly, and a [failure alert](templates/service-failure-alert.sh.j2#L6 "§doc base.failure-alert") for syslog-ng |
@@ -296,11 +311,11 @@ The measures are applied in the order listed. Expand each to read what it does a
 <details id="pam-password-quality-enforcement">
 <summary><strong>PAM password quality enforcement</strong></summary>
 
-> **Requires strong passwords for any local authentication, preventing weak passwords on service or backup accounts.**
+> **Requires every new local password to meet the chosen password standard: sudo and console passwords, and service accounts'.**
 >
-> While SSH password authentication is disabled, local passwords still matter — for sudo prompts, console access, and service accounts. The `pam_pwquality` module enforces a minimum of 12 characters with mixed case, digits, and symbols; rejects passwords containing the username; checks against a dictionary of common words; and requires 8 different characters from any previous password. This prevents trivially-guessable passwords on accounts that have local shell access.
+> While SSH password authentication is disabled, local passwords still matter — for sudo prompts, console access, and service accounts. The `pam_pwquality` module checks every password when it is set (`passwd`, `chpasswd`, the first sudo password) against [the rules of `password_standard`](../common/vars/main.yml), written to `/etc/security/pwquality.conf` with a comment for each. A rule the library does not know [stops the run](tasks/pam.yml#L61 "§doc base.pwquality-check"): the library would otherwise refuse every password, leaving admins unable to set one. The day the rules last change is [recorded](tasks/pam.yml#L76 "§doc base.pwquality-since"), for renewing older passwords.
 >
-> **Configurable:** [`pam_password_quality_enabled`](defaults/main.yml#L68 "§doc base.settings") — turning it off allows trivially weak local passwords. **In the code:** [the task](tasks/pam.yml#L28 "§doc base.pwquality").
+> **Configurable:** [`password_standard` and `password_rules`](../common/defaults/main/passwords.yml#L8 "§doc passwords.standard"); [`pam_password_quality_enabled`](defaults/main.yml#L68 "§doc base.settings") — turning it off allows trivially weak local passwords. **In the code:** [the task](tasks/pam.yml#L37 "§doc base.pwquality").
 >
 > [Read more 🡽](https://github.com/libpwquality/libpwquality)
 
@@ -439,7 +454,7 @@ journalctl -u vendor-package-update.service            # past runs
 ## Where it lives in the code
 
 - **Settings you change:** [hostname and timezone](../common/defaults/main/host.yml#L5 "§doc base.identity-setting") (shared); [the kernel settings, `sysctl`](defaults/main.yml#L9 "§doc base.sysctl-setting") ([checked](tasks/sysctl.yml#L7 "§doc base.sysctl-checks")), [the escape hatches](defaults/main.yml#L68 "§doc base.settings") and [automatic updates and reboots](defaults/main.yml#L97 "§doc base.updates-setting") (`defaults/main.yml`); [the vendor package policy and pins](../common/defaults/main/updates.yml#L6 "§doc base.vendor-setting") and [the standalone tools policy and pins](../common/defaults/main/updates.yml#L87 "§doc base.standalone-setting") (shared, `roles/common`).
-- **The tasks:** [hostname](tasks/main.yml#L32 "§doc base.identity") · [timezone](tasks/main.yml#L62 "§doc base.timezone") · [insecure packages](tasks/packages.yml#L24 "§doc base.remove-packages") · [essential packages](tasks/packages.yml#L47 "§doc base.packages") · [kernel settings](tasks/sysctl.yml#L56 "§doc base.sysctl") · [core dumps](tasks/sysctl.yml#L72 "§doc base.core-dumps") · [unused services](tasks/services.yml#L19 "§doc base.services") · [/dev/shm](tasks/mounts.yml#L24 "§doc base.shm") · [password quality](tasks/pam.yml#L28 "§doc base.pwquality") · [banners](tasks/banner.yml#L29 "§doc base.banners")
+- **The tasks:** [hostname](tasks/main.yml#L32 "§doc base.identity") · [timezone](tasks/main.yml#L62 "§doc base.timezone") · [insecure packages](tasks/packages.yml#L24 "§doc base.remove-packages") · [essential packages](tasks/packages.yml#L47 "§doc base.packages") · [kernel settings](tasks/sysctl.yml#L56 "§doc base.sysctl") · [core dumps](tasks/sysctl.yml#L72 "§doc base.core-dumps") · [unused services](tasks/services.yml#L19 "§doc base.services") · [/dev/shm](tasks/mounts.yml#L24 "§doc base.shm") · [password quality](tasks/pam.yml#L37 "§doc base.pwquality") · [banners](tasks/banner.yml#L29 "§doc base.banners")
 - **The kernel settings**, `templates/sysctl-hardening.conf.j2`, each with the attack it stops: [ICMP](templates/sysctl-hardening.conf.j2#L22 "§doc base.sysctl-icmp") · [routing](templates/sysctl-hardening.conf.j2#L39 "§doc base.sysctl-routing") · [TCP](templates/sysctl-hardening.conf.j2#L91 "§doc base.sysctl-tcp") · [kernel memory](templates/sysctl-hardening.conf.j2#L108 "§doc base.sysctl-kernel") · [filesystem](templates/sysctl-hardening.conf.j2#L158 "§doc base.sysctl-fs") · [BPF](templates/sysctl-hardening.conf.j2#L191 "§doc base.sysctl-bpf") · [Kubernetes](templates/sysctl-hardening.conf.j2#L220 "§doc base.sysctl-k8s")
 - **Updates:** [distribution updaters](tasks/unattended_upgrades.yml#L2 "§doc base.updates") · [config files kept](templates/50unattended-upgrades.j2#L60 "§doc base.updates-conffiles") · [vendor updates](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates") · [the vendor update script](templates/vendor-package-update.sh.j2#L2 "§doc base.vendor-script") · [how a role installs a vendor package](tasks/vendor_package.yml#L2 "§doc base.vendor-package") · [vendor apt repositories](tasks/apt_vendor_repo.yml#L2 "§doc base.apt-vendor-repo") · [standalone tools](tasks/github_release.yml#L2 "§doc base.github-release")
 - **Alerts:** [host-alert](templates/host-alert.j2#L6 "§doc base.host-alert") · [disk space](templates/disk-space-alert.sh.j2#L6 "§doc base.disk-alert") · [a failed service](templates/service-failure-alert.sh.j2#L6 "§doc base.failure-alert") · [the settings](../common/defaults/main/alerting.yml#L5 "§doc base.alert-settings")

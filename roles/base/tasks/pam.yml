@@ -21,21 +21,86 @@
 #      requires a local password.
 # =============================================================================
 
+- name: Require a known password standard
+  ansible.builtin.assert:
+    that: password_standard in password_standards
+    fail_msg: >-
+      password_standard is '{{ password_standard }}'; use one of
+      {{ password_standards | list | join(', ') }}
+      (roles/common/defaults/main/passwords.yml says what each requires).
+    quiet: true
+
 # pam_password_quality_enabled is an escape hatch for operators whose local
 # password policy is already enforced elsewhere (e.g. a central identity
 # provider fronting PAM, or a config management tool that owns
 # pwquality.conf) and would otherwise conflict with this template.
 # §doc base.pwquality — Password quality
 - name: Configure PAM password quality policy
-  ansible.builtin.template:
-    src: pwquality.conf.j2
-    dest: "{{ base_pwquality_conf }}"
-    owner: root
-    group: root
-    mode: "0644"
-  # No service restart required — pam_pwquality reads this file at runtime
-  # for every password-change operation. Changes take effect immediately.
   when: pam_password_quality_enabled | default(true) | bool
+  block:
+    # pwscore checks a password against the rules from a shell: below, and
+    # in set-first-password (users role), which tells an admin why a
+    # password was refused.
+    - name: Install pwscore (checks a password against the rules)
+      ansible.builtin.package:
+        name: "{{ 'libpwquality' if ansible_facts.os_family == 'RedHat' else 'libpwquality-tools' }}"
+        state: present
+
+    # The rules of password_standard, with password_rules over them
+    # (password_rules_effective, roles/common/vars/main.yml).
+    - name: Write the password rules
+      ansible.builtin.template:
+        src: pwquality.conf.j2
+        dest: "{{ base_pwquality_conf }}"
+        owner: root
+        group: root
+        mode: "0644"
+      # No service restart required — pam_pwquality reads this file at runtime
+      # for every password-change operation. Changes take effect immediately.
+
+    # §doc base.pwquality-check — A rule the library does not know stops the run
+    # libpwquality refuses EVERY password while its file holds a setting it
+    # does not know ("Error: Unknown setting"), so a misspelt rule (or one in
+    # password_rules that this release lacks) would leave admins unable to
+    # set any password at all. pwscore reads the file the way PAM does.
+    - name: Check the library accepts every rule
+      ansible.builtin.shell: |
+        set -o pipefail
+        printf 'probe\n' | pwscore root 2>&1 >/dev/null | grep -E '^Error' || true
+      args:
+        executable: /bin/bash
+      register: _base_pwquality_errors
+      changed_when: false
+      failed_when: _base_pwquality_errors.stdout | length > 0
+
+    # §doc base.pwquality-since — When the rules last changed
+    # The users role asks admins whose password is older than this date for
+    # a new one (roles/users/tasks/renew_passwords.yml). It changes only
+    # with the rules themselves (a fingerprint of them), not with this
+    # file's comments.
+    - name: Read when the rules last changed
+      ansible.builtin.slurp:
+        src: /etc/security/pwquality-rules
+      register: _base_pwquality_state
+      failed_when: false
+
+    - name: Record when the rules last changed
+      ansible.builtin.copy:
+        dest: /etc/security/pwquality-rules
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible (base role): the password rules' fingerprint, and
+          # the day they last changed. Passwords older than that are renewed.
+          rules={{ _fingerprint }}
+          since={{ _since }}
+      vars:
+        _old: "{{ (_base_pwquality_state.content | default('') | b64decode).splitlines() }}"
+        _old_rules: "{{ _old | select('match', '^rules=') | map('regex_replace', '^rules=', '') | first | default('') }}"
+        _old_since: "{{ _old | select('match', '^since=') | map('regex_replace', '^since=', '') | first | default('') }}"
+        _fingerprint: "{{ password_rules_effective | to_json(sort_keys=true) | hash('sha256') }}"
+        _since: "{{ _old_since if _old_rules == _fingerprint and _old_since | length > 0 else now(utc=true, fmt='%Y-%m-%d') }}"
 
 - name: Warn that PAM password quality enforcement is disabled
   ansible.builtin.debug:

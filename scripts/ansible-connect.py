@@ -148,6 +148,12 @@ def main():
             if rc != 0:
                 failed.append(name)
     if failed:
+        # The most likely cause after a working login: the password rules
+        # changed and the server wants a new password first, which needs a
+        # terminal (this connection has none: -N).
+        print("If the server said your password must be changed (\"Password change required but no\n"
+              "TTY available\"), log in with a terminal, ssh -t <user>@<host>, choose a new one,\n"
+              "and run this again.", file=sys.stderr)
         sys.exit(f"ansible-connect: no connection to {', '.join(failed)}; ansible-playbook will fail there")
 
 
