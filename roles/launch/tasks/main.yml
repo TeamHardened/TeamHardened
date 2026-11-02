@@ -101,17 +101,42 @@
 # is yours: host_vars/<host>/ in the inventory directory is read on every
 # run, and ranks above hosts.yml, so ansible_host here is the one Ansible
 # uses. Delete the file when the server is deleted.
+#
+# A server that already existed and has your own ansible_host in hosts.yml
+# (an existing VM you gave launch_platform) keeps it: that address may be
+# the one to use on a VM with several. Unset, ansible_host is the host's
+# name.
+- name: Look for an address recorded earlier
+  ansible.builtin.stat:
+    path: "{{ inventory_dir }}/host_vars/{{ inventory_hostname }}/launched.yml"
+  register: _launch_recorded
+
+- name: Note whether the address is yours or launch.yml's
+  ansible.builtin.set_fact:
+    _launch_address_yours: >-
+      {{ _launch_found and not _launch_recorded.stat.exists and ansible_host != inventory_hostname }}
+
+- name: Require an address for a server found without one
+  ansible.builtin.assert:
+    that: _launch_address | length > 0
+    fail_msg: >-
+      {{ inventory_hostname }} exists on {{ launch_platform }} but reports no address (powered
+      off, or its guest agent is not running). Start it, or set ansible_host for it in hosts.yml.
+  when: not _launch_address_yours
+
 - name: Create the host's host_vars directory
   ansible.builtin.file:
     path: "{{ inventory_dir }}/host_vars/{{ inventory_hostname }}"
     state: directory
     mode: "0755"
+  when: not _launch_address_yours
 
 - name: Record the server's address in the deployment
   ansible.builtin.template:
     src: launched.yml.j2
     dest: "{{ inventory_dir }}/host_vars/{{ inventory_hostname }}/launched.yml"
     mode: "0644"
+  when: not _launch_address_yours
 
 # The golden image's sshd listens on 22 (packer/README.md, "The SSH port
 # note"). OpenSSH in the banner tells sshd apart from a provider's
@@ -127,10 +152,11 @@
 
 - name: Show the next steps
   ansible.builtin.debug:
-    msg: "{{ _existing if _launch_found else _created }}"
+    msg: "{{ (_existing if _launch_found else _created) | select | list }}"
   vars:
     _existing:
-      - "{{ inventory_hostname }} already exists on {{ launch_platform }}, at {{ _launch_address }}: nothing was created."
+      - "{{ inventory_hostname }} already exists on {{ launch_platform }} ({{ _launch_address | default('no address reported', true) }}): nothing was created."
+      - "{{ ('Your ansible_host in hosts.yml (' ~ ansible_host ~ ') is kept.') if _launch_address_yours else '' }}"
     _created:
       - "{{ inventory_hostname }} is up at {{ _launch_address }} (recorded in {{ inventory_dir }}/host_vars/{{ inventory_hostname }}/launched.yml)."
       - "Next: each admin logs in once, which enrolls TOTP and asks superusers for a sudo password:  ssh -t <name>@{{ _launch_address }}"

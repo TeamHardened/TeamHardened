@@ -167,7 +167,7 @@ ansible-playbook playbook.yml -i inventories/production --check --diff --ask-vau
 ansible-playbook playbook.yml -i inventories/production --tags <role_name> --ask-vault-pass
 ```
 
-**Or create the servers from golden images:** [packer/](packer/README.md) builds an image with the bootstrap roles already applied, and [launch.yml](roles/launch/README.md) creates the servers you list in `hosts.yml` from it, on Linode, Hetzner Cloud, Proxmox VE or vSphere. Each new server is hardened from its first boot, so the first run above becomes each admin's first login and the full run.
+**Or create the servers from golden images:** [packer/](packer/README.md) builds an image with the bootstrap roles already applied, and [launch.yml](roles/launch/README.md) creates the servers you list in `hosts.yml` from it, on Linode, Hetzner Cloud, Proxmox VE or vSphere. Each new server is hardened from its first boot, so the first run above becomes each admin's first login and the full run. This is optional: servers you already have need neither Packer nor `launch.yml`.
 
 ```bash
 ansible-playbook launch.yml -i inventories/production --ask-vault-pass

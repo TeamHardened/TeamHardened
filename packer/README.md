@@ -4,6 +4,8 @@
 
 This directory builds **golden images**: pre-configured machine images that have the four bootstrap Ansible roles baked in. When you launch a new server from a golden image, it already has base OS hardening, your admin accounts, hardened SSH, and the firewall configured. You skip straight to the remaining provisioning steps.
 
+**Optional.** Golden images are for servers you are about to create. Servers you already have need no image: list them in the deployment's `hosts.yml` and run `playbook.yml`, whose first run applies the same bootstrap roles.
+
 ### The two-phase approach
 
 1. **Image build** (Packer + bootstrap.yml): runs once when bootstrap roles change. Produces a cloud image, snapshot, or VM template depending on the platform.

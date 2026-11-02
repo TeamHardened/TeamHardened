@@ -12,6 +12,14 @@
     datastore: "{{ launch_vsphere_datastore if launch_vsphere_datastore | length > 0 else omit }}"
     power_on_after_deploy: true
 
+# Also when the deploy left it off (a vCenter that ignores
+# power_on_after_deploy, or a run stopped in between).
+- name: Start the VM
+  vmware.vmware.vm_powerstate:
+    datacenter: "{{ launch_vsphere_datacenter }}"
+    name: "{{ inventory_hostname }}"
+    state: powered-on
+
 # vCenter learns the address from open-vm-tools, which the template has
 # (packer/builds/vsphere), once the VM has booted and taken a DHCP lease.
 - name: Wait for VMware Tools to report the VM's address

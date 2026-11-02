@@ -4,6 +4,8 @@
 
 `launch.yml` creates the deployment's servers on Linode, Hetzner Cloud, Proxmox VE or vSphere from the golden images Packer built, so each new server starts with the bootstrap hardening already in place and needs only its admins' first login and the full playbook run.
 
+**Optional.** Servers you already have need neither this role nor Packer: list them in `hosts.yml` with their `ansible_host`, and `playbook.yml` hardens them on its first run. Use this role only for servers that don't exist yet.
+
 **Assumes:** a golden image built with [packer/](../../packer/README.md) for the platform, and the platform's account. **Not run by playbook.yml:** [launch.yml](../../launch.yml) runs this role on your own machine, before the servers exist. Hosts without `launch_platform` are left alone.
 
 ## Concepts
@@ -34,6 +36,8 @@ VirtualBox and Hyper-V images are files on your own machine; import a copy of th
 ### The inventory says what should exist
 
 You list every server in the deployment's `hosts.yml`, as for any host, and give the ones this role creates a `launch_platform`. The role compares that list with what the platform has, creates what is missing, and writes each address to `host_vars/<host>/launched.yml` in the deployment, which Ansible reads on every later run. Your `hosts.yml` stays as you wrote it.
+
+A deployment can mix both kinds: existing VMs with their `ansible_host` and no `launch_platform`, which this role skips, beside servers it creates. A host with `launch_platform` whose server already exists under its name is adopted, not recreated; if you gave it an `ansible_host` in `hosts.yml`, the role keeps that address and writes no `launched.yml`.
 
 ## How this project hardens it
 
