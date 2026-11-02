@@ -28,6 +28,9 @@
   community.proxmox.proxmox_vm_info:
     name: "{{ inventory_hostname }}"
     type: qemu
+    # The module reads the guest agent's addresses only along with the
+    # VM's configuration: network alone returns none.
+    config: current
     network: true
   register: _launch_pve_new
   until: _launch_pve_address | length > 0
