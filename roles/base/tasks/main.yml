@@ -30,21 +30,24 @@
 # generated it. Without this, all servers provisioned from the same image
 # would report as "localhost" or the AMI default name.
 # §doc base.identity — Hostname
-- name: Configure system hostname
-  ansible.builtin.hostname:
-    name: "{{ server_hostname }}"
-
 # Without a /etc/hosts entry, commands that resolve the hostname (sudo, mail,
 # cron) may hang for several seconds waiting for a DNS timeout on a server
 # whose DNS record is not yet in place. 127.0.1.1 is the conventional
 # loopback alias for the machine hostname on Debian-based systems;
-# it is safe on all four supported distributions.
+# it is safe on all four supported distributions. Written before the name
+# changes: every later sudo, this play's included, resolves the new name, and
+# behind a slow resolver the wait outlasts Ansible's privilege-escalation
+# timeout, failing the run.
 - name: Ensure /etc/hosts has a loopback entry for this hostname
   ansible.builtin.lineinfile:
     path: /etc/hosts
     regexp: "^127\\.0\\.1\\.1"
     line: "127.0.1.1   {{ server_hostname }}"
     state: present
+
+- name: Configure system hostname
+  ansible.builtin.hostname:
+    name: "{{ server_hostname }}"
 
 # UTC is strongly recommended for servers. Daylight saving transitions in
 # local timezones cause 1-hour log gaps twice a year, which breaks log
