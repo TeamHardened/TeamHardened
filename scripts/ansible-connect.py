@@ -26,6 +26,9 @@
 #
 #   --persist 60m   how long an idle master stays open (default 60m; a run
 #                   can leave one host idle while others work for a while)
+#   --ask-vault-pass, --vault-password-file  for the deployment's encrypted
+#                   vault, which Ansible decrypts when it reads the
+#                   inventory; without either, the script asks when needed
 #   --status        show which hosts have an open master
 #
 #   It connects to each host exactly as Ansible would: ansible_host,
@@ -65,7 +68,7 @@ RESOLVE = (
 )
 
 
-def resolve(inventory, limit):
+def resolve(inventory, limit, vault_args):
     cmd = ['ansible', 'all', '--playbook-dir', REPO, '-m', 'ansible.builtin.debug', '-a', RESOLVE]
     if inventory:
         cmd += ['-i', inventory]
@@ -75,7 +78,13 @@ def resolve(inventory, limit):
     # become password ansible.cfg asks for on real runs.
     env = dict(os.environ, ANSIBLE_LOAD_CALLBACK_PLUGINS='1', ANSIBLE_STDOUT_CALLBACK='json',
                ANSIBLE_BECOME_ASK_PASS='False')
-    out = subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    out = run_ansible(cmd + vault_args, env, '--ask-vault-pass' in vault_args)
+    # An encrypted vault (the deployment's secrets.yml, once the first run
+    # has created it) is decrypted when Ansible reads the inventory, even
+    # for this lookup: ask for its password, as ansible-playbook would.
+    if 'no vault secrets found' in out.stderr and not vault_args:
+        print('ansible-connect: the inventory has an encrypted vault; Ansible asks for its password', file=sys.stderr)
+        out = run_ansible(cmd + ['--ask-vault-pass'], env, True)
     # Other callbacks enabled in ansible.cfg (task timers) may print around
     # the JSON document: read the first one.
     text = out.stdout[out.stdout.find('{'):] if '{' in out.stdout else ''
@@ -89,6 +98,13 @@ def resolve(inventory, limit):
             sys.exit(f'ansible-connect: {name}: {result}')
         found[name] = json.loads(result['msg'])
     return found
+
+
+def run_ansible(cmd, env, prompt):
+    # Ansible prompts for the vault password on the terminal (stdin), so it
+    # needs ours then; otherwise nothing may wait for input.
+    return subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, text=True,
+                          stdin=None if prompt else subprocess.DEVNULL)
 
 
 def ssh_base(h):
@@ -122,12 +138,18 @@ def main():
     ap.add_argument('--persist', default='60m')
     ap.add_argument('--close', action='store_true')
     ap.add_argument('--status', action='store_true')
+    # As ansible-playbook takes them; without either, an inventory with an
+    # encrypted vault is retried with --ask-vault-pass.
+    ap.add_argument('--ask-vault-pass', '-J', action='store_true')
+    ap.add_argument('--vault-password-file')
     args = ap.parse_args()
     if not shutil.which('ansible'):
         sys.exit('ansible-connect: ansible not found; activate the virtual environment (. .venv/bin/activate)')
 
     failed = []
-    for name, h in resolve(args.inventory, args.limit).items():
+    vault_args = (['--ask-vault-pass'] if args.ask_vault_pass else []) + \
+        (['--vault-password-file', args.vault_password_file] if args.vault_password_file else [])
+    for name, h in resolve(args.inventory, args.limit, vault_args).items():
         base = ssh_base(h)
         who = f"{h['user']}@{h['host']}:{h['port'] or 22}"
         if args.status:
