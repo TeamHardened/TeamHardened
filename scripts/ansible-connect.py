@@ -68,7 +68,7 @@ RESOLVE = (
 )
 
 
-def resolve(inventory, limit, vault_args):
+def resolve(inventory, limit, password_args):
     cmd = ['ansible', 'all', '--playbook-dir', REPO, '-m', 'ansible.builtin.debug', '-a', RESOLVE]
     if inventory:
         cmd += ['-i', inventory]
@@ -78,11 +78,11 @@ def resolve(inventory, limit, vault_args):
     # become password ansible.cfg asks for on real runs.
     env = dict(os.environ, ANSIBLE_LOAD_CALLBACK_PLUGINS='1', ANSIBLE_STDOUT_CALLBACK='json',
                ANSIBLE_BECOME_ASK_PASS='False')
-    out = run_ansible(cmd + vault_args, env, '--ask-vault-pass' in vault_args)
+    out = run_ansible(cmd + password_args, env, '--ask-vault-pass' in password_args)
     # An encrypted vault (the deployment's secrets.yml, once the first run
     # has created it) is decrypted when Ansible reads the inventory, even
     # for this lookup: ask for its password, as ansible-playbook would.
-    if 'no vault secrets found' in out.stderr and not vault_args:
+    if 'no vault secrets found' in out.stderr and not password_args:
         print('ansible-connect: the inventory has an encrypted vault; Ansible asks for its password', file=sys.stderr)
         out = run_ansible(cmd + ['--ask-vault-pass'], env, True)
     # Other callbacks enabled in ansible.cfg (task timers) may print around
@@ -147,9 +147,9 @@ def main():
         sys.exit('ansible-connect: ansible not found; activate the virtual environment (. .venv/bin/activate)')
 
     failed = []
-    vault_args = (['--ask-vault-pass'] if args.ask_vault_pass else []) + \
+    password_args = (['--ask-vault-pass'] if args.ask_vault_pass else []) + \
         (['--vault-password-file', args.vault_password_file] if args.vault_password_file else [])
-    for name, h in resolve(args.inventory, args.limit, vault_args).items():
+    for name, h in resolve(args.inventory, args.limit, password_args).items():
         base = ssh_base(h)
         who = f"{h['user']}@{h['host']}:{h['port'] or 22}"
         if args.status:
