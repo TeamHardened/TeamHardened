@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-11-03
+
+- **AIDE leaves container storage out: `aide_skip_container_storage`** (on by default). Debian's and Ubuntu's AIDE rules scan the whole disk, and openSUSE's `/var/lib`, so AIDE hashed every project's image layers and volumes: the first baseline could outlast the playbook's 30 minutes ("Timeout exceeded" at "security_scanning : Initialise AIDE baseline database"), and every image update would have raised an alert. AIDE now skips the projects' Podman and rootless Docker storage, the root Docker and containerd data, Kubernetes pod volumes, and k3s/RKE2's containerd and etcd data; the rest, compose files included, stays watched. `false` scans them too. **`aide_init_timeout_minutes`** (30) sets how long the first baseline may take. A host without a baseline builds one on the next run.
+
 ## 2026-11-02
 
 - **File transfer over SSH: `ssh_sftp_enabled`** (on by default). The hardened `sshd_config` had no `Subsystem` line, so `sftp` and `scp` failed on provisioned hosts, and Ansible warned that both failed before piping each file through its connection. sshd now offers `internal-sftp`, with the same login as a shell (key + TOTP code), logging every file it opens, reads or writes. `false` turns it off. A deployment's `sshd_config` can no longer set `Subsystem` itself.

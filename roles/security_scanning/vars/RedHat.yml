@@ -6,6 +6,10 @@ security_scanning_aide_db_new_path: /var/lib/aide/aide.db.new.gz
 # has no built-in default.
 security_scanning_aide_config: /etc/aide.conf
 security_scanning_aide_init_command: aide --config /etc/aide.conf --init
+# Where tasks/aide.yml writes its own rules: a marked block at the end of
+# aide.conf (no include directory), which the package keeps root-only.
+security_scanning_aide_rules_file: /etc/aide.conf
+security_scanning_aide_rules_mode: "0600"
 
 security_scanning_lynis_package: lynis
 security_scanning_rkhunter_package: rkhunter

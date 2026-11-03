@@ -52,6 +52,17 @@ rootkit_scan_schedule: "Sun *-*-* 02:30:00" # rkhunter + chkrootkit: weekly
 malware_scan_schedule: "Sun *-*-* 04:00:00" # ClamAV (+ maldet if enabled): weekly
 lynis_scan_schedule: "*-*-01 05:00:00" # Lynis: monthly on the 1st
 
+# How long the playbook lets AIDE build its first baseline before it stops
+# the build and fails the run. A few minutes on most servers; raise it for
+# a slow disk or CPU (a small VPS, a VM without hardware virtualisation).
+# A failed build leaves no baseline, so the next run starts it again.
+aide_init_timeout_minutes: 30
+
+# Leave container storage (image layers, containers, volumes) out of the
+# AIDE scan: it changes on every image update, so every update would raise
+# an alert. false scans it too (tasks/aide.yml has the why).
+aide_skip_container_storage: true
+
 # kube-bench CIS Kubernetes Benchmark (container_platform: kubernetes only).
 # Off by default — only applies to Kubernetes nodes.
 kube_bench_enabled: false

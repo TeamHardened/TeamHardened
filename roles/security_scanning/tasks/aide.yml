@@ -46,6 +46,45 @@
     group: root
     mode: "0700"
 
+# §doc scan.aide-skip — Container storage left out
+# Container engines keep image layers, containers and volumes in their own
+# storage, which changes on every image update and with every write a
+# container makes. Debian's default rules scan the whole disk ("/ Full"), and
+# openSUSE's scan /var/lib, so AIDE would hash every image layer: the first
+# baseline takes hours on a host with a few projects, and every update after
+# it raises an alert nobody can act on, which teaches operators to ignore
+# AIDE. What enters that storage is checked elsewhere: images are pinned by
+# digest and handed over by ID (roles/projects/README.md), and a project
+# account can rewrite its own storage legitimately anyway. Left out: each
+# project account's Podman or rootless Docker store, the root Docker and
+# containerd data, Kubernetes' pod volumes, k3s/RKE2's containerd and etcd's
+# database. Still watched: everything else, including the account homes'
+# settings and the root-owned compose files in projects_dir.
+# aide_skip_container_storage: false removes the block and scans it too.
+# Negative (!) rules win over every other rule for the paths they match, so
+# the place in the file does not matter.
+- name: Keep container storage out of the AIDE scan
+  ansible.builtin.blockinfile:
+    path: "{{ security_scanning_aide_rules_file }}"
+    create: true
+    owner: root
+    group: root
+    mode: "{{ security_scanning_aide_rules_mode }}"
+    marker: "# {mark} container storage, managed by Ansible (roles/security_scanning/tasks/aide.yml)"
+    # AIDE rules are regular expressions anchored at the start of the path;
+    # (/|$) stops one from also matching a sibling such as /var/lib/dockerX.
+    block: |
+      !{{ projects_accounts_home | regex_escape }}/[^/]+/\.local/share/(containers|docker)(/|$)
+      !/var/lib/(docker|containerd)(/|$)
+      !/var/lib/kubelet/pods(/|$)
+      !/var/lib/rancher/(k3s|rke2)/agent/containerd(/|$)
+      !/var/lib/etcd(/|$)
+    state: "{{ 'present' if aide_skip_container_storage else 'absent' }}"
+
+- name: Check the AIDE configuration
+  ansible.builtin.command: "aide --config {{ security_scanning_aide_config }} --config-check"
+  changed_when: false
+
 # stat the database before deciding whether to initialise.
 # Initialising on an existing database would overwrite the security baseline.
 - name: Check whether AIDE baseline database exists
@@ -58,8 +97,9 @@
   ansible.builtin.command: "{{ security_scanning_aide_init_command }}"
   when: not security_scanning_aide_db.stat.exists
   changed_when: true
-  # async allows the playbook to continue while the long-running init finishes
-  async: 1800
+  # async allows the playbook to continue while the long-running init
+  # finishes; past aide_init_timeout_minutes Ansible stops it and fails
+  async: "{{ aide_init_timeout_minutes | int * 60 }}"
   poll: 30
 
 # aide --init writes to security_scanning_aide_db_new_path (database_out in

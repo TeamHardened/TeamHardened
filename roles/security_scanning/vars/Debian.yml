@@ -9,6 +9,12 @@ security_scanning_aide_config: /etc/aide/aide.conf
 # aideinit (aide 0.19) drops to the _aide user, which cannot write the
 # root-only 0700 /var/lib/aide this role enforces, and fails with exit 18.
 security_scanning_aide_init_command: aide --config /etc/aide/aide.conf --init
+# Where tasks/aide.yml writes its own rules: a file of their own beside the
+# package's. aide.conf reads every file in aide.conf.d with @@x_include,
+# which RUNS the executable ones and reads their output, so this one is
+# 0644: rules, never a program.
+security_scanning_aide_rules_file: /etc/aide/aide.conf.d/50_container_storage
+security_scanning_aide_rules_mode: "0644"
 
 security_scanning_lynis_package: lynis
 security_scanning_rkhunter_package: rkhunter

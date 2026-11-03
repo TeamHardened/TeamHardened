@@ -7,6 +7,8 @@
 #   2. no scan is scheduled through cron: root's crontab holds no scan
 #   3. AIDE reports a file planted after the baseline, as an alert raised
 #      with host-alert (syslog local3) whose saved report names the file
+#      — but not one planted in a project's container storage, which AIDE
+#      leaves out (aide_skip_container_storage)
 #   4. the weekly rootkit scan runs to its end from its service
 #   5. Logwatch hands its digest to host-alert (--message)
 # =============================================================================
@@ -72,6 +74,8 @@
       ansible.builtin.shell: |
         printf '#!/bin/sh\n' > /usr/bin/molecule-planted
         chmod 0755 /usr/bin/molecule-planted
+        d={{ projects_accounts_home | quote }}/ct-molecule/.local/share/containers/storage
+        mkdir -p "$d"; printf 'layer\n' > "$d/molecule-planted-layer"
         t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
         systemctl start security-scan-aide.service || true
         journalctl -t security-scan SYSLOG_FACILITY=19 --since "$t" -o cat --no-pager | grep '^ALERT id='
@@ -95,10 +99,26 @@
           report names /usr/bin/molecule-planted. Alert: {{ aide_alert.stdout_lines }};
           report search rc {{ aide_report.rc }}.
 
-    - name: Remove the planted file
+    - name: Search the reports for the file planted in container storage
+      ansible.builtin.shell: grep -l 'molecule-planted-layer' /var/lib/host-alert/reports/*.txt
+      register: aide_layer_report
+      changed_when: false
+      failed_when: false
+
+    - name: Assert AIDE left container storage out
+      ansible.builtin.assert:
+        that: aide_layer_report.rc == 1
+        fail_msg: >-
+          AIDE must not scan project container storage, but a report names
+          the planted layer file: {{ aide_layer_report.stdout_lines }}
+
+    - name: Remove the planted files
       ansible.builtin.file:
-        path: /usr/bin/molecule-planted
+        path: "{{ item }}"
         state: absent
+      loop:
+        - /usr/bin/molecule-planted
+        - "{{ projects_accounts_home }}/ct-molecule"
 
     # -------------------------------------------------------------------------
     # 4. The rootkit scan runs from its service
