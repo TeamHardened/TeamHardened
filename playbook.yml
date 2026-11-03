@@ -335,6 +335,19 @@
         # Only validate when the operator entered a non-empty value. UTC itself
         # always satisfies the pattern — this assert only fires on typed input.
 
+        # An admin_users entry may leave out `suspended` (active), as the users
+        # role allows; the checks below filter on it, and a filter on a field
+        # an entry lacks fails the run. Every entry gets it, empty where
+        # absent, in the same order ("the first admin" matters below).
+        - name: Give every admin_users entry a suspended field
+          ansible.builtin.set_fact:
+            admin_users: >-
+              {%- set out = [] -%}
+              {%- for u in admin_users -%}
+                {%- set _ = out.append({'suspended': none} | combine(u)) -%}
+              {%- endfor -%}
+              {{ out }}
+
         # alert_email_from appears in the SMTP envelope From header. Many providers reject
         # or silently discard mail whose From address does not match the authenticated
         # sender identity. Leaving the placeholder here causes all alerts to bounce.
@@ -646,10 +659,37 @@
           vars:
             _placeholder_re: '^\S+\s+[A-Za-z0-9+/=]*\.\.\.(\s|$)'
 
+        # §doc playbook.settings-admins — A placeholder in settings.yml is fixed there
+        # The answers below are saved to prompted.yml, which settings.yml
+        # outranks. When admin_users comes from settings.yml, an answer saved
+        # for one of its placeholders would never take effect, and every run
+        # would ask again: the run stops instead, naming what to change there.
+        - name: Read whether settings.yml sets admin_users
+          ansible.builtin.set_fact:
+            _admins_in_settings: >-
+              {{ 'admin_users' in ((lookup('ansible.builtin.file', inventory_dir ~ '/group_vars/all/settings.yml', errors='ignore')
+                                   | default('', true) | from_yaml) or {}) }}
+          delegate_to: localhost
+          run_once: true
+          become: false
+
+        - name: Require real SSH keys in settings.yml's admin_users
+          ansible.builtin.assert:
+            that: _ssh_placeholder_users | length == 0
+            fail_msg: >-
+              admin_users is set in {{ inventory_dir }}/group_vars/all/settings.yml ,
+              and {{ _ssh_placeholder_users | map(attribute='name') | join(', ') }} still
+              has the placeholder SSH key there. settings.yml outranks the answers
+              a run saves (prompted.yml), so an answer here could never take
+              effect: put the real public key (cat ~/.ssh/id_ed25519.pub) in
+              settings.yml, or take admin_users out of it and the run asks.
+            quiet: true
+          when: _admins_in_settings | bool
+
         # Prompt once per placeholder user. Keys are long but copy-pasteable, so a
         # pause prompt is workable. Running the full playbook with a locked-out admin
         # account is worse than a slightly awkward setup step.
-        - name: "Prompt for SSH public key — {{ item.name }}"
+        - name: Prompt for each placeholder SSH public key
           ansible.builtin.pause:
             prompt: |2
 
@@ -737,7 +777,21 @@
                  | selectattr('email', 'search', 'example\.com')
                  | list }}
 
-        - name: "Prompt for alert email — {{ item.name }}"
+        # As for the SSH keys above: an answer could not replace settings.yml's.
+        - name: Require real email addresses in settings.yml's admin_users
+          ansible.builtin.assert:
+            that: _email_placeholder_users | length == 0
+            fail_msg: >-
+              admin_users is set in {{ inventory_dir }}/group_vars/all/settings.yml ,
+              and {{ _email_placeholder_users | map(attribute='name') | join(', ') }} still
+              has a placeholder email (example.com) there. settings.yml outranks
+              the answers a run saves (prompted.yml), so an answer here could
+              never take effect: put the real address in settings.yml, or take
+              admin_users out of it and the run asks.
+            quiet: true
+          when: _admins_in_settings | bool
+
+        - name: Prompt for each placeholder alert email
           ansible.builtin.pause:
             prompt: |2
 

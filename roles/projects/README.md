@@ -188,7 +188,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > Every applied change alerts the security list and the project's admins with the settings before and after, as a warning when it lowers the site's protection (a rule removal, `DetectionOnly`, the antibot challenge, bans or rate limits off). `project-help` shows each site's settings by source; `sudo waf-log <project>` shows what the WAF blocked, by which rule.
 >
-> **Configurable:** the labels in the project's Compose files; `projects[].waf.settings` (inventory) and `bunkerweb_settings` (the deployment's settings.yml), the paranoia directive in either. **In the code:** [the labels and their checks](files/projectctl.py#L654 "§doc projects.waf-labels"), [applying them](files/projectctl.py#L936 "§doc projects.waf-apply"), [BunkerWeb's own services ignored](files/projectctl.py#L290 "§doc projects.ignored-services"), [the DetectionOnly warning](tasks/services.yml#L184 "§doc projects.waf-detection-only").
+> **Configurable:** the labels in the project's Compose files; `projects[].waf.settings` (inventory) and `bunkerweb_settings` (the deployment's settings.yml), the paranoia directive in either. **In the code:** [the labels and their checks](files/projectctl.py#L654 "§doc projects.waf-labels"), [applying them](files/projectctl.py#L936 "§doc projects.waf-apply"), [BunkerWeb's own services ignored](files/projectctl.py#L290 "§doc projects.ignored-services"), [the DetectionOnly warning](tasks/services.yml#L188 "§doc projects.waf-detection-only").
 
 </details>
 
