@@ -122,7 +122,12 @@
     # socket of its own: on the default one it would take over the running
     # daemon's, and syslog-ng-ctl (logrotate's reopen) would stop working
     # until the next restart. On failure the old file stays and the task fails.
-    validate: syslog-ng --check-startup --control=/run/syslog-ng-check.ctl --cfgfile=%s
+    # --no-caps: syslog-ng otherwise drops most of root's capabilities at
+    # start, among them reading files of other users, and the file checked
+    # here is Ansible's temporary copy in the connecting admin's home (mode
+    # 0700): every run as an admin failed with "Permission denied". The check
+    # only reads the configuration, so it needs no capabilities.
+    validate: syslog-ng --no-caps --check-startup --control=/run/syslog-ng-check.ctl --cfgfile=%s
   notify: Restart syslog-ng
 
 # When syslog-ng fails for good, no alert that goes through it is collected
