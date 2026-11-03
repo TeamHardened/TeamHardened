@@ -1,0 +1,27 @@
+---
+# audit-rules.yml's per-platform step: render the rules for one
+# container_platform (_platform) and load them. A fact, because the shared
+# defaults read with include_vars outrank a task's vars:, and the derived
+# values (projects_engine, ...) follow container_platform.
+- name: Use container_platform {{ _platform }}
+  ansible.builtin.set_fact:
+    container_platform: "{{ _platform }}"
+
+# As the auditd role renders them (configure.yml). The containerd socket's
+# watch is left out, as on a node's first run (/run/containerd does not
+# exist on a test VM).
+- name: Render the rules for {{ _platform }}
+  ansible.builtin.template:
+    src: ../../roles/auditd/templates/audit.rules.j2
+    dest: "{{ _rules_dir }}/{{ _platform }}.rules"
+    mode: "0600"
+
+- name: Load into the kernel the rules for {{ _platform }}
+  ansible.builtin.command: "{{ _rules_dir }}/load-audit-rules.sh {{ _rules_dir }}/{{ _platform }}.rules"
+  register: _load
+  changed_when: false
+  failed_when: false
+
+- name: Note the result for {{ _platform }}
+  ansible.builtin.set_fact:
+    _loads: "{{ _loads | default([]) + [{'item': _platform, 'rc': _load.rc, 'stdout_lines': _load.stdout_lines, 'stderr_lines': _load.stderr_lines}] }}"

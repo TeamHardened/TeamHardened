@@ -66,6 +66,10 @@ ansible-playbook playbook.yml -i inventories/production --tags <role_name> --ask
 # Dry run (check mode)
 ansible-playbook playbook.yml -i inventories/production --check --diff --ask-vault-pass
 
+# Tests that need a real kernel (Molecule's containers cannot load audit rules),
+# against throwaway VMs, one per distribution (tests/kernel/README.md)
+ansible-playbook tests/kernel/audit-rules.yml -i <inventory of test VMs>
+
 # Lint
 ansible-lint playbook.yml
 

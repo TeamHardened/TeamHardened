@@ -134,6 +134,8 @@ This approach — reading and checking the actual deployed file — is more reli
 
 ## What the scenarios test
 
+What only a real kernel can check, such as whether it accepts the auditd role's rules, is tested against throwaway VMs instead: [tests/kernel/](../tests/kernel/README.md).
+
 ### `molecule/ssh/` — the ssh role
 
 | Assertion | Why it matters |

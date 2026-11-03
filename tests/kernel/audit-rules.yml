@@ -1,0 +1,86 @@
+---
+# =============================================================================
+# tests/kernel/audit-rules.yml — the auditd role's rules, loaded into real
+# kernels
+#
+# WHY A TEST OUTSIDE MOLECULE:
+#   A container shares its host's kernel and may not load audit rules, so no
+#   Molecule scenario can tell whether the kernel accepts the rules the
+#   auditd role writes. One line it refuses (a comment after a rule, a watch
+#   whose directory is missing on that distribution) makes auditctl drop
+#   every rule after it, and every playbook run stop. This renders the rules
+#   on each host, with its own facts, for every container_platform (each adds
+#   rules of its own), and loads each set into the host's kernel.
+#
+# RUN IT against throwaway VMs only, one per distribution: it replaces the
+# kernel's loaded rules while it runs (and clears them after), and it cannot
+# test a host whose rules are locked (enabled 2). tests/kernel/README.md says
+# how, and how the lab creates such VMs.
+#   ansible-playbook tests/kernel/audit-rules.yml -i <inventory of test VMs>
+# =============================================================================
+
+- name: Load the auditd role's rules into real kernels
+  hosts: all
+  become: true
+  gather_facts: true
+  vars_files:
+    - ../../roles/auditd/defaults/main.yml
+  vars:
+    _rules_dir: /root/audit-rules-test
+  tasks:
+    # The defaults of the shared settings and the derived values the rules
+    # template reads (what the common role gives every role): the rules
+    # this playbook writes by default, whatever an inventory sets.
+    - name: Read the shared settings' defaults
+      ansible.builtin.include_vars:
+        dir: ../../roles/common/defaults/main
+
+    - name: Read the shared derived values
+      ansible.builtin.include_vars:
+        file: ../../roles/common/vars/main.yml
+
+    - name: Read the auditd role's values for this distribution
+      ansible.builtin.include_vars:
+        file: "../../roles/auditd/vars/{{ ansible_facts.os_family }}.yml"
+
+    # Retried: a freshly booted VM's first-boot jobs (cloud-init, a package
+    # refresh timer) can hold the package manager's lock for a few minutes.
+    - name: Install auditctl
+      ansible.builtin.package:
+        name: "{{ auditd_package }}"
+        state: present
+      register: _install
+      until: _install is succeeded
+      retries: 30
+      delay: 10
+
+    - name: Create the directory for the rendered rules
+      ansible.builtin.file:
+        path: "{{ _rules_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Install the loader
+      ansible.builtin.copy:
+        src: load-audit-rules.sh
+        dest: "{{ _rules_dir }}/load-audit-rules.sh"
+        mode: "0700"
+
+    - name: Render and load the rules for each container_platform
+      ansible.builtin.include_tasks: audit-rules-platform.yml
+      loop: [podman, docker, docker_root, kubernetes]
+      loop_control:
+        loop_var: _platform
+
+    - name: Report what each kernel accepted
+      ansible.builtin.debug:
+        msg: "{{ _loads | map(attribute='item') | zip(_loads | map(attribute='stdout_lines')) | list }}"
+
+    - name: Assert the kernel accepts every rule, for every platform
+      ansible.builtin.assert:
+        that: _loads | rejectattr('rc', 'equalto', 0) | list | length == 0
+        fail_msg: >-
+          {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}
+          ({{ ansible_facts.kernel }}) refused audit rules:
+          {% for r in _loads if r.rc != 0 %}{{ r.item }}: {{ r.stdout_lines + r.stderr_lines }} {% endfor %}
+        quiet: true
