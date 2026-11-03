@@ -55,10 +55,14 @@
         [Unit]
         Description=Podman projects update timer
 
+        # The first update 30 minutes after the timer starts (at boot, or
+        # when a run enables it), then every interval. Not OnBootSec: on a
+        # host up longer than that, enabling the timer would start an update
+        # at once, beside the projects' first start, doing the same image
+        # work twice.
         [Timer]
-        OnBootSec=10min
+        OnActiveSec=30min
         OnUnitActiveSec={{ projects_update_interval_minutes }}min
-        Persistent=true
 
         [Install]
         WantedBy=timers.target
