@@ -475,6 +475,22 @@ PrintLastLog yes
 # `last` to review recent logins instead.
 {% endif %}
 
+{# §doc ssh.sftp — File transfer (ssh_sftp_enabled) #}
+{% if ssh_sftp_enabled | default(true) | bool %}
+# File transfer (sftp, and scp, which uses SFTP since OpenSSH 9). It is no
+# way around the login: a transfer is an SSH login like any other (key +
+# TOTP code, AllowGroups, no root), and the enrollment window's forced
+# command refuses it too. internal-sftp runs inside sshd, so there is no
+# separate sftp-server program to attack; it reads and writes as the admin
+# (sudo does not apply). -l INFO logs every file opened, read, written or
+# removed to the authentication log (and so to auditd's and the log
+# alerts' view), which copying files through a shell would not.
+Subsystem sftp internal-sftp -l INFO
+{% else %}
+# No file transfer subsystem (ssh_sftp_enabled: false): sftp and scp fail;
+# a shell login still works.
+{% endif %}
+
 # Display a legal warning banner before the SSH login prompt. The banner text
 # is in /etc/issue.net, deployed by the base role. Banners establish that this
 # is a private system, which in some jurisdictions is a prerequisite for

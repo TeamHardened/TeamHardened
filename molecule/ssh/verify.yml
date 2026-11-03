@@ -209,7 +209,9 @@
           # The deployment's sshd_config (converge.yml): a changed value and
           # an added keyword.
           - "'clientaliveinterval 120' in sshd_effective.stdout_lines"
-          - "'subsystem sftp internal-sftp' in sshd_effective.stdout_lines"
+          - "'versionaddendum molecule-test' in sshd_effective.stdout_lines"
+          # File transfer (ssh_sftp_enabled, on by default), logged.
+          - "'subsystem sftp internal-sftp -l INFO' in sshd_effective.stdout_lines"
         fail_msg: >-
           The running sshd's effective configuration does not match the hardened
           policy. `sshd -T` reflects what the daemon will actually enforce
@@ -577,6 +579,53 @@
       register: ssh_login_enrolled
       changed_when: false
       failed_when: false
+
+    # File transfer (ssh_sftp_enabled): sftp logs in with key + code, as a
+    # shell does, copies as testadmin, and the copy is logged (internal-sftp
+    # -l INFO). The next time step's code: the logins above used this step's
+    # and the previous one's (DISALLOW_REUSE). It is the third login within
+    # 30 seconds, the most the module allows (RATE_LIMIT 3 30).
+    - name: Copy a file with sftp as testadmin (key + TOTP code)
+      ansible.builtin.command:
+        argv: [setsid, sftp, -i, /root/molecule_testadmin_key,
+               -P, "{{ ssh_port }}", -o, StrictHostKeyChecking=no, -o, UserKnownHostsFile=/dev/null,
+               -o, LogLevel=ERROR, -o, NumberOfPasswordPrompts=1, testadmin@127.0.0.1]
+        # The commands on stdin, not in a batch file: sftp -b implies
+        # BatchMode, which asks for no TOTP code (README: File transfer).
+        stdin: |
+          put /etc/hostname /home/testadmin/molecule-sftp-copy
+          ls -l /home/testadmin/molecule-sftp-copy
+      environment:
+        <<: *ssh_login_env
+        TOTP_OFFSET: "1"
+      register: sftp_copy
+      changed_when: true
+      failed_when: false
+
+    - name: Read the copied file and sshd's record of it
+      ansible.builtin.shell: |
+        stat -c '%U' /home/testadmin/molecule-sftp-copy 2>&1
+        journalctl --no-pager 2>/dev/null | grep -c 'open "/home/testadmin/molecule-sftp-copy"' || true
+      register: sftp_result
+      changed_when: false
+
+    - name: Assert sftp copies as the admin, after key + code, and is logged
+      ansible.builtin.assert:
+        that:
+          - sftp_copy.rc == 0
+          - sftp_result.stdout_lines[0] == 'testadmin'
+          - sftp_result.stdout_lines[1] | int > 0
+        fail_msg: >-
+          Expected sftp (key + TOTP code) to copy a file as testadmin, and
+          internal-sftp to log the open. sftp: rc {{ sftp_copy.rc }}
+          {{ sftp_copy.stderr_lines[-3:] }}; owner and log lines:
+          {{ sftp_result.stdout_lines }}.
+
+    # The wrong code below must be refused for being wrong, not for a fourth
+    # login inside the rate limit's 30 seconds.
+    - name: Wait out the TOTP rate limit's window
+      ansible.builtin.pause:
+        seconds: 31
 
     - name: Try to log in as testadmin with a wrong TOTP code
       ansible.builtin.command:

@@ -29,6 +29,15 @@ ssh_totp_enroll_window_days: 7
 # local account with a key try; every run warns.
 ssh_allowgroups_enabled: true
 
+# File transfer over SSH: sftp, and scp (which uses the SFTP protocol since
+# OpenSSH 9), with the same login as a shell (key + TOTP code). The server
+# side is sshd's built-in internal-sftp, logging every file it opens, reads
+# or writes (README: "File transfer"). false: no file transfer subsystem;
+# Ansible then falls back to piping files through its connection (and warns
+# that sftp and scp failed, once per file: set transfer_method = piped under
+# [ssh_connection] in ansible.cfg to skip the attempts).
+ssh_sftp_enabled: true
+
 # Also offer a 3072-bit RSA host key, beside Ed25519 and ECDSA, for a legacy
 # client that knows neither. 🚨 Only while such a client is in use; every run
 # warns.

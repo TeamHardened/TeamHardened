@@ -48,10 +48,11 @@
     ssh_totp_enroll_window_days: 7
     # A deployment's own sshd settings: one value changed from the
     # playbook's (ClientAliveInterval, 300), one keyword the playbook does
-    # not set (Subsystem). verify.yml checks both reach the running sshd.
+    # not set (VersionAddendum). verify.yml checks both reach the running
+    # sshd.
     sshd_config:
       ClientAliveInterval: 120
-      Subsystem: sftp internal-sftp
+      VersionAddendum: molecule-test
 
     # Console logins ask for the TOTP code too (verify.yml logs in at the
     # console); with it, the nist standard asks for 8 characters.
