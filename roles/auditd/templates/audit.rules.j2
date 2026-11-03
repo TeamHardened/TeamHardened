@@ -299,12 +299,22 @@
 ## Static host resolution — modifying this can redirect specific hostnames
 -w /etc/hosts        -p wa -k network-change
 
-## Network configuration directories (cover all supported distros)
--w /etc/network/     -p wa -k network-change    ## Debian/Ubuntu ifupdown
--w /etc/netplan/     -p wa -k network-change    ## Ubuntu 18.04+ netplan
--w /etc/NetworkManager/ -p wa -k network-change ## NetworkManager (RHEL/SUSE)
--w /etc/sysconfig/network-scripts/ -p wa -k network-change  ## RHEL legacy
--w /etc/resolv.conf  -p wa -k network-change    ## DNS resolver configuration
+## Network configuration directories (cover all supported distros).
+## Comments stay on lines of their own: auditctl reads a comment after a
+## rule as more of the rule, refuses it, and loads no rule after it.
+## Debian/Ubuntu ifupdown
+-w /etc/network/     -p wa -k network-change
+## Ubuntu netplan
+-w /etc/netplan/     -p wa -k network-change
+## NetworkManager (RHEL/SUSE)
+-w /etc/NetworkManager/ -p wa -k network-change
+{% if ansible_facts.os_family in ['RedHat', 'Suse'] %}
+## RHEL/SUSE legacy network scripts. Only where /etc/sysconfig exists: a
+## watch needs its parent directory (see the MAC section below).
+-w /etc/sysconfig/network-scripts/ -p wa -k network-change
+{% endif %}
+## DNS resolver configuration
+-w /etc/resolv.conf  -p wa -k network-change
 
 {# §doc auditd.rules-modules — Kernel modules #}
 ## =============================================================================
@@ -375,7 +385,9 @@
 ## the Ansible playbook should trigger an immediate investigation.
 ##
 ## Both AppArmor (Debian/Ubuntu) and SELinux (RHEL/SUSE) paths are included.
-## Non-existent paths are silently skipped by auditd at rule load time.
+## A watched path may be missing (the watch starts when it appears), but its
+## parent directory must exist: auditctl refuses a watch whose parent is
+## missing ("No such file or directory"), and then loads no rule after it.
 ## =============================================================================
 
 ## AppArmor policy (Debian/Ubuntu)
@@ -499,8 +511,13 @@
 ##     write access here can create cluster-admin credentials without any API
 ##     call. Monitor for writes by any process other than etcd itself.
 
-## containerd CRI socket — write access = root on every pod on this node
+{% if _auditd_containerd_run.stat.exists | default(false) %}
+## containerd CRI socket — write access = root on every pod on this node.
+## Only once /run/containerd exists (configure.yml checks): on a node's first
+## run the auditd role comes before Kubernetes is installed, and a watch
+## whose directory is missing stops every rule after it. The next run adds it.
 -w /run/containerd/containerd.sock  -p rwxa -k containerd-socket
+{% endif %}
 
 ## Cluster PKI directory — cert/key changes can grant cluster-admin access
 -w /etc/kubernetes/                 -p wa   -k k8s-pki

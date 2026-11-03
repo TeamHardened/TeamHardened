@@ -67,6 +67,14 @@
 # Rules fragments live in /etc/audit/rules.d/ and are merged by augenrules.
 # Mode 0640 prevents unprivileged users from reading the rule set, which could
 # reveal which monitoring gaps to exploit.
+# A Kubernetes node's containerd socket can be watched once its directory
+# exists (audit.rules.j2 says why).
+- name: Check whether containerd's run directory exists
+  ansible.builtin.stat:
+    path: /run/containerd
+  register: _auditd_containerd_run
+  when: container_platform | default('podman') == 'kubernetes'
+
 # §doc auditd.deploy-rules — Rules deployed
 - name: Deploy hardening audit rules
   ansible.builtin.template:
