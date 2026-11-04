@@ -3,12 +3,14 @@
 # Role: ssh | Template: totp-first-login.j2
 # Deployed to: /usr/local/sbin/totp-first-login
 #
-# sshd's forced command (/etc/ssh/sshd_totp_pending.conf) for two kinds of
+# sshd's forced command (/etc/ssh/sshd_totp_pending.conf) for three kinds of
 # login, which run this instead of a shell or the command they asked for:
 #   - an admin inside their TOTP enrollment window (key alone): it enrolls
 #     them with setup-totp.sh, then asks a superuser for their sudo password;
 #   - a superuser who has TOTP but no sudo password yet (key + code): it
-#     asks for the password.
+#     asks for the password;
+#   - a superuser whose password is older than the password rules (key +
+#     code): it renews it with passwd (current password, then a new one).
 # A superuser's sudo password is required, not offered: until one is set,
 # every SSH login ends up here (set-sudo-password, users role, has no way to
 # skip it). The session then ends; the next login is an ordinary one.
@@ -16,11 +18,12 @@ set -euo pipefail
 
 secret="$(getent passwd "$(id -un)" | cut -d: -f6)/.google_authenticator"
 
-# Superusers without a sudo password (project-admins need none: the check
-# fails for them, and nothing is asked).
+# Superusers without a sudo password, or whose password is due for renewal
+# (project-admins need none: the check fails for them, and nothing is asked).
+password_state() { sudo -n /usr/local/sbin/set-first-password --check 2> /dev/null || true; }
 needs_password() {
   [ -x /usr/local/bin/set-sudo-password ] &&
-    [ "$(sudo -n /usr/local/sbin/set-first-password --check 2> /dev/null)" = unset ]
+    case "$(password_state)" in unset|renew) true ;; *) false ;; esac
 }
 
 if [ ! -t 0 ] || [ ! -t 1 ]; then
@@ -35,8 +38,13 @@ fi
 
 if [ -e "$secret" ]; then
   if needs_password; then
-    echo "Welcome back, $(id -un). You have no sudo password yet, and you need"
-    echo "one before anything else here: sudo, and Ansible as you, use it."
+    if [ "$(password_state)" = unset ]; then
+      echo "Welcome back, $(id -un). You have no sudo password yet, and you need"
+      echo "one before anything else here: sudo, and Ansible as you, use it."
+    else
+      echo "Welcome back, $(id -un). Your sudo password needs renewing before"
+      echo "anything else here: until then sudo, and Ansible as you, are refused."
+    fi
     /usr/local/bin/set-sudo-password
     echo
     echo "Log in again now: your next login is an ordinary one."

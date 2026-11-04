@@ -1001,14 +1001,19 @@
           {{ broken_check.stdout_lines }}; refused: {{ bad_rule_refused }}.
 
     # -------------------------------------------------------------------------
-    # Renewal: when the rules change, a password set before expires at the end
-    # of the run (users role, renew_passwords.yml); sudo then insists on a new
-    # one, and the admin is emailed why.
+    # Renewal: when the rules change, a superuser whose password is older is
+    # due to renew it (users role, renew_passwords.yml, set-first-password).
+    # Not by expiring it: sudo refuses them until they renew, an SSH login
+    # (key + code) can only renew it, with passwd after the login, so
+    # sshd's LoginGraceTime does not cut it short, and they are emailed why.
     # -------------------------------------------------------------------------
 
+    # Rules changed today, testadmin's password set yesterday: a new one
+    # chosen today then counts as renewed.
     - name: Make the rules newer than testadmin's password
-      ansible.builtin.shell: >-
-        sed -i "s/^since=.*/since=$(date -u -d tomorrow +%F)/" /etc/security/pwquality-rules
+      ansible.builtin.shell: |
+        sed -i "s/^since=.*/since=$(date -u +%F)/" /etc/security/pwquality-rules
+        chage -d "$(date -u -d yesterday +%F)" testadmin
       changed_when: true
 
     - name: Ask for new passwords where the rules changed
@@ -1021,23 +1026,94 @@
           - name: testadmin
             email: testadmin@example.com
 
-    - name: Read testadmin's password state, the alert and what sudo says
+    - name: Read testadmin's password state, the alert, the blocks and what sudo says
       ansible.builtin.shell: |
         echo "lastchg=$(getent shadow testadmin | cut -d: -f3)"
         echo "alert=$(grep -c '^ALERT .*--to testadmin@example.com --subject New sudo password needed for testadmin' /var/log/molecule-host-alert.log)"
+        echo "sudoers=$(grep -c '^testadmin ALL=(ALL:ALL) !ALL$' /etc/sudoers.d/zz-password-renewal 2>/dev/null)"
+        echo "forced=$(grep -c '^Match User .*testadmin' /etc/ssh/sshd_totp_pending.conf)"
         echo "sudo: $(su - testadmin -c "printf 'quiet lantern orbit 7\n' | sudo -S -k -p '' id -u" 2>&1 | tr '\n' ' ')"
       register: renewal
       changed_when: false
 
-    - name: Assert an older password expires, with an email, and sudo asks for a new one
+    - name: Assert the renewal is due, emailed, and sudo is refused until then
       ansible.builtin.assert:
         that:
-          - "'lastchg=0' in renewal.stdout"
+          - "'lastchg=0' not in renewal.stdout"
           - "'alert=1' in renewal.stdout"
-          - "renewal.stdout is search('sudo: .*(change your password|password is expired)')"
+          - "'sudoers=1' in renewal.stdout"
+          - "'forced=1' in renewal.stdout"
+          - "renewal.stdout is search('sudo: .*not allowed')"
         fail_msg: >-
-          Expected testadmin's password to expire (lastchg 0), one email to
-          testadmin, and sudo to demand a new password. Got {{ renewal.stdout_lines }}.
+          Expected testadmin's password not to expire (lastchg not 0), one
+          email to testadmin, sudo to refuse them with their current password
+          (zz-password-renewal), and sshd to force the renewal step. Got
+          {{ renewal.stdout_lines }}.
+
+    # passwd needs a terminal: ssh -tt on a pseudo-terminal, the code from
+    # the askpass helper. The pause before the current password is longer
+    # than LoginGraceTime (30 s): the renewal runs after the login.
+    - name: Install an SSH renewal driver
+      ansible.builtin.copy:
+        dest: /root/molecule_ssh_renew.py
+        mode: "0700"
+        content: |
+          #!/usr/bin/python3
+          import os, pty, select, sys, time
+          # A fresh time step: the module refuses a code used before.
+          time.sleep(30 - time.time() % 30 + 1)
+          pid, fd = pty.fork()
+          if pid == 0:
+              os.execvpe("ssh", ["ssh", "-tt", "-i", "/root/molecule_testadmin_key", "-p", sys.argv[1],
+                                 "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+                                 "-o", "LogLevel=ERROR", "testadmin@127.0.0.1"],
+                         dict(os.environ, SSH_ASKPASS="/root/molecule_totp_askpass",
+                              SSH_ASKPASS_REQUIRE="force", DISPLAY=":0"))
+          answers = [("current password:", b"quiet lantern orbit 7\n", 35),
+                     ("new password:", b"brighter harbour signal 58\n", 0),
+                     ("retype new password:", b"brighter harbour signal 58\n", 0)]
+          out, end = b"", time.time() + 150
+          while time.time() < end:
+              r, _, _ = select.select([fd], [], [], 1)
+              if not r:
+                  continue
+              try:
+                  chunk = os.read(fd, 4096)
+              except OSError:
+                  break
+              if not chunk:
+                  break
+              out += chunk
+              if answers and out.decode(errors="replace").lower().rstrip().endswith(answers[0][0]):
+                  prompt, answer, pause = answers.pop(0)
+                  time.sleep(pause)
+                  os.write(fd, answer)
+          print(out.decode(errors="replace"))
+
+    - name: Renew testadmin's password over SSH (key + code, then passwd)
+      ansible.builtin.command: /root/molecule_ssh_renew.py {{ ssh_port }}
+      register: ssh_renew
+      changed_when: true
+
+    - name: Read the blocks and what sudo says with the new password
+      ansible.builtin.shell: |
+        echo "sudoers=$(test -e /etc/sudoers.d/zz-password-renewal && echo kept || echo removed)"
+        echo "forced=$(grep -c '^Match' /etc/ssh/sshd_totp_pending.conf)"
+        echo "sudo: $(su - testadmin -c "printf 'brighter harbour signal 58\n' | sudo -S -k -p '' id -u" 2>&1 | tr '\n' ' ')"
+      register: renewed
+      changed_when: false
+
+    - name: Assert the renewal finished after the login, and lifted the blocks
+      ansible.builtin.assert:
+        that:
+          - "'Sudo password renewed for testadmin' in ssh_renew.stdout"
+          - "'sudoers=removed' in renewed.stdout"
+          - "'forced=0' in renewed.stdout"
+          - "renewed.stdout is search('sudo: 0 ')"
+        fail_msg: >-
+          Expected testadmin to renew the password over SSH, more than 30 s
+          after logging in, and sudo to work again with the new one. Login:
+          {{ ssh_renew.stdout_lines[-12:] }}; after: {{ renewed.stdout_lines }}.
 
 # A keyword the playbook sets itself is refused before anything changes.
 - name: Verify — sshd_config refuses a keyword the playbook sets itself

@@ -19,7 +19,10 @@
 # command (after key + code): every SSH login can only choose the password,
 # until one is set (set-first-password runs this sync then). A superuser
 # without one cannot use sudo, so a shell would only invite working around
-# it.
+# it. So does a superuser whose password is older than the password rules
+# (set-first-password --due): every SSH login can only renew it (passwd),
+# and /etc/sudoers.d/zz-password-renewal refuses them every sudo command
+# but that helper until they do, so the old password cannot become root.
 #
 # Input: /etc/totp-enroll/admins, written by the playbook, one active admin
 # per line: name, email (or -), totp_reset date (or -), role (superuser or
@@ -52,6 +55,7 @@ STATE_DIR=/var/lib/totp-enroll
 PAM_LIST=/etc/security/totp-pending
 SSHD_INCLUDE=/etc/ssh/sshd_totp_pending.conf
 FIRST_LOGIN=/usr/local/sbin/totp-first-login
+SUDOERS_RENEWAL=/etc/sudoers.d/zz-password-renewal
 WINDOW_DAYS={{ ssh_totp_enroll_window_days | int }}
 SSHD_SERVICE={{ ssh_sshd_service }}
 NAME_RE='^[a-z_][a-z0-9_.-]{0,31}$'
@@ -239,8 +243,16 @@ for u in "${!superuser[@]}"; do
     ''|'!'|'!!'|'*'|'!*') needs_password+=("$u") ;;
   esac
 done
+# Enrolled superusers whose password is older than the password rules
+# (users role, set-first-password: the rules' since= day).
+needs_renewal=()
+for u in "${!superuser[@]}"; do
+  [ "$(field "$STATE_DIR/$u" state)" = enrolled ] || continue
+  [ -x /usr/local/sbin/set-first-password ] || break
+  [ "$(/usr/local/sbin/set-first-password --due "$u" 2> /dev/null)" = yes ] && needs_renewal+=("$u")
+done
 new_list=$(list_of "${pending[@]}")
-forced_list=$(list_of "${pending[@]}" "${needs_password[@]}")
+forced_list=$(list_of "${pending[@]}" "${needs_password[@]}" "${needs_renewal[@]}")
 old_list=$(cat "$PAM_LIST" 2>/dev/null || true)
 # Step 1: PAM keeps only admins in both lists (removals take effect first).
 both=$(comm -12 <(printf '%s\n' "$old_list" | sed '/^$/d' | sort -u) \
@@ -250,7 +262,8 @@ install_if_changed "$both" "$PAM_LIST" 0644 || true
 # Step 2: sshd's forced command for the new list.
 block="# Managed by totp-enroll-sync — do not edit. Admins inside their TOTP
 # enrollment window (a key-only login may only run setup-totp.sh), and
-# superusers without a sudo password (key + code may only choose one)."
+# superusers without a sudo password or due to renew it (key + code may
+# only choose one)."
 if [ -n "$forced_list" ]; then
   block="$block
 Match User $(printf '%s' "$forced_list" | paste -sd, -)
@@ -272,6 +285,38 @@ if install_if_changed "$block" "$SSHD_INCLUDE" 0644; then
   if systemctl is-active --quiet "$SSHD_SERVICE"; then
     systemctl reload "$SSHD_SERVICE"
   fi
+fi
+
+# Step 3: sudo refuses superusers due to renew their password everything
+# but the helper that ends it (set-first-password --check and --renewed;
+# /etc/sudoers.d/admins keeps them out of the I/O log). The last matching
+# rule wins, so this file sorts last. The whole sudo configuration is
+# checked with it in place, and on an error it is removed again (sudo
+# skips the temporary file: its name has a dot).
+renew_list=$(list_of "${needs_renewal[@]}")
+if [ -n "$renew_list" ]; then
+  rules="# Managed by totp-enroll-sync — do not edit. Superusers whose sudo
+# password is older than the password rules: every sudo command is refused
+# but the one that renews it (set-sudo-password)."
+  while read -r u; do
+    rules="$rules
+$u ALL=(ALL:ALL) !ALL
+$u ALL=(root) NOPASSWD: /usr/local/sbin/set-first-password --check, /usr/local/sbin/set-first-password --renewed"
+  done <<< "$renew_list"
+  if ! [ -f "$SUDOERS_RENEWAL" ] || [ "$(cat "$SUDOERS_RENEWAL")" != "$rules" ]; then
+    tmp=$(mktemp "/etc/sudoers.d/.zz-password-renewal.XXXXXX")
+    printf '%s\n' "$rules" > "$tmp"
+    chmod 0440 "$tmp"
+    mv -f -- "$tmp" "$SUDOERS_RENEWAL"
+    changed=1
+    if ! err=$(visudo -cq 2>&1); then
+      rm -f -- "$SUDOERS_RENEWAL"
+      alert crit security "totp-enroll-sync could not block sudo for password renewal on $HOST" "$err"
+    fi
+  fi
+elif [ -e "$SUDOERS_RENEWAL" ]; then
+  rm -f -- "$SUDOERS_RENEWAL"
+  changed=1
 fi
 
 # Step 3: PAM gets the whole new list, now that sshd forces the command.

@@ -46,9 +46,12 @@ Defaults:%{{ users_sudo_group }}    !targetpw
 # without one, so each superuser sets their own with set-sudo-password,
 # which runs this helper without a password. It changes only the caller's
 # account, only while it has no password (/usr/local/sbin/set-first-password).
-# Exactly these two argument lists ("" = none). Never I/O-logged: its input
+# The same helper ends a renewal (--renewed) once the superuser chose a new
+# password with passwd; until then totp-enroll-sync's
+# /etc/sudoers.d/zz-password-renewal leaves them only --check and --renewed.
+# Exactly these argument lists ("" = none). Never I/O-logged: its input
 # is the new password. Must follow the line above: the last match wins.
-Cmnd_Alias USERS_FIRST_PASSWORD = /usr/local/sbin/set-first-password "", /usr/local/sbin/set-first-password --check
+Cmnd_Alias USERS_FIRST_PASSWORD = /usr/local/sbin/set-first-password "", /usr/local/sbin/set-first-password --check, /usr/local/sbin/set-first-password --renewed
 Defaults!USERS_FIRST_PASSWORD    !log_input, !log_output
 %{{ users_sudo_group }}    ALL=(root) NOPASSWD: USERS_FIRST_PASSWORD
 {% set _pa_names = users_project_admins | default([]) | map(attribute='name') | list -%}
