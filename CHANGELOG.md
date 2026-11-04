@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-11-04
 
+- **Fixed: a run that renewed its own admin's password stopped at the end** ("Timeout waiting for privilege escalation prompt: Changing password for …"). When the password rules changed, the run expired the older passwords and only then emailed each admin, and that email needed sudo as the admin whose password had just expired. The emails now go first, and all the passwords expire together in the run's last command that needs root. The admin still chooses a new password at their next `ssh -t` login or sudo.
 - **Fixed: every run stopped at "gui : Re-initialise AIDE baseline" on Debian and Ubuntu**, and on the other families rebuilt the baseline on every run. With the desktop off (the default) the gui role rebuilt AIDE's baseline whether or not anything was removed, which accepts every file change since the last check without a record, and on Debian it used `aideinit`, which cannot write the root-only `/var/lib/aide`. After installing or removing the desktop it now runs the security_scanning role's `aide-post-update.sh`, which rebuilds the baseline only when the installed packages changed, and logs it. The REMINDER lines asking for `sudo aide --init` by hand are gone. `aide_init_timeout_minutes` is now a shared setting (`roles/common/defaults/main/scanning.yml`), the limit for both.
 ## 2026-11-03
 
