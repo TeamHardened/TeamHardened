@@ -20,6 +20,16 @@
 # rotation/disk settings are caught before auditd sees them: auditd only
 # warns about most of these and then behaves unexpectedly (e.g. with
 # num_logs < 2 it never rotates, so audit.log grows until the disk fills).
+# The audit history's default size follows the disk (auditd_disk_share_percent,
+# below). df, not the gathered mount facts, which
+# some hosts do not report. The package created the directory.
+- name: Read the size of the filesystem holding /var/log/audit
+  ansible.builtin.command: df --output=size --block-size=1M /var/log/audit
+  register: _auditd_log_fs
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
 - name: Validate auditd_conf
   ansible.builtin.assert:
     that:
@@ -50,6 +60,35 @@
       {{ auditd_conf_weakening_keys[item] }}
   loop: "{{ auditd_conf_changed | select('in', auditd_conf_weakening_keys.keys() | list) | list }}"
 
+# §doc auditd.disk-share — The history sized to the disk
+- name: Say how much audit history this disk keeps
+  ansible.builtin.debug:
+    msg: >-
+      The audit history is {{ auditd_conf_effective.num_logs }} files of
+      {{ auditd_conf_effective.max_log_file }} MiB
+      ({{ auditd_conf_effective.num_logs | int * auditd_conf_effective.max_log_file | int }} MiB),
+      fewer than the playbook's {{ auditd_conf_defaults.num_logs }}: that is
+      auditd_disk_share_percent ({{ auditd_disk_share_percent }}%) of the
+      {{ auditd_log_fs_mib }} MiB filesystem holding /var/log/audit. Less
+      than a year may fit; the remote copy (logging role) keeps the rest.
+  when:
+    - "'num_logs' not in auditd_conf"
+    - auditd_conf_effective.num_logs | int < auditd_conf_defaults.num_logs | int
+
+- name: Warn that the num_logs set is larger than the disk share
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️ auditd_conf sets num_logs {{ auditd_conf.num_logs }}: up to
+      {{ auditd_conf.num_logs | int * auditd_conf_effective.max_log_file | int }} MiB
+      of audit history on a {{ auditd_log_fs_mib }} MiB filesystem, more than
+      auditd_disk_share_percent ({{ auditd_disk_share_percent }}%, {{ auditd_num_logs_fit }}
+      files). When that filesystem fills up, auditd stops writing records,
+      and every process that triggers a record waits for it. Lower num_logs,
+      or raise auditd_disk_share_percent if the disk is set aside for logs.
+  when:
+    - "'num_logs' in auditd_conf"
+    - auditd_conf.num_logs | int > auditd_num_logs_fit | int
+
 # Deploy the auditd daemon configuration file.
 # Mode 0640 (owner root, group root, world-no-access) matches the default
 # permission that the auditd package sets. The file contains paths and
@@ -74,6 +113,17 @@
     path: /run/containerd
   register: _auditd_containerd_run
   when: container_platform | default('podman') == 'kubernetes'
+
+# The network rules skip samhain's port check once samhain is installed
+# (audit.rules.j2 says why): RHEL's kernel refuses an exe rule for a
+# program that does not exist, and a refused line drops every rule after it.
+- name: Check whether samhain is installed
+  ansible.builtin.stat:
+    path: /usr/sbin/samhain
+  register: _auditd_samhain
+
+- name: Keep the distribution's own rules from switching syscall auditing off
+  ansible.builtin.include_tasks: distro_rules.yml
 
 # §doc auditd.deploy-rules — Rules deployed
 - name: Deploy hardening audit rules
@@ -135,6 +185,34 @@
   when:
     - not auditd_has_augenrules | bool
     - "'enabled 2' not in auditd_enabled_state.stdout"
+
+# A task,never rule loaded from anywhere would silence every syscall rule
+# (distro_rules.yml says why). Locked rules keep the old one until reboot.
+- name: Read the loaded audit rules
+  ansible.builtin.command: auditctl -l
+  changed_when: false
+  failed_when: false
+  register: _auditd_loaded
+
+- name: Check that no loaded rule switches syscall auditing off
+  ansible.builtin.assert:
+    that: _auditd_loaded.stdout is not search('(?m)^-a (task,never|never,task)$')
+    fail_msg: >-
+      The kernel holds `-a never,task`: no process is audited at syscall
+      level, so the playbook's syscall rules record nothing. Find the file
+      that adds it: sudo grep -rn 'task,never\|never,task' {{ auditd_rules_dir }}
+    quiet: true
+  when: "'enabled 2' not in auditd_enabled_state.stdout"
+
+- name: Warn that syscall auditing stays off until reboot
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️ The locked audit rules include `-a never,task`, so nothing is audited
+      at syscall level. It is removed from {{ auditd_rules_dir }}; reboot to
+      load the rules without it.
+  when:
+    - "'enabled 2' in auditd_enabled_state.stdout"
+    - _auditd_loaded.stdout is search('(?m)^-a (task,never|never,task)$')
 
 # =============================================================================
 # Warnings for disabled audit measures

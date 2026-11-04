@@ -34,8 +34,20 @@
 # work out MiB per day, then set num_logs = MiB/day × 365 / max_log_file
 # (2–999). Raising it never deletes anything; lowering it deletes the oldest
 # files at the next rotation.
+#
+# On a small disk the default keeps fewer files: at most
+# auditd_disk_share_percent of the filesystem that holds /var/log/audit
+# (20% of a 10 GiB disk: 40 files, 2 GiB). A num_logs you set yourself is
+# kept as it is, and every run warns while it is larger than that share.
 # -----------------------------------------------------------------------------
 auditd_conf: {}
+
+# The share (%) of the filesystem holding /var/log/audit that the audit
+# history may take by default. auditd stops writing records when that
+# filesystem is nearly full, so a total sized for a large disk would, on a
+# small one, end in a gap in the record instead of older history. The journal
+# keeps itself to 10% (systemd's own default).
+auditd_disk_share_percent: 20
 
 # The playbook's own values. Change them through auditd_conf above, not here.
 auditd_conf_defaults:

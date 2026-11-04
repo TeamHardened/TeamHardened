@@ -292,6 +292,8 @@
           - "'MailAddress' not in samhainrc"
           - "'SyslogFacility=LOG_LOCAL4' in samhainrc"
           - "'dir=/usr/bin' in samhainrc"
+          # No audit rules in a container: nothing records its binds.
+          - "'PortCheckActive=yes' in samhainrc"
           - samhain_db.stat.exists
           - samhain_db.stat.size > 100000
       vars:

@@ -102,6 +102,40 @@
          if (ids_samhain_varlog.stat.wgrp and ids_samhain_varlog.stat.gr_name != 'root')
          else [] }}
 
+# §doc ids.samhain-portcheck — The port check, once auditd skips it
+# Samhain's port check finds a listening service that ss or netstat do not
+# show (a rootkit hides its own) by trying to bind every port, TCP and UDP,
+# every few minutes. The auditd role records every bind() made as root:
+# hundreds of thousands of records per pass, which filled a disk within
+# hours. Its rules skip /usr/sbin/samhain, but only once samhain exists
+# (RHEL's kernel refuses the rule before), and loaded rules are locked until
+# reboot. So the port check is on only when the RUNNING rules do not record
+# samhain's binds: on a new host, from the first run after a reboot.
+- name: Read the running audit rules
+  ansible.builtin.command: auditctl -l
+  register: ids_samhain_audit_rules
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Decide whether Samhain's port check can run
+  ansible.builtin.set_fact:
+    # Rules recording bind() that do not skip samhain; none without auditd.
+    ids_samhain_portcheck: >-
+      {{ ids_samhain_audit_rules.stdout_lines | default([])
+         | select('search', '-S (\\S*,)?bind(,|\\s|$)')
+         | reject('search', 'exe!=/usr/sbin/samhain')
+         | list | length == 0 }}
+
+- name: Say that Samhain's port check waits for the audit rules
+  ansible.builtin.debug:
+    msg: >-
+      Samhain's port check (hidden listening services) is off for now: the
+      running audit rules record every bind() samhain's check makes, which
+      would flood the audit log. The rules that skip samhain are written and
+      load at the next reboot; the first run after it turns the check on.
+  when: not ids_samhain_portcheck | bool
+
 - name: Deploy Samhain configuration
   ansible.builtin.template:
     src: samhain.rc.j2

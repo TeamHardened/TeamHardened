@@ -667,27 +667,46 @@
 ## Section 15: Privileged network operations
 ##
 ## Threat model: processes running as root that make network calls can:
+##   - Open raw or packet sockets, to sniff traffic or forge packets
 ##   - Bind to privileged ports (< 1024) without CAP_NET_BIND_SERVICE
-##   - Modify socket options (including SO_BINDTODEVICE to redirect traffic)
 ##   - Establish outbound connections from unexpected processes
 ##
 ## Monitoring these calls for EUID=0 catches post-compromise command-and-
 ## control callbacks: when malware running as root opens a connection to an
 ## external host, this rule generates a record.
+##
+## Not recorded: setsockopt(). Root daemons change socket options all the
+## time (buffer sizes, timeouts), syslog-ng for nearly every message it
+## handles, and each record reaches syslog-ng again through the syslog
+## plugin: a loop of about a thousand records a second that fills the disk.
+## What setsockopt could add, a socket for sniffing or forging packets, is
+## recorded where that socket is made, below.
 ## =============================================================================
 
-## setsockopt: modify socket options — can be used to set raw socket modes
--a always,exit -F arch=b64 -F euid=0 -S setsockopt -k priv-network
--a always,exit -F arch=b32 -F euid=0 -S setsockopt -k priv-network
+## socket: a packet socket (AF_PACKET, 17: whole frames, as tcpdump reads
+## them), or a raw socket of any other family (type SOCK_RAW, 3, tested as
+## bits so SOCK_CLOEXEC/SOCK_NONBLOCK added to it still match) except
+## netlink (16), which every root tool uses to talk to the kernel.
+-a always,exit -F arch=b64 -F euid=0 -S socket -F a0=17 -k priv-network
+-a always,exit -F arch=b32 -F euid=0 -S socket -F a0=17 -k priv-network
+-a always,exit -F arch=b64 -F euid=0 -S socket -F a0!=16 -F a0!=17 -F a1&=3 -k priv-network
+-a always,exit -F arch=b32 -F euid=0 -S socket -F a0!=16 -F a0!=17 -F a1&=3 -k priv-network
 
 ## connect: outbound connection initiation by root processes
--a always,exit -F arch=b64 -F euid=0 -S connect -k priv-network
--a always,exit -F arch=b32 -F euid=0 -S connect -k priv-network
-
 ## bind: listening on a port as root (legitimate for daemons; unexpected for
 ## a compromised process that was not listening before)
--a always,exit -F arch=b64 -F euid=0 -S bind -k priv-network
--a always,exit -F arch=b32 -F euid=0 -S bind -k priv-network
+## Both skip samhain (ids role) once it is installed: its port check looks
+## for hidden listeners by binding every port, TCP and UDP, every few
+## minutes, hundreds of thousands of records each time. Only the program at
+## that path is skipped; replacing it is caught by AIDE and by samhain
+## itself, which both hash the programs in /usr/sbin. Not before it exists:
+## RHEL's kernel refuses an exe rule for a missing program, and the ids role
+## keeps the port check off until the running rules skip samhain.
+{% set _skip_samhain = ' -F exe!=/usr/sbin/samhain' if (_auditd_samhain.stat.exists | default(false)) else '' %}
+-a always,exit -F arch=b64 -F euid=0 -S connect{{ _skip_samhain }} -k priv-network
+-a always,exit -F arch=b32 -F euid=0 -S connect{{ _skip_samhain }} -k priv-network
+-a always,exit -F arch=b64 -F euid=0 -S bind{{ _skip_samhain }} -k priv-network
+-a always,exit -F arch=b32 -F euid=0 -S bind{{ _skip_samhain }} -k priv-network
 
 {# §doc auditd.rules-crypto — Crypto tools #}
 ## =============================================================================

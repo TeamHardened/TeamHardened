@@ -142,3 +142,13 @@ dir={{ path }}
 {% for path in ids_samhain_growing_logs %}
 file={{ path }}
 {% endfor %}
+
+# =============================================================================
+# [PortCheck] — listening services that ss and netstat do not show
+#
+# Samhain tries to bind every port; one it cannot bind although no process
+# reports listening on it is hidden by a rootkit. Off until the running
+# audit rules skip samhain (tasks/samhain.yml says why).
+# =============================================================================
+[PortCheck]
+PortCheckActive={{ 'yes' if ids_samhain_portcheck | bool else 'no' }}

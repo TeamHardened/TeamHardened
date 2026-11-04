@@ -29,11 +29,13 @@ The hardening rules are loaded into the kernel and locked until reboot with -e 2
 
 ![What happens to an audit event](diagrams/event-path.svg)
 
+The rules are written to `/etc/audit/rules.d`, where `augenrules` merges them with the distribution's own files. openSUSE's switches syscall auditing off for every process (`-a task,never`), which would leave all of this role's syscall rules silent, so the role removes that one rule, and every run checks that no such rule is loaded.
+
 Locked with `-e 2`, the rules cannot be changed or removed, not even by root, until the server reboots, so an intruder cannot quietly switch off the recording.
 
 ### Keeping a year of history
 
-`auditd` rotates its own log by size, keeping about a year of history on a typical small server (see [Sizing the log](#sizing-the-log)). It emails a warning when free space runs low, and stops writing records rather than fill the disk completely: a gap in the record is bad, a full disk that stops databases, updates and logins is worse.
+`auditd` rotates its own log by size, keeping about a year of history on a typical small server, and less on a small disk (see [Sizing the log](#sizing-the-log)). It emails a warning when free space runs low, and stops writing records rather than fill the disk completely: a gap in the record is bad, a full disk that stops databases, updates and logins is worse.
 
 ## How this project hardens it
 
@@ -48,9 +50,9 @@ Locked with `-e 2`, the rules cannot be changed or removed, not even by root, un
 | A rootkit loaded into the kernel | [module loading recorded](templates/audit.rules.j2#L319 "§doc auditd.rules-modules") |
 | Tracks covered by deleting files | [deletions and renames by admins and root](templates/audit.rules.j2#L604 "§doc auditd.rules-deletion") |
 | A container runtime abused to reach the host, or one project to reach another | [the runtime rules](templates/audit.rules.j2#L431 "§doc auditd.rules-containers"): Docker's or containerd's socket and data; Podman's configuration, ID ranges and admins' podman runs |
-| The audit rules switched off | [rules locked until reboot](templates/audit.rules.j2#L724 "§doc auditd.rules-immutable") |
+| The audit rules switched off | [rules locked until reboot](templates/audit.rules.j2#L743 "§doc auditd.rules-immutable") |
 | The records deleted locally | [forwarded to syslog as they happen](tasks/audisp.yml#L2 "§doc auditd.audisp"), and off the server by the logging role |
-| The disk filled, or the record silently stopped | [a warning, then suspension](templates/auditd.conf.j2#L148 "§doc auditd.conf-space") |
+| The disk filled, or the record silently stopped | [a warning, then suspension](templates/auditd.conf.j2#L150 "§doc auditd.conf-space") |
 
 ### Security measures in detail
 
@@ -204,7 +206,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > [Read more 🡽](https://github.com/linux-audit/audit-documentation/wiki)
 >
-> **In the code:** [the -e 2 line](templates/audit.rules.j2#L724 "§doc auditd.rules-immutable").
+> **In the code:** [the -e 2 line](templates/audit.rules.j2#L743 "§doc auditd.rules-immutable").
 
 </details>
 
@@ -301,7 +303,7 @@ auditd_conf:
   num_logs: 150
 ```
 
-Raising `num_logs` never deletes anything; lowering it deletes the oldest files at the next rotation. auditd does not compress, so reserve the whole total on `/var`. If the disk cannot hold a year, keep a shorter local window and rely on the [remote copy](../logging/README.md#remote-syslog-over-tls).
+Raising `num_logs` never deletes anything; lowering it deletes the oldest files at the next rotation. auditd does not compress, so reserve the whole total on `/var`. On a small disk the default keeps fewer files, at most `auditd_disk_share_percent` (20%) of the filesystem that holds `/var/log/audit` ([sized to the disk](tasks/configure.yml#L63 "§doc auditd.disk-share")), and the run says how much that is; a `num_logs` you set is kept, with a warning on every run while it is larger. If the disk cannot hold a year, keep a shorter local window and rely on the [remote copy](../logging/README.md#remote-syslog-over-tls).
 
 ### When logging was suspended
 
@@ -310,9 +312,9 @@ At `admin_space_left` MiB free, auditd stops writing records until space is free
 ## Where it lives in the code
 
 - **Settings you change:** [`auditd_conf`, the rule groups and immutability](defaults/main.yml#L9 "§doc auditd.settings") ([checked](tasks/configure.yml#L17 "§doc auditd.conf-checks")).
-- **The rules**, `templates/audit.rules.j2`, each with the threat it records: [the audit log itself](templates/audit.rules.j2#L62 "§doc auditd.rules-logs") · [identity, sudoers, PAM](templates/audit.rules.j2#L94 "§doc auditd.rules-identity") · [SSH](templates/audit.rules.j2#L147 "§doc auditd.rules-ssh") · [sudo and su](templates/audit.rules.j2#L174 "§doc auditd.rules-sudo") · [root commands](templates/audit.rules.j2#L194 "§doc auditd.rules-root") · [privileged binaries](templates/audit.rules.j2#L241 "§doc auditd.rules-privileged") · [network configuration](templates/audit.rules.j2#L284 "§doc auditd.rules-network") · [kernel modules](templates/audit.rules.j2#L319 "§doc auditd.rules-modules") · [time](templates/audit.rules.j2#L354 "§doc auditd.rules-time") · [AppArmor and SELinux](templates/audit.rules.j2#L377 "§doc auditd.rules-mac") · [cron and timers](templates/audit.rules.j2#L400 "§doc auditd.rules-cron") · [container runtime](templates/audit.rules.j2#L431 "§doc auditd.rules-containers") ([rootless projects](templates/audit.rules.j2#L548 "§doc auditd.rules-projects"), [a root Docker daemon](templates/audit.rules.j2#L452 "§doc auditd.rules-docker"), [Kubernetes](templates/audit.rules.j2#L480 "§doc auditd.rules-k8s")) · [deletions](templates/audit.rules.j2#L604 "§doc auditd.rules-deletion") · [denied access](templates/audit.rules.j2#L631 "§doc auditd.rules-denied") · [network operations](templates/audit.rules.j2#L665 "§doc auditd.rules-netops") · [crypto tools](templates/audit.rules.j2#L692 "§doc auditd.rules-crypto") · [immutability](templates/audit.rules.j2#L724 "§doc auditd.rules-immutable")
-- **The daemon**, `templates/auditd.conf.j2`: [rotation and retention](templates/auditd.conf.j2#L51 "§doc auditd.conf-rotation") · [low-disk warning and suspension](templates/auditd.conf.j2#L148 "§doc auditd.conf-space")
-- **The tasks:** [rules deployed](tasks/configure.yml#L78 "§doc auditd.deploy-rules") · [changes held for a reboot when locked](tasks/configure.yml#L105 "§doc auditd.immutable-detect") · [rules loaded](tasks/configure.yml#L122 "§doc auditd.load") · [events forwarded to syslog](tasks/audisp.yml#L2 "§doc auditd.audisp")
+- **The rules**, `templates/audit.rules.j2`, each with the threat it records: [the audit log itself](templates/audit.rules.j2#L62 "§doc auditd.rules-logs") · [identity, sudoers, PAM](templates/audit.rules.j2#L94 "§doc auditd.rules-identity") · [SSH](templates/audit.rules.j2#L147 "§doc auditd.rules-ssh") · [sudo and su](templates/audit.rules.j2#L174 "§doc auditd.rules-sudo") · [root commands](templates/audit.rules.j2#L194 "§doc auditd.rules-root") · [privileged binaries](templates/audit.rules.j2#L241 "§doc auditd.rules-privileged") · [network configuration](templates/audit.rules.j2#L284 "§doc auditd.rules-network") · [kernel modules](templates/audit.rules.j2#L319 "§doc auditd.rules-modules") · [time](templates/audit.rules.j2#L354 "§doc auditd.rules-time") · [AppArmor and SELinux](templates/audit.rules.j2#L377 "§doc auditd.rules-mac") · [cron and timers](templates/audit.rules.j2#L400 "§doc auditd.rules-cron") · [container runtime](templates/audit.rules.j2#L431 "§doc auditd.rules-containers") ([rootless projects](templates/audit.rules.j2#L548 "§doc auditd.rules-projects"), [a root Docker daemon](templates/audit.rules.j2#L452 "§doc auditd.rules-docker"), [Kubernetes](templates/audit.rules.j2#L480 "§doc auditd.rules-k8s")) · [deletions](templates/audit.rules.j2#L604 "§doc auditd.rules-deletion") · [denied access](templates/audit.rules.j2#L631 "§doc auditd.rules-denied") · [network operations](templates/audit.rules.j2#L665 "§doc auditd.rules-netops") · [crypto tools](templates/audit.rules.j2#L711 "§doc auditd.rules-crypto") · [immutability](templates/audit.rules.j2#L743 "§doc auditd.rules-immutable")
+- **The daemon**, `templates/auditd.conf.j2`: [rotation and retention](templates/auditd.conf.j2#L51 "§doc auditd.conf-rotation") · [low-disk warning and suspension](templates/auditd.conf.j2#L150 "§doc auditd.conf-space")
+- **The tasks:** [the distribution's rule that switches syscall auditing off removed](tasks/distro_rules.yml#L2 "§doc auditd.task-never") · [rules deployed](tasks/configure.yml#L128 "§doc auditd.deploy-rules") · [changes held for a reboot when locked](tasks/configure.yml#L155 "§doc auditd.immutable-detect") · [rules loaded](tasks/configure.yml#L172 "§doc auditd.load") · [events forwarded to syslog](tasks/audisp.yml#L2 "§doc auditd.audisp")
 - **Per distribution**, package, service and file names: `vars/Debian.yml`, `vars/RedHat.yml`, `vars/Suse.yml`.
 
 ## Trade-offs

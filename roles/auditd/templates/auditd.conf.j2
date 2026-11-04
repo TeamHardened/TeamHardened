@@ -114,6 +114,8 @@ log_file = /var/log/audit/audit.log
 # oldest when a new one starts. Days of history = total size / daily volume.
 #
 # Here: {{ auditd_conf_effective.max_log_file }} MiB × {{ auditd_conf_effective.num_logs }} files = {{ (auditd_conf_effective.max_log_file | int) * (auditd_conf_effective.num_logs | int) }} MiB of audit history.
+# (By default at most auditd_disk_share_percent, {{ auditd_disk_share_percent }}%, of the
+# {{ auditd_log_fs_mib }} MiB filesystem holding /var/log/audit.)
 # Sized for the playbook's 52-week retention target on a typical small
 # server, ASSUMING about 10 MiB of audit records per day (this rule set logs
 # every root command, so cron jobs, timers, scans and container health checks

@@ -1,0 +1,24 @@
+---
+# §doc auditd.task-never — No rule that switches syscall auditing off
+# augenrules loads every *.rules file in rules.d, the distribution's own
+# with this role's. openSUSE's audit.rules holds `-a task,never`: a task
+# rule that matches every process, so no process started while it is loaded
+# is audited at syscall level, and every syscall rule this role writes
+# (root commands, deletions, network calls) records nothing. It is there to
+# spare hosts that do not use syscall auditing its cost; this one does.
+# Only that bare rule is removed: a task,never rule with conditions (-F) is
+# a deliberate exclusion, and stays. Included by configure.yml, and by the
+# kernel test (tests/kernel/audit-rules.yml).
+- name: Find the other audit rules files
+  ansible.builtin.find:
+    paths: "{{ auditd_rules_dir }}"
+    patterns: "*.rules"
+  register: _auditd_other_rules
+
+- name: Remove rules that switch syscall auditing off for every process
+  ansible.builtin.lineinfile:
+    path: "{{ item }}"
+    regexp: '^\s*-a\s+(task,never|never,task)\s*$'
+    state: absent
+  loop: "{{ _auditd_other_rules.files | map(attribute='path') | reject('equalto', auditd_rules_file) | list }}"
+  notify: Reload audit rules

@@ -23,9 +23,24 @@ auditd_conf_weakening_keys:
   disk_error_action: "⚠️ on a write error, auditd now does this instead of suspending."
   overflow_action: "⚠️ a full plugin queue is now handled this way (records for the syslog forwarding may be lost silently)."
 
-# The values written to auditd.conf: the playbook's defaults with the
-# deployment's auditd_conf over them.
-auditd_conf_effective: "{{ auditd_conf_defaults | combine(auditd_conf | default({})) }}"
+# The size in MiB of the filesystem that holds /var/log/audit, as df
+# reported it (tasks/configure.yml; 0 when unknown).
+auditd_log_fs_mib: >-
+  {{ ((_auditd_log_fs.stdout_lines | default([]) | last | default('')) | trim) | int }}
+
+# How many files of max_log_file MiB fit in auditd_disk_share_percent of it
+# (at least 2, auditd's minimum; 999 when the size is unknown).
+auditd_num_logs_fit: >-
+  {%- set max_log_file = (auditd_conf_defaults | combine(auditd_conf | default({}))).max_log_file | int -%}
+  {{ 999 if auditd_log_fs_mib | int == 0 else
+     [(auditd_log_fs_mib | int * auditd_disk_share_percent | float / 100 / max_log_file) | int, 2] | max }}
+
+# The values written to auditd.conf: the playbook's defaults, num_logs
+# lowered to what fits the disk, with the deployment's auditd_conf over them.
+auditd_conf_effective: >-
+  {{ auditd_conf_defaults
+     | combine({'num_logs': [auditd_conf_defaults.num_logs, auditd_num_logs_fit | int] | min})
+     | combine(auditd_conf | default({})) }}
 
 # The keys this deployment changed from the playbook's default.
 auditd_conf_changed: >-

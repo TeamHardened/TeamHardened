@@ -17,6 +17,10 @@
 # test a host whose rules are locked (enabled 2). tests/kernel/README.md says
 # how, and how the lab creates such VMs.
 #   ansible-playbook tests/kernel/audit-rules.yml -i <inventory of test VMs>
+#
+# It also checks what the privileged network rules record
+# (check-network-rules.sh): they skip samhain's port check and routine
+# socket options, which otherwise flood the audit log.
 # =============================================================================
 
 - name: Load the auditd role's rules into real kernels
@@ -27,6 +31,11 @@
     - ../../roles/auditd/defaults/main.yml
   vars:
     _rules_dir: /root/audit-rules-test
+  # distro_rules.yml notifies the role's reload; here the check loads them.
+  handlers:
+    - name: Reload audit rules
+      ansible.builtin.debug:
+        msg: the check loads the rules itself
   tasks:
     # The defaults of the shared settings and the derived values the rules
     # template reads (what the common role gives every role): the rules
@@ -72,6 +81,56 @@
       loop_control:
         loop_var: _platform
 
+    - name: Install the network rules check
+      ansible.builtin.copy:
+        src: check-network-rules.sh
+        dest: "{{ _rules_dir }}/check-network-rules.sh"
+        mode: "0700"
+
+    # The priv-network rules are the same on every platform: one set is
+    # enough to see what they record. Rendered as on a host with samhain
+    # installed (the check puts a stand-in at /usr/sbin/samhain).
+    - name: Render the rules as with samhain installed
+      ansible.builtin.template:
+        src: ../../roles/auditd/templates/audit.rules.j2
+        dest: "{{ _rules_dir }}/with-samhain.rules"
+        mode: "0600"
+      vars:
+        _auditd_samhain: {stat: {exists: true}}
+
+    - name: Check what the privileged network rules record
+      ansible.builtin.command: "{{ _rules_dir }}/check-network-rules.sh {{ _rules_dir }}/with-samhain.rules"
+      register: _netcheck
+      changed_when: false
+      failed_when: false
+
+    # As the auditd role loads them, with the distribution's own rules files
+    # beside them (openSUSE's switched syscall auditing off): the role's
+    # cleanup of those files, the rules in rules.d, augenrules. Never with
+    # -e 2, so the VM can be tested again.
+    - name: Clean up the distribution's rules as the auditd role does
+      ansible.builtin.include_tasks: ../../roles/auditd/tasks/distro_rules.yml
+
+    - name: Install the rules as the auditd role does (without the lock)
+      ansible.builtin.template:
+        src: ../../roles/auditd/templates/audit.rules.j2
+        dest: "{{ auditd_rules_file }}"
+        mode: "0640"
+      vars:
+        _auditd_samhain: {stat: {exists: true}}
+        auditd_immutable_enabled: false
+
+    - name: Check what the rules record when augenrules loads them
+      ansible.builtin.command: "{{ _rules_dir }}/check-network-rules.sh --loaded"
+      register: _netcheck_loaded
+      changed_when: false
+      failed_when: false
+
+    - name: Remove the installed rules
+      ansible.builtin.file:
+        path: "{{ auditd_rules_file }}"
+        state: absent
+
     - name: Report what each kernel accepted
       ansible.builtin.debug:
         msg: "{{ _loads | map(attribute='item') | zip(_loads | map(attribute='stdout_lines')) | list }}"
@@ -84,3 +143,15 @@
           ({{ ansible_facts.kernel }}) refused audit rules:
           {% for r in _loads if r.rc != 0 %}{{ r.item }}: {{ r.stdout_lines + r.stderr_lines }} {% endfor %}
         quiet: true
+
+    - name: Assert the privileged network rules record what they should
+      ansible.builtin.assert:
+        that: _netcheck.rc == 0
+        fail_msg: "{{ _netcheck.stdout_lines + _netcheck.stderr_lines }}"
+        success_msg: "{{ _netcheck.stdout_lines }}"
+
+    - name: Assert they record the same when augenrules loads them
+      ansible.builtin.assert:
+        that: _netcheck_loaded.rc == 0
+        fail_msg: "{{ _netcheck_loaded.stdout_lines + _netcheck_loaded.stderr_lines }}"
+        success_msg: "{{ _netcheck_loaded.stdout_lines }}"

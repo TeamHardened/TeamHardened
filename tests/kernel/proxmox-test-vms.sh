@@ -21,6 +21,7 @@
 #   KVM [1]  0 emulates the CPU, for a Proxmox VE that itself runs in a VM
 #            without dependable nested virtualisation (slow, but it works)
 #   IMAGES [/var/lib/vz/test-images]  downloaded cloud images, kept
+#   GROW_DISK [4G]  added to each VM's disk (the image's own is nearly full)
 # =============================================================================
 set -euo pipefail
 
@@ -30,6 +31,7 @@ MEMORY=${MEMORY:-1536}
 VMID_BASE=${VMID_BASE:-9900}
 KVM=${KVM:-1}
 IMAGES=${IMAGES:-/var/lib/vz/test-images}
+GROW_DISK=${GROW_DISK:-4G}
 SNIPPET=test-vm-agent.yml
 
 # name | offset | image URL | checksum file URL | checksum command
@@ -120,6 +122,10 @@ case "${1:-}" in
     vm=$((VMID_BASE + 50 + offset))
     if ! qm status "$vm" > /dev/null 2>&1; then
       qm clone "$tpl" "$vm" --name "test-$name-vm" --full 0 > /dev/null
+      # Cloud images leave almost no free space (openSUSE's root is under
+      # 1 GiB), and auditd stops writing records on a nearly full disk.
+      # cloud-init grows the root partition into the new space at boot.
+      qm disk resize "$vm" scsi0 "+$GROW_DISK" > /dev/null
     fi
     qm start "$vm" > /dev/null 2>&1 || true
     for _ in $(seq 1 120); do

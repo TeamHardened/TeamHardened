@@ -10,6 +10,10 @@
 
 The auditd role's rules go into the kernel with `auditctl`, which stops at the first line it refuses and loads nothing after it. One bad line (a comment after a rule, a watch on a directory that one distribution does not have) silently drops every rule below it, and stops every playbook run at "Load audit rules into the running kernel". The rules differ by distribution and by `container_platform`, so the test renders them on each VM, with that VM's own facts, once per platform, and loads each set with [load-audit-rules.sh](load-audit-rules.sh). It names every line the kernel refuses, with the kernel's reason.
 
+It then checks what the privileged network rules record, with [check-network-rules.sh](check-network-rules.sh): a bind, a connect, a raw and a packet socket made as root are recorded; a bind or connect by `/usr/sbin/samhain` (whose port check binds every port every few minutes), a socket option change and a netlink socket are not. Recording those flooded the audit log until the disk was full.
+
+It does that twice: with the rules loaded on their own, and as the auditd role loads them, with `augenrules` merging the distribution's own files in `/etc/audit/rules.d`. openSUSE's holds `-a task,never`, which switched syscall auditing off for every process; the role removes it ([distro_rules.yml](../../roles/auditd/tasks/distro_rules.yml)).
+
 It never loads the final `-e 2` (which would lock the rules until the next reboot), and clears the rules when it is done.
 
 ## Running them
