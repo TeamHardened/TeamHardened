@@ -228,6 +228,11 @@
   # The GNOME stack's SELinux handling (labels, port) lives in gnome_rdp.yml .
   when: gui_enabled | bool and gui_stack == 'xfce'
 
+# The installed packages' files enter the AIDE baseline (aide.yml says how).
+- name: Refresh the AIDE baseline after the install
+  ansible.builtin.include_tasks: aide.yml
+  when: gui_enabled | bool
+
 - name: Show post-install connection instructions
   when: gui_enabled | bool and gui_stack == 'xfce'
   ansible.builtin.debug:
@@ -236,28 +241,22 @@
     _gui_wg_ip: "{{ wireguard_ip | default('<wireguard_ip>') }}"
     post_install_msg: >-
       {%- if gui_remote_access == 'none' -%}
-        Desktop installed, for the machine's own monitor only (gui_remote_access: none).
-        REMINDER: Re-initialise the AIDE baseline after enabling the GUI role:
-          sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db{%- elif gui_remote_access == 'xrdp' -%}
+        Desktop installed, for the machine's own monitor only (gui_remote_access: none).{%- elif gui_remote_access == 'xrdp' -%}
         GUI installed. Connect via RDP:
         {% if tailscale_enabled | default(false) | bool %}- Via Tailscale (recommended):
           rdp://<tailnet address>:{{ gui_rdp_port }} (run `tailscale ip` on the server){% endif %}
         {% if wireguard_enabled | default(false) | bool %}- Via WireGuard (recommended):
           rdp://{{ _gui_wg_ip }}:{{ gui_rdp_port }}{% endif %}
-        - Via SSH tunnel: ssh -L {{ gui_rdp_port }}:localhost:{{ gui_rdp_port }} <user>@<server>, then rdp://localhost:{{ gui_rdp_port }}
-        REMINDER: Re-initialise the AIDE baseline after enabling the GUI role:
-          sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db{%- else -%}
+        - Via SSH tunnel: ssh -L {{ gui_rdp_port }}:localhost:{{ gui_rdp_port }} <user>@<server>, then rdp://localhost:{{ gui_rdp_port }}{%- else -%}
         GUI installed. Connect with X11 forwarding:
           ssh -X <user>@<server> startxfce4
-        Use -X (untrusted) not -Y (trusted). Requires an X server on your workstation.
-        REMINDER: Re-initialise the AIDE baseline: sudo aide --init && sudo mv /var/lib/aide/aide.db.new /var/lib/aide/aide.db{%- endif -%}
+        Use -X (untrusted) not -Y (trusted). Requires an X server on your workstation.{%- endif -%}
 
 - name: Show post-install connection instructions (Rocky/AlmaLinux 10, local only)
   when: gui_enabled | bool and gui_stack == 'gnome' and gui_remote_access == 'none'
   ansible.builtin.debug:
     msg:
       - "GNOME installed, for the machine's own monitor only (gui_remote_access: none): log in at the GDM screen."
-      - "REMINDER: Re-initialise the AIDE baseline: sudo aide --init && sudo mv /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz"
 
 - name: Show post-install connection instructions (Rocky/AlmaLinux 10)
   when: gui_enabled | bool and gui_stack == 'gnome' and gui_remote_access == 'xrdp'
@@ -273,7 +272,6 @@
       - "  {{ (gui_grd_status_final.stdout_lines | select('search', 'TLS fingerprint') | first).split(':', 1)[1] | trim }}"
       - "No fail2ban jail on this stack: gnome-remote-desktop does not log the client address of failed logins."
       - "{{ _port_note[gui_rdp_public_enabled | bool] }}"
-      - "REMINDER: Re-initialise the AIDE baseline: sudo aide --init && sudo mv /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz"
   vars:
     _gui_wg_ip: "{{ wireguard_ip | default('<wireguard_ip>') }}"
     _port_note:

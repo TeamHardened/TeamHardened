@@ -1,12 +1,21 @@
 ---
 # Security scanning settings other roles read too (the firewall opens the
-# signature downloads, the gui role's checks). The scans' own settings and
-# schedules are in roles/security_scanning/defaults/main.yml .
+# signature downloads, the gui role's checks and its AIDE refresh). The
+# scans' own settings and schedules are in
+# roles/security_scanning/defaults/main.yml .
 
 # Set false to skip the security_scanning role entirely. Disable individual
 # tools rather than this flag when only one tool is problematic.
 security_scanning_enabled: true
 
 aide_enabled: true # Cryptographic file integrity baseline
+
+# How long the playbook lets AIDE build or rebuild a baseline before it
+# stops the build and fails the run: the first one (security_scanning), and
+# the rebuild after the gui role installs or removes the desktop. A few
+# minutes on most servers; raise it for a slow disk or CPU (a small VPS, a
+# VM without hardware virtualisation). A failed first build leaves no
+# baseline, so the next run starts it again.
+aide_init_timeout_minutes: 30
 rkhunter_enabled: true # Rootkit and backdoor scanner
 clamav_enabled: true # Malware scanner (broad coverage)

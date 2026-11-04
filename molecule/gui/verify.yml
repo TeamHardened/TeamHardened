@@ -14,6 +14,8 @@
 #   6. UFW has a rate-limited, source-restricted rule for the port
 #   7. Root is refused by the GDM PAM stack
 #   8. The state file used by the removal path exists and lists packages
+#   9. AIDE's baseline refresh ran after the install (after the removal:
+#      side_effect.yml)
 # =============================================================================
 
 - name: Verify — gui role (Rocky Linux 10, gnome-remote-desktop)
@@ -110,9 +112,9 @@
         port: "{{ gui_rdp_port | int }}"
         timeout: 10
 
-    # FreeRDP exit codes: 131 = connection cancelled after successful
-    # /auth-only, 132 = ERRCONNECT_AUTHENTICATION_FAILED,
-    # 133 = ERRCONNECT_SECURITY_NEGO_CONNECT_FAILED.
+    # The assertions below read FreeRDP's messages, not its exit codes,
+    # which changed between releases (3.32 can abort with 134 after a
+    # refusal).
     - name: Attempt NLA with a wrong password
       ansible.builtin.command: "{{ xfreerdp_base }} /p:definitely-wrong-password"
       register: rdp_wrong
@@ -140,7 +142,12 @@
     - name: Assert wrong credentials are rejected and correct ones accepted
       ansible.builtin.assert:
         that:
-          - "'ERRCONNECT_AUTHENTICATION_FAILED' in rdp_wrong.stderr ~ rdp_wrong.stdout"
+          # FreeRDP 3.32 names the refusal ERRCONNECT_LOGON_FAILURE
+          # (0x00020014) and may abort after it (rc 134); older releases
+          # ERRCONNECT_AUTHENTICATION_FAILED. "exit status 1" is FreeRDP's
+          # marker for a successful /auth-only login.
+          - (rdp_wrong.stderr ~ rdp_wrong.stdout) is search('ERRCONNECT_AUTHENTICATION_FAILED|ERRCONNECT_LOGON_FAILURE|0x00020009|0x00020014')
+          - "'Authentication only, exit status 1' not in rdp_wrong.stderr ~ rdp_wrong.stdout"
           - "'ERRCONNECT_AUTHENTICATION_FAILED' not in rdp_right.stderr ~ rdp_right.stdout"
           - "'Authentication only, exit status 1' in rdp_right.stderr ~ rdp_right.stdout"
         fail_msg: |-
@@ -151,12 +158,21 @@
     - name: Assert clients without NLA are refused before authentication
       ansible.builtin.assert:
         that:
-          - "'ERRCONNECT_SECURITY_NEGO_CONNECT_FAILED' in rdp_tls_only.stderr ~ rdp_tls_only.stdout"
-          - "'ERRCONNECT_SECURITY_NEGO_CONNECT_FAILED' in rdp_classic.stderr ~ rdp_classic.stdout"
+          # FreeRDP 3.32 names the server's refusal
+          # ERRCONNECT_HYBRID_REQUIRED_BY_SERVER (NLA required); older
+          # releases ERRCONNECT_SECURITY_NEGO_CONNECT_FAILED.
+          - (rdp_tls_only.stderr ~ rdp_tls_only.stdout) is search(_refused)
+          - (rdp_classic.stderr ~ rdp_classic.stdout) is search(_refused)
+          - "'Authentication only, exit status 1' not in rdp_tls_only.stderr ~ rdp_tls_only.stdout"
+          - "'Authentication only, exit status 1' not in rdp_classic.stderr ~ rdp_classic.stdout"
         fail_msg: >-
           gnome-remote-desktop accepted a connection without NLA. Without NLA
           the login screen is shown before the client has authenticated,
           exposing it to anyone who can reach the port.
+          TLS only: {{ (rdp_tls_only.stderr ~ rdp_tls_only.stdout)[-400:] }}
+          classic: {{ (rdp_classic.stderr ~ rdp_classic.stdout)[-400:] }}
+      vars:
+        _refused: ERRCONNECT_SECURITY_NEGO_CONNECT_FAILED|ERRCONNECT_HYBRID_REQUIRED_BY_SERVER
 
     # -------------------------------------------------------------------------
     # Firewall
@@ -356,3 +372,20 @@
           - gui_unreachable_stopped
           - gui_unreachable_msg is search('nothing can')
         fail_msg: "stopped={{ gui_unreachable_stopped }}: {{ gui_unreachable_msg | default('') }}"
+
+- name: Verify — the AIDE baseline refresh follows the install
+  hosts: all
+  become: true
+  tasks:
+    # One line per call of the stand-in (prepare.yml): the number of
+    # installed packages at that moment.
+    - name: Read the recorded refresh calls
+      ansible.builtin.command: cat /var/log/molecule-aide-refresh
+      register: aide_calls
+      changed_when: false
+
+    # The call after the removal is checked in side_effect.yml.
+    - name: Assert it ran after the desktop was installed
+      ansible.builtin.assert:
+        that: aide_calls.stdout_lines | length >= 1
+        fail_msg: The gui role did not run aide-post-update.sh after installing the desktop.

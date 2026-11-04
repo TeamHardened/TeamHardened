@@ -54,47 +54,6 @@
 - name: Remove the RDP port's firewall rules
   ansible.builtin.include_tasks: remove_rdp_ufw.yml
 
-# Re-initialise the AIDE file integrity baseline. Removing XFCE and xrdp
-# packages changes hundreds of tracked files; without a new baseline the next
-# daily AIDE check reports them as removals and fires false-positive alerts.
-#
-# DB path and init command differ by distro — inlined here to avoid a
-# cross-role variable dependency on security_scanning/vars/*.yml.
-# Only runs when AIDE is enabled and a baseline database already exists
-# (i.e. the security_scanning role has previously run on this host).
-- name: Check whether AIDE baseline database exists
-  ansible.builtin.stat:
-    path: "{{ _aide_db_path }}"
-  register: _gui_remove_aide_db
-  vars:
-    _aide_db_path: "{{ '/var/lib/aide/aide.db.gz' if ansible_facts.os_family == 'RedHat' else '/var/lib/aide/aide.db' }}"
-  when:
-    - aide_enabled | bool
-    - security_scanning_enabled | bool
-
-- name: Re-initialise AIDE baseline (may take several minutes)
-  ansible.builtin.command: "{{ _aide_init_cmd }}"
-  vars:
-    _aide_init_cmd: "{{ 'aideinit --yes' if ansible_facts.os_family == 'Debian' else 'aide --init' }}"
-  when:
-    - aide_enabled | bool
-    - security_scanning_enabled | bool
-    - _gui_remove_aide_db.stat.exists
-  changed_when: true
-  async: 1800
-  poll: 30
-
-# aideinit (Debian) moves the database into place automatically.
-# On RHEL and SUSE, aide --init writes to a .new path that must be moved.
-- name: Activate new AIDE database (non-Debian)
-  ansible.builtin.command: "mv {{ _aide_db_new_path }} {{ _aide_db_path }}"
-  vars:
-    _aide_db_path: "{{ '/var/lib/aide/aide.db.gz' if ansible_facts.os_family == 'RedHat' else '/var/lib/aide/aide.db' }}"
-    _aide_db_new_path: "{{ '/var/lib/aide/aide.db.new.gz' if ansible_facts.os_family == 'RedHat' else '/var/lib/aide/aide.db.new' }}"
-  when:
-    - aide_enabled | bool
-    - security_scanning_enabled | bool
-    - _gui_remove_aide_db.stat.exists
-    - ansible_facts.os_family != 'Debian'
-  changed_when: true
-  failed_when: false
+# The removed packages' files leave the AIDE baseline (aide.yml says how).
+- name: Refresh the AIDE baseline after the removal
+  ansible.builtin.include_tasks: aide.yml

@@ -1,0 +1,26 @@
+---
+# §doc gui.aide — The AIDE baseline after the desktop comes or goes
+# Installing or removing the desktop changes thousands of files AIDE
+# watches; without a new baseline the next daily check reports every one.
+# The security_scanning role's aide-post-update.sh is the one way the
+# baseline is refreshed: it rebuilds it only when the set of installed
+# packages changed since the baseline was built, and logs what it accepted
+# (/var/log/aide/aide-update.log). A run that installed or removed nothing
+# leaves the baseline as it is, so nothing else is quietly accepted. On a
+# host without AIDE (or before the security_scanning role first ran) the
+# script is absent and there is no baseline to refresh.
+- name: Check whether AIDE's baseline refresh is installed
+  ansible.builtin.stat:
+    path: /usr/local/sbin/aide-post-update.sh
+  register: _gui_aide_refresh
+
+- name: Refresh the AIDE baseline if packages changed (may take several minutes)
+  ansible.builtin.command: /usr/local/sbin/aide-post-update.sh
+  register: _gui_aide_refreshed
+  changed_when: "'running aide --update' in _gui_aide_refreshed.stdout"
+  when:
+    - aide_enabled | bool
+    - security_scanning_enabled | bool
+    - _gui_aide_refresh.stat.exists
+  async: "{{ aide_init_timeout_minutes | int * 60 }}"
+  poll: 30

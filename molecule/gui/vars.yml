@@ -40,10 +40,11 @@ gui_rdp_printer_enabled: false
 gui_rdp_audio_enabled: false
 
 # ids is not installed in this scenario (fail2ban is not used by the EL10
-# path anyway); security_scanning (AIDE) neither.
+# path anyway); security_scanning (AIDE) neither: prepare.yml puts a
+# stand-in for its baseline refresh in place, which records each call.
 ids_enabled: false
-aide_enabled: false
-security_scanning_enabled: false
+aide_enabled: true
+security_scanning_enabled: true
 
 # Test-only gateway credentials. On a real host these come from vault.
 vault_gui_rdp_username: molecule-gw

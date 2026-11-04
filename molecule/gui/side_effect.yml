@@ -182,3 +182,22 @@
       ansible.builtin.assert:
         that: xrdp_removed.stdout_lines == ['xrdp removed', 'drop-in removed', '0', '0']
         fail_msg: "{{ xrdp_removed.stdout_lines }}"
+
+- name: Side effect — assert the AIDE baseline refresh followed the removal
+  hosts: all
+  become: true
+  tasks:
+    # One line per call of the stand-in (prepare.yml): the number of
+    # installed packages at that moment.
+    - name: Read the recorded refresh calls
+      ansible.builtin.command: cat /var/log/molecule-aide-refresh
+      register: aide_calls
+      changed_when: false
+
+    - name: Assert it ran again after the desktop's packages were removed
+      ansible.builtin.assert:
+        that: aide_calls.stdout_lines[-1] | int < aide_calls.stdout_lines | map('int') | max
+        fail_msg: >-
+          The gui role must run aide-post-update.sh after removing the
+          desktop (that call sees fewer packages than the install's).
+          Packages at each call: {{ aide_calls.stdout_lines }}

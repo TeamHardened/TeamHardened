@@ -75,3 +75,16 @@
     - name: Start from the minimal-server default target
       ansible.builtin.command: systemctl set-default multi-user.target
       changed_when: true
+
+    # A stand-in for the security_scanning role's AIDE baseline refresh
+    # (not installed here): it records each call with the number of
+    # installed packages, so verify.yml can tell the gui role called it
+    # after removing the desktop too.
+    - name: Put a stand-in for AIDE's baseline refresh in place
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/aide-post-update.sh
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          if command -v rpm > /dev/null; then n=$(rpm -qa | wc -l); else n=$(dpkg-query -W -f '.\n' | wc -l); fi
+          echo "$n" >> /var/log/molecule-aide-refresh

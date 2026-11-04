@@ -188,8 +188,7 @@ On Rocky/AlmaLinux 10 with remote login: `sudo grdctl --system status` shows RDP
 1. Set [`gui_enabled: true`](../common/defaults/main/gui.yml#L5 "§doc gui.enable-setting"). That alone gives a desktop on the machine's own monitor.
 2. Only if you need it from elsewhere, set `gui_remote_access: xrdp` (and `gui_local_login_enabled: false` on a machine without a monitor). On Rocky/AlmaLinux 10, add `vault_gui_rdp_username` and `vault_gui_rdp_password` (`openssl rand -base64 24`) to `secrets.yml`.
 3. Give each admin who will log in a Linux password (`sudo passwd <user>`); both login screens check it.
-4. Run the playbook. With GNOME's remote login it prints the certificate's fingerprint: note it to check the first connection.
-5. Re-initialise the AIDE baseline, which now sees new packages: `sudo aide --init` and move the new database into place.
+4. Run the playbook. With GNOME's remote login it prints the certificate's fingerprint: note it to check the first connection. The run also [refreshes the AIDE baseline](tasks/aide.yml#L2 "§doc gui.aide") for the new packages, as it does when the desktop is removed.
 
 ### Connecting
 

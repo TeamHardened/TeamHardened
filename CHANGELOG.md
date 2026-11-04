@@ -4,6 +4,9 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-11-04
+
+- **Fixed: every run stopped at "gui : Re-initialise AIDE baseline" on Debian and Ubuntu**, and on the other families rebuilt the baseline on every run. With the desktop off (the default) the gui role rebuilt AIDE's baseline whether or not anything was removed, which accepts every file change since the last check without a record, and on Debian it used `aideinit`, which cannot write the root-only `/var/lib/aide`. After installing or removing the desktop it now runs the security_scanning role's `aide-post-update.sh`, which rebuilds the baseline only when the installed packages changed, and logs it. The REMINDER lines asking for `sudo aide --init` by hand are gone. `aide_init_timeout_minutes` is now a shared setting (`roles/common/defaults/main/scanning.yml`), the limit for both.
 ## 2026-11-03
 
 - **Fixed: on openSUSE no syscall was audited.** openSUSE's own `/etc/audit/rules.d/audit.rules` holds `-a task,never`, which `augenrules` loaded with the playbook's rules: no process started after it was audited at syscall level, so every syscall rule (root commands, deletions, network calls, …) recorded nothing; only file watches and login records worked. The auditd role now removes that rule (a `task,never` rule with conditions is kept), and every run checks that none is loaded. The kernel test now also loads the rules through `augenrules`, as the role does. ⚠️ openSUSE hosts: reboot after the run (the locked rules keep the old one until then).
