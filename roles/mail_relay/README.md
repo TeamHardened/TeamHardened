@@ -249,7 +249,7 @@ The role sends a test email on every run (`mail_relay_test_email_enabled`). If i
 ```bash
 sudo postqueue -p                      # the reason under each queued message
 sudo journalctl -u 'postfix*' -n 50    # TLS, certificate and login results
-sudo postqueue -f                      # retry now instead of waiting
+sudo postqueue -f                      # retry now instead of waiting (a run that changes the relay does too)
 ```
 
 - **`535 Authentication failed`:** a wrong or revoked App Password.

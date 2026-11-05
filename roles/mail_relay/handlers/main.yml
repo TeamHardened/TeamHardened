@@ -7,6 +7,16 @@
     name: postfix
     state: restarted
 
+# After every restart (a changed relay, login or map): retry the queued
+# mail now. Postfix retries deferred mail on its own, but waits longer after
+# each failure, up to maximal_backoff_time (about an hour), so alerts held
+# back by a wrong relay or password would otherwise arrive up to an hour
+# after the fix. Runs after the restart: handlers run in the order defined.
+- name: Retry the queued mail
+  ansible.builtin.command: postqueue -f
+  changed_when: false
+  listen: Restart Postfix
+
 - name: Reload systemd
   ansible.builtin.systemd:
     daemon_reload: true
