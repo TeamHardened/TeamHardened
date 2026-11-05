@@ -45,21 +45,34 @@
   when: ansible_facts.os_family == 'Suse'
 
 # freshclam downloads updated virus signatures. The service runs it automatically
-# on a schedule. Stop it before the initial update to avoid a lock conflict.
-- name: Stop freshclam service before initial signature update
-  ansible.builtin.service:
-    name: "{{ security_scanning_freshclam_service }}"
-    state: stopped
-  failed_when: false # service may not exist yet on first install
+# on a schedule; the playbook downloads them itself only once, before the
+# service has (a scan without signatures finds nothing). Later runs leave it
+# to the service: a download on every run would restart it each time, and
+# ClamAV's mirror rate-limits hosts that fetch too often.
+- name: Check whether ClamAV has its signatures
+  ansible.builtin.find:
+    paths: /var/lib/clamav
+    patterns: "daily.cvd,daily.cld"
+  register: security_scanning_clamav_db
 
-- name: Update ClamAV signatures (freshclam initial download)
-  ansible.builtin.command: freshclam
-  register: security_scanning_freshclam_result
-  changed_when: "'Database updated' in security_scanning_freshclam_result.stdout"
-  failed_when:
-    - security_scanning_freshclam_result.rc != 0
-    - "'already up-to-date' not in security_scanning_freshclam_result.stdout"
-    - "'is up to date' not in security_scanning_freshclam_result.stdout"
+- name: Download the first ClamAV signatures
+  when: security_scanning_clamav_db.matched == 0
+  block:
+    # The service holds freshclam's lock while it runs.
+    - name: Stop freshclam service before initial signature update
+      ansible.builtin.service:
+        name: "{{ security_scanning_freshclam_service }}"
+        state: stopped
+      failed_when: false # service may not exist yet on first install
+
+    - name: Update ClamAV signatures (freshclam initial download)
+      ansible.builtin.command: freshclam
+      register: security_scanning_freshclam_result
+      changed_when: "'Database updated' in security_scanning_freshclam_result.stdout"
+      failed_when:
+        - security_scanning_freshclam_result.rc != 0
+        - "'already up-to-date' not in security_scanning_freshclam_result.stdout"
+        - "'is up to date' not in security_scanning_freshclam_result.stdout"
 
 - name: Enable and start freshclam service (keeps signatures current)
   ansible.builtin.service:

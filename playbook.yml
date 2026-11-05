@@ -192,10 +192,13 @@
         # Update the package cache so subsequent package tasks use current metadata.
         # Each family uses a different package manager; all three are safe to run
         # unconditionally because Ansible's when: guards make only one fire.
+        # Never reported as a change: fresher package lists change nothing the
+        # host is configured to do, and a run would otherwise always show one.
         - name: Update apt package cache (Debian/Ubuntu)
           ansible.builtin.apt:
             update_cache: true
             cache_valid_time: 3600
+          changed_when: false
           when: ansible_facts.os_family == 'Debian'
 
         - name: Update dnf package cache (RHEL/Rocky/AlmaLinux)
@@ -205,8 +208,7 @@
 
         - name: Refresh zypper repositories (SUSE/openSUSE)
           ansible.builtin.command: zypper --non-interactive refresh
-          register: zypper_refresh
-          changed_when: "'Repository' in zypper_refresh.stdout"
+          changed_when: false
           when: ansible_facts.os_family == 'Suse'
 
         # Detect whether the deployment has been set up. If it was created by
