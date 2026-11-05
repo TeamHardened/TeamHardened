@@ -183,7 +183,7 @@
     # Configure Postfix
     # =========================================================================
 
-    - name: Deploy the null-client main.cf
+    - name: Deploy Postfix's main.cf (send-only null client)
       ansible.builtin.template:
         src: main.cf.j2
         dest: /etc/postfix/main.cf
