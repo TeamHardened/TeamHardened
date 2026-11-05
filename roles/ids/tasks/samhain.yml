@@ -33,6 +33,16 @@
       include errors as well.
     quiet: true
 
+- name: Check that samhain_portcheck_interval_minutes is a number of minutes
+  ansible.builtin.assert:
+    that:
+      - samhain_portcheck_interval_minutes | string is match('^[0-9]+$')
+    fail_msg: >-
+      samhain_portcheck_interval_minutes is "{{ samhain_portcheck_interval_minutes }}":
+      a whole number of minutes between port-check passes, or 0 to turn the
+      check off.
+    quiet: true
+
 - name: Install Samhain
   ansible.builtin.package:
     name: "{{ ids_samhain_package }}"
@@ -134,7 +144,9 @@
       running audit rules record every bind() samhain's check makes, which
       would flood the audit log. The rules that skip samhain are written and
       load at the next reboot; the first run after it turns the check on.
-  when: not ids_samhain_portcheck | bool
+  when:
+    - not ids_samhain_portcheck | bool
+    - samhain_portcheck_interval_minutes | int > 0
 
 - name: Deploy Samhain configuration
   ansible.builtin.template:

@@ -148,7 +148,10 @@ file={{ path }}
 #
 # Samhain tries to bind every port; one it cannot bind although no process
 # reports listening on it is hidden by a rootkit. Off until the running
-# audit rules skip samhain (tasks/samhain.yml says why).
+# audit rules skip samhain (tasks/samhain.yml says why), and with
+# samhain_portcheck_interval_minutes: 0.
 # =============================================================================
 [PortCheck]
-PortCheckActive={{ 'yes' if ids_samhain_portcheck | bool else 'no' }}
+PortCheckActive={{ 'yes' if ids_samhain_portcheck | bool and samhain_portcheck_interval_minutes | int > 0 else 'no' }}
+# Seconds between passes (samhain_portcheck_interval_minutes).
+PortCheckInterval={{ [samhain_portcheck_interval_minutes | int, 1] | max * 60 }}

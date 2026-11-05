@@ -294,6 +294,7 @@
           - "'dir=/usr/bin' in samhainrc"
           # No audit rules in a container: nothing records its binds.
           - "'PortCheckActive=yes' in samhainrc"
+          - "'PortCheckInterval=300' in samhainrc"
           - samhain_db.stat.exists
           - samhain_db.stat.size > 100000
       vars:

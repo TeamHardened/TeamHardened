@@ -109,3 +109,11 @@ samhain_digest_enabled: true
 # added or removed monitored files and Samhain start/stop.
 samhain_alert_min_severity: crit
 samhain_digest_interval_minutes: 15
+
+# How often (minutes) Samhain's port check looks for listening services that
+# ss and netstat do not show, as a rootkit hides its own (tasks/samhain.yml).
+# Each pass tries to bind every TCP and UDP port: a few seconds on most
+# servers, but on a slow CPU (a VM without hardware virtualisation) a pass
+# can outlast the interval, and the check then keeps one CPU busy. 0 turns
+# it off: a hidden listener then goes unnoticed by Samhain.
+samhain_portcheck_interval_minutes: 5
