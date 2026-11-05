@@ -12,7 +12,9 @@
 # asks for the server and creates it (hosts.yml, settings.yml):
 #   ansible-playbook playbook.yml -i inventories/production -u root -k
 #
-# SUBSEQUENT RUNS:
+# SUBSEQUENT RUNS (first open one TOTP-authenticated connection per host,
+# which Ansible reuses; the second play stops with what to do without one):
+#   scripts/ansible-connect.py -i inventories/production
 #   ansible-playbook playbook.yml -i inventories/production --ask-vault-pass
 #
 # CHANGE SSH PORT (after first run, if moving off port 22):
@@ -74,6 +76,54 @@
         - groups['all'] | length == 0
         - not _deployment_stat.results[0].stat.exists or _deployment_stat.results[0].stat.isdir
         - not _deployment_stat.results[1].stat.exists
+
+# §doc playbook.connection-check — No login without the TOTP code
+# Every login to a host this playbook provisioned needs the SSH key AND a
+# TOTP code, and Ansible cannot type the code: it reuses the connection
+# scripts/ansible-connect.py opens (roles/ssh/README.md). Without one, the
+# first task fails with Ansible's bare "Failed to connect to the host via
+# ssh", which names neither cause nor cure. This play logs in to each host
+# first, without sudo or Python (raw), and stops a host it cannot reach
+# with what to do. It succeeds on a first run too (-u root -k, before
+# anyone enrolled), and costs one command per host on every run.
+- name: Check that Ansible can log in to each host
+  hosts: all
+  gather_facts: false
+  become: false
+  tags: [always]
+  tasks:
+    - name: Log in to the host
+      ansible.builtin.raw: "true"
+      changed_when: false
+      ignore_unreachable: true
+      register: _login_check
+
+    - name: Explain what to do when the login failed
+      ansible.builtin.fail:
+        msg: |-
+          {{ inventory_hostname }}: Ansible cannot log in ({{ _why }}).
+          {% if 'keyboard-interactive' in _why %}
+          Your SSH key was accepted; the TOTP code was missing.
+          {% endif %}
+
+          Every login to a host this playbook provisioned needs your SSH key AND a
+          TOTP code, which Ansible cannot type. It reuses the connection that
+          scripts/ansible-connect.py opens, which closes after an hour unused, when
+          the host reboots, and with the shell or container it was opened in. Open
+          it again (it asks for each host's TOTP code), then run this again:
+
+            scripts/ansible-connect.py -i {{ ansible_inventory_sources | first }}{{ (' -l ' ~ ansible_limit) if ansible_limit is defined else '' }}
+
+          If ansible-connect.py cannot log in either: "Connection refused" or "timed
+          out" means the host's SSH port cannot be reached (still booting, the
+          firewall, or fail2ban banned your address); "Permission denied
+          (publickey)" means the wrong SSH key or user (ansible_user, your local
+          user name by default).
+      vars:
+        # The last line of Ansible's message: the reason, after the server's
+        # login banner.
+        _why: "{{ (_login_check.msg | default('') | trim).splitlines() | last | default('') | trim | regex_replace('\\.$', '') }}"
+      when: _login_check.unreachable | default(false)
 
 - name: Provision Linux host server with Docker
   hosts: all
