@@ -418,6 +418,48 @@
         # SMTP provider determines which relay Postfix (mail_relay role) uses for all security alerts.
         # The default is "custom"; prompt so the operator either picks a known provider
         # or confirms custom and provides relay details.
+        #
+        # §doc playbook.mail-provider — The provider suggested from the domain's mail servers
+        # The prompt's default is the provider that already handles the sender
+        # address's mail: its domain's MX records name the mail servers
+        # (aspmx.l.google.com is Google, for Gmail and Google Workspace alike).
+        # A domain on Google or Microsoft looks like any other from its name,
+        # and smtp.<domain>, the custom prompt's guess, is then a web server
+        # or nothing. The lookup runs on the control node (dnspython, in
+        # ci/requirements.txt); when it fails (no answer, or dnspython not
+        # installed yet), the default stays custom.
+        - name: Look up the mail servers of the sender address's domain
+          when: mail_relay_provider == "custom" and _settings_untouched
+          block:
+            - name: Read the domain's MX records
+              ansible.builtin.set_fact:
+                _mail_domain: "{{ alert_email_from | regex_replace('^[^@]*@', '') }}"
+                _mail_domain_mx: >-
+                  {{ lookup('community.general.dig', alert_email_from | regex_replace('^[^@]*@', ''),
+                            qtype='MX', wantlist=True, fail_on_error=False)
+                     | map('regex_replace', '^[0-9]+ ', '') | map('lower') | list }}
+          rescue:
+            # Only without dnspython: a failed lookup itself returns nothing.
+            - name: Note that the mail servers could not be looked up
+              ansible.builtin.set_fact:
+                _mail_domain_mx: []
+
+        - name: Suggest the provider that handles the domain's mail
+          ansible.builtin.set_fact:
+            _suggested_provider: >-
+              {{ 'gmail' if _mx is search(_google) else
+                 'outlook' if _mx is search(_microsoft) else
+                 'fastmail' if _mx is search(_fastmail) else
+                 'protonmail' if _mx is search(_proton) else 'custom' }}
+          vars:
+            # The mail-server names, as MX records end (with or without the final dot).
+            _mx: "{{ _mail_domain_mx | default([]) | join(' ') ~ ' ' }}"
+            _google: '\.(google|googlemail)\.com\.? '
+            _microsoft: '\.outlook\.com\.? '
+            _fastmail: '\.messagingengine\.com\.? '
+            _proton: '\.(protonmail\.ch|proton\.me)\.? '
+          when: mail_relay_provider == "custom" and _settings_untouched
+
         - name: Prompt for mail_relay_provider if still set to default
           ansible.builtin.pause:
             prompt: |2
@@ -437,19 +479,28 @@
                 Fastmail: Settings → Privacy & Security → Integrations → New App Password
 
               To suppress this prompt, set mail_relay_provider in settings.yml .
+              {% if _suggested_provider != 'custom' %}
 
-              Enter provider [custom]
+              Mail for {{ _mail_domain }} is handled by {{ _mail_domain_mx | first | regex_replace('\\.$', '') }}:
+              {{ _suggested_provider }} is the default. With it, the SMTP login is your full
+              address there, with an app password; both are asked for later in this run.
+              {% endif %}
+
+              Enter provider [{{ _suggested_provider }}]
           register: _smtp_provider_input
           when: mail_relay_provider == "custom" and _settings_untouched
 
         - name: Set mail_relay_provider from prompt input
           ansible.builtin.set_fact:
-            mail_relay_provider: "{{ _smtp_provider_input.user_input | trim }}"
+            mail_relay_provider: >-
+              {{ _smtp_provider_input.user_input | trim
+                 if _smtp_provider_input.user_input | trim | length > 0
+                 else _suggested_provider }}
           when:
             - _settings_untouched
             - mail_relay_provider == "custom"
-            - _smtp_provider_input.user_input | trim | length > 0
-          # Empty response keeps the default "custom" — no update needed.
+            - _smtp_provider_input is not skipped
+          # An empty response takes the suggested provider (custom when none).
 
         - name: Validate mail_relay_provider value
           ansible.builtin.assert:

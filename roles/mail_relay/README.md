@@ -214,11 +214,13 @@ Set [`mail_relay_provider`](../common/defaults/main/mail.yml#L5 "§doc mail.prov
 
 | Provider | Value | Password to use |
 |---|---|---|
-| Gmail | `gmail` | an [App Password 🡽](https://myaccount.google.com/apppasswords) (needs 2-Step Verification) |
+| Gmail, Google Workspace | `gmail` | an [App Password 🡽](https://myaccount.google.com/apppasswords) (needs 2-Step Verification) |
 | Outlook, Hotmail, Microsoft 365 | `outlook` | an App Password from [account security 🡽](https://account.microsoft.com/security) (needs two-step verification) |
 | Fastmail | `fastmail` | an [App Password 🡽](https://app.fastmail.com/settings/security/integrations) with the Mail scope |
 | Proton Mail | `protonmail` | the Bridge's own password (below) |
 | Any other SMTP relay | `custom` | your relay's; also set `mail_relay_smtp_host`, `mail_relay_smtp_port` and `mail_relay_smtp_tls` |
+
+Your own domain's mail may be one of these: a domain on Google Workspace or Microsoft 365 uses `gmail` or `outlook`, not `custom`. The first run looks up the sender domain's mail servers (its MX records) and [offers the matching provider](../../playbook.yml#L422 "§doc playbook.mail-provider") as the default; `dig +short MX <domain>` shows them.
 
 Use an App Password, never your account password: it can only send mail and you can revoke it alone. Microsoft 365 work and school accounts may have SMTP sign-in blocked by their organisation.
 
@@ -252,6 +254,7 @@ sudo postqueue -f                      # retry now instead of waiting
 
 - **`535 Authentication failed`:** a wrong or revoked App Password.
 - **`553` or `550` sender rejected:** `alert_email_from` is not an address the provider lets you send as.
+- **`Connection refused` or no such host:** the relay host is wrong; with `custom` and your own domain, check whether its mail is hosted by one of the providers above (`dig +short MX <domain>`).
 - **`Connection timed out`:** outgoing port 587 or 465 is blocked by your network; with `firewall_egress_enabled` the firewall role opens it for the relay.
 - **Certificate verification failed:** for a custom relay with a private certificate authority, add the authority to the system trust store.
 - **Proton:** `systemctl status protonmail-bridge` and `journalctl -u protonmail-bridge -n 50`.
