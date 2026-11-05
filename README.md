@@ -165,6 +165,10 @@ ansible-playbook playbook.yml -i inventories/production --check --diff --ask-vau
 
 # Run a single role (pre_tasks are tagged "always" so derived facts exist; never add --skip-tags always)
 ansible-playbook playbook.yml -i inventories/production --tags <role_name> --ask-vault-pass
+
+# Change a secret: decrypts into your $EDITOR (vi when unset; EDITOR=nano for nano)
+# and encrypts it again when you save and quit
+ansible-vault edit inventories/production/group_vars/all/secrets.yml
 ```
 
 **Or create the servers from golden images:** [packer/](packer/README.md) builds an image with the bootstrap roles already applied, and [launch.yml](roles/launch/README.md) creates the servers you list in `hosts.yml` from it, on Linode, Hetzner Cloud, Proxmox VE or vSphere. Each new server is hardened from its first boot, so the first run above becomes each admin's first login and the full run. This is optional: servers you already have need neither Packer nor `launch.yml`.
