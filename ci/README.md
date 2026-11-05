@@ -76,6 +76,7 @@ python3 ci/conflict-check/check_conflicts.py
 #    and the repository consistency checks
 ansible-lint
 bash ci/check-no-end-host.sh
+bash ci/check-task-names.sh
 python3 ci/check-template-exists.py
 python3 ci/check-vault-example-sync.py
 python3 ci/check-vars-consumed.py
@@ -185,6 +186,8 @@ Lines marked `WARNING` do not fail CI — they are style notes. Lines marked `ER
 | `command-instead-of-module` | Using `shell: systemctl` instead of `ansible.builtin.systemd` | Replace with the appropriate Ansible module |
 
 **Companion check, `ci/check-no-end-host.sh`:** the same CI job also fails if any file under `roles/` contains an `ansible.builtin.meta: end_host` (or `end_play`) task. It looks like "skip the rest of this role", but it ends the whole play for the host: every later role and `post_tasks` are silently skipped while the run still looks green. Run it with `bash ci/check-no-end-host.sh` ; it prints the offending `file:line` . To skip a role, use a `when:` on the role in `playbook.yml` (feature flags), a `block:` with `when:` inside the role (conditions only known at runtime, such as "not packaged on this distribution"), or `ansible.builtin.meta: end_role` , which really stops only the current role. Comments that mention `end_host` are ignored.
+
+**Companion check, `ci/check-task-names.sh`:** fails if a task's own name uses the loop variable `item`. Ansible renders a task's name even when its loop is empty or the task is skipped, and then warns that `item` is undefined, which looks like a fault to whoever runs the playbook. Name the task for what it does to all its items, and show each item with `loop_control.label`. Run it with `bash ci/check-task-names.sh`.
 
 **Repository consistency checks.** The same job runs seven small scripts (Python standard library and bash only, each well under a second). Each script's header explains the bug class it prevents; each failure line names the file and line to fix.
 

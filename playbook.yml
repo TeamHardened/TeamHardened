@@ -669,7 +669,7 @@
         # The name becomes the login username, home directory, sudo subject, and audit
         # log identity — leaving it as "admin1" makes every log entry ambiguous when
         # multiple people share the server.
-        - name: Find admin_users still using the placeholder name "admin1"
+        - name: Find admin_users still using a placeholder name
           ansible.builtin.set_fact:
             _name_placeholder_users: >-
               {{ admin_users
@@ -677,11 +677,13 @@
                  | selectattr('name', 'match', '^(admin\d+|former-admin)$')
                  | list }}
 
-        - name: "Prompt for Unix username — admin1 (uid {{ item.uid }})"
+        # No item in the task's name: Ansible renders the name even when the
+        # loop is empty, and warns that item is undefined (the label shows it).
+        - name: Prompt for the Unix username of each admin with a placeholder name
           ansible.builtin.pause:
             prompt: |2
 
-              Admin user uid={{ item.uid }} still has the placeholder name "admin1".
+              Admin user uid={{ item.uid }} still has the placeholder name "{{ item.name }}".
 
               This becomes the Unix login name, home directory (/home/<name>), sudo
               audit subject, and SSH AllowGroups entry. Use the real person's preferred
@@ -695,6 +697,8 @@
               Enter the Unix username for uid={{ item.uid }}
           register: _name_prompts
           loop: "{{ _name_placeholder_users }}"
+          loop_control:
+            label: "{{ item.name }} (uid {{ item.uid }})"
           when: _name_placeholder_users | length > 0
 
         - name: Build uid→name map from prompt input
