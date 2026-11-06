@@ -1644,6 +1644,15 @@
       tags: [base, bootstrap]
 
     # -------------------------------------------------------------------------
+    # 1b. DNS — every lookup over TLS to dns_provider (Quad9 by default),
+    #     checked after the change and undone if no lookup works. Before the
+    #     firewall: with egress filtering on it lets DNS reach only this
+    #     provider. Tagged bootstrap for the same reason.
+    # -------------------------------------------------------------------------
+    - role: dns
+      tags: [dns, bootstrap]
+
+    # -------------------------------------------------------------------------
     # 2. Administrator accounts — create users, install SSH keys, configure
     #    sudo with full I/O logging, deploy TOTP enrollment scripts.
     #    Tagged bootstrap: must run before SSH role locks down access.

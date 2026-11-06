@@ -1,0 +1,164 @@
+---
+# =============================================================================
+# tests/kernel/dns.yml — the dns role on real VMs
+#
+# WHY A TEST OUTSIDE MOLECULE:
+#   A container's /etc/resolv.conf is mounted from its host, and the network
+#   managers that hand out DNS servers (NetworkManager on Rocky and openSUSE,
+#   systemd-networkd on the Debian and Ubuntu cloud images, ifupdown and
+#   dhcpcd on a Debian installed from its ISO) do not run in one. This runs
+#   the role on throwaway VMs, one per distribution, and checks what it does,
+#   not what it writes:
+#     1. a provider that cannot answer fails the run, and the previous
+#        resolver is back, working;
+#     2. with Quad9, /etc/resolv.conf points at systemd-resolved and lookups
+#        work;
+#     3. with all outgoing port 53 blocked, a new name still resolves: the
+#        lookups go over TLS (853);
+#     4. with only 853 blocked, plain DNS open, a lookup fails: neither the
+#        network's DNS server nor a plain fallback answers (strict).
+#   ansible-playbook tests/kernel/dns.yml -i <inventory of test VMs>
+# =============================================================================
+
+- name: The dns role on real VMs
+  hosts: all
+  become: true
+  gather_facts: true
+  vars:
+    _probe_rules: /root/dns-test.nft
+  tasks:
+    # A fresh cloud image installs packages at first boot (the guest agent,
+    # updates) and holds the package manager's lock meanwhile; on a real
+    # host the base role ran before the dns role.
+    - name: Wait for the VM's first boot to finish (cloud-init)
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+      failed_when: false
+
+    - name: Install nftables (for the blocking checks)
+      ansible.builtin.package:
+        name: nftables
+        state: present
+      register: _install
+      until: _install is succeeded
+      retries: 30
+      delay: 10
+
+    - name: Read how /etc/resolv.conf is set before the role
+      ansible.builtin.command: readlink /etc/resolv.conf
+      register: _before
+      changed_when: false
+      failed_when: false
+
+    # 1. A provider that cannot answer: 192.0.2.53 is reserved for
+    #    documentation (RFC 5737), nothing answers there.
+    # Not ignore_errors: it would also keep the role's own rescue (the
+    # rollback under test) from running.
+    - name: Run the role with a provider that cannot answer
+      block:
+        - name: Run the dns role
+          ansible.builtin.include_role:
+            name: dns
+          vars:
+            dns_provider: custom
+            dns_custom_servers: ["192.0.2.53#dns.example.net"]
+            dns_check_name: example.org
+      rescue:
+        - name: Note the role's failure (expected)
+          ansible.builtin.set_fact:
+            _role_failed: "{{ ansible_failed_result.msg | default('') }}"
+
+    - name: Read the resolver after the failed change
+      ansible.builtin.shell: |
+        echo "link=$(readlink /etc/resolv.conf)"
+        echo "conf=$(test -e /etc/systemd/resolved.conf.d/50-dns-provider.conf && echo kept || echo removed)"
+        getent ahosts example.net > /dev/null && echo lookup=ok || echo lookup=failed
+      register: _after_fail
+      changed_when: false
+
+    - name: Assert the failed change was undone
+      ansible.builtin.assert:
+        that:
+          - _role_failed is defined and _role_failed is search('No lookup worked through the new resolver')
+          - "('link=' ~ _before.stdout) in _after_fail.stdout_lines"
+          - "'conf=removed' in _after_fail.stdout_lines"
+          - "'lookup=ok' in _after_fail.stdout_lines"
+        fail_msg: >-
+          A provider that cannot answer must leave the resolver as it was
+          (link "{{ _before.stdout }}") and working. Got {{ _after_fail.stdout_lines }}.
+
+    # 2. Quad9, the default.
+    - name: Run the role with Quad9
+      ansible.builtin.include_role:
+        name: dns
+      vars:
+        dns_provider: quad9
+
+    - name: Read the resolver with Quad9
+      ansible.builtin.shell: |
+        set -o pipefail
+        echo "link=$(readlink /etc/resolv.conf)"
+        resolvectl dns | sed -n 's/^Global: */global=/p'
+        resolvectl status | grep -o -m1 '+DNSOverTLS' || echo 'no DoT'
+        resolvectl dns | grep -E '^Link [0-9]+ \([^)]*\): +[0-9a-fA-F:.]' | sed 's/^/link-servers=/' || true
+      args:
+        executable: /bin/bash
+      register: _quad9
+      changed_when: false
+
+    - name: Assert systemd-resolved serves every program, over TLS to Quad9
+      ansible.builtin.assert:
+        that:
+          - "'link=../run/systemd/resolve/stub-resolv.conf' in _quad9.stdout_lines"
+          - _quad9.stdout is search('global=9\\.9\\.9\\.9#dns\\.quad9\\.net')
+          - "'+DNSOverTLS' in _quad9.stdout_lines"
+          - _quad9.stdout is not search('link-servers=')
+        fail_msg: "{{ _quad9.stdout_lines }}"
+
+    # 3 and 4. Block outgoing DNS on 53, then only 853, each time asking
+    # for a name not looked up yet (the cache cannot answer it).
+    - name: Check where lookups go, by blocking ports
+      ansible.builtin.shell:
+        cmd: |
+          set -u -o pipefail
+          cat > {{ _probe_rules }} <<'NFT'
+          table inet dnstest {
+            chain out { type filter hook output priority 0; policy accept;
+              udp dport 53 ip daddr != 127.0.0.0/8 drop
+              tcp dport 53 ip daddr != 127.0.0.0/8 drop
+              udp dport 53 ip6 daddr != ::1 drop
+              tcp dport 53 ip6 daddr != ::1 drop
+            }
+          }
+          NFT
+          nft -f {{ _probe_rules }}
+          resolvectl flush-caches
+          if resolvectl query --cache=no www.wikipedia.org > /dev/null 2>&1; then
+            echo "port53-blocked=answered"
+          else
+            echo "port53-blocked=no-answer"
+          fi
+          # Now only 853 blocked, plain DNS open: an answer would come from the
+          # network's server or a plain fallback.
+          nft flush chain inet dnstest out
+          nft add rule inet dnstest out tcp dport 853 drop
+          resolvectl flush-caches
+          if timeout 30 resolvectl query --cache=no www.kernel.org > /dev/null 2>&1; then
+            echo "853-blocked=answered"
+          else
+            echo "853-blocked=no-answer"
+          fi
+          nft delete table inet dnstest
+        executable: /bin/bash
+      register: _ports
+      changed_when: false
+
+    - name: Assert lookups go over TLS only, with no fallback
+      ansible.builtin.assert:
+        that:
+          - "'port53-blocked=answered' in _ports.stdout_lines"
+          - "'853-blocked=no-answer' in _ports.stdout_lines"
+        fail_msg: >-
+          Expected an answer with port 53 blocked (lookups over TLS) and none
+          with only 853 blocked (no network server, no plain fallback). Got {{ _ports.stdout_lines }}.
+        success_msg: "{{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}: {{ _ports.stdout_lines }}"

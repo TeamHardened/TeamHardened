@@ -1,0 +1,14 @@
+---
+# =============================================================================
+# dns role — its own settings (the provider is a shared setting:
+# roles/common/defaults/main/dns.yml)
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# §doc dns.check-setting — The name looked up to check the resolver
+# Learn: roles/dns/README.md#check-it-yourself
+# After a change the run looks this name up through the new resolver, and
+# puts the previous one back if that fails. example.com is reserved for
+# examples (RFC 2606) and answers everywhere.
+# -----------------------------------------------------------------------------
+dns_check_name: example.com

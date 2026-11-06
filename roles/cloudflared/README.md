@@ -41,7 +41,7 @@ The **tunnel token** is the connector's only credential: whoever has it can run 
 | A stolen tunnel token | [a root-only file](tasks/configure.yml#L43 "§doc cloudflared.token"), [handed to the service by systemd](templates/cloudflared.service.j2#L70 "§doc cloudflared.credential"), never in the unit or `ps` |
 | A compromised connector taking over the host | [no root: a throwaway user in a sandbox](templates/cloudflared.service.j2#L54 "§doc cloudflared.sandbox"), [only a service's system calls](templates/cloudflared.service.j2#L175 "§doc cloudflared.syscalls") |
 | Visitors' real addresses lost behind the tunnel | BunkerWeb [trusts Cloudflare's header from this host only](../bunkerweb/templates/waf-compose.yml.j2#L134 "§doc bw.compose-cloudflare") |
-| The tunnel cut off by egress filtering | [port 7844 opened outbound](../firewall/tasks/egress.yml#L528 "§doc firewall.egress-cloudflared") |
+| The tunnel cut off by egress filtering | [port 7844 opened outbound](../firewall/tasks/egress.yml#L549 "§doc firewall.egress-cloudflared") |
 | A connector left running after it is turned off | [service, units and token removed](tasks/main.yml#L76 "§doc cloudflared.disable") |
 | An update that bypasses review | cloudflared's own updater never installed; [a checksum-verified binary on openSUSE](tasks/install.yml#L272 "§doc cloudflared.suse") |
 | A tampered package | [the signing key checked](tasks/install.yml#L105 "§doc cloudflared.key") against [a pinned fingerprint](vars/Debian.yml#L27 "§doc cloudflared.fingerprint") |
@@ -101,7 +101,7 @@ The **tunnel token** is the connector's only credential: whoever has it can run 
 >
 > cloudflared reaches Cloudflare's edge on 7844 (QUIC over UDP, or HTTP/2 over TCP when UDP is blocked); its 443 traffic (update checks) is optional, and already allowed for package updates.
 >
-> **In the code:** [the egress rules](../firewall/tasks/egress.yml#L528 "§doc firewall.egress-cloudflared").
+> **In the code:** [the egress rules](../firewall/tasks/egress.yml#L549 "§doc firewall.egress-cloudflared").
 
 </details>
 
@@ -221,7 +221,7 @@ After a suspected leak or when someone with dashboard access leaves: regenerate 
 - **Settings you change:** [on or off](../common/defaults/main/access.yml#L111 "§doc cloudflared.enable-setting"); [openSUSE pin, ICMP proxy](defaults/main.yml#L10 "§doc cloudflared.settings"); `vault_cloudflared_tunnel_token` (`secrets.yml`).
 - **Installation:** [what the role sets up](tasks/main.yml#L2 "§doc cloudflared.overview") · [the key check](tasks/install.yml#L105 "§doc cloudflared.key") · [the pin](vars/Debian.yml#L27 "§doc cloudflared.fingerprint") · [openSUSE](tasks/install.yml#L272 "§doc cloudflared.suse")
 - **The connector:** [the token file](tasks/configure.yml#L43 "§doc cloudflared.token") · [the status check](tasks/configure.yml#L125 "§doc cloudflared.status") · `templates/cloudflared.service.j2`: [account and sandbox](templates/cloudflared.service.j2#L54 "§doc cloudflared.sandbox") · [the credential](templates/cloudflared.service.j2#L70 "§doc cloudflared.credential") · [system calls](templates/cloudflared.service.j2#L175 "§doc cloudflared.syscalls") · [turning it off](tasks/main.yml#L76 "§doc cloudflared.disable")
-- **Elsewhere:** [the egress rules](../firewall/tasks/egress.yml#L528 "§doc firewall.egress-cloudflared") · [BunkerWeb's real-address setting](../bunkerweb/templates/waf-compose.yml.j2#L134 "§doc bw.compose-cloudflare")
+- **Elsewhere:** [the egress rules](../firewall/tasks/egress.yml#L549 "§doc firewall.egress-cloudflared") · [BunkerWeb's real-address setting](../bunkerweb/templates/waf-compose.yml.j2#L134 "§doc bw.compose-cloudflare")
 - **Tests:** the [docker_root scenario](../../molecule/README.md#moleculedocker_root--the-root-docker-daemon-and-ufw-firewall--logging--docker-roles) reaches Cloudflare's tunnel endpoint through egress filtering. The connector itself is not tested: a tunnel needs a Cloudflare account.
 
 ## Trade-offs

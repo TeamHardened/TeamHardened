@@ -8,7 +8,7 @@
 # fighting the automation.
 #
 # Auto-injected services (process name → enable condition):
-#   dns             — always (udp+tcp/53; required for all name-based rules)
+#   dns             — always (udp+tcp/53; only to dns_provider's servers, with 853)
 #   ntp             — always (udp/123; required for TLS and TOTP auth)
 #   package_repos   — always (tcp/80+443; required for apt/dnf/zypper updates)
 #   smtp_relay        — always, non-protonmail (port/dest from mail_relay_provider)
@@ -78,18 +78,39 @@
   loop_control:
     label: "{{ item.process }}/{{ item.proto }}/{{ item.port }}"
 
+# §doc firewall.dns-egress — DNS only to the chosen provider
 # DNS — always required when egress filtering is on. The host must resolve
 # names for package updates, SMTP relay destinations, and every other
 # auto-injected egress target. Without DNS egress, all name-based rules
 # that reference hostnames (e.g. smtp.gmail.com) silently fail.
+#
+# With a dns_provider (the dns role, roles/common/defaults/main/dns.yml) DNS
+# may reach only its servers: DNS over TLS (853) for the host, and plain 53
+# for containers, which still query them directly. Malware then cannot use
+# any other DNS server on the internet to look up its controller or to
+# smuggle data out in queries; a program with its own hard-coded DNS server
+# stops working. With dns_provider: dhcp the network's servers are unknown
+# here, so DNS may go anywhere, as before.
 - name: Collect DNS egress rules (always required with egress filtering)
   ansible.builtin.set_fact:
     firewall_egress_candidates: >-
-      {{ firewall_egress_candidates + [{'proto': item.proto, 'port': item.port | string,
-           'dest': 'any', 'comment': item.comment, 'tag': 'dns'}] }}
-  loop:
-    - { proto: udp, port: 53, comment: "DNS resolution" }
-    - { proto: tcp, port: 53, comment: "DNS/TCP fallback for large responses" }
+      {{ firewall_egress_candidates + [{'proto': item.0.proto, 'port': item.0.port | string,
+           'dest': item.1, 'comment': item.0.comment, 'tag': 'dns'}] }}
+  loop: >-
+    {{ (_dns_ports_provider if dns_servers_effective | length > 0 else _dns_ports_any)
+       | product(dns_servers_effective | map(attribute='address') | list
+                 if dns_servers_effective | length > 0 else ['any'])
+       | list }}
+  loop_control:
+    label: "{{ item.0.proto }}/{{ item.0.port }} → {{ item.1 }}"
+  vars:
+    _dns_ports_any:
+      - { proto: udp, port: 53, comment: "DNS resolution" }
+      - { proto: tcp, port: 53, comment: "DNS/TCP fallback for large responses" }
+    _dns_ports_provider:
+      - { proto: tcp, port: 853, comment: "DNS over TLS (dns_provider)" }
+      - { proto: udp, port: 53, comment: "DNS for containers (dns_provider)" }
+      - { proto: tcp, port: 53, comment: "DNS/TCP for containers (dns_provider)" }
   when: (firewall_egress_allowlist | selectattr('process', 'equalto', 'dns') | list | length) == 0
 
 # NTP — always required. Without time sync the host's clock drifts, breaking

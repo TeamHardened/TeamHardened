@@ -1,0 +1,6 @@
+---
+- name: Restart systemd-resolved
+  ansible.builtin.systemd:
+    name: systemd-resolved
+    state: restarted
+  failed_when: false # not installed with dns_provider: dhcp on a host that never used it

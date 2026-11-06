@@ -87,11 +87,11 @@ ansible-vault edit inventories/production/group_vars/all/secrets.yml
 Roles run in sequence; order matters for dependencies and lockout safety:
 
 ```
-base → users → ssh → firewall      ← tagged "bootstrap" (safe first run)
+base → dns → users → ssh → firewall      ← tagged "bootstrap" (safe first run)
      → <remote access> → auditd → logging → docker (root daemon, where needed) → projects → <detection, optional roles>
 ```
 
-The bootstrap tag covers only the first 4 roles to avoid locking yourself out before SSH and firewall are configured. The playbook's `pre_tasks` (validation, placeholder prompts, and derived facts such as `alert_email`) are tagged `always` so they run on every `--tags` invocation; never pass `--skip-tags always`.
+The bootstrap tag covers only the first 5 roles to avoid locking yourself out before SSH and firewall are configured (dns before firewall: with egress filtering the firewall lets DNS reach only the chosen provider). The playbook's `pre_tasks` (validation, placeholder prompts, and derived facts such as `alert_email`) are tagged `always` so they run on every `--tags` invocation; never pass `--skip-tags always`.
 
 ### Directory Layout
 
@@ -131,7 +131,7 @@ host/
 
 **Task naming:** Task `name` fields should be clear, concise plain English descriptions of what is being done (e.g., `"Disable core dumps"`). Use inline comments in the task body to explain why and how.
 
-**Bootstrap safety:** The first 4 roles (base, users, ssh, firewall) are tagged `bootstrap` and are safe to run on a fresh server with default SSH on port 22. The full playbook run (`-u root -k`, which creates the vault on a first run) is the recommended first-run path — the bootstrap tag remains for targeted re-runs of just those roles.
+**Bootstrap safety:** The first 5 roles (base, dns, users, ssh, firewall) are tagged `bootstrap` and are safe to run on a fresh server with default SSH on port 22. The full playbook run (`-u root -k`, which creates the vault on a first run) is the recommended first-run path — the bootstrap tag remains for targeted re-runs of just those roles.
 
 **User roles:** `admin_users[]` entries have an optional `role` field: `superuser` (default, full sudo, which needs the password they set at first login) or `project-admin` (scoped sudo for assigned projects only: full control of each assigned project's own engine, `sudo -u ct-<project> podman|docker`, never the root-equivalent docker group). The `project_admins` field on `projects[]` entries assigns project-admins to specific projects. On production hosts, compose files are root-owned read-only to prevent privilege escalation. On dev hosts (`unsafe_dev_server=true` in inventory), project-admins get writable compose files — an intentional security relaxation that is flagged by Ansible warnings and a login banner.
 
@@ -146,6 +146,7 @@ Roles should be narrow in scope. Each role owns one concern:
 - `base` — timezone, essential packages, remove insecure packages, disable unused services, sysctl hardening
 - `users` — admin accounts (superuser and project-admin roles), SSH public keys, sudo configuration (unrestricted for superusers, scoped per-project for project-admins), shell environment, per-project group management, project-admin notification infrastructure
 - `ssh` — sshd_config hardening, mandatory TOTP/2FA
+- `dns` — systemd-resolved with DNS over TLS to `dns_provider` (Quad9 by default), checked after the change and undone if no lookup works
 - `firewall` — UFW rules (deny by default, allow only SSH initially)
 - `docker` — Docker CE from a verified repository, the hardened root daemon (daemon.json , UFW owns DOCKER-USER) where one is needed: Kubernetes nodes, `container_platform: docker_root`, the monitoring server (`docker_rootful`)
 - `projects` — every Compose host's projects, rootless, on `container_platform: podman` (default) or `docker` (one rootless dockerd per account): one unprivileged account and UID range per project, a pull-only account for images, ID-checked image hand-over, per-account egress and the low-port redirect in UFW's before.rules

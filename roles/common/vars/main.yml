@@ -125,3 +125,57 @@ password_rules_description: >-
     {%- set _ = out.append('When you change it: at least ' ~ (r.difok | int) ~ ' characters different from the old one.') -%}
   {%- endif -%}
   {{ out }}
+
+# -----------------------------------------------------------------------------
+# DNS providers (dns_provider, roles/common/defaults/main/dns.yml): each one's
+# addresses and the name on its DNS-over-TLS certificate, from the provider's
+# own documentation. NextDNS and Control D accounts are told apart by the
+# name alone (the addresses are shared), so theirs are built from the
+# account's ID below.
+# -----------------------------------------------------------------------------
+dns_providers:
+  # quad9.net/service/service-addresses-and-features (the "Recommended" one)
+  quad9:
+    name: dns.quad9.net
+    ipv4: [9.9.9.9, 149.112.112.112]
+    ipv6: ["2620:fe::fe", "2620:fe::9"]
+  # developers.cloudflare.com/1.1.1.1
+  cloudflare:
+    name: cloudflare-dns.com
+    ipv4: [1.1.1.1, 1.0.0.1]
+    ipv6: ["2606:4700:4700::1111", "2606:4700:4700::1001"]
+  # The profile in the name: <device>-<profile>.dns.nextdns.io
+  nextdns:
+    name: >-
+      {{ (dns_nextdns_device | default('', true)
+          or (server_hostname | default(inventory_hostname)) | regex_replace('\..*$', ''))
+         | lower | regex_replace('[^a-z0-9-]', '-') }}-{{ dns_nextdns_profile | default('') }}.dns.nextdns.io
+    ipv4: [45.90.28.0, 45.90.30.0]
+    ipv6: ["2a07:a8c0::", "2a07:a8c1::"]
+  # docs.controld.com/docs/control-d-ip-ranges: account resolvers on
+  # dns.controld.com (.22), the free p0-p3 on freedns.controld.com (.11)
+  controld: >-
+    {{ {'name': dns_controld_resolver ~ '.freedns.controld.com',
+        'ipv4': ['76.76.2.11', '76.76.10.11'], 'ipv6': ['2606:1a40::11', '2606:1a40:1::11']}
+       if dns_controld_resolver | default('') is match('^p[0-3]$') else
+       {'name': dns_controld_resolver | default('') ~ '.dns.controld.com',
+        'ipv4': ['76.76.2.22', '76.76.10.22'], 'ipv6': ['2606:1a40::22', '2606:1a40:1::22']} }}
+
+# The servers the dns role gives systemd-resolved and the firewall lets DNS
+# reach: [{address, name}], the provider's IPv4 and IPv6 ones (IPv6 only on
+# a host with an IPv6 default route, where they can answer), or
+# dns_custom_servers. Empty with dns_provider: dhcp.
+dns_servers_effective: >-
+  {%- set out = [] -%}
+  {%- if dns_provider | default('quad9') == 'custom' -%}
+    {%- for s in dns_custom_servers | default([]) -%}
+      {%- set _ = out.append({'address': s.split('#')[0], 'name': s.split('#')[1] if '#' in s else ''}) -%}
+    {%- endfor -%}
+  {%- elif dns_provider | default('quad9') in dns_providers -%}
+    {%- set p = dns_providers[dns_provider | default('quad9')] -%}
+    {%- set v6 = p.ipv6 if (ansible_facts.default_ipv6 | default({})).gateway is defined else [] -%}
+    {%- for a in p.ipv4 + v6 -%}
+      {%- set _ = out.append({'address': a, 'name': p.name}) -%}
+    {%- endfor -%}
+  {%- endif -%}
+  {{ out }}

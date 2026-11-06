@@ -1,0 +1,301 @@
+---
+# §doc dns.role — The resolver, with a way back
+# =============================================================================
+# dns role — every lookup over TLS to the provider the deployment chose
+#
+# systemd-resolved (packaged on all four distributions) answers the host's
+# lookups on 127.0.0.53 and forwards them over DNS over TLS to the servers of
+# dns_provider (roles/common/defaults/main/dns.yml). /etc/resolv.conf points
+# at it, and the network manager in use keeps the network's own servers
+# (DHCP) to itself, so they get no lookups.
+#
+# A wrong resolver leaves the server unable to update, send alerts or be
+# reached by name, so the change is checked: after it, a real lookup must
+# work, and if it does not (a network blocking port 853, a mistyped account
+# ID) the previous resolver is put back and the run stops saying why.
+# =============================================================================
+
+# §doc dns.checks — The settings checked
+- name: Check the DNS settings
+  ansible.builtin.assert:
+    that:
+      - dns_provider in ['quad9', 'nextdns', 'controld', 'cloudflare', 'custom', 'dhcp']
+      - dns_over_tls in ['strict', 'opportunistic']
+      - dns_provider != 'nextdns' or dns_nextdns_profile is match('^[a-z0-9]{6}$')
+      - dns_provider != 'controld' or dns_controld_resolver is match('^[a-z0-9]+$')
+      - dns_provider != 'custom' or (dns_custom_servers | length) in [1, 2, 3, 4]
+      - dns_provider != 'custom' or _bad_custom | length == 0
+    fail_msg: >-
+      dns_provider is "{{ dns_provider }}" (quad9, nextdns, controld,
+      cloudflare, custom or dhcp), dns_over_tls "{{ dns_over_tls }}" (strict
+      or opportunistic).
+      {% if dns_provider == 'nextdns' %}nextdns needs dns_nextdns_profile, the
+      6-character ID from my.nextdns.io → Setup (now "{{ dns_nextdns_profile }}").{% endif %}
+      {% if dns_provider == 'controld' %}controld needs dns_controld_resolver, the
+      resolver ID from controld.com → Endpoints, or p0-p3 (now "{{ dns_controld_resolver }}").{% endif %}
+      {% if dns_provider == 'custom' %}custom needs one to four dns_custom_servers,
+      each "address#TLS name"{{ ' (the name may be left out with dns_over_tls: opportunistic)'
+      if dns_over_tls == 'strict' else '' }}. Not accepted: {{ _bad_custom }}.{% endif %}
+    quiet: true
+  vars:
+    _bad_custom: >-
+      {{ dns_custom_servers | reject('match', '^([0-9]{1,3}(\.[0-9]{1,3}){3}|[0-9a-fA-F:]*:[0-9a-fA-F:.]*)'
+                                     ~ ('#[A-Za-z0-9.-]+$' if dns_over_tls == 'strict' else '(#[A-Za-z0-9.-]+)?$'))
+         | list }}
+
+# In a container the engine mounts /etc/resolv.conf from the host, so it
+# cannot be pointed anywhere else, and the host's resolver applies anyway.
+- name: Skip a container (its DNS is the host's)
+  ansible.builtin.meta: end_role
+  when: ansible_facts.virtualization_role | default('') == 'guest'
+        and ansible_facts.virtualization_type | default('') in ['docker', 'podman', 'container', 'containerd', 'lxc']
+
+- name: Leave DNS to the network (dns_provider dhcp)
+  when: dns_provider == 'dhcp'
+  block:
+    - name: Take out the DNS provider settings
+      ansible.builtin.include_tasks: undo.yml
+
+    - name: Stop here (the network's resolver stays in use)
+      ansible.builtin.meta: end_role
+
+# The way back if the check below fails: the resolver as it was.
+- name: Read how /etc/resolv.conf is set now
+  ansible.builtin.stat:
+    path: /etc/resolv.conf
+    follow: false
+  register: _dns_resolv_before
+
+- name: Keep a copy of the current /etc/resolv.conf
+  ansible.builtin.slurp:
+    src: /etc/resolv.conf
+  register: _dns_resolv_content_before
+  failed_when: false
+
+- name: Read which services run now
+  ansible.builtin.service_facts:
+
+- name: Keep each service's state for the way back
+  ansible.builtin.set_fact:
+    # running, stopped or absent (not installed), before the change.
+    _dns_service_state: >-
+      {%- set out = {} -%}
+      {%- for n in ['systemd-resolved', 'NetworkManager', 'systemd-networkd'] -%}
+        {%- set _ = out.update({n: (ansible_facts.services[n ~ '.service'] | default({})).state | default('absent')}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Use the chosen DNS provider, and check it answers
+  block:
+    # Debian and Ubuntu: installing it also points /etc/resolv.conf at it,
+    # and its resolvconf command takes the servers dhcpcd or ifupdown hand
+    # out, so they no longer overwrite the file.
+    - name: Install systemd-resolved
+      ansible.builtin.package:
+        name: systemd-resolved
+        state: present
+
+    - name: Create systemd-resolved's settings directory
+      ansible.builtin.file:
+        path: /etc/systemd/resolved.conf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Deploy the DNS provider settings
+      ansible.builtin.template:
+        src: resolved-dns.conf.j2
+        dest: /etc/systemd/resolved.conf.d/50-dns-provider.conf
+        owner: root
+        group: root
+        mode: "0644"
+      register: _dns_conf
+
+    # §doc dns.network-servers — The network's own servers set aside
+    # Every network manager hands systemd-resolved the DNS servers the
+    # network offers (DHCP), and systemd-resolved then asks them alongside
+    # the provider: a routing domain of ~. alone does not keep them out.
+    # Each manager is told to keep them to itself.
+    # NetworkManager (Rocky/AlmaLinux, openSUSE): dns=none, it hands
+    # systemd-resolved nothing and leaves /etc/resolv.conf alone.
+    - name: Keep NetworkManager's DNS servers to itself
+      ansible.builtin.copy:
+        dest: /etc/NetworkManager/conf.d/90-dns-provider.conf
+        content: |
+          # Managed by Ansible (dns role): the network's DNS servers stay
+          # unused; systemd-resolved uses dns_provider's.
+          [main]
+          dns=none
+        owner: root
+        group: root
+        mode: "0644"
+      register: _dns_nm_conf
+      when: _dns_service_state['NetworkManager'] == 'running'
+
+    # systemd-networkd (the Debian and Ubuntu cloud images, through netplan):
+    # a drop-in beside each link's .network file.
+    - name: Find systemd-networkd's network files
+      ansible.builtin.find:
+        paths: [/run/systemd/network, /etc/systemd/network]
+        patterns: "*.network"
+      register: _dns_network_files
+      when: _dns_service_state['systemd-networkd'] == 'running'
+
+    - name: Create the drop-in directories beside the network files
+      ansible.builtin.file:
+        path: "/etc/systemd/network/{{ item }}.d"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop: "{{ _dns_network_files.files | default([]) | map(attribute='path') | map('basename') | unique | list }}"
+      when: _dns_service_state['systemd-networkd'] == 'running'
+
+    - name: Keep systemd-networkd's DNS servers to itself
+      ansible.builtin.copy:
+        dest: "/etc/systemd/network/{{ item }}.d/50-dns-provider.conf"
+        content: |
+          # Managed by Ansible (dns role): the network's DNS servers stay
+          # unused; systemd-resolved uses dns_provider's.
+          [Network]
+          DNSDefaultRoute=no
+          [DHCPv4]
+          UseDNS=no
+          [DHCPv6]
+          UseDNS=no
+          [IPv6AcceptRA]
+          UseDNS=no
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ _dns_network_files.files | default([]) | map(attribute='path') | map('basename') | unique | list }}"
+      register: _dns_networkd_conf
+      when: _dns_service_state['systemd-networkd'] == 'running'
+
+    # dhcpcd (Debian installed from its ISO, ifupdown): its resolv.conf hook
+    # hands the servers to systemd-resolved through resolvconf.
+    - name: Find whether dhcpcd is configured
+      ansible.builtin.stat:
+        path: /etc/dhcpcd.conf
+      register: _dns_dhcpcd
+
+    - name: Keep dhcpcd's DNS servers to itself
+      ansible.builtin.blockinfile:
+        path: /etc/dhcpcd.conf
+        marker: "# {mark} dns_provider (dns role)"
+        block: |
+          # The network's DNS servers stay unused; systemd-resolved uses dns_provider's.
+          nohook resolv.conf
+      when: _dns_dhcpcd.stat.exists
+
+    - name: Start systemd-resolved now and at boot
+      ansible.builtin.systemd:
+        name: systemd-resolved
+        state: "{{ 'restarted' if _dns_conf is changed else 'started' }}"
+        enabled: true
+
+    - name: Point /etc/resolv.conf at systemd-resolved
+      ansible.builtin.file:
+        path: /etc/resolv.conf
+        src: ../run/systemd/resolve/stub-resolv.conf
+        state: link
+        force: true
+
+    - name: Have systemd-networkd read its new settings
+      ansible.builtin.command: networkctl reload
+      changed_when: true
+      when: _dns_networkd_conf is changed
+
+    - name: Have NetworkManager read its new settings
+      ansible.builtin.systemd:
+        name: NetworkManager
+        state: reloaded
+      when: _dns_nm_conf is changed
+
+    # What a manager handed over before is still listed: forget it, link by
+    # link (a manager told to keep its servers does not hand them again).
+    - name: Forget the DNS servers the network handed out before
+      ansible.builtin.command: resolvectl revert {{ item }}
+      loop: "{{ ansible_facts.interfaces | reject('equalto', 'lo') | list }}"
+      changed_when: false
+      failed_when: false
+
+    # The network's servers must not be asked: no link may list one.
+    - name: Check that only the provider's servers are left
+      ansible.builtin.shell: |
+        set -o pipefail
+        resolvectl dns | grep -E '^Link [0-9]+ \([^)]*\): +[0-9a-fA-F:.]' || true
+      args:
+        executable: /bin/bash
+      register: _dns_link_servers
+      changed_when: false
+      failed_when: _dns_link_servers.stdout | length > 0
+
+    # §doc dns.check — A lookup must work afterwards
+    # Not from the cache, through the same path every program uses. With
+    # dns_over_tls: strict a working answer came over TLS from the provider.
+    - name: Check that a lookup works through the new resolver
+      ansible.builtin.command: resolvectl query --cache=no --legend=no {{ dns_check_name }}
+      register: _dns_check
+      changed_when: false
+      retries: 5
+      delay: 3
+      until: _dns_check.rc == 0
+
+    # And through /etc/resolv.conf, as every other program looks names up.
+    - name: Check that programs reach the new resolver
+      ansible.builtin.command: getent ahosts {{ dns_check_name }}
+      register: _dns_check
+      changed_when: false
+
+  rescue:
+    - name: Take out the DNS provider settings again
+      ansible.builtin.include_tasks: undo.yml
+
+    - name: Put the previous /etc/resolv.conf back (a link)
+      ansible.builtin.file:
+        path: /etc/resolv.conf
+        src: "{{ _dns_resolv_before.stat.lnk_target }}"
+        state: link
+        force: true
+      when: _dns_resolv_before.stat.islnk | default(false)
+
+    - name: Put the previous /etc/resolv.conf back (a file)
+      ansible.builtin.copy:
+        dest: /etc/resolv.conf
+        content: "{{ _dns_resolv_content_before.content | b64decode }}"
+        owner: root
+        group: root
+        mode: "0644"
+        follow: false
+      when:
+        - not (_dns_resolv_before.stat.islnk | default(false))
+        - _dns_resolv_content_before.content is defined
+
+    - name: Put systemd-resolved back as it was
+      ansible.builtin.systemd:
+        name: systemd-resolved
+        state: "{{ 'restarted' if _dns_service_state['systemd-resolved'] == 'running' else 'stopped' }}"
+        enabled: "{{ _dns_service_state['systemd-resolved'] == 'running' }}"
+      failed_when: false
+
+    - name: Stop with what went wrong
+      ansible.builtin.fail:
+        msg: |-
+          The DNS change to {{ dns_provider }} ({{ dns_servers_effective | map(attribute='address') | join(', ') }})
+          failed at "{{ ansible_failed_task.name }}", so the previous resolver is back
+          in place and DNS works as before.
+          It said: {{ (ansible_failed_result.stderr | default('') or ansible_failed_result.stdout | default('')
+                       or ansible_failed_result.msg | default('')) | trim }}
+          {% if ansible_failed_task.name is search('lookup|programs reach') %}
+
+          No lookup worked through the new resolver. The usual causes:
+          - The network blocks DNS over TLS (outgoing port 853). Ask for it to be
+            opened, or set dns_over_tls: opportunistic (unencrypted where 853 is
+            blocked), or dns_provider: dhcp.
+          - A mistyped account: dns_nextdns_profile or dns_controld_resolver (the
+            provider refuses the TLS name of an account it does not know).
+          - custom: the server does not answer DNS over TLS, or its certificate is
+            not for the name after #.
+          {% endif %}

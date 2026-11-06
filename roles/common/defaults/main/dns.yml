@@ -1,0 +1,55 @@
+---
+# -----------------------------------------------------------------------------
+# §doc dns.settings — Where the server's DNS lookups go
+# The resolver the server uses, read by the dns role (systemd-resolved, DNS
+# over TLS), the firewall role (outgoing DNS only to it) and the tailscale
+# role (tailnet names only, the rest here).
+# Learn: roles/dns/README.md#a-resolver-you-choose
+#
+# Every lookup goes over TLS (port 853) to the provider named below, which
+# proves its identity with a certificate for its server name, so nobody on
+# the way can read the names the server looks up or forge the answers.
+#
+#   quad9       Quad9's recommended service (9.9.9.9): blocks known malware
+#               domains, validates DNSSEC, keeps no IP addresses, and sends
+#               no part of the server's address to the sites looked up
+#   nextdns     your NextDNS profile (dns_nextdns_profile, from
+#               my.nextdns.io → Setup); its filters and logs apply
+#   controld    your Control D resolver (dns_controld_resolver: its ID, or
+#               p0 unfiltered, p1 malware, p2 + ads, p3 + social, the free ones)
+#   cloudflare  Cloudflare's 1.1.1.1 (no filtering)
+#   custom      dns_custom_servers, below
+#   dhcp        leave DNS as the network sets it (plain, unencrypted, to
+#               whatever server the network hands out); the dns role then
+#               changes nothing
+# -----------------------------------------------------------------------------
+dns_provider: quad9 # quad9 | nextdns | controld | cloudflare | custom | dhcp
+
+# strict: lookups fail rather than go out unencrypted when the provider
+#   cannot be reached over TLS (a network that blocks port 853). The run
+#   checks that a lookup works after the change, and puts the previous
+#   resolver back if it does not.
+# opportunistic: TLS when it works, plain DNS otherwise. DNS keeps working on
+#   such networks, but an attacker on the path can block port 853 and get
+#   plain, forgeable lookups without anyone noticing.
+dns_over_tls: strict # strict | opportunistic
+
+# NextDNS: the profile ID (6 characters, my.nextdns.io → Setup), and the
+# name this server is listed under in the profile's logs (default: its host
+# name). The profile ID lets anyone use your profile: keep it out of public
+# repositories (it is not a secret that unlocks anything else).
+dns_nextdns_profile: ""
+dns_nextdns_device: "" # default: server_hostname's first label
+
+# Control D: the resolver ID from the dashboard (controld.com → Endpoints),
+# or p0, p1, p2 or p3 for Control D's free resolvers.
+dns_controld_resolver: ""
+
+# custom: one to four servers, each "address#TLS name" (the name on the
+# server's certificate), for example
+#   dns_custom_servers:
+#     - "192.0.2.53#dns.example.net"
+#     - "2001:db8::53#dns.example.net"
+# With dns_over_tls: strict every entry needs its TLS name: without one
+# there is no name to check the certificate against.
+dns_custom_servers: []

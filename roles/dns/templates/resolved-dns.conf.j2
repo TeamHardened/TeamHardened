@@ -1,0 +1,18 @@
+# Managed by Ansible (dns role) — do not edit; set dns_provider instead.
+{# §doc dns.resolved-conf — systemd-resolved's settings #}
+# Where this server's DNS lookups go (roles/common/defaults/main/dns.yml):
+# {{ dns_provider }}{{ (', ' ~ dns_servers_effective[0].name) if dns_servers_effective[0].name else '' }}
+[Resolve]
+# address#name: resolved connects to the address and checks that the server's
+# certificate is for that name, so a forged answer from anyone else on the
+# way, even one at that address, is refused.
+DNS={% for s in dns_servers_effective %}{{ s.address }}{{ ('#' ~ s.name) if s.name else '' }}{{ '' if loop.last else ' ' }}{% endfor %}
+# Empty: no fallback. Without it systemd-resolved falls back to servers built
+# into it (Cloudflare's, Google's) whenever the ones above give no answer,
+# quietly sending lookups somewhere nobody chose.
+FallbackDNS=
+# ~. routes every name to the servers above, ahead of the ones the network
+# hands out (DHCP), which stay configured on their link but get no lookups.
+Domains=~.
+# yes: lookups fail rather than go out unencrypted (dns_over_tls: strict).
+DNSOverTLS={{ 'yes' if dns_over_tls == 'strict' else 'opportunistic' }}

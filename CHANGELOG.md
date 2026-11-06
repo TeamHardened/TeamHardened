@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-11-06
+
+- **DNS over TLS to a provider you choose: the new `dns` role, `dns_provider`** (`quad9` by default; `nextdns` and `controld` with an account ID, `cloudflare`, `custom` with your own servers, or `dhcp` to leave DNS as the network sets it). Every lookup goes to the provider's servers over TLS (port 853), checked against their certificate, with no fallback servers, and the network's own DNS servers are set aside (NetworkManager, systemd-networkd and dhcpcd are each told to keep them). With `dns_over_tls: strict` (the default) a lookup fails rather than go out unencrypted. After the change the run checks that a lookup works, and puts the previous resolver back if it does not. With egress filtering, DNS may only reach the provider. Runs after `base`, in the `bootstrap` tag. Containers still query the provider directly in plain DNS for now. Tested on Debian 13, Rocky 10 and Leap 16 (`tests/kernel/dns.yml`).
+
 ## 2026-11-04
 
 - **Queued alerts go out as soon as the relay is fixed.** A run that changes the mail relay's settings or login now retries the queue at once (`postqueue -f`). Before, alerts held back by a wrong relay or password waited for Postfix's next retry, up to an hour later.

@@ -1,0 +1,60 @@
+---
+# Takes out everything main.yml adds, so the network's own DNS servers are
+# used again: with dns_provider: dhcp, and when the check after a change
+# fails (main.yml's rescue). systemd-resolved itself stays installed.
+- name: Remove the DNS provider settings
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/resolved.conf.d/50-dns-provider.conf
+    - /etc/NetworkManager/conf.d/90-dns-provider.conf
+  register: _dns_undo_files
+
+- name: Find the systemd-networkd drop-ins that hid the network's DNS servers
+  ansible.builtin.find:
+    paths: /etc/systemd/network
+    patterns: 50-dns-provider.conf
+    recurse: true
+  register: _dns_undo_dropins
+
+- name: Remove those drop-ins
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ _dns_undo_dropins.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Let dhcpcd hand out the network's DNS servers again
+  ansible.builtin.blockinfile:
+    path: /etc/dhcpcd.conf
+    marker: "# {mark} dns_provider (dns role)"
+    state: absent
+  failed_when: false # no dhcpcd on this host
+
+- name: Read which network services run
+  ansible.builtin.service_facts:
+
+- name: Have systemd-networkd read its settings again
+  ansible.builtin.command: networkctl reload
+  changed_when: true
+  when:
+    - _dns_undo_dropins.matched > 0
+    - (ansible_facts.services['systemd-networkd.service'] | default({})).state | default('') == 'running'
+
+- name: Have NetworkManager read its settings again
+  ansible.builtin.systemd:
+    name: NetworkManager
+    state: reloaded
+  when:
+    - _dns_undo_files is changed
+    - (ansible_facts.services['NetworkManager.service'] | default({})).state | default('') == 'running'
+
+- name: Have systemd-resolved read its settings again
+  ansible.builtin.systemd:
+    name: systemd-resolved
+    state: restarted
+  when:
+    - _dns_undo_files is changed
+    - (ansible_facts.services['systemd-resolved.service'] | default({})).state | default('') == 'running'
