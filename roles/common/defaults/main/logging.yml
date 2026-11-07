@@ -73,3 +73,12 @@ logging_enabled: true
 log_rotate_frequency: weekly
 
 log_rotate_keep: 52 # 52 weekly rotations = 1 year (satisfies PCI-DSS 10.7)
+
+# A log is also rotated early once it passes this size (MiB), whatever the
+# frequency: logrotate checks every hour (the logging role), so a flood of
+# messages (an attack, a misbehaving service) cannot fill the disk before the
+# weekly rotation. Each log then keeps at most log_rotate_keep compressed
+# files of this size; the year of history stays for normal volumes. auditd
+# rotates its own log (auditd_conf), the journal sizes itself (10% of the
+# disk, systemd's default), sudo's recordings: sudo_io_max_mb (users role).
+log_rotate_max_size_mb: 100

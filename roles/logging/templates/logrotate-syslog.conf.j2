@@ -35,6 +35,7 @@
 {
     {{ log_rotate_frequency }}
     rotate {{ log_rotate_keep }}
+    maxsize {{ log_rotate_max_size_mb | default(100) }}M
     # gzip (xz on openSUSE, set in its logrotate.conf) every archive but the
     # newest, which stays plain text for a quick look without decompressing.
     compress

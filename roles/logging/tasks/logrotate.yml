@@ -43,6 +43,42 @@
     group: root
     mode: "0644"
 
+# §doc logging.logrotate-hourly — Logs checked for their size every hour
+# logrotate runs once a day (logrotate.timer on every supported
+# distribution), so maxsize (log_rotate_max_size_mb) would only be checked
+# daily: a flood could still fill the disk within the day. Hourly runs check
+# the sizes; the weekly rotations still happen weekly (logrotate keeps when
+# it last rotated each log).
+- name: Create logrotate.timer's drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/logrotate.timer.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Check the logs' sizes every hour (logrotate.timer)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/logrotate.timer.d/50-hourly.conf
+    content: |
+      # Managed by Ansible (logging role): maxsize is checked every hour.
+      [Timer]
+      OnCalendar=
+      OnCalendar=hourly
+      AccuracySec=5m
+    owner: root
+    group: root
+    mode: "0644"
+  register: _logging_logrotate_hourly
+
+- name: Have systemd use the hourly schedule
+  ansible.builtin.systemd:
+    name: logrotate.timer
+    daemon_reload: true
+    state: restarted
+    enabled: true
+  when: _logging_logrotate_hourly is changed
+
 # §doc logging.security-logrotate — Logs only this playbook creates
 - name: Deploy consolidated logrotate drop-in for security logs
   ansible.builtin.template:

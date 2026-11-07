@@ -201,6 +201,7 @@
       /var/log/vendor-package-update.log {
           {{ log_rotate_frequency | default('weekly') }}
           rotate {{ log_rotate_keep | default(52) }}
+          maxsize {{ log_rotate_max_size_mb | default(100) }}M
           compress
           delaycompress
           missingok

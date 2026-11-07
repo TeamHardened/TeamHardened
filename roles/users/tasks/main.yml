@@ -482,6 +482,56 @@
     mode: "0700"
   when: users_sudo_session_logging_enabled | default(true) | bool
 
+- name: Install the trim of sudo's session recordings
+  ansible.builtin.template:
+    src: sudo-io-trim.j2
+    dest: /usr/local/sbin/sudo-io-trim
+    owner: root
+    group: root
+    mode: "0700"
+  when: users_sudo_session_logging_enabled | default(true) | bool
+
+- name: Run it every hour (sudo-io-trim.timer)
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - name: sudo-io-trim.service
+      content: |
+        # Managed by Ansible (users role): keeps sudo's session recordings
+        # within sudo_io_max_mb, removing the oldest first.
+        [Unit]
+        Description=Keep sudo's session recordings within their size
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/sudo-io-trim
+    - name: sudo-io-trim.timer
+      content: |
+        # Managed by Ansible (users role)
+        [Unit]
+        Description=Keep sudo's session recordings within their size, hourly
+        [Timer]
+        OnCalendar=hourly
+        RandomizedDelaySec=5m
+        Persistent=true
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+  register: _users_sudo_io_trim_units
+  when: users_sudo_session_logging_enabled | default(true) | bool
+
+- name: Start the hourly trim
+  ansible.builtin.systemd:
+    name: sudo-io-trim.timer
+    daemon_reload: "{{ _users_sudo_io_trim_units is changed }}"
+    state: started
+    enabled: true
+  when: users_sudo_session_logging_enabled | default(true) | bool
+
 # §doc users.sudoers-deploy — sudoers fragment, validated with visudo
 - name: Deploy sudoers fragment for admin group
   ansible.builtin.template:

@@ -5,8 +5,9 @@
 #
 # Retention follows the logging role ({{ log_rotate_frequency }},
 # {{ log_rotate_keep }} rotations). maxsize additionally rotates a log early
-# when it passes 100 MB, so an alert storm cannot fill the disk between
-# scheduled rotations (logrotate itself runs daily).
+# when it passes log_rotate_max_size_mb ({{ log_rotate_max_size_mb | default(100) }} MB), so an alert storm
+# cannot fill the disk between scheduled rotations (logrotate checks hourly:
+# the logging role).
 #
 # delaycompress keeps the newest rotated file (fast.log.1) uncompressed:
 # suricata-alert-digest.sh reads the end of it after a rotation so no alert
@@ -15,7 +16,7 @@
 {{ ids_suricata_log_dir }}/*.log {{ ids_suricata_log_dir }}/*.json {
     {{ log_rotate_frequency }}
     rotate {{ log_rotate_keep }}
-    maxsize 100M
+    maxsize {{ log_rotate_max_size_mb | default(100) }}M
     missingok
     notifempty
     compress

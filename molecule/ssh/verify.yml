@@ -52,6 +52,38 @@
           Debug: systemctl status ssh  (or sshd on RHEL/Rocky)
 
     # -------------------------------------------------------------------------
+    # sudo's session recordings stay within sudo_io_max_mb
+    # -------------------------------------------------------------------------
+
+    # Two fake sessions of 1.5 MiB each, the older first; with a limit of
+    # 2 MiB the trim must remove the older one only.
+    - name: Record two fake sudo sessions, then trim them to a 2 MiB limit
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          base=/var/log/sudo-io/moltrim/00/00
+          mkdir -p "$base/01" "$base/02"
+          for s in 01 02; do
+            head -c 1572864 /dev/zero > "$base/$s/log"; : > "$base/$s/timing"
+          done
+          touch -d '-2 hours' "$base/01/log"
+          sed 's/^LIMIT = .*/LIMIT = 2 * 1024 * 1024/' /usr/local/sbin/sudo-io-trim > /tmp/trim-test
+          python3 -I /tmp/trim-test
+          ls "$base"
+          rm -rf /var/log/sudo-io/moltrim /tmp/trim-test
+          systemctl is-enabled sudo-io-trim.timer
+      changed_when: false
+      register: _trim
+
+    - name: Assert the oldest session went and the hourly timer is on
+      ansible.builtin.assert:
+        that:
+          - "'removed the 1 oldest' in _trim.stdout"
+          - _trim.stdout_lines[1] == '02'
+          - _trim.stdout_lines[-1] == 'enabled'
+        fail_msg: "{{ _trim.stdout }}"
+
+    # -------------------------------------------------------------------------
     # Port binding
     # -------------------------------------------------------------------------
 

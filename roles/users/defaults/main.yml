@@ -19,6 +19,11 @@
 users_unmanaged_keys_enabled: false # true: keys added outside Ansible's control persist
 users_root_password_enabled: false # true: root's own password stays usable (brute force, reuse)
 users_sudo_session_logging_enabled: true # sudo I/O session recording for forensics
+# The most sudo's session recordings may take (MiB, /var/log/sudo-io): the
+# oldest are removed first once they pass it, every hour (sudo-io-trim). An
+# Ansible run records a session per task, so without a limit they fill the
+# disk; which commands ran stays in /var/log/sudo.log either way.
+sudo_io_max_mb: 1024
 
 # Supplementary groups an admin may keep although this playbook does not grant
 # them. The users role sets each active admin's group list EXACTLY (admins,

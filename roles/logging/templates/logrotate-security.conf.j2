@@ -49,6 +49,7 @@
 /var/log/security-scan.log {
     {{ log_rotate_frequency }}
     rotate {{ log_rotate_keep }}
+    maxsize {{ log_rotate_max_size_mb | default(100) }}M
     compress
     delaycompress
     missingok
@@ -67,6 +68,7 @@
 /var/log/lynis-cron.log {
     {{ log_rotate_frequency }}
     rotate {{ log_rotate_keep }}
+    maxsize {{ log_rotate_max_size_mb | default(100) }}M
     compress
     delaycompress
     missingok
@@ -83,6 +85,7 @@
 /var/log/logwatch.log {
     {{ log_rotate_frequency }}
     rotate {{ log_rotate_keep }}
+    maxsize {{ log_rotate_max_size_mb | default(100) }}M
     compress
     delaycompress
     missingok
@@ -99,6 +102,7 @@
 /var/log/sudo.log {
     {{ log_rotate_frequency }}
     rotate {{ log_rotate_keep }}
+    maxsize {{ log_rotate_max_size_mb | default(100) }}M
     compress
     delaycompress
     missingok
@@ -115,6 +119,7 @@
 /var/log/host-alerts.log {
     {{ log_rotate_frequency }}
     rotate {{ log_rotate_keep }}
+    maxsize {{ log_rotate_max_size_mb | default(100) }}M
     compress
     delaycompress
     missingok
@@ -138,6 +143,7 @@
 /var/log/ufw-egress-block.log {
     {{ log_rotate_frequency }}
     rotate {{ log_rotate_keep }}
+    maxsize {{ log_rotate_max_size_mb | default(100) }}M
     compress
     delaycompress
     missingok

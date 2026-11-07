@@ -1,0 +1,71 @@
+#!/usr/bin/python3 -I
+# /usr/local/sbin/sudo-io-trim
+# Managed by Ansible (users role) — do not edit manually.
+{# §doc users.sudo-io-trim — sudo's recordings, kept within their size #}
+#
+# sudo records every session of an admin as root, input and output
+# (sudoers_admins.j2), under /var/log/sudo-io/<admin>/: one directory per
+# session. Nothing removes them, and every Ansible run adds a session per
+# task: a host managed for a while fills its disk with them. This keeps
+# their total at most sudo_io_max_mb ({{ sudo_io_max_mb }} MiB) by removing the
+# OLDEST sessions first, and says what it removed (the journal, unit
+# sudo-io-trim). Which commands ran stays in /var/log/sudo.log (one line
+# each, rotated with the other logs); only the recorded screens of the
+# oldest sessions go.
+#
+# Run every hour by sudo-io-trim.timer.
+
+import os
+import shutil
+import sys
+
+ROOT = "/var/log/sudo-io"
+LIMIT = {{ sudo_io_max_mb | int }} * 1024 * 1024
+
+
+def sessions():
+    """Each session directory (it holds sudo's 'log' and 'timing' files),
+    with its size and the time it was recorded."""
+    for dirpath, _dirs, files in os.walk(ROOT):
+        if "log" in files and "timing" in files:
+            size = 0
+            for f in files:
+                try:
+                    size += os.lstat(os.path.join(dirpath, f)).st_size
+                except OSError:
+                    pass
+            try:
+                when = os.lstat(os.path.join(dirpath, "log")).st_mtime
+            except OSError:
+                continue
+            yield when, size, dirpath
+
+
+def main():
+    found = sorted(sessions())
+    total = sum(size for _when, size, _path in found)
+    removed = freed = 0
+    for _when, size, path in found:
+        if total <= LIMIT:
+            break
+        shutil.rmtree(path, ignore_errors=True)
+        total -= size
+        freed += size
+        removed += 1
+        # Drop the parents sudo made for the session (00/00/01) once empty,
+        # never the admin's own directory or the root.
+        parent = os.path.dirname(path)
+        while parent.count(os.sep) > ROOT.count(os.sep) + 1:
+            try:
+                os.rmdir(parent)
+            except OSError:
+                break
+            parent = os.path.dirname(parent)
+    if removed:
+        print("removed the %d oldest sudo session recording(s), %.1f MiB, to stay within %d MiB"
+              % (removed, freed / (1024 * 1024), LIMIT // (1024 * 1024)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

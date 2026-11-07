@@ -88,6 +88,7 @@
       /var/log/cve-scan.log {
           weekly
           rotate 12
+          maxsize {{ log_rotate_max_size_mb | default(100) }}M
           compress
           missingok
           notifempty

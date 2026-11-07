@@ -63,7 +63,7 @@ A host marked `unsafe_dev_server=true` in the inventory relaxes this for project
 | A UID reused, handing over someone's files | [UIDs checked present and unique](tasks/main.yml#L51 "§doc users.validate"); suspended accounts are kept, never deleted |
 | A project-admin escalating to root | [narrowly scoped sudo](templates/sudoers_admins.j2#L93 "§doc users.sudo-projects"), [one group per project](tasks/main.yml#L184 "§doc users.project-groups"), compose files owned by root |
 | A sudo password known to someone other than its admin | accounts are created without one; [each superuser sets their own first one](templates/set-first-password.j2#L6 "§doc users.first-password"), checked against the password policy and never I/O-logged |
-| A sudoers typo locking every admin out | the fragment is [validated with visudo](tasks/main.yml#L485 "§doc users.sudoers-deploy") before it replaces the old one |
+| A sudoers typo locking every admin out | the fragment is [validated with visudo](tasks/main.yml#L535 "§doc users.sudoers-deploy") before it replaces the old one |
 
 ### Security measures in detail
 
@@ -120,7 +120,10 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > `sudo` logs the command run, but not what it outputs or what was typed interactively. `log_input` and `log_output` in sudoers capture everything — including what a malicious insider typed in a privileged editor or shell. Logs go to `/var/log/sudo-io/<username>/` in a format that `sudoreplay` can replay as a terminal session. Combined with remote syslog forwarding, these logs survive even if the local host is compromised.
 >
-> **Configurable:** [`users_sudo_session_logging_enabled`](defaults/main.yml#L10 "§doc users.settings") — ⚠️ turning it off keeps the command names but loses the session transcripts `sudoreplay` plays back; sudo access itself never depends on it. **In the code:** [the task](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers").
+>
+> Recordings add up: every Ansible run records a session for each task it runs as root. Every hour `sudo-io-trim` removes the oldest sessions once all of them pass `sudo_io_max_mb` (1024 MiB), and says so in the journal (`journalctl -u sudo-io-trim`). Which commands ran stays in `/var/log/sudo.log` either way; only the oldest transcripts go. Raise the limit if you must be able to replay sessions further back.
+>
+> **Configurable:** [`users_sudo_session_logging_enabled`](defaults/main.yml#L10 "§doc users.settings") — ⚠️ turning it off keeps the command names but loses the session transcripts `sudoreplay` plays back; sudo access itself never depends on it — and `sudo_io_max_mb`. **In the code:** [the task](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers"), [the trim](templates/sudo-io-trim.j2#L4 "§doc users.sudo-io-trim").
 >
 > [Read more 🡽](https://www.sudo.ws/)
 
@@ -133,7 +136,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > sudo asks superusers for their password, the speed bump against a stolen session. A password the playbook handed out would be known to whoever set it, so accounts are created without one. The one sudo rule a superuser can use without a password runs `/usr/local/sbin/set-first-password`, which changes only the caller's own account, only while it has no password at all, and only to one that meets the host's [password standard](../base/README.md#password-standards) (`pwscore`). sudo does not I/O-log it, since its input is the password. `set-sudo-password` shows the rules in plain words (written from the same settings as the check), says why a password was refused, and asks for another until one is accepted. The password is required, not offered: until a superuser has one, every SSH login (key + code) can only choose it, through the ssh role's forced first-login command, and sudo, Ansible as them, and every other command wait. A check that cannot run at all (a broken `pwquality.conf`) is reported as the server's fault, not the password's, and alerted to the security list. Later changes are `passwd`, which asks for the current one. Each first password raises a notice to the security list; every run lists superusers who have none yet, and their every login reminds them.
 >
-> **In the code:** [the helper](templates/set-first-password.j2#L6 "§doc users.first-password"), [the tasks](tasks/main.yml#L495 "§doc users.first-password-tasks").
+> **In the code:** [the helper](templates/set-first-password.j2#L6 "§doc users.first-password"), [the tasks](tasks/main.yml#L545 "§doc users.first-password-tasks").
 
 </details>
 
@@ -305,7 +308,7 @@ This role is tagged `bootstrap` and runs second, after `base` and before `ssh`: 
 ## Where it lives in the code
 
 - **Settings you change:** [admin_users and its fields](../common/defaults/main/users.yml#L6 "§doc users.admin-users"), [the escape hatches and preserved groups](defaults/main.yml#L10 "§doc users.settings"), `project_admins` on each `projects` entry, and `unsafe_dev_server` in the inventory.
-- **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L51 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L123 "§doc users.roles") · [dev servers](tasks/main.yml#L164 "§doc users.dev-server") · [one group per project](tasks/main.yml#L184 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L339 "§doc users.keys") · [suspension](tasks/main.yml#L395 "§doc users.suspension") · [root password locked](tasks/main.yml#L441 "§doc users.root-lock") · [sudoers, validated](tasks/main.yml#L485 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L559 "§doc users.notifications") · [shell profile](tasks/main.yml#L588 "§doc users.profile") · [new passwords after the rules change](tasks/renew_passwords.yml#L10 "§doc users.renew"), run last by [playbook.yml](../../playbook.yml)
+- **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L51 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L123 "§doc users.roles") · [dev servers](tasks/main.yml#L164 "§doc users.dev-server") · [one group per project](tasks/main.yml#L184 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L339 "§doc users.keys") · [suspension](tasks/main.yml#L395 "§doc users.suspension") · [root password locked](tasks/main.yml#L441 "§doc users.root-lock") · [sudoers, validated](tasks/main.yml#L535 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L609 "§doc users.notifications") · [shell profile](tasks/main.yml#L638 "§doc users.profile") · [new passwords after the rules change](tasks/renew_passwords.yml#L10 "§doc users.renew"), run last by [playbook.yml](../../playbook.yml)
 - **sudo**, `templates/sudoers_admins.j2`: [superusers and the session record](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers") · [project-admins](templates/sudoers_admins.j2#L93 "§doc users.sudo-projects")
 - **The dev-server banner**, [templates/admin_profile.j2](templates/admin_profile.j2#L60 "§doc users.dev-banner")
 
