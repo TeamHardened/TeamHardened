@@ -82,6 +82,11 @@ else
     log "Installed packages changed since the last baseline — running aide --update..."
 fi
 
+# One AIDE scan at a time (the lock is explained in aide-check.sh): wait
+# for a running check rather than compete with it.
+exec 9>/run/aide.lock
+flock 9
+
 AIDE_EXIT=0
 aide --config {{ security_scanning_aide_config | quote }} --update >> "$LOG" 2>&1 || AIDE_EXIT=$?
 

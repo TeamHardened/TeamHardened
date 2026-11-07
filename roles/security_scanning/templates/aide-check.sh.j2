@@ -31,6 +31,14 @@ echo "" >> "$REPORT"
 #   2. `2>&1 >> "$REPORT"` sends stderr to the *current* stdout (the cron
 #      mail/log), not the file. Redirect stdout to the file FIRST, then point
 #      stderr at the same place with `2>&1`, so the full AIDE output is captured.
+# One AIDE scan at a time: the daily check, the refresh after updates
+# (aide-post-update.sh) and the playbook's first baseline share this lock.
+# Two scans at once each read the whole disk and take twice as long; on a
+# small host that pushed the playbook's refresh past its time limit. The
+# second waits for the first.
+exec 9>/run/aide.lock
+flock 9
+
 AIDE_EXIT=0
 aide --config {{ security_scanning_aide_config | quote }} --check >> "$REPORT" 2>&1 || AIDE_EXIT=$?
 

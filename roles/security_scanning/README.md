@@ -44,7 +44,7 @@ Every scan runs from a **systemd timer**, not cron: no role installs a cron daem
 
 | Threat | Mitigation in the code |
 |---|---|
-| Replaced programs or changed settings | [the daily AIDE check](templates/aide-check.sh.j2#L3 "§doc scan.aide-check") against [a baseline built once](tasks/aide.yml#L95 "§doc scan.aide-baseline") |
+| Replaced programs or changed settings | [the daily AIDE check](templates/aide-check.sh.j2#L3 "§doc scan.aide-check") against [a baseline built once](tasks/aide.yml#L131 "§doc scan.aide-baseline") |
 | A tampered change accepted into the baseline | [rebuilt only when packages changed](tasks/scripts.yml#L23 "§doc scan.package-set"), [after each updater](templates/aide-post-update.sh.j2#L3 "§doc scan.aide-update") |
 | Known rootkits | [rkhunter](tasks/rkhunter.yml#L2 "§doc scan.rkhunter") and [chkrootkit](tasks/chkrootkit.yml#L2 "§doc scan.chkrootkit") in [the weekly scan](templates/security-scan.sh.j2#L3 "§doc scan.weekly") |
 | Malware and web shells | [ClamAV](tasks/clamav.yml#L2 "§doc scan.clamav"), [maldet](tasks/maldet.yml#L2 "§doc scan.maldet") (opt-in) |
@@ -63,7 +63,7 @@ Every scan runs from a **systemd timer**, not cron: no role installs a cron daem
 >
 > Container storage is left out: image layers, containers and volumes, which change with every image update and every write a container makes. Scanning them would make the first baseline take hours and raise an alert after every update. Images are checked on the way in instead (pinned by digest and handed over by ID, as the [projects](../projects/README.md) role describes); the rest of each project account's home and the compose files stay watched.
 >
-> **Configurable:** `aide_enabled`, `aide_schedule`, `aide_init_timeout_minutes` (how long the first baseline may take), `aide_skip_container_storage`. **In the code:** [AIDE](tasks/aide.yml#L2 "§doc scan.aide"), [one check, not two](tasks/aide.yml#L20 "§doc scan.aide-one-check"), [container storage left out](tasks/aide.yml#L49 "§doc scan.aide-skip"), [the baseline](tasks/aide.yml#L95 "§doc scan.aide-baseline"), [the check](templates/aide-check.sh.j2#L3 "§doc scan.aide-check"), [the refresh](templates/aide-post-update.sh.j2#L3 "§doc scan.aide-update").
+> **Configurable:** `aide_enabled`, `aide_schedule`, `aide_init_timeout_minutes` (how long the first baseline may take), `aide_skip_container_storage`, `aide_skip_changing_data`. **In the code:** [AIDE](tasks/aide.yml#L2 "§doc scan.aide"), [one check, not two](tasks/aide.yml#L20 "§doc scan.aide-one-check"), [container storage left out](tasks/aide.yml#L49 "§doc scan.aide-skip"), [logs and queues left out](tasks/aide.yml#L84 "§doc scan.aide-skip-data"), [the baseline](tasks/aide.yml#L131 "§doc scan.aide-baseline"), [the check](templates/aide-check.sh.j2#L3 "§doc scan.aide-check"), [the refresh](templates/aide-post-update.sh.j2#L3 "§doc scan.aide-update").
 
 </details>
 
@@ -189,7 +189,7 @@ Set `kube_bench_version`, `kube_bench_sha256_amd64` and `kube_bench_sha256_arm64
 
 - **Settings you change:** [the switches](defaults/main.yml#L9 "§doc scan.settings") and [the schedule](defaults/main.yml#L45 "§doc scan.schedule") (`defaults/main.yml`).
 - **Scheduling:** [the timers](tasks/timer.yml#L2 "§doc scan.timers").
-- **Integrity:** [AIDE](tasks/aide.yml#L2 "§doc scan.aide") · [one check](tasks/aide.yml#L20 "§doc scan.aide-one-check") · [container storage left out](tasks/aide.yml#L49 "§doc scan.aide-skip") · [baseline](tasks/aide.yml#L95 "§doc scan.aide-baseline") · [daily check](templates/aide-check.sh.j2#L3 "§doc scan.aide-check") · [refresh](templates/aide-post-update.sh.j2#L3 "§doc scan.aide-update") · [only when packages changed](tasks/scripts.yml#L23 "§doc scan.package-set")
+- **Integrity:** [AIDE](tasks/aide.yml#L2 "§doc scan.aide") · [one check](tasks/aide.yml#L20 "§doc scan.aide-one-check") · [container storage left out](tasks/aide.yml#L49 "§doc scan.aide-skip") · [logs and queues left out](tasks/aide.yml#L84 "§doc scan.aide-skip-data") · [baseline](tasks/aide.yml#L131 "§doc scan.aide-baseline") · [daily check](templates/aide-check.sh.j2#L3 "§doc scan.aide-check") · [refresh](templates/aide-post-update.sh.j2#L3 "§doc scan.aide-update") · [only when packages changed](tasks/scripts.yml#L23 "§doc scan.package-set")
 - **Rootkits and malware:** [rkhunter](tasks/rkhunter.yml#L2 "§doc scan.rkhunter") · [its baseline](tasks/rkhunter.yml#L67 "§doc scan.rkhunter-baseline") · [its refresh](templates/rkhunter-post-update.sh.j2#L3 "§doc scan.rkhunter-update") · [chkrootkit](tasks/chkrootkit.yml#L2 "§doc scan.chkrootkit") · [ClamAV](tasks/clamav.yml#L2 "§doc scan.clamav") · [maldet](tasks/maldet.yml#L2 "§doc scan.maldet"), [its checksum](tasks/maldet.yml#L68 "§doc scan.maldet-checksum") · [the weekly scan](templates/security-scan.sh.j2#L3 "§doc scan.weekly")
 - **Audits and digest:** [Lynis](tasks/lynis.yml#L2 "§doc scan.lynis") · [kube-bench](tasks/kubebench.yml#L2 "§doc scan.kube-bench"), [its updates](tasks/kubebench.yml#L43 "§doc scan.kube-bench-updates") · [Logwatch](tasks/logwatch.yml#L2 "§doc scan.logwatch")
 
@@ -197,6 +197,7 @@ Set `kube_bench_version`, `kube_bench_sha256_amd64` and `kube_bench_sha256_arm64
 
 - **A baseline refresh accepts everything** that changed since the last daily check along with the update, which is why the check is daily and the refresh is logged.
 - **AIDE does not watch container storage**, so it does not notice a change to a project's images or volumes; a project account can make such changes anyway. To watch them too, set `aide_skip_container_storage: false`, and expect an alert after every image update until the next package update refreshes the baseline.
+- **AIDE does not read logs, queues or runtime directories** (the audit logs, sudo's recordings, rotated logs, saved alert reports, the mail queue, `/run/user`): it would report them changed every day. It still notices when their directories' owner or permissions change; edits to a log are what the remote syslog copy is for. To scan them too, set `aide_skip_changing_data: false`, and expect thousands of changes in every report.
 - **Signature scanners miss what they do not know**; integrity checks and the [ids](../ids/README.md) role cover some of that.
 - **Lynis sends no alert**: its report needs reading.
 - **Full scans take time and I/O**: they run at low priority, at night.

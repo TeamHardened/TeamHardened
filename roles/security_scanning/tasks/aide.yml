@@ -81,6 +81,42 @@
       !/var/lib/etcd(/|$)
     state: "{{ 'present' if aide_skip_container_storage else 'absent' }}"
 
+# §doc scan.aide-skip-data — Logs and queues left out
+# AIDE tells you a file that should stay the same has changed. Logs, queues
+# and runtime directories change all the time by design, so hashing them
+# only buries a real change under thousands of expected ones (a lab host's
+# check listed 13,000 sudo recordings), and makes every scan read them in
+# full: the audit logs and sudo's recordings reach gigabytes, which turned
+# a check into hours on a small host. Their protection is elsewhere: the
+# syslog copy on the remote collector (logging role) is what survives an
+# intruder editing a log, auditd and sudo keep theirs root-only, and alert
+# reports are also emailed. Each rule ends in "/." so it matches only what
+# a directory holds: AIDE still watches the directory itself (owner, mode),
+# so one opened up to other users is still reported (/run/user's own
+# directories come and go with each login, so everything under it is out).
+# Rotated logs
+# (syslog.1, messages-20261101.gz) are renamed at every rotation, so they
+# are left out by name; the live logs keep Debian's and RHEL's own rules
+# (the size may grow, the rest must not change).
+# aide_skip_changing_data: false removes the block and scans them too.
+- name: Keep logs, queues and runtime directories out of the AIDE scan
+  ansible.builtin.blockinfile:
+    path: "{{ security_scanning_aide_rules_file }}"
+    create: true
+    owner: root
+    group: root
+    mode: "{{ security_scanning_aide_rules_mode }}"
+    marker: "# {mark} changing data, managed by Ansible (roles/security_scanning/tasks/aide.yml)"
+    block: |
+      !/var/log/audit/.
+      !/var/log/sudo-io/.
+      !/var/log/.+\.[0-9]+(\.(gz|xz|zst|bz2))?$
+      !/var/log/.+-[0-9]{8}(\.(gz|xz|zst|bz2))?$
+      !/var/lib/host-alert/reports/.
+      !/var/spool/postfix/(active|bounce|corrupt|defer|deferred|flush|hold|incoming|maildrop|saved|trace)/.
+      !/run/user/.
+    state: "{{ 'present' if aide_skip_changing_data else 'absent' }}"
+
 - name: Check the AIDE configuration
   ansible.builtin.command: "aide --config {{ security_scanning_aide_config }} --config-check"
   changed_when: false
@@ -93,8 +129,10 @@
   register: security_scanning_aide_db
 
 # §doc scan.aide-baseline — The baseline, built once
+# Under the lock the check and the refresh take (aide-check.sh.j2): two
+# scans at once would each take twice as long.
 - name: Initialise AIDE baseline database (first run only — may take several minutes)
-  ansible.builtin.command: "{{ security_scanning_aide_init_command }}"
+  ansible.builtin.command: "flock /run/aide.lock {{ security_scanning_aide_init_command }}"
   when: not security_scanning_aide_db.stat.exists
   changed_when: true
   # async allows the playbook to continue while the long-running init

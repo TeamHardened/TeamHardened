@@ -4,6 +4,11 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-11-07
+
+- **AIDE no longer reads logs, queues and runtime directories** (`aide_skip_changing_data`): the audit logs, sudo's session recordings, rotated logs, saved alert reports, the mail queue and `/run/user`. On Debian, whose rules scan the whole disk, every check hashed gigabytes of them and listed each one as changed (13,000 sudo recordings on a lab host). It still reports a change to their directories' owner or permissions.
+- **One AIDE scan at a time.** The daily check, the baseline refresh after updates and the first baseline now wait for each other (`/run/aide.lock`). Run together on a small host, the playbook's refresh hit its time limit ("gui : Refresh the AIDE baseline … Timeout exceeded").
+
 ## 2026-11-06
 
 - **A host `launch.yml` has not created yet is named as such.** A host with `launch_platform` but no recorded address (`host_vars/<host>/launched.yml`) made `ansible-connect.py` and the playbook fail with "Could not resolve hostname"; both now say it has not been launched, and to run `launch.yml` first or leave it out with `-l`.

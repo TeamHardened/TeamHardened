@@ -8,7 +8,8 @@
 #   3. AIDE reports a file planted after the baseline, as an alert raised
 #      with host-alert (syslog local3) whose saved report names the file
 #      — but not one planted in a project's container storage, which AIDE
-#      leaves out (aide_skip_container_storage)
+#      leaves out (aide_skip_container_storage), nor ones in sudo's
+#      recordings and the audit logs (aide_skip_changing_data)
 #   4. the weekly rootkit scan runs to its end from its service
 #   5. Logwatch hands its digest to host-alert (--message)
 # =============================================================================
@@ -76,6 +77,8 @@
         chmod 0755 /usr/bin/molecule-planted
         d={{ projects_accounts_home | quote }}/ct-molecule/.local/share/containers/storage
         mkdir -p "$d"; printf 'layer\n' > "$d/molecule-planted-layer"
+        mkdir -p /var/log/sudo-io/molecule; printf 'x\n' > /var/log/sudo-io/molecule/molecule-planted-log
+        printf 'x\n' > /var/log/audit/molecule-planted-log.1
         t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
         systemctl start security-scan-aide.service || true
         journalctl -t security-scan SYSLOG_FACILITY=19 --since "$t" -o cat --no-pager | grep '^ALERT id='
@@ -112,6 +115,19 @@
           AIDE must not scan project container storage, but a report names
           the planted layer file: {{ aide_layer_report.stdout_lines }}
 
+    - name: Search the reports for the files planted in logs AIDE leaves out
+      ansible.builtin.shell: grep -l 'molecule-planted-log' /var/lib/host-alert/reports/*.txt
+      register: aide_log_report
+      changed_when: false
+      failed_when: false
+
+    - name: Assert AIDE left the logs out (aide_skip_changing_data)
+      ansible.builtin.assert:
+        that: aide_log_report.rc == 1
+        fail_msg: >-
+          AIDE must not scan sudo's recordings or the audit logs, but a report
+          names a planted file: {{ aide_log_report.stdout_lines }}
+
     - name: Remove the planted files
       ansible.builtin.file:
         path: "{{ item }}"
@@ -119,6 +135,8 @@
       loop:
         - /usr/bin/molecule-planted
         - "{{ projects_accounts_home }}/ct-molecule"
+        - /var/log/sudo-io/molecule
+        - /var/log/audit/molecule-planted-log.1
 
     # -------------------------------------------------------------------------
     # 4. The rootkit scan runs from its service
