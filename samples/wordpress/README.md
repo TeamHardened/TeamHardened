@@ -65,7 +65,7 @@ The settings files are mounted read-only, so neither WordPress nor a plugin can 
 
 ## When the WAF blocks something WordPress needs
 
-The Core Rule Set sometimes blocks legitimate WordPress requests, most often when saving a post that contains code or SQL-like text, or in a plugin's settings. `sudo waf-log wordpress --blocked` shows the rule, the path and the field. Exclude that rule for that path in the entry's `waf.settings`:
+The Core Rule Set sometimes blocks legitimate WordPress requests, most often when saving a post that contains code or SQL-like text, or in a page builder's editor. The 403 page shows a Request ID: `sudo waf-log <project> --request <Request ID>` says why that request was refused and what to change, and `sudo waf-unban <project> <address>` lifts a ban ([the whole walkthrough](../../roles/bunkerweb/README.md#when-the-waf-blocks-someone-it-should-not)). For a ModSecurity rule, exclude that rule for that path in the entry's `waf.settings`:
 
 ```yaml
        waf:

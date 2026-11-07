@@ -117,10 +117,20 @@ services:
     # 80 still gets through.
     labels:
       bunkerweb.REDIRECT_HTTP_TO_HTTPS: "yes"
+      # One login attempt a second per address, where passwords are guessed
+      # (the site's other URLs: the WAF's generous default).
+      bunkerweb.LIMIT_REQ_URL_1: "^/wp-login.php$"
+      bunkerweb.LIMIT_REQ_RATE_1: "1r/s"
+      bunkerweb.LIMIT_REQ_URL_2: "^/xmlrpc.php$"
+      bunkerweb.LIMIT_REQ_RATE_2: "1r/s"
     # Apache answering at all: a release that cannot start is rolled back
     # by the host's update timer instead of left serving errors.
+    # No space in the PHP code: Podman's Compose support stores the test as
+    # one string and splits it again at every space, which cut the old
+    # check ("fsockopen('127.0.0.1', 80) ? 0 : 1") into a parse error, so
+    # the site was always unhealthy and every update rolled back.
     healthcheck:
-      test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 80) ? 0 : 1);"]
+      test: ["CMD", "php", "-r", "exit(@fsockopen('tcp://127.0.0.1:80')?0:1);"]
       interval: 15s
       timeout: 5s
       retries: 5

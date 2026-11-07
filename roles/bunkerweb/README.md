@@ -107,7 +107,7 @@ In `settings`, each rule needs an `id` of its own (1000000 to 98999999 are free;
 
 ### Data the WAF sends out
 
-BunkerWeb can send two kinds of data to its makers (`api.bunkerweb.io`), each with its own setting in [`bunkerweb_settings`](../common/defaults/main/waf.yml#L93 "§doc bw.data-out"). What each sends is read from BunkerWeb's own code, version 1.6.15 as pinned here; its documentation says less.
+BunkerWeb can send two kinds of data to its makers (`api.bunkerweb.io`), each with its own setting in [`bunkerweb_settings`](../common/defaults/main/waf.yml#L103 "§doc bw.data-out"). What each sends is read from BunkerWeb's own code, version 1.6.15 as pinned here; its documentation says less.
 
 - **The anonymous report** (`SEND_ANONYMOUS_REPORT`, **on**) is usage statistics, once a day, which guide BunkerWeb's development. It covers BunkerWeb's version and integration, the database type and version, the OS, how many sites and instances there are, which settings differ from the defaults (names and counts, never values), the plugins' names and versions, and the admin UI's users without their names ([the code 🡽](https://github.com/bunkerity/bunkerweb/blob/v1.6.15/src/common/core/misc/jobs/anonymous-report.py#L37)). Nothing about the sites' visitors or content is included. This project encourages it: it costs the host nothing and helps the open-source WAF it relies on.
 - **BunkerNet** (`USE_BUNKERNET`, **off** here; BunkerWeb's own default is on) is a community threat network. Each host reports the attackers it blocks, and every member downloads the combined list of attacking addresses once a day and blocks them too. Each time the WAF blocks a request from a public address, its report carries ([the code 🡽](https://github.com/bunkerity/bunkerweb/blob/v1.6.15/src/common/core/bunkernet/bunkernet.lua#L225)):
@@ -126,7 +126,7 @@ BunkerWeb can send two kinds of data to its makers (`api.bunkerweb.io`), each wi
 
 ### The database
 
-BunkerWeb keeps its settings and the admin UI's accounts in a database. The default, `mariadb`, is a MariaDB container next to the WAF [with no network at all](templates/waf-compose.yml.j2#L168 "§doc bw.compose-mariadb"): it talks to the scheduler and the UI through a Unix socket that only they mount, so nothing can connect to it and it cannot connect anywhere. `sqlite` keeps a file instead (no admin UI); `external` uses an existing server over verified TLS. With `mariadb` the WAF needs no vault value: unless `vault_bunkerweb_db_password` sets one, [the password is generated on the host](tasks/db_password.yml#L2 "§doc bw.db-password") once and kept root-only, and Let's Encrypt's contact address is the first active superuser's email unless `vault_bunkerweb_le_email` sets another. The three choices and their settings are explained [in the deployment's settings.yml](../common/defaults/main/waf.yml#L135 "§doc bw.database-settings"); the role [checks them](tasks/validate.yml#L7 "§doc bw.validate") before deploying anything.
+BunkerWeb keeps its settings and the admin UI's accounts in a database. The default, `mariadb`, is a MariaDB container next to the WAF [with no network at all](templates/waf-compose.yml.j2#L168 "§doc bw.compose-mariadb"): it talks to the scheduler and the UI through a Unix socket that only they mount, so nothing can connect to it and it cannot connect anywhere. `sqlite` keeps a file instead (no admin UI); `external` uses an existing server over verified TLS. With `mariadb` the WAF needs no vault value: unless `vault_bunkerweb_db_password` sets one, [the password is generated on the host](tasks/db_password.yml#L2 "§doc bw.db-password") once and kept root-only, and Let's Encrypt's contact address is the first active superuser's email unless `vault_bunkerweb_le_email` sets another. The three choices and their settings are explained [in the deployment's settings.yml](../common/defaults/main/waf.yml#L144 "§doc bw.database-settings"); the role [checks them](tasks/validate.yml#L7 "§doc bw.validate") before deploying anything.
 
 
 ### The admin UI
@@ -243,6 +243,57 @@ These commands only read or send harmless test requests; they are safe on a prod
 
 ## Running it
 
+### When the WAF blocks someone it should not
+
+Sooner or later a real person gets a "403 Forbidden" page: an admin whose page builder loads a hundred files at once, a form whose text looks like code, an office whose visitors all share one address. The page shows a **Request ID** and the visitor's address. Four steps find out why and fix it for that case only.
+
+1. **Ask the WAF about that request.** On the server, with the Request ID from the page:
+
+   ```bash
+   sudo waf-log <project> --request <Request ID>
+   ```
+
+   It shows the request and **why** the WAF refused it, with what to change ([the code](../projects/files/waf-log.py#L178 "§doc projects.waf-request")). Project-admins can run it for their own project. Without the ID, `sudo waf-log <project> --blocked -s -1h` lists everything refused in the last hour.
+
+2. **If the address is banned, lift the ban.** A ban answers every request with 403, even plain images, so it hides the reason that started it:
+
+   ```bash
+   sudo waf-unban <project> <address>      # that project's site (its project-admins too)
+   sudo waf-unban --all <address>          # every site (superusers)
+   ```
+
+   `waf-log --request` names the moment the ban began; `sudo waf-log <project> --blocked -s "<that time>"` then shows the requests that led to it. Lift the ban only after reading them, or it comes straight back ([the code](../projects/files/waf-unban.py#L5 "§doc projects.waf-unban")).
+
+3. **Fix the cause, for that site only.** Each reason has its own setting, in the site's `waf.settings` (a superuser, in `settings.yml`) or the project's `bunkerweb.<SETTING>` labels (its developers, in the compose file):
+
+   | `waf-log` says | Meaning | What to change |
+   |---|---|---|
+   | BANNED (bad behavior) | many error answers (403, 404, 429, …) from the address within a minute | stop the errors that caused it (step 2's list): usually one of the reasons below, or broken links (404) |
+   | RATE LIMIT | more requests a second than `LIMIT_REQ_RATE` | raise it for the site, or for one path: `LIMIT_REQ_URL_1` / `LIMIT_REQ_RATE_1` |
+   | REQUESTS AT ONCE | more parallel requests than `LIMIT_CONN_MAX_HTTP2` | raise it for the site |
+   | MODSECURITY rules | the Core Rule Set took the request for an attack | if it was not one, exclude those rules for that path, or that field only: `waf-log` prints the exclusion to paste (below) |
+   | the antibot CHALLENGE | a page a browser passes by itself | for an API or webhook that is not a browser: `USE_ANTIBOT: "no"` for that site |
+
+   A ModSecurity exclusion removes the rules for one path (or one field), never ModSecurity for the site:
+
+   ```yaml
+   projects:
+     - name: blog
+       waf:
+         server_names: [blog.example.com]
+         upstream_port: 20001
+         settings:
+           CUSTOM_CONF_MODSEC_EXCEPTION1: >-
+             SecRule REQUEST_FILENAME "@beginsWith /wp-admin/admin-ajax.php"
+             "id:1000001,phase:1,pass,nolog,ctl:ruleRemoveTargetById=941100;ARGS:elementor_data"
+   ```
+
+   Every exclusion needs an `id` of its own, from 1000000 to 98999999. More on writing them: [Sites](#sites).
+
+4. **Apply and check.** Run the playbook with `--tags bunkerweb` (or, for labels, let the project's update apply its new commit), then repeat what was blocked. `sudo waf-log <project> -f` follows the WAF's lines live while you do.
+
+For a new site, the WAF can first only log what it would block: `MODSECURITY_SEC_RULE_ENGINE: "DetectionOnly"` in the site's `waf.settings` ([the setting](../common/defaults/main/waf.yml#L24 "§doc bw.settings")). Use the site normally for a few days, write the exclusions `waf-log --blocked` shows for real use, then remove the setting; every run warns while it is on.
+
 ### Behind a Cloudflare Tunnel (`cloudflared_enabled: true`)
 
 Point each hostname's tunnel route at `http://localhost:80` in the Cloudflare dashboard ([cloudflared role](../cloudflared/README.md#routing-is-configured-in-the-cloudflare-dashboard)). The firewall's local redirect delivers it to the WAF. BunkerWeb trusts the `CF-Connecting-IP` header (the real visitor) only from loopback and the host's own addresses. A route pointed straight at a project's port can't reach it: the upstream guard refuses cloudflared's account.
@@ -266,7 +317,7 @@ The WAF's data volumes hold certificates and (with SQLite) its settings: `bunker
 
 Every setting and implementation detail is explained where it is set.
 
-- **Settings you change:** [turning the WAF on, and Kubernetes sites](../common/defaults/main/waf.yml#L6 "§doc bw.feature"); [WAF tuning](../common/defaults/main/waf.yml#L24 "§doc bw.settings"), [data sent out](../common/defaults/main/waf.yml#L93 "§doc bw.data-out"), [the database](../common/defaults/main/waf.yml#L135 "§doc bw.database-settings"), [the admin UI](defaults/main.yml#L10 "§doc bw.ui-settings") and [Kubernetes options](defaults/main.yml#L38 "§doc bw.k8s-settings"); [the secrets](../../vault/secrets.yml.example#L160 "§doc bw.vault") (`secrets.yml`); sites in each project's `waf:` section (above).
+- **Settings you change:** [turning the WAF on, and Kubernetes sites](../common/defaults/main/waf.yml#L6 "§doc bw.feature"); [WAF tuning](../common/defaults/main/waf.yml#L24 "§doc bw.settings"), [data sent out](../common/defaults/main/waf.yml#L103 "§doc bw.data-out"), [the database](../common/defaults/main/waf.yml#L144 "§doc bw.database-settings"), [the admin UI](defaults/main.yml#L10 "§doc bw.ui-settings") and [Kubernetes options](defaults/main.yml#L38 "§doc bw.k8s-settings"); [the secrets](../../vault/secrets.yml.example#L160 "§doc bw.vault") (`secrets.yml`); sites in each project's `waf:` section (above).
 - **What becomes a BunkerWeb setting:** [the global settings, from `bunkerweb_settings`](vars/main.yml#L90 "§doc bw.global-settings"), [checked](tasks/validate.yml#L100 "§doc bw.settings-checks") for what the playbook sets itself.
 - **The Compose project** (Compose hosts), `templates/waf-compose.yml.j2`: [the WAF](templates/waf-compose.yml.j2#L44 "§doc bw.compose-waf") · [the scheduler](templates/waf-compose.yml.j2#L84 "§doc bw.compose-scheduler") · [sites](templates/waf-compose.yml.j2#L99 "§doc bw.compose-sites") · [global settings](templates/waf-compose.yml.j2#L128 "§doc bw.compose-settings") · [Cloudflare real addresses](templates/waf-compose.yml.j2#L136 "§doc bw.compose-cloudflare") · [MariaDB](templates/waf-compose.yml.j2#L168 "§doc bw.compose-mariadb") · [the UI](templates/waf-compose.yml.j2#L195 "§doc bw.compose-ui")
 - **The tasks:** [site checks](tasks/sites.yml#L32 "§doc bw.site-checks") · [database, UI and secret checks](tasks/validate.yml#L7 "§doc bw.validate") · [secrets per container](tasks/settings.yml#L88 "§doc bw.secrets") · [Compose hosts: the WAF project](../projects/tasks/waf.yml#L17 "§doc bw.project")

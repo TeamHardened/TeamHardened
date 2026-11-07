@@ -16,14 +16,24 @@
 #
 # Usage: project-logs <project> [-n LINES] [-f] [-c CONTAINER] [-s SINCE]
 #
+# Each line: the time in this server's time zone (the one -s reads, as in
+# waf-log), the container (or the program, for the engine's own lines), and
+# the message. On a terminal (and without NO_COLOR, no-color.org) it is
+# coloured: the time dimmed, the container in cyan, and the message red or
+# yellow when it reads like an error or a warning (by the journal's
+# priority, or by words such as "error" or "warning": a container's own
+# output mostly comes with one priority).
+#
 # Every argument is checked against a fixed pattern, and journalctl always
 # runs with --no-pager: a pager started as root (less) can open a root shell
 # with "!sh".
 
+import datetime
 import json
 import os
 import pwd
 import re
+import subprocess
 import sys
 
 CONFIG = "/etc/projects/projects.json"
@@ -33,6 +43,38 @@ USAGE = "usage: project-logs <project> [-n LINES] [-f] [-c CONTAINER] [-s SINCE]
 def fail(msg):
     print(msg, file=sys.stderr)
     sys.exit(2)
+
+
+ERROR_WORDS = re.compile(r"\b(error|err|fatal|critical|crit|emerg|alert|exception|traceback|panic|failed)\b", re.I)
+WARN_WORDS = re.compile(r"\b(warn|warning|deprecated|unhealthy)\b", re.I)
+
+
+COLOR = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+
+
+def paint(text, code):
+    return "\033[%sm%s\033[0m" % (code, text) if COLOR else text
+
+
+def show(raw):
+    """One journal entry (JSON) as a line, or None."""
+    try:
+        e = json.loads(raw)
+        when = datetime.datetime.fromtimestamp(int(e["__REALTIME_TIMESTAMP"]) / 1e6)
+    except (ValueError, KeyError, TypeError):
+        return None
+    msg = e.get("MESSAGE")
+    if isinstance(msg, list):  # journald hands non-UTF-8 text over as bytes
+        msg = bytes(msg).decode("utf-8", "replace")
+    elif not isinstance(msg, str):  # null: a message too large or not text
+        msg = ""
+    who = e.get("CONTAINER_NAME") or e.get("SYSLOG_IDENTIFIER") or "-"
+    prio = int(e.get("PRIORITY", 6)) if str(e.get("PRIORITY", "6")).isdigit() else 6
+    if prio <= 3 or ERROR_WORDS.search(msg):
+        msg = paint(msg, "1;31")
+    elif prio == 4 or WARN_WORDS.search(msg):
+        msg = paint(msg, "33")
+    return "%s  %s  %s" % (paint(when.strftime("%Y-%m-%d %H:%M:%S"), "2"), paint(who, "36"), msg)
 
 
 def main(argv):
@@ -45,7 +87,7 @@ def main(argv):
         fail("unknown project: %s" % name)
     uid = pwd.getpwnam(projects[name]["account"]).pw_uid
 
-    cmd = ["journalctl", "--no-pager", "--output", "short-iso", "_UID=%d" % uid, "--lines", "100"]
+    cmd = ["journalctl", "--no-pager", "--output", "json", "_UID=%d" % uid, "--lines", "100"]
     args = argv[2:]
     while args:
         opt = args.pop(0)
@@ -61,7 +103,14 @@ def main(argv):
         else:
             fail(USAGE)
     env = {"PATH": "/usr/bin:/bin", "SYSTEMD_PAGER": "", "PAGER": "cat", "LANG": "C.UTF-8"}
-    os.execve("/usr/bin/journalctl", cmd, env)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, errors="replace", env=env)
+    try:
+        for raw in proc.stdout:
+            line = show(raw)
+            if line:
+                print(line, flush=True)
+    except KeyboardInterrupt:
+        proc.terminate()
 
 
 if __name__ == "__main__":

@@ -28,8 +28,9 @@ if id -Gn 2>/dev/null | grep -qw "{{ admin_group }}"; then
     export HISTFILESIZE=20000
 
     # Interactive logins only (never scp, sftp or a command run over ssh,
-    # whose output must stay clean): the projects you manage, and where to
-    # find their commands (project-help, the users role).
+    # whose output must stay clean): the projects you manage, if any, and a
+    # reminder of the guide to this server's commands (project-help, the
+    # users role), for every admin.
     case $- in
         *i*) [ -t 1 ] && [ -x /usr/local/bin/project-help ] && /usr/local/bin/project-help --login ;;
     esac

@@ -73,9 +73,19 @@ bunkerweb_settings:
   # webhooks, monitoring probes) cannot pass it: set USE_ANTIBOT: "no" for
   # their site (its waf.settings, or the project's label).
   USE_ANTIBOT: "javascript"
-  # A request rate limit per client. Raise LIMIT_REQ_RATE for busy APIs.
+  # A request rate limit per client, on every URL (LIMIT_REQ_URL "/").
+  # Generous: one page can load a hundred scripts, styles and fonts at once
+  # (a WordPress page builder's editor does), and at BunkerWeb's own 2 per
+  # second most of them were refused, which its bad-behavior check then
+  # counted toward a 24-hour ban. Strict limits belong on the URLs where
+  # passwords are guessed, per site: LIMIT_REQ_URL_1 / LIMIT_REQ_RATE_1 in
+  # its waf.settings or labels (the WordPress sample sets 1r/s on
+  # wp-login.php and xmlrpc.php).
   USE_LIMIT_REQ: "yes"
-  LIMIT_REQ_RATE: "2r/s"
+  LIMIT_REQ_RATE: "20r/s"
+  # Requests in flight at once per client over HTTP/2 (BunkerWeb: 100),
+  # for the same pages.
+  LIMIT_CONN_MAX_HTTP2: "200"
   # Every other HTTP method gets 405, so rarely used verbs (TRACE, PUT,
   # DELETE, PROPFIND) never reach an application; add one only if an API
   # needs it. Separated by "|": BunkerWeb ignores the setting otherwise (its
@@ -113,7 +123,6 @@ bunkerweb_settings:
   # Connections at once per client. Raise for clients behind one address
   # (an office, a mobile carrier).
   # LIMIT_CONN_MAX_HTTP1: "10"
-  # LIMIT_CONN_MAX_HTTP2: "100"
   #
   # Log what ModSecurity would block, without blocking: for a new site,
   # to find its false positives (sudo waf-log) before they reach users.

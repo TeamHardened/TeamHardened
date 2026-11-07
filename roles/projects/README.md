@@ -297,9 +297,11 @@ sudo systemctl start|stop|restart project-<project>.service
 sudo project-logs <project> [-n LINES] [-f] [-c CONTAINER] [-s SINCE]
 sudo projectctl update <project>                  # apply the newest commit and images now
 sudo waf-log <project> [-n LINES] [-f] [-s SINCE] [--blocked]   # behind the WAF: what it blocked, by which rule
+sudo waf-log <project> --request <ID>                         # why the request with that ID (its 403 page) was refused
+sudo waf-unban <project> <address>                            # lift a WAF ban on the project's site
 ```
 
-They reach that project's containers, images, volumes and secrets, and nothing else (on Docker, the account's own daemon, which serves no other project); they cannot run other programs as the account or gain root ([users](../users/README.md) role). Compose changes still go through the project's git branch. `projectctl update` takes the same steps as the timer's update ([Updates, rollback and cleanup](#updates-and-rollback)), checks, backup and rollback included, for that project only, and only where `update_enabled` is on; it waits while another update or start runs. [`waf-log`](files/waf-log.py#L5 "§doc projects.waf-log") shows the WAF's lines for the project's own host names only (requests, the rules they matched with the field, blocks), never the raw request headers and bodies ModSecurity's audit log keeps.
+They reach that project's containers, images, volumes and secrets, and nothing else (on Docker, the account's own daemon, which serves no other project); they cannot run other programs as the account or gain root ([users](../users/README.md) role). Compose changes still go through the project's git branch. `projectctl update` takes the same steps as the timer's update ([Updates, rollback and cleanup](#updates-and-rollback)), checks, backup and rollback included, for that project only, and only where `update_enabled` is on; it waits while another update or start runs. [`waf-log`](files/waf-log.py#L5 "§doc projects.waf-log") shows the WAF's lines for the project's own host names only (requests, the rules they matched with the field, blocks), never the raw request headers and bodies ModSecurity's audit log keeps. [`waf-unban`](files/waf-unban.py#L5 "§doc projects.waf-unban") lifts a ban on the project's own site only; the [WAF walkthrough](../bunkerweb/README.md#when-the-waf-blocks-someone-it-should-not) puts the steps together.
 
 ### Private registries
 

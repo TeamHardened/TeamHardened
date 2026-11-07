@@ -109,7 +109,9 @@ Defaults:{{ username }}    log_host
 # run: the same checks, backup, health checks and rollback as the timer's
 # update, for that one project (and only where update_enabled is on); and
 # where the project is behind the WAF, `sudo waf-log <project>` for the
-# WAF's lines about its own sites (what was blocked, by which rule).
+# WAF's lines about its own sites (what was blocked, by which rule), and
+# `sudo waf-unban <project> <address>` to lift a ban on its own site (the
+# helper accepts exactly one IP address after the project, nothing else).
 {% for project in users_projects_with_admins | default([]) -%}
 {%   if project.project_admins | default([]) | select('in', _pa_names) | list | length > 0 %}
 Defaults>ct-{{ project.name }}    runcwd=~, always_set_home
@@ -122,7 +124,7 @@ Defaults>ct-{{ project.name }}    runcwd=~, always_set_home
 {{ username }}    ALL=(root) NOPASSWD: /usr/local/sbin/projectctl update {{ project.name }}
 {%       endif %}
 {%       if project.waf is defined and bunkerweb_active | default(false) | bool and container_platform | default('docker_root') in ['podman', 'docker'] %}
-{{ username }}    ALL=(root) NOPASSWD: /usr/local/sbin/waf-log {{ project.name }}, /usr/local/sbin/waf-log {{ project.name }} *
+{{ username }}    ALL=(root) NOPASSWD: /usr/local/sbin/waf-log {{ project.name }}, /usr/local/sbin/waf-log {{ project.name }} *, /usr/local/sbin/waf-unban {{ project.name }} *
 {%       endif %}
 {%     endif -%}
 {%   endfor -%}

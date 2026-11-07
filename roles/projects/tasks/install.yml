@@ -199,6 +199,8 @@
     # The WAF's lines for one project's sites (scoped sudo, users role):
     # what it blocked and which rule, for writing an exclusion.
     - { src: waf-log.py, dest: /usr/local/sbin/waf-log }
+    # Lifting a WAF ban on one project's site, or on every site.
+    - { src: waf-unban.py, dest: /usr/local/sbin/waf-unban }
   loop_control:
     label: "{{ item.dest }}"
 

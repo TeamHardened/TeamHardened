@@ -268,6 +268,77 @@
           - waflog.stdout.split('== other')[1] is search('denied')
         fail_msg: "{{ waflog.stdout }}"
 
+    # The Request ID a blocked visitor's page shows: waf-log --request names
+    # the cause and the exclusion to paste.
+    - name: Load the 403 page a blocked visitor sees, and read its Request ID
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        curl -s -m 5 -H 'Host: webtest.molecule.test'
+        'http://127.0.0.1:80/other?id=1%27%20OR%20%272%27=%272'
+        | grep -o -E 'Request ID: <code>[0-9a-f]{32}' | grep -o -E '[0-9a-f]{32}$'
+      args:
+        executable: /bin/bash
+      register: page_id
+      changed_when: false
+      failed_when: page_id.stdout | length != 32
+
+    - name: Explain the blocked /other request by its ID, as the project-admin
+      ansible.builtin.command: >-
+        runuser -u padmin -- sudo -n /usr/local/sbin/waf-log webtest --request {{ page_id.stdout }}
+      register: wafreq
+      changed_when: false
+      until: wafreq.stdout is search('Why:')
+      retries: 5
+      delay: 2
+
+    - name: Assert it names the ModSecurity rule and the exclusion for that path
+      ansible.builtin.assert:
+        that:
+          - "wafreq.stdout is search('Why: MODSECURITY rules matched')"
+          - "wafreq.stdout is search('rule 942100  ARGS:id')"
+          - "wafreq.stdout is search('@beginsWith /other')"
+          - "wafreq.stdout is search('ctl:ruleRemoveTargetById=942100;ARGS:id')"
+        fail_msg: "{{ wafreq.stdout }}"
+
+    # A ban made with BunkerWeb's own command (192.0.2.7: documentation
+    # only), lifted by the project-admin for their site; their sudo rule
+    # reaches no other site and not --all.
+    - name: Ban an address on webtest's site, then lift it as the project-admin
+      ansible.builtin.shell: |
+        b() { /usr/local/sbin/projectctl exec bunkerweb bw-scheduler bwcli "$@" 2>&1; }
+        b ban 192.0.2.7 -service webtest.molecule.test -exp 3600 > /dev/null
+        echo "before: $(b bans | grep -c 192.0.2.7)"
+        runuser -u padmin -- sudo -n /usr/local/sbin/waf-unban webtest 192.0.2.7
+        echo "after: $(b bans | grep -c 192.0.2.7)"
+        runuser -u padmin -- sudo -n /usr/local/sbin/waf-unban second 192.0.2.7 2>&1 > /dev/null && echo "other: allowed" || echo "other: denied"
+        runuser -u padmin -- sudo -n /usr/local/sbin/waf-unban --all 192.0.2.7 2>&1 > /dev/null && echo "all: allowed" || echo "all: denied"
+      register: wafunban
+      changed_when: true
+
+    - name: Assert the ban was lifted, on the project-admin's own site only
+      ansible.builtin.assert:
+        that:
+          - "'before: 0' not in wafunban.stdout_lines"
+          - "'Ban on 192.0.2.7 lifted for webtest (webtest.molecule.test).' in wafunban.stdout_lines"
+          - "'after: 0' in wafunban.stdout_lines"
+          - "'other: denied' in wafunban.stdout_lines"
+          - "'all: denied' in wafunban.stdout_lines"
+        fail_msg: "{{ wafunban.stdout_lines }}"
+
+    # The probes above are blocked requests from 127.0.0.1, which BunkerWeb's
+    # bad-behavior check counts (10 a minute ban the address): lift any ban
+    # on it (the superuser's --all) and let the minute pass, so the probes
+    # below reach ModSecurity rather than a ban.
+    - name: Lift any ban on the test's own address, on every site
+      ansible.builtin.command: /usr/local/sbin/waf-unban --all 127.0.0.1
+      register: unban_all
+      changed_when: true
+      failed_when: unban_all.stdout is not search('Ban on 127.0.0.1 lifted on every site')
+
+    - name: Let bad behavior's one-minute count run out
+      ansible.builtin.pause:
+        seconds: 65
+
     # plain: a site whose Compose file never mentions BunkerWeb.
     - name: Probe plain, the site without labels, through this host's WAF
       ansible.builtin.shell: |
@@ -551,7 +622,10 @@
           - "'set by the superuser: CUSTOM_CONF_MODSEC_SEARCH=' in _g[0]"
           - "'set by its labels: none' in _g[0]"            # before commits.yml adds some
           - "'https://docs.bunkerweb.io/latest/' in _g[0]"
-          - "_g[1] | trim == 'Projects you manage here: webtest (active). Commands: project-help'"
+          - "'sudo waf-log webtest --request ID' in _g[0]"
+          - "'sudo waf-unban webtest ADDR' in _g[0]"
+          - "'Day to day on this server (superusers)' not in _g[0]"   # padmin is no superuser
+          - "_g[1] | trim == 'Projects you manage here: webtest (active).\nCommands and tips for this server (logs, the WAF, bans, alerts): project-help'"
           - "'Projects you manage here: webtest' in _g[2]"
           - _g[3] | trim == ''
         fail_msg: "{{ guide.stdout }}"
