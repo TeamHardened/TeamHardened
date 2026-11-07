@@ -1880,7 +1880,7 @@
     #    Enabled by default.
     # -------------------------------------------------------------------------
     - role: security_scanning
-      tags: [scanning]
+      tags: [security_scanning, scanning]
       when: security_scanning_enabled | bool
 
     # -------------------------------------------------------------------------
