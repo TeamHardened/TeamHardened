@@ -42,6 +42,9 @@
       ids_enabled: false
       syslog_remote_host: ""
       firewall_egress_enabled: true
+      # No dns role here, so the container keeps its own resolver: let DNS
+      # reach it (a provider would limit DNS egress to the provider's servers).
+      dns_provider: dhcp
       firewall_public_ports:
         - { port: "22", proto: tcp, comment: "SSH" }
         - { port: "4443", proto: tcp, comment: "test: egress target (allowed)" }
