@@ -83,12 +83,13 @@ else
 fi
 
 # One AIDE scan at a time (the lock is explained in aide-check.sh): wait
-# for a running check rather than compete with it.
+# for a running check rather than compete with it. 9>&-: aide gets no
+# copy of it.
 exec 9>/run/aide.lock
 flock 9
 
 AIDE_EXIT=0
-aide --config {{ security_scanning_aide_config | quote }} --update >> "$LOG" 2>&1 || AIDE_EXIT=$?
+aide --config {{ security_scanning_aide_config | quote }} --update >> "$LOG" 2>&1 9>&- || AIDE_EXIT=$?
 
 if (( AIDE_EXIT <= 7 )); then
     # 0 (no changes) or 1–7 (changes recorded) — a new database was written.

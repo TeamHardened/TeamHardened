@@ -35,12 +35,15 @@ echo "" >> "$REPORT"
 # (aide-post-update.sh) and the playbook's first baseline share this lock.
 # Two scans at once each read the whole disk and take twice as long; on a
 # small host that pushed the playbook's refresh past its time limit. The
-# second waits for the first.
+# second waits for the first. aide itself gets no copy of the lock (9>&-):
+# Debian's configuration runs the LVM tools, which report any descriptor
+# they inherit ("File descriptor 9 leaked"), and AIDE counts that as an
+# error (exit 20).
 exec 9>/run/aide.lock
 flock 9
 
 AIDE_EXIT=0
-aide --config {{ security_scanning_aide_config | quote }} --check >> "$REPORT" 2>&1 || AIDE_EXIT=$?
+aide --config {{ security_scanning_aide_config | quote }} --check >> "$REPORT" 2>&1 9>&- || AIDE_EXIT=$?
 
 if [[ $AIDE_EXIT -ne 0 ]]; then
     SEVERITY="INTEGRITY VIOLATION"

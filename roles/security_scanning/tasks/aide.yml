@@ -130,9 +130,16 @@
 
 # §doc scan.aide-baseline — The baseline, built once
 # Under the lock the check and the refresh take (aide-check.sh.j2): two
-# scans at once would each take twice as long.
+# scans at once would each take twice as long. Not flock(1)'s own form
+# (flock FILE command): it hands its descriptor to aide, and Debian's
+# configuration runs the LVM tools, which report it as leaked, an error to
+# AIDE. exec ... 9>&- starts aide without it.
 - name: Initialise AIDE baseline database (first run only — may take several minutes)
-  ansible.builtin.command: "flock /run/aide.lock {{ security_scanning_aide_init_command }}"
+  ansible.builtin.command:
+    argv:
+      - bash
+      - -c
+      - exec 9>/run/aide.lock && flock 9 && exec {{ security_scanning_aide_init_command }} 9>&-
   when: not security_scanning_aide_db.stat.exists
   changed_when: true
   # async allows the playbook to continue while the long-running init

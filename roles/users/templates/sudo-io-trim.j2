@@ -23,17 +23,22 @@ ROOT = "/var/log/sudo-io"
 LIMIT = {{ sudo_io_max_mb | int }} * 1024 * 1024
 
 
+def on_disk(path):
+    """The space a file or directory takes on disk, as du counts it: whole
+    blocks, so a session's small files and its directory count in full
+    (with thousands of sessions, more than their contents)."""
+    try:
+        return os.lstat(path).st_blocks * 512
+    except OSError:
+        return 0
+
+
 def sessions():
     """Each session directory (it holds sudo's 'log' and 'timing' files),
-    with its size and the time it was recorded."""
+    with the space it takes and the time it was recorded."""
     for dirpath, _dirs, files in os.walk(ROOT):
         if "log" in files and "timing" in files:
-            size = 0
-            for f in files:
-                try:
-                    size += os.lstat(os.path.join(dirpath, f)).st_size
-                except OSError:
-                    pass
+            size = on_disk(dirpath) + sum(on_disk(os.path.join(dirpath, f)) for f in files)
             try:
                 when = os.lstat(os.path.join(dirpath, "log")).st_mtime
             except OSError:

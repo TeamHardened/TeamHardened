@@ -7,6 +7,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 ## 2026-11-07
 
 - **AIDE no longer reads logs, queues and runtime directories** (`aide_skip_changing_data`): the audit logs, sudo's session recordings, rotated logs, saved alert reports, the mail queue and `/run/user`. On Debian, whose rules scan the whole disk, every check hashed gigabytes of them and listed each one as changed (13,000 sudo recordings on a lab host). It still reports a change to their directories' owner or permissions.
+- **sudo's recordings are capped by the space they take on disk,** as `du` counts it, not by their contents: thousands of small sessions take whole disk blocks, which made 877 MiB of recordings use 1.1 GiB.
 - **One AIDE scan at a time.** The daily check, the baseline refresh after updates and the first baseline now wait for each other (`/run/aide.lock`). Run together on a small host, the playbook's refresh hit its time limit ("gui : Refresh the AIDE baseline … Timeout exceeded").
 
 ## 2026-11-06
