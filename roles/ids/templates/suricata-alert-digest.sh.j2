@@ -80,7 +80,10 @@ BODY="$WORK/body"
     sed -E 's/^.*\} ([^ ]+) -> ([^ ]+)$/\1 -> \2/; s/:[0-9]+ -> / -> /; s/:[0-9]+$//' \
         "$SELECTED" | sort | uniq -c | sort -rn | head -n 10
     printf '\n=== First %d alert(s) ===\n' "$MAX_LINES"
-    head -n "$MAX_LINES" "$SELECTED"
+    # Suricata's own time (11/05/2026-00:39:40.251867, the host's zone) in
+    # the form every alert uses: 2026-11-05 00:39:40.
+    head -n "$MAX_LINES" "$SELECTED" |
+        sed -E 's#^([0-9]{2})/([0-9]{2})/([0-9]{4})-([0-9]{2}:[0-9]{2}:[0-9]{2})\.[0-9]+#\3-\1-\2 \4#'
     printf '\nFull detail (protocol metadata per alert):\n'
     printf '  sudo jq -c '\''select(.event_type=="alert")'\'' /var/log/suricata/eve.json | tail\n'
     printf 'Look up a rule: grep "sid:<id>;" /var/lib/suricata/rules/suricata.rules\n'

@@ -106,6 +106,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Daylight saving time transitions create a 1-hour window where log timestamps repeat (fall-back) or skip (spring-forward). If you are correlating logs from multiple servers during a security incident and they use different timezones, events appear out of order or missing. Keeping all servers in UTC eliminates these gaps and makes cross-host forensic timelines unambiguous.
 >
+> Whatever `server_timezone` is, everything on the server shows that one zone, in one format: alerts and their saved reports (`2026-11-05 00:39:40 UTC`, the zone named because an email is read elsewhere), the alert ID, the digests' event lines, `waf-log` and `project-logs` (the same, without the zone name: their `-s` reads that time), and the containers' own log lines (Podman's `tz = "local"`; the WAF's containers on Docker too).
+>
 > **Configurable:** [`base_timezone_enforcement_enabled`](defaults/main.yml#L68 "§doc base.settings") — turn it off only where cloud-init or an image already owns the timezone. **In the code:** [the task](tasks/main.yml#L62 "§doc base.timezone").
 
 </details>

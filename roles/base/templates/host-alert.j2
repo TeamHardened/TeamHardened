@@ -139,8 +139,10 @@ to=$(printf '%s' "$to" | tr -d ' ')
 case "$ALERT_MAX_LINES" in ''|*[!0-9]*) ALERT_MAX_LINES=200 ;; esac
 case "$report_path" in *[!A-Za-z0-9./_-]*) report_path="" ;; esac
 
-# A short id that is unique enough to tell concurrent alerts apart.
-id="$(date -u +%Y%m%dT%H%M%SZ)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
+# A short id that is unique enough to tell concurrent alerts apart. Its
+# time, like every time in an alert, is the server's (server_timezone, the
+# base role), the zone its logs and tools use.
+id="$(date +%Y%m%dT%H%M%S)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
 
 # The report, read once. Control characters other than tab are removed, and
 # each line is cut at 2000 characters so one runaway line cannot fill the
@@ -178,7 +180,7 @@ saved_path="$REPORT_DIR/$id.txt"
 if [ "$(id -u)" -eq 0 ] && [ "$total" -gt 0 ] && [ "${HOST_ALERT_DRY_RUN:-}" != 1 ]; then
     if ( umask 077 && mkdir -p "$REPORT_DIR" && {
             printf 'Alert:    %s\nSubject:  %s\nProgram:  %s (%s)\nHost:     %s\nRaised:   %s\n%s\n' \
-                "$id" "$subject" "$tag" "$severity" "$(hostname)" "$(date -Iseconds)" \
+                "$id" "$subject" "$tag" "$severity" "$(hostname)" "$(date '+%Y-%m-%d %H:%M:%S %Z')" \
                 "${report_path:+Source:   $report_path
 }"
             printf '%s\n' "$body"

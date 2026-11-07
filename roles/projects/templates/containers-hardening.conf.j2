@@ -14,6 +14,11 @@ log_driver = "journald"
 # Same open-files limit as the Docker daemon setting (daemon.json).
 default_ulimits = ["nofile=65536:65536"]
 
+# The host's time zone (server_timezone, the base role) in every container,
+# so the times containers write in their own log lines match the journal's,
+# project-logs', waf-log's and the alerts'. Images otherwise run in UTC.
+tz = "local"
+
 [network]
 # pasta: rootless networking that keeps the real client address on
 # published ports (Phase 0 checked it on every target distribution).

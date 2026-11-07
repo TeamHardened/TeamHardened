@@ -72,6 +72,7 @@ services:
 {% endif %}
     env_file: [bunkerweb.env]
     environment:
+      TZ: "{{ server_timezone | default('UTC') }}"  # the host's zone, as every log and alert uses
       <<: *bunkerweb-api
     <<: *hardening
 
@@ -91,6 +92,7 @@ services:
 {% endif %}
     env_file: [scheduler.env]
     environment:
+      TZ: "{{ server_timezone | default('UTC') }}"  # the host's zone, as every log and alert uses
       <<: *bunkerweb-api
       BUNKERWEB_INSTANCES: "127.0.0.1"
 
@@ -202,6 +204,7 @@ services:
 {% endif %}
     env_file: [ui.env]
     environment:
+      TZ: "{{ server_timezone | default('UTC') }}"  # the host's zone, as every log and alert uses
       # Inside the WAF's network namespace; published on {{ ui_addr }}:{{ bunkerweb_ui_port }} above.
       UI_LISTEN_ADDR: "0.0.0.0"
       UI_LISTEN_PORT: "7000"

@@ -61,6 +61,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import datetime
 import time
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
@@ -82,6 +83,17 @@ ADDRESS = re.compile(r"^[A-Za-z0-9._%+-]+(@[A-Za-z0-9.-]+)?$")
 # Set from the command line in main().
 ARGS = None
 
+
+
+def shown_time(iso):
+    """An alert's time as every alert shows one: 2026-11-05 00:39:40 MST, in
+    this server's zone (on the collector, its own: one zone for all the
+    hosts it mails for). The log's ISO time otherwise, unchanged."""
+    try:
+        when = datetime.datetime.fromisoformat(iso)
+    except ValueError:
+        return iso
+    return when.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
 
 def say(text):
     """Report to the journal (stderr of a systemd service or container)."""
@@ -285,7 +297,7 @@ class Collector:
             body += ("\n[Incomplete: the end of this alert did not reach the "
                      f"log within {WAIT}s.]\n")
         body += (f"\n-- \nAlert {alert_id} from {host} ({alert['program']}, "
-                 f"{alert['severity']}), {alert['date']}.\n"
+                 f"{alert['severity']}), {shown_time(alert['date'])}.\n"
                  "Recorded in syslog (facility local3) and the alert log.\n")
         alert["body"] = body
         self._send(key, alert)
