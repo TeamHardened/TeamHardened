@@ -103,7 +103,9 @@
         msg: |-
           {{ inventory_hostname }}: Ansible cannot log in ({{ _why }}).
           {% if 'keyboard-interactive' in _why %}
-          Your SSH key was accepted; the TOTP code was missing.
+          Your SSH key was accepted; the TOTP code was missing (or, through
+          ansible-connect.py, rejected: TOTP codes follow the clock, so check your
+          phone's time and the server's).
           {% endif %}
 
           Every login to a host this playbook provisioned needs your SSH key AND a

@@ -166,16 +166,23 @@ def main():
             # -N: no remote command, the connection only carries Ansible's.
             rc = subprocess.run(base + ['-o', 'ControlMaster=yes', '-o', f'ControlPersist={args.persist}',
                                         '-f', '-N', h['host']]).returncode
-            print(f'{name}: open' if rc == 0 else f'{name}: FAILED (ssh exit {rc})')
+            print(f'{name}: open' if rc == 0 else f'{name}: FAILED (ssh exit {rc})', flush=True)
             if rc != 0:
                 failed.append(name)
     if failed:
-        # The most likely cause after a working login: the password rules
-        # changed and the server wants a new password first, which needs a
-        # terminal (this connection has none: -N).
-        print("If the server said your password must be changed (\"Password change required but no\n"
-              "TTY available\"), log in with a terminal, ssh -t <user>@<host>, choose a new one,\n"
-              "and run this again.", file=sys.stderr)
+        # ssh has already printed its own reason above; these are what it
+        # usually means here, each with what to do.
+        print("""
+What ssh said above usually means:
+  - The verification code was rejected: TOTP codes follow the clock, so check that
+    your phone's time is right, and the server's (a server resumed from hibernation
+    or a snapshot keeps its old time until it syncs; at its console:
+    sudo systemctl restart systemd-timesyncd). Wait for the next code before retrying.
+  - "Password change required but no TTY available": log in with a terminal,
+    ssh -t <user>@<host>, choose a new one, and run this again.
+  - "Connection refused" or "timed out": the server or its SSH port cannot be
+    reached (still booting, the firewall, or fail2ban banned your address).
+  - "Permission denied (publickey)": the wrong SSH key or user (ansible_user).""", file=sys.stderr)
         sys.exit(f"ansible-connect: no connection to {', '.join(failed)}; ansible-playbook will fail there")
 
 
