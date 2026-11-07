@@ -220,7 +220,7 @@ Set [`mail_relay_provider`](../common/defaults/main/mail.yml#L5 "§doc mail.prov
 | Proton Mail | `protonmail` | the Bridge's own password (below) |
 | Any other SMTP relay | `custom` | your relay's; also set `mail_relay_smtp_host`, `mail_relay_smtp_port` and `mail_relay_smtp_tls` |
 
-Your own domain's mail may be one of these: a domain on Google Workspace or Microsoft 365 uses `gmail` or `outlook`, not `custom`. The first run looks up the sender domain's mail servers (its MX records) and [offers the matching provider](../../playbook.yml#L474 "§doc playbook.mail-provider") as the default; `dig +short MX <domain>` shows them.
+Your own domain's mail may be one of these: a domain on Google Workspace or Microsoft 365 uses `gmail` or `outlook`, not `custom`. The first run looks up the sender domain's mail servers (its MX records) and [offers the matching provider](../../playbook.yml#L491 "§doc playbook.mail-provider") as the default; `dig +short MX <domain>` shows them.
 
 Use an App Password, never your account password: it can only send mail and you can revoke it alone. Microsoft 365 work and school accounts may have SMTP sign-in blocked by their organisation.
 

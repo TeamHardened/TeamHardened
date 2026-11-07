@@ -56,6 +56,10 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RESOLVE = (
     'msg={{ {'
     '"host": ansible_host | default(inventory_hostname), '
+    # A host launch.yml creates has no address until launch.yml records it.
+    # (Read through hostvars: while templating, ansible_host is always
+    # defined, falling back to the host's name.)
+    '"unlaunched": launch_platform is defined and hostvars[inventory_hostname].ansible_host is not defined, '
     '"port": ansible_port | default(lookup("config", "port", plugin_type="connection", plugin_name="ssh")), '
     '"user": ansible_user | default(lookup("config", "remote_user", plugin_type="connection", plugin_name="ssh")), '
     '"key": ansible_ssh_private_key_file | default(ansible_private_key_file'
@@ -147,9 +151,15 @@ def main():
         sys.exit('ansible-connect: ansible not found; activate the virtual environment (. .venv/bin/activate)')
 
     failed = []
+    unlaunched = []
     password_args = (['--ask-vault-pass'] if args.ask_vault_pass else []) + \
         (['--vault-password-file', args.vault_password_file] if args.vault_password_file else [])
     for name, h in resolve(args.inventory, args.limit, password_args).items():
+        if h.get('unlaunched') and not args.close:
+            print(f'{name}: not launched yet (launch_platform is set, but no address is recorded'
+                  f' in host_vars/{name}/launched.yml): run launch.yml first, or leave it out with -l', flush=True)
+            unlaunched.append(name)
+            continue
         base = ssh_base(h)
         who = f"{h['user']}@{h['host']}:{h['port'] or 22}"
         if args.status:
@@ -169,6 +179,8 @@ def main():
             print(f'{name}: open' if rc == 0 else f'{name}: FAILED (ssh exit {rc})', flush=True)
             if rc != 0:
                 failed.append(name)
+    if unlaunched and not failed:
+        sys.exit(f"ansible-connect: {', '.join(unlaunched)} not launched; ansible-playbook will fail there")
     if failed:
         # ssh has already printed its own reason above; these are what it
         # usually means here, each with what to do.
@@ -183,7 +195,7 @@ What ssh said above usually means:
   - "Connection refused" or "timed out": the server or its SSH port cannot be
     reached (still booting, the firewall, or fail2ban banned your address).
   - "Permission denied (publickey)": the wrong SSH key or user (ansible_user).""", file=sys.stderr)
-        sys.exit(f"ansible-connect: no connection to {', '.join(failed)}; ansible-playbook will fail there")
+        sys.exit(f"ansible-connect: no connection to {', '.join(failed + unlaunched)}; ansible-playbook will fail there")
 
 
 if __name__ == '__main__':

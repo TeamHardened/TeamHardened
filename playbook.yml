@@ -92,6 +92,23 @@
   become: false
   tags: [always]
   tasks:
+    # A host with launch_platform gets its address from launch.yml
+    # (host_vars/<host>/launched.yml). Without it, ssh would look up the
+    # inventory name and fail with "Could not resolve hostname", which says
+    # nothing about the missing step. (hostvars, because ansible_host itself
+    # always has a value while templating: the host's name.)
+    - name: Stop a host launch.yml has not created yet
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }} has launch_platform ({{ launch_platform }}) but no
+          address: launch.yml has not created it yet (it records the address in
+          host_vars/{{ inventory_hostname }}/launched.yml). Run
+          ansible-playbook launch.yml -i {{ ansible_inventory_sources | first }} --ask-vault-pass
+          first, or leave the host out with -l.
+      when:
+        - launch_platform is defined
+        - hostvars[inventory_hostname].ansible_host is not defined
+
     - name: Log in to the host
       ansible.builtin.raw: "true"
       changed_when: false
