@@ -77,6 +77,9 @@
     - name: Configure Tailscale
       ansible.builtin.include_tasks: configure.yml
 
+    - name: Route the tailnet's names while a provider manages DNS
+      ansible.builtin.include_tasks: dns_route.yml
+
     # §doc tailscale.firewall — The tailnet trusted in the firewall
     # -----------------------------------------------------------------------------
     # Firewall: trust the tailscale0 interface

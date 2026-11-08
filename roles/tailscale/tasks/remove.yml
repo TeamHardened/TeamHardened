@@ -58,6 +58,14 @@
     enabled: false
   when: "'tailscale' in ansible_facts.packages"
 
+- name: Remove the tailnet name route (tailscale-dns-route)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/tailscale-dns-route.service
+    - /usr/local/sbin/tailscale-dns-route
+
 # Vendor packages may be held at a pinned version (base role,
 # vendor_package.yml); a held package cannot be removed until released.
 - name: Release a version hold on tailscale (Debian/Ubuntu)

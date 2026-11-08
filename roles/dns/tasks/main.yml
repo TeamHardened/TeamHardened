@@ -215,17 +215,20 @@
 
     # What a manager handed over before is still listed: forget it, link by
     # link (a manager told to keep its servers does not hand them again).
+    # Not tailscale0: its one server is Tailscale's own resolver, for tailnet
+    # names only (the tailscale role, tailscale-dns-route).
     - name: Forget the DNS servers the network handed out before
       ansible.builtin.command: resolvectl revert {{ item }}
-      loop: "{{ ansible_facts.interfaces | reject('equalto', 'lo') | list }}"
+      loop: "{{ ansible_facts.interfaces | reject('in', ['lo', 'tailscale0']) | list }}"
       changed_when: false
       failed_when: false
 
-    # The network's servers must not be asked: no link may list one.
+    # The network's servers must not be asked: no link may list one, but
+    # tailscale0, which answers tailnet names only.
     - name: Check that only the provider's servers are left
       ansible.builtin.shell: |
         set -o pipefail
-        resolvectl dns | grep -E '^Link [0-9]+ \([^)]*\): +[0-9a-fA-F:.]' || true
+        resolvectl dns | grep -E '^Link [0-9]+ \([^)]*\): +[0-9a-fA-F:.]' | grep -v '(tailscale0)' || true
       args:
         executable: /bin/bash
       register: _dns_link_servers

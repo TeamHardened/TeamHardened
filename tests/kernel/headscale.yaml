@@ -1,0 +1,46 @@
+---
+# =============================================================================
+# tests/kernel/headscale.yaml — a throwaway Headscale for tailscale-dns.yml
+#
+# A coordination server the test VMs enroll with, so the test needs no
+# Tailscale account. Plain HTTP on a private network (no certificate): fine
+# for a test, never for a real tailnet. Set the address the VMs reach it at
+# with HEADSCALE_SERVER_URL (tests/kernel/README.md has the command).
+# Settings follow Headscale's config-example.yaml of the version the README
+# names; everything left out keeps Headscale's default.
+# =============================================================================
+server_url: http://192.168.100.1:8080
+listen_addr: 0.0.0.0:8080
+metrics_listen_addr: 127.0.0.1:9090
+grpc_listen_addr: 127.0.0.1:50443
+noise:
+  private_key_path: /var/lib/headscale/noise_private.key
+prefixes:
+  v4: 100.64.0.0/10
+  v6: fd7a:115c:a1e0::/48
+derp:
+  server:
+    enabled: false
+  # Tailscale's public relays; peers on one network connect directly anyway.
+  urls:
+    - https://controlplane.tailscale.com/derpmap/default
+disable_check_updates: true
+database:
+  type: sqlite
+  sqlite:
+    path: /var/lib/headscale/db.sqlite
+log:
+  level: info
+# MagicDNS on, with a domain of its own: the test checks that names under it
+# are answered by Tailscale's resolver and every other name by the host's
+# DNS provider. The tailnet's own nameservers are a public resolver the test
+# must NOT end up using (the dns role's provider wins).
+dns:
+  magic_dns: true
+  base_domain: tailnet.test
+  override_local_dns: true
+  nameservers:
+    global:
+      - 1.1.1.1
+unix_socket: /var/run/headscale/headscale.sock
+unix_socket_permission: "0770"

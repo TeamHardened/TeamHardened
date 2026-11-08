@@ -24,7 +24,11 @@ tailscale_advertise_exit_node: false # tailscale set --advertise-exit-node
 # Accept subnet routes advertised by other tailnet peers.
 tailscale_accept_routes: false # tailscale set --accept-routes
 
-# Let the tailnet set this server's DNS (tailscale up --accept-dns).
+# Let the tailnet set this server's DNS (tailscale up --accept-dns), with
+# dns_provider: dhcp only. With a DNS provider (the dns role, Quad9 by
+# default) Tailscale never sets it: every lookup stays with the provider,
+# and only the tailnet's own names (MagicDNS) go to Tailscale's resolver
+# (tasks/dns_route.yml). With dns_provider: dhcp:
 # true (Tailscale's default): /etc/resolv.conf points at Tailscale's
 #   resolver (100.100.100.100), which answers tailnet names (MagicDNS) and
 #   forwards the rest to the resolvers set in the tailnet's admin console.

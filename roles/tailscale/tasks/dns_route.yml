@@ -1,0 +1,78 @@
+---
+# §doc tailscale.dns-route-tasks — The tailnet's names, routed while a provider manages DNS
+# With a dns_provider, Tailscale does not set the server's DNS
+# (_tailscale_accept_dns, vars/main.yml), so without this nothing would
+# answer tailnet names (MagicDNS). tailscale-dns-route (the template has the
+# why) routes them, and only them, to Tailscale's resolver. With
+# dns_provider: dhcp, tailscale_accept_dns decides as before and the route
+# is removed.
+
+- name: Install the tailnet name route (tailscale-dns-route)
+  ansible.builtin.template:
+    src: tailscale-dns-route.j2
+    dest: /usr/local/sbin/tailscale-dns-route
+    owner: root
+    group: root
+    mode: "0755"
+  register: _tailscale_dns_route_script
+  when: dns_provider != 'dhcp'
+
+# Runs whenever tailscaled starts (WantedBy), and stops with it (BindsTo):
+# tailscale0 and its DNS settings are new each time. PartOf systemd-resolved:
+# a restart of the resolver forgets per-interface settings set at run time.
+- name: Run it whenever tailscaled starts (tailscale-dns-route.service)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/tailscale-dns-route.service
+    content: |
+      # Managed by Ansible (tailscale role): see /usr/local/sbin/tailscale-dns-route
+      [Unit]
+      Description=Send tailnet names (MagicDNS) to Tailscale's resolver
+      After=tailscaled.service systemd-resolved.service
+      BindsTo=tailscaled.service
+      PartOf=systemd-resolved.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/local/sbin/tailscale-dns-route
+
+      [Install]
+      WantedBy=tailscaled.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: _tailscale_dns_route_unit
+  when: dns_provider != 'dhcp'
+
+- name: Start the route (again, when it changed)
+  ansible.builtin.systemd:
+    name: tailscale-dns-route.service
+    enabled: true
+    daemon_reload: "{{ _tailscale_dns_route_unit is changed }}"
+    state: "{{ 'restarted' if (_tailscale_dns_route_unit is changed or _tailscale_dns_route_script is changed) else 'started' }}"
+  when: dns_provider != 'dhcp'
+
+- name: Remove the route (dns_provider dhcp)
+  when: dns_provider == 'dhcp'
+  block:
+    - name: Stop the route
+      ansible.builtin.systemd:
+        name: tailscale-dns-route.service
+        state: stopped
+        enabled: false
+      failed_when: false # never installed
+
+    - name: Remove the route's script and unit
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/tailscale-dns-route.service
+        - /usr/local/sbin/tailscale-dns-route
+      register: _tailscale_dns_route_removed
+
+    - name: Forget the route on tailscale0
+      ansible.builtin.command: resolvectl revert tailscale0
+      when: _tailscale_dns_route_removed is changed
+      changed_when: true
+      failed_when: false # no tailscale0, or no systemd-resolved

@@ -44,7 +44,7 @@ NextDNS and Control D accounts are recognised by name, not address: the server c
 | Lookups quietly going to a server nobody chose | no fallback servers, the network's own servers given no lookups (`FallbackDNS=` empty, `Domains=~.`) |
 | An attacker blocking port 853 to force plain DNS | strict mode: no lookup rather than an unencrypted one ([`dns_over_tls`](../common/defaults/main/dns.yml#L3 "§doc dns.settings")) |
 | Malware using any DNS server to reach its controller or smuggle data out | with egress filtering, [DNS only to the provider](../firewall/tasks/egress.yml#L81 "§doc firewall.dns-egress") |
-| A change that leaves the server without DNS | [a lookup checked after the change](tasks/main.yml#L235 "§doc dns.check"), the previous resolver put back if it fails |
+| A change that leaves the server without DNS | [a lookup checked after the change](tasks/main.yml#L238 "§doc dns.check"), the previous resolver put back if it fails |
 
 ### Security measures in detail
 
@@ -62,7 +62,7 @@ NextDNS and Control D accounts are recognised by name, not address: the server c
 
 > A server without DNS cannot update, send alerts or reach anything by name, and a run that broke it could not repair it. So after the change the run looks up [`dns_check_name`](defaults/main.yml#L8 "§doc dns.check-setting") through the new resolver, and through `/etc/resolv.conf` as programs do. If no answer comes (a network that blocks port 853, a mistyped account ID), it puts back the previous `/etc/resolv.conf` and services, and stops with the likely causes. DNS then works as before the run.
 >
-> **In the code:** [the check](tasks/main.yml#L235 "§doc dns.check").
+> **In the code:** [the check](tasks/main.yml#L238 "§doc dns.check").
 
 </details>
 
@@ -129,7 +129,7 @@ The run fails with "No lookup worked", and DNS stays as it was. Ask for outgoing
 
 - **Settings you change:** [`dns_provider` and its accounts](../common/defaults/main/dns.yml#L3 "§doc dns.settings"); [the name looked up to check it](defaults/main.yml#L8 "§doc dns.check-setting").
 - **The providers' addresses and names:** `dns_providers` in [roles/common/vars/main.yml](../common/vars/main.yml).
-- **The tasks:** [the role](tasks/main.yml#L2 "§doc dns.role") · [settings checked](tasks/main.yml#L18 "§doc dns.checks") · [the lookup check](tasks/main.yml#L235 "§doc dns.check") · [systemd-resolved's settings](templates/resolved-dns.conf.j2#L2 "§doc dns.resolved-conf")
+- **The tasks:** [the role](tasks/main.yml#L2 "§doc dns.role") · [settings checked](tasks/main.yml#L18 "§doc dns.checks") · [the lookup check](tasks/main.yml#L238 "§doc dns.check") · [systemd-resolved's settings](templates/resolved-dns.conf.j2#L2 "§doc dns.resolved-conf")
 - **Elsewhere:** [DNS only to the provider](../firewall/tasks/egress.yml#L81 "§doc firewall.dns-egress") (firewall role).
 
 ## Trade-offs

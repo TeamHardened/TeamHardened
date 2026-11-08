@@ -15,7 +15,7 @@ Tailscale puts this server on a private, encrypted network with your laptop and 
 <details>
 <summary>A tailnet: who talks to whom</summary>
 
-Each server and laptop enrolls with the coordination server, the hosted Tailscale or your own Headscale, which hands out WireGuard keys, 100.x addresses and access rules but never sees traffic. This server trusts its tailscale0 interface; on its public interface only UDP 41641 and the services you opened are reachable, and its DNS comes from the tailnet when tailscale_accept_dns is on. Traffic between nodes is WireGuard-encrypted end to end and goes directly when it can, otherwise through a DERP relay on TCP 443, which forwards packets it cannot read. Without Tailscale SSH, logins still go to sshd with key and TOTP.
+Each server and laptop enrolls with the coordination server, the hosted Tailscale or your own Headscale, which hands out WireGuard keys, 100.x addresses and access rules but never sees traffic. This server trusts its tailscale0 interface; on its public interface only UDP 41641 and the services you opened are reachable, and only the tailnet's own names go to Tailscale's resolver, every other name to the DNS provider. Traffic between nodes is WireGuard-encrypted end to end and goes directly when it can, otherwise through a DERP relay on TCP 443, which forwards packets it cannot read. Without Tailscale SSH, logins still go to sshd with key and TOTP.
 
 </details>
 
@@ -37,10 +37,10 @@ Every packet arriving on `tailscale0` has been decrypted with the key of a membe
 
 | Threat | Mitigation in the code |
 |---|---|
-| Admin tools and SSH exposed to the internet | [the tailnet trusted in the firewall](tasks/main.yml#L80 "§doc tailscale.firewall"), the public side closed |
+| Admin tools and SSH exposed to the internet | [the tailnet trusted in the firewall](tasks/main.yml#L83 "§doc tailscale.firewall"), the public side closed |
 | A host left reachable after Tailscale is turned off | [logged out, its key deleted](tasks/remove.yml#L46 "§doc tailscale.logout") when [turned off](tasks/main.yml#L53 "§doc tailscale.disable") |
 | Configuration that says one thing while the host does another | [settings kept in step](tasks/configure.yml#L102 "§doc tailscale.converge") on every run |
-| A login path that skips key and TOTP | [Tailscale SSH](#tailscale-ssh) off by default, and a [warning on every run](tasks/main.yml#L161 "§doc tailscale.ssh-warning") while on |
+| A login path that skips key and TOTP | [Tailscale SSH](#tailscale-ssh) off by default, and a [warning on every run](tasks/main.yml#L164 "§doc tailscale.ssh-warning") while on |
 | Direct paths blocked by egress filtering | [the egress rules Tailscale needs](../firewall/tasks/egress.yml#L518 "§doc firewall.egress-tailscale") |
 | A tampered Tailscale package | [the signing key checked](tasks/install.yml#L101 "§doc tailscale.key") against [a pinned fingerprint](vars/Debian.yml#L30 "§doc tailscale.fingerprint") |
 
@@ -64,7 +64,7 @@ Every packet arriving on `tailscale0` has been decrypted with the key of a membe
 >
 > Inbound on `tailscale0` is traffic from tailnet members; outbound is what this host sends them (with egress filtering, it would otherwise be stopped before it is encrypted). UDP 41641 lets peers build a direct path instead of relaying; WireGuard ignores packets without a valid key. With egress filtering, the firewall role also opens what Tailscale needs outbound: UDP from port 41641 to any address (peers behind NAT answer on other ports), STUN on UDP 3478, TCP 443 for the coordination server and the relays, and the login server's port when it is another one.
 >
-> **In the code:** [the rules](tasks/main.yml#L80 "§doc tailscale.firewall"), [the egress rules](../firewall/tasks/egress.yml#L518 "§doc firewall.egress-tailscale").
+> **In the code:** [the rules](tasks/main.yml#L83 "§doc tailscale.firewall"), [the egress rules](../firewall/tasks/egress.yml#L518 "§doc firewall.egress-tailscale").
 
 </details>
 
@@ -82,11 +82,13 @@ Every packet arriving on `tailscale0` has been decrypted with the key of a membe
 <details id="dns">
 <summary><strong>DNS from the tailnet</strong></summary>
 
-> **With `tailscale_accept_dns` (true, Tailscale's default), the server's DNS goes through Tailscale's resolver.**
+> **With a DNS provider (the [dns](../dns/README.md) role's `dns_provider`, Quad9 by default), only the tailnet's own names go to Tailscale.**
 >
-> `/etc/resolv.conf` points at `100.100.100.100`, which answers tailnet names (MagicDNS) and forwards everything else to the resolvers set in the tailnet's admin console. Set those global nameservers there, or the server resolves nothing. Whoever controls the console then decides where this server's lookups go, and lookups fail while `tailscaled` is down. Set `false` to keep the server's own resolvers.
+> Tailscale's resolver, `100.100.100.100`, answers on the server itself and knows the tailnet's names (MagicDNS: `<machine>.<tailnet domain>`). Tailscale would normally take the server's whole DNS over to reach it, sending every lookup to the resolvers set in the tailnet's admin console. With a provider, the provider wins: Tailscale is enrolled with `--accept-dns=false`, and `tailscale-dns-route` tells systemd-resolved to send names under the tailnet's domain, and only those, to `100.100.100.100` on `tailscale0`. Every other name still goes to the provider over TLS. `tailscale0` is created anew whenever `tailscaled` starts, so the route is set again each time (and when systemd-resolved restarts). With MagicDNS off in the tailnet there is nothing to route.
 >
-> **Configurable:** `tailscale_accept_dns`. **In the code:** [the enrollment flag](tasks/configure.yml#L73 "§doc tailscale.enroll"), [kept in step](tasks/configure.yml#L102 "§doc tailscale.converge").
+> **With `dns_provider: dhcp`, `tailscale_accept_dns` decides.** True (Tailscale's default): `/etc/resolv.conf` points at `100.100.100.100`, which answers tailnet names and forwards everything else to the console's resolvers. Set those global nameservers there, or the server resolves nothing; whoever controls the console decides where this server's lookups go, and lookups fail while `tailscaled` is down. False: the server keeps the network's resolvers, and tailnet names do not resolve.
+>
+> **Configurable:** `tailscale_accept_dns`, `dns_provider`. **In the code:** [the route](templates/tailscale-dns-route.j2#L4 "§doc tailscale.dns-route"), [its tasks](tasks/dns_route.yml#L2 "§doc tailscale.dns-route-tasks"), [the enrollment flag](tasks/configure.yml#L73 "§doc tailscale.enroll"), [kept in step](tasks/configure.yml#L102 "§doc tailscale.converge").
 
 </details>
 
@@ -146,10 +148,10 @@ Tailscale works the same with Podman, Docker or Kubernetes. A service published 
 4. **Where DNS goes:**
 
    ```bash
-   grep nameserver /etc/resolv.conf
+   resolvectl status tailscale0
    ```
 
-   `100.100.100.100` with `tailscale_accept_dns`, your own resolvers without.
+   With a DNS provider: `DNS Servers: 100.100.100.100` and `DNS Domain: ~<tailnet domain>` (only those names), while `resolvectl query <machine>.<tailnet domain>` answers with `link: tailscale0`. With `dns_provider: dhcp` and `tailscale_accept_dns`, `grep nameserver /etc/resolv.conf` shows `100.100.100.100`.
 
 ## Running it
 
@@ -197,15 +199,15 @@ Tailscale's packages come from its own repository, kept current by the base role
 ## Where it lives in the code
 
 - **Settings you change:** [on or off, tags, login server](../common/defaults/main/access.yml#L7 "§doc tailscale.enable-setting"); [exit node, routes, DNS, Tailscale SSH](defaults/main.yml#L13 "§doc tailscale.settings"); `vault_tailscale_authkey` (`secrets.yml`).
-- **The role:** [what it sets up](tasks/main.yml#L2 "§doc tailscale.overview") · [the key check](tasks/install.yml#L101 "§doc tailscale.key") · [the pin](vars/Debian.yml#L30 "§doc tailscale.fingerprint") · [enrollment](tasks/configure.yml#L73 "§doc tailscale.enroll") · [settings kept in step](tasks/configure.yml#L102 "§doc tailscale.converge") · [the firewall rules](tasks/main.yml#L80 "§doc tailscale.firewall") · [the Tailscale SSH warning](tasks/main.yml#L161 "§doc tailscale.ssh-warning") · [turning it off](tasks/main.yml#L53 "§doc tailscale.disable") · [the logout](tasks/remove.yml#L46 "§doc tailscale.logout")
+- **The role:** [what it sets up](tasks/main.yml#L2 "§doc tailscale.overview") · [the key check](tasks/install.yml#L101 "§doc tailscale.key") · [the pin](vars/Debian.yml#L30 "§doc tailscale.fingerprint") · [enrollment](tasks/configure.yml#L73 "§doc tailscale.enroll") · [settings kept in step](tasks/configure.yml#L102 "§doc tailscale.converge") · [the firewall rules](tasks/main.yml#L83 "§doc tailscale.firewall") · [the Tailscale SSH warning](tasks/main.yml#L164 "§doc tailscale.ssh-warning") · [turning it off](tasks/main.yml#L53 "§doc tailscale.disable") · [the logout](tasks/remove.yml#L46 "§doc tailscale.logout")
 - **Firewall:** [the egress rules](../firewall/tasks/egress.yml#L518 "§doc firewall.egress-tailscale")
-- **Tests:** the [tailscale scenario](../../molecule/README.md#moleculetailscale--a-headscale-tailnet-firewall--tailscale-roles) enrolls two nodes with a Headscale server through egress filtering and checks direct paths, DNS, tunnel-only reachability and removal.
+- **Tests:** [tests/kernel/tailscale-dns.yml](../../tests/kernel/README.md#tailscale-beside-a-dns-provider) enrolls real VMs with Headscale and checks where names go with a DNS provider; the [tailscale scenario](../../molecule/README.md#moleculetailscale--a-headscale-tailnet-firewall--tailscale-roles) enrolls two nodes with a Headscale server through egress filtering and checks direct paths, DNS, tunnel-only reachability and removal.
 
 ## Trade-offs
 
 - **The coordination server decides who joins.** Protect its admin accounts; with Tailscale's hosted service that is a third party ([NON_FOSS.md](../../NON_FOSS.md)), with Headscale it is your server.
 - **Every member reaches every service on `tailscale0`** unless the tailnet's ACLs say otherwise; write ACLs before adding devices you trust less.
-- **DNS follows the tailnet** by default (`tailscale_accept_dns`).
+- **The DNS provider wins over the tailnet:** the DNS servers set in the tailnet's admin console are never used while `dns_provider` manages DNS; only the tailnet's names go to Tailscale. With `dns_provider: dhcp`, DNS follows the tailnet by default (`tailscale_accept_dns`).
 - **Tailscale SSH** trades the TOTP check for SSO convenience ([above](#tailscale-ssh)).
 - **Removing a machine from the admin console** is left to you; the role only logs it out.
 

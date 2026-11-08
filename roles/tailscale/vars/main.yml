@@ -1,0 +1,8 @@
+---
+# Whether Tailscale may set this server's DNS (tailscale up --accept-dns).
+# Only with dns_provider: dhcp. With a provider the dns role sends every
+# lookup to it over TLS, and Tailscale taking /etc/resolv.conf over would
+# send them to the resolvers the tailnet's admin console names instead:
+# the provider wins, and tailscale-dns-route (tasks/dns_route.yml) sends
+# just the tailnet's own names to Tailscale's resolver.
+_tailscale_accept_dns: "{{ (tailscale_accept_dns | bool) and dns_provider == 'dhcp' }}"

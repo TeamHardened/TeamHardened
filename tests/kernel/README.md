@@ -5,6 +5,8 @@
 | Test | What it proves |
 |---|---|
 | [audit-rules.yml](audit-rules.yml) | The kernel of every supported distribution accepts every rule the [auditd role](../../roles/auditd/README.md) writes, for every `container_platform` |
+| [dns.yml](dns.yml) | The [dns role](../../roles/dns/README.md) sends every lookup to the provider over TLS, sets the network's own DNS servers aside, and puts the old resolver back when the provider cannot answer |
+| [tailscale-dns.yml](tailscale-dns.yml) | With a DNS provider, [Tailscale](../../roles/tailscale/README.md) answers only the tailnet's names, and that route survives restarts and the dns role |
 
 ## Why audit rules need a kernel
 
@@ -27,6 +29,22 @@ ansible-playbook tests/kernel/audit-rules.yml -i <inventory> --private-key <key>
 ```
 
 Press Enter at `BECOME password` (the account needs none). Each VM reports `OK: all N rules loaded`, or the refused lines.
+
+### Tailscale beside a DNS provider
+
+tailscale-dns.yml enrolls each VM in a Headscale of its own, so it needs no Tailscale account: run one where the VMs reach it, with [headscale.yaml](headscale.yaml), then create a user and a key. Plain HTTP on a private network: never for a real tailnet.
+
+```bash
+docker run -d --name test-headscale -p 8080:8080 \
+  -e HEADSCALE_SERVER_URL=http://<this machine's address>:8080 \
+  -v "$PWD/tests/kernel/headscale.yaml:/etc/headscale/config.yaml:ro" \
+  headscale/headscale:v0.29.5 serve
+docker exec test-headscale headscale users create test
+docker exec test-headscale headscale preauthkeys create --user 1 --reusable --expiration 24h
+
+ansible-playbook tests/kernel/tailscale-dns.yml -i <inventory> --private-key <key> \
+  -e headscale_url=http://<this machine's address>:8080 -e headscale_authkey=<the key>
+```
 
 ### On Proxmox VE
 

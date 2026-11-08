@@ -1,0 +1,180 @@
+---
+# =============================================================================
+# tests/kernel/tailscale-dns.yml — Tailscale beside the dns role, on real VMs
+#
+# WHY A TEST OUTSIDE MOLECULE:
+#   tailscaled needs a TUN device and a coordination server to connect to,
+#   and the question is what systemd-resolved does with both: Molecule's
+#   containers have neither a TUN device nor their own resolver. This enrolls
+#   a throwaway VM in a throwaway Headscale (tests/kernel/headscale.yaml;
+#   tests/kernel/README.md starts it) and checks what resolves where:
+#     1. with dns_provider: quad9, Tailscale does not take the server's DNS
+#        (CorpDNS false); every name outside the tailnet goes to Quad9 over
+#        TLS, and the VM's own tailnet name (MagicDNS) resolves, through
+#        tailscale0 only;
+#     2. the route comes back after tailscaled restarts (tailscale0 is new)
+#        and after systemd-resolved restarts;
+#     3. another run of the dns role keeps it, and its own checks pass;
+#     4. with dns_provider: dhcp the route is gone, and tailscale_accept_dns
+#        decides again (CorpDNS true).
+#   ansible-playbook tests/kernel/tailscale-dns.yml -i <inventory of test VMs> \
+#     -e headscale_url=http://192.168.100.1:8080 -e headscale_authkey=<key>
+# =============================================================================
+
+- name: Tailscale beside the dns role
+  hosts: all
+  become: true
+  gather_facts: true
+  vars:
+    server_hostname: "{{ inventory_hostname }}"
+    tailscale_enabled: true
+    tailscale_login_server: "{{ headscale_url }}"
+    tailscale_hostname: "{{ inventory_hostname }}"
+    vault_tailscale_authkey: "{{ headscale_authkey }}"
+    # Headscale's base_domain (tests/kernel/headscale.yaml)
+    _tailnet_domain: tailnet.test
+    _ts_name: "{{ inventory_hostname }}.tailnet.test"
+  tasks:
+    - name: Wait for the VM's first boot to finish (cloud-init)
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+      failed_when: false
+
+    # The tailscale role opens tailscale0 in UFW; on a real host the
+    # firewall role installed it. Left disabled here.
+    - name: Install UFW (the tailscale role adds its rules)
+      ansible.builtin.package:
+        name: ufw
+        state: present
+      register: _install
+      until: _install is succeeded
+      retries: 30
+      delay: 10
+
+    # 1. A DNS provider, then Tailscale, in playbook order.
+    - name: Run the dns role with Quad9
+      ansible.builtin.include_role:
+        name: dns
+      vars:
+        dns_provider: quad9
+
+    - name: Run the tailscale role (enrolls with Headscale)
+      ansible.builtin.include_role:
+        name: tailscale
+      vars:
+        dns_provider: quad9
+
+    - name: Read where names go
+      ansible.builtin.shell:
+        cmd: |
+          set -u -o pipefail
+          tailscale debug prefs | python3 -c 'import json,sys; print("corpdns=%s" % json.load(sys.stdin).get("CorpDNS"))'
+          echo "link=$(readlink /etc/resolv.conf)"
+          resolvectl dns | sed -n 's/^Global: */global=/p'
+          resolvectl dns tailscale0 | sed 's/^/ts-dns=/'
+          resolvectl domain tailscale0 | sed 's/^/ts-domain=/'
+          resolvectl flush-caches
+          # The VM's own tailnet name, and which link answered it.
+          resolvectl query --cache=no {{ _ts_name }} 2>&1 | sed 's/^/ts-query=/'
+          getent ahosts {{ _ts_name }} > /dev/null && echo ts-getent=ok || echo ts-getent=failed
+          # A name outside the tailnet, and which link answered it.
+          resolvectl query --cache=no www.wikipedia.org 2>&1 | sed 's/^/ext-query=/'
+          getent ahosts www.wikipedia.org > /dev/null && echo ext-getent=ok || echo ext-getent=failed
+        executable: /bin/bash
+      register: _routed
+      changed_when: false
+
+    - name: Assert tailnet names go to Tailscale, every other name to Quad9
+      ansible.builtin.assert:
+        that:
+          - "'corpdns=False' in _routed.stdout_lines"
+          - "'link=../run/systemd/resolve/stub-resolv.conf' in _routed.stdout_lines"
+          - _routed.stdout is search('global=9\\.9\\.9\\.9#dns\\.quad9\\.net')
+          - _routed.stdout is search('ts-dns=.*100\\.100\\.100\\.100')
+          - _routed.stdout is search('ts-domain=.*~' ~ (_tailnet_domain | regex_escape))
+          - _routed.stdout is search('ts-query=.*100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.')
+          - "_routed.stdout is search('ts-query=.*link: tailscale0')"
+          - "'ts-getent=ok' in _routed.stdout_lines"
+          - "'ext-getent=ok' in _routed.stdout_lines"
+          - "_routed.stdout is not search('ext-query=.*link: tailscale0')"
+        fail_msg: "{{ _routed.stdout_lines }}"
+
+    # 2. tailscale0 is created anew when tailscaled starts, and a restart of
+    #    systemd-resolved forgets per-link settings: the route must return.
+    - name: Restart tailscaled, then systemd-resolved, checking the route each time
+      ansible.builtin.shell:
+        cmd: |
+          set -u -o pipefail
+          check() {
+            for i in $(seq 1 60); do
+              if resolvectl query --cache=no {{ _ts_name }} 2>/dev/null | grep -q 'link: tailscale0'; then
+                echo "$1=routed"; return
+              fi
+              sleep 2
+            done
+            echo "$1=lost"; resolvectl status tailscale0 2>&1 | sed "s/^/$1-status=/"
+          }
+          systemctl restart tailscaled; check after-tailscaled
+          systemctl restart systemd-resolved; check after-resolved
+        executable: /bin/bash
+      register: _restarts
+      changed_when: false
+
+    - name: Assert the route survives both restarts
+      ansible.builtin.assert:
+        that:
+          - "'after-tailscaled=routed' in _restarts.stdout_lines"
+          - "'after-resolved=routed' in _restarts.stdout_lines"
+        fail_msg: "{{ _restarts.stdout_lines }}"
+
+    # 3. The dns role forgets every link's servers and checks that only the
+    #    provider's are left; tailscale0's must survive both.
+    - name: Run the dns role again
+      ansible.builtin.include_role:
+        name: dns
+      vars:
+        dns_provider: quad9
+
+    - name: Read the route after the dns role
+      ansible.builtin.shell:
+        cmd: resolvectl query --cache=no {{ _ts_name }} 2>&1
+      register: _after_dns
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the dns role left the route alone
+      ansible.builtin.assert:
+        that: "_after_dns.stdout is search('link: tailscale0')"
+        fail_msg: "{{ _after_dns.stdout_lines }}"
+
+    # 4. Back to the network's DNS: tailscale_accept_dns decides again.
+    - name: Run the dns and tailscale roles with dns_provider dhcp
+      ansible.builtin.include_role:
+        name: "{{ item }}"
+      loop: [dns, tailscale]
+      vars:
+        dns_provider: dhcp
+
+    - name: Read Tailscale's DNS setting and the route
+      ansible.builtin.shell:
+        cmd: |
+          set -u -o pipefail
+          tailscale debug prefs | python3 -c 'import json,sys; print("corpdns=%s" % json.load(sys.stdin).get("CorpDNS"))'
+          systemctl is-enabled tailscale-dns-route.service 2>/dev/null | sed 's/^/unit=/' || echo unit=gone
+          test -e /usr/local/sbin/tailscale-dns-route && echo script=kept || echo script=gone
+        executable: /bin/bash
+      register: _dhcp
+      changed_when: false
+
+    - name: Assert the route is gone and Tailscale may set DNS again
+      ansible.builtin.assert:
+        that:
+          - "'corpdns=True' in _dhcp.stdout_lines"
+          - "'script=gone' in _dhcp.stdout_lines"
+          - _dhcp.stdout is not search('unit=enabled')
+        fail_msg: "{{ _dhcp.stdout_lines }}"
+
+    - name: Log the VM out of the test tailnet
+      ansible.builtin.command: tailscale logout
+      changed_when: true
+      failed_when: false

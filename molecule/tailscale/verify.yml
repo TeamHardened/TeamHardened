@@ -77,6 +77,12 @@
         executable: /bin/bash
       register: reach
       changed_when: false
+      # Right after enrollment the first packet to a peer waits for the
+      # WireGuard handshake, which can take longer than the 4 s above; a port
+      # the firewall blocks stays blocked however often it is tried.
+      until: "'tailnet: open' in reach.stdout_lines"
+      retries: 5
+      delay: 4
 
     - name: Stop the listener
       ansible.builtin.shell: kill "$(cat /run/molecule-9999.pid)"; rm -f /run/molecule-9999.pid

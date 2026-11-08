@@ -81,7 +81,7 @@
     {% if tailscale_advertise_exit_node | bool %}--advertise-exit-node{% endif %}
     {% if tailscale_accept_routes | bool %}--accept-routes{% endif %}
     {% if tailscale_ssh | bool %}--ssh{% endif %}
-    --accept-dns={{ tailscale_accept_dns | bool | lower }}
+    --accept-dns={{ _tailscale_accept_dns | bool | lower }}
     --timeout=60s
   when: not (_tailscale_authenticated | bool)
   no_log: true
@@ -116,7 +116,8 @@
 #   tailscale_ssh                  → --ssh=true|false
 #   tailscale_accept_routes        → --accept-routes=true|false
 #   tailscale_advertise_exit_node  → --advertise-exit-node=true|false
-#   tailscale_accept_dns           → --accept-dns=true|false
+#   tailscale_accept_dns           → --accept-dns=true|false (false while
+#                                    a dns_provider manages DNS: vars/main.yml)
 #   tailscale_hostname             → --hostname=<name>
 #
 # NOT handled here (they cannot be changed by `tailscale set`):
@@ -149,7 +150,7 @@
         or (_prefs.RouteAll | default(false) | bool) != (tailscale_accept_routes | bool)
         or (('0.0.0.0/0' in (_prefs.AdvertiseRoutes | default([], true)))
             != (tailscale_advertise_exit_node | bool))
-        or (_prefs.CorpDNS | default(true) | bool) != (tailscale_accept_dns | bool)
+        or (_prefs.CorpDNS | default(true) | bool) != (_tailscale_accept_dns | bool)
         or (_prefs.Hostname | default('')) != tailscale_hostname
       }}
   vars:
@@ -169,7 +170,7 @@
     --ssh={{ tailscale_ssh | bool | lower }}
     --accept-routes={{ tailscale_accept_routes | bool | lower }}
     --advertise-exit-node={{ tailscale_advertise_exit_node | bool | lower }}
-    --accept-dns={{ tailscale_accept_dns | bool | lower }}
+    --accept-dns={{ _tailscale_accept_dns | bool | lower }}
     --hostname={{ tailscale_hostname }}
   when:
     - _tailscale_authenticated | bool

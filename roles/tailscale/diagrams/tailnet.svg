@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" width="960" role="img" aria-labelledby="title desc">
   <title id="title">A tailnet: who talks to whom</title>
-  <desc id="desc">Each server and laptop enrolls with the coordination server, the hosted Tailscale or your own Headscale, which hands out WireGuard keys, 100.x addresses and access rules but never sees traffic. This server trusts its tailscale0 interface; on its public interface only UDP 41641 and the services you opened are reachable, and its DNS comes from the tailnet when tailscale_accept_dns is on. Traffic between nodes is WireGuard-encrypted end to end and goes directly when it can, otherwise through a DERP relay on TCP 443, which forwards packets it cannot read. Without Tailscale SSH, logins still go to sshd with key and TOTP.</desc>
+  <desc id="desc">Each server and laptop enrolls with the coordination server, the hosted Tailscale or your own Headscale, which hands out WireGuard keys, 100.x addresses and access rules but never sees traffic. This server trusts its tailscale0 interface; on its public interface only UDP 41641 and the services you opened are reachable, and only the tailnet's own names go to Tailscale's resolver, every other name to the DNS provider. Traffic between nodes is WireGuard-encrypted end to end and goes directly when it can, otherwise through a DERP relay on TCP 443, which forwards packets it cannot read. Without Tailscale SSH, logins still go to sshd with key and TOTP.</desc>
   <style>
     /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
     .panel { fill: #f8fafc; stroke: #d0d7de; }
@@ -73,7 +73,7 @@
   <text class="muted small" x="30" y="189">tailscale0, 100.64.0.1: trusted</text>
   <text class="muted small" x="30" y="204">public interface: only UDP 41641</text>
   <text class="muted small" x="30" y="219">and the services you opened</text>
-  <text class="muted small" x="30" y="242">DNS from the tailnet (accept_dns)</text>
+  <text class="muted small" x="30" y="242">tailnet names via Tailscale DNS</text>
   <rect class="neutral" x="690" y="150" width="250" height="110" rx="8"/>
   <text class="ink title" x="700" y="171">Your laptop, other servers</text>
   <text class="muted small" x="700" y="189">enrolled in the same tailnet</text>

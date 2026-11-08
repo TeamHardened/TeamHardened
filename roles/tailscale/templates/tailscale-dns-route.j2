@@ -1,0 +1,78 @@
+#!/usr/bin/python3 -I
+# /usr/local/sbin/tailscale-dns-route
+# Managed by Ansible (tailscale role) — do not edit manually.
+{# §doc tailscale.dns-route — Tailnet names through Tailscale, the rest through your provider #}
+#
+# With a dns_provider (the dns role), the server's DNS goes to that provider
+# over TLS, and Tailscale may not take it over (--accept-dns=false). Names in
+# the tailnet (MagicDNS: <machine>.<tailnet domain>) are known only to
+# Tailscale's own resolver, 100.100.100.100, which tailscaled answers on the
+# server itself. This tells systemd-resolved to send those names, and only
+# those, to it on the tailscale0 interface:
+#   resolvectl dns        tailscale0 100.100.100.100
+#   resolvectl domain     tailscale0 ~<tailnet domain>   (a route, not a search domain)
+#   resolvectl default-route tailscale0 no              (never other names)
+#   resolvectl dnsovertls tailscale0 no                 (it answers on this host; no TLS)
+# Every other name still goes to the provider. tailscale0 is created anew
+# each time tailscaled starts, which forgets these settings, so
+# tailscale-dns-route.service runs this every time tailscaled starts (and
+# when systemd-resolved restarts).
+#
+# The tailnet domain comes from tailscaled once it is connected: it waits up
+# to two minutes. With MagicDNS off in the tailnet there are no names to
+# route, so it removes the route instead.
+
+import json
+import os
+import subprocess
+import sys
+import time
+
+LINK = "tailscale0"
+RESOLVER = "100.100.100.100"
+WAIT_SECONDS = 120
+
+
+def status():
+    try:
+        out = subprocess.run(["tailscale", "status", "--json"], capture_output=True,
+                             text=True, timeout=15)
+        return json.loads(out.stdout) if out.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
+def resolvectl(*args):
+    subprocess.run(["resolvectl", *args], check=True)
+
+
+def main():
+    deadline = time.monotonic() + WAIT_SECONDS
+    while True:
+        st = status()
+        if st and st.get("BackendState") == "Running" and os.path.exists("/sys/class/net/" + LINK):
+            break
+        if time.monotonic() > deadline:
+            print("tailscale-dns-route: tailscaled is not connected after %ds; tailnet names"
+                  " are not routed (run: systemctl restart tailscale-dns-route)" % WAIT_SECONDS)
+            return 1
+        time.sleep(2)
+
+    suffix = (st.get("MagicDNSSuffix") or "").strip(".")
+    enabled = (st.get("CurrentTailnet") or {}).get("MagicDNSEnabled", False)
+    if not (enabled and suffix):
+        resolvectl("revert", LINK)
+        print("tailscale-dns-route: MagicDNS is off in the tailnet; no names to route")
+        return 0
+
+    resolvectl("dns", LINK, RESOLVER)
+    resolvectl("domain", LINK, "~" + suffix)
+    resolvectl("default-route", LINK, "no")
+    resolvectl("dnsovertls", LINK, "no")
+    print("tailscale-dns-route: names under %s go to %s on %s; all others to the DNS provider"
+          % (suffix, RESOLVER, LINK))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
