@@ -41,7 +41,15 @@
       failed_when: false
 
     # The tailscale role opens tailscale0 in UFW; on a real host the
-    # firewall role installed it. Left disabled here.
+    # firewall role installed it (from EPEL on RHEL). Left disabled here.
+    # On RHEL the base role also installs dnf's versionlock plugin, which
+    # pins the tailscale package.
+    - name: Enable EPEL and install the versionlock plugin (RHEL/Rocky/AlmaLinux)
+      ansible.builtin.dnf:
+        name: [epel-release, python3-dnf-plugin-versionlock]
+        state: present
+      when: ansible_facts.os_family == 'RedHat'
+
     - name: Install UFW (the tailscale role adds its rules)
       ansible.builtin.package:
         name: ufw
@@ -50,6 +58,16 @@
       until: _install is succeeded
       retries: 30
       delay: 10
+
+    # EPEL's ufw ships ENABLED=yes: every rule change would then reload
+    # rules that were never loaded (firewalld runs instead) and fail with
+    # "problem running". Disabled, UFW only records the rules.
+    - name: Leave UFW disabled (RHEL/Rocky/AlmaLinux)
+      ansible.builtin.lineinfile:
+        path: /etc/ufw/ufw.conf
+        regexp: '^ENABLED='
+        line: ENABLED=no
+      when: ansible_facts.os_family == 'RedHat'
 
     # 1. A DNS provider, then Tailscale, in playbook order.
     - name: Run the dns role with Quad9
