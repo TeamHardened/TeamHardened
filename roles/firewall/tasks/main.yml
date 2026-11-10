@@ -665,6 +665,13 @@
     - ansible_facts.services['firewalld.service'].status | default('') != 'not-found'
 
 # -----------------------------------------------------------------------------
+# Step 9c: Containers' DNS only to the host's resolver (root Docker and
+# Kubernetes nodes with a dns_provider; taken out elsewhere)
+# -----------------------------------------------------------------------------
+- name: Limit root containers' DNS to the host's resolver
+  ansible.builtin.include_tasks: container_dns.yml
+
+# -----------------------------------------------------------------------------
 # Step 10: Enable UFW logging
 #
 # UFW logging writes DROP and REJECT events to the kernel log. The logging

@@ -1,0 +1,335 @@
+---
+# =============================================================================
+# tests/kernel/container-dns.yml — containers' DNS through the host's
+# resolver, on real VMs
+#
+# WHY A TEST OUTSIDE MOLECULE:
+#   The path under test is a container's lookup reaching systemd-resolved on
+#   its host, over a dummy interface, through UFW and an nftables table of
+#   its own; Molecule's containers have no systemd-resolved of their own
+#   (the dns role changes nothing in one) and no kernel tables to spare.
+#   This runs the dns, firewall and docker roles on a throwaway VM
+#   (container_platform: docker_root, dns_provider: quad9), adds a rootless
+#   Podman account and a rootless Docker account with the projects role's
+#   engine settings and per-account rules, and checks what happens, not what
+#   is written:
+#     1. on each engine, a container on the default network and one on a
+#        network of its own resolve names, and each lookup reaches
+#        systemd-resolved (its transaction count goes up);
+#     2. the same containers asking 9.9.9.9 directly get no answer, and the
+#        refusal is logged;
+#     3. after a reboot, root Docker containers still resolve (the address
+#        and the guard come up before Docker);
+#     4. with dns_provider: dhcp the address, the listener and the guard are
+#        gone and Docker no longer names the host's resolver.
+#   ansible-playbook tests/kernel/container-dns.yml -i <inventory of test VMs>
+# =============================================================================
+
+- name: Containers' DNS through the host's resolver
+  hosts: all
+  become: true
+  gather_facts: true
+  vars:
+    server_hostname: "{{ inventory_hostname }}.test"
+    ssh_port: "{{ ansible_port | default(22) }}"
+    container_platform: docker_root
+    dns_provider: quad9
+    _image: docker.io/library/busybox:1.37
+    _account: ct-dnstest
+    _docker_account: ct-dnsdock
+    # Asks the host's resolver, then 9.9.9.9 directly; prints one line each.
+    # Up to three tries at the host's resolver: on an emulated VM (no KVM) a
+    # rootless daemon's network can take longer than nslookup waits to start.
+    # (Inside sh -c '...': no single quotes.)
+    _probe: >-
+      ok=0; for t in 1 2 3; do
+      if nslookup -type=a example.com >/tmp/o 2>&1; then ok=1; break; fi; sleep 3; done;
+      if [ $ok = 1 ];
+      then echo "via-host=ok $(grep -m1 -o "Server:.*" /tmp/o | tr -s " \t" " ")";
+      else echo via-host=failed; cat /tmp/o; fi;
+      if timeout 8 nslookup -type=a example.com 9.9.9.9 >/dev/null 2>&1; then echo direct=answered; else echo direct=refused; fi
+    _count: resolvectl statistics | awk '/Total Transactions/ {print $3}'
+  tasks:
+    - name: Wait for the VM's first boot to finish (cloud-init)
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+      failed_when: false
+
+    # On RHEL the base role, which this test leaves out, installs dnf's
+    # versionlock plugin; the docker role pins Docker's packages with it.
+    - name: Install dnf's versionlock plugin (RHEL)
+      ansible.builtin.dnf:
+        name: python3-dnf-plugin-versionlock
+        state: present
+      when: ansible_facts.os_family == 'RedHat'
+
+    - name: Run the dns, firewall and docker roles (dns_provider quad9)
+      ansible.builtin.include_role:
+        name: "{{ item }}"
+      loop: [dns, firewall, docker]
+
+    - name: Apply the docker role's pending restarts
+      ansible.builtin.meta: flush_handlers
+
+    # ---- root Docker -------------------------------------------------------
+    - name: Ask from root Docker containers (default bridge, own network)
+      ansible.builtin.shell:
+        cmd: |
+          set -u -o pipefail
+          docker pull -q {{ _image }} >/dev/null
+          docker network inspect dnstest >/dev/null 2>&1 || docker network create dnstest >/dev/null
+          for net in bridge dnstest; do
+            before=$({{ _count }})
+            docker run --rm --network $net {{ _image }} sh -c '{{ _probe }}' | sed "s/^/$net-/"
+            echo "$net-counted=$(( $({{ _count }}) - before ))"
+          done
+        executable: /bin/bash
+      register: _docker
+      changed_when: false
+
+    - name: Assert root Docker containers ask the host's resolver, and only it
+      ansible.builtin.assert:
+        that:
+          - "_docker.stdout is search('bridge-via-host=ok Server: 169\\.254\\.53\\.53')"
+          - "_docker.stdout is search('dnstest-via-host=ok Server: 127\\.0\\.0\\.11')"
+          - "'bridge-direct=refused' in _docker.stdout_lines"
+          - "'dnstest-direct=refused' in _docker.stdout_lines"
+          - _docker.stdout is search('bridge-counted=[1-9]')
+          - _docker.stdout is search('dnstest-counted=[1-9]')
+        fail_msg: "{{ _docker.stdout_lines }}"
+
+    # ---- rootless engines: accounts as the projects role makes them -------
+    # One account on Podman, one on its own rootless Docker daemon.
+    - name: Install Podman, pasta and the user namespace tools
+      ansible.builtin.package:
+        name: "{{ ['podman', 'passt'] + (['uidmap', 'dbus-user-session'] if ansible_facts.os_family == 'Debian' else []) }}"
+        state: present
+
+    - name: Install Docker's rootless extras (RootlessKit, dockerd-rootless.sh)
+      ansible.builtin.include_role:
+        name: docker
+        tasks_from: install.yml
+      vars:
+        docker_install_rootless: true
+
+    - name: Create the rootless test accounts
+      ansible.builtin.user:
+        name: "{{ item }}"
+        system: false
+        shell: /usr/sbin/nologin
+        create_home: true
+      loop: ["{{ _account }}", "{{ _docker_account }}"]
+
+    # useradd gives a new account subordinate IDs on these distributions;
+    # checked rather than assumed.
+    - name: Check the accounts have subordinate IDs
+      ansible.builtin.command: grep -q "^{{ item }}:" /etc/subuid
+      changed_when: false
+      loop: ["{{ _account }}", "{{ _docker_account }}"]
+
+    - name: Let the accounts' user sessions run without a login
+      ansible.builtin.command: loginctl enable-linger {{ item }}
+      changed_when: false
+      loop: ["{{ _account }}", "{{ _docker_account }}"]
+
+    - name: Create Podman's settings directory
+      ansible.builtin.file:
+        path: /etc/containers/containers.conf.d
+        state: directory
+        mode: "0755"
+
+    - name: Write the projects role's Podman settings
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../../roles/projects/templates/containers-hardening.conf.j2"
+        dest: /etc/containers/containers.conf.d/50-projects.conf
+        mode: "0644"
+
+    - name: Create the Docker account's configuration directory
+      ansible.builtin.file:
+        path: "/home/{{ _docker_account }}/.config/docker"
+        state: directory
+        owner: "{{ _docker_account }}"
+        mode: "0755"
+
+    - name: Write the projects role's rootless daemon.json
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../../roles/projects/templates/dockerd-daemon.json.j2"
+        dest: "/home/{{ _docker_account }}/.config/docker/daemon.json"
+        mode: "0644"
+      vars:
+        projects_docker_bridge: "10.213.0.1/24"
+        projects_docker_address_pool: "10.214.0.0/16"
+        projects_docker_registry_mirrors: []
+
+    - name: Read the accounts' UIDs
+      ansible.builtin.getent:
+        database: passwd
+
+    # As the projects role writes them: no egress but HTTPS (to pull the
+    # image), and DNS by the accounts' own rules.
+    - name: Write the per-account firewall rules
+      ansible.builtin.include_role:
+        name: firewall
+        tasks_from: owner_rules
+      vars:
+        firewall_owner_rules_prefix: ufw-projects
+        firewall_owner_rules_owner: kernel test
+        firewall_owner_rules_title: kernel test accounts
+        firewall_owner_rules_redirects: []
+        firewall_owner_rules_guards: []
+        firewall_owner_rules_stage_dir: /etc/kernel-test-ufw
+        firewall_owner_rules_accounts:
+          - name: "{{ _account }}"
+            uid: "{{ ansible_facts.getent_passwd[_account][1] }}"
+            kind: project
+            egress_any: false
+            egress: [{port: "443", proto: tcp, dest: any, comment: image pull}]
+            loopback_only: []
+            dns: true
+          - name: "{{ _docker_account }}"
+            uid: "{{ ansible_facts.getent_passwd[_docker_account][1] }}"
+            kind: project
+            egress_any: false
+            egress: [{port: "443", proto: tcp, dest: any, comment: image pull}]
+            loopback_only: []
+            dns: true
+
+    - name: Ask from rootless Podman containers (pasta, own network)
+      ansible.builtin.shell:
+        cmd: |
+          set -u -o pipefail
+          uid=$(id -u {{ _account }})
+          for i in $(seq 1 30); do [ -d /run/user/$uid ] && break; sleep 1; done
+          as() { (cd /tmp && runuser -u {{ _account }} -- env XDG_RUNTIME_DIR=/run/user/$uid "$@"); }
+          as podman pull -q {{ _image }} >/dev/null
+          as podman network exists dnstest || as podman network create dnstest >/dev/null
+          for net in pasta dnstest; do
+            before=$({{ _count }})
+            as podman run --rm --network $net {{ _image }} sh -c '{{ _probe }}' | sed "s/^/$net-/"
+            echo "$net-counted=$(( $({{ _count }}) - before ))"
+          done
+        executable: /bin/bash
+      register: _podman
+      changed_when: false
+
+    - name: Assert rootless Podman containers ask the host's resolver, and only it
+      ansible.builtin.assert:
+        that:
+          - "_podman.stdout is search('pasta-via-host=ok Server: 169\\.254\\.53\\.53')"
+          - _podman.stdout is search('dnstest-via-host=ok')
+          - "'pasta-direct=refused' in _podman.stdout_lines"
+          - "'dnstest-direct=refused' in _podman.stdout_lines"
+          - _podman.stdout is search('pasta-counted=[1-9]')
+          - _podman.stdout is search('dnstest-counted=[1-9]')
+        fail_msg: "{{ _podman.stdout_lines }}"
+
+    # The account's daemon as the projects role starts it (its user unit
+    # runs the same: dockerd-rootless.sh with pasta).
+    - name: Ask from rootless Docker containers (default bridge, own network)
+      ansible.builtin.shell:
+        cmd: |
+          set -u -o pipefail
+          uid=$(id -u {{ _docker_account }})
+          for i in $(seq 1 30); do [ -d /run/user/$uid ] && break; sleep 1; done
+          as() { (cd /tmp && runuser -u {{ _docker_account }} -- env HOME=/home/{{ _docker_account }} \
+                   XDG_RUNTIME_DIR=/run/user/$uid PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+                   DOCKER_HOST=unix:///run/user/$uid/docker.sock "$@"); }
+          if [ ! -S /run/user/$uid/docker.sock ]; then
+            (cd /tmp && runuser -u {{ _docker_account }} -- env HOME=/home/{{ _docker_account }} \
+               XDG_RUNTIME_DIR=/run/user/$uid PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+               DOCKERD_ROOTLESS_ROOTLESSKIT_NET=pasta DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=implicit \
+               setsid nohup dockerd-rootless.sh >/tmp/dockerd-rootless.log 2>&1 < /dev/null &)
+          fi
+          for i in $(seq 1 60); do as docker info >/dev/null 2>&1 && break; sleep 2; done
+          as docker info >/dev/null 2>&1 || { echo daemon=failed; tail -20 /tmp/dockerd-rootless.log; exit 0; }
+          as docker pull -q {{ _image }} >/dev/null
+          as docker network inspect dnstest >/dev/null 2>&1 || as docker network create dnstest >/dev/null
+          for net in bridge dnstest; do
+            before=$({{ _count }})
+            as docker run --rm --network $net {{ _image }} sh -c '{{ _probe }}' | sed "s/^/$net-/"
+            echo "$net-counted=$(( $({{ _count }}) - before ))"
+          done
+        executable: /bin/bash
+      register: _rootless_docker
+      changed_when: false
+
+    - name: Assert rootless Docker containers ask the host's resolver, and only it
+      ansible.builtin.assert:
+        that:
+          - "_rootless_docker.stdout is search('bridge-via-host=ok Server: 169\\.254\\.53\\.53')"
+          - "_rootless_docker.stdout is search('dnstest-via-host=ok Server: 127\\.0\\.0\\.11')"
+          - "'bridge-direct=refused' in _rootless_docker.stdout_lines"
+          - "'dnstest-direct=refused' in _rootless_docker.stdout_lines"
+          - _rootless_docker.stdout is search('bridge-counted=[1-9]')
+          - _rootless_docker.stdout is search('dnstest-counted=[1-9]')
+        fail_msg: "{{ _rootless_docker.stdout_lines }}"
+
+    - name: Read the refusals the firewall logged
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          journalctl -k --no-pager | grep -c 'UFW CONTAINER DNS EGRESS BLOCK' || true
+          journalctl -k --no-pager | grep -c 'UFW PROJECTS EGRESS BLOCK.*DPT=53' || true
+        executable: /bin/bash
+      register: _logged
+      changed_when: false
+
+    - name: Assert both refusals were logged
+      ansible.builtin.assert:
+        that:
+          - _logged.stdout_lines[0] | int > 0
+          - _logged.stdout_lines[1] | int > 0
+        fail_msg: "{{ _logged.stdout_lines }}"
+
+    # ---- after a reboot -----------------------------------------------------
+    - name: Reboot
+      ansible.builtin.reboot:
+        reboot_timeout: 1800
+
+    - name: Ask from a root Docker container after the reboot
+      ansible.builtin.shell:
+        cmd: |
+          set -u -o pipefail
+          systemctl is-active hostdns-link container-dns-guard
+          docker run --rm {{ _image }} sh -c '{{ _probe }}'
+        executable: /bin/bash
+      register: _rebooted
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the path is back after the reboot
+      ansible.builtin.assert:
+        that:
+          - _rebooted.stdout_lines[:2] == ['active', 'active']
+          - "_rebooted.stdout is search('via-host=ok Server: 169\\.254\\.53\\.53')"
+          - "'direct=refused' in _rebooted.stdout_lines"
+        fail_msg: "{{ _rebooted.stdout_lines }}"
+
+    # ---- dns_provider dhcp: all of it taken out ----------------------------
+    - name: Run the dns, firewall and docker roles with dns_provider dhcp
+      ansible.builtin.include_role:
+        name: "{{ item }}"
+      loop: [dns, firewall, docker]
+      vars:
+        dns_provider: dhcp
+
+    - name: Apply the docker role's pending restarts (dhcp)
+      ansible.builtin.meta: flush_handlers
+
+    - name: Read what is left
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          ip link show hostdns0 >/dev/null 2>&1 && echo link=kept || echo link=gone
+          nft list table inet container_dns_guard >/dev/null 2>&1 && echo guard=kept || echo guard=gone
+          grep -q 169.254.53.53 /etc/docker/daemon.json && echo docker=host || echo docker=default
+          ss -lun | grep -q 169.254.53.53 && echo listener=kept || echo listener=gone
+          docker run --rm {{ _image }} nslookup -type=a example.com >/dev/null 2>&1 && echo lookup=ok || echo lookup=failed
+        executable: /bin/bash
+      register: _dhcp
+      changed_when: false
+
+    - name: Assert everything is taken out and containers still resolve
+      ansible.builtin.assert:
+        that: "_dhcp.stdout_lines == ['link=gone', 'guard=gone', 'docker=default', 'listener=gone', 'lookup=ok']"
+        fail_msg: "{{ _dhcp.stdout_lines }}"

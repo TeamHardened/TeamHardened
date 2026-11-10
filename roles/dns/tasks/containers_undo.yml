@@ -1,0 +1,39 @@
+---
+# Takes out what containers.yml adds: with dns_provider: dhcp, and on a host
+# that runs no containers. A no-op where it was never added.
+- name: Remove the containers' DNS listener
+  ansible.builtin.file:
+    path: /etc/systemd/resolved.conf.d/60-containers.conf
+    state: absent
+  register: _dns_containers_undo_conf
+
+- name: Read whether the containers' DNS address unit is installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/hostdns-link.service
+  register: _dns_containers_undo_unit
+
+# Stopping the unit deletes the interface (its ExecStop).
+- name: Stop and disable the containers' DNS address
+  ansible.builtin.systemd:
+    name: hostdns-link.service
+    state: stopped
+    enabled: false
+  when: _dns_containers_undo_unit.stat.exists
+
+- name: Remove the containers' DNS address unit
+  ansible.builtin.file:
+    path: /etc/systemd/system/hostdns-link.service
+    state: absent
+  register: _dns_containers_undo_file
+
+- name: Have systemd forget the removed unit
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: _dns_containers_undo_file is changed
+
+- name: Restart systemd-resolved without the listener
+  ansible.builtin.systemd:
+    name: systemd-resolved
+    state: restarted
+  when: _dns_containers_undo_conf is changed
+  failed_when: false # not running (dns_provider dhcp on a host without it)

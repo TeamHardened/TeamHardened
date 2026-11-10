@@ -67,6 +67,8 @@ A few daemon settings close common escape routes for every container at once, wh
 >
 > It also caps container log files and keeps containers running while the daemon restarts (`live-restore`, so a Docker update does not stop them). Three settings can be relaxed for old images: `containers_no_new_privileges_enabled` (images that need setuid tools such as `ping`), `docker_icc_enabled` (containers that rely on the default bridge) and `docker_daemon_hardening_enabled` (`userland-proxy`, for hairpin NAT). Each relaxation omits just that key and warns on every run.
 >
+> With a `dns_provider`, every container's DNS server is the host's own resolver, which sends lookups on over TLS ([`dns`](templates/daemon.json.j2#L51 "§doc docker.container-dns"); [why](../dns/README.md#on-your-runtime)).
+>
 > **Configurable:** those three, `docker_log_max_size`, `docker_log_max_file`. **In the code:** [the settings](templates/daemon.json.j2#L1 "§doc docker.daemon"), [their deployment](tasks/main.yml#L39 "§doc docker.daemon-deploy"), [the defaults](defaults/main.yml#L10 "§doc docker.settings").
 
 </details>
@@ -87,7 +89,7 @@ A few daemon settings close common escape routes for every container at once, wh
 
 > **With egress filtering, containers may open connections only to the listed ports and addresses.**
 >
-> The list is every `firewall_egress_allowlist` entry with `process: docker_user`, shared by all containers. (A project's `egress_ports` belong to its own account, never to this list: [projects](../projects/README.md#firewall).) **Mode A** (egress filtering off, or any entry with `port: "any"`) restricts nothing. **Mode B** allows only the listed `proto`/`port`/`dest` and logs the rest as `[UFW DOCKER EGRESS BLOCK]`, which the [logging](../logging/README.md) role reports. Destinations must be addresses, never host names: UFW loads these rules at boot, before DNS works, and a name would stop UFW from starting. Containers' own DNS lookups pass through the filter too, so list `udp` and `tcp` port 53 when they resolve external names. On an active monitoring server one more rule lets Prometheus, and only Prometheus, reach the exporters.
+> The list is every `firewall_egress_allowlist` entry with `process: docker_user`, shared by all containers. (A project's `egress_ports` belong to its own account, never to this list: [projects](../projects/README.md#firewall).) **Mode A** (egress filtering off, or any entry with `port: "any"`) restricts nothing. **Mode B** allows only the listed `proto`/`port`/`dest` and logs the rest as `[UFW DOCKER EGRESS BLOCK]`, which the [logging](../logging/README.md) role reports. Destinations must be addresses, never host names: UFW loads these rules at boot, before DNS works, and a name would stop UFW from starting. Containers' DNS needs no entry: with a `dns_provider` they ask the host's resolver, which this filter never sees, and DNS to any other server is refused before it ([containers' DNS](../dns/README.md#on-your-runtime)); with `dns_provider: dhcp` list `udp` and `tcp` port 53. On an active monitoring server one more rule lets Prometheus, and only Prometheus, reach the exporters.
 >
 > **Configurable:** `firewall_egress_enabled`, `firewall_egress_allowlist`. **In the code:** [the allow-list](tasks/ufw_docker.yml#L85 "§doc docker.egress").
 
@@ -95,7 +97,7 @@ A few daemon settings close common escape routes for every container at once, wh
 
 ## On your runtime
 
-With `container_platform: docker_root` this role installs and hardens Docker and nothing more: you run the containers. On Kubernetes nodes ([mode notes](tasks/mode_kubernetes.yml#L2 "§doc docker.k8s")) it prepares containerd and leaves the firewall to the cluster. On the monitoring server it is the daemon the [monitoring_server](../monitoring_server/README.md) stack runs on. On every other Compose host the root daemon is stopped and masked ([projects](../projects/README.md#docker-engine)).
+With `container_platform: docker_root` this role installs and hardens Docker and nothing more: you run the containers. On Kubernetes nodes ([mode notes](tasks/mode_kubernetes.yml#L2 "§doc docker.k8s")) it prepares containerd and leaves the firewall to the cluster, but for one rule: pods' DNS goes to the host's resolver ([the kubelet's resolver file](tasks/mode_kubernetes.yml#L57 "§doc docker.k8s-dns")), and nowhere outside the cluster. On the monitoring server it is the daemon the [monitoring_server](../monitoring_server/README.md) stack runs on. On every other Compose host the root daemon is stopped and masked ([projects](../projects/README.md#docker-engine)).
 
 ## Check it yourself
 

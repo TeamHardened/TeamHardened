@@ -1,0 +1,34 @@
+# /etc/systemd/system/hostdns-link.service
+# Managed by Ansible (dns role) — do not edit manually.
+{# §doc dns.hostdns-link — The containers' DNS address #}
+#
+# hostdns0: a dummy interface (it carries no traffic and leads nowhere)
+# holding {{ dns_container_address }}, the address on which systemd-resolved
+# answers this host's containers (/etc/systemd/resolved.conf.d/60-containers.conf).
+# A packet a container sends to it is delivered to the host, like any packet
+# to one of the host's own addresses. Link-local (169.254.0.0/16): no router
+# forwards it, so it is never reached from beyond this host's own links, and
+# the firewall accepts DNS to it only from container interfaces and
+# container accounts.
+#
+# Started before the container engines, so no container starts without it.
+
+[Unit]
+Description=Link-local address for containers' DNS (hostdns0, {{ dns_container_address }})
+DefaultDependencies=no
+After=systemd-sysctl.service
+Before=network-pre.target docker.service containerd.service kubelet.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# "-": an interface left from before (a restart) is not an error; the
+# address is replaced, so it is set exactly once either way.
+ExecStart=-/usr/sbin/ip link add hostdns0 type dummy
+ExecStart=/usr/sbin/ip address replace {{ dns_container_address }}/32 dev hostdns0
+ExecStart=/usr/sbin/ip link set hostdns0 up
+ExecStop=/usr/sbin/ip link delete hostdns0
+
+[Install]
+WantedBy=multi-user.target

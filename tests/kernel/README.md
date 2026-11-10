@@ -6,6 +6,7 @@
 |---|---|
 | [audit-rules.yml](audit-rules.yml) | The kernel of every supported distribution accepts every rule the [auditd role](../../roles/auditd/README.md) writes, for every `container_platform` |
 | [dns.yml](dns.yml) | The [dns role](../../roles/dns/README.md) sends every lookup to the provider over TLS, sets the network's own DNS servers aside, and puts the old resolver back when the provider cannot answer |
+| [container-dns.yml](container-dns.yml) | Root Docker's, rootless Podman's and rootless Docker's containers resolve through the host's resolver, any other DNS server is refused and logged, after a reboot too, and [`dns_provider: dhcp`](../../roles/dns/README.md#on-your-runtime) takes it all out |
 | [tailscale-dns.yml](tailscale-dns.yml) | With a DNS provider, [Tailscale](../../roles/tailscale/README.md) answers only the tailnet's names, and that route survives restarts and the dns role |
 
 ## Why audit rules need a kernel

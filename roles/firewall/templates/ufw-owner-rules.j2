@@ -115,9 +115,16 @@ COMMIT
 {% for a in firewall_owner_rules_accounts %}
 
 # {{ a.name }} ({{ a.kind }})
-{%   if a.dns | default(true) %}
+{%   if a.dns | default(true) and not (dns_containers_via_host | bool) %}
 -A {{ p }}-uid-{{ a.uid }} -p udp --dport 53 -j ACCEPT
 -A {{ p }}-uid-{{ a.uid }} -p tcp --dport 53 -j ACCEPT
+{%   elif a.dns | default(true) %}
+{# §doc firewall.container-dns-accounts — DNS only to the host's resolver #}
+# DNS: only to this host's own resolver (127.0.0.53, and dns_container_address
+# where its containers send their lookups), which is local and so passes the
+# loopback rules above; it sends the lookups on over TLS. DNS to any other
+# server, a container image's own or the provider's in plain text, ends at
+# the refusal below and is logged.
 {%   endif %}
 {%   if a.kind == 'pull' %}
 # Image downloads: registries are HTTPS-only. Registries sit behind CDNs

@@ -1,0 +1,22 @@
+# /etc/systemd/system/container-dns-guard.service
+# Managed by Ansible (firewall role) — do not edit manually.
+#
+# Loads /etc/container-dns-guard.nft: DNS from root Docker's containers and
+# Kubernetes pods may reach only this host's resolver. Before the container
+# engines, so no container runs without it.
+
+[Unit]
+Description=Containers' DNS only to the host's resolver (nftables table container_dns_guard)
+DefaultDependencies=no
+Before=network-pre.target docker.service containerd.service kubelet.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/container-dns-guard.nft
+ExecReload=/usr/sbin/nft -f /etc/container-dns-guard.nft
+ExecStop=/usr/sbin/nft delete table inet container_dns_guard
+
+[Install]
+WantedBy=multi-user.target

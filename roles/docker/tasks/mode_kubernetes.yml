@@ -54,6 +54,59 @@
   changed_when: false
   failed_when: false # Non-fatal — just informational; kubelet uses containerd, not dockerd
 
+# §doc docker.k8s-dns — Pods' DNS through the host's resolver
+# The kubelet hands pods (and CoreDNS, which answers the cluster's names
+# and forwards every other one) the servers in its resolvConf file. kubeadm
+# points it at /run/systemd/resolve/resolv.conf, the provider's addresses,
+# which CoreDNS then queries in plain DNS. This file lists the host's own
+# resolver instead (dns_container_address, the dns role), which sends the
+# lookups on over TLS; the firewall refuses DNS from pods to anywhere
+# outside the cluster (container-dns-guard.service).
+- name: Write the kubelet's resolver file (the host's resolver)
+  ansible.builtin.copy:
+    dest: /etc/kubernetes/host-dns.conf
+    content: |
+      # Managed by Ansible (docker role): the kubelet's resolvConf. The
+      # host's resolver, which sends lookups on over TLS (dns_provider).
+      nameserver {{ dns_container_address }}
+    owner: root
+    group: root
+    mode: "0644"
+  when: dns_containers_via_host | bool
+
+- name: Remove the kubelet's resolver file (no dns_provider)
+  ansible.builtin.file:
+    path: /etc/kubernetes/host-dns.conf
+    state: absent
+  when: not (dns_containers_via_host | bool)
+
+# Before the cluster exists there is no kubelet configuration: kubeadm writes
+# it at init/join, from the KubeletConfiguration it is given (the message
+# below says how); a run after that sets it here.
+- name: Read whether kubeadm has configured the kubelet
+  ansible.builtin.stat:
+    path: /var/lib/kubelet/config.yaml
+  register: _docker_kubelet_config
+
+- name: Point the kubelet at the host's resolver
+  ansible.builtin.lineinfile:
+    path: /var/lib/kubelet/config.yaml
+    regexp: '^resolvConf:'
+    line: "resolvConf: /etc/kubernetes/host-dns.conf"
+  register: _docker_kubelet_resolv
+  when:
+    - dns_containers_via_host | bool
+    - _docker_kubelet_config.stat.exists
+
+# Pods read the file when they start: running ones keep their servers until
+# they are recreated (kubectl -n kube-system rollout restart deployment
+# coredns, for CoreDNS).
+- name: Restart the kubelet for its new resolver
+  ansible.builtin.systemd:
+    name: kubelet
+    state: restarted
+  when: _docker_kubelet_resolv is changed
+
 - name: Confirm Kubernetes host prerequisites are in place
   ansible.builtin.debug:
     msg:
@@ -66,6 +119,8 @@
       - "Next steps (not automated by this playbook):"
       - "  1. Install kubeadm, kubelet, kubectl from the Kubernetes repo"
       - "  2. kubeadm init (control plane) or kubeadm join (worker)"
+      - "{{ '     with resolvConf: /etc/kubernetes/host-dns.conf in its KubeletConfiguration' if dns_containers_via_host | bool else '' }}"
+      - "{{ '     (pods then resolve through this host, over TLS), or run this playbook again after it' if dns_containers_via_host | bool else '' }}"
       - "  3. Install a CNI plugin:"
       - "       Calico:  kubectl apply -f https://docs.projectcalico.org/manifests/calico.yaml"
       - "       Cilium:  helm install cilium cilium/cilium --namespace kube-system"

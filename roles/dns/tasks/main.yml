@@ -56,6 +56,9 @@
     - name: Take out the DNS provider settings
       ansible.builtin.include_tasks: undo.yml
 
+    - name: Take out the containers' DNS address
+      ansible.builtin.include_tasks: containers_undo.yml
+
     - name: Stop here (the network's resolver stays in use)
       ansible.builtin.meta: end_role
 
@@ -302,3 +305,7 @@
           - custom: the server does not answer DNS over TLS, or its certificate is
             not for the name after #.
           {% endif %}
+
+# Once the host's own lookups work: the same resolver for its containers.
+- name: Route containers' lookups through the host's resolver
+  ansible.builtin.include_tasks: containers.yml

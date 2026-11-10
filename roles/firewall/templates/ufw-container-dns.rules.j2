@@ -1,0 +1,18 @@
+{#- Block in /etc/ufw/before.rules (tasks/container_dns.yml). IPv4 only:
+    dns_container_address is an IPv4 address. -#}
+# Root Docker's containers and Kubernetes pods send their lookups to this
+# host's resolver at {{ dns_container_address }} (the dns role). They arrive
+# on a container interface, which UFW's default policy denies like any other
+# incoming traffic; this accepts DNS to that address from there, and nothing
+# else. DNS anywhere else is refused by container-dns-guard.service.
+*filter
+:ufw-container-dns-input - [0:0]
+# First in UFW's own chain; UFW recreates it on every reload, so this insert
+# never piles up.
+-I ufw-before-input 1 -j ufw-container-dns-input
+{% for i in dns_container_interfaces %}
+{%   for proto in ['udp', 'tcp'] %}
+-A ufw-container-dns-input -i {{ i }} -d {{ dns_container_address }} -p {{ proto }} --dport 53 -j ACCEPT
+{%   endfor %}
+{% endfor %}
+COMMIT

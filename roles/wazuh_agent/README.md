@@ -43,7 +43,7 @@ An agent sends everything to whatever it believes is its manager. Before it rece
 | Someone posing as the manager | [its certificate pinned](tasks/configure.yml#L13 "§doc wazuh.manager-cert"), and [required](tasks/main.yml#L53 "§doc wazuh.ca-required") |
 | A rogue agent enrolling | [the enrollment password](tasks/configure.yml#L72 "§doc wazuh.password"), which the manager [must require](../../samples/wazuh-server/README.md) |
 | The manager running commands on this server | [active response off](templates/ossec.conf.j2#L125 "§doc wazuh.active-response") |
-| An agent cut off by egress filtering | [its two ports opened to the manager](../firewall/tasks/egress.yml#L392 "§doc firewall.egress-wazuh") |
+| An agent cut off by egress filtering | [its two ports opened to the manager](../firewall/tasks/egress.yml#L395 "§doc firewall.egress-wazuh") |
 | An agent newer than the manager going silent | [the agent pinned to the manager's version](tasks/install.yml#L207 "§doc wazuh.version") |
 | A tampered Wazuh package | [the signing key checked](tasks/install.yml#L98 "§doc wazuh.key") against [a pinned fingerprint](vars/Debian.yml#L17 "§doc wazuh.fingerprint") |
 
@@ -111,7 +111,7 @@ An agent sends everything to whatever it believes is its manager. Before it rece
 >
 > Scoped to the manager when `wazuh_manager_host` is an IP address; a host name cannot be a firewall destination, so the ports are then open to any address.
 >
-> **In the code:** [the egress rules](../firewall/tasks/egress.yml#L392 "§doc firewall.egress-wazuh").
+> **In the code:** [the egress rules](../firewall/tasks/egress.yml#L395 "§doc firewall.egress-wazuh").
 
 </details>
 
@@ -206,7 +206,7 @@ docker exec wazuh-manager /var/ossec/bin/manage_agents -r <agent-id>   # on the 
 - **Settings you change:** [on or off, the manager, its certificate](../common/defaults/main/detection.yml#L65 "§doc wazuh.enable-setting"); [ports, version, groups, extra directories](defaults/main.yml#L20 "§doc wazuh.settings"); `vault_wazuh_agent_enrollment_password` (`secrets.yml`).
 - **Installation:** [what the role sets up](tasks/main.yml#L2 "§doc wazuh.overview") · [the certificate required](tasks/main.yml#L53 "§doc wazuh.ca-required") · [the key check](tasks/install.yml#L98 "§doc wazuh.key") · [the pin](vars/Debian.yml#L17 "§doc wazuh.fingerprint") · [RHEL](vars/RedHat.yml#L18 "§doc wazuh.fingerprint-rpm") · [the version pin](tasks/install.yml#L207 "§doc wazuh.version")
 - **Configuration:** [the manager's certificate](tasks/configure.yml#L13 "§doc wazuh.manager-cert") · [the password](tasks/configure.yml#L72 "§doc wazuh.password") · `templates/ossec.conf.j2`: [enrollment](templates/ossec.conf.j2#L7 "§doc wazuh.enrollment") · [file integrity](templates/ossec.conf.j2#L54 "§doc wazuh.fim") · [Kubernetes nodes](templates/ossec.conf.j2#L77 "§doc wazuh.fim-k8s") · [active response](templates/ossec.conf.j2#L125 "§doc wazuh.active-response") · [inventory](templates/ossec.conf.j2#L139 "§doc wazuh.inventory") · [log sources](templates/ossec.conf.j2#L158 "§doc wazuh.logs")
-- **Firewall:** [the egress rules](../firewall/tasks/egress.yml#L392 "§doc firewall.egress-wazuh")
+- **Firewall:** [the egress rules](../firewall/tasks/egress.yml#L395 "§doc firewall.egress-wazuh")
 - **Tests:** the [wazuh_agent scenario](../../molecule/README.md#moleculewazuh_agent--enrollment-with-a-real-manager-firewall--wazuh_agent-roles) enrolls two agents with a real manager through egress filtering, and checks the refusals.
 
 ## Trade-offs

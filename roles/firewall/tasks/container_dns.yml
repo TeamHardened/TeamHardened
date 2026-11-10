@@ -1,0 +1,135 @@
+---
+# §doc firewall.container-dns — Containers' DNS only to the host's resolver
+# =============================================================================
+# firewall role — DNS from root Docker's containers and Kubernetes pods
+#
+# On a host with a root Docker daemon or a Kubernetes node
+# (docker_rootful) and a dns_provider, containers send their lookups to the
+# host's resolver (dns_container_address, the dns role), which sends them on
+# over TLS. Two pieces of the firewall go with it:
+#   - a UFW block in before.rules accepts DNS to that address from the
+#     container interfaces (dns_container_interfaces), which UFW's default
+#     policy would deny;
+#   - container-dns-guard.service refuses and logs DNS a container sends
+#     anywhere else, in an nftables table of its own that runs before the
+#     engines' and network plugins' own rules (they would accept it first).
+# Rootless containers reach the host as their project's account: the
+# per-account rules (ufw-owner-rules.j2) do the same for them.
+#
+# Taken out on any other host.
+# =============================================================================
+
+- name: Refuse containers' DNS to anywhere but the host's resolver
+  when:
+    - dns_containers_via_host | bool
+    - docker_rootful | bool
+  block:
+    - name: Install nftables (the nft command)
+      ansible.builtin.package:
+        name: nftables
+        state: present
+
+    - name: Deploy the UFW block validator
+      ansible.builtin.copy:
+        src: ufw-block-validate.sh
+        dest: /usr/local/sbin/ufw-block-validate
+        owner: root
+        group: root
+        mode: "0750"
+
+    # Checked in a throwaway network namespace first: a block UFW cannot
+    # load would leave the host without its firewall at the next reload.
+    - name: Check the container DNS block for UFW
+      ansible.builtin.template:
+        src: ufw-container-dns.rules.j2
+        dest: /etc/ufw/container-dns.rules.checked
+        owner: root
+        group: root
+        mode: "0640"
+        validate: /usr/local/sbin/ufw-block-validate 4 %s
+
+    - name: Accept containers' DNS to the host's resolver (before.rules)
+      ansible.builtin.blockinfile:
+        path: /etc/ufw/before.rules
+        marker: "# {mark} ANSIBLE MANAGED BLOCK — firewall role: containers' DNS to the host's resolver"
+        insertafter: EOF
+        block: "{{ lookup('ansible.builtin.template', 'ufw-container-dns.rules.j2') }}"
+        owner: root
+        group: root
+        mode: "0640"
+      register: _firewall_ctdns_block
+
+    # Checked the same way: nft -c parses and checks the table without
+    # loading it.
+    - name: Deploy the container DNS guard
+      ansible.builtin.template:
+        src: container-dns-guard.nft.j2
+        dest: /etc/container-dns-guard.nft
+        owner: root
+        group: root
+        mode: "0640"
+        validate: /usr/sbin/nft -c -f %s
+      register: _firewall_ctdns_nft
+
+    - name: Deploy the container DNS guard unit
+      ansible.builtin.template:
+        src: container-dns-guard.service.j2
+        dest: /etc/systemd/system/container-dns-guard.service
+        owner: root
+        group: root
+        mode: "0644"
+      register: _firewall_ctdns_unit
+
+    - name: Load the container DNS guard now and at boot
+      ansible.builtin.systemd:
+        name: container-dns-guard.service
+        state: "{{ 'restarted' if (_firewall_ctdns_nft is changed or _firewall_ctdns_unit is changed) else 'started' }}"
+        enabled: true
+        daemon_reload: "{{ _firewall_ctdns_unit is changed }}"
+
+    - name: Reload UFW so it loads the container DNS block
+      ansible.builtin.command: ufw reload
+      changed_when: true
+      when: _firewall_ctdns_block is changed
+
+- name: Take out the container DNS guard (not needed on this host)
+  when: not (dns_containers_via_host | bool and docker_rootful | bool)
+  block:
+    - name: Read whether the container DNS guard is installed
+      ansible.builtin.stat:
+        path: /etc/systemd/system/container-dns-guard.service
+      register: _firewall_ctdns_installed
+
+    - name: Stop and disable the container DNS guard
+      ansible.builtin.systemd:
+        name: container-dns-guard.service
+        state: stopped
+        enabled: false
+      when: _firewall_ctdns_installed.stat.exists
+
+    - name: Remove the container DNS guard's files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/container-dns-guard.service
+        - /etc/container-dns-guard.nft
+        - /etc/ufw/container-dns.rules.checked
+      register: _firewall_ctdns_removed
+
+    - name: Have systemd forget the removed unit
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: _firewall_ctdns_removed is changed
+
+    - name: Remove the container DNS block from before.rules
+      ansible.builtin.blockinfile:
+        path: /etc/ufw/before.rules
+        marker: "# {mark} ANSIBLE MANAGED BLOCK — firewall role: containers' DNS to the host's resolver"
+        state: absent
+      register: _firewall_ctdns_unblock
+
+    - name: Reload UFW without the container DNS block
+      ansible.builtin.command: ufw reload
+      changed_when: true
+      when: _firewall_ctdns_unblock is changed

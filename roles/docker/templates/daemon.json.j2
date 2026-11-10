@@ -47,6 +47,18 @@
     "nofile": { "Name": "nofile", "Hard": 65536, "Soft": 65536 }
   },
   "storage-driver": "overlay2",
+{% if dns_containers_via_host | bool %}
+{# §doc docker.container-dns — Containers' DNS through the host's resolver #}
+  {# dns: every container's DNS server is the host's own resolver            #}
+  {# (dns_container_address, the dns role), which sends lookups on over TLS  #}
+  {# to dns_provider. On the default bridge it is the container's            #}
+  {# nameserver; on other networks Docker's embedded DNS (127.0.0.11) asks it #}
+  {# for every name it does not know itself. Without it Docker hands out the #}
+  {# provider's addresses (the host's 127.0.0.53 is unreachable from a        #}
+  {# container), queried in plain DNS. The firewall refuses DNS from          #}
+  {# containers to anywhere else (container-dns-guard.service).              #}
+  "dns": ["{{ dns_container_address }}"],
+{% endif %}
 {% if ansible_facts.os_family == 'Suse' %}
   {# selinux-enabled: true — label every container with its own SELinux    #}
   {# context (container_t + unique MCS categories), so a process escaping    #}

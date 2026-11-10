@@ -85,8 +85,10 @@
 # that reference hostnames (e.g. smtp.gmail.com) silently fail.
 #
 # With a dns_provider (the dns role, roles/common/defaults/main/dns.yml) DNS
-# may reach only its servers: DNS over TLS (853) for the host, and plain 53
-# for containers, which still query them directly. Malware then cannot use
+# may reach only its servers, over TLS (853). Containers ask the host's
+# resolver, never the provider (the dns role's container listener), so no
+# plain 53 goes out; only with dns_over_tls: opportunistic may
+# systemd-resolved itself fall back to plain 53 to the same servers. Malware then cannot use
 # any other DNS server on the internet to look up its controller or to
 # smuggle data out in queries; a program with its own hard-coded DNS server
 # stops working. With dns_provider: dhcp the network's servers are unknown
@@ -107,10 +109,11 @@
     _dns_ports_any:
       - { proto: udp, port: 53, comment: "DNS resolution" }
       - { proto: tcp, port: 53, comment: "DNS/TCP fallback for large responses" }
-    _dns_ports_provider:
-      - { proto: tcp, port: 853, comment: "DNS over TLS (dns_provider)" }
-      - { proto: udp, port: 53, comment: "DNS for containers (dns_provider)" }
-      - { proto: tcp, port: 53, comment: "DNS/TCP for containers (dns_provider)" }
+    _dns_ports_provider: >-
+      {{ [{'proto': 'tcp', 'port': 853, 'comment': 'DNS over TLS (dns_provider)'}]
+         + ([{'proto': 'udp', 'port': 53, 'comment': 'DNS without TLS (dns_over_tls opportunistic)'},
+             {'proto': 'tcp', 'port': 53, 'comment': 'DNS/TCP without TLS (dns_over_tls opportunistic)'}]
+            if dns_over_tls == 'opportunistic' else []) }}
   when: (firewall_egress_allowlist | selectattr('process', 'equalto', 'dns') | list | length) == 0
 
 # NTP — always required. Without time sync the host's clock drifts, breaking

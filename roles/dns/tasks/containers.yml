@@ -1,0 +1,85 @@
+---
+# §doc dns.containers — Containers' lookups through the host's resolver
+# =============================================================================
+# dns role — an address on which containers reach the host's resolver
+#
+# systemd-resolved answers on 127.0.0.53, which a container cannot reach: in
+# its own network namespace 127.0.0.53 is the container itself. So it also
+# answers on dns_container_address (169.254.53.53), a link-local address on
+# a dummy interface, hostdns0, that exists only on this host: a container's
+# packet to it reaches the host like any packet to the host, and is never
+# routed beyond it (169.254.0.0/16 is link-local). The container engines
+# (Podman and Docker, in the projects and docker roles) and the kubelet give
+# it to every container as its DNS server, and the firewall refuses DNS from
+# containers to anywhere else.
+#
+# The lookups then take the host's path: over TLS to dns_provider, with the
+# same filtering and logging. Without this, Docker, Podman and Kubernetes
+# hand containers the provider's addresses, which they query in plain DNS on
+# port 53, readable and forgeable on the way.
+#
+# Only with a dns_provider, on a host that runs containers
+# (dns_containers_via_host, roles/common/vars/main.yml); taken out otherwise.
+# =============================================================================
+
+- name: Give containers an address of the host's resolver
+  when: dns_containers_via_host | bool
+  block:
+    # A oneshot unit, not a network manager's setting: the four
+    # distributions use three different ones (NetworkManager, netplan with
+    # systemd-networkd, ifupdown), and none needs to know about it. Neither
+    # NetworkManager nor systemd-networkd removes addresses from a link they
+    # were not told to manage.
+    - name: Deploy the unit that creates the containers' DNS address
+      ansible.builtin.template:
+        src: hostdns-link.service.j2
+        dest: /etc/systemd/system/hostdns-link.service
+        owner: root
+        group: root
+        mode: "0644"
+      register: _dns_link_unit
+
+    - name: Create the containers' DNS address now and at boot
+      ansible.builtin.systemd:
+        name: hostdns-link.service
+        state: "{{ 'restarted' if _dns_link_unit is changed else 'started' }}"
+        enabled: true
+        daemon_reload: "{{ _dns_link_unit is changed }}"
+
+    # systemd-resolved opens this listener even before the address exists
+    # (tested on Debian 13), so the order at boot does not matter.
+    - name: Have systemd-resolved answer on the containers' address too
+      ansible.builtin.template:
+        src: resolved-containers.conf.j2
+        dest: /etc/systemd/resolved.conf.d/60-containers.conf
+        owner: root
+        group: root
+        mode: "0644"
+      register: _dns_containers_conf
+
+    - name: Restart systemd-resolved for the new listener
+      ansible.builtin.systemd:
+        name: systemd-resolved
+        state: restarted
+      when: _dns_containers_conf is changed
+
+    # The check the containers depend on: an answer on the address itself.
+    - name: Check that the host's resolver answers on the containers' address
+      ansible.builtin.command: >-
+        python3 -I -c 'import socket, struct, sys;
+        q = struct.pack(">HHHHHH", 4660, 256, 1, 0, 0, 0)
+        + b"".join(bytes([len(p)]) + p.encode() for p in sys.argv[1].split("."))
+        + b"\0" + struct.pack(">HH", 1, 1);
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(5);
+        s.sendto(q, (sys.argv[2], 53)); r = s.recv(4096);
+        sys.exit(0 if r[3] & 15 == 0 else 1)'
+        {{ dns_check_name }} {{ dns_container_address }}
+      register: _dns_containers_check
+      changed_when: false
+      retries: 5
+      delay: 3
+      until: _dns_containers_check.rc == 0
+
+- name: Take out the containers' DNS address (not needed on this host)
+  when: not (dns_containers_via_host | bool)
+  ansible.builtin.include_tasks: containers_undo.yml

@@ -18,6 +18,17 @@ default_ulimits = ["nofile=65536:65536"]
 # so the times containers write in their own log lines match the journal's,
 # project-logs', waf-log's and the alerts'. Images otherwise run in UTC.
 tz = "local"
+{% if dns_containers_via_host | bool %}
+
+{# §doc projects.container-dns — Containers' DNS through the host's resolver #}
+# Every container's DNS server: the host's own resolver, which sends the
+# lookups on over TLS to dns_provider (the dns role answers on this address,
+# hostdns0). On a Compose network Podman's aardvark-dns answers the
+# container and asks this server for every name it does not know itself.
+# Without it Podman lists the provider's addresses as well, which it queries
+# in plain DNS; the firewall refuses those for project accounts anyway.
+dns_servers = ["{{ dns_container_address }}"]
+{% endif %}
 
 [network]
 # pasta: rootless networking that keeps the real client address on

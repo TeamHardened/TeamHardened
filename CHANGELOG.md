@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-11-10
+
+- **Containers' DNS goes over TLS too.** With a `dns_provider`, systemd-resolved also answers on a link-local address, `dns_container_address` (169.254.53.53, on a dummy interface `hostdns0`), and Podman, rootless and root Docker, and the kubelet give it to every container as its DNS server. Before, the engines handed containers the provider's addresses, queried in plain DNS. The firewall now refuses DNS from containers to any other server, logged and alerted as `[UFW PROJECTS EGRESS BLOCK]` or `[UFW CONTAINER DNS EGRESS BLOCK]` (an nftables table, `container_dns_guard`, on root Docker hosts and Kubernetes nodes), and plain port 53 to the provider is no longer allowed out (`dns_over_tls: opportunistic` keeps it, for systemd-resolved's own fallback). An image with a DNS server of its own stops resolving. On a Kubernetes node, give `kubeadm` `resolvConf: /etc/kubernetes/host-dns.conf`, or run the playbook again after it. `dns_provider: dhcp` takes it all out. Tested on Debian 13, Ubuntu 26.04, Rocky 10 and Leap 16 VMs, for root Docker, rootless Podman and rootless Docker, across a reboot and back to `dhcp` (`tests/kernel/container-dns.yml`).
+
 ## 2026-11-07
 
 - **Tailscale no longer takes over DNS from your provider.** With a `dns_provider` (Quad9 by default), Tailscale is enrolled with `--accept-dns=false`, and the server's existing setting changes on the next run. Names in the tailnet (MagicDNS) are routed to Tailscale's own resolver on `tailscale0` by the new `tailscale-dns-route` service; every other name still goes to the provider over TLS. Before, an enrolled host sent every lookup to the tailnet's resolvers, in conflict with the dns role. With `dns_provider: dhcp`, `tailscale_accept_dns` decides as before. Tested on Debian 13, Ubuntu 26.04, Rocky 10 and Leap 16 VMs with Headscale (`tests/kernel/tailscale-dns.yml`).

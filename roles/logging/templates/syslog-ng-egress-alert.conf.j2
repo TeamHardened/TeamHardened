@@ -35,6 +35,9 @@ filter f_ufw_egress_block {
     #     on a root daemon (DOCKER-USER, egress Mode B); those lines have
     #     IN=<docker bridge>.
     #   [UFW PROJECTS EGRESS BLOCK] — a project account (projects role).
+    #   [UFW CONTAINER DNS EGRESS BLOCK] — a root Docker container or a
+    #     Kubernetes pod asking a DNS server other than the host's
+    #     (firewall role, container-dns-guard).
     # Matching the pattern instead of each name keeps a new rule set from
     # being blocked in silence.
     facility(kern) and

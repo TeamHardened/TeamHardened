@@ -53,3 +53,41 @@ dns_controld_resolver: ""
 # With dns_over_tls: strict every entry needs its TLS name: without one
 # there is no name to check the certificate against.
 dns_custom_servers: []
+
+# -----------------------------------------------------------------------------
+# §doc dns.container-settings — Containers' DNS, through the host's resolver
+# With a dns_provider, every container's lookups go to this host's own
+# resolver, which sends them on over TLS: the dns role makes systemd-resolved
+# answer on this address too (a link-local address on a dummy interface,
+# hostdns0, the pattern of Kubernetes' NodeLocal DNSCache), and Podman,
+# Docker (rootless and root) and the kubelet give it to every container as
+# its DNS server. The firewall refuses DNS from containers to anywhere else,
+# so an image with a DNS server of its own cannot send plain lookups out.
+# Learn: roles/dns/README.md#on-your-runtime
+#
+# Change the address only if 169.254.53.53 is in use on your network: it must
+# be link-local (169.254.0.0/16, never routed beyond the host) and not one of
+# the addresses cloud platforms (169.254.169.254, 169.254.169.253), Podman's
+# pasta (169.254.1.1, 169.254.1.2) or NodeLocal DNSCache (169.254.20.10) use.
+dns_container_address: 169.254.53.53
+
+# The interfaces root Docker's containers and Kubernetes pods arrive on, in
+# iptables' notation (+ at the end matches any suffix): Docker's bridges and
+# the usual CNI plugins' (Calico, Cilium, Flannel, Weave, kube-router, the
+# reference bridge plugin). DNS arriving on one of them may reach only
+# dns_container_address; a CNI with other interface names needs them added.
+# (Rootless containers reach the host as their project's account and are
+# matched by account instead.)
+dns_container_interfaces:
+  - docker0
+  - br-+
+  - veth+
+  - cni+
+  - cali+
+  - cilium+
+  - lxc+
+  - flannel+
+  - vxlan+
+  - tunl+
+  - weave
+  - kube-bridge

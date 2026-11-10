@@ -1,0 +1,50 @@
+#!/usr/sbin/nft -f
+# /etc/container-dns-guard.nft — loaded by container-dns-guard.service
+# Managed by Ansible (firewall role) — do not edit manually.
+{# §doc firewall.container-dns-guard — Containers' DNS: only to the host #}
+#
+# Root Docker's containers and Kubernetes pods send their lookups to this
+# host's resolver ({{ dns_container_address }}, the dns role), which sends them
+# on over TLS. This refuses, and logs, DNS (port 53) that a container sends
+# anywhere else instead: a plain query to the provider, or to a server an
+# image chose itself, readable and forgeable on the way, and a way to carry
+# data out.
+#
+# A table of its own, not a UFW rule: Docker and the Kubernetes network
+# plugins (Calico, Flannel, kube-router) accept container traffic in their
+# own FORWARD rules before UFW's are reached. This chain runs at "mangle"
+# priority, before every filter chain, and a packet it drops stays dropped.
+# (Cilium's eBPF host routing skips the kernel's forwarding hooks
+# altogether; there only the kubelet's resolver file applies.)
+#
+# DNS to the host itself is not forwarded and never passes here (UFW's
+# container-DNS block accepts it on input).
+table inet container_dns_guard
+delete table inet container_dns_guard
+
+table inet container_dns_guard {
+	chain forward {
+		type filter hook forward priority mangle; policy accept;
+{% for i in dns_container_interfaces %}
+		iifname "{{ i | regex_replace('\\+$', '*') }}" meta l4proto { udp, tcp } th dport 53 jump check
+{% endfor %}
+	}
+
+	chain check {
+		# To another container or pod on this host (a DNS server that runs
+		# in a container): not leaving the host.
+{% for i in dns_container_interfaces %}
+		oifname "{{ i | regex_replace('\\+$', '*') }}" return
+{% endfor %}
+{% if container_platform == 'kubernetes' %}
+		# Kubernetes: pods ask CoreDNS (the cluster's DNS service), which may
+		# run on another node, at a cluster address; cluster addresses are
+		# private. CoreDNS itself forwards to the host's resolver (the
+		# kubelet's resolver file, /etc/kubernetes/host-dns.conf).
+		ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } return
+		ip6 daddr fc00::/7 return
+{% endif %}
+		limit rate 3/minute burst 10 packets log prefix "[UFW CONTAINER DNS EGRESS BLOCK] " level warn
+		counter reject
+	}
+}

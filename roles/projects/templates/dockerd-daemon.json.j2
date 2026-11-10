@@ -18,6 +18,13 @@
       bip, pools            projects_docker_bridge / _address_pool: ranges no
                             host network uses (roles/projects/defaults/main.yml)
       registry-mirrors      projects_docker_registry_mirrors, if any
+      dns                   the host's own resolver (dns_container_address,
+                            the dns role), which sends lookups on over TLS
+                            to dns_provider; Docker's embedded DNS on a
+                            Compose network asks it for every name it does
+                            not know itself. Without it Docker hands out the
+                            provider's addresses, queried in plain DNS
+                            (dns_containers_via_host)
     dockerd's own iptables stay on: in rootless mode they live in the
     account's network namespace, and icc false needs them. -#}
 {{ {
@@ -28,6 +35,7 @@
   'userland-proxy': false,
   'bip': projects_docker_bridge,
   'default-address-pools': [{'base': projects_docker_address_pool, 'size': 24}]
-} | combine({'registry-mirrors': projects_docker_registry_mirrors}
+} | combine({'dns': [dns_container_address]} if dns_containers_via_host | bool else {})
+  | combine({'registry-mirrors': projects_docker_registry_mirrors}
              if projects_docker_registry_mirrors | default([]) | length > 0 else {})
   | to_nice_json(indent=2) }}

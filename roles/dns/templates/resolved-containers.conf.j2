@@ -1,0 +1,9 @@
+# Managed by Ansible (dns role) — do not edit; see dns_container_address.
+{# §doc dns.resolved-containers — systemd-resolved answers the containers #}
+# This host's containers send their lookups to {{ dns_container_address }}
+# (hostdns0, hostdns-link.service); systemd-resolved answers there as it
+# does on 127.0.0.53, and sends them on over TLS to dns_provider. A second
+# listener, not a second resolver: one cache and one path for host and
+# containers alike.
+[Resolve]
+DNSStubListenerExtra={{ dns_container_address }}

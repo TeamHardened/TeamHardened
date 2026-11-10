@@ -179,3 +179,14 @@ dns_servers_effective: >-
     {%- endfor -%}
   {%- endif -%}
   {{ out }}
+
+# Whether this host's containers get their DNS from the host's resolver
+# (derived; do not set it): with a dns_provider, on a host that runs
+# containers (a root Docker daemon or rootless projects), and not inside a
+# container itself, where the dns role changes nothing (Molecule's).
+dns_containers_via_host: >-
+  {{ dns_provider | default('quad9') != 'dhcp'
+     and (docker_rootful | bool or projects_engine != 'none')
+     and not (ansible_facts.virtualization_role | default('') == 'guest'
+              and ansible_facts.virtualization_type | default('')
+                  in ['docker', 'podman', 'container', 'containerd', 'lxc']) }}

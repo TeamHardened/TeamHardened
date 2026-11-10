@@ -98,10 +98,12 @@
 #   Mode A — any entry has port: "any" (or egress filtering is off):
 #            container egress is not restricted.
 #   Mode B — otherwise: only listed proto/port(/dest) pairs, everything else
-#            dropped and logged. Note that containers' DNS lookups also leave
-#            through this filter (Docker's embedded resolver forwards from the
-#            container's network), so list udp+tcp/53 when containers resolve
-#            external names.
+#            dropped and logged. Containers' DNS needs no entry with a
+#            dns_provider: they ask the host's resolver (dns_container_address,
+#            input, not forwarded), and the firewall role's container DNS
+#            guard refuses DNS anywhere else before this chain. With
+#            dns_provider: dhcp Docker's embedded resolver forwards from the
+#            container's network, so list udp+tcp/53 then.
 # -----------------------------------------------------------------------------
 
 - name: Collect container egress rules from docker_user entries
