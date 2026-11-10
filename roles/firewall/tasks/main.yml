@@ -163,6 +163,12 @@
     state: present
   when: ansible_facts.os_family == 'Suse'
 
+# UFW's package can bring the kernel modules its rules need for a newer
+# kernel than the one running (Rocky and AlmaLinux cloud images); the host
+# then reboots into it, or the run stops (firewall_kernel_reboot_enabled).
+- name: Check the running kernel can load UFW's rules
+  ansible.builtin.include_tasks: kernel_modules.yml
+
 # -----------------------------------------------------------------------------
 # Step 2: Reset to a clean state (first run only)
 #

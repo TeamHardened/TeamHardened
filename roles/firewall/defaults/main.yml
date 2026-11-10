@@ -47,3 +47,13 @@ firewall_logging_enabled: true # UFW logging at 'low' level; visibility only, ne
 # file publishes it, so the docker role's DOCKER-USER block drops it.
 firewall_blocked_ports: []
 # - { port: "9000", proto: tcp, comment: "Internal API — loopback only" }
+
+# §doc firewall.kernel-reboot-setting — Reboot for the firewall's kernel modules
+# Whether the firewall role may reboot the host when the running kernel
+# cannot load the modules UFW's rules need (tasks/kernel_modules.yml).
+# Happens on a fresh Rocky or AlmaLinux 10 cloud image: it ships only
+# kernel-modules-core, and installing UFW brings kernel-modules for the
+# newest kernel in the repositories, not the one running. UFW is not on yet
+# at that point, so the reboot cannot lock you out. false: the run stops
+# instead and says to reboot and run it again.
+firewall_kernel_reboot_enabled: true
