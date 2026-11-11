@@ -258,6 +258,21 @@
             - not (_distro_supported | bool)
             - unsupported_distro_enabled | default(false) | bool
 
+        # §doc playbook.cloud-init-wait — Wait for the server's first boot
+        # A new cloud server answers SSH before cloud-init has finished its
+        # first boot, which may still be installing or upgrading packages
+        # (cloud-init's package_upgrade). The package manager allows one
+        # writer at a time: the roles' installs would fail on its lock or
+        # collide with it ("An rpm exception occurred: package not
+        # installed"). This waits until cloud-init is done, at most an hour.
+        # Its result is not checked: a first boot that went wrong somewhere
+        # is no reason not to provision the server.
+        - name: Wait for cloud-init to finish the server's first boot
+          ansible.builtin.shell:
+            cmd: command -v cloud-init >/dev/null || exit 0; timeout 3600 cloud-init status --wait >/dev/null
+          changed_when: false
+          failed_when: false
+
         # Update the package cache so subsequent package tasks use current metadata.
         # Each family uses a different package manager; all three are safe to run
         # unconditionally because Ansible's when: guards make only one fire.

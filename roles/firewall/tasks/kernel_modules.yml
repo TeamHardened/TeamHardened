@@ -1,24 +1,15 @@
 ---
 # §doc firewall.kernel-modules — The running kernel can load UFW's rules
 # =============================================================================
-# firewall role — the kernel modules UFW's rules need
+# firewall role — the kernel modules UFW's rules need, checked once more
 #
-# UFW's rules use iptables matches that live in kernel modules: conntrack
-# (connection state), addrtype, limit and recent (rate limits), comment,
-# multiport, and owner (the per-account egress rules). With iptables' nftables
-# backend they also need nft_compat. If the running kernel cannot load them,
-# `ufw enable` fails halfway ("Extension conntrack is not supported, missing
-# kernel module?") and the host has no firewall.
-#
-# That happens on a fresh Rocky or AlmaLinux 10 cloud image: it ships only
-# kernel-modules-core, its kernel is a build made for the image, and
-# installing UFW brings kernel-modules for the newest kernel in the
-# repositories instead, with that kernel. Its modules load once the host runs
-# it, which takes a reboot.
-#
-# firewall_kernel_reboot_enabled: true reboots here, before UFW is enabled,
-# so the reboot cannot lock you out; false stops the run with what to do.
-# Skipped in a container (Molecule), whose kernel is the host's.
+# The base role makes sure the running kernel can load them, rebooting into
+# a newer kernel if it must (roles/base/tasks/kernel_modules.yml explains
+# why). This checks again before UFW is enabled, for a run that left the
+# base role out (--tags firewall): a kernel without them would leave
+# `ufw enable` failed halfway and the host without a firewall. It never
+# reboots: by now the ssh role may have changed how logins work, and the run
+# could not log back in. Skipped in a container (Molecule).
 # =============================================================================
 
 - name: Check that the running kernel has UFW's modules
@@ -30,42 +21,19 @@
     - name: Look for UFW's modules in the running kernel
       ansible.builtin.shell:
         cmd: |
-          for m in {{ _firewall_kernel_modules | join(' ') }}; do
+          for m in {{ firewall_kernel_modules | join(' ') }}; do
             modprobe -n -q "$m" || echo "$m"
           done
         executable: /bin/bash
-      vars:
-        _firewall_kernel_modules: [nft_compat, xt_conntrack, xt_addrtype, xt_limit, xt_recent, xt_comment, xt_multiport, xt_owner]
       register: _firewall_kernel_missing
       changed_when: false
 
-    - name: Stop until the host runs a kernel with UFW's modules
+    - name: Stop before enabling UFW without its modules
       ansible.builtin.fail:
         msg: >-
           The running kernel ({{ ansible_facts.kernel }}) cannot load the
           modules UFW's rules need: {{ _firewall_kernel_missing.stdout_lines | join(', ') }}.
-          Their package was installed for a newer kernel, which the host
-          runs after a reboot. Reboot it (sudo systemctl reboot), then run
-          the playbook again; or set firewall_kernel_reboot_enabled: true to
-          have this role reboot it.
-      when:
-        - _firewall_kernel_missing.stdout_lines | length > 0
-        - not firewall_kernel_reboot_enabled | bool
-
-    - name: Reboot into the kernel that has UFW's modules
-      ansible.builtin.reboot:
-        msg: "Rebooting into the kernel that has the firewall's modules (Ansible firewall role)"
-        reboot_timeout: 1800
-      when: _firewall_kernel_missing.stdout_lines | length > 0
-
-    - name: Look for UFW's modules again after the reboot
-      ansible.builtin.shell:
-        cmd: |
-          for m in {{ _firewall_kernel_missing.stdout_lines | join(' ') }}; do
-            modprobe -n -q "$m" || echo "$m"
-          done
-        executable: /bin/bash
-      register: _firewall_kernel_still_missing
-      changed_when: false
-      failed_when: _firewall_kernel_still_missing.stdout_lines | length > 0
+          Run the whole playbook (its base role installs them and reboots
+          into a kernel that has them, base_kernel_reboot_enabled), or
+          reboot the host into its newest kernel and run it again.
       when: _firewall_kernel_missing.stdout_lines | length > 0

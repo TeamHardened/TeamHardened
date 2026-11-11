@@ -1,0 +1,99 @@
+---
+# §doc base.kernel-modules — The running kernel can load the firewall's rules
+# =============================================================================
+# base role — the kernel modules the firewall's rules need
+#
+# UFW's rules (the firewall role) use iptables matches that live in kernel
+# modules: conntrack (connection state), addrtype, limit and recent (rate
+# limits), comment, multiport, and owner (the per-account egress rules).
+# With iptables' nftables backend they also need nft_compat. If the running
+# kernel cannot load them, `ufw enable` fails halfway ("Extension conntrack
+# is not supported, missing kernel module?") and the host has no firewall.
+#
+# On Rocky and AlmaLinux 10 they are in kernel-modules-extra, which a cloud
+# image does not ship (it has only kernel-modules-core). Left to itself, the
+# package manager installs it with UFW for the NEWEST kernel in the
+# repositories, not the one running, and the running kernel stays without
+# them. So this installs the running kernel's own kernel-modules-extra
+# first; no reboot is needed. Only if that version has left the
+# repositories (an old image, after a minor release moved it to the vault)
+# does it install the newest one and reboot into its kernel.
+#
+# Done here, in the first role, because a reboot must come before the ssh
+# role changes how logins work (no root login, admins only, TOTP): sshd reads
+# its new settings when it starts, and the run must reconnect after the
+# reboot with the login it began with. base_kernel_reboot_enabled: false
+# stops the run instead. Skipped in a container (Molecule), whose kernel is
+# the host's. The firewall role checks again before enabling UFW
+# (roles/firewall/tasks/kernel_modules.yml), for a run that left this role out.
+# =============================================================================
+
+- name: Make sure the running kernel can load the firewall's rules
+  when: not (ansible_facts.virtualization_role | default('') == 'guest'
+         and ansible_facts.virtualization_type | default('') in ['docker', 'podman', 'container', 'containerd', 'lxc'])
+  block:
+    # On Debian, Ubuntu and openSUSE the kernel package carries these modules.
+    # ansible_facts.kernel is the running kernel's version and architecture
+    # (6.12.0-211.16.1.el10_2.0.1.x86_64), which names its own package; a
+    # version no longer in the repositories is not an error here: the check
+    # below finds the modules missing and the reboot takes over.
+    - name: Install the running kernel's extra modules (RHEL/Rocky/AlmaLinux)
+      ansible.builtin.dnf:
+        name: "kernel-modules-extra-{{ ansible_facts.kernel }}"
+        state: present
+      failed_when: false
+      when: ansible_facts.os_family == 'RedHat'
+
+    # modprobe -n only looks: it loads nothing, and counts modules built
+    # into the kernel as present.
+    - name: Look for the firewall's modules in the running kernel
+      ansible.builtin.shell:
+        cmd: |
+          for m in {{ firewall_kernel_modules | join(' ') }}; do
+            modprobe -n -q "$m" || echo "$m"
+          done
+        executable: /bin/bash
+      register: _base_kernel_missing
+      changed_when: false
+
+    # The running kernel's own package is gone: the newest kernel's, which
+    # brings that kernel with it.
+    - name: Install the newest kernel's extra modules (RHEL/Rocky/AlmaLinux)
+      ansible.builtin.dnf:
+        name: kernel-modules-extra
+        state: present
+      when:
+        - _base_kernel_missing.stdout_lines | length > 0
+        - ansible_facts.os_family == 'RedHat'
+
+    - name: Stop until the host runs a kernel with the firewall's modules
+      ansible.builtin.fail:
+        msg: >-
+          The running kernel ({{ ansible_facts.kernel }}) cannot load the
+          modules the firewall's rules need: {{ _base_kernel_missing.stdout_lines | join(', ') }}.
+          Their package is installed for a newer kernel (the running kernel's
+          own is no longer in the repositories), which the host runs after a
+          reboot. Reboot it (sudo systemctl reboot), then run the
+          playbook again; or set base_kernel_reboot_enabled: true to have
+          the playbook reboot it.
+      when:
+        - _base_kernel_missing.stdout_lines | length > 0
+        - not base_kernel_reboot_enabled | bool
+
+    - name: Reboot into the kernel that has the firewall's modules
+      ansible.builtin.reboot:
+        msg: "Rebooting into the kernel that has the firewall's modules (Ansible base role)"
+        reboot_timeout: 1800
+      when: _base_kernel_missing.stdout_lines | length > 0
+
+    - name: Look for the firewall's modules again after the reboot
+      ansible.builtin.shell:
+        cmd: |
+          for m in {{ _base_kernel_missing.stdout_lines | join(' ') }}; do
+            modprobe -n -q "$m" || echo "$m"
+          done
+        executable: /bin/bash
+      register: _base_kernel_still_missing
+      changed_when: false
+      failed_when: _base_kernel_still_missing.stdout_lines | length > 0
+      when: _base_kernel_missing.stdout_lines | length > 0

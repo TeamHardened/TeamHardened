@@ -80,6 +80,12 @@
   ansible.builtin.include_tasks: packages.yml
   tags: packages
 
+# Before the ssh role: a reboot here reconnects with the login the run began
+# with, which the ssh role's settings would refuse after it.
+- name: Make sure the running kernel has the firewall's modules
+  ansible.builtin.include_tasks: kernel_modules.yml
+  tags: packages
+
 - name: Apply kernel sysctl hardening
   ansible.builtin.include_tasks: sysctl.yml
   when: sysctl_hardening_enabled | bool

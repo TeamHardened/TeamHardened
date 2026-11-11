@@ -87,6 +87,17 @@ base_insecure_packages_enabled: false
 # running, expanding remote attack surface; every run warns.
 base_unused_services_enabled: false
 
+# §doc base.kernel-reboot-setting — Reboot for the firewall's kernel modules
+# Whether the base role may reboot the host when the running kernel cannot
+# load the modules the firewall's rules need (tasks/kernel_modules.yml).
+# Rarely needed: on Rocky and AlmaLinux 10 the role installs the running
+# kernel's own kernel-modules-extra, which a cloud image leaves out. Only if
+# that version is no longer in the repositories (an old image) does it
+# install the newest one and reboot into its kernel, before the ssh role
+# changes how you log in, so the run reconnects as it started. false: the
+# run stops instead and says to reboot and run it again.
+base_kernel_reboot_enabled: true
+
 # Whether to enforce the local password-quality policy (pwquality.conf) for
 # sudo/console/service-account passwords. Disabling allows trivially weak
 # local passwords — a direct compromise path for anyone reaching a password

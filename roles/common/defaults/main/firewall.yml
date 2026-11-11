@@ -93,3 +93,11 @@ firewall_egress_allowlist: []
 # false = rules are only ever added; a removed port stays OPEN until you run
 # `sudo ufw delete ...` yourself. See roles/firewall/README.md#rule-pruning .
 firewall_prune_enabled: true
+
+# §doc firewall.kernel-modules-list — The kernel modules UFW's rules need
+# Checked in the running kernel by the base role (which reboots into a
+# kernel that has them, base_kernel_reboot_enabled) and by the firewall role
+# before it enables UFW. nft_compat lets iptables' nftables backend use the
+# xt_ matches: conntrack (connection state), addrtype, limit and recent (rate
+# limits), comment, multiport, and owner (the per-account egress rules).
+firewall_kernel_modules: [nft_compat, xt_conntrack, xt_addrtype, xt_limit, xt_recent, xt_comment, xt_multiport, xt_owner]
