@@ -23,8 +23,8 @@ ExecStart={{ projects_helper }} start {{ item.name }}
 ExecStop={{ projects_helper }} stop {{ item.name }}
 Restart=on-failure
 RestartSec=60s
-# First start pulls (or builds) every image.
-TimeoutStartSec=900
+# First start pulls (or builds) every image (projects_start_timeout_minutes).
+TimeoutStartSec={{ (projects_start_timeout_minutes | int) * 60 }}
 SyslogIdentifier=project-{{ item.name }}
 
 [Install]

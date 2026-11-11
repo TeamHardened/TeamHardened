@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-11-11
+
+- **A project's first start may take an hour** (`projects_start_timeout_minutes`, before: 15 minutes), since it pulls every image. On a slow link, or a small server unpacking large images, the start was stopped halfway, failed the run at "Enable and start each project", and began the pull again.
+
 ## 2026-11-10
 
 - **Fixed: the first run on a fresh Rocky or AlmaLinux 10 cloud image stopped at "Enable UFW"** ("Extension conntrack is not supported, missing kernel module?"), leaving the host without a firewall. The modules UFW's rules need are in `kernel-modules-extra`, which the image leaves out, and installing UFW brought it for the newest kernel in the repositories, not the one running. The base role now installs the running kernel's own copy; only if that is no longer in the repositories does it install the newest and reboot into its kernel, before the ssh role changes how logins work (`base_kernel_reboot_enabled: false` stops the run instead). The firewall role checks again before enabling UFW. Tested in a full first run on a fresh Rocky 10 VM: the running kernel's package was installed and no reboot was needed.

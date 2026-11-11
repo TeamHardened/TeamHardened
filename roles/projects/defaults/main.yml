@@ -27,6 +27,14 @@ projects_subid_base: 1000000000
 # target until N+2 succeeds.
 projects_rollback_generations: 1
 
+# The longest a project's first start may take, in minutes (the unit's
+# TimeoutStartSec). The first start pulls (or builds) every image, which on a
+# slow link, or a small server unpacking large images, can take long; a start
+# stopped at the limit loses the layers still downloading, and begins again a
+# minute later; the security list is told of each failed start. A start that
+# hangs holds back nothing but its own project.
+projects_start_timeout_minutes: 60
+
 # Docker engine only: the address ranges each project's rootless daemon
 # gives its bridge and its Compose networks. They live inside the account's
 # own network namespace, so every account may use the same ones, but they
