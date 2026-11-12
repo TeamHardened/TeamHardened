@@ -84,6 +84,17 @@
 # and the systemd service manager, providing defence-in-depth.
 # =============================================================================
 
+# openSUSE Leap 16 ships PAM's files under /usr/etc/security and leaves
+# /etc/security/limits.d out; pam_limits reads both, and a file in /etc
+# wins over a vendor file of the same name.
+- name: Create the PAM limits directory
+  ansible.builtin.file:
+    path: /etc/security/limits.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Restrict core dumps for all users (PAM limits)
   ansible.builtin.copy:
     dest: /etc/security/limits.d/no-core-dumps.conf
