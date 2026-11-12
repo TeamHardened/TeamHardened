@@ -18,10 +18,25 @@
 # changed_when: false because this command always signals a reload to the
 # kernel; treating every invocation as "changed" would be misleading since
 # the rules content itself drove the notification.
+#
+# Skipped when the kernel's rules are locked (enabled 2): the role's own
+# tasks load the rules, which end with -e 2, before this handler runs (the
+# handlers are flushed later in the play), and a locked kernel refuses
+# every load. openSUSE's augenrules then exits 1, failing the run; the
+# role's tasks already said that a change waits for a reboot
+# (tasks/configure.yml, "Rule changes need a reboot when immutable").
+- name: Read whether the audit rules are locked
+  ansible.builtin.command: auditctl -s
+  changed_when: false
+  failed_when: false
+  register: _auditd_handler_state
+  listen: Reload audit rules
+
 - name: Reload audit rules
   ansible.builtin.command: >
     augenrules --load
   changed_when: false
+  when: "'enabled 2' not in _auditd_handler_state.stdout"
   listen: Reload audit rules
 
 # Triggered when auditd.conf changes or when a full service restart is required.
@@ -30,16 +45,33 @@
 # restart auditd` (and ansible.builtin.systemd/service) is REFUSED — the play
 # would fail on any auditd.conf change. The supported way to restart it on RHEL
 # is the legacy initscript action `service auditd restart`, which bypasses the
-# systemd refusal. On Debian/SUSE the systemd path works normally.
+# systemd refusal.
 - name: Restart auditd (RHEL — via legacy service action, systemd refuses manual stop) # noqa: command-instead-of-module
   ansible.builtin.command: service {{ auditd_service }} restart
   changed_when: true
   listen: Restart auditd
   when: ansible_facts.os_family == 'RedHat'
 
-- name: Restart auditd (Debian/SUSE)
-  ansible.builtin.systemd:
-    name: "{{ auditd_service }}"
-    state: restarted
+# On Debian, Ubuntu and openSUSE, auditd.service requires audit-rules.service,
+# a oneshot that loads the rules again whenever auditd starts. With the
+# rules locked (-e 2, loaded earlier in this run) that load is refused, the
+# dependency fails, and systemd leaves auditd STOPPED: the host would record
+# nothing to disk until a reboot (found on openSUSE Leap 16).
+# ignore-dependencies restarts the daemon alone; its own
+# ExecStartPost=-augenrules --load still loads unlocked rules, and accepts a
+# refusal. The ansible.builtin.systemd module has no job-mode option.
+- name: Restart auditd (Debian/SUSE) # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl restart --job-mode=ignore-dependencies {{ auditd_service }}
+  changed_when: true
   listen: Restart auditd
   when: ansible_facts.os_family != 'RedHat'
+
+# A restart that leaves auditd stopped must not pass silently: the kernel
+# would keep auditing, but nothing would reach the disk or the remote copy.
+- name: Check that auditd is running after the restart
+  # The systemd module with no state only reads the unit's status.
+  ansible.builtin.systemd:
+    name: "{{ auditd_service }}"
+  register: _auditd_active
+  failed_when: _auditd_active.status.ActiveState != 'active'
+  listen: Restart auditd
