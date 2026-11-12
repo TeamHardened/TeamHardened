@@ -565,7 +565,7 @@
               To suppress this prompt, set mail_relay_provider in settings.yml .
               {% if _suggested_provider != 'custom' %}
 
-              Mail for {{ _mail_domain }} is handled by {{ _mail_domain_mx | first | regex_replace('\\.$', '') }}:
+              Mail for {{ _mail_domain }} is handled by {{ _mail_domain_mx | first | regex_replace('\.$', '') }}:
               {{ _suggested_provider }} is the default. With it, the SMTP login is your full
               address there, with an app password; both are asked for later in this run.
               {% endif %}

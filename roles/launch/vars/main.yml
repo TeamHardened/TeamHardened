@@ -47,4 +47,4 @@ _launch_pve_address: >-
      | rejectattr('name', 'equalto', 'lo') | selectattr('ip-addresses', 'defined')
      | map(attribute='ip-addresses') | flatten
      | selectattr('ip-address-type', 'equalto', 'ipv4') | map(attribute='ip-address')
-     | reject('match', '^(127|169\\.254)\\.') | first | default('') }}
+     | reject('match', '^(127|169\.254)\.') | first | default('') }}

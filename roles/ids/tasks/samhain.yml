@@ -133,7 +133,7 @@
     # Rules recording bind() that do not skip samhain; none without auditd.
     ids_samhain_portcheck: >-
       {{ ids_samhain_audit_rules.stdout_lines | default([])
-         | select('search', '-S (\\S*,)?bind(,|\\s|$)')
+         | select('search', '-S (\S*,)?bind(,|\s|$)')
          | reject('search', 'exe!=/usr/sbin/samhain')
          | list | length == 0 }}
 

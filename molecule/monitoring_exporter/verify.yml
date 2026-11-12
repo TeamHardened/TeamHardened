@@ -156,7 +156,7 @@
       ansible.builtin.set_fact:
         failed_collectors: >-
           {{ scrape.stdout_lines | select('match', 'node_scrape_collector_success\{.*\} 0$')
-             | map('regex_replace', '^.*collector="([^"]+)".*$', '\\1') | list }}
+             | map('regex_replace', '^.*collector="([^"]+)".*$', '\1') | list }}
 
     # Baseline: the same binary, unsandboxed, as root, on loopback. Collectors
     # for hardware a container does not have (bonding, infiniband, zfs, RAPL,
@@ -175,7 +175,7 @@
       ansible.builtin.set_fact:
         baseline_failed: >-
           {{ baseline.stdout_lines | select('match', 'node_scrape_collector_success\{.*\} 0$')
-             | map('regex_replace', '^.*collector="([^"]+)".*$', '\\1') | list }}
+             | map('regex_replace', '^.*collector="([^"]+)".*$', '\1') | list }}
 
     - name: Assert the metrics include systemd units, the textfile collector and S.M.A.R.T.
       ansible.builtin.assert:

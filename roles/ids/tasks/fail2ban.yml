@@ -53,7 +53,7 @@
       {{ ids_fail2ban_weakening_keys[item.split('.', 1)[1]] }}
   loop: >-
     {{ ids_fail2ban_jail_changed
-       | select('search', '\\.(' ~ (ids_fail2ban_weakening_keys.keys() | join('|')) ~ ')$') | list }}
+       | select('search', '\.(' ~ (ids_fail2ban_weakening_keys.keys() | join('|')) ~ ')$') | list }}
 
 - name: Install fail2ban and the iptables tools it bans with
   ansible.builtin.package:
