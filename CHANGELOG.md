@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-11-12
 
+- **Fixed: a first run could hang for good on a slow server**, retrying a login that sshd refuses. A first run logs in as the cloud image's account (or root), which the ssh role shuts out of SSH, so the rest of the run depends on its one open connection; Ansible closed that connection after 60 idle seconds, and a gap between two polls of the AIDE baseline was longer. `ansible.cfg` now keeps the connection open through an hour idle (`ControlPersist=60m`, as `scripts/ansible-connect.py` does for admin runs), and notices a dead link within two minutes (`ServerAliveInterval`). After a run the connection stays open on your workstation up to an hour; `scripts/ansible-connect.py --close` ends it. Tested in a full first run on a fresh Debian 13 VM.
 - **Fixed: the first run on a Debian or Ubuntu cloud image, as the image's own account, stopped with "Missing sudo password"** right after the users role deployed the admins' sudo rules. cloud-init gives that account passwordless sudo in `/etc/sudoers.d/90-cloud-init-users`, and the role's file, read after it, required a password of every member of the `sudo` group. The file is now `/etc/sudoers.d/10-admins`, read first. Tested in a full first run on a fresh Debian 13 VM, past the sudo steps.
 
 ## 2026-11-11
