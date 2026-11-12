@@ -163,6 +163,27 @@
       ansible.builtin.package:
         name: "{{ mail_relay_packages }}"
         state: present
+      register: _mail_relay_installed
+
+    # The logging role's host-alert-mail, which hands every alert to
+    # sendmail, starts before this role and sees the file system read-only
+    # except /var/spool/postfix, a path that did not exist yet: its view
+    # stays read-only there, so each alert's postdrop failed ("Read-only
+    # file system") and retried for good. Restarting it now gives it the
+    # new spool; the restart also ends any postdrop left over.
+    - name: Find the alert mailer
+      ansible.builtin.stat:
+        path: /etc/systemd/system/host-alert-mail.service
+      register: _mail_relay_alert_mailer
+      when: _mail_relay_installed is changed
+
+    - name: Restart the alert mailer, which started before Postfix's spool existed
+      ansible.builtin.systemd:
+        name: host-alert-mail.service
+        state: restarted
+      when:
+        - _mail_relay_installed is changed
+        - _mail_relay_alert_mailer.stat.exists | default(false)
 
     # openSUSE's postfix.service runs config.postfix on first start, which
     # regenerates main.cf/master.cf from /etc/sysconfig/postfix when

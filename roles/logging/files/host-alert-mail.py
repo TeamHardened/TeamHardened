@@ -56,6 +56,7 @@ import os
 import re
 import select
 import shlex
+import signal
 import smtplib
 import socket
 import ssl
@@ -177,8 +178,7 @@ class Mailer:
             if ARGS.smtp:
                 self._smtp(msg, conf)
             elif os.access(SENDMAIL, os.X_OK):
-                subprocess.run([SENDMAIL, "-t", "-i"], input=msg.as_bytes(),
-                               check=True, timeout=60)
+                self._sendmail(msg)
             else:
                 # No mail relay on this host (mail_relay_enabled: false).
                 say(f"no {SENDMAIL}; alert {alert_id or subject!r} is in the log only")
@@ -189,6 +189,23 @@ class Mailer:
             say(f"could not send alert {alert_id or subject!r}, "
                 f"trying again in {RETRY}s: {e}")
             return False
+
+    @staticmethod
+    def _sendmail(msg):
+        # In its own process group: Postfix's sendmail hands the message to
+        # its postdrop helper, which keeps retrying while the queue cannot be
+        # written. A timeout that ended only sendmail would leave postdrop
+        # behind, one more for every retry of the alert; this ends both.
+        proc = subprocess.Popen([SENDMAIL, "-t", "-i"], stdin=subprocess.PIPE,
+                                start_new_session=True)
+        try:
+            proc.communicate(msg.as_bytes(), timeout=60)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            raise
+        if proc.returncode != 0:
+            raise subprocess.CalledProcessError(proc.returncode, SENDMAIL)
 
     def _smtp(self, msg, conf):
         host, _, port = ARGS.smtp.rpartition(":")
