@@ -6,7 +6,8 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-11-11
 
-- **A project's first start may take an hour** (`projects_start_timeout_minutes`, before: 15 minutes), since it pulls every image. On a slow link, or a small server unpacking large images, the start was stopped halfway, failed the run at "Enable and start each project", and began the pull again.
+- **Fixed: on Rocky, AlmaLinux and openSUSE, project containers could not read their own checkout or generated secrets**, so the WordPress sample's database stopped at "/run/secrets/db_password: Permission denied" and the project never started. SELinux let containers read only files labelled for them; the projects role now labels `/srv/projects` and each account's secrets directory `container_file_t` (persistent `semanage fcontext` rules, applied with `restorecon`), and installs `policycoreutils-python-utils` for it. Tested in a full first run on a fresh Rocky 10 VM: WordPress and the WAF started and answer.
+- **A project's first start may take an hour** (`projects_start_timeout_minutes`, before: 15 minutes), since it pulls every image. On a slow link, or a small server unpacking large images, the start was stopped halfway, failed the run at "Enable and start each project", and began the pull again. Tested on a Rocky 10 VM without hardware virtualisation, whose first pull took 12 minutes.
 
 ## 2026-11-10
 

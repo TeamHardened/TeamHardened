@@ -42,6 +42,10 @@
 - name: Create the project, builder and pull accounts
   ansible.builtin.include_tasks: accounts.yml
 
+# After the checkouts and the secrets exist, before anything starts.
+- name: Label the files project containers read (SELinux)
+  ansible.builtin.include_tasks: selinux.yml
+
 # Before the firewall block is rewritten: a removed project's containers are
 # stopped while their egress rules still apply.
 - name: Remove accounts and services of projects no longer configured

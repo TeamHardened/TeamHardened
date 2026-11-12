@@ -1,0 +1,69 @@
+---
+# §doc projects.selinux — SELinux labels for the files containers read
+# =============================================================================
+# projects role — SELinux labels for the files a project's containers read
+#
+# On an SELinux host (Rocky, AlmaLinux, openSUSE) a container runs as
+# container_t, which may read only files labelled for containers. The
+# project's checkout (its bind mounts: config files, scripts) is under
+# /srv/projects, labelled var_t, and its generated secrets under the
+# account's home, var_lib_t: both are refused ("Permission denied" inside the
+# container, an AVC denial in the audit log), so a database cannot read its
+# password and the project never starts. Podman's ":z" mount option would
+# relabel them, but a rootless account cannot relabel root's files, and the
+# project's own Compose file should not need to know.
+#
+# So the policy gets two file-context rules (semanage fcontext), labelling
+# the checkouts and every account's secrets directory container_file_t, and
+# restorecon applies them. New files inherit the label of their directory,
+# and Ansible and restorecon follow the rules, so a later checkout, a sample
+# update or a full relabel keeps them. container_file_t is the label shared
+# by all containers (what ":z" gives): SELinux lets any container read these
+# files, but none can reach them unless they are mounted into it, and only
+# projectctl's override chooses the mounts; the 0700 homes and separate UIDs
+# keep projects apart. Skipped where SELinux is off (Debian, Ubuntu:
+# AppArmor confines containers by profile, not by file label).
+# =============================================================================
+
+- name: Label the files project containers read (SELinux)
+  when: ansible_facts.selinux.status | default('disabled') == 'enabled'
+  vars:
+    # Regular expressions, as semanage takes them: each directory and
+    # everything below it.
+    _projects_container_paths:
+      - "{{ projects_dir }}(/.*)?"
+      - "{{ projects_accounts_home }}/[^/]+/{{ projects_secrets_subdir }}(/.*)?"
+  block:
+    # semanage itself (RHEL and openSUSE both name the package so).
+    - name: Install the SELinux policy management tools
+      ansible.builtin.package:
+        name: policycoreutils-python-utils
+        state: present
+
+    - name: Read the local file-context rules
+      ansible.builtin.command:
+        argv: [semanage, fcontext, --list, --locallist]
+      register: _projects_fcontext
+      changed_when: false
+
+    - name: Label project checkouts and secrets for containers
+      ansible.builtin.command:
+        argv: [semanage, fcontext, --add, --type, container_file_t, "{{ item }}"]
+      loop: "{{ _projects_container_paths }}"
+      when: >-
+        not (_projects_fcontext.stdout_lines
+             | select('match', '^' ~ (item | regex_escape) ~ '\s+all files\s+\S+:container_file_t:')
+             | list)
+      changed_when: true
+
+    # -R: the whole tree; -v prints each file it relabels, so the task
+    # reports a change only when one was needed.
+    - name: Apply the labels to the files already there
+      ansible.builtin.command:
+        argv: >-
+          {{ ['restorecon', '-R', '-v', projects_dir]
+             + (projects_running | selectattr('secrets') | map(attribute='account')
+                | map('regex_replace', '^', projects_accounts_home ~ '/')
+                | map('regex_replace', '$', '/' ~ projects_secrets_subdir) | list) }}
+      register: _projects_restorecon
+      changed_when: _projects_restorecon.stdout | length > 0
