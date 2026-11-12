@@ -1,5 +1,13 @@
-# /etc/sudoers.d/admins
+# /etc/sudoers.d/10-admins
 # Managed by Ansible — do not edit manually. Changes will be overwritten.
+#
+# sudo reads /etc/sudoers.d in name order and the LAST matching rule wins.
+# "10-" puts this before cloud-init's 90-cloud-init-users, which gives the
+# provider's default account passwordless sudo: Debian and Ubuntu images put
+# that account in the sudo group, and this file's "%sudo ... ALL", read
+# last, would take its passwordless sudo away in the middle of the first
+# run, which logs in as that account. This file grants; it never restricts,
+# so being read early takes nothing away from it.
 #
 # Superusers (members of the OS {{ users_sudo_group }} group) get full sudo.
 # Project-admins get scoped sudo for their assigned project services only.

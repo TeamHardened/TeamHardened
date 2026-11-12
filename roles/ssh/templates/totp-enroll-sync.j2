@@ -289,7 +289,7 @@ fi
 
 # Step 3: sudo refuses superusers due to renew their password everything
 # but the helper that ends it (set-first-password --check and --renewed;
-# /etc/sudoers.d/admins keeps them out of the I/O log). The last matching
+# /etc/sudoers.d/10-admins keeps them out of the I/O log). The last matching
 # rule wins, so this file sorts last. The whole sudo configuration is
 # checked with it in place, and on an error it is removed again (sudo
 # skips the temporary file: its name has a dot).

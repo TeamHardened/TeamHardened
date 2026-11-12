@@ -536,7 +536,7 @@
 - name: Deploy sudoers fragment for admin group
   ansible.builtin.template:
     src: sudoers_admins.j2
-    dest: /etc/sudoers.d/admins
+    dest: /etc/sudoers.d/10-admins # read before cloud-init's 90-…, the template says why
     owner: root
     group: root
     mode: "0440" # sudoers files must be read-only, no world access

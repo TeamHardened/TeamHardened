@@ -55,13 +55,13 @@ A host marked `unsafe_dev_server=true` in the inventory relaxes this for project
 
 | Threat | Mitigation in the code |
 |---|---|
-| A shared account hiding who did what | [named accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts"), and [every sudo session recorded](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers") |
+| A shared account hiding who did what | [named accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts"), and [every sudo session recorded](templates/sudoers_admins.j2#L23 "§doc users.sudo-superusers") |
 | Root reached without a record | [root password locked](tasks/main.yml#L441 "§doc users.root-lock"); root login over SSH refused by the [ssh](../ssh/README.md) role |
 | Stale keys (departed admins, leaked keys) | [exclusive authorized_keys](tasks/main.yml#L339 "§doc users.keys"): keys not in `admin_users` are removed on every run |
 | A demoted admin keeping old access | [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups"): groups the role no longer grants are removed |
 | A departed admin still able to log in | [suspension](tasks/main.yml#L395 "§doc users.suspension"): shell, password, keys and groups revoked in one run |
 | A UID reused, handing over someone's files | [UIDs checked present and unique](tasks/main.yml#L51 "§doc users.validate"); suspended accounts are kept, never deleted |
-| A project-admin escalating to root | [narrowly scoped sudo](templates/sudoers_admins.j2#L93 "§doc users.sudo-projects"), [one group per project](tasks/main.yml#L184 "§doc users.project-groups"), compose files owned by root |
+| A project-admin escalating to root | [narrowly scoped sudo](templates/sudoers_admins.j2#L101 "§doc users.sudo-projects"), [one group per project](tasks/main.yml#L184 "§doc users.project-groups"), compose files owned by root |
 | A sudo password known to someone other than its admin | accounts are created without one; [each superuser sets their own first one](templates/set-first-password.j2#L6 "§doc users.first-password"), checked against the password policy and never I/O-logged |
 | A sudoers typo locking every admin out | the fragment is [validated with visudo](tasks/main.yml#L535 "§doc users.sudoers-deploy") before it replaces the old one |
 
@@ -123,7 +123,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Recordings add up: every Ansible run records a session for each task it runs as root. Every hour `sudo-io-trim` removes the oldest sessions once all of them pass `sudo_io_max_mb` (1024 MiB), and says so in the journal (`journalctl -u sudo-io-trim`). Which commands ran stays in `/var/log/sudo.log` either way; only the oldest transcripts go. Raise the limit if you must be able to replay sessions further back.
 >
-> **Configurable:** [`users_sudo_session_logging_enabled`](defaults/main.yml#L10 "§doc users.settings") — ⚠️ turning it off keeps the command names but loses the session transcripts `sudoreplay` plays back; sudo access itself never depends on it — and `sudo_io_max_mb`. **In the code:** [the task](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers"), [the trim](templates/sudo-io-trim.j2#L4 "§doc users.sudo-io-trim").
+> **Configurable:** [`users_sudo_session_logging_enabled`](defaults/main.yml#L10 "§doc users.settings") — ⚠️ turning it off keeps the command names but loses the session transcripts `sudoreplay` plays back; sudo access itself never depends on it — and `sudo_io_max_mb`. **In the code:** [the task](templates/sudoers_admins.j2#L23 "§doc users.sudo-superusers"), [the trim](templates/sudo-io-trim.j2#L4 "§doc users.sudo-io-trim").
 >
 > [Read more 🡽](https://www.sudo.ws/)
 
@@ -186,7 +186,7 @@ A superuser controls everything on every runtime. What a project-admin may do wi
 <details>
 <summary><strong>Compose hosts</strong> (Podman or Docker) — full control of their project's own engine, nothing else</summary>
 
-Each project runs as its own unprivileged account, `ct-<project>`, on rootless Podman or its own rootless Docker daemon, so giving a project-admin that account's engine reaches that project and nothing else: no root, no other project. [Their sudo rules](templates/sudoers_admins.j2#L93 "§doc users.sudo-projects") allow `sudo -u ct-<project> podman …` (or `docker …`, as the host's engine is: ps, exec, inspect, volumes, and on Podman secrets), starting, stopping and restarting the project's unit, `sudo project-logs <project>` for its logs, `sudo projectctl update <project>` to apply the project's newest commit and images at once instead of at the next timer run (with the same checks, backup and rollback; only where `update_enabled` is on), and, for a project behind the WAF, `sudo waf-log <project>` for what the WAF blocked on its sites and by which rule. `systemctl status` works without sudo; it is deliberately not granted with it, because as root its pager can open a root shell. Only superusers are in the `docker` group, which matters only where a root Docker daemon runs.
+Each project runs as its own unprivileged account, `ct-<project>`, on rootless Podman or its own rootless Docker daemon, so giving a project-admin that account's engine reaches that project and nothing else: no root, no other project. [Their sudo rules](templates/sudoers_admins.j2#L101 "§doc users.sudo-projects") allow `sudo -u ct-<project> podman …` (or `docker …`, as the host's engine is: ps, exec, inspect, volumes, and on Podman secrets), starting, stopping and restarting the project's unit, `sudo project-logs <project>` for its logs, `sudo projectctl update <project>` to apply the project's newest commit and images at once instead of at the next timer run (with the same checks, backup and rollback; only where `update_enabled` is on), and, for a project behind the WAF, `sudo waf-log <project>` for what the WAF blocked on its sites and by which rule. `systemctl status` works without sudo; it is deliberately not granted with it, because as root its pager can open a root shell. Only superusers are in the `docker` group, which matters only where a root Docker daemon runs.
 
 </details>
 
@@ -309,7 +309,7 @@ This role is tagged `bootstrap` and runs second, after `base` and before `ssh`: 
 
 - **Settings you change:** [admin_users and its fields](../common/defaults/main/users.yml#L6 "§doc users.admin-users"), [the escape hatches and preserved groups](defaults/main.yml#L10 "§doc users.settings"), `project_admins` on each `projects` entry, and `unsafe_dev_server` in the inventory.
 - **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L51 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L123 "§doc users.roles") · [dev servers](tasks/main.yml#L164 "§doc users.dev-server") · [one group per project](tasks/main.yml#L184 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L339 "§doc users.keys") · [suspension](tasks/main.yml#L395 "§doc users.suspension") · [root password locked](tasks/main.yml#L441 "§doc users.root-lock") · [sudoers, validated](tasks/main.yml#L535 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L609 "§doc users.notifications") · [shell profile](tasks/main.yml#L638 "§doc users.profile") · [new passwords after the rules change](tasks/renew_passwords.yml#L10 "§doc users.renew"), run last by [playbook.yml](../../playbook.yml)
-- **sudo**, `templates/sudoers_admins.j2`: [superusers and the session record](templates/sudoers_admins.j2#L15 "§doc users.sudo-superusers") · [project-admins](templates/sudoers_admins.j2#L93 "§doc users.sudo-projects")
+- **sudo**, `templates/sudoers_admins.j2`: [superusers and the session record](templates/sudoers_admins.j2#L23 "§doc users.sudo-superusers") · [project-admins](templates/sudoers_admins.j2#L101 "§doc users.sudo-projects")
 - **The dev-server banner**, [templates/admin_profile.j2](templates/admin_profile.j2#L60 "§doc users.dev-banner")
 
 ## Trade-offs

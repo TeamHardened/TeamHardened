@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-11-12
+
+- **Fixed: the first run on a Debian or Ubuntu cloud image, as the image's own account, stopped with "Missing sudo password"** right after the users role deployed the admins' sudo rules. cloud-init gives that account passwordless sudo in `/etc/sudoers.d/90-cloud-init-users`, and the role's file, read after it, required a password of every member of the `sudo` group. The file is now `/etc/sudoers.d/10-admins`, read first. Tested in a full first run on a fresh Debian 13 VM, past the sudo steps.
+
 ## 2026-11-11
 
 - **Fixed: the first run on openSUSE Leap 16 stopped at the handler "Reload audit rules"** (`augenrules --load` exited 1). The role had already loaded the rules, which lock themselves (`-e 2`), and a locked kernel refuses another load; openSUSE's `augenrules` reports that as a failure. The handler now skips the load while the rules are locked, as the role's tasks do. Tested in a full first run on a fresh Leap 16 VM.
