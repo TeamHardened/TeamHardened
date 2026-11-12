@@ -2078,6 +2078,20 @@
         - _logrotate_check.stdout_lines | select('match', 'error:') | list | length > 0
       tags: [always]
 
+    # Handlers notified since the roles ran, while this run can still
+    # become root as whichever account it logged in as.
+    - name: Run the handlers still waiting
+      ansible.builtin.meta: flush_handlers
+
+    # cloud-init's passwordless sudo for the image's own account, removed in
+    # one of the two passes around the renewal: the one after it when this
+    # run logs in as that account (roles/users/tasks/image_account_sudo.yml).
+    - name: Remove the image account's passwordless sudo
+      ansible.builtin.include_role:
+        name: users
+        tasks_from: image_account_sudo.yml
+      tags: [always]
+
     # §doc playbook.renew-passwords — New passwords after the rules changed
     # Last, after everything else that becomes root: an expired password
     # makes sudo ask its owner to change it first, which would stop the rest
@@ -2087,6 +2101,14 @@
         name: users
         tasks_from: renew_passwords.yml
       when: pam_password_quality_enabled | default(true) | bool
+      tags: [always]
+
+    - name: Remove the image account's passwordless sudo (the run's own login)
+      ansible.builtin.include_role:
+        name: users
+        tasks_from: image_account_sudo.yml
+      vars:
+        users_image_sudo_last: true
       tags: [always]
 
     - name: Display post-install summary

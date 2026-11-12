@@ -1,4 +1,5 @@
 # Changelog
+- **The cloud image's own account loses its passwordless sudo at the end of the run.** cloud-init grants it in `/etc/sudoers.d/90-cloud-init-users`; the first run, which logs in as that account, now removes that file as its last step, and every later run removes it again if cloud-init wrote it back (a server's first boot from a golden image). Afterwards sudo is only the admins', with their own passwords; run the playbook as your own admin account. Tested in a full first run on a fresh Debian 13 VM.
 
 Changes that affect a provisioned host or its configuration, newest first. **Read the entries since your last run before running the playbook again**: entries marked ⚠️ need action first. The project has no version numbers; entries are dated by the day the change was committed. Smaller changes are in `git log`.
 
