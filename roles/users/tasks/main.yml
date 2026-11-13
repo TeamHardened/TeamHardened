@@ -470,6 +470,28 @@
 # accidentally lock an admin out of sudo itself.
 # =============================================================================
 
+# §doc users.classic-sudo — Classic sudo where sudo-rs is the default
+# Ubuntu 26.04 makes sudo-rs (a rewrite of sudo in Rust) its sudo, through
+# the alternatives system, and keeps the classic sudo installed beside it as
+# /usr/bin/sudo.ws. sudo-rs has no session recording (log_input, log_output,
+# sudoreplay), no logfile and no log_host, so it refuses the admins' sudoers
+# file, and on such a host every admin's session would go unrecorded. The
+# alternative is pointed at classic sudo (sudo, sudoedit and visudo together)
+# before any sudoers file is deployed. Set by hand ("manual" mode), it stays
+# when either package is upgraded. To go back to sudo-rs, which Ubuntu chose
+# for its memory safety, you would first have to give up session recording:
+# sudo update-alternatives --auto sudo
+- name: Check whether sudo-rs is installed beside classic sudo
+  ansible.builtin.stat:
+    path: /usr/bin/sudo.ws
+  register: _users_sudo_ws
+
+- name: Use classic sudo, which records sessions, instead of sudo-rs
+  community.general.alternatives:
+    name: sudo
+    path: /usr/bin/sudo.ws
+  when: _users_sudo_ws.stat.exists
+
 # No point keeping an I/O log directory around when logging is disabled.
 - name: Create sudo I/O log directory
   ansible.builtin.file:

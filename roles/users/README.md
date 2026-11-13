@@ -64,7 +64,7 @@ A host marked `unsafe_dev_server=true` in the inventory relaxes this for project
 | A project-admin escalating to root | [narrowly scoped sudo](templates/sudoers_admins.j2#L101 "§doc users.sudo-projects"), [one group per project](tasks/main.yml#L184 "§doc users.project-groups"), compose files owned by root |
 | A sudo password known to someone other than its admin | accounts are created without one; [each superuser sets their own first one](templates/set-first-password.j2#L6 "§doc users.first-password"), checked against the password policy and never I/O-logged |
 | The cloud image's own account staying root without a password | [cloud-init's grant removed](tasks/image_account_sudo.yml#L11 "§doc users.image-sudo") at the end of every run, once the run no longer needs it |
-| A sudoers typo locking every admin out | the fragment is [validated with visudo](tasks/main.yml#L535 "§doc users.sudoers-deploy") before it replaces the old one |
+| A sudoers typo locking every admin out | the fragment is [validated with visudo](tasks/main.yml#L557 "§doc users.sudoers-deploy") before it replaces the old one |
 
 ### Security measures in detail
 
@@ -124,6 +124,8 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Recordings add up: every Ansible run records a session for each task it runs as root. Every hour `sudo-io-trim` removes the oldest sessions once all of them pass `sudo_io_max_mb` (1024 MiB), and says so in the journal (`journalctl -u sudo-io-trim`). Which commands ran stays in `/var/log/sudo.log` either way; only the oldest transcripts go. Raise the limit if you must be able to replay sessions further back.
 >
+> Ubuntu 26.04 ships sudo-rs (a rewrite of sudo in Rust) as its `sudo`, which records no sessions, so the role switches such a host back to the classic sudo that Ubuntu installs beside it ([the task](tasks/main.yml#L473 "§doc users.classic-sudo")).
+>
 > **Configurable:** [`users_sudo_session_logging_enabled`](defaults/main.yml#L10 "§doc users.settings") — ⚠️ turning it off keeps the command names but loses the session transcripts `sudoreplay` plays back; sudo access itself never depends on it — and `sudo_io_max_mb`. **In the code:** [the task](templates/sudoers_admins.j2#L23 "§doc users.sudo-superusers"), [the trim](templates/sudo-io-trim.j2#L4 "§doc users.sudo-io-trim").
 >
 > [Read more 🡽](https://www.sudo.ws/)
@@ -137,7 +139,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > sudo asks superusers for their password, the speed bump against a stolen session. A password the playbook handed out would be known to whoever set it, so accounts are created without one. The one sudo rule a superuser can use without a password runs `/usr/local/sbin/set-first-password`, which changes only the caller's own account, only while it has no password at all, and only to one that meets the host's [password standard](../base/README.md#password-standards) (`pwscore`). sudo does not I/O-log it, since its input is the password. `set-sudo-password` shows the rules in plain words (written from the same settings as the check), says why a password was refused, and asks for another until one is accepted. The password is required, not offered: until a superuser has one, every SSH login (key + code) can only choose it, through the ssh role's forced first-login command, and sudo, Ansible as them, and every other command wait. A check that cannot run at all (a broken `pwquality.conf`) is reported as the server's fault, not the password's, and alerted to the security list. Later changes are `passwd`, which asks for the current one. Each first password raises a notice to the security list; every run lists superusers who have none yet, and their every login reminds them.
 >
-> **In the code:** [the helper](templates/set-first-password.j2#L6 "§doc users.first-password"), [the tasks](tasks/main.yml#L545 "§doc users.first-password-tasks").
+> **In the code:** [the helper](templates/set-first-password.j2#L6 "§doc users.first-password"), [the tasks](tasks/main.yml#L567 "§doc users.first-password-tasks").
 
 </details>
 
@@ -309,7 +311,7 @@ This role is tagged `bootstrap` and runs second, after `base` and before `ssh`: 
 ## Where it lives in the code
 
 - **Settings you change:** [admin_users and its fields](../common/defaults/main/users.yml#L6 "§doc users.admin-users"), [the escape hatches and preserved groups](defaults/main.yml#L10 "§doc users.settings"), `project_admins` on each `projects` entry, and `unsafe_dev_server` in the inventory.
-- **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L51 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L123 "§doc users.roles") · [dev servers](tasks/main.yml#L164 "§doc users.dev-server") · [one group per project](tasks/main.yml#L184 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L339 "§doc users.keys") · [suspension](tasks/main.yml#L395 "§doc users.suspension") · [root password locked](tasks/main.yml#L441 "§doc users.root-lock") · [sudoers, validated](tasks/main.yml#L535 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L609 "§doc users.notifications") · [shell profile](tasks/main.yml#L638 "§doc users.profile") · [new passwords after the rules change](tasks/renew_passwords.yml#L11 "§doc users.renew") and [the image account's sudo removed](tasks/image_account_sudo.yml#L11 "§doc users.image-sudo"), both run last by [playbook.yml](../../playbook.yml)
+- **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L51 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L123 "§doc users.roles") · [dev servers](tasks/main.yml#L164 "§doc users.dev-server") · [one group per project](tasks/main.yml#L184 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L339 "§doc users.keys") · [suspension](tasks/main.yml#L395 "§doc users.suspension") · [root password locked](tasks/main.yml#L441 "§doc users.root-lock") · [classic sudo, not sudo-rs](tasks/main.yml#L473 "§doc users.classic-sudo") · [sudoers, validated](tasks/main.yml#L557 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L631 "§doc users.notifications") · [shell profile](tasks/main.yml#L660 "§doc users.profile") · [new passwords after the rules change](tasks/renew_passwords.yml#L11 "§doc users.renew") and [the image account's sudo removed](tasks/image_account_sudo.yml#L11 "§doc users.image-sudo"), both run last by [playbook.yml](../../playbook.yml)
 - **sudo**, `templates/sudoers_admins.j2`: [superusers and the session record](templates/sudoers_admins.j2#L23 "§doc users.sudo-superusers") · [project-admins](templates/sudoers_admins.j2#L101 "§doc users.sudo-projects")
 - **The dev-server banner**, [templates/admin_profile.j2](templates/admin_profile.j2#L60 "§doc users.dev-banner")
 
@@ -319,6 +321,7 @@ This role is tagged `bootstrap` and runs second, after `base` and before `ssh`: 
 - **Revocation reaches new sessions.** Processes of a session that was open during the run keep the old groups until logout.
 - **Dev servers trade isolation for convenience** for project-admins; never on a host with production data.
 - **Any change to the password rules asks for new passwords,** looser ones included: the role cannot tell a stricter rule set from a looser one. The comparison is by day, so a password set on the day the rules changed is kept.
+- **Classic sudo instead of sudo-rs on Ubuntu.** sudo-rs is written in a memory-safe language, which rules out a class of bugs classic sudo has had; it cannot record sessions, which this role relies on. `sudo update-alternatives --auto sudo` goes back to it, but only after `users_sudo_session_logging_enabled: false`, or sudo-rs refuses the admins' sudoers file.
 - **The escape hatches** (`users_unmanaged_keys_enabled`, `users_root_password_enabled`, `users_sudo_session_logging_enabled`) each print a warning on every run while relaxed (the first two turned on, the last off); what each gives up is in its measure entry above.
 
 ## Going further
