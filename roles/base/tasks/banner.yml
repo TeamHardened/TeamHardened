@@ -57,6 +57,30 @@
 # Removing the dynamic scripts ensures our banner is the only thing displayed.
 # On distributions or minimal images without these scripts the task is a
 # no-op: state: absent on a missing file reports "ok", never an error.
+#
+# Ubuntu's motd-news.timer runs 50-motd-news twice a day to fetch news from
+# motd.ubuntu.com (a request that also reports the release and machine type).
+# With the script gone, each run would fail (status=203/EXEC) and leave a
+# failed unit behind, so the timer is stopped first, then masked so a
+# base-files upgrade cannot turn it back on.
+- name: Check for Ubuntu's motd news timer
+  ansible.builtin.stat:
+    path: /usr/lib/systemd/system/motd-news.timer
+  register: _base_motd_news_timer
+
+- name: Stop Ubuntu's motd news timer
+  ansible.builtin.systemd:
+    name: motd-news.timer
+    enabled: false
+    state: stopped
+  when: _base_motd_news_timer.stat.exists
+
+- name: Mask Ubuntu's motd news timer
+  ansible.builtin.systemd:
+    name: motd-news.timer
+    masked: true
+  when: _base_motd_news_timer.stat.exists
+
 - name: Remove cloud-init dynamic motd scripts (Ubuntu)
   ansible.builtin.file:
     path: "/etc/update-motd.d/{{ item }}"

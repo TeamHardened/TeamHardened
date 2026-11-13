@@ -29,13 +29,20 @@
 # package's timer and mask it — a mask also survives package upgrades, which
 # would otherwise re-enable the timer. (The package's /etc/cron.daily
 # fallback already exits on systemd hosts.) To use Debian's job instead,
-# unmask it and disable security-scan-aide.timer.
-- name: Disable the aide package's own daily check timer (Debian/Ubuntu)
+# unmask it and disable security-scan-aide.timer. Stopped before it is
+# masked: masking a running timer makes systemd report its unit vanished
+# and leave the timer failed.
+- name: Stop the aide package's own daily check timer (Debian/Ubuntu)
   ansible.builtin.systemd:
     name: dailyaidecheck.timer
     enabled: false
-    masked: true
     state: stopped
+  when: ansible_facts.os_family == 'Debian'
+
+- name: Mask the aide package's own daily check timer (Debian/Ubuntu)
+  ansible.builtin.systemd:
+    name: dailyaidecheck.timer
+    masked: true
   when: ansible_facts.os_family == 'Debian'
 
 - name: Create AIDE database directory

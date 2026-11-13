@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-11-13
+
+- **Fixed: Debian and Ubuntu hosts showed failed units after the first run** (`systemctl --failed`). The security_scanning role masked the aide package's `dailyaidecheck.timer` while it was running, which leaves a timer failed; it is now stopped first, then masked. On Ubuntu, `motd-news.timer` kept running the news script the base role removes (and fetched news from motd.ubuntu.com); the base role now stops and masks it too. Tested on the Ubuntu 26.04 VM: both timers end inactive, not failed.
+
 ## 2026-11-12
 
 - **Fixed: the first run on Ubuntu 26.04 stopped at the admins' sudo rules** ("unknown setting: 'log_input'"). Ubuntu 26.04's `sudo` is sudo-rs, which cannot record sessions. The users role now switches it back to the classic sudo Ubuntu installs beside it (`update-alternatives`), so sessions are recorded on every distribution; the role's README says what that trades away. Tested on a fresh Ubuntu 26.04 VM: the first run passed the sudo steps and sudo recorded its sessions.
