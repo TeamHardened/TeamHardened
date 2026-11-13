@@ -7,6 +7,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 ## 2026-11-13
 
 - **Fixed: Debian and Ubuntu hosts showed failed units after the first run** (`systemctl --failed`). The security_scanning role masked the aide package's `dailyaidecheck.timer` while it was running, which leaves a timer failed; it is now stopped first, then masked. On Ubuntu, `motd-news.timer` kept running the news script the base role removes (and fetched news from motd.ubuntu.com); the base role now stops and masks it too. Tested on the Ubuntu 26.04 VM: both timers end inactive, not failed.
+- **Fixed: the vendor package updater could be stopped during its AIDE refresh.** `vendor-package-update.service` has a one-hour limit, which also covers the AIDE baseline refresh run after an upgrade; on a slow server the refresh alone took longer, and the unit failed. The limit now adds `aide_init_timeout_minutes` (90 minutes with the defaults).
 
 ## 2026-11-12
 

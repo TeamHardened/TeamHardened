@@ -16,6 +16,8 @@ aide_enabled: true # Cryptographic file integrity baseline
 # minutes on most servers; raise it for a slow disk or CPU (a small VPS, a
 # VM without hardware virtualisation). A failed first build leaves no
 # baseline, so the next run starts it again.
+# The vendor package updater's time limit (base role) gets the same
+# minutes on top of its hour, for the refresh that follows an upgrade.
 aide_init_timeout_minutes: 30
 rkhunter_enabled: true # Rootkit and backdoor scanner
 clamav_enabled: true # Malware scanner (broad coverage)

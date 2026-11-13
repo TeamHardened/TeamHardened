@@ -111,7 +111,10 @@
 # services from maintainer scripts, so the usual systemd sandboxing options
 # (ProtectSystem, ReadOnlyPaths, ...) would break upgrades and are not used.
 # TimeoutStartSec stops a hung mirror from holding the package lock forever;
-# the script emails a failure alert when it is terminated.
+# the script emails a failure alert when it is terminated. The limit also
+# covers the AIDE baseline refresh the security_scanning role runs after an
+# upgrade (ExecStartPost), so it gets aide_init_timeout_minutes on top: on a
+# slow server that refresh alone can take longer than the hour.
 - name: Deploy vendor package systemd services
   ansible.builtin.copy:
     dest: "/etc/systemd/system/vendor-package-{{ item.mode }}.service"
@@ -126,7 +129,7 @@
       [Service]
       Type=oneshot
       ExecStart=/usr/local/sbin/vendor-package-update.sh {{ item.mode }}
-      TimeoutStartSec=1h
+      TimeoutStartSec={{ 60 + ((aide_init_timeout_minutes | int) if (aide_enabled | bool) else 0) }}min
       StandardOutput=journal
       StandardError=journal
     owner: root
