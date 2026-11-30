@@ -33,6 +33,12 @@
         tasks_from: alerts
       vars: *test_vars
 
+    - name: Install the job duration recorder (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: durations
+      vars: *test_vars
+
   roles:
     - role: security_scanning
       vars: *test_vars

@@ -91,6 +91,11 @@
   when: sysctl_hardening_enabled | bool
   tags: sysctl
 
+# Before the roles whose long jobs record how long they took (AIDE, projects).
+- name: Install the job duration recorder
+  ansible.builtin.include_tasks: durations.yml
+  tags: durations
+
 # Before anything that raises alerts: every alert script calls host-alert.
 - name: Install the alert helper
   ansible.builtin.include_tasks: alerts.yml

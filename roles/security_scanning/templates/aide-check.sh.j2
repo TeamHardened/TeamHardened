@@ -43,7 +43,14 @@ exec 9>/run/aide.lock
 flock 9
 
 AIDE_EXIT=0
+STARTED=$(date +%s)
 aide --config {{ security_scanning_aide_config | quote }} --check >> "$REPORT" 2>&1 9>&- || AIDE_EXIT=$?
+# A completed scan (0-7: changes or none; 8 and up are errors) tells the
+# playbook how long a whole AIDE scan takes here, for its time limits
+# (/usr/local/sbin/record-duration).
+if (( AIDE_EXIT <= 7 )) && [[ -x /usr/local/sbin/record-duration ]]; then
+    /usr/local/sbin/record-duration aide-scan $(( $(date +%s) - STARTED )) 9>&- || true
+fi
 
 if [[ $AIDE_EXIT -ne 0 ]]; then
     SEVERITY="INTEGRITY VIOLATION"

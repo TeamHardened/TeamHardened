@@ -1,0 +1,20 @@
+---
+# The record of how long the long jobs take on this host, which the playbook
+# sizes its time limits from (templates/record-duration.j2 says why). Before
+# the roles whose jobs record into it: security_scanning (AIDE) and projects.
+- name: Install the job duration recorder
+  ansible.builtin.template:
+    src: record-duration.j2
+    dest: /usr/local/sbin/record-duration
+    owner: root
+    group: root
+    mode: "0755"
+    validate: bash -n %s
+
+- name: Create the directory of job durations
+  ansible.builtin.file:
+    path: /var/lib/host-resources
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"

@@ -1,0 +1,153 @@
+---
+# =============================================================================
+# Size the run to this host — imported by playbook.yml's pre_tasks
+#
+# Fixed time limits fail on a slow server and a feature set that fits a
+# large one overloads a small one, without either being obvious beforehand.
+# These tasks measure the host at the start of every run (a second of CPU,
+# no writes), read how long its long jobs took on earlier runs, set
+# Ansible's own timeout for the run, and warn when the enabled features need
+# more memory or disk than the host has. The time limits themselves are
+# worked out where they are used (roles/common/vars/main.yml, "Time limits
+# sized to the host"). docs/design/resource-plan.md explains the design.
+# =============================================================================
+
+# §doc playbook.host-benchmark — How fast this host hashes data
+# One second of SHA-512 over a buffer in memory, in Python (which Ansible
+# needs on the host anyway): how much the CPU gets through, the main cost
+# of an AIDE scan, which hashes every file several times over. It reads no
+# disk and writes nothing. A busy host measures slower than it is, which
+# only makes the limits longer.
+- name: Measure how fast this host hashes data
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_facts.python.executable | default('/usr/bin/python3') }}"
+      - -c
+      - |
+        import hashlib, os, time
+        buf = os.urandom(1 << 20)
+        h = hashlib.sha512()
+        n = 0
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 1.0:
+            h.update(buf)
+            n += 1
+        print(round(n / (time.monotonic() - t0), 1))
+  register: _host_bench
+  changed_when: false
+  check_mode: false
+  become: false
+
+# Written by record-duration (base role) after each AIDE scan and project
+# start; missing on a first run.
+- name: Read how long the long jobs took on earlier runs
+  ansible.builtin.slurp:
+    src: /var/lib/host-resources/durations
+  register: _host_durations_file
+  failed_when: false
+
+# host_durations: each job's recorded durations in seconds, by name
+# ({'aide-scan': [2604, 2710], 'project-start-blog': [2866]}).
+- name: Note the host's speed and its recorded job durations
+  ansible.builtin.set_fact:
+    host_hash_mbps: "{{ _host_bench.stdout | float }}"
+    host_durations: >-
+      {%- set out = {} -%}
+      {%- if _host_durations_file.content is defined -%}
+        {%- for line in (_host_durations_file.content | b64decode).splitlines() -%}
+          {%- set f = line.split() -%}
+          {%- if f | length >= 2 and f[1] is match('^[0-9]+$') -%}
+            {%- set _ = out.update({f[0]: out.get(f[0], []) + [f[1] | int]}) -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endif -%}
+      {{ out }}
+
+# §doc playbook.connection-timeout — Ansible's wait, longer on a slow host
+# ansible_timeout is the connection plugin's timeout, which also bounds the
+# wait for sudo's prompt; set as a fact, it applies from the next task on.
+# An ansible_timeout from the inventory (hosts.yml) is left alone.
+- name: Give a slow host longer to answer
+  ansible.builtin.set_fact:
+    ansible_timeout: >-
+      {{ (connection_timeout_seconds | int) if connection_timeout_seconds | string != 'auto'
+         else ([30 * (host_slowness | float), 120] | min | round(0, 'ceil') | int) }}
+  when: hostvars[inventory_hostname]['ansible_timeout'] is not defined
+
+# §doc playbook.resource-check — Do the enabled features fit?
+# resource_estimates (roles/common/defaults/main/resources.yml) for the
+# features, and each project's memory_mb and disk_mb (or its sample's
+# figures, or resource_project_default) plus its engine's memory. Disk counts the local file
+# systems' whole size: what the system already uses is in the first entry.
+- name: Add up the memory and disk the enabled features need
+  ansible.builtin.set_fact:
+    _host_needs: >-
+      {%- set rows = [] -%}
+      {%- for e in resource_estimates if e.enabled | bool -%}
+        {%- set _ = rows.append({'name': e.name, 'memory_mb': e.memory_mb | int, 'disk_mb': e.disk_mb | int}) -%}
+      {%- endfor -%}
+      {%- if projects_engine != 'none' -%}
+        {%- for p in host_projects -%}
+          {%- set guess = resource_sample_estimates[p.repo | default('')] | default(resource_project_default) -%}
+          {%- set _ = rows.append({'name': 'project ' ~ p.name,
+                                   'memory_mb': (p.memory_mb | default(guess.memory_mb) | int)
+                                                + (resource_engine_mb[projects_engine] | default(0) | int),
+                                   'disk_mb': p.disk_mb | default(guess.disk_mb) | int}) -%}
+        {%- endfor -%}
+      {%- endif -%}
+      {{ rows }}
+    _host_disk_total_mb: >-
+      {%- set seen = [] -%}
+      {%- set total = namespace(mb=0) -%}
+      {%- for m in ansible_facts.mounts | default([])
+            if m.fstype in ['ext2', 'ext3', 'ext4', 'xfs', 'btrfs'] and m.device not in seen -%}
+        {%- set _ = seen.append(m.device) -%}
+        {%- set total.mb = total.mb + m.size_total / 1048576 -%}
+      {%- endfor -%}
+      {{ total.mb | int }}
+  when: resource_check_enabled | bool
+
+- name: Warn that the enabled features need more than this host has
+  vars:
+    _mem_need: "{{ _host_needs | map(attribute='memory_mb') | sum }}"
+    _disk_need: "{{ _host_needs | map(attribute='disk_mb') | sum }}"
+    _mem_have: "{{ ansible_facts.memtotal_mb | default(0) | int }}"
+    _disk_have: "{{ _host_disk_total_mb | int }}"
+    # A host whose hardware facts are missing (0) is not judged on them.
+    _short_mem: "{{ _mem_have | int > 0 and _mem_need | int > _mem_have | int }}"
+    _short_disk: "{{ _disk_have | int > 0 and _disk_need | int > _disk_have | int }}"
+    _what: >-
+      {{ ((['memory'] if _short_mem | bool else []) + (['disk'] if _short_disk | bool else [])) | join(' and ') }}
+  ansible.builtin.debug:
+    msg: |-
+      ⚠️  WARNING: the enabled features need more {{ _what }} than {{ inventory_hostname }} has.
+      {% if _short_mem | bool %}
+      Memory: about {{ _mem_need }} MB needed, {{ _mem_have }} MB installed. Short of memory, the
+      server swaps, or the kernel ends a service (often the database or the malware scanner).
+      {% endif %}
+      {% if _short_disk | bool %}
+      Disk: about {{ _disk_need }} MB needed, {{ _disk_have }} MB in all. Short of disk, logs and
+      alerts stop being written.
+      {% endif %}
+      What needs the most (estimates, in MB of memory / disk):
+      {% for r in _host_needs | sort(attribute=('memory_mb' if _short_mem | bool else 'disk_mb'), reverse=true) %}
+        {{ '%6d / %6d' | format(r.memory_mb, r.disk_mb) }}  {{ r.name }}
+      {% endfor %}
+      Give the server more {{ 'memory' if _short_mem | bool else 'disk' }}, or turn off what it can do without
+      (the setting is named beside each feature). The figures are rough
+      (resource_estimates in roles/common/defaults/main/resources.yml); give a project its own
+      with memory_mb and disk_mb on its projects entry. resource_check_enabled: false leaves
+      this check out.
+  when:
+    - resource_check_enabled | bool
+    - _short_mem | bool or _short_disk | bool
+
+- name: Show the time limits for this host
+  ansible.builtin.debug:
+    msg: >-
+      This host hashes {{ host_hash_mbps }} MB/s ({{ 'as fast as a small VPS or faster'
+      if host_slowness | float <= 1 else ('%.1f' | format(100 / ([host_hash_mbps | float, 0.1] | max)))
+      ~ ' times slower than a small VPS' }}). Limits for this run: connection and sudo
+      {{ ansible_timeout | default(30) }} s; AIDE baseline {{ aide_init_timeout_effective_minutes }} min
+      (on a first run worked out again once the packages are installed); a project's start
+      {{ projects_start_timeout_effective_minutes }} min.

@@ -135,23 +135,41 @@
     path: "{{ security_scanning_aide_db_path }}"
   register: security_scanning_aide_db
 
+# The time limit below, with aide_init_timeout_minutes: auto, comes from
+# how much the disk holds (roles/common/vars/main.yml): by now the packages
+# and images are in place, far more than when the run started, so the mounts
+# are read again.
+- name: Read how much the disk holds now, for the baseline's time limit
+  ansible.builtin.setup:
+    gather_subset: ['!all', '!min', 'hardware']
+    filter: ['ansible_mounts']
+  when:
+    - not security_scanning_aide_db.stat.exists
+    - aide_init_timeout_minutes | string == 'auto'
+
 # §doc scan.aide-baseline — The baseline, built once
 # Under the lock the check and the refresh take (aide-check.sh.j2): two
 # scans at once would each take twice as long. Not flock(1)'s own form
 # (flock FILE command): it hands its descriptor to aide, and Debian's
 # configuration runs the LVM tools, which report it as leaked, an error to
-# AIDE. exec ... 9>&- starts aide without it.
+# AIDE. aide gets no copy of it (9>&-). A finished baseline records how long
+# it took (record-duration, base role): later runs size the limit from it.
 - name: Initialise AIDE baseline database (first run only — may take several minutes)
   ansible.builtin.command:
     argv:
       - bash
       - -c
-      - exec 9>/run/aide.lock && flock 9 && exec {{ security_scanning_aide_init_command }} 9>&-
+      - >-
+        exec 9>/run/aide.lock && flock 9 && started=$(date +%s) &&
+        { {{ security_scanning_aide_init_command }} 9>&-; rc=$?;
+        if [ "$rc" -eq 0 ] && [ -x /usr/local/sbin/record-duration ]; then
+        /usr/local/sbin/record-duration aide-scan $(( $(date +%s) - started )) 9>&- || true; fi;
+        exit "$rc"; }
   when: not security_scanning_aide_db.stat.exists
   changed_when: true
   # async allows the playbook to continue while the long-running init
-  # finishes; past aide_init_timeout_minutes Ansible stops it and fails
-  async: "{{ aide_init_timeout_minutes | int * 60 }}"
+  # finishes; past the limit Ansible stops it and fails
+  async: "{{ aide_init_timeout_effective_minutes | int * 60 }}"
   poll: 30
 
 # aide --init writes to security_scanning_aide_db_new_path (database_out in

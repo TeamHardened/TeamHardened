@@ -13,11 +13,14 @@ aide_enabled: true # Cryptographic file integrity baseline
 # How long the playbook lets AIDE build or rebuild a baseline before it
 # stops the build and fails the run: the first one (security_scanning), and
 # the rebuild after the gui role installs or removes the desktop. A few
-# minutes on most servers; raise it for a slow disk or CPU (a small VPS, a
-# VM without hardware virtualisation). A failed first build leaves no
-# baseline, so the next run starts it again.
-# The vendor package updater's time limit (base role) gets the same
-# minutes on top of its hour, for the refresh that follows an upgrade.
-aide_init_timeout_minutes: 30
+# minutes on most servers, hours on a slow one (a small VPS, a VM without
+# hardware virtualisation). auto works it out for this host, from its disk
+# and speed on a first run and from how long its AIDE scans took afterwards
+# (roles/common/vars/main.yml, "Time limits sized to the host"), never
+# below 30; a number of minutes sets it. A failed first build leaves no
+# baseline, so the next run starts it again. The vendor package updater's
+# time limit (base role) gets the same minutes on top of its hour, for the
+# refresh that follows an upgrade.
+aide_init_timeout_minutes: auto
 rkhunter_enabled: true # Rootkit and backdoor scanner
 clamav_enabled: true # Malware scanner (broad coverage)

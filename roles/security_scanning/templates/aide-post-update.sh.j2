@@ -89,7 +89,13 @@ exec 9>/run/aide.lock
 flock 9
 
 AIDE_EXIT=0
+STARTED=$(date +%s)
 aide --config {{ security_scanning_aide_config | quote }} --update >> "$LOG" 2>&1 9>&- || AIDE_EXIT=$?
+# How long the whole scan took, for the playbook's time limits (as in
+# aide-check.sh).
+if (( AIDE_EXIT <= 7 )) && [[ -x /usr/local/sbin/record-duration ]]; then
+    /usr/local/sbin/record-duration aide-scan $(( $(date +%s) - STARTED )) 9>&- || true
+fi
 
 if (( AIDE_EXIT <= 7 )); then
     # 0 (no changes) or 1–7 (changes recorded) — a new database was written.

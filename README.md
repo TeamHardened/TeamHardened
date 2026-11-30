@@ -78,6 +78,8 @@ The playbook refuses to run on any other release (including older releases of th
 | A Kubernetes node | | add 0.15–0.3 GB, plus your Kubernetes distribution's own needs | add your data × the Longhorn replica count |
 | The monitoring server | add 1 core | add 0.7–1.5 GB | add 1.5 GB, plus 2–3 GB of metrics per 10 hosts kept 30 days |
 
+Every run adds up what the features you enabled need, and warns when the server has less memory or disk; it also measures the server's speed, to give its long jobs (AIDE's baseline, a project's first start) and Ansible's own wait enough time on a slow server ([how](docs/design/resource-plan.md)).
+
 <details>
 <summary><strong>Install prerequisites on Windows (within WSL), Mac, or Linux</strong></summary>
 

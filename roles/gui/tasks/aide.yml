@@ -22,5 +22,5 @@
     - aide_enabled | bool
     - security_scanning_enabled | bool
     - _gui_aide_refresh.stat.exists
-  async: "{{ aide_init_timeout_minutes | int * 60 }}"
+  async: "{{ aide_init_timeout_effective_minutes | int * 60 }}"
   poll: 30

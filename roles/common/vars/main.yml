@@ -190,3 +190,71 @@ dns_containers_via_host: >-
      and not (ansible_facts.virtualization_role | default('') == 'guest'
               and ansible_facts.virtualization_type | default('')
                   in ['docker', 'podman', 'container', 'containerd', 'lxc']) }}
+
+# §doc common.limits — Time limits sized to the host
+# The time limits in effect (derived; do not set them): the number in
+# aide_init_timeout_minutes or projects_start_timeout_minutes when one is
+# set, else (auto) one worked out for this host:
+#   - from how long the job took here before (record-duration, the last 10
+#     runs): three times the longest, which follows the host as it grows;
+#   - with no record yet (a first run), from the playbook's measurements
+#     (tasks/host-resources.yml): an AIDE scan reads every file and hashes
+#     it several times over, so it takes about (MB on disk / MB hashed per
+#     second) / 2 seconds (calibrated on the test servers); three times
+#     that is the limit. A project's first start mostly downloads images,
+#     which the host's speed says little about, so it gets the old fixed
+#     60 minutes, more on a host that hashes far slower than a typical one.
+# Never below the old fixed defaults (30 and 60 minutes), never above a day
+# (12 hours for a project start). Where the pre_tasks did not run (Molecule
+# scenarios), the old defaults.
+#
+# The disk space in use (MB) on the host's local file systems, each
+# counted once (btrfs subvolumes share one), from the gathered facts;
+# security_scanning gathers them again right before the first AIDE
+# baseline, when the packages and images are in place.
+host_disk_used_mb: >-
+  {%- set seen = [] -%}
+  {%- set used = namespace(mb=0) -%}
+  {%- for m in ansible_facts.mounts | default([])
+        if m.fstype in ['ext2', 'ext3', 'ext4', 'xfs', 'btrfs'] and m.device not in seen -%}
+    {%- set _ = seen.append(m.device) -%}
+    {%- set used.mb = used.mb + (m.size_total - m.size_available) / 1048576 -%}
+  {%- endfor -%}
+  {{ used.mb | int }}
+
+# How many times slower than a typical server this host hashes data (1 on a
+# typical or faster one, up to 6): 100 MB/s of SHA-512 is a small VPS.
+host_slowness: >-
+  {{ [[100 / ([host_hash_mbps | default(100) | float, 0.1] | max), 1] | max, 6] | min }}
+
+aide_init_timeout_effective_minutes: >-
+  {%- if aide_init_timeout_minutes | string != 'auto' -%}
+    {{ aide_init_timeout_minutes | int }}
+  {%- else -%}
+    {%- set rec = (host_durations | default({}))['aide-scan'] | default([]) -%}
+    {%- if rec | length > 0 -%}
+      {%- set est = 3 * (rec | max) / 60 -%}
+    {%- elif host_hash_mbps is defined -%}
+      {%- set est = 3 * (host_disk_used_mb | int) / ([host_hash_mbps | float, 0.1] | max) / 2 / 60 -%}
+    {%- else -%}
+      {%- set est = 0 -%}
+    {%- endif -%}
+    {{ [[30, est | round(0, 'ceil') | int] | max, 1440] | min }}
+  {%- endif -%}
+
+projects_start_timeout_effective_minutes: >-
+  {%- if projects_start_timeout_minutes | default('auto') | string != 'auto' -%}
+    {{ projects_start_timeout_minutes | int }}
+  {%- else -%}
+    {%- set d = host_durations | default({}) -%}
+    {%- set rec = namespace(s=[]) -%}
+    {%- for k in d if k.startswith('project-start-') -%}
+      {%- set rec.s = rec.s + d[k] -%}
+    {%- endfor -%}
+    {%- if rec.s | length > 0 -%}
+      {%- set est = 3 * (rec.s | max) / 60 -%}
+    {%- else -%}
+      {%- set est = 60 * (host_slowness | float) -%}
+    {%- endif -%}
+    {{ [[60, est | round(0, 'ceil') | int] | max, 720] | min }}
+  {%- endif -%}

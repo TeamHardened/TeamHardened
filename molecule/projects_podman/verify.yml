@@ -107,6 +107,21 @@
           - "'pull-runs-nothing: 0 build-runs-nothing: 0' in run.stdout"
         fail_msg: "{{ run.stdout }}"
 
+    # The unit's ExecStartPost records each start, for the playbook's limit
+    # (projects_start_timeout_minutes: auto).
+    - name: Read the recorded project starts
+      ansible.builtin.command: cat /var/lib/host-resources/durations
+      register: durations
+      changed_when: false
+      failed_when: false
+
+    - name: Assert each project's start was recorded
+      ansible.builtin.assert:
+        that:
+          - durations.stdout is search('(?m)^project-start-webtest [0-9]+ [0-9]+$')
+          - durations.stdout is search('(?m)^project-start-second [0-9]+ [0-9]+$')
+        fail_msg: "/var/lib/host-resources/durations: {{ durations.stdout | default('') }} {{ durations.stderr | default('') }}"
+
     # ---- image hand-off -------------------------------------------------------
     - name: Read the recorded and the loaded image IDs
       ansible.builtin.shell: |

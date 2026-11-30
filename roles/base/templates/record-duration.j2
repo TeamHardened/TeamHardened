@@ -1,0 +1,62 @@
+#!/bin/bash
+# Managed by Ansible — do not edit manually.
+# Role: base | Template: record-duration.j2
+# Deployed to: /usr/local/sbin/record-duration
+#
+{# §doc base.record-duration — How long the long jobs took on this host #}
+# =============================================================================
+# record-duration — remember how long a long job took on this host
+#
+#   record-duration NAME SECONDS     record that NAME took SECONDS
+#   record-duration --unit UNIT NAME record the time since UNIT started
+#                                    (an ExecStartPost= of that unit)
+#
+# The playbook sizes its time limits from these records (playbook.yml,
+# "Size the time limits to this host"): an AIDE scan, a project's start.
+# A fixed limit fails on a slow server (a small VPS, a VM without hardware
+# virtualisation) and is needlessly long on a fast one; the job's own past
+# durations on this host say how long it really takes.
+#
+# Each line of /var/lib/host-resources/durations is "NAME SECONDS EPOCH";
+# the last 10 of each name are kept, so the limit follows the host as it
+# grows or moves to faster hardware. The file holds only durations, nothing
+# secret, but only root writes it: a limit computed from a forged record
+# could be made too short to finish a job.
+# =============================================================================
+set -euo pipefail
+
+DIR=/var/lib/host-resources
+FILE=$DIR/durations
+KEEP=10
+
+usage() { echo "usage: record-duration NAME SECONDS | --unit UNIT NAME" >&2; exit 2; }
+
+if [[ ${1:-} == --unit ]]; then
+    [[ $# -eq 3 ]] || usage
+    unit=$2 name=$3
+    # The time since the unit left the inactive state, which includes
+    # ExecStartPre= and the whole ExecStart=. Both clocks are seconds since
+    # boot (systemd's in microseconds).
+    since=$(systemctl show -p InactiveExitTimestampMonotonic --value -- "$unit")
+    [[ $since =~ ^[0-9]+$ && $since -gt 0 ]] || exit 0
+    read -r up _ < /proc/uptime
+    seconds=$(( ${up%.*} - since / 1000000 ))
+else
+    [[ $# -eq 2 ]] || usage
+    name=$1 seconds=$2
+fi
+[[ $name =~ ^[A-Za-z0-9_.@-]{1,100}$ ]] || usage
+[[ $seconds =~ ^[0-9]+$ ]] || usage
+
+mkdir -p -m 0755 "$DIR"
+exec 9> "$DIR/.lock"
+flock 9
+tmp=$(mktemp "$DIR/.durations.XXXXXX")
+# Keep every other name's lines, and this name's newest KEEP-1 plus the new one.
+{
+    [[ -f $FILE ]] && awk -v n="$name" '$1 != n' "$FILE"
+    [[ -f $FILE ]] && awk -v n="$name" '$1 == n' "$FILE" | tail -n $((KEEP - 1))
+    printf '%s %s %s\n' "$name" "$seconds" "$(date +%s)"
+} > "$tmp"
+chmod 0644 "$tmp"
+mv -f "$tmp" "$FILE"

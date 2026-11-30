@@ -23,8 +23,12 @@ ExecStart={{ projects_helper }} start {{ item.name }}
 ExecStop={{ projects_helper }} stop {{ item.name }}
 Restart=on-failure
 RestartSec=60s
-# First start pulls (or builds) every image (projects_start_timeout_minutes).
-TimeoutStartSec={{ (projects_start_timeout_minutes | int) * 60 }}
+# First start pulls (or builds) every image. The limit is
+# projects_start_timeout_minutes, or with auto what the playbook worked out
+# for this host, partly from how long earlier starts took: each successful
+# start records its duration (/usr/local/sbin/record-duration).
+TimeoutStartSec={{ (projects_start_timeout_effective_minutes | int) * 60 }}
+ExecStartPost=-/usr/local/sbin/record-duration --unit %n project-start-{{ item.name }}
 SyslogIdentifier=project-{{ item.name }}
 
 [Install]

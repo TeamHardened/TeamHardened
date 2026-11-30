@@ -32,8 +32,11 @@ projects_rollback_generations: 1
 # slow link, or a small server unpacking large images, can take long; a start
 # stopped at the limit loses the layers still downloading, and begins again a
 # minute later; the security list is told of each failed start. A start that
-# hangs holds back nothing but its own project.
-projects_start_timeout_minutes: 60
+# hangs holds back nothing but its own project. auto works it out for this
+# host from how long its projects' starts took before, never below 60
+# (roles/common/vars/main.yml, "Time limits sized to the host"); a number of
+# minutes sets it.
+projects_start_timeout_minutes: auto
 
 # Docker engine only: the address ranges each project's rootless daemon
 # gives its bridge and its Compose networks. They live inside the account's

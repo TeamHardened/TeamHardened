@@ -453,6 +453,10 @@ sudo /usr/local/sbin/vendor-package-update.sh check    # list newer versions of 
 journalctl -u vendor-package-update.service            # past runs
 ```
 
+### How long the long jobs took
+
+The playbook's time limits for its long jobs (an AIDE scan, a project's first start) follow the host: a small VPS needs hours where a fast server needs minutes. Each job records how long it took with [`record-duration`](templates/record-duration.j2#L6 "§doc base.record-duration"), the last 10 times for each, in `/var/lib/host-resources/durations`. The next run gives the job three times its longest; [the design](../../docs/design/resource-plan.md) explains the rest. To see what was recorded: `cat /var/lib/host-resources/durations` (name, seconds, when).
+
 ### The firewall's kernel modules
 
 UFW's rules need kernel modules (connection tracking, rate limits, matching by account) that a Rocky or AlmaLinux 10 cloud image leaves out: it ships only the kernel's core modules, and they are in `kernel-modules-extra`. Installed along with UFW, that package would come for the newest kernel in the repositories, not the one running, and UFW could not start. So the role [installs the running kernel's own copy](tasks/kernel_modules.yml#L2 "§doc base.kernel-modules") first, and the firewall starts without a reboot.

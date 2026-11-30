@@ -1668,6 +1668,14 @@
                 {{ ansible_host }}
               {%- endif -%}
 
+    # §doc playbook.host-resources — The run sized to the host
+    # Measures the host, reads how long its long jobs took before, sets
+    # Ansible's timeout for this run and warns when the enabled features need
+    # more memory or disk than it has (tasks/host-resources.yml).
+    - name: Size the run to this host
+      ansible.builtin.import_tasks: tasks/host-resources.yml
+      tags: [always]
+
   roles:
     # -------------------------------------------------------------------------
     # 1. Base OS hardening — timezone, packages, sysctl, disable unneeded

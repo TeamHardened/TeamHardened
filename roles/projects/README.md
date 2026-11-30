@@ -102,7 +102,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > Docker shows image IDs with a `sha256:` prefix and Podman without; the check compares the same hash either way.
 >
-> **Configurable:** `containers_no_new_privileges_enabled`; `projects_start_timeout_minutes` (60), how long a first start, which pulls every image, may take. **In the code:** [the supply steps](files/projectctl.py#L432 "§doc projects.image-supply"), [the ID check](files/projectctl.py#L445 "§doc projects.hand-over"), [the override](files/projectctl.py#L376 "§doc projects.override"), [short names](tasks/install.yml#L164 "§doc projects.short-names").
+> **Configurable:** `containers_no_new_privileges_enabled`; `projects_start_timeout_minutes`, how long a first start, which pulls every image, may take (`auto`, the default: at least 60 minutes, more on a slow host or one whose projects took longer to start before; [the design](../../docs/design/resource-plan.md)). **In the code:** [the supply steps](files/projectctl.py#L432 "§doc projects.image-supply"), [the ID check](files/projectctl.py#L445 "§doc projects.hand-over"), [the override](files/projectctl.py#L376 "§doc projects.override"), [short names](tasks/install.yml#L164 "§doc projects.short-names").
 
 </details>
 

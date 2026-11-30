@@ -1,0 +1,131 @@
+---
+# =============================================================================
+# The host's size: time limits and the memory and disk the features need
+#
+# Read by playbook.yml's pre_tasks (tasks/host-resources.yml), which measure
+# the host at the start of every run, and by the roles whose long jobs have
+# a time limit. docs/design/resource-plan.md explains the design.
+# =============================================================================
+
+# §doc common.connection-timeout — Ansible's wait for the host
+# Seconds Ansible waits for a connection and for sudo's password prompt.
+# ansible.cfg's 30 holds for most servers; on a slow one (a small VPS, a VM
+# without hardware virtualisation) sudo alone can take longer while the
+# first AIDE and Samhain baselines keep the CPU busy, which fails the run
+# halfway ("Timeout (32s) waiting for privilege escalation prompt"). auto
+# raises it for the run, from 30 up to 120, as much slower as this host
+# hashes data than a typical server (the benchmark in tasks/host-resources.yml).
+# A number sets it; so does ansible_timeout in hosts.yml, which always wins.
+# Learn: docs/design/resource-plan.md#the-design
+connection_timeout_seconds: auto
+
+# §doc common.resource-check — Do the enabled features fit the host?
+# At the start of every run the playbook adds up the memory and disk the
+# enabled features need (resource_estimates below, and each project's) and
+# warns when the host has less. A host short of memory swaps or has the
+# kernel's out-of-memory killer end a service (often the database or the
+# malware scanner, mid-scan); one short of disk stops writing logs and
+# alerts. The warning never stops the run: the figures are estimates.
+# false leaves the check out.
+# Learn: docs/design/resource-plan.md#the-design
+resource_check_enabled: true
+
+# What each feature needs, roughly: memory_mb while it runs (with its peaks,
+# such as ClamAV loading its signatures), disk_mb for its programs and data.
+# The figures are REQUIREMENTS.md's (measured on the test servers where it
+# says so, round numbers on purpose); keep the two in step. A feature counts
+# when its `enabled` is true. To correct one for your hosts, copy the whole
+# list into settings.yml and change it there.
+resource_estimates:
+  - name: the system and the always-on services
+    # sshd, auditd, syslog-ng, Postfix, fail2ban, Samhain: a few hundred MB.
+    # Disk: the OS and the playbook's packages (~4-5 GB) and a year of
+    # security logs (~2-3 GB).
+    enabled: true
+    memory_mb: 400
+    disk_mb: 7000
+  - name: ClamAV malware scans (clamav_enabled)
+    # clamscan loads its whole signature database (~1 GB); freshclam
+    # test-loads each update (~650 MB, for a few seconds).
+    enabled: "{{ (security_scanning_enabled | bool) and (clamav_enabled | bool) }}"
+    memory_mb: 1100
+    disk_mb: 500
+  - name: AIDE file integrity checks (aide_enabled)
+    enabled: "{{ (security_scanning_enabled | bool) and (aide_enabled | bool) }}"
+    memory_mb: 150
+    disk_mb: 500
+  - name: the BunkerWeb WAF (a project with a waf section)
+    # BunkerWeb and its scheduler, with SQLite; its images are stored twice
+    # (the pull account and the WAF's).
+    enabled: "{{ bunkerweb_active | bool }}"
+    memory_mb: 300
+    disk_mb: 2000
+  - name: the WAF's MariaDB (bunkerweb_database)
+    enabled: "{{ (bunkerweb_active | bool) and bunkerweb_database | default('sqlite') == 'mariadb' }}"
+    memory_mb: 650
+    disk_mb: 1000
+  - name: the WAF's web UI (bunkerweb_ui_enabled)
+    enabled: "{{ (bunkerweb_active | bool) and (bunkerweb_ui_enabled | default(false) | bool) }}"
+    memory_mb: 150
+    disk_mb: 300
+  - name: Suricata network intrusion detection (suricata_enabled)
+    enabled: "{{ (ids_enabled | bool) and (suricata_enabled | bool) }}"
+    memory_mb: 550
+    disk_mb: 200
+  - name: CrowdSec (crowdsec_enabled)
+    enabled: "{{ crowdsec_enabled | bool }}"
+    memory_mb: 200
+    disk_mb: 100
+  - name: Falco runtime detection (falco_enabled)
+    enabled: "{{ falco_enabled | bool }}"
+    memory_mb: 220
+    disk_mb: 100
+  - name: the weekly CVE scans (sbom_scan_enabled)
+    # Trivy's database; its 0.5-1.8 GB cache while it scans is memory the
+    # kernel can take back.
+    enabled: "{{ sbom_scan_enabled | default(false) | bool }}"
+    memory_mb: 100
+    disk_mb: 1000
+  - name: the Wazuh agent (wazuh_agent_enabled)
+    enabled: "{{ wazuh_agent_enabled | bool }}"
+    memory_mb: 60
+    disk_mb: 200
+  - name: the Cloudflare tunnel (cloudflared_enabled)
+    enabled: "{{ cloudflared_enabled | default(false) | bool }}"
+    memory_mb: 50
+    disk_mb: 100
+  - name: the desktop and a remote session (gui_enabled)
+    enabled: "{{ gui_enabled | bool }}"
+    memory_mb: 300
+    disk_mb: 1000
+  - name: the monitoring server (Prometheus, Alertmanager, Grafana)
+    # Plus 2-3 GB of metrics per 10 hosts kept 30 days.
+    enabled: >-
+      {{ (monitoring_enabled | bool)
+         and inventory_hostname in (groups['monitoring_server'] | default([])) }}
+    memory_mb: 1500
+    disk_mb: 5000
+
+# What a project needs when its projects entry gives no memory_mb or
+# disk_mb: the playbook's own samples by their repo, anything else by
+# resource_project_default. Set memory_mb and disk_mb on a projects entry
+# for an accurate check (its documented minimum, or what `podman stats`
+# shows under load); disk_mb counts its images and data. Its engine comes on
+# top (resource_engine_mb).
+resource_sample_estimates:
+  samples/wordpress: { memory_mb: 350, disk_mb: 3000 } # WordPress and MariaDB
+  samples/mattermost: { memory_mb: 2000, disk_mb: 5000 } # with PostgreSQL (estimate)
+  samples/infisical: { memory_mb: 1000, disk_mb: 3000 } # with PostgreSQL and Redis (estimate)
+  samples/wazuh-server: { memory_mb: 8000, disk_mb: 50000 } # its README's minimum
+  samples/honeypot: { memory_mb: 150, disk_mb: 1000 } # Cowrie and OpenCanary
+  samples/syslog-collector: { memory_mb: 300, disk_mb: 10000 } # the collected logs (estimate)
+  samples/minio-backup: { memory_mb: 600, disk_mb: 3000 } # plus the backups it holds (estimate)
+  samples/sftp-backup: { memory_mb: 100, disk_mb: 1000 } # plus the backups it holds (estimate)
+resource_project_default: { memory_mb: 500, disk_mb: 3000 }
+
+# What each project's own engine adds (REQUIREMENTS.md, "What each project
+# costs"): rootless Podman's user manager and networking, or a rootless
+# Docker daemon.
+resource_engine_mb:
+  podman: 35
+  docker: 150

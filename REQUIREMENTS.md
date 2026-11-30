@@ -2,6 +2,8 @@
 
 How much CPU, memory and disk a server needs: the base, what each project adds on each engine, and the optional features that cost the most. The figures marked *measured* come from the Molecule test hosts (Debian 13 and Rocky Linux 10, 2026-10-22) as proportional set size (PSS), which splits memory that processes share between them, so the figures add up. The others are estimates.
 
+Every run of the playbook checks the server against these figures and warns when the features you enabled need more memory or disk than it has. It keeps its own copy of them in [roles/common/defaults/main/resources.yml](roles/common/defaults/main/resources.yml) (`resource_estimates`), so a change here belongs there too.
+
 ## Target server — at a glance
 
 | | Minimum | Recommended |

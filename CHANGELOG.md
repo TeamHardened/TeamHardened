@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-11-29
+
+- **The time limits follow the host, and every run checks that the features fit it.** `aide_init_timeout_minutes` and `projects_start_timeout_minutes` now default to `auto`, and the new `connection_timeout_seconds` too. At the start of every run the playbook measures how fast the host hashes data (one second of CPU) and reads how long its AIDE scans and project starts took before. These are recorded by the new `/usr/local/sbin/record-duration` in `/var/lib/host-resources/durations`. From those it gives each job three times its longest recorded time, or on a first run an estimate from the disk in use and the measured speed. These limits are never below the old fixed ones; they raise Ansible's connection and sudo wait to as much as 120 seconds on a slow host. A number in `settings.yml` still sets a limit. The run also adds up the memory and disk the enabled features need (`resource_estimates`, from REQUIREMENTS.md, and `memory_mb` / `disk_mb` on a projects entry) and warns when the host has less; `resource_check_enabled: false` leaves that check out. [docs/design/resource-plan.md](docs/design/resource-plan.md) explains the design. Tested in Molecule (security_scanning, and projects_podman's recorded starts on Debian 13 and Rocky Linux 10) and against a Debian 13 container; not yet in a full first run.
+
 ## 2026-11-13
 
 - **Fixed: Debian and Ubuntu hosts showed failed units after the first run** (`systemctl --failed`). The security_scanning role masked the aide package's `dailyaidecheck.timer` while it was running, which leaves a timer failed; it is now stopped first, then masked. On Ubuntu, `motd-news.timer` kept running the news script the base role removes (and fetched news from motd.ubuntu.com); the base role now stops and masks it too. Tested on the Ubuntu 26.04 VM: both timers end inactive, not failed.
