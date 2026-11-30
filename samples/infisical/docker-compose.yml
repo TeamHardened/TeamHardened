@@ -82,11 +82,19 @@ services:
       # SMTP_SECURE: "true"
     ports:
       - "127.0.0.1:8080:8080" # localhost only; access via SSH tunnel or Tailscale
+    # The API answering: an update that cannot serve is rolled back by the
+    # host's update timer (projectctl). Infisical runs its database
+    # migrations before it listens, which took over a minute on a fast
+    # machine: failures in start_period do not count, so a slow start is not
+    # judged unhealthy, and checks every 15 seconds end the wait soon after
+    # it is ready. No argument holds a space: Podman splits a test's
+    # arguments at spaces.
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:8080/api/status"]
-      interval: 30s
+      interval: 15s
       timeout: 10s
       retries: 3
+      start_period: 300s
 
 volumes:
   postgres_data:

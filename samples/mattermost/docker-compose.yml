@@ -68,11 +68,20 @@ services:
       MM_LOGSETTINGS_ENABLEFILE: "false" # log to stdout → docker logs
     ports:
       - "127.0.0.1:8065:8065" # localhost only; access via SSH tunnel
+    # The image's own check: mmctl asks the server, over the local socket
+    # the image turns on (MM_SERVICESETTINGS_ENABLELOCALMODE), whether it,
+    # the database and the file store are up. The image has no shell and no
+    # curl, so a curl check could never pass and every update would be
+    # rolled back. A slow start (migrations after an upgrade) is not judged
+    # unhealthy within start_period, and checks every 15 seconds end the
+    # update's wait soon after it is ready. No argument holds a space:
+    # Podman splits a test's arguments at spaces.
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:8065/api/v4/system/ping"]
-      interval: 30s
+      test: ["CMD", "/mattermost/bin/mmctl", "system", "status", "--local"]
+      interval: 15s
       timeout: 10s
       retries: 3
+      start_period: 300s
 
 volumes:
   postgres_data:

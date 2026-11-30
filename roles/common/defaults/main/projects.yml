@@ -165,7 +165,8 @@ projects: []
 #   branch: main
 #   compose_file: docker-compose.yml
 #   update_enabled: true
-#   rollback_wait_seconds: 60        # DB migrations can be slow on first start
+#   rollback_wait_seconds: 300       # migrations after an upgrade can take minutes; a
+#                                    # healthy start ends the wait as soon as it passes
 #   public_ports: []           # Mattermost listens on 127.0.0.1:8065 only: users
 #   peer_ports: []             # come through an SSH tunnel or Tailscale (or a waf:
 #                              # section, to publish it through BunkerWeb)
@@ -252,7 +253,9 @@ projects: []
 #   branch: main
 #   compose_file: docker-compose.yml
 #   update_enabled: true
-#   rollback_wait_seconds: 45        # PostgreSQL init takes a moment on first start
+#   rollback_wait_seconds: 300       # its migrations run before it listens (over a
+#                                    # minute on a fast machine); a healthy start ends
+#                                    # the wait as soon as it passes
 #   public_ports: []                 # never expose to the internet — VPN-only access
 #   peer_ports:
 #     - { port: 8080, proto: tcp, comment: "secrets API from app servers" }
