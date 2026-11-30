@@ -96,6 +96,7 @@ base_unused_services_enabled: false
 # install the newest one and reboot into its kernel, before the ssh role
 # changes how you log in, so the run reconnects as it started. false: the
 # run stops instead and says to reboot and run it again.
+# Learn: roles/base/README.md#the-firewalls-kernel-modules
 base_kernel_reboot_enabled: true
 
 # Whether to enforce the local password-quality policy (pwquality.conf) for

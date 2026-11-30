@@ -100,4 +100,5 @@ firewall_prune_enabled: true
 # before it enables UFW. nft_compat lets iptables' nftables backend use the
 # xt_ matches: conntrack (connection state), addrtype, limit and recent (rate
 # limits), comment, multiport, and owner (the per-account egress rules).
+# Learn: roles/base/README.md#the-firewalls-kernel-modules
 firewall_kernel_modules: [nft_compat, xt_conntrack, xt_addrtype, xt_limit, xt_recent, xt_comment, xt_multiport, xt_owner]
