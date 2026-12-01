@@ -124,6 +124,26 @@
       !/run/user/.
     state: "{{ 'present' if aide_skip_changing_data else 'absent' }}"
 
+# §doc scan.aide-workers — One worker thread
+# AIDE 0.18 and later can hash files in several threads at once
+# (num_workers), but every thread shares each rule's PCRE2 match data,
+# which PCRE2 forbids ("Each thread must provide its own copy of this
+# memory"): a scan can crash, or spin forever inside a rule match. On a
+# Rocky 10 lab host a daily check spun for hours; its unit has no time
+# limit, so no later check ran and nothing said so. Upstream:
+# https://github.com/aide/aide/issues/231 (open). Rocky and AlmaLinux ship
+# num_workers=4; Debian, Ubuntu and openSUSE leave AIDE's default of one.
+# AIDE uses the FIRST num_workers line, so the distribution's own line is
+# changed rather than one added after it. One worker made the check about a
+# fifth slower on a 2-CPU host; the scans run at idle priority anyway. Once
+# a fixed AIDE ships, this task can go.
+- name: Run AIDE with one worker thread
+  ansible.builtin.lineinfile:
+    path: "{{ security_scanning_aide_config }}"
+    regexp: '^\s*num_workers\s*='
+    line: num_workers=1
+    backrefs: true # change the line where there is one; add none
+
 - name: Check the AIDE configuration
   ansible.builtin.command: "aide --config {{ security_scanning_aide_config }} --config-check"
   changed_when: false
