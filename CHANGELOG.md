@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-11-30
 
+- **Fixed: on Rocky, AlmaLinux and openSUSE, no admin could log in over SSH after their first connection closed.** The TOTP module saves which code was used after every accepted code, through a temporary file beside the secret. Under SELinux, sshd may write only files labelled for authentication data, and the policies label only the exact name `~/.google_authenticator~`, while the module's temporary file has a random suffix. The write was refused, and so was every login. Each admin's secret now lives in `~/.totp/secret`, a directory the ssh role creates and, on SELinux hosts, labels `auth_home_t` (a `semanage fcontext` rule, so a relabel keeps it). Debian and Ubuntu use the same path. Found in a full first run on Rocky Linux 10; openSUSE Leap 16 has the same module and policy rules, not yet tried on a VM.
 - **Fixed: the Mattermost sample was never healthy, so its updates were always rolled back.** Its health check ran `curl`, which the Mattermost image does not have (it has no shell either). It now runs the image's own check, `mmctl system status --local`. The Infisical sample's check is unchanged, but its first pass came after its example's 45-second `rollback_wait_seconds`, so its updates were rolled back too. Both now have a `start_period` (a slow start is not judged unhealthy) and check every 15 seconds, and the example entries in `projects.yml` wait 300 seconds. Tested with the real images.
 
 ## 2026-11-29

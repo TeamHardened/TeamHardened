@@ -63,7 +63,7 @@
       #         shoulder-surfing or a keylogger) could reuse it. With -d, each
       #         code is valid exactly once.
       #
-      #   -f  — Write the secret key and configuration to ~/.google_authenticator
+      #   -f  — Write the secret key and configuration to ~/{{ ssh_totp_secret }}
       #         without prompting. Non-interactive mode; the prompts below
       #         provide guidance before running the command.
       #
@@ -91,7 +91,8 @@
       # The PAM module looks for the secret in the home directory from the
       # passwd entry, so use that rather than $HOME (which sudo/su may not
       # have reset to this account's home).
-      AUTHFILE="$(getent passwd "$(id -un)" | cut -d: -f6)/.google_authenticator"
+      AUTHDIR="$(getent passwd "$(id -un)" | cut -d: -f6)/{{ ssh_totp_dir }}"
+      AUTHFILE="$AUTHDIR/secret"
       if [ -f "$AUTHFILE" ]; then
         echo "WARNING: $AUTHFILE already exists for $(whoami)."
         echo "Re-running will overwrite the existing TOTP secret."
@@ -107,6 +108,16 @@
       echo "Scan the QR code below with Google Authenticator, Authy, or a"
       echo "compatible TOTP app. Then enter the first 6-digit code to confirm."
       echo
+
+      # The directory is the playbook's, labelled on SELinux hosts so sshd can
+      # save the module's state in it (see /etc/pam.d/sshd); made again, and
+      # labelled from the policy's rule, if it was removed.
+      if [ ! -d "$AUTHDIR" ]; then
+        mkdir -m 0700 -- "$AUTHDIR"
+        if command -v selinuxenabled > /dev/null && selinuxenabled; then
+          restorecon -- "$AUTHDIR" 2> /dev/null || true
+        fi
+      fi
 
       google-authenticator -t -d -f -r 3 -R 30 -w 3 -s "$AUTHFILE"
 
@@ -168,6 +179,83 @@
                   + (admin_users | selectattr('suspended', 'defined') | rejectattr('suspended') | list) %}
       {{ u.name }}	{{ u.email | default('-', true) }}	{{ u.totp_reset | default('-', true) }}	{{ u.role | default('superuser', true) }}
       {% endfor %}
+
+# §doc ssh.secret-dir — The secret's own directory
+# The PAM module saves its state in the secret file after every accepted
+# code (the code just used, so it is not accepted twice, and the rate
+# limit's count), through a temporary file beside it that it renames over
+# the secret. On an SELinux host (Rocky, AlmaLinux, openSUSE) sshd may write
+# only files labelled for authentication data (auth_home_t). The policies
+# label exactly ~/.google_authenticator and ~/.google_authenticator~ so, but
+# the module (1.10 and later) gives its temporary file a random suffix, which
+# gets the home directory's own label: the write is refused, and every login
+# fails after its code was accepted, locking every admin out once their
+# first connection closes. So the secret lives in a directory of its own,
+# labelled auth_home_t by a file-context rule (semanage fcontext), which
+# restorecon applies; a file created in it inherits the label. The rule
+# covers homes under /home, where the users role puts every admin. Debian
+# and Ubuntu (AppArmor, sshd unconfined) use the same directory, unlabelled.
+- name: Label the admins' TOTP directories for authentication data (SELinux)
+  when: ansible_facts.selinux.status | default('disabled') == 'enabled'
+  vars:
+    _ssh_totp_fcontext: "/home/[^/]+/{{ ssh_totp_dir | regex_escape }}(/.*)?"
+  block:
+    # semanage itself (RHEL and openSUSE both name the package so).
+    - name: Install the SELinux policy management tools
+      ansible.builtin.package:
+        name: policycoreutils-python-utils
+        state: present
+
+    - name: Read the local file-context rules
+      ansible.builtin.command:
+        argv: [semanage, fcontext, --list, --locallist]
+      register: _ssh_fcontext
+      changed_when: false
+
+    - name: Add the file-context rule for the TOTP directories
+      ansible.builtin.command:
+        argv: [semanage, fcontext, --add, --type, auth_home_t, "{{ _ssh_totp_fcontext }}"]
+      when: >-
+        not (_ssh_fcontext.stdout_lines
+             | select('match', '^' ~ (_ssh_totp_fcontext | regex_escape) ~ '\s+all files\s+\S+:auth_home_t:')
+             | list)
+      changed_when: true
+
+# Owned by the admin, 0700: the module refuses a secret others can read, and
+# runs as the admin to write it. Created for every active admin, enrolled or
+# not, so the first enrollment writes into a labelled directory.
+- name: Read the admins' accounts
+  ansible.builtin.getent:
+    database: passwd
+
+- name: Create each active admin's TOTP directory
+  ansible.builtin.file:
+    path: "{{ ansible_facts.getent_passwd[item.name][4] }}/{{ ssh_totp_dir }}"
+    state: directory
+    owner: "{{ item.name }}"
+    group: "{{ ansible_facts.getent_passwd[item.name][2] }}"
+    mode: "0700"
+  loop: "{{ (admin_users | rejectattr('suspended', 'defined') | list)
+            + (admin_users | selectattr('suspended', 'defined') | rejectattr('suspended') | list) }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# -R: the directories and any secret already in them; -v prints each file it
+# relabels, so the task reports a change only when one was needed.
+- name: Apply the label to the TOTP directories (SELinux)
+  ansible.builtin.command:
+    argv: >-
+      {{ ['restorecon', '-R', '-v']
+         + ((admin_users | rejectattr('suspended', 'defined') | list)
+            + (admin_users | selectattr('suspended', 'defined') | rejectattr('suspended') | list))
+           | map(attribute='name')
+           | map('extract', ansible_facts.getent_passwd, 4)
+           | map('regex_replace', '$', '/' ~ ssh_totp_dir) | list }}
+  register: _ssh_totp_restorecon
+  changed_when: _ssh_totp_restorecon.stdout | length > 0
+  when:
+    - ansible_facts.selinux.status | default('disabled') == 'enabled'
+    - admin_users | length > 0
 
 # sshd_config Includes this file (sshd -t fails on a missing Include), so it
 # must exist before the template task validates. totp-enroll-sync owns it

@@ -83,7 +83,7 @@ write_state() {
 secret_of() {
   local home
   home=$(getent passwd "$1" | cut -d: -f6)
-  [ -n "$home" ] && printf '%s/.google_authenticator' "$home"
+  [ -n "$home" ] && printf '%s/{{ ssh_totp_secret }}' "$home"
 }
 
 # alert <severity> <to> <subject> <text>

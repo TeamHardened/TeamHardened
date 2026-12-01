@@ -81,3 +81,10 @@ ssh_sshd_config_changed: >-
 # The keywords this deployment adds (not in the playbook's defaults).
 ssh_sshd_config_added: >-
   {{ (sshd_config | default({})).keys() | reject('in', sshd_config_defaults.keys() | list) | list }}
+
+# Where each admin's TOTP secret lives, relative to their home directory: a
+# directory of its own, which SELinux hosts label for authentication data
+# (tasks/totp.yml, "The secret's own directory"). The PAM stacks, the
+# enrollment scripts and totp-enroll-sync all read it from here.
+ssh_totp_dir: .totp
+ssh_totp_secret: "{{ ssh_totp_dir }}/secret"

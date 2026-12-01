@@ -65,7 +65,7 @@ echo "==> [2/9] Resetting TOTP enrollment state"
 # Stopped first, or the timer would open the windows again before the
 # snapshot; it stays enabled and starts on each node's first boot.
 systemctl stop totp-enroll-sync.timer 2> /dev/null || true
-rm -f /var/lib/totp-enroll/* /home/*/.google_authenticator
+rm -f /var/lib/totp-enroll/* /home/*/.totp/secret
 : > /etc/security/totp-pending
 printf '# Managed by totp-enroll-sync — do not edit.\n' > /etc/ssh/sshd_totp_pending.conf
 

@@ -491,7 +491,7 @@
 # that uses the new PAM config for all subsequent connections.
 #
 # mode 0644: PAM config files are world-readable by convention; they contain
-# no secrets (the google_authenticator secret lives in ~/.google_authenticator).
+# no secrets (the TOTP secret lives in ~/{{ ssh_totp_secret }}).
 - name: Deploy PAM configuration for sshd (keyboard-interactive TOTP step)
   ansible.builtin.template:
     src: pam_sshd.j2
@@ -538,9 +538,9 @@
     insertafter: '^(@include\s+common-auth|auth\s+(substack|include)\s+(system-auth|common-auth))\s*$'
     block: |
       auth    [success=2 default=ignore]    pam_listfile.so item=user sense=deny file=/etc/security/totp-pending onerr=succeed
-      auth    required                      pam_google_authenticator.so nullok
+      auth    required                      pam_google_authenticator.so nullok secret=${HOME}/{{ ssh_totp_secret }}
       auth    [success=1 default=ignore]    pam_permit.so
-      auth    required                      pam_google_authenticator.so
+      auth    required                      pam_google_authenticator.so secret=${HOME}/{{ ssh_totp_secret }}
       auth    required                      pam_permit.so
     state: "{{ 'present' if console_totp_enabled | bool else 'absent' }}"
   when: console_totp_enabled | bool or _ssh_pam_login.stat.exists

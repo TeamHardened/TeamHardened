@@ -16,7 +16,7 @@
 # skip it). The session then ends; the next login is an ordinary one.
 set -euo pipefail
 
-secret="$(getent passwd "$(id -un)" | cut -d: -f6)/.google_authenticator"
+secret="$(getent passwd "$(id -un)" | cut -d: -f6)/{{ ssh_totp_secret }}"
 
 # Superusers without a sudo password, or whose password is due for renewal
 # (project-admins need none: the check fails for them, and nothing is asked).
@@ -29,6 +29,12 @@ needs_password() {
 if [ ! -t 0 ] || [ ! -t 1 ]; then
   if [ -e "$secret" ] && needs_password; then
     echo "$(id -un) has to choose a sudo password before anything else on this server."
+  elif [ -e "$secret" ]; then
+    # Set up already: this connection was opened before that (sshd decides
+    # once per connection), for example a shared master connection.
+    echo "$(id -un) is set up: this connection was opened before that, so it stays limited."
+    echo "Close it and connect again (scripts/ansible-connect.py --close, then without)."
+    exit 1
   else
     echo "$(id -un) has to set up TOTP before anything else on this server."
   fi

@@ -37,7 +37,8 @@ if ! id -nG "$u" | tr ' ' '\n' | grep -qx "$ADMIN_GROUP"; then
   exit 2
 fi
 by=${SUDO_USER:-root}
-secret="$(getent passwd "$u" | cut -d: -f6)/.google_authenticator"
+dir="$(getent passwd "$u" | cut -d: -f6)/{{ ssh_totp_dir }}"
+secret="$dir/secret"
 
 echo "This sets up a NEW TOTP secret for $u; any existing one stops working."
 echo "Its QR code appears on this screen: $u must be the one to scan it."
@@ -48,6 +49,13 @@ case "$ok" in [yY]*) ;; *) echo "Nothing changed."; exit 0 ;; esac
 # The file is written by the admin's own account, so it is theirs, as the
 # PAM module requires. It replaces the old one only once it is complete: if
 # this is interrupted, the old secret still works.
+# The directory is the playbook's (tasks/totp.yml); made again here if the
+# admin removed it, with its SELinux label: sshd can save the module's state
+# only in a directory labelled for authentication data.
+runuser -u "$u" -- mkdir -p -m 0700 -- "$dir"
+if command -v selinuxenabled > /dev/null && selinuxenabled; then
+  restorecon -F -- "$dir" || chcon -t auth_home_t -- "$dir"
+fi
 new="$secret.new"
 rm -f -- "$new"
 trap 'rm -f -- "$new"' EXIT

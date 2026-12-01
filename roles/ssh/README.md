@@ -45,7 +45,7 @@ Nobody logs in as `root`. Each admin logs in to their own account and uses `sudo
 
 SSH is not the only way in. Every server also has a **console**, its screen and keyboard: for a cloud server, a page in the provider's web interface; for a VM, the hypervisor's console window. A console login asks for the admin's password and nothing else by default, so there the password is the only factor. That is why the default password standard asks for 15 characters (the [base role's password standards](../base/README.md#password-standards)).
 
-With `console_totp_enabled`, the console asks for the TOTP code after the password, as SSH does, and the password then only needs 8 characters. The price is recovery. The console is how you get back in when SSH or TOTP breaks (a lost phone, a firewall mistake), and with the code required there, an admin without their phone is locked out of both. Recovery then goes through the provider's rescue system: boot it, mount the server's disk, and delete that admin's `~/.google_authenticator`, which opens a new enrollment window. Admins who have not enrolled yet log in with the password alone, as over SSH.
+With `console_totp_enabled`, the console asks for the TOTP code after the password, as SSH does, and the password then only needs 8 characters. The price is recovery. The console is how you get back in when SSH or TOTP breaks (a lost phone, a firewall mistake), and with the code required there, an admin without their phone is locked out of both. Recovery then goes through the provider's rescue system: boot it, mount the server's disk, and delete that admin's `~/.totp/secret`, which opens a new enrollment window. Admins who have not enrolled yet log in with the password alone, as over SSH.
 
 ### Walkthrough: an admin logs in
 
@@ -81,7 +81,7 @@ Each control stops something the others do not:
 | Lateral movement through a forwarded agent, firewall bypass through tunnels | [forwarding, tunnels and the agent](templates/sshd_config.j2#L229 "§doc ssh.forwarding") |
 | Weak host keys | [host keys](templates/sshd_config.j2#L61 "§doc ssh.host-keys") — DSA and RSA [replaced](tasks/main.yml#L231 "§doc ssh.host-key-tasks") by Ed25519 and ECDSA-384 |
 | Cloud images re-enabling weak settings | [cloud-image drop-ins removed](tasks/main.yml#L197 "§doc ssh.cloud-dropins") |
-| A new admin's key used before they enroll, or an admin locked out for good | [per-admin enrollment windows](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync"), in which [the key alone can only enroll](templates/sshd_config.j2#L537 "§doc ssh.enroll-match") ([PAM](templates/pam_sshd.j2#L59 "§doc ssh.pam-enroll")); [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll") |
+| A new admin's key used before they enroll, or an admin locked out for good | [per-admin enrollment windows](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync"), in which [the key alone can only enroll](templates/sshd_config.j2#L537 "§doc ssh.enroll-match") ([PAM](templates/pam_sshd.j2#L63 "§doc ssh.pam-enroll")); [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll") |
 | A broken config locking everyone out | the config is [validated with sshd -t](tasks/main.yml#L443 "§doc ssh.deploy-config") before it replaces the old one |
 
 ### Two-factor authentication flow
@@ -99,7 +99,7 @@ The one way in without a code is an admin's [enrollment window](#totp-enrollment
 
 An attacker needs **both** the admin's private key file **and** physical access to their TOTP device.
 
-The second step is a PAM stack (Pluggable Authentication Modules). [pam_sshd.j2 — the TOTP step](templates/pam_sshd.j2#L17 "§doc ssh.pam-auth") explains each line, including why an admin inside their enrollment window gets in without a code and a wrong code never does. The account and session phases follow each distribution's own stock file ([account and session stacks](templates/pam_sshd.j2#L106 "§doc ssh.pam-session")); one line there, `pam_loginuid`, is what lets [auditd](../auditd/README.md) attribute every root action to the admin who logged in.
+The second step is a PAM stack (Pluggable Authentication Modules). [pam_sshd.j2 — the TOTP step](templates/pam_sshd.j2#L17 "§doc ssh.pam-auth") explains each line, including why an admin inside their enrollment window gets in without a code and a wrong code never does. The account and session phases follow each distribution's own stock file ([account and session stacks](templates/pam_sshd.j2#L110 "§doc ssh.pam-session")); one line there, `pam_loginuid`, is what lets [auditd](../auditd/README.md) attribute every root action to the admin who logged in.
 
 ### Post-quantum cryptography status
 
@@ -142,7 +142,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The window opens on the first playbook run that sees the admin without a secret, or on a newer `totp_reset` date in their `admin_users` entry. Only those admins get PAM's `nullok`, and sshd forces `totp-first-login` on them (no shell, command or forwarding). It closes as soon as they enroll, checked every minute; then every login needs key and code. If it runs out, the key alone is refused until a reset. Deleting your own secret opens nothing. The admin is emailed instructions when it opens and a notice when they enroll; the security list is told of every window, enrollment, reset and expiry. `sudo totp-enroll <admin>` is the assisted path, for an expired window or an admin who wants help: the superuser sees the QR code, so the admin must be the one scanning it, and every use is alerted naming who ran it.
 >
-> **Configurable:** `ssh_totp_enroll_window_days`, and `totp_reset` per admin ([the setting](../common/defaults/main/users.yml#L6 "§doc users.admin-users")). **In the code:** [the windows](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync"), [the forced command](templates/sshd_config.j2#L537 "§doc ssh.enroll-match"), [nullok for the window only](templates/pam_sshd.j2#L59 "§doc ssh.pam-enroll"), [the active admins](tasks/totp.yml#L154 "§doc ssh.enroll-admins"), [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll").
+> **Configurable:** `ssh_totp_enroll_window_days`, and `totp_reset` per admin ([the setting](../common/defaults/main/users.yml#L6 "§doc users.admin-users")). **In the code:** [the windows](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync"), [the forced command](templates/sshd_config.j2#L537 "§doc ssh.enroll-match"), [nullok for the window only](templates/pam_sshd.j2#L63 "§doc ssh.pam-enroll"), [the active admins](tasks/totp.yml#L165 "§doc ssh.enroll-admins"), [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll").
 
 </details>
 
@@ -311,10 +311,10 @@ These commands only read; they are safe on a production server. Run them on the 
 5. **Your TOTP secret is yours alone:**
 
    ```bash
-   ls -l ~/.google_authenticator
+   ls -lZ ~/.totp/secret
    ```
 
-   Expect `-r--------` owned by you. Any other owner or mode, and the PAM module refuses the file.
+   Expect `-r--------` owned by you. Any other owner or mode, and the PAM module refuses the file. On Rocky, AlmaLinux and openSUSE the label (`-Z`) must be `auth_home_t`, or SSH refuses every code you type.
 
 6. **Who is still enrolling:**
 
@@ -356,7 +356,7 @@ sudo totp-enroll <admin>
 
 It shows the QR code on the superuser's screen for the admin to scan, there and then. Do not send it on or keep it. An admin who still has a working code can replace their phone themselves, by running `/usr/local/sbin/setup-totp.sh` while logged in.
 
-The secret is `~/.google_authenticator` in the home directory from the account's passwd entry, owned by the admin with mode `0400`; do not `chown` it to root (the module would refuse it).
+The secret is `~/.totp/secret` in the home directory from the account's passwd entry, owned by the admin with mode `0400`; do not `chown` it to root (the module would refuse it). It is not the module's usual `~/.google_authenticator`: after every accepted code the module saves which code was used, and on SELinux hosts sshd may write that only in a directory labelled for authentication data. The role labels `~/.totp` so ([the secret's own directory](tasks/totp.yml#L183 "§doc ssh.secret-dir")). Leave the label alone: a file copied in from elsewhere keeps its old label, and `sudo restorecon -R ~/.totp` puts it right.
 
 ### Running the playbook after enrollment
 
@@ -393,9 +393,9 @@ Every setting and implementation detail is explained where it is set. Start with
 
 - **Settings you change:** [the SSH port](../common/defaults/main/ssh.yml#L7 "§doc ssh.port") (the inventory's `ansible_port`; change it later with [change-ssh-port.yml](../../change-ssh-port.yml)), [two-factor login, who may log in, the RSA host key](defaults/main.yml#L11 "§doc ssh.settings"), [sshd's own settings, `sshd_config`](defaults/main.yml#L47 "§doc ssh.sshd-config") ([checked](tasks/main.yml#L49 "§doc ssh.sshd-config-checks")), [TOTP at the console](../common/defaults/main/passwords.yml#L48 "§doc passwords.console-totp"), file transfer (`ssh_sftp_enabled`, in the same settings), and the admin accounts and their keys in the [users](../users/README.md) role.
 - **The sshd configuration**, `templates/sshd_config.j2`: [host keys](templates/sshd_config.j2#L61 "§doc ssh.host-keys") · [key + TOTP authentication](templates/sshd_config.j2#L89 "§doc ssh.authentication") · [no password logins](templates/sshd_config.j2#L118 "§doc ssh.passwords") · [no root login](templates/sshd_config.j2#L155 "§doc ssh.root-login") · [rate limits](templates/sshd_config.j2#L164 "§doc ssh.rate-limit") · [AllowGroups](templates/sshd_config.j2#L207 "§doc ssh.allowgroups") · [forwarding and tunnels](templates/sshd_config.j2#L229 "§doc ssh.forwarding") · [cryptography](templates/sshd_config.j2#L308 "§doc ssh.crypto") · [logging](templates/sshd_config.j2#L427 "§doc ssh.logging") · [banner and the rest](templates/sshd_config.j2#L442 "§doc ssh.misc") · [file transfer](templates/sshd_config.j2#L478 "§doc ssh.sftp") · [Tailscale SSH](templates/sshd_config.j2#L522 "§doc ssh.tailscale")
-- **The PAM stack**, `templates/pam_sshd.j2`: [the TOTP step](templates/pam_sshd.j2#L17 "§doc ssh.pam-auth") · [account and session, per distribution](templates/pam_sshd.j2#L106 "§doc ssh.pam-session")
-- **The tasks**, `tasks/main.yml`: [cloud-image drop-ins removed](tasks/main.yml#L197 "§doc ssh.cloud-dropins") · [host keys replaced](tasks/main.yml#L231 "§doc ssh.host-key-tasks") · [what the installed sshd supports](tasks/main.yml#L381 "§doc ssh.feature-probe") · [the config deployed and validated](tasks/main.yml#L443 "§doc ssh.deploy-config") · [TOTP enrollment set up](tasks/main.yml#L419 "§doc ssh.totp-helper") · [the active admins](tasks/totp.yml#L154 "§doc ssh.enroll-admins") · [TOTP at the console](tasks/main.yml#L504 "§doc ssh.console-totp")
-- **TOTP enrollment**: [the windows, kept by totp-enroll-sync](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync") · [the forced command for the window](templates/sshd_config.j2#L537 "§doc ssh.enroll-match") · [nullok for the window only](templates/pam_sshd.j2#L59 "§doc ssh.pam-enroll") · [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll")
+- **The PAM stack**, `templates/pam_sshd.j2`: [the TOTP step](templates/pam_sshd.j2#L17 "§doc ssh.pam-auth") · [account and session, per distribution](templates/pam_sshd.j2#L110 "§doc ssh.pam-session")
+- **The tasks**, `tasks/main.yml`: [cloud-image drop-ins removed](tasks/main.yml#L197 "§doc ssh.cloud-dropins") · [host keys replaced](tasks/main.yml#L231 "§doc ssh.host-key-tasks") · [what the installed sshd supports](tasks/main.yml#L381 "§doc ssh.feature-probe") · [the config deployed and validated](tasks/main.yml#L443 "§doc ssh.deploy-config") · [TOTP enrollment set up](tasks/main.yml#L419 "§doc ssh.totp-helper") · [the active admins](tasks/totp.yml#L165 "§doc ssh.enroll-admins") · [TOTP at the console](tasks/main.yml#L504 "§doc ssh.console-totp")
+- **TOTP enrollment**: [the windows, kept by totp-enroll-sync](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync") · [the forced command for the window](templates/sshd_config.j2#L537 "§doc ssh.enroll-match") · [nullok for the window only](templates/pam_sshd.j2#L63 "§doc ssh.pam-enroll") · [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll")
 - **Per distribution**, package names, paths and service names: [Debian and Ubuntu](vars/Debian.yml#L2 "§doc ssh.vars-debian") · [Rocky and AlmaLinux](vars/RedHat.yml#L2 "§doc ssh.vars-redhat") · [openSUSE](vars/Suse.yml#L2 "§doc ssh.vars-suse")
 
 ## Trade-offs

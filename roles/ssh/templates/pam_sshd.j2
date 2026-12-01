@@ -8,7 +8,7 @@
 #   2. Keyboard-interactive (TOTP code) — sshd calls into this PAM stack
 #      when the AuthenticationMethods "keyboard-interactive" step runs.
 #      pam_google_authenticator prompts for the 6-digit TOTP code and
-#      validates it against the admin's ~/.google_authenticator.
+#      validates it against the admin's ~/{{ ssh_totp_secret }}.
 #
 # The sshd_config AuthenticationMethods directive enforces that BOTH steps
 # must succeed — passing the key check but failing TOTP (or vice-versa)
@@ -37,18 +37,22 @@
 # is safe here precisely because "required" never short-circuits: a failed
 # TOTP check stays a failure no matter what follows.
 #
-# Where the secret lives: ~/.google_authenticator, created by the admin
+# Where the secret lives: ~/{{ ssh_totp_secret }}, created by the admin
 # with /usr/local/sbin/setup-totp.sh (google-authenticator), owned by the
 # admin, mode 0400. Without a "user=" option the module switches to the
 # logging-in user before touching the file and refuses it unless it is owned
 # by that user and not readable by anyone else — so another admin cannot
 # read or plant it. (An earlier "user=root" made the module demand a
 # ROOT-owned file, so every enrolled admin was refused too.) The module also
-# writes back to the file (rate limiting, used-code list), which needs the
-# admin's own write access to their home directory.
-# No "secret=" option: the default is ~/.google_authenticator in the home
-# directory from the passwd entry, which stays right even for an account
-# whose home is not /home/<name>.
+# writes back to the file after every accepted code (rate limiting, the
+# used-code list), through a temporary file beside it.
+# secret=${HOME}/{{ ssh_totp_secret }}: ${HOME} is the home directory from the
+# passwd entry, right even for an account whose home is not /home/<name>.
+# Not the module's default ~/.google_authenticator: on SELinux hosts sshd may
+# write only files labelled for authentication data, and the policy labels
+# only that exact name, not the temporary file beside it, so every login
+# failed once the code was accepted. The directory {{ ssh_totp_dir }} is labelled
+# instead, and what is created in it inherits the label (tasks/totp.yml).
 # Trade-off (upstream's default): the TOTP seed is readable by the admin's
 # own processes — malware running as that admin could copy it. The factor
 # still protects against a stolen SSH key used from ANOTHER machine, which is
@@ -57,7 +61,7 @@
 #
 # --- Enrollment windows: who may still log in without a secret -----------
 {# §doc ssh.pam-enroll — Not enrolled yet: nullok for admins in their window only #}
-# nullok makes the module accept a login with no ~/.google_authenticator
+# nullok makes the module accept a login with no ~/{{ ssh_totp_secret }}
 # yet: PAM_IGNORE, and pam_permit below lets the login through on the key
 # alone. It applies ONLY to the admins listed in /etc/security/totp-pending:
 # those inside their enrollment window (ssh_totp_enroll_window_days from
@@ -84,9 +88,9 @@
 # forward_pass is NOT used — typed characters must not be passed on to other
 # modules as a password; password authentication is disabled.
 auth    [success=2 default=ignore]    pam_listfile.so item=user sense=deny file=/etc/security/totp-pending onerr=succeed
-auth    required                      pam_google_authenticator.so nullok
+auth    required                      pam_google_authenticator.so nullok secret=${HOME}/{{ ssh_totp_secret }}
 auth    [success=1 default=ignore]    pam_permit.so
-auth    required                      pam_google_authenticator.so
+auth    required                      pam_google_authenticator.so secret=${HOME}/{{ ssh_totp_secret }}
 # Supplies the SUCCESS the stack needs when the nullok module returned
 # PAM_IGNORE (in the window, not enrolled). It cannot override a FAILED
 # TOTP check: "required" failures are remembered until the end of the stack.
