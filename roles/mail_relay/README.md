@@ -56,7 +56,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 | Alerts lost during a provider outage | [a week-long disk queue](templates/main.cf.j2#L179 "§doc mail.queue") |
 | Alerts rejected or filed as spam | [senders rewritten](templates/sender_rewrite.regexp.j2#L4 "§doc mail.sender-map") to your address |
 | Mail to root never read | [redirected to the alert addresses](templates/recipient_rewrite.regexp.j2#L4 "§doc mail.recipient-map") |
-| A broken configuration silently stopping all alerts | [checked on every run](tasks/main.yml#L305 "§doc mail.check"), [a test email](tasks/main.yml#L341 "§doc mail.test-email") |
+| A broken configuration silently stopping all alerts | [checked on every run](tasks/main.yml#L305 "§doc mail.check"), [a test email](tasks/main.yml#L359 "§doc mail.test-email") |
 | A tampered Proton Mail Bridge stealing the account | [signature checked](tasks/protonmail_bridge.yml#L236 "§doc mail.bridge-signature") against [a pinned key](tasks/protonmail_bridge.yml#L187 "§doc mail.bridge-key") |
 
 ### Security measures in detail
@@ -281,7 +281,7 @@ Put the version and the two hashes in [the pins](../common/defaults/main/updates
 
 - **Settings you change:** [provider and sender](../common/defaults/main/mail.yml#L5 "§doc mail.provider-setting") (shared, `roles/common`), [the relay's settings](defaults/main.yml#L11 "§doc mail.settings"), [`postfix_main_cf`](defaults/main.yml#L35 "§doc mail.main-cf") ([checked](tasks/main.yml#L71 "§doc mail.main-cf-checks")) and [the Bridge pins](../common/defaults/main/updates.yml#L166 "§doc mail.bridge-pins"), [the credentials](../../vault/secrets.yml.example#L20 "§doc mail.vault") (`secrets.yml`).
 - **Postfix**, `templates/main.cf.j2`: [identity](templates/main.cf.j2#L19 "§doc mail.identity") · [no listener](templates/main.cf.j2#L31 "§doc mail.no-listener") · [no local delivery](templates/main.cf.j2#L49 "§doc mail.no-local") · [address rewriting](templates/main.cf.j2#L74 "§doc mail.rewrite") · [the relay](templates/main.cf.j2#L94 "§doc mail.relay") · [TLS](templates/main.cf.j2#L109 "§doc mail.tls") · [authentication](templates/main.cf.j2#L161 "§doc mail.sasl") · [the queue](templates/main.cf.j2#L179 "§doc mail.queue"); the maps: [recipients](templates/recipient_rewrite.regexp.j2#L4 "§doc mail.recipient-map") · [senders](templates/sender_rewrite.regexp.j2#L4 "§doc mail.sender-map")
-- **The tasks**, `tasks/main.yml`: [settings checked](tasks/main.yml#L50 "§doc mail.validate") · [every listener disabled](tasks/main.yml#L223 "§doc mail.master-cf") · [credentials](tasks/main.yml#L267 "§doc mail.credentials") · [configuration checked](tasks/main.yml#L305 "§doc mail.check") · [test email](tasks/main.yml#L341 "§doc mail.test-email")
+- **The tasks**, `tasks/main.yml`: [settings checked](tasks/main.yml#L50 "§doc mail.validate") · [every listener disabled](tasks/main.yml#L223 "§doc mail.master-cf") · [credentials](tasks/main.yml#L267 "§doc mail.credentials") · [configuration checked](tasks/main.yml#L305 "§doc mail.check") · [test email](tasks/main.yml#L359 "§doc mail.test-email")
 - **The Bridge**, `tasks/protonmail_bridge.yml`: [overview](tasks/protonmail_bridge.yml#L2 "§doc mail.bridge") · [which version](tasks/protonmail_bridge.yml#L97 "§doc mail.bridge-version") · [the key](tasks/protonmail_bridge.yml#L187 "§doc mail.bridge-key") · [the signature](tasks/protonmail_bridge.yml#L236 "§doc mail.bridge-signature"); [the pinned fingerprint](vars/main.yml#L121 "§doc mail.bridge-fingerprint") in `vars/main.yml`.
 
 ## Trade-offs

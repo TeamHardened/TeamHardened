@@ -308,6 +308,24 @@
       changed_when: false
       when: not ansible_check_mode
 
+    # `postfix check` also creates the directories Postfix is missing. On
+    # Rocky 10 the package leaves /var/lib/postfix (data_directory) to
+    # Postfix's first start, so on a new host the check creates it, as an
+    # unconfined process: it gets the generic var_lib_t label instead of
+    # postfix_data_t, and SELinux then refuses the confined Postfix master its
+    # lock file there ("open lock file /var/lib/postfix/master.lock: ...
+    # Permission denied"), so Postfix never starts. restorecon puts back the
+    # labels the policy assigns to these paths.
+    - name: Restore the SELinux labels of Postfix's directories
+      ansible.builtin.shell: |
+        set -eu
+        restorecon -R -v "$(postconf -h data_directory)" "$(postconf -h queue_directory)"
+      register: _postfix_restorecon
+      changed_when: _postfix_restorecon.stdout | length > 0
+      when:
+        - not ansible_check_mode
+        - ansible_facts.selinux.status | default('disabled') == 'enabled'
+
     # SELinux (Rocky/AlmaLinux, openSUSE): the stock policy confines the
     # Postfix SMTP client as postfix_smtp_t, which may connect to ANY TCP
     # port type (`sesearch -A -s postfix_smtp_t -c tcp_socket -p name_connect`
