@@ -1,0 +1,20 @@
+---
+# =============================================================================
+# molecule/updates/prepare.yml — package caches and procps, as on a
+# provisioned host (playbook.yml and the base role install them there)
+# =============================================================================
+
+- name: Prepare — package caches
+  hosts: all
+  become: true
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Install procps (pgrep in the tests)
+      ansible.builtin.package:
+        name: procps
+        state: present

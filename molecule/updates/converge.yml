@@ -1,0 +1,51 @@
+---
+# =============================================================================
+# molecule/updates/converge.yml — the base role's updaters and restart check
+#
+# Only the parts under test run: the alert helper (host-alert, which the
+# reports use), the distribution updater and the restart check. The rest of
+# the base role is not run (its sysctl settings would change the kernel
+# shared with the test machine). One extra unit is on the skip list, for
+# the test of a skipped service.
+# =============================================================================
+
+- name: Converge — automatic updates and the restart check
+  hosts: all
+  become: true
+  vars:
+    test_vars: &test_vars
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      alert_email_from: alerts@molecule.test
+      alert_email: ops@molecule.test
+      alert_email_ops: ""
+      alert_email_subject_prefix: "[MOLECULE]"
+      update_restart_skip_units:
+        - dbus.service
+        - dbus-broker.service
+        - systemd-logind.service
+        - user@*.service
+        - getty@*.service
+        - molecule-kept.service
+  tasks:
+    # The OS-specific names (package, config paths), as the base role's
+    # main.yml loads them.
+    - name: Load the base role's settings for this distribution
+      ansible.builtin.include_vars: "../../roles/base/vars/{{ ansible_facts.os_family }}.yml"
+
+    - name: Install the alert helper (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: alerts
+      vars: *test_vars
+
+    - name: Configure automatic security updates (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: unattended_upgrades
+      vars: *test_vars
+
+    - name: Configure restarts and reboot alerts after updates (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: restarts
+      vars: *test_vars

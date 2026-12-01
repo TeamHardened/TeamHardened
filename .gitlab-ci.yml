@@ -10,7 +10,7 @@
 #   config-validate.yml -> validate stage (conflict-check, packer-fmt-check)
 #   molecule.yml       -> test stage (molecule tests for ssh, firewall, mail_relay, ids, gui, docker_root,
 #     webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site,
-#     bunkerweb_k8s, security_scanning, knockd, wazuh_agent, wireguard, tailscale and backup roles)
+#     bunkerweb_k8s, security_scanning, knockd, wazuh_agent, wireguard, tailscale and backup roles, and the updaters: updates)
 #   security-scan.yml  -> scan stage (trivy CVE scan, collections audit)
 #   packer-build.yml   -> build stage (Linode and Hetzner golden image builds)
 #
@@ -409,7 +409,7 @@ packer-fmt-check:
 # ---------------------------------------------------------------------------
 # Job: molecule tests (ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter,
 # monitoring_server, projects_podman, projects_docker, honeypot, first_site, bunkerweb_k8s,
-# security_scanning, knockd, wazuh_agent, wireguard, tailscale and backup roles)
+# security_scanning, knockd, wazuh_agent, wireguard, tailscale and backup roles, and the updaters: updates)
 # ---------------------------------------------------------------------------
 molecule:
   stage: test
@@ -427,7 +427,7 @@ molecule:
     - docker:29.8.2-dind
   parallel:
     matrix:
-      - ROLE: [ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site, bunkerweb_k8s, security_scanning, knockd, wazuh_agent, wireguard, tailscale, backup]
+      - ROLE: [ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site, bunkerweb_k8s, security_scanning, knockd, wazuh_agent, wireguard, tailscale, backup, updates]
   before_script:
     - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml

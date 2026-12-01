@@ -100,6 +100,42 @@
     daemon_reload: true
   when: ansible_facts.os_family == 'Debian'
 
+# §doc base.ubuntu-pro — Ubuntu's universe packages need Ubuntu Pro
+# Ubuntu patches only its "main" section for free. Podman, crun, syslog-ng,
+# fail2ban, rkhunter, Suricata and other packages this playbook installs are in
+# "universe", whose security fixes Canonical publishes in Ubuntu Pro's
+# esm-apps channel (free for a few machines). Without it they keep their
+# vulnerabilities for the release's life: Ubuntu 26.04's Podman is still its
+# release version. The esm-apps origin is allowed above, so attaching the
+# host is all it takes; this warns on every run until then.
+- name: Read the Ubuntu Pro status (Ubuntu)
+  ansible.builtin.command: pro status --format json
+  register: _ubuntu_pro
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: ansible_facts.distribution == 'Ubuntu'
+
+- name: Warn that universe packages get no security updates (Ubuntu)
+  vars:
+    _pro: "{{ _ubuntu_pro.stdout | default('') | from_json if (_ubuntu_pro.rc | default(1)) == 0 else {} }}"
+    _esm_apps: >-
+      {{ _pro.services | default([]) | selectattr('name', 'equalto', 'esm-apps')
+         | selectattr('status', 'equalto', 'enabled') | list | length > 0 }}
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: Ubuntu Pro's esm-apps is not enabled on this host, so the
+      packages from Ubuntu's "universe" section get no security updates:
+      Podman and crun (the container engine), syslog-ng (the logs and
+      alerts), fail2ban, rkhunter, Suricata and others. Attach the host to Ubuntu Pro
+      (free for personal use on a few machines; `sudo pro attach <token>`,
+      then `sudo pro enable esm-apps`), or use Debian or Rocky Linux, which
+      patch these packages for free. Learn more:
+      roles/base/README.md#ubuntu-pro and https://ubuntu.com/pro
+  when:
+    - ansible_facts.distribution == 'Ubuntu'
+    - not (_esm_apps | bool)
+
 # --- RHEL / Rocky / AlmaLinux ------------------------------------------------
 
 - name: Install dnf-automatic (RHEL/Rocky/AlmaLinux)

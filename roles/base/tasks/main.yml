@@ -153,3 +153,12 @@
     apply:
       tags: vendor_updates # lets `--tags vendor_updates` run the included tasks too
   tags: vendor_updates
+
+# After both updaters: it hooks into their services. An installed fix runs
+# only once the service using it restarts, or a new kernel boots.
+- name: Configure restarts and reboot alerts after updates
+  ansible.builtin.include_tasks:
+    file: restarts.yml
+    apply:
+      tags: restarts
+  tags: restarts

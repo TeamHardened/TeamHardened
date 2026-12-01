@@ -5,15 +5,30 @@
 // restarts. See: man unattended-upgrades
 
 Unattended-Upgrade::Allowed-Origins {
-    // Security patches only. Applying all available updates automatically
-    // risks introducing regressions from feature changes. Security patches
-    // address active vulnerabilities and have a much lower regression rate.
+    // Security patches. Applying every available update automatically
+    // risks regressions from feature changes; security patches address
+    // active vulnerabilities and have a much lower regression rate.
     "${distro_id}:${distro_codename}-security";
-    // Ubuntu Extended Security Maintenance (ESM) channels — active for
-    // Ubuntu LTS releases covered by Ubuntu Pro / Advantage.
+    // Ubuntu Extended Security Maintenance (ESM) channels: security fixes
+    // for the packages in Ubuntu's "universe" section (Podman, crun,
+    // syslog-ng, ...), only on hosts attached to Ubuntu Pro. Without it
+    // they get none (the base role warns; README "Ubuntu Pro").
     "${distro_id}ESMApps:${distro_codename}-apps-security";
     "${distro_id}ESM:${distro_codename}-infra-security";
 };
+{% if ansible_facts.distribution == 'Debian' %}
+
+{# §doc base.updates-point-releases — Debian's point releases #}
+// Debian's point releases (13.1, 13.2, ...), about every two months. Debian
+// fixes the vulnerabilities it rates minor ("no DSA") there, not in the
+// security archive: OpenSSH's CVE-2026-35414 and newer OpenSSL releases
+// reached trixie this way. They hold only fixes, reviewed by the stable
+// release team; Debian's own default configuration installs them too.
+// The label keeps a third-party repository that names itself "Debian" out.
+Unattended-Upgrade::Origins-Pattern {
+    "origin=Debian,codename=${distro_codename},label=Debian";
+};
+{% endif %}
 
 // Do not automatically remove packages that become unused after an upgrade.
 // Automatic removal can unexpectedly break services that depend on a library
@@ -45,11 +60,10 @@ Unattended-Upgrade::MinimalSteps "true";
 Unattended-Upgrade::Automatic-Reboot "true";
 Unattended-Upgrade::Automatic-Reboot-Time "{{ unattended_upgrades_reboot_time }}";
 {% else %}
-// Automatic reboot is disabled (unattended_upgrades_reboot_enabled: false in all.yml).
-// After kernel or glibc updates, a reboot is required before the new version
-// is active. Check for pending reboots with:
-//   cat /var/run/reboot-required
-// Schedule a maintenance window and reboot manually when convenient.
+// Automatic reboot is disabled (unattended_upgrades_reboot_enabled: false).
+// After a kernel update, a reboot is required before the new version is
+// active: restart-check (base role) raises an alert saying so, and why.
+// Schedule a maintenance window and reboot when convenient.
 Unattended-Upgrade::Automatic-Reboot "false";
 {% endif %}
 

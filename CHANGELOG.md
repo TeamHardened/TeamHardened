@@ -4,6 +4,12 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-12-01
+
+- **Services restart after an update, and a needed reboot raises an alert.** An update replaced a library on disk, but the services that had loaded it kept running the old, vulnerable copy until something restarted them, and a new kernel waited silently for a reboot. The new `restart-check` (base role) runs after every update run and daily: it restarts the services still running replaced code, except those on `update_restart_skip_units` (D-Bus, logins, the projects' user managers, the root Docker engine), and raises one alert listing what it restarted, what is left, and why a reboot is needed. `update_restart_policy: alert` restarts nothing and only lists them. On Ubuntu, needrestart is set to list only, so the one policy applies. ([Restarts and reboots](roles/base/README.md#restarts-and-reboots))
+- **Debian installs its point releases automatically.** The updater took only Debian's security archive, but Debian fixes the vulnerabilities it rates minor in its point releases (OpenSSH's CVE-2026-35414 among them), so those fixes never arrived on their own. Debian's own default configuration installs them, and now so does the playbook.
+- **A warning on Ubuntu hosts without Ubuntu Pro.** Podman, crun, syslog-ng, fail2ban and other packages the playbook installs are in Ubuntu's "universe" section, whose security fixes come only through Ubuntu Pro (`esm-apps`). Every run now warns until the host is attached. ([Ubuntu Pro](roles/base/README.md#ubuntu-pro))
+
 ## 2026-11-30
 
 - **Every scheduled scan has a time limit, and an alert when it runs out.** A scan that hung (as AIDE's thread bug made the daily check do on Rocky) kept its unit running, and the timer started no new run while it did, so the host went unchecked with no alert. Each scan is now stopped just before its next run is due (nine tenths of the time between two runs, from its own schedule: about 21.6 hours for a daily scan, 6.3 days for a weekly one); the daily AIDE check sooner, after `aide_timeout_minutes` (with `auto`, three times the longest AIDE scan recorded on the host, at least 30 minutes). `scan-timeout-alert` then raises an alert saying the scan did not finish. `aide_init_timeout_minutes` is renamed `aide_timeout_minutes`, as it limits every AIDE scan, not only the first baseline.

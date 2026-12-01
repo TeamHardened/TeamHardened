@@ -2,7 +2,7 @@
 
 Molecule is a testing framework for Ansible roles. It spins up throwaway machines, runs your role against them, checks that the role actually did what it was supposed to do, then tears everything down. The whole cycle takes a few minutes and leaves nothing behind.
 
-This project uses Molecule to test the `ssh`, `users`, `firewall`, `podman`, `docker`, `bunkerweb`, `crowdsec`, `mail_relay`, `ids`, `gui`, `webhook`, `monitoring_exporter`, `monitoring_server`, `security_scanning`, `knockd`, `wazuh_agent`, `wireguard`, `tailscale` and `backup` roles — the roles whose failures are most dangerous. A broken `ssh` role could deploy a configuration that looks valid but uses weak ciphers or leaves password authentication on. A broken `firewall` role could leave ports open that should be closed, or close the SSH port before your connection finishes. A broken `mail_relay` role would silently swallow every other role's security alerts, or open an SMTP port. A broken `ids` role leaves a host that looks monitored but detects nothing. A broken `gui` role could expose a remote desktop that accepts logins without network-level authentication, or leave its private key and stored credentials behind after the desktop is switched off. A broken `webhook` role posts nothing to chat, or floods it, while email keeps working and nobody notices the gap. A broken `monitoring_exporter` role publishes a map of the host to anyone who asks, or runs a network-facing daemon outside its sandbox. A broken `monitoring_server` role shows green dashboards while no alert ever leaves the host, or exposes a web interface that can silence alerts. A broken `podman` role lets one project read another's data or reach the internet freely, while every account still looks isolated. A broken `security_scanning` role schedules scans that never run, so a replaced system file goes unreported. A broken `knockd` role leaves SSH closed to everyone, or leaves it open to an address long after the knock. A broken `wazuh_agent` role sends its events to whoever poses as the manager, or to nobody. A broken `backup` role leaves out the data that matters, or fails without anyone hearing about it. A broken `wireguard` or `tailscale` role leaves every service reachable from the network instead of the tunnel, or leaves a host in the tunnel after it was taken out. None of these failures causes a loud error; all would be silently wrong in production.
+This project uses Molecule to test the `ssh`, `users`, `firewall`, `podman`, `docker`, `bunkerweb`, `crowdsec`, `mail_relay`, `ids`, `gui`, `webhook`, `monitoring_exporter`, `monitoring_server`, `security_scanning`, `knockd`, `wazuh_agent`, `wireguard`, `tailscale` and `backup` roles, and the base role's updaters (`updates`) — the roles whose failures are most dangerous. A broken `ssh` role could deploy a configuration that looks valid but uses weak ciphers or leaves password authentication on. A broken `firewall` role could leave ports open that should be closed, or close the SSH port before your connection finishes. A broken `mail_relay` role would silently swallow every other role's security alerts, or open an SMTP port. A broken `ids` role leaves a host that looks monitored but detects nothing. A broken `gui` role could expose a remote desktop that accepts logins without network-level authentication, or leave its private key and stored credentials behind after the desktop is switched off. A broken `webhook` role posts nothing to chat, or floods it, while email keeps working and nobody notices the gap. A broken `monitoring_exporter` role publishes a map of the host to anyone who asks, or runs a network-facing daemon outside its sandbox. A broken `monitoring_server` role shows green dashboards while no alert ever leaves the host, or exposes a web interface that can silence alerts. A broken `podman` role lets one project read another's data or reach the internet freely, while every account still looks isolated. A broken `security_scanning` role schedules scans that never run, so a replaced system file goes unreported. A broken `knockd` role leaves SSH closed to everyone, or leaves it open to an address long after the knock. A broken `wazuh_agent` role sends its events to whoever poses as the manager, or to nobody. A broken `backup` role leaves out the data that matters, or fails without anyone hearing about it. A broken updater installs a fix that never runs (the service keeps the old library), or never installs Debian's minor fixes at all. A broken `wireguard` or `tailscale` role leaves every service reachable from the network instead of the tunnel, or leaves a host in the tunnel after it was taken out. None of these failures causes a loud error; all would be silently wrong in production.
 
 ---
 
@@ -414,7 +414,7 @@ Always run Molecule from the project root and name the scenario with `-s` (short
 molecule test -s ssh
 ```
 
-The other scenarios are `firewall`, `projects_podman`, `docker_root`, `bunkerweb_k8s`, `mail_relay`, `ids`, `gui`, `webhook`, `monitoring_exporter`, `monitoring_server`, `security_scanning`, `knockd`, `wazuh_agent`, `wireguard`, `tailscale` and `backup`; each has its own section below.
+The other scenarios are `firewall`, `projects_podman`, `docker_root`, `bunkerweb_k8s`, `mail_relay`, `ids`, `gui`, `webhook`, `monitoring_exporter`, `monitoring_server`, `security_scanning`, `knockd`, `wazuh_agent`, `wireguard`, `tailscale`, `backup` and `updates`; each has its own section below.
 
 **Step-by-step for debugging:**
 
@@ -492,6 +492,19 @@ Converges the role on Debian 13 and Rocky Linux 10 with AIDE, rkhunter, chkrootk
 | A file planted in `/usr/bin` after the baseline raises an `AIDE INTEGRITY VIOLATION` alert, whose saved report names the file | The daily check detects a change and reaches the alert path |
 | The weekly rootkit scan runs to its end from its service | The scan script works under systemd |
 | Logwatch's digest is raised with `host-alert` (logged on `local3` with its summary) | Logwatch's own mailer would bypass the logs |
+
+### `molecule/updates/` — updates, restarts and reboot alerts (base role)
+
+Converges the distribution updater and `restart-check` on Debian 13, Ubuntu 26.04 and Rocky Linux 10 (with `host-alert`, as in the playbook). Two test services run copies of bash whose files the test replaces the way a package update does; one of them is on the skip list. Ubuntu's Pro warning shows in converge (the containers are not attached).
+
+| Assertion | Why it matters |
+|---|---|
+| unattended-upgrade reports Debian's point releases as allowed, and Ubuntu's not | Debian's minor fixes arrive only in point releases |
+| The service running a replaced program is restarted; the skipped one keeps running and is listed with its file; a reboot a package asked for is named; one alert says all three | An installed fix runs only after a restart, and nobody restarts what nobody lists |
+| A second run raises no alert for the same pending list | One reminder, not an alert on every run |
+| Under `update_restart_policy: alert` the service is listed, not restarted | The setting that avoids restarts really avoids them |
+| An updater's unit starts the check when it ends, and the service then runs the new file | The restart follows every update run, not only the daily check |
+| A settled host raises nothing and forgets the pending list | The alert stops once the work is done |
 
 ### `molecule/knockd/` — SSH opened by a knock, and closed again (knockd role)
 

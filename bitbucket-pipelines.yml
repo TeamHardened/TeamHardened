@@ -277,7 +277,7 @@ pipelines:
     #
     # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server,
     # projects_podman, projects_docker, honeypot, first_site, bunkerweb_k8s, security_scanning,
-    # knockd, wazuh_agent, wireguard, tailscale, backup) against
+    # knockd, wazuh_agent, wireguard, tailscale, backup, updates) against
     # Debian 13, Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker
     # containers with systemd.
     #
@@ -588,6 +588,19 @@ pipelines:
               - pip install -r ci/requirements.txt
               - ansible-galaxy collection install -r requirements.yml
               - ANSIBLE_FORCE_COLOR=1 molecule test -s security_scanning
+
+        - step:
+            name: "Molecule: updates"
+            image: python:3.14.8-slim
+            caches:
+              - pip
+              - docker
+            services:
+              - docker
+            script:
+              - pip install -r ci/requirements.txt
+              - ansible-galaxy collection install -r requirements.yml
+              - ANSIBLE_FORCE_COLOR=1 molecule test -s updates
 
         - step:
             name: "Molecule: bunkerweb_k8s"

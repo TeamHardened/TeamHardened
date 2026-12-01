@@ -40,6 +40,10 @@ Software reaches the server in four ways, and each has its own updater. Distribu
 
 Most successful attacks use vulnerabilities that already have a fix, and how quickly a fix arrives depends on where the program came from. Packages from a vendor's own repository are invisible to the distribution's updater, so this role adds its own. Container images are the [projects](../projects/README.md) role's to update, and the optional [sbom_scan](../sbom_scan/README.md) role reports whatever known vulnerabilities remain.
 
+An installed fix is not yet a running one. A service that started before an update keeps the old code in memory: after an OpenSSL update, Postfix still runs the vulnerable library until it restarts. A new kernel waits for the next boot. So after every update run a check restarts the services left on old code and raises an alert when a reboot is needed.
+
+Each distribution also delivers some fixes outside its daily security channel. Debian fixes the vulnerabilities it rates minor in its point releases, which the updater installs as well. Ubuntu patches its "universe" section, where Podman and syslog-ng come from, only for hosts attached to Ubuntu Pro.
+
 ### Choosing auto or pinned
 
 Updating automatically closes the window between a fix and its installation, but it also installs a release nobody has looked at. In March 2026 attackers pushed a malicious Trivy release through Aqua Security's own pipeline, properly signed. So vendor packages and standalone tools each follow a policy:
@@ -93,7 +97,9 @@ Many roles find things worth telling a person about: a scan finding, a failed ba
 | Known vulnerabilities left unpatched | [daily security updates](tasks/unattended_upgrades.yml#L2 "§doc base.updates"), [vendor package updates](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates"), [standalone tools checked each run](tasks/github_release.yml#L2 "§doc base.github-release") |
 | An alert lost, or a report readable in a mailbox | [host-alert](templates/host-alert.j2#L6 "§doc base.host-alert"): logged first, report kept on the server, only a summary mailed |
 | A full disk silently stopping logging and alerts | [a disk space check](templates/disk-space-alert.sh.j2#L6 "§doc base.disk-alert") that mails directly, and a [failure alert](templates/service-failure-alert.sh.j2#L6 "§doc base.failure-alert") for syslog-ng |
-| An update skipped over a changed config file | [local config files kept](templates/50unattended-upgrades.j2#L60 "§doc base.updates-conffiles") so the fix still installs |
+| A fix installed but still not running | [services restarted after updates, reboots announced](templates/restart-check.j2#L2 "§doc base.restart-check") |
+| A fix shipped outside the security channel | [Debian's point releases installed](templates/50unattended-upgrades.j2#L21 "§doc base.updates-point-releases"), [a warning on Ubuntu without Pro](tasks/unattended_upgrades.yml#L103 "§doc base.ubuntu-pro") |
+| An update skipped over a changed config file | [local config files kept](templates/50unattended-upgrades.j2#L74 "§doc base.updates-conffiles") so the fix still installs |
 
 ### Security measures in detail
 
@@ -336,6 +342,17 @@ The measures are applied in the order listed. Expand each to read what it does a
 
 </details>
 
+<details id="restarts-after-updates">
+<summary><strong>Services restarted after updates, reboots announced</strong></summary>
+
+> **Makes an installed fix a running one: restarts the services still on replaced code, and says when only a reboot will do.**
+>
+> A package update replaces files on disk, but a running program keeps the code it loaded when it started. After a library update (OpenSSL, glibc) every service that had loaded it still runs the vulnerable copy, for weeks if nothing restarts it, and a new kernel runs only after a reboot. `restart-check` finds those services the way the kernel sees them, as a program still mapping a file that was deleted, and traces each to its systemd unit. After every update run, and daily, it restarts them, except the units whose restart would cut logins, desktop sessions or the projects' containers, and raises one alert listing what it restarted, what is left for you, and why a reboot is needed. The same pending list is raised again only after a week.
+>
+> **Configurable:** [`update_restart_policy`](defaults/main.yml#L128 "§doc base.restart-setting") — `restart` (default) or `alert`, which restarts nothing and leaves the fix idle until you do; `update_restart_skip_units`, the units only listed. **In the code:** [the check](templates/restart-check.j2#L2 "§doc base.restart-check"), [how it is started](tasks/restarts.yml#L2 "§doc base.restarts").
+
+</details>
+
 <details id="vendor-package-updates">
 <summary><strong>Vendor package updates</strong></summary>
 
@@ -412,7 +429,15 @@ These commands only read; they are safe on a production server.
 
    One distribution timer (`apt-daily-upgrade` runs unattended-upgrades on Debian and Ubuntu, `dnf-automatic-install` on Rocky and AlmaLinux, `zypper-security-update` on openSUSE), plus `vendor-package-check` and, under `auto`, `vendor-package-update`.
 
-5. **What vendor software is installed, and at which version:**
+5. **Nothing is left on old code:**
+
+   ```bash
+   sudo restart-check --dry-run
+   ```
+
+   Expect `Nothing to restart, no reboot needed.`, or the list the last alert gave.
+
+6. **What vendor software is installed, and at which version:**
 
    ```bash
    sudo /usr/local/sbin/vendor-package-update.sh report
@@ -420,7 +445,7 @@ These commands only read; they are safe on a production server.
 
    One `package: "version"` line per vendor package, ready to paste as pins.
 
-6. **The disk check runs, and saved reports are root's alone:**
+7. **The disk check runs, and saved reports are root's alone:**
 
    ```bash
    systemctl list-timers disk-space-alert.timer
@@ -453,6 +478,23 @@ sudo /usr/local/sbin/vendor-package-update.sh check    # list newer versions of 
 journalctl -u vendor-package-update.service            # past runs
 ```
 
+### Restarts and reboots
+
+After every update run, and daily at `update_restart_check_schedule`, `restart-check` looks for services still running replaced code. Under `update_restart_policy: restart` it restarts them; the alert *Services restarted after updates* lists them, so you know what was briefly down if something misbehaved at that hour. *Services still run replaced code* lists the ones it left alone: those on the skip list (D-Bus, logins, the projects' user managers, the root Docker engine), every service under `alert`, and any whose restart failed. Restart each at a quiet moment with `sudo systemctl restart <unit>`; for the skipped ones, a reboot is the simplest way (a project account's `user@<uid>.service` runs its containers, which stop with it). The containers themselves are never on the list: their programs come from their images, which the projects role updates.
+
+*Reboot needed* says why: a newer kernel installed, the running kernel's file replaced, or a package that asked for one. Reboot at a quiet moment; the projects start again by themselves. To reboot automatically on Debian and Ubuntu, set `unattended_upgrades_reboot_enabled: true` and pick `unattended_upgrades_reboot_time`. While nothing changes the alert is repeated weekly (`update_restart_remind_days`). `sudo restart-check --dry-run` shows the current state without changing anything.
+
+### Ubuntu Pro
+
+Ubuntu publishes free security updates for its "main" section only. Podman and crun (the projects' container engine), syslog-ng (the logs and alerts), fail2ban, rkhunter, Suricata and other packages this playbook installs are in "universe", whose fixes come through Ubuntu Pro's `esm-apps` channel. A host without it keeps their vulnerabilities, and every playbook run [warns](tasks/unattended_upgrades.yml#L103 "§doc base.ubuntu-pro") until it is attached. Ubuntu Pro is free for personal use on a few machines; [get a token 🡽](https://ubuntu.com/pro), then:
+
+```bash
+sudo pro attach <token>
+sudo pro enable esm-apps
+```
+
+The updater already installs from `esm-apps`. Debian and Rocky Linux patch these packages for free, so a host that cannot have Pro is better on one of them.
+
 ### How long the long jobs took
 
 The playbook's time limits for its long jobs (an AIDE scan, a project's first start) follow the host: a small VPS needs hours where a fast server needs minutes. Each job records how long it took with [`record-duration`](templates/record-duration.j2#L6 "§doc base.record-duration"), the last 10 times for each, in `/var/lib/host-resources/durations`. The next run gives the job three times its longest; [the design](../../docs/design/resource-plan.md) explains the rest. To see what was recorded: `cat /var/lib/host-resources/durations` (name, seconds, when).
@@ -465,17 +507,18 @@ Only if the running kernel's copy is no longer in the repositories (an old image
 
 ## Where it lives in the code
 
-- **Settings you change:** [hostname and timezone](../common/defaults/main/host.yml#L5 "§doc base.identity-setting") (shared); [the kernel settings, `sysctl`](defaults/main.yml#L9 "§doc base.sysctl-setting") ([checked](tasks/sysctl.yml#L7 "§doc base.sysctl-checks")), [the escape hatches](defaults/main.yml#L68 "§doc base.settings"), [the reboot for the firewall's modules, if needed](defaults/main.yml#L90 "§doc base.kernel-reboot-setting") and [automatic updates and reboots](defaults/main.yml#L109 "§doc base.updates-setting") (`defaults/main.yml`); [the vendor package policy and pins](../common/defaults/main/updates.yml#L6 "§doc base.vendor-setting") and [the standalone tools policy and pins](../common/defaults/main/updates.yml#L87 "§doc base.standalone-setting") (shared, `roles/common`).
+- **Settings you change:** [hostname and timezone](../common/defaults/main/host.yml#L5 "§doc base.identity-setting") (shared); [the kernel settings, `sysctl`](defaults/main.yml#L9 "§doc base.sysctl-setting") ([checked](tasks/sysctl.yml#L7 "§doc base.sysctl-checks")), [the escape hatches](defaults/main.yml#L68 "§doc base.settings"), [the reboot for the firewall's modules, if needed](defaults/main.yml#L90 "§doc base.kernel-reboot-setting") and [automatic updates and reboots](defaults/main.yml#L109 "§doc base.updates-setting"), [restarts after updates](defaults/main.yml#L128 "§doc base.restart-setting") (`defaults/main.yml`); [the vendor package policy and pins](../common/defaults/main/updates.yml#L6 "§doc base.vendor-setting") and [the standalone tools policy and pins](../common/defaults/main/updates.yml#L87 "§doc base.standalone-setting") (shared, `roles/common`).
 - **The tasks:** [hostname](tasks/main.yml#L32 "§doc base.identity") · [timezone](tasks/main.yml#L62 "§doc base.timezone") · [insecure packages](tasks/packages.yml#L24 "§doc base.remove-packages") · [essential packages](tasks/packages.yml#L47 "§doc base.packages") · [the firewall's kernel modules](tasks/kernel_modules.yml#L2 "§doc base.kernel-modules") · [kernel settings](tasks/sysctl.yml#L56 "§doc base.sysctl") · [core dumps](tasks/sysctl.yml#L72 "§doc base.core-dumps") · [unused services](tasks/services.yml#L19 "§doc base.services") · [/dev/shm](tasks/mounts.yml#L24 "§doc base.shm") · [password quality](tasks/pam.yml#L37 "§doc base.pwquality") · [banners](tasks/banner.yml#L29 "§doc base.banners")
 - **The kernel settings**, `templates/sysctl-hardening.conf.j2`, each with the attack it stops: [ICMP](templates/sysctl-hardening.conf.j2#L22 "§doc base.sysctl-icmp") · [routing](templates/sysctl-hardening.conf.j2#L39 "§doc base.sysctl-routing") · [TCP](templates/sysctl-hardening.conf.j2#L91 "§doc base.sysctl-tcp") · [kernel memory](templates/sysctl-hardening.conf.j2#L108 "§doc base.sysctl-kernel") · [filesystem](templates/sysctl-hardening.conf.j2#L158 "§doc base.sysctl-fs") · [BPF](templates/sysctl-hardening.conf.j2#L191 "§doc base.sysctl-bpf") · [Kubernetes](templates/sysctl-hardening.conf.j2#L220 "§doc base.sysctl-k8s")
-- **Updates:** [distribution updaters](tasks/unattended_upgrades.yml#L2 "§doc base.updates") · [config files kept](templates/50unattended-upgrades.j2#L60 "§doc base.updates-conffiles") · [vendor updates](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates") · [the vendor update script](templates/vendor-package-update.sh.j2#L2 "§doc base.vendor-script") · [how a role installs a vendor package](tasks/vendor_package.yml#L2 "§doc base.vendor-package") · [vendor apt repositories](tasks/apt_vendor_repo.yml#L2 "§doc base.apt-vendor-repo") · [standalone tools](tasks/github_release.yml#L2 "§doc base.github-release")
+- **Updates:** [distribution updaters](tasks/unattended_upgrades.yml#L2 "§doc base.updates") · [config files kept](templates/50unattended-upgrades.j2#L74 "§doc base.updates-conffiles") · [Debian's point releases](templates/50unattended-upgrades.j2#L21 "§doc base.updates-point-releases") · [the Ubuntu Pro warning](tasks/unattended_upgrades.yml#L103 "§doc base.ubuntu-pro") · [restarts and reboots after updates](tasks/restarts.yml#L2 "§doc base.restarts") · [the restart check](templates/restart-check.j2#L2 "§doc base.restart-check") · [vendor updates](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates") · [the vendor update script](templates/vendor-package-update.sh.j2#L2 "§doc base.vendor-script") · [how a role installs a vendor package](tasks/vendor_package.yml#L2 "§doc base.vendor-package") · [vendor apt repositories](tasks/apt_vendor_repo.yml#L2 "§doc base.apt-vendor-repo") · [standalone tools](tasks/github_release.yml#L2 "§doc base.github-release")
 - **Alerts:** [host-alert](templates/host-alert.j2#L6 "§doc base.host-alert") · [disk space](templates/disk-space-alert.sh.j2#L6 "§doc base.disk-alert") · [a failed service](templates/service-failure-alert.sh.j2#L6 "§doc base.failure-alert") · [the settings](../common/defaults/main/alerting.yml#L5 "§doc base.alert-settings")
 - **Per distribution**, package and service names: `vars/Debian.yml`, `vars/RedHat.yml`, `vars/Suse.yml`.
 
 ## Trade-offs
 
 - **Automatic updates can break things**, and `auto` installs vendor releases nobody reviewed; `pinned` trades that for patch latency (see [Choosing auto or pinned](#choosing-auto-or-pinned)).
-- **Reboots are yours to schedule.** Kernel fixes need a reboot; `unattended_upgrades_reboot_enabled` is off by default.
+- **Services restart on their own after updates**, for a moment each, at the update's hour (`update_restart_policy: restart`). `alert` avoids that, and leaves each fix idle until you restart the service.
+- **Reboots are yours to schedule.** Kernel fixes need a reboot, which an alert announces; `unattended_upgrades_reboot_enabled` is off by default.
 - **`/tmp` is left alone.** Making it `noexec` needs its own partition or tmpfs, set up when the server is installed.
 - **The escape hatches** each print a warning on every run while turned away from their hardened value; what each gives up is in its measure entry above.
 

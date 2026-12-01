@@ -1,0 +1,213 @@
+#!/bin/bash
+{# §doc base.restart-check — Old code still running after an update #}
+# Managed by Ansible — do not edit manually.
+# Role: base | Template: restart-check.j2
+# Deployed to: /usr/local/sbin/restart-check
+#
+# An update replaces a program's files on disk, but a service that is
+# already running keeps executing the OLD code it loaded at start until it
+# restarts: after an OpenSSL update, Postfix and syslog-ng still run the
+# vulnerable library. A kernel update takes effect only at the next boot.
+# The update is installed; the fix is not running. This script finds both.
+#
+# It runs after every update run (the distribution's updater and
+# vendor-package-update start it when they finish) and daily
+# (restart-check.timer), so updates made by hand are caught too.
+#
+#   1. Services running replaced code. When a package replaces a file, the
+#      old file is unlinked, and a process that still maps it shows the
+#      path with " (deleted)" in /proc/<pid>/maps. Only executable mappings
+#      of system files (/usr, /lib, /bin, /sbin) count, and only processes
+#      in the host's own mount namespace: a container's files are its
+#      image's, updated by replacing the container. Each process is traced
+#      to its systemd unit through its cgroup.
+#   2. Policy "restart" ({{ update_restart_policy }} here): each such
+#      service is restarted, except the units in update_restart_skip_units
+#      (D-Bus, the user managers that run the projects' containers, the
+#      Docker engine, logins), whose restart would cut sessions or
+#      containers. Policy "alert": nothing is restarted.
+#   3. A reboot is needed when a newer kernel is installed than the one
+#      running, when the running kernel's own file was replaced after boot
+#      (Debian reuses the name for a fix of the same version), when a
+#      package asked for one (/run/reboot-required), or when PID 1 runs
+#      replaced code.
+#   4. One alert (host-alert): the services restarted, the ones still to
+#      restart by hand, and why a reboot is needed. While nothing changes,
+#      the same pending list is raised again every {{ update_restart_remind_days }} days,
+#      not on every run.
+#
+# Usage: restart-check            (as root; what the timer runs)
+#        restart-check --dry-run  (report only: restart nothing, raise nothing)
+# =============================================================================
+set -uo pipefail
+export LC_ALL=C
+
+POLICY={{ update_restart_policy | quote }}
+SKIP=({% for u in update_restart_skip_units %}{{ u | quote }}{{ ' ' if not loop.last }}{% endfor %})
+REMIND_DAYS={{ update_restart_remind_days | int }}
+STATE=/var/lib/restart-check/pending
+DRY=0
+[ "${1:-}" = "--dry-run" ] && DRY=1
+
+{% raw %}
+host=$(hostname)
+host_mnt=$(readlink /proc/1/ns/mnt)
+self_unit=$(sed -n 's|^0::.*/\([^/]*\.service\).*|\1|p' /proc/self/cgroup)
+
+# unit name for a PID: the first *.service or *.scope in its cgroup path
+# (/system.slice/system-postfix.slice/postfix@-.service,
+#  /user.slice/user-1001.slice/user@1001.service/...).
+unit_of() {
+    local path
+    path=$(sed -n 's/^0:://p' "/proc/$1/cgroup" 2>/dev/null) || return
+    [ "$path" = "/init.scope" ] && { echo init.scope; return; }
+    tr '/' '\n' <<<"$path" | grep -m1 -E '\.(service|scope)$'
+}
+
+# Prints "<unit> <file>" for every process running replaced code.
+scan() {
+    local d pid files f u
+    for d in /proc/[0-9]*; do
+        pid=${d#/proc/}
+        [ "$pid" = "$$" ] && continue
+        [ "$(readlink "$d/ns/mnt" 2>/dev/null)" = "$host_mnt" ] || continue
+        # Executable mappings only: a replaced data file (locale-archive,
+        # fonts) changes no code. The path is the 6th field onward.
+        files=$(awk '$2 ~ /x/ && / \(deleted\)$/ { $1=$2=$3=$4=$5=""; sub(/^ +/, ""); sub(/ \(deleted\)$/, ""); print }' \
+                    "$d/maps" 2>/dev/null | grep -E '^/(usr|lib|lib64|bin|sbin)/' | sort -u)
+        [ -n "$files" ] || continue
+        u=$(unit_of "$pid")
+        [ -n "$u" ] || continue
+        while read -r f; do printf '%s %s\n' "$u" "$f"; done <<<"$files"
+    done | sort -u
+}
+
+skipped() {
+    local p
+    for p in "${SKIP[@]}"; do
+        # shellcheck disable=SC2053  # the patterns are globs on purpose
+        [[ $1 == $p ]] && return 0
+    done
+    return 1
+}
+
+restart_unit() {
+    if [ "$1" = auditd.service ]; then
+        # RHEL's auditd refuses `systemctl restart` (RefuseManualStop=yes):
+        # its initscript action is the supported way. Elsewhere, a plain
+        # restart would wait for audit-rules.service, which fails once the
+        # rules are locked (-e 2), and leave auditd stopped (auditd role).
+        if [ "$(systemctl show -P RefuseManualStop auditd.service)" = yes ]; then
+            service auditd restart
+        else
+            systemctl restart --job-mode=ignore-dependencies auditd.service
+        fi
+    else
+        systemctl try-restart "$1"
+    fi
+}
+
+# --- 1 and 2: services --------------------------------------------------------
+before=$(scan)
+restarted=() failed=()
+mapfile -t units < <(awk '{print $1}' <<<"$before" | sort -u)
+for u in "${units[@]}"; do
+    case $u in
+        *.scope | "$self_unit") continue ;;   # logins, PID 1 (below), this run
+    esac
+    if [ "$POLICY" = restart ] && [ $DRY = 0 ] && ! skipped "$u"; then
+        if restart_unit "$u" >/dev/null 2>&1; then restarted+=("$u"); else failed+=("$u"); fi
+    fi
+done
+after=$( ((${#restarted[@]})) && scan || printf '%s' "$before")
+pending=$(awk '$1 !~ /\.scope$/ {print $1}' <<<"$after" | grep -vxF "$self_unit" | sort -u)
+
+# --- 3: reboot ----------------------------------------------------------------
+reboot=()
+running=$(uname -r)
+installed=$(for f in /boot/vmlinuz-* /usr/lib/modules/*/vmlinuz; do
+                 [ -e "$f" ] || continue
+                 f=${f#/boot/vmlinuz-}; f=${f#/usr/lib/modules/}; echo "${f%/vmlinuz}"
+             done | grep -v rescue | sort -uV)
+if [ -n "$installed" ]; then
+    newest=$(tail -n1 <<<"$installed")
+    booted=$(( $(date +%s) - $(cut -d. -f1 /proc/uptime) ))
+    image=/boot/vmlinuz-$running
+    [ -e "$image" ] || image=/usr/lib/modules/$running/vmlinuz
+    if [ "$newest" != "$running" ]; then
+        reboot+=("kernel $newest is installed; $running is running")
+    elif [ -e "$image" ] && [ "$(stat -c %Y "$image")" -gt "$booted" ]; then
+        reboot+=("kernel $running was replaced by an update after the last boot")
+    fi
+fi
+if [ -e /run/reboot-required ]; then
+    pkgs=$(sort -u /run/reboot-required.pkgs 2>/dev/null | paste -sd' ')
+    reboot+=("a package asked for a reboot${pkgs:+: $pkgs}")
+fi
+if grep -q '^init\.scope ' <<<"$after"; then
+    reboot+=("systemd (PID 1) runs replaced code")
+fi
+
+# --- 4: the report ----------------------------------------------------------------
+report() {
+    if ((${#restarted[@]})); then
+        echo "Restarted, to run the updated code:"
+        printf '  %s\n' "${restarted[@]}"
+        echo
+    fi
+    if [ -n "$pending" ]; then
+        echo "Still running replaced code (restart these by hand, at a quiet moment):"
+        while read -r u; do
+            why=skipped
+            printf '%s\n' "${failed[@]}" | grep -qxF "$u" && why="restart FAILED: systemctl status $u"
+            [ "$POLICY" = alert ] && why="update_restart_policy: alert"
+            printf '  %s (%s)\n' "$u" "$why"
+            awk -v u="$u" '$1 == u {print "      " $2}' <<<"$after" | head -n 5
+        done <<<"$pending"
+        echo "  sudo systemctl restart <unit>"
+        echo
+    fi
+    if ((${#reboot[@]})); then
+        echo "A reboot is needed:"
+        printf '  %s\n' "${reboot[@]}"
+        echo "Until then the update is installed but not running. Reboot at a quiet moment."
+        echo
+    fi
+    echo "Checked by restart-check (base role); run it again: sudo restart-check --dry-run"
+}
+
+has_pending=0
+if [ -n "$pending" ] || ((${#reboot[@]})); then has_pending=1; fi
+
+if [ $DRY = 1 ]; then
+    if ((${#restarted[@]})) || [ $has_pending = 1 ]; then report; else echo "Nothing to restart, no reboot needed."; fi
+    exit 0
+fi
+
+mkdir -p "${STATE%/*}"
+if [ $has_pending = 0 ]; then
+    rm -f "$STATE"
+else
+    # Raise the same pending list again only after REMIND_DAYS.
+    key=$( { printf '%s\n' "$pending"; printf '%s\n' "${reboot[@]}"; } | sha256sum | cut -c1-16)
+    now=$(date +%s)
+    old_key='' old_time=0
+    [ -r "$STATE" ] && read -r old_key old_time < "$STATE"
+    if [ "$key" != "$old_key" ] || [ $((now - old_time)) -ge $((REMIND_DAYS * 86400)) ]; then
+        remind=1
+        printf '%s %s\n' "$key" "$now" > "$STATE"
+    fi
+fi
+
+if ((${#restarted[@]})) || [ "${remind:-0}" = 1 ]; then
+    if ((${#reboot[@]})); then
+        subject="Reboot needed on $host"; severity=warning
+    elif [ -n "$pending" ]; then
+        subject="Services still run replaced code on $host"; severity=warning
+    else
+        subject="Services restarted after updates on $host"; severity=notice
+    fi
+    report | host-alert --tag restart-check --severity "$severity" --subject "$subject"
+fi
+exit 0
+{% endraw %}

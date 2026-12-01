@@ -1,0 +1,127 @@
+---
+# §doc base.restarts — Restarts and reboots after updates
+# =============================================================================
+# Services restarted, and reboots announced, after updates
+#
+# An installed fix runs only once the program that uses it restarts:
+# a running service keeps the old library in memory, and a new kernel waits
+# for the next boot. restart-check (templates/restart-check.j2) finds both,
+# restarts the services (update_restart_policy: restart) or lists them
+# (alert), and raises one alert. It runs:
+#   - when an update run ends: a drop-in on each updater's service starts
+#     it (--no-block: it runs as its own unit, not inside the updater's);
+#   - daily (restart-check.timer), for updates installed by hand and to
+#     repeat a pending reboot every update_restart_remind_days days.
+# =============================================================================
+
+- name: Validate update_restart_policy
+  ansible.builtin.assert:
+    that: update_restart_policy in ['restart', 'alert']
+    fail_msg: >-
+      update_restart_policy must be "restart" or "alert", not
+      "{{ update_restart_policy }}" (roles/base/defaults/main.yml).
+    quiet: true
+
+- name: Deploy the restart check
+  ansible.builtin.template:
+    src: restart-check.j2
+    dest: /usr/local/sbin/restart-check
+    owner: root
+    group: root
+    mode: "0750"
+    validate: bash -n %s
+
+- name: Deploy the restart check's service and timer
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/restart-check.{{ item.ext }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - ext: service
+      content: |
+        # Managed by Ansible (base role)
+        [Unit]
+        Description=Restart services left on replaced code; announce needed reboots
+        After=network-online.target
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/restart-check
+    - ext: timer
+      content: |
+        # Managed by Ansible (base role)
+        [Unit]
+        Description=Daily restart and reboot check
+        [Timer]
+        OnCalendar={{ update_restart_check_schedule }}
+        Persistent=true
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "restart-check.{{ item.ext }}"
+  notify: Reload systemd daemon
+
+- name: Enable the daily restart check
+  ansible.builtin.systemd:
+    name: restart-check.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+
+# The updaters that install packages: the distribution's (when
+# unattended_upgrades_enabled) and vendor-package-update (always deployed).
+- name: Run the restart check when an update run ends
+  vars:
+    _updater_units: >-
+      {{ ((['apt-daily-upgrade.service'] if ansible_facts.os_family == 'Debian' else
+           ['dnf-automatic-install.service'] if ansible_facts.os_family == 'RedHat' else
+           ['zypper-security-update.service'])
+          if unattended_upgrades_enabled | bool else [])
+         + ['vendor-package-update.service'] }}
+  block:
+    - name: Create the updaters' drop-in directories
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item }}.d"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop: "{{ _updater_units }}"
+
+    - name: Start the restart check after each updater
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item }}.d/restart-check.conf"
+        content: |
+          # Managed by Ansible (base role)
+          # After every run, a failed one included: a run that failed halfway
+          # may still have replaced some files.
+          [Service]
+          ExecStopPost=-/usr/bin/systemctl --no-block start restart-check.service
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ _updater_units }}"
+      notify: Reload systemd daemon
+
+# Ubuntu installs needrestart, which apt runs after each upgrade and which
+# would restart services by its own list (or ask, on a terminal). List mode
+# leaves the decision to restart-check, so one skip list and one policy
+# apply everywhere.
+- name: Check for needrestart
+  ansible.builtin.stat:
+    path: /etc/needrestart
+  register: _needrestart_dir
+
+- name: Leave restarts to the restart check (needrestart)
+  ansible.builtin.copy:
+    dest: /etc/needrestart/conf.d/50-restart-check.conf
+    content: |
+      # Managed by Ansible (base role): restart-check decides what restarts
+      # (update_restart_policy); needrestart only lists.
+      $nrconf{restart} = 'l';
+      $nrconf{kernelhints} = 0;
+    owner: root
+    group: root
+    mode: "0644"
+  when: _needrestart_dir.stat.isdir | default(false)

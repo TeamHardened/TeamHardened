@@ -436,11 +436,13 @@ If you are new to server administration or security, this section introduces the
 
 > **An unpatched vulnerability is an open invitation — the time between a CVE being published and a working exploit appearing is measured in hours, not weeks.**
 >
-> Once a CVE (Common Vulnerabilities and Exposures) is publicly disclosed, exploit code often appears within days — sometimes hours. Patching is an active security measure, not optional maintenance, and this playbook automates it at three levels:
+> Once a CVE (Common Vulnerabilities and Exposures) is publicly disclosed, exploit code often appears within days — sometimes hours. Patching is an active security measure, not optional maintenance, and this playbook automates it at three levels, and makes sure each fix runs:
 >
 > - **Operating system packages.** [Automatic OS security updates](roles/base/README.md#automatic-os-security-updates) applies security advisories daily with email confirmation. Only security packages update automatically — major version changes still require a deliberate decision.
 > - **Vendor packages.** Docker (on Docker hosts), Tailscale, CrowdSec, Falco, cloudflared and the Wazuh agent come from vendor repositories that the distro updaters ignore. [Vendor package updates](roles/base/README.md#vendor-package-updates) upgrades them daily with an email listing each `old → new` change, or, with `vendor_packages_update_policy: pinned`, holds reviewed versions and emails weekly when newer releases exist. The Wazuh agent is always pinned to the manager's version.
 > - **Container images.** [Projects update themselves](roles/projects/README.md#updates-and-rollback) from verified images, with rollback when a health check fails, and [weekly SBOM CVE scans](roles/sbom_scan/README.md#weekly-sbom-cve-scan--running-docker-containers) check every running container, on Podman, Docker or Kubernetes, against distribution-specific vulnerability data, with an [immediate alert for CRITICAL/HIGH findings](roles/sbom_scan/README.md#criticalhigh-cve-immediate-alert) because critical CVEs cannot wait for the weekly digest.
+>
+> - **Restarts.** An installed fix runs only once the program using it restarts: [the services left on old code are restarted](roles/base/README.md#restarts-after-updates) after every update run, and an alert says when a new kernel needs a reboot.
 >
 > Occasionally an update breaks something, but the cost of *not* patching is consistently higher: the 2017 WannaCry ransomware exploited a vulnerability patched two months earlier — every infected system was one that had not applied the update.
 

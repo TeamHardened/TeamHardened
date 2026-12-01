@@ -125,4 +125,42 @@ unattended_upgrades_reboot_enabled: false # Enable only during maintenance windo
 # openSUSE the playbook's update timers never reboot.
 unattended_upgrades_reboot_time: "04:00"
 
+# §doc base.restart-setting — Services restarted after updates
+# An update replaces the files on disk, but a service that is already
+# running keeps executing the old code until it restarts: after an OpenSSL
+# update, Postfix and syslog-ng still run the vulnerable library.
+# restart-check runs after every update run (and daily) and finds them:
+#   restart (default) — restart each of them, then raise an alert listing
+#                       what was restarted. A service is down for the
+#                       moment its restart takes, at the update's hour.
+#   alert             — restart nothing; the alert lists them, and you
+#                       restart them yourself (sudo systemctl restart <unit>).
+#                       ⚠️ Until then the fix is installed but not running.
+# A reboot that an update needs (a new kernel) is always alerted, never
+# done here: unattended_upgrades_reboot_enabled reboots Debian and Ubuntu.
+# Learn: roles/base/README.md#restarts-and-reboots
+update_restart_policy: restart
+
+# Units never restarted automatically, only listed in the alert (shell
+# patterns), because their restart cuts more than the service itself.
+update_restart_skip_units:
+  - dbus.service # logind, systemd and others lose their bus connection
+  - dbus-broker.service
+  - systemd-logind.service # owns the login sessions
+  - user@*.service # a user manager: each project's containers run in its account's
+  - docker.service # the root Docker engine; vendor-package-update restarts it on its own updates
+  - containerd.service
+  - getty@*.service # console logins
+  - serial-getty@*.service
+  - display-manager.service # desktop sessions (gui role)
+  - gdm.service
+  - lightdm.service
+  - xrdp-sesman.service
+
+# Days before the same pending restart or reboot is raised again.
+update_restart_remind_days: 7
+
+# The daily check, which also catches updates installed by hand.
+update_restart_check_schedule: "*-*-* 06:45:00"
+
 # =============================================================================
