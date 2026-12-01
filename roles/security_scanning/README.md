@@ -36,7 +36,7 @@ An integrity check compares the system against a **baseline**: a hash of every m
 
 ### Scans on a schedule
 
-Every scan runs from a **systemd timer**, not cron: no role installs a cron daemon and a minimal server may have none, which would silently stop every scan. A timer also catches up on a scan the server missed while it was off. Findings are raised with `host-alert`, so they are logged, kept on the server and summarised by email like every other alert.
+Every scan runs from a **systemd timer**, not cron: no role installs a cron daemon and a minimal server may have none, which would silently stop every scan. A timer also catches up on a scan the server missed while it was off. A timer starts no new run while the last one is still going, so a scan that hangs would silently stop all the runs after it: every scan has a **time limit**, and an alert says when one was stopped at it. Findings are raised with `host-alert`, so they are logged, kept on the server and summarised by email like every other alert.
 
 ## How this project hardens it
 
@@ -50,7 +50,7 @@ Every scan runs from a **systemd timer**, not cron: no role installs a cron daem
 | Malware and web shells | [ClamAV](tasks/clamav.yml#L2 "§doc scan.clamav"), [maldet](tasks/maldet.yml#L2 "§doc scan.maldet") (opt-in) |
 | Settings drifting from a hardened baseline | [Lynis](tasks/lynis.yml#L2 "§doc scan.lynis"), [kube-bench](tasks/kubebench.yml#L2 "§doc scan.kube-bench") |
 | A scan that silently never runs | [systemd timers](tasks/timer.yml#L2 "§doc scan.timers"), not cron |
-| A scan that hangs, and so stops every later run | [the AIDE check's time limit](tasks/timer.yml#L22 "§doc scan.timeout"), with [an alert](templates/scan-timeout-alert.j2#L3 "§doc scan.timeout-alert") |
+| A scan that hangs, and so stops every later run | [a time limit on every scan](tasks/timer.yml#L22 "§doc scan.timeout"), with [an alert](templates/scan-timeout-alert.j2#L3 "§doc scan.timeout-alert") |
 | A tampered scanner download | [maldet's tarball checked](tasks/maldet.yml#L68 "§doc scan.maldet-checksum"); [kube-bench verified, auto or pinned](tasks/kubebench.yml#L43 "§doc scan.kube-bench-updates") |
 
 ### Security measures in detail

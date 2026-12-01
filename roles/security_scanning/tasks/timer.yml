@@ -10,7 +10,7 @@
 #   log          log file the output is appended to
 #   on_calendar  when it runs, in systemd's calendar syntax
 #   enabled      false removes the units
-#   timeout_minutes  (optional) stop the scan after this long, with an alert
+#   timeout_minutes  (optional) a shorter time limit than the one below
 #
 # Why timers and not cron: no role installs a cron daemon, and minimal
 # Rocky/AlmaLinux and openSUSE servers may have none. A cron entry nothing
@@ -23,13 +23,47 @@
 # A oneshot unit has no time limit of its own. A scan that never ends keeps
 # its unit "activating", and the timer starts no new run while it is: the
 # scan silently stops happening (a Rocky lab host's daily AIDE check hung
-# for hours, stuck in an AIDE bug). With timeout_minutes, systemd stops the
-# scan at that limit (TimeoutStartSec=, the whole run for a oneshot unit;
-# every process in it is killed, so a lock it held is released), and
-# ExecStopPost= runs scan-timeout-alert after every run, which raises an
-# alert only when systemd says the run ended at the limit. A scan that
-# finished, whatever it found, reports for itself.
+# for hours, stuck in an AIDE bug). So every scan is stopped before its next
+# run is due: at nine tenths of the shortest time between its next few runs,
+# read from its own schedule (systemd-analyze calendar), so a daily scan
+# gets about 21.6 hours and a weekly one about 6.3 days. A slow scan that
+# would still end in time is never stopped, and the next run is never lost.
+# A scan with timeout_minutes (the AIDE check, sized to the host) is stopped
+# at that instead, when it comes first. systemd stops the run
+# (TimeoutStartSec=, the whole run for a oneshot unit; every process in it
+# is killed, so a lock it held is released), and ExecStopPost= runs
+# scan-timeout-alert after every run, which raises an alert only when
+# systemd says the run ended at the limit. A scan that finished, whatever
+# it found, reports for itself.
 # =============================================================================
+
+# Minutes between two runs: the shortest gap among the next five (a
+# schedule such as "Mon,Fri" has uneven gaps). 0 when the schedule does not
+# repeat, which leaves the scan without this limit. Read in UTC (TZ=UTC), so
+# every time has the same form; a daylight saving change makes a local
+# schedule's gap an hour shorter, which nine tenths of a day still allows.
+- name: "Work out the time between two runs: {{ scan.name }}"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    gap=0 prev=
+    while read -r t; do
+      t=${t#* }                    # drop the weekday: "2026-12-06 09:30:00 UTC"
+      s=$(date -u -d "${t% UTC}" +%s)
+      if [ -n "$prev" ] && { [ "$gap" -eq 0 ] || [ $((s - prev)) -lt "$gap" ]; }; then
+        gap=$((s - prev))
+      fi
+      prev=$s
+    done < <(TZ=UTC systemd-analyze calendar --iterations=5 "$CALENDAR" |
+             sed -n -E 's/^ *(Next elapse|Iteration #[0-9]+): //p')
+    echo $((gap / 60))
+  args:
+    executable: /bin/bash
+  environment:
+    CALENDAR: "{{ scan.on_calendar }}"
+  register: _scan_gap
+  changed_when: false
+  check_mode: false
+  when: scan.enabled | bool
 
 - name: "Deploy the scan service and timer: {{ scan.name }}"
   ansible.builtin.copy:
@@ -49,8 +83,10 @@
         ExecStart=/bin/sh -c '{{ scan.command }} >> {{ scan.log }} 2>&1'
         Nice=10
         IOSchedulingClass=idle
-        {% if scan.timeout_minutes | default(0) | int > 0 %}
-        TimeoutStartSec={{ scan.timeout_minutes | int }}min
+        {% set _limits = [scan.timeout_minutes | default(0) | int,
+                          (_scan_gap.stdout | default(0) | int) * 9 // 10] | select('gt', 0) | list %}
+        {% if _limits %}
+        TimeoutStartSec={{ _limits | min }}min
         ExecStopPost=-/usr/local/sbin/scan-timeout-alert %n
         {% endif %}
     - ext: timer

@@ -31,8 +31,10 @@ limit=$(systemctl show -P TimeoutStartUSec "$unit" 2>/dev/null)
     printf 'scheduled run tries again; if it is stopped too, the host is unchecked.\n\n'
     printf 'Investigate: journalctl -u %s\n' "$unit"
     printf 'A scan that hangs (running at full CPU without reading files) is a\n'
-    printf 'fault in the scanner; one that is only slow needs a longer limit (for\n'
-    printf 'the AIDE check: aide_timeout_minutes, then run the playbook).\n\n'
+    printf 'fault in the scanner. One that is only slow needs more time: for the\n'
+    printf 'AIDE check, raise aide_timeout_minutes; the other scans are stopped\n'
+    printf 'just before their next run, so give them a less frequent schedule.\n'
+    printf 'Then run the playbook.\n\n'
     journalctl -u "$unit" -n 20 --no-pager 2>&1
 } | host-alert --tag security-scan --severity err \
         --subject "$unit stopped at its time limit on $host"

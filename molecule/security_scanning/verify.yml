@@ -50,6 +50,28 @@
           - "timers.stdout is search('(?m)^kube-bench (not-found|none)')"
         fail_msg: "{{ timers.stdout_lines }}"
 
+    # Each scan is stopped before its next run is due (nine tenths of the
+    # time between two runs; the containers run in UTC, so no DST gap).
+    - name: Read the scans' time limits and their alert hook
+      ansible.builtin.shell: |
+        for t in aide rootkit lynis logwatch; do
+          u=security-scan-$t.service
+          printf '%s limit=%s hook=%s\n' "$t" "$(systemctl show -P TimeoutStartUSec "$u")" \
+            "$(systemctl show -P ExecStopPost "$u" | grep -c scan-timeout-alert)"
+        done
+      register: limits
+      changed_when: false
+
+    - name: Assert each scan has a limit ending before its next run, and the hook
+      ansible.builtin.assert:
+        that:
+          - "'aide limit=30min hook=1' in limits.stdout"          # aide_timeout_minutes, the shorter
+          - "'logwatch limit=21h 36min hook=1' in limits.stdout"  # 0.9 x 1 day
+          - "'rootkit limit=6d 7h 12min hook=1' in limits.stdout" # 0.9 x 7 days
+          - "limits.stdout is search('(?m)^lynis limit=[0-9].* hook=1$')"   # 0.9 x the shortest month ahead
+          - "limits.stdout is not search('infinity')"
+        fail_msg: "{{ limits.stdout_lines }}"
+
     # -------------------------------------------------------------------------
     # 2. No cron needed
     # -------------------------------------------------------------------------
